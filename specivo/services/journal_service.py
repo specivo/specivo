@@ -153,7 +153,27 @@ class JournalService:
         notes: str | None = None,
         api_key_id: int | None = None,
     ) -> Journal | None:
+        """Diff old vs new issue attributes and create a journal entry; see :meth:`record_change_with_details`."""
+        journal, _details = await self.record_change_with_details(
+            session, issue, user, old_attrs, new_attrs, notes, api_key_id
+        )
+        return journal
+
+    async def record_change_with_details(
+        self,
+        session: AsyncSession,
+        issue: Issue,
+        user: User,
+        old_attrs: dict,
+        new_attrs: dict,
+        notes: str | None = None,
+        api_key_id: int | None = None,
+    ) -> tuple[Journal | None, tuple[tuple[str, str, str | None, str | None], ...]]:
         """Diff old vs new issue attributes and create a journal entry.
+
+        Also returns the details written, as ``(property, prop_key, old, new)``
+        in the order they were added, so a caller (the domain events) need
+        not read them back.
 
         Creates ``JournalDetail`` rows for each field that changed.
         For description changes, stores the FULL old and new text (not a diff).
@@ -182,7 +202,7 @@ class JournalService:
                 details.append(("attr", prop_key, _truncate_for_storage(old_str), _truncate_for_storage(new_str)))
 
         if not details and not notes:
-            return None
+            return None, ()
 
         sequence = await self._next_sequence(session, issue.id)
 
@@ -217,7 +237,7 @@ class JournalService:
             len(details),
             notes,
         )
-        return journal
+        return journal, tuple(details)
 
     async def record_relation_change(
         self,

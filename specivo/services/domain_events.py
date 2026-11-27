@@ -47,12 +47,11 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sqlalchemy import event as sa_event
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from specivo.models.issue import Issue
-from specivo.models.journal import Journal, JournalDetail
+from specivo.models.journal import Journal
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_topic
@@ -62,7 +61,7 @@ from specivo.services.webhook_events import SUPPRESS_KEY
 
 logger = logging.getLogger(__name__)
 
-#: ``session.info`` key: ids of the journals this transaction already announced live.
+#: ``session.info`` key: journal id -> queued ``issue.updated`` payload (None for other events), for this transaction.
 _ANNOUNCED_KEY = "domain_events_announced_journals"
 
 #: ``JournalDetail.property`` of a plain issue attribute; its ``prop_key`` is the field name.
@@ -163,19 +162,27 @@ async def issue_created(session: AsyncSession, issue: Issue, actor: User | None)
 
 
 async def issue_updated(
-    session: AsyncSession, issue: Issue, journal: Journal, actor: User | None, before: IssueSnapshot
+    session: AsyncSession,
+    issue: Issue,
+    journal: Journal,
+    actor: User | None,
+    before: IssueSnapshot,
+    changes: Sequence[Change],
 ) -> None:
     """``issue.updated`` on the project and the issue topic.
 
-    *before* is the issue as it was before the update. ``changed`` lists the
-    journal's field names (``status_id``, ``assigned_to_id``, ...), and
-    ``attachment``, ``relation`` for those detail kinds; ``status`` and
-    ``sprint`` carry ``from`` and ``to`` when they changed.
+    *before* is the issue as it was before the update; *changes* are the
+    details the journal recorded (``JournalService.record_change_with_details``
+    returns them, so nothing is read back). ``changed`` lists the journal's
+    field names (``status_id``, ``assigned_to_id``, ...); a file recorded in
+    the same entry later in the transaction adds ``attachment``
+    (:func:`issue_history_added`). ``status`` and ``sprint`` carry ``from``
+    and ``to`` when they changed.
     """
     if is_suppressed(session):
         return
     await webhook_events.emit_issue_updated(session, issue, journal, actor, was_private=before.is_private)
-    changes = await _journal_changes(session, journal)
+    changes = tuple(changes)
     await write_notifications(session, IssueEvent("updated", issue, actor, journal, before, changes))
     payload: dict[str, Any] = {
         "issue_id": issue.id,
@@ -188,7 +195,7 @@ async def issue_updated(
         payload["status"] = {"from": before.status_id, "to": issue.status_id}
     if before.sprint_id != issue.sprint_id:
         payload["sprint"] = {"from": before.sprint_id, "to": issue.sprint_id}
-    _announce(session, journal)
+    _announce(session, journal, payload)
     publish(
         session,
         LiveEvent(
@@ -267,28 +274,32 @@ async def issue_moved(
     await write_notifications(session, IssueEvent("moved", issue, actor, journal, before))
     if journal is not None:
         _announce(session, journal)
-    payload = {
-        "issue_id": issue.id,
-        "issue_ref": issue.display_key,
-        "from_project_id": before.project_id,
-        "to_project_id": issue.project_id,
-        "actor_id": _actor_id(actor),
-    }
-    old = Audience(
-        project_id=before.project_id,
-        is_private=before.is_private,
-        user_ids=_people(before.author_id, before.assigned_to_id),
+    actor_id = _actor_id(actor)
+    # Each side learns only what it could already see: the old project neither
+    # the new key nor the target project, the new project not where it came from.
+    leaving = LiveEvent(
+        MessageType.ISSUE_MOVED,
+        topics=(project_topic(before.project_id), issue_topic(issue.id)),
+        payload={"issue_id": issue.id, "from_project_id": before.project_id, "actor_id": actor_id},
+        audience=Audience(
+            project_id=before.project_id,
+            is_private=before.is_private,
+            user_ids=_people(before.author_id, before.assigned_to_id),
+        ),
     )
-    for project_id, audience in ((before.project_id, old), (issue.project_id, _audience(issue))):
-        publish(
-            session,
-            LiveEvent(
-                MessageType.ISSUE_MOVED,
-                topics=(project_topic(project_id), issue_topic(issue.id)),
-                payload=payload,
-                audience=audience,
-            ),
-        )
+    arriving = LiveEvent(
+        MessageType.ISSUE_MOVED,
+        topics=(project_topic(issue.project_id), issue_topic(issue.id)),
+        payload={
+            "issue_id": issue.id,
+            "issue_ref": issue.display_key,
+            "to_project_id": issue.project_id,
+            "actor_id": actor_id,
+        },
+        audience=_audience(issue),
+    )
+    publish(session, leaving)
+    publish(session, arriving)
 
 
 async def issue_history_added(
@@ -298,24 +309,33 @@ async def issue_history_added(
 
     Live event only: these entries never had a webhook event, and the
     notification rules do not notify about them. A history entry that this
-    transaction already announced (a file sent with an edit or a comment, the
-    second file of an upload) is not announced again.
+    transaction already announced is not announced again: when it was an
+    update (files sent with an edit), *kind* is added to that event's
+    ``changed``, which is still queued; a comment's files and the second file
+    of an upload add nothing.
     """
-    if is_suppressed(session) or journal.id in session.info.get(_ANNOUNCED_KEY, ()):
+    if is_suppressed(session):
         return
-    _announce(session, journal)
+    announced: dict[int, dict[str, Any] | None] = session.info.get(_ANNOUNCED_KEY, {})
+    if journal.id in announced:
+        queued = announced[journal.id]
+        if queued is not None and kind not in queued["changed"]:
+            queued["changed"].append(kind)
+        return
+    payload: dict[str, Any] = {
+        "issue_id": issue.id,
+        "issue_ref": issue.display_key,
+        "journal_id": journal.id,
+        "changed": [kind],
+        "actor_id": _actor_id(actor),
+    }
+    _announce(session, journal, payload)
     publish(
         session,
         LiveEvent(
             MessageType.ISSUE_UPDATED,
             topics=(project_topic(issue.project_id), issue_topic(issue.id)),
-            payload={
-                "issue_id": issue.id,
-                "issue_ref": issue.display_key,
-                "journal_id": journal.id,
-                "changed": [kind],
-                "actor_id": _actor_id(actor),
-            },
+            payload=payload,
             audience=_audience(issue),
         ),
     )
@@ -362,20 +382,9 @@ def _audience(
     )
 
 
-async def _journal_changes(session: AsyncSession, journal: Journal) -> tuple[Change, ...]:
-    await session.flush()
-    rows = (
-        await session.execute(
-            select(JournalDetail.property, JournalDetail.prop_key, JournalDetail.old_value, JournalDetail.new_value)
-            .where(JournalDetail.journal_id == journal.id)
-            .order_by(JournalDetail.id)
-        )
-    ).all()
-    return tuple((r[0], r[1], r[2], r[3]) for r in rows)
-
-
-def _announce(session: AsyncSession, journal: Journal) -> None:
-    session.info.setdefault(_ANNOUNCED_KEY, set()).add(journal.id)
+def _announce(session: AsyncSession, journal: Journal, payload: dict[str, Any] | None = None) -> None:
+    """Remember that *journal* was announced in this transaction, with its queued ``issue.updated`` payload if any."""
+    session.info.setdefault(_ANNOUNCED_KEY, {})[journal.id] = payload
 
 
 @sa_event.listens_for(Session, "after_transaction_end")

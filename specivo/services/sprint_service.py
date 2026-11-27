@@ -306,7 +306,7 @@ class SprintService:
                 # Someone edited the issue after it was loaded above. The whole
                 # completion rolls back, so it can simply be run again.
                 raise ConflictError(_("Issue was modified by another request. Reload and retry.")) from exc
-            journal = await _journal.record_change(
+            journal, changes = await _journal.record_change_with_details(
                 session,
                 issue,
                 actor,
@@ -315,7 +315,7 @@ class SprintService:
                 api_key_id=api_key_id,
             )
             if journal is not None:
-                await domain_events.issue_updated(session, issue, journal, actor, before)
+                await domain_events.issue_updated(session, issue, journal, actor, before, changes)
 
         await _audit.log_event(
             session,

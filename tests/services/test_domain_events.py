@@ -252,15 +252,17 @@ class TestMoved:
         assert old.audience is not None and old.audience.project_id == w.project.id
         assert new.audience is not None and new.audience.project_id == w.other_project.id
         assert old.audience.is_private and new.audience.is_private
-        payload = {
+        # Each side learns only what it could already see.
+        assert old.payload == {"issue_id": issue.id, "from_project_id": w.project.id, "actor_id": w.actor.id}
+        assert new.payload == {
             "issue_id": issue.id,
             "issue_ref": issue.display_key,
-            "from_project_id": w.project.id,
             "to_project_id": w.other_project.id,
             "actor_id": w.actor.id,
         }
-        assert old.payload == payload and new.payload == payload
         assert issue.display_key != old_ref
+        assert w.other_project.key not in repr(old.to_channel_message())
+        assert old_ref not in repr(new.to_channel_message())
         assert [c.kind for c in hook_calls] == ["moved"]
         assert hook_calls[0].before is not None and hook_calls[0].before.project_id == w.project.id
 
@@ -287,10 +289,75 @@ class TestHistoryEntries:
         assert [e.type for e in realtime_recorder.flush()] == [MessageType.ISSUE_COMMENTED]
 
         # A later transaction adding a file to the same entry is news again.
+        # (The payload of the comment above holds no "changed" list to extend.)
         await _journals.record_attachment_added(db_session, issue, w.actor, 2, "b.txt", journal)
         await db_session.commit()
         event = _only(realtime_recorder.flush(), MessageType.ISSUE_UPDATED)
         assert event.payload["changed"] == ["attachment"]
+
+    async def test_files_sent_with_an_edit_join_its_changed(self, db_session, w, realtime_recorder):
+        issue = await _issue(db_session, w)
+        realtime_recorder.flush()
+
+        await db_session.refresh(issue)
+        _updated, journal = await _issues.update_with_journal(
+            db_session, issue, IssueUpdate(lock_version=issue.lock_version, done_ratio=50), w.actor
+        )
+        assert journal is not None
+        await _journals.record_attachment_added(db_session, issue, w.actor, 1, "a.txt", journal)
+        await _journals.record_attachment_added(db_session, issue, w.actor, 2, "b.txt", journal)
+        await db_session.commit()
+
+        event = _only(realtime_recorder.flush(), MessageType.ISSUE_UPDATED)
+        assert event.payload["changed"] == ["done_ratio", "attachment"]
+
+
+# ---------------------------------------------------------------------------
+# Query cost
+# ---------------------------------------------------------------------------
+
+
+class TestQueryCost:
+    async def _complete_counting(self, db: AsyncSession, w: World, name: str, issues: int) -> list[str]:
+        from sqlalchemy import event as sa_event
+
+        sprint = await _sprints.create(db, w.project, SprintCreate(name=name))
+        for _ in range(issues):
+            await _issue(db, w, sprint_id=sprint.id)
+        await _sprints.start_sprint(db, sprint, w.actor)
+        await db.commit()
+
+        statements: list[str] = []
+
+        def count(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        engine = (await db.connection()).sync_connection.engine
+        sa_event.listen(engine, "before_cursor_execute", count)
+        try:
+            await _sprints.complete_sprint(db, sprint, w.actor)
+            await db.commit()
+        finally:
+            sa_event.remove(engine, "before_cursor_execute", count)
+        return statements
+
+    async def test_sprint_completion_reads_no_journal_details(self, db_session, w, realtime_recorder):
+        statements = await self._complete_counting(db_session, w, "DEV Cost", 4)
+        reads = [s for s in statements if s.lstrip().upper().startswith("SELECT") and "journal_details" in s]
+        assert reads == []
+
+    async def test_domain_events_add_no_statement_per_issue(
+        self, db_session, w, realtime_recorder, monkeypatch: pytest.MonkeyPatch
+    ):
+        with_events = len(await self._complete_counting(db_session, w, "DEV With", 6))
+
+        async def nothing(*args: Any, **kwargs: Any) -> None:
+            return None
+
+        monkeypatch.setattr(domain_events, "issue_updated", nothing)
+        without = len(await self._complete_counting(db_session, w, "DEV Without", 6))
+        # At most the webhook subscription lookup on a cold cache; nothing per issue.
+        assert with_events - without <= 1, (with_events, without)
 
 
 # ---------------------------------------------------------------------------

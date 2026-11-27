@@ -1189,7 +1189,7 @@ class IssueService:
         new_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
 
         # Record journal entry (returns None when nothing changed and no notes)
-        journal = await self._journal_service.record_change(
+        journal, changes = await self._journal_service.record_change_with_details(
             session=session,
             issue=issue,
             user=user,
@@ -1207,7 +1207,7 @@ class IssueService:
                 await self._watcher_service.auto_watch(session, issue, assignee)
 
         if journal is not None:
-            await domain_events.issue_updated(session, issue, journal, user, before)
+            await domain_events.issue_updated(session, issue, journal, user, before, changes)
 
         logger.info(
             "Updated issue %s by user %d",
