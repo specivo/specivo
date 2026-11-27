@@ -211,6 +211,11 @@ class Settings(BaseSettings):
     # the trash forever.
     wiki_trash_retention_days: int = Field(default=90, ge=0)
 
+    # Notifications: read or done ones are deleted this many days after their
+    # last event, unread ones after twice that (daily, ``purge_old_notifications``).
+    # 0 keeps them all.
+    notification_retention_days: int = Field(default=90, ge=0)
+
     # MCP Streamable HTTP sessions.
     # How long a session may go unused before it expires: the Redis entry's
     # sliding TTL, refreshed on every request. Until then a client returning

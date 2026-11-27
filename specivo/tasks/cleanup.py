@@ -7,6 +7,8 @@ Tasks:
 - ensure_audit_partitions: Keep the audit log's monthly partitions and drop those past retention.
 - purge_wiki_trash: Delete wiki pages that have been in the trash longer than
   ``WIKI_TRASH_RETENTION_DAYS``, with their attachments and files.
+- purge_old_notifications: Delete read or done notifications older than
+  ``NOTIFICATION_RETENTION_DAYS`` and unread ones older than twice that.
 """
 
 from __future__ import annotations
@@ -26,6 +28,9 @@ _LOCK_TIMEOUT = 120  # seconds — max time the lock is held
 
 _WIKI_TRASH_LOCK_KEY = "specivo:purge_wiki_trash"
 _WIKI_TRASH_LOCK_TIMEOUT = 600  # seconds
+
+_NOTIFICATION_PURGE_LOCK_KEY = "specivo:purge_old_notifications"
+_NOTIFICATION_PURGE_LOCK_TIMEOUT = 600  # seconds
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
@@ -197,3 +202,33 @@ async def _purge_wiki_trash_async() -> None:
                 len(purge.files),
                 retention_days,
             )
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
+def purge_old_notifications(self) -> None:
+    """Delete notifications past ``NOTIFICATION_RETENTION_DAYS`` (default 90; unread: twice that; ``0`` keeps them)."""
+    try:
+        run_async(_purge_old_notifications_async())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Notification purge failed: %s", exc)
+        raise self.retry(exc=exc)  # noqa: B904
+
+
+async def _purge_old_notifications_async() -> int:
+    from specivo.core.config import get_settings
+    from specivo.services.notification_store import purge_old_notifications as purge
+    from specivo.tasks._async import task_session
+
+    retention_days = get_settings().notification_retention_days
+    if retention_days == 0:
+        return 0
+
+    async with beat_lock(_NOTIFICATION_PURGE_LOCK_KEY, _NOTIFICATION_PURGE_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Notification purge skipped — another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            count = await purge(session, retention_days)
+        if count:
+            logger.info("Notification purge: deleted %d notifications older than their retention", count)
+        return count

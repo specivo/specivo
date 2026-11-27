@@ -4,7 +4,7 @@ Covers:
 - Email queued on assignment change (via channel dispatch)
 - Email queued on comment (to watchers)
 - No email when preference disabled
-- Notification preferences CRUD (channels JSONB)
+- Notification preferences CRUD (per category)
 - No self-notification on assignment
 """
 
@@ -238,14 +238,8 @@ async def test_no_email_when_preference_disabled(
     open_status: IssueStatus,
     priority: IssuePriority,
 ) -> None:
-    """When a user disables email notification for an event type, no email is queued."""
-    # Disable assignment email for second_user via channels JSONB
-    pref = NotificationPreference(
-        user_id=second_user.id,
-        project_id=None,
-        event_type="assignment",
-        channels={"email": False, "in_app": True},
-    )
+    """When a user disables email for a category (assignment is direct), no email is queued."""
+    pref = NotificationPreference(user_id=second_user.id, project_id=None, category="direct", email=False, in_app=True)
     db_session.add(pref)
     await db_session.commit()
 
@@ -282,7 +276,7 @@ async def test_notification_preferences_crud(
     admin_token: str,
     project: Project,
 ) -> None:
-    """GET and PATCH notification preferences (channels JSONB)."""
+    """GET and PATCH notification preferences, one row per category."""
     # GET — initially empty (defaults apply)
     resp = await client.get(
         "/api/v1/notification-preferences/",
@@ -291,17 +285,17 @@ async def test_notification_preferences_crud(
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
 
-    # PATCH — disable assignment email
+    # PATCH — disable direct email
     resp = await client.patch(
         "/api/v1/notification-preferences/",
-        json={"event_type": "assignment", "channels": {"email": False, "in_app": True}},
+        json={"category": "direct", "email": False, "in_app": True},
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert data["event_type"] == "assignment"
-    assert data["channels"]["email"] is False
-    assert data["channels"]["in_app"] is True
+    assert data["category"] == "direct"
+    assert data["email"] is False
+    assert data["in_app"] is True
     assert data["project_id"] is None
 
     # GET — now has one preference
@@ -312,17 +306,26 @@ async def test_notification_preferences_crud(
     assert resp.status_code == 200, resp.text
     prefs = resp.json()
     assert len(prefs) == 1
-    assert prefs[0]["event_type"] == "assignment"
-    assert prefs[0]["channels"]["email"] is False
+    assert prefs[0]["category"] == "direct"
+    assert prefs[0]["email"] is False
 
-    # PATCH — re-enable email
+    # PATCH — re-enable email: the same row is updated
     resp = await client.patch(
         "/api/v1/notification-preferences/",
-        json={"event_type": "assignment", "channels": {"email": True, "in_app": True}},
+        json={"category": "direct", "email": True, "in_app": True},
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["channels"]["email"] is True
+    assert resp.json()["email"] is True
+    assert resp.json()["id"] == prefs[0]["id"]
+
+    # An unknown category is refused
+    resp = await client.patch(
+        "/api/v1/notification-preferences/",
+        json={"category": "assignment", "email": True},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 422, resp.text
 
 
 @pytest.mark.asyncio

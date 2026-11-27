@@ -20,6 +20,7 @@ from specivo.schemas.notification import (
     UnreadCountOut,
 )
 from specivo.services.api_key_scope import project_in_scope, scope_clause
+from specivo.services.notification_render import render_notifications
 from specivo.services.notification_service import NotificationService
 
 router = APIRouter(tags=["notifications"])
@@ -56,22 +57,9 @@ async def list_notification_preferences(
         else:
             return []
 
-    stmt = stmt.order_by(NotificationPreference.event_type)
+    stmt = stmt.order_by(NotificationPreference.project_id.nulls_first(), NotificationPreference.category)
     result = await db.execute(stmt)
-    prefs = list(result.scalars().all())
-
-    return [
-        NotificationPreferenceOut(
-            id=p.id,
-            user_id=p.user_id,
-            project_id=p.project_id,
-            event_type=p.event_type,
-            channels=p.channels,
-            created_at=p.created_at,
-            updated_at=p.updated_at,
-        )
-        for p in prefs
-    ]
+    return [NotificationPreferenceOut.model_validate(p, from_attributes=True) for p in result.scalars()]
 
 
 @router.patch(
@@ -83,16 +71,16 @@ async def update_notification_preference(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> NotificationPreferenceOut:
-    """Create or update a notification preference for the current user.
+    """Create or update one category's channels for the current user.
 
-    Upserts based on (user_id, project_id, event_type). A project-limited API
+    Upserts based on (user_id, project_id, category). A project-limited API
     key may set preferences for its projects only, not the global ones.
     """
     if not project_in_scope(data.project_id):
         raise NotFoundError("Project not found")
     stmt = select(NotificationPreference).where(
         NotificationPreference.user_id == current_user.id,
-        NotificationPreference.event_type == data.event_type,
+        NotificationPreference.category == data.category,
     )
     if data.project_id is not None:
         stmt = stmt.where(NotificationPreference.project_id == data.project_id)
@@ -106,25 +94,18 @@ async def update_notification_preference(
         pref = NotificationPreference(
             user_id=current_user.id,
             project_id=data.project_id,
-            event_type=data.event_type,
-            channels=data.channels,
+            category=data.category,
+            in_app=data.in_app,
+            email=data.email,
         )
         db.add(pref)
     else:
-        pref.channels = data.channels
+        pref.in_app = data.in_app
+        pref.email = data.email
 
     await db.flush()
     await db.refresh(pref)
-
-    return NotificationPreferenceOut(
-        id=pref.id,
-        user_id=pref.user_id,
-        project_id=pref.project_id,
-        event_type=pref.event_type,
-        channels=pref.channels,
-        created_at=pref.created_at,
-        updated_at=pref.updated_at,
-    )
+    return NotificationPreferenceOut.model_validate(pref, from_attributes=True)
 
 
 # ---------------------------------------------------------------------------
@@ -138,40 +119,20 @@ async def update_notification_preference(
 )
 async def list_notifications(
     unread_only: bool = Query(default=False),
-    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=25, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> NotificationListOut:
-    """List the current user's in-app notifications (newest first)."""
-    items, total = await _notification_service.list_notifications(
-        db,
-        user_id=current_user.id,
-        unread_only=unread_only,
-        offset=offset,
-        limit=limit,
+    """List the current user's in-app notifications (newest first), one page per cursor."""
+    items, next_cursor = await _notification_service.list_notifications(
+        db, user_id=current_user.id, unread_only=unread_only, limit=limit, cursor=cursor
     )
+    views = await render_notifications(db, current_user, items)
     return NotificationListOut(
-        items=[
-            NotificationOut(
-                id=n.id,
-                user_id=n.user_id,
-                event_type=n.event_type,
-                entity_type=n.entity_type,
-                entity_id=n.entity_id,
-                project_id=n.project_id,
-                actor_id=n.actor_id,
-                title=n.title,
-                body=n.body,
-                is_read=n.is_read,
-                read_at=n.read_at,
-                created_at=n.created_at,
-            )
-            for n in items
-        ],
-        total=total,
-        offset=offset,
-        limit=limit,
+        items=[NotificationOut.model_validate(v) for v in views],
+        next_cursor=next_cursor,
+        unread_count=await _notification_service.get_unread_count(db, current_user.id),
     )
 
 
@@ -201,20 +162,8 @@ async def mark_notification_read(
     notif = await _notification_service.mark_read(db, notification_id, current_user.id)
     if notif is None:
         raise HTTPException(status_code=404, detail="Notification not found")
-    return NotificationOut(
-        id=notif.id,
-        user_id=notif.user_id,
-        event_type=notif.event_type,
-        entity_type=notif.entity_type,
-        entity_id=notif.entity_id,
-        project_id=notif.project_id,
-        actor_id=notif.actor_id,
-        title=notif.title,
-        body=notif.body,
-        is_read=notif.is_read,
-        read_at=notif.read_at,
-        created_at=notif.created_at,
-    )
+    [view] = await render_notifications(db, current_user, [notif])
+    return NotificationOut.model_validate(view)
 
 
 @router.post(

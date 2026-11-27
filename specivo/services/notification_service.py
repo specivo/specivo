@@ -9,9 +9,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.app_url import public_url
 from specivo.core.i18n import LazyString, format_datetime_for, get_locale, recipient_locale
@@ -31,26 +31,28 @@ from specivo.core.notification_templates import (
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
-from specivo.models.notification import Notification, NotificationPreference
+from specivo.models.notification import (
+    Notification,
+    NotificationKind,
+    NotificationPreference,
+    NotificationReason,
+    category_for,
+    event_entry,
+    group_key,
+)
 from specivo.models.user import User
-from specivo.services.api_key_scope import scope_clause
 from specivo.services.channels.base import NotificationPayload
 from specivo.services.channels.registry import get_all_channels
 from specivo.services.issue_service import IssueService
+from specivo.services.notification_store import (
+    UPSERT_MERGED_DATA,
+    NotificationFilter,
+    NotificationStore,
+    lock_groups,
+)
 from specivo.services.watcher_service import WatcherService
 
 logger = logging.getLogger(__name__)
-
-
-def _inbox_clause(user_id: int) -> ColumnElement[bool]:
-    """Select *user_id*'s in-app notifications the current call may read.
-
-    A project-limited API key reads only the notifications of its projects
-    (``specivo.services.api_key_scope``); project-less ones are outside it.
-    """
-    own: ColumnElement[bool] = Notification.user_id == user_id
-    limit = scope_clause(Notification.project_id)
-    return own if limit is None else and_(own, limit)
 
 
 _EMAIL_TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates" / "_shared"
@@ -79,6 +81,30 @@ def issue_url(issue_key: str, journal_id: int | None = None) -> str | None:
 # The channel keys a notification went to, by recipient user id.
 Delivered = dict[int, set[str]]
 
+# The kind of in-app row each 0.15.0 event type writes. Interim: the
+# notification writer replaces these call sites with rows from domain events.
+_EVENT_KINDS: dict[str, NotificationKind] = {
+    "mention": NotificationKind.MENTION,
+    "assignment": NotificationKind.ASSIGNMENT,
+    "comment": NotificationKind.COMMENT,
+    "status_change": NotificationKind.STATUS_CHANGE,
+}
+
+
+def kind_for_event(event_type: str) -> NotificationKind:
+    """The notification kind of a 0.15.0 event type; anything else is an issue change."""
+    return _EVENT_KINDS.get(event_type, NotificationKind.ISSUE_CHANGE)
+
+
+def _reason_for(kind: NotificationKind, user_id: int, issue: Issue) -> NotificationReason:
+    if kind == NotificationKind.MENTION:
+        return NotificationReason.MENTIONED
+    if kind == NotificationKind.ASSIGNMENT or user_id == issue.assigned_to_id:
+        return NotificationReason.ASSIGNED
+    if user_id == issue.author_id:
+        return NotificationReason.AUTHOR
+    return NotificationReason.WATCHING
+
 
 class NotificationService:
     """Determine recipients and dispatch notifications via registered channels.
@@ -103,6 +129,7 @@ class NotificationService:
     def __init__(self) -> None:
         self._watcher_service = WatcherService()
         self._issue_service = IssueService()
+        self._store = NotificationStore()
 
     # ------------------------------------------------------------------
     # Public notification methods
@@ -231,6 +258,7 @@ class NotificationService:
                     attachment_names=attachment_names,
                 ),
                 skip_channels=delivered.get(user.id, set()),
+                journal=journal,
             )
 
     async def notify_mentions(
@@ -266,6 +294,7 @@ class NotificationService:
                     occurred_at=when,
                     attachment_names=attachment_names,
                 ),
+                journal=journal,
             )
         return delivered
 
@@ -278,6 +307,7 @@ class NotificationService:
         event_type: str,
         build: Callable[[User], NotificationPayload],
         skip_channels: Collection[str] = (),
+        journal: Journal | None = None,
     ) -> set[str]:
         """Build the payload in *user*'s language, then dispatch it; returns the channels used."""
         with recipient_locale(user.language):
@@ -289,6 +319,8 @@ class NotificationService:
             event_type=event_type,
             payload=payload,
             skip_channels=skip_channels,
+            reason=_reason_for(kind_for_event(event_type), user.id, issue),
+            journal_id=journal.id if journal is not None else None,
         )
         return delivered
 
@@ -308,7 +340,7 @@ class NotificationService:
         return await self._issue_service.users_who_can_view(session, issue, candidates)
 
     # ------------------------------------------------------------------
-    # In-app notification CRUD
+    # In-app notifications (interim, until the notification writer)
     # ------------------------------------------------------------------
 
     async def create_notification(
@@ -316,30 +348,54 @@ class NotificationService:
         session: AsyncSession,
         *,
         user_id: int,
-        event_type: str,
-        entity_type: str,
-        entity_id: int,
-        project_id: int,
-        actor_id: int,
-        title: str,
-        body: str | None = None,
-    ) -> Notification:
-        """Create an in-app notification record."""
-        notif = Notification(
+        kind: str,
+        reason: str,
+        project_id: int | None,
+        issue_id: int | None,
+        actor_id: int | None,
+        journal_id: int | None = None,
+    ) -> int:
+        """Write one in-app row for *user_id*; returns its id.
+
+        Interim: the notification writer replaces this with rows written from
+        domain events. An unread row of the same group absorbs the event
+        (``INSERT ... ON CONFLICT`` on the unique partial index): the count
+        goes up, the latest actor, journal and time win, and the event is
+        merged into ``data`` (``UPSERT_MERGED_DATA``). The group's advisory
+        lock (``lock_groups``) serialises this with mark unread and undone.
+        """
+        now = utcnow()
+        key = group_key(kind, issue_id)
+        await lock_groups(session, user_id, [key])
+        event = event_entry(journal_id=journal_id, actor_id=actor_id, at=now)
+        stmt = pg_insert(Notification).values(
             user_id=user_id,
-            event_type=event_type,
-            entity_type=entity_type,
-            entity_id=entity_id,
+            kind=kind,
+            reason=reason,
             project_id=project_id,
+            issue_id=issue_id,
+            journal_id=journal_id,
             actor_id=actor_id,
-            title=title,
-            body=body,
+            group_key=key,
+            event_count=1,
+            data={"events": [event], "actor_ids": [actor_id] if actor_id is not None else []},
+            last_event_at=now,
         )
-        session.add(notif)
-        await session.flush()
-        await session.refresh(notif)
-        logger.debug("Created in-app notification %s for user %s: %s", notif.id, user_id, title)
-        return notif
+        upsert = stmt.on_conflict_do_update(
+            index_elements=[Notification.user_id, Notification.group_key],
+            index_where=Notification.read_at.is_(None) & Notification.done_at.is_(None),
+            set_={
+                "event_count": Notification.event_count + 1,
+                "actor_id": stmt.excluded.actor_id,
+                "journal_id": stmt.excluded.journal_id,
+                "last_event_at": stmt.excluded.last_event_at,
+                "data": UPSERT_MERGED_DATA,
+                "updated_at": func.now(),
+            },
+        ).returning(Notification.id)
+        notification_id = int((await session.execute(upsert)).scalar_one())
+        logger.debug("Wrote in-app notification %s (%s) for user %s", notification_id, kind, user_id)
+        return notification_id
 
     async def list_notifications(
         self,
@@ -347,41 +403,25 @@ class NotificationService:
         user_id: int,
         *,
         unread_only: bool = False,
-        offset: int = 0,
         limit: int = 25,
-    ) -> tuple[list[Notification], int]:
-        """List notifications for a user, newest first.
+        cursor: str | None = None,
+    ) -> tuple[list[Notification], str | None]:
+        """One page of the user's inbox, newest first, and the cursor of the next page.
 
-        Like every inbox read here, narrowed to the authenticating API key's
-        project limit (``_inbox_clause``).
+        Narrowed to the authenticating API key's project limit (``inbox_clause``).
         """
-        base = select(Notification).where(_inbox_clause(user_id))
-        if unread_only:
-            base = base.where(Notification.is_read.is_(False))
-
-        count_stmt = select(func.count()).select_from(base.subquery())
-        total = (await session.execute(count_stmt)).scalar_one()
-
-        items_stmt = (
-            base.order_by(
-                Notification.is_read.asc(),
-                Notification.created_at.desc(),
-            )
-            .offset(offset)
-            .limit(limit)
+        page = await self._store.list_page(
+            session,
+            user_id,
+            NotificationFilter(state="unread" if unread_only else "inbox"),
+            cursor=cursor,
+            limit=limit,
         )
-        result = await session.execute(items_stmt)
-        items = list(result.scalars().all())
-
-        return items, total
+        return page.items, page.next_cursor
 
     async def get_unread_count(self, session: AsyncSession, user_id: int) -> int:
         """Count unread notifications for a user."""
-        stmt = select(func.count()).where(
-            _inbox_clause(user_id),
-            Notification.is_read.is_(False),
-        )
-        return (await session.execute(stmt)).scalar_one()
+        return await self._store.unread_count(session, user_id)
 
     async def mark_read(
         self,
@@ -389,37 +429,18 @@ class NotificationService:
         notification_id: int,
         user_id: int,
     ) -> Notification | None:
-        """Mark a single notification as read. Returns None if not found."""
-        result = await session.execute(
-            select(Notification).where(
-                Notification.id == notification_id,
-                _inbox_clause(user_id),
-            )
-        )
-        notif = result.scalar_one_or_none()
+        """Mark a single notification as read. Returns None if it is not the user's."""
+        notif = await self._store.get(session, user_id, notification_id)
         if notif is None:
             return None
-        if not notif.is_read:
-            notif.is_read = True
-            notif.read_at = utcnow()
-            await session.flush()
+        if notif.is_unread:
+            await self._store.mark_read(session, user_id, [notification_id])
             await session.refresh(notif)
         return notif
 
     async def mark_all_read(self, session: AsyncSession, user_id: int) -> int:
         """Mark all unread notifications as read for a user. Returns count."""
-        now = utcnow()
-        stmt = (
-            update(Notification)
-            .where(
-                _inbox_clause(user_id),
-                Notification.is_read.is_(False),
-            )
-            .values(is_read=True, read_at=now)
-        )
-        result = await session.execute(stmt)
-        await session.flush()
-        return result.rowcount  # type: ignore[no-any-return, attr-defined]
+        return await self._store.apply(session, user_id, "read", filters=NotificationFilter(state="unread"))
 
     # ------------------------------------------------------------------
     # Channel dispatch
@@ -434,11 +455,14 @@ class NotificationService:
         event_type: str,
         payload: NotificationPayload,
         skip_channels: Collection[str] = (),
+        reason: str = NotificationReason.WATCHING,
+        journal_id: int | None = None,
     ) -> set[str]:
         """Dispatch a notification to all enabled and configured channels for a user.
 
         Channels in *skip_channels* (``"in_app"`` included) are left out.
-        Returns the keys of the channels the notification went to.
+        The in-app row gets the kind of *event_type* and *reason*. Returns the
+        keys of the channels the notification went to.
         """
         delivered: set[str] = set()
         prefs = await self._get_prefs(session, user.id, project_id, event_type)
@@ -448,13 +472,12 @@ class NotificationService:
             await self.create_notification(
                 session,
                 user_id=user.id,
-                event_type=payload.event_type,
-                entity_type=payload.entity_type,
-                entity_id=payload.entity_id,
+                kind=kind_for_event(payload.event_type),
+                reason=reason,
                 project_id=payload.project_id,
+                issue_id=payload.entity_id,
                 actor_id=payload.actor_id,
-                title=payload.title,
-                body=payload.body_plain,
+                journal_id=journal_id,
             )
             delivered.add("in_app")
 
@@ -643,39 +666,31 @@ class NotificationService:
         project_id: int,
         event_type: str,
     ) -> dict:
-        """Resolve notification preferences for a (user, project, event_type).
+        """Resolve the channels of the preference category *event_type* belongs to.
 
-        Returns the ``channels`` JSONB dict from the preference record.
-        Empty dict means all channels are enabled (default).
+        Returns ``{"in_app": bool, "email": bool}`` from the preference row, or
+        an empty dict when there is none (every channel enabled).
 
         Lookup order:
-        1. Project-specific preference for (user, project, event_type)
-        2. Global preference for (user, None, event_type)
+        1. Project-specific preference for (user, project, category)
+        2. Global preference for (user, None, category)
         3. Default: {} (all enabled)
+
+        Interim: the preferences issue brings the per-category defaults.
         """
-        # Check project-specific first
-        result = await session.execute(
-            select(NotificationPreference).where(
-                NotificationPreference.user_id == user_id,
-                NotificationPreference.project_id == project_id,
-                NotificationPreference.event_type == event_type,
+        category = category_for(kind_for_event(event_type))
+        for project_clause in (
+            NotificationPreference.project_id == project_id,
+            NotificationPreference.project_id.is_(None),
+        ):
+            result = await session.execute(
+                select(NotificationPreference).where(
+                    NotificationPreference.user_id == user_id,
+                    project_clause,
+                    NotificationPreference.category == category,
+                )
             )
-        )
-        pref = result.scalar_one_or_none()
-        if pref is not None:
-            return pref.channels
-
-        # Check global preference
-        result = await session.execute(
-            select(NotificationPreference).where(
-                NotificationPreference.user_id == user_id,
-                NotificationPreference.project_id.is_(None),
-                NotificationPreference.event_type == event_type,
-            )
-        )
-        pref = result.scalar_one_or_none()
-        if pref is not None:
-            return pref.channels
-
-        # Default: all enabled
+            pref = result.scalar_one_or_none()
+            if pref is not None:
+                return {"in_app": pref.in_app, "email": pref.email}
         return {}

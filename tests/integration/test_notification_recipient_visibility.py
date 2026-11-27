@@ -136,9 +136,7 @@ def _emailed(delay: MagicMock) -> set[str]:
 
 
 async def _notified(db: AsyncSession, issue: Issue) -> set[int]:
-    rows = await db.execute(
-        select(Notification.user_id).where(Notification.entity_type == "issue", Notification.entity_id == issue.id)
-    )
+    rows = await db.execute(select(Notification.user_id).where(Notification.issue_id == issue.id))
     return set(rows.scalars().all())
 
 
