@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -20,6 +20,7 @@ from specivo.core.notification_templates import (
     ASSIGNMENT_IN_APP_TITLE,
     COMMENT_EMAIL_LEAD,
     COMMENT_IN_APP_TITLE,
+    EMAIL_ATTACHED_FILES,
     EMAIL_VIEW_COMMENT,
     EMAIL_VIEW_ISSUE,
     ISSUE_UPDATED_EMAIL_LEAD,
@@ -191,17 +192,25 @@ class NotificationService:
         actor: User,
         *,
         mentioned_user_ids: Iterable[int] = (),
+        attachment_names: Sequence[str] = (),
     ) -> None:
         """Notify about a new comment: the people it mentions, then the assignee and the watchers.
 
         Each user hears about the comment once per channel. Someone who is
         mentioned and also watches (or is assigned) gets the mention; a channel
         their mention preferences turned off still carries the comment
-        notification when their comment preferences allow it.
+        notification when their comment preferences allow it. The mail names
+        *attachment_names*, the files sent with the comment.
         """
         occurred_at = utcnow()
         delivered = await self.notify_mentions(
-            session, issue, journal, mentioned_user_ids, actor, occurred_at=occurred_at
+            session,
+            issue,
+            journal,
+            mentioned_user_ids,
+            actor,
+            occurred_at=occurred_at,
+            attachment_names=attachment_names,
         )
 
         candidates = [issue.assigned_to_id] if issue.assigned_to_id else []
@@ -214,7 +223,12 @@ class NotificationService:
                 issue=issue,
                 event_type="comment",
                 build=lambda recipient: self._build_comment_payload(
-                    issue=issue, journal=journal, actor=actor, recipient=recipient, occurred_at=occurred_at
+                    issue=issue,
+                    journal=journal,
+                    actor=actor,
+                    recipient=recipient,
+                    occurred_at=occurred_at,
+                    attachment_names=attachment_names,
                 ),
                 skip_channels=delivered.get(user.id, set()),
             )
@@ -228,6 +242,7 @@ class NotificationService:
         actor: User,
         *,
         occurred_at: datetime | None = None,
+        attachment_names: Sequence[str] = (),
     ) -> Delivered:
         """Tell the users in *user_ids* that *actor* mentioned them in *journal*.
 
@@ -244,7 +259,12 @@ class NotificationService:
                 issue=issue,
                 event_type="mention",
                 build=lambda recipient: self._build_mention_payload(
-                    issue=issue, journal=journal, actor=actor, recipient=recipient, occurred_at=when
+                    issue=issue,
+                    journal=journal,
+                    actor=actor,
+                    recipient=recipient,
+                    occurred_at=when,
+                    attachment_names=attachment_names,
                 ),
             )
         return delivered
@@ -511,6 +531,7 @@ class NotificationService:
         actor: User,
         recipient: User | None = None,
         occurred_at: datetime | None = None,
+        attachment_names: Sequence[str] = (),
     ) -> NotificationPayload:
         return self._build_issue_payload(
             event_type="comment",
@@ -521,6 +542,7 @@ class NotificationService:
             lead=COMMENT_EMAIL_LEAD,
             title=COMMENT_IN_APP_TITLE,
             journal=journal,
+            attachment_names=attachment_names,
         )
 
     def _build_mention_payload(
@@ -531,6 +553,7 @@ class NotificationService:
         actor: User,
         recipient: User | None = None,
         occurred_at: datetime | None = None,
+        attachment_names: Sequence[str] = (),
     ) -> NotificationPayload:
         return self._build_issue_payload(
             event_type="mention",
@@ -541,6 +564,7 @@ class NotificationService:
             lead=MENTION_EMAIL_LEAD,
             title=MENTION_IN_APP_TITLE,
             journal=journal,
+            attachment_names=attachment_names,
         )
 
     def _build_issue_payload(
@@ -554,6 +578,7 @@ class NotificationService:
         lead: LazyString,
         title: LazyString,
         journal: Journal | None = None,
+        attachment_names: Sequence[str] = (),
     ) -> NotificationPayload:
         """One recipient's notification about *issue*: in-app title and body, and the mail.
 
@@ -577,6 +602,8 @@ class NotificationService:
                 occurred_at or utcnow(), getattr(recipient, "timezone", None), get_locale()
             ),
             "comment_text": comment_text,
+            "attachment_names": list(attachment_names),
+            "attachments_label": str(EMAIL_ATTACHED_FILES),
             "url": url,
             "link_label": str(EMAIL_VIEW_COMMENT if journal is not None else EMAIL_VIEW_ISSUE),
         }
@@ -589,8 +616,9 @@ class NotificationService:
             actor_name=actor.display_name,
             actor_id=actor.id,
             title=str(title.format(**ctx)),
-            # The in-app body under the title: the comment, else the issue subject.
-            body_plain=(comment_text or "") if journal is not None else issue.subject,
+            # The in-app body under the title: the comment (or, for one made of
+            # files alone, their names), else the issue subject.
+            body_plain=(comment_text or ", ".join(attachment_names)) if journal is not None else issue.subject,
             body_html=_render_email("issue_event.html", **mail),
             body_text=_render_email("issue_event.txt", **mail),
             issue_key=issue.display_key,

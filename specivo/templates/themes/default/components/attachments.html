@@ -1,0 +1,166 @@
+{# Shared attachment markup: the image lightbox, the file tiles under comments
+   and the comment composer.
+
+   The lightbox is bound to an Alpine ``lightbox`` object ({url, name, size})
+   of the surrounding component: the issue and wiki Attachments sections
+   (spAttachmentsComponent) and the comment tiles (attachmentGallery /
+   commentForm) all render it from here. #}
+
+{% macro attachment_lightbox() %}
+<template x-if="lightbox">
+  <div class="lightbox" data-testid="attachment-lightbox" @click="lightbox = null" @keydown.escape.window="lightbox = null">
+    <button type="button" class="lightbox-close" aria-label="{{ _('Close') }}" @click="lightbox = null">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+    <img :src="lightbox.url" :alt="lightbox.name" @click.stop>
+    <div class="lightbox-info" x-text="lightbox.name + '  ·  ' + lightbox.size"></div>
+  </div>
+</template>
+{% endmacro %}
+
+{# One file tile: a cropped thumbnail for an image (opens the lightbox), else a
+   badge with the extension (downloads). ``tile`` comes from
+   specivo.web.comment_files.attachment_tile. With ``removable`` (the edit
+   composer) the tile carries a toggle that marks the file for removal. #}
+{% macro attachment_tile(tile, user, removable=False) %}
+{% set date_label = tile.created_at | localdt(user.timezone, 'yMMMd') %}
+<div class="sp-att-tile{% if tile.is_image %} sp-att-tile-image{% endif %}"
+     data-testid="comment-attachment"
+     data-attachment-id="{{ tile.id }}"
+     {% if removable %}:class="{ 'sp-att-tile-removed': isRemoved({{ tile.id }}) }"{% endif %}>
+  {% if tile.is_image %}
+  <button type="button" class="sp-att-tile-open" title="{{ tile.filename }}"
+          data-url="{{ base }}{{ tile.download_url }}"
+          data-name="{{ tile.filename }}"
+          data-size="{{ tile.filesize | filesizeformat }}"
+          @click="openLightboxFrom($el)">
+    <span class="sp-att-tile-preview">
+      <img src="{{ base }}{{ tile.thumbnail_url }}" alt="{{ tile.filename }}" loading="lazy" @error="thumbFailed($event)">
+      <span class="file-icon generic sp-att-tile-fallback">{{ tile.ext_label or _('FILE') }}</span>
+    </span>
+    <span class="sp-att-tile-name">{{ tile.filename }}</span>
+    <span class="sp-att-tile-date">{{ date_label }}</span>
+  </button>
+  {% else %}
+  <a class="sp-att-tile-open" href="{{ base }}{{ tile.download_url }}" download title="{{ tile.filename }}">
+    <span class="sp-att-tile-preview">
+      <span class="file-icon {{ tile.icon_class }}">{{ tile.ext_label or _('FILE') }}</span>
+    </span>
+    <span class="sp-att-tile-name">{{ tile.filename }}</span>
+    <span class="sp-att-tile-date">{{ date_label }}</span>
+  </a>
+  {% endif %}
+  {% if removable %}
+  <button type="button" class="sp-att-tile-remove" data-testid="comment-attachment-remove"
+          :aria-pressed="isRemoved({{ tile.id }}) ? 'true' : 'false'"
+          :title="isRemoved({{ tile.id }}) ? msgKeep : msgRemove"
+          @click="toggleRemove({{ tile.id }})">
+    <svg x-show="!isRemoved({{ tile.id }})" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    <svg x-show="isRemoved({{ tile.id }})" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+  </button>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{# The row of tiles under a comment's text, with its own lightbox. #}
+{% macro attachment_tiles(tiles, user) %}
+<div class="sp-att-gallery" x-data="attachmentGallery()">
+  <div class="sp-att-tiles" data-testid="comment-attachments">
+    {% for tile in tiles %}{{ attachment_tile(tile, user) }}{% endfor %}
+  </div>
+  {{ attachment_lightbox() }}
+</div>
+{% endmacro %}
+
+{# The comment composer: text, a paperclip, drag and drop and pasted images.
+   ``mode`` is "create" (a new comment under the activity) or "edit" (an
+   existing comment ``journal``, with its ``tiles``). Edit mode lives inside
+   an element whose Alpine scope has ``editing``; Cancel sets it to false. #}
+{% macro comment_composer(issue, limits, mode='create', journal=none, tiles=[], user=none) %}
+{% set config = {
+  'displayKey': issue.display_key,
+  'mode': mode,
+  'journalId': journal.id if journal else none,
+  'maxBytes': limits.maxBytes,
+  'maxFiles': limits.maxFiles,
+  'existingCount': tiles | length,
+  'allowedTypes': limits.allowedTypes,
+} %}
+<div class="comment-form sp-composer"
+     data-testid="{{ 'comment-composer' if mode == 'create' else 'comment-edit-composer' }}"
+     x-data='commentForm({{ config | tojson }})'
+     :class="{ 'sp-composer-dragover': dragging }"
+     data-msg-too-large="{% trans size=limits.maxBytes // (1024 * 1024) %}Larger than %(size)s MB{% endtrans %}"
+     data-msg-blocked-type="{{ _('This file type is not allowed') }}"
+     data-msg-too-many="{% trans count=limits.maxFiles %}A comment can carry at most %(count)s files.{% endtrans %}"
+     data-msg-remove="{{ _('Remove this file') }}"
+     data-msg-keep="{{ _('Keep this file') }}"
+     data-msg-empty="{{ _('Write a comment or attach a file.') }}"
+     data-msg-failed="{{ _('Saving the comment failed.') }}"
+     data-msg-connect-failed="{{ _('Unable to connect.') }}"
+     data-msg-file-label="{{ _('FILE') }}"
+     @dragover.prevent="dragging = true"
+     @dragleave.self="dragging = false"
+     @drop.prevent="onDrop($event)">
+  <label class="sp-visually-hidden" for="composer-text-{{ journal.id if journal else 'new' }}">{% if mode == 'create' %}{% trans %}Comment{% endtrans %}{% else %}{% trans %}Edit comment{% endtrans %}{% endif %}</label>
+  {# In edit mode the text is loaded from the API when the editor opens, so
+     the page does not carry every editable comment twice. #}
+  <textarea id="composer-text-{{ journal.id if journal else 'new' }}" x-model="notes" @paste="onPaste($event)" :disabled="loading"
+            placeholder="{{ _('Write a comment (Markdown supported)...') }}"></textarea>
+
+  {% if tiles %}
+  <div class="sp-att-tiles sp-composer-files" data-testid="comment-edit-files">
+    {% for tile in tiles %}{{ attachment_tile(tile, user, removable=True) }}{% endfor %}
+  </div>
+  {{ attachment_lightbox() }}
+  {% endif %}
+
+  <template x-if="pending.length > 0">
+    <div class="sp-att-tiles sp-composer-files" data-testid="comment-pending-files">
+      <template x-for="p in pending" :key="p.key">
+        <div class="sp-att-tile sp-att-tile-pending" :class="{ 'sp-att-tile-error': p.error }" :title="p.name" data-testid="comment-pending-file">
+          <span class="sp-att-tile-open">
+            <span class="sp-att-tile-preview">
+              <template x-if="p.preview"><img :src="p.preview" alt=""></template>
+              <template x-if="!p.preview"><span class="file-icon" :class="p.iconClass" x-text="p.extLabel"></span></template>
+            </span>
+            <span class="sp-att-tile-name" x-text="p.name"></span>
+            <span class="sp-att-tile-date" x-text="p.error || p.sizeLabel"></span>
+          </span>
+          <button type="button" class="sp-att-tile-remove" title="{{ _('Remove this file') }}" aria-label="{{ _('Remove this file') }}" @click="removePending(p.key)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </template>
+    </div>
+  </template>
+
+  <template x-if="submitting && hasUploads">
+    <div class="upload-progress sp-composer-progress" data-testid="comment-upload-progress">
+      <span class="upload-progress-name">{% trans %}Uploading{% endtrans %}</span>
+      <div class="upload-progress-bar"><div class="upload-progress-fill" :style="'width:' + progress + '%'"></div></div>
+      <span class="sp-composer-progress-pct" x-text="progress + '%'"></span>
+    </div>
+  </template>
+  <div class="form-error sp-composer-error" role="alert" x-show="error" x-cloak x-text="error" data-testid="comment-composer-error"></div>
+
+  <div class="comment-form-footer">
+    <div class="sp-composer-tools">
+      <button type="button" class="sp-btn sp-btn-ghost sp-composer-attach" data-testid="comment-attach-button"
+              title="{{ _('Attach files') }}" aria-label="{{ _('Attach files') }}" @click="$refs.fileInput.click()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+      </button>
+      <input type="file" multiple hidden x-ref="fileInput" data-testid="comment-file-input" @change="onFileInput($event)">
+      <span class="hint">{% trans %}Supports Markdown. Use @username to mention. Drop or paste files to attach them.{% endtrans %}</span>
+    </div>
+    <div class="sp-composer-actions">
+      {% if mode == 'edit' %}
+      <button type="button" class="sp-btn sp-btn-ghost" @click="reset(); editing = false">{% trans %}Cancel{% endtrans %}</button>
+      {% endif %}
+      <button type="button" class="sp-btn sp-btn-primary" data-testid="comment-submit" :disabled="!canSubmit" @click="submit()">
+        {% if mode == 'create' %}{% trans %}Comment{% endtrans %}{% else %}{% trans %}Save{% endtrans %}{% endif %}
+      </button>
+    </div>
+  </div>
+</div>
+{% endmacro %}

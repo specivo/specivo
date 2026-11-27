@@ -1,5 +1,7 @@
 {# Attachments tab partial — rendered via htmx when tab opens.
-   Expects: issue, issue_attachments (list of dicts; tojson escapes < > & '). #}
+   Expects: issue, issue_attachments (list of dicts; tojson escapes < > & ').
+   A file of a comment carries ``comment`` ({journal_id, sequence}). #}
+{% from "components/attachments.html" import attachment_lightbox %}
 <script type="application/json" id="att-data-issue-{{ issue.id }}">{{ issue_attachments | tojson }}</script>
 <div class="attachments-section" style="margin-top:0"
      x-data="issueAttachments({ containerId: {{ issue.id }}, dataElementId: 'att-data-issue-{{ issue.id }}' })"
@@ -7,7 +9,8 @@
      data-msg-upload-failed="{{ _('Upload failed') }}"
      data-msg-connect-failed="{{ _('Unable to connect.') }}"
      data-msg-file-label="{{ _('FILE') }}"
-     data-msg-uploaded-by="{{ _('Uploaded by %(name)s, %(date)s') }}">
+     data-msg-uploaded-by="{{ _('Uploaded by %(name)s, %(date)s') }}"
+     data-msg-on-comment="{{ _('On comment #%(number)s') }}">
   <div class="attachments-header">
     <div class="attachments-title">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
@@ -49,10 +52,14 @@
     <div class="attachment-images">
       <template x-for="att in images" :key="att.id">
         <div class="attachment-thumb" @click="openLightbox(att)">
-          <img :src="'{{ base }}/api/v1/attachments/' + att.id + '/download/'" :alt="att.filename">
+          <img :src="'{{ base }}/api/v1/attachments/' + att.id + '/thumbnail/'" :alt="att.filename" loading="lazy">
           <div class="attachment-thumb-overlay">
             <span class="attachment-thumb-name" x-text="att.filename"></span>
           </div>
+          <template x-if="att.comment">
+            <a class="sp-att-comment-badge" :href="'#journal-' + att.comment.journal_id" @click.stop
+               x-text="commentLabel(att)" data-testid="attachment-comment-label"></a>
+          </template>
           <div class="attachment-thumb-actions">
             <button class="thumb-action" title="{{ _('Copy markdown link') }}" @click.stop="copyLink(att)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
@@ -82,6 +89,10 @@
             <div class="file-meta">
               <span x-text="formatSize(att.filesize)"></span>
               <span x-text="uploadedBy(att)"></span>
+              <template x-if="att.comment">
+                <a class="sp-att-comment-link" :href="'#journal-' + att.comment.journal_id"
+                   x-text="commentLabel(att)" data-testid="attachment-comment-label"></a>
+              </template>
             </div>
           </div>
           <div class="file-actions">
@@ -111,15 +122,7 @@
   </template>
 
   {# Lightbox #}
-  <template x-if="lightbox">
-    <div class="lightbox" @click="lightbox = null" @keydown.escape.window="lightbox = null">
-      <button class="lightbox-close" @click="lightbox = null">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-      <img :src="lightbox.url" :alt="lightbox.name" @click.stop>
-      <div class="lightbox-info" x-text="lightbox.name + '  ·  ' + lightbox.size"></div>
-    </div>
-  </template>
+  {{ attachment_lightbox() }}
 
   {# Delete confirmation #}
   <template x-if="deleteTarget">

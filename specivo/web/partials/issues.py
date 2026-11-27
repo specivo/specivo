@@ -6,10 +6,13 @@ from typing import TYPE_CHECKING, cast
 
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import HTMLResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
+from specivo.models.attachment import Attachment
 from specivo.services.activity_lookups import activity_lookup_maps
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version
@@ -17,6 +20,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
+from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
 from specivo.web.thread_tree import build_thread_tree
 
@@ -170,11 +174,14 @@ async def issue_activity_partial(
         sprint_id=issue.sprint_id,
     )
 
+    comment_files = await comment_files_context(db, user, journals)
+
     templates = get_templates()
     return templates.TemplateResponse(
         request,
         "pages/issues/_activity.html",
         context={
+            **comment_files,
             "issue": issue,
             "journals": journals,
             "thread_tree": thread_tree,
@@ -222,6 +229,24 @@ async def issue_attachments_partial(
 
     attachments = await _issue_svc.list_attachments(db, issue.id)
 
+    # The files of the issue's comments are listed too, each labelled with its
+    # comment: those the reader may open (no private note's, unless admin).
+    journals = await _journal_svc.list_for_issue(
+        db,
+        issue.id,
+        include_private=await _journal_svc.can_view_private_notes(db, user, issue.project_id),
+        own_private_of=user.id,
+    )
+    sequence_of = {j.id: j.sequence for j in journals}
+    comment_files = await _attachment_svc.comment_attachments(db, journals, user)
+    if comment_files:
+        ids = [a.id for files in comment_files.values() for a in files]
+        loaded = await db.execute(
+            select(Attachment).where(Attachment.id.in_(ids)).options(selectinload(Attachment.author))
+        )
+        attachments = [*attachments, *loaded.scalars().all()]
+        attachments.sort(key=lambda a: (a.created_at, a.id), reverse=True)
+
     # Rendered with ``| tojson`` in the template, which escapes ``<``, ``>``
     # and ``&``: file names and display names are user input.
     issue_attachments = [
@@ -235,6 +260,11 @@ async def issue_attachments_partial(
                 "name": att.author.display_name or att.author.login,
             },
             "created_at": att.created_at.isoformat() if att.created_at else None,
+            "comment": (
+                {"journal_id": att.container_id, "sequence": sequence_of.get(att.container_id)}
+                if att.container_type == "Journal"
+                else None
+            ),
         }
         for att in attachments
     ]

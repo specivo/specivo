@@ -7,9 +7,10 @@ import logging
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -88,6 +89,23 @@ def _truncate_for_storage(value: str | None) -> str | None:
     if value is None or len(value) <= _STRUCTURED_VALUE_MAX_CHARS:
         return value
     return value[: _STRUCTURED_VALUE_MAX_CHARS - 3] + "..."
+
+
+def comment_clause() -> ColumnElement[bool]:
+    """SQL condition on ``Journal`` for an entry that is a comment.
+
+    A comment has a non-blank ``notes`` body, or files attached to it (a
+    comment may consist of files alone). An entry recording only field
+    changes is not one.
+    """
+    from specivo.models.attachment import Attachment
+
+    has_files = (
+        select(Attachment.id)
+        .where(Attachment.container_type == "Journal", Attachment.container_id == Journal.id)
+        .exists()
+    )
+    return or_(and_(Journal.notes.is_not(None), func.length(func.trim(Journal.notes)) > 0), has_files)
 
 
 class JournalService:
@@ -324,24 +342,26 @@ class JournalService:
         user: User,
         attachment_id: int,
         filename: str,
+        journal: Journal | None = None,
     ) -> Journal:
-        """Record that a file was removed from *issue*.
+        """Record that a file was removed from *issue* (or one of its comments), in *journal* or a new one.
 
         The attachment row goes with the file, so the detail keeps the file
         name (``old_value``) for history to show; ``prop_key`` keeps the id.
+        Pass *journal* to record several changes saved together in one entry.
         """
-        sequence = await self._next_sequence(session, issue.id)
-        journal = Journal(
-            issue_id=issue.id,
-            wiki_page_id=None,
-            project_id=issue.project_id,
-            user_id=user.id,
-            notes=None,
-            is_private=False,
-            sequence=sequence,
-        )
-        session.add(journal)
-        await session.flush()
+        if journal is None:
+            journal = Journal(
+                issue_id=issue.id,
+                wiki_page_id=None,
+                project_id=issue.project_id,
+                user_id=user.id,
+                notes=None,
+                is_private=False,
+                sequence=await self._next_sequence(session, issue.id),
+            )
+            session.add(journal)
+            await session.flush()
 
         session.add(
             JournalDetail(
@@ -494,6 +514,22 @@ class JournalService:
         await emit_issue_commented(session, issue, journal, user)
         return journal
 
+    async def edit_comment(self, session: AsyncSession, journal: Journal, user: User, notes: str) -> Journal:
+        """Replace the text of comment *journal*, marking it edited by *user*.
+
+        The caller checks the right to edit it. Unchanged text leaves the
+        comment as it was, so saving only file changes does not mark the text
+        edited.
+        """
+        check_markdown_length(notes, "notes")
+        if (journal.notes or "") == notes:
+            return journal
+        journal.notes = notes
+        journal.edited_at = utcnow()
+        journal.edited_by_id = user.id
+        await session.flush()
+        return journal
+
     async def can_view_private_notes(self, session: AsyncSession, user: User, project_id: int) -> bool:
         """Whether *user* may read every private note of project *project_id*.
 
@@ -589,15 +625,14 @@ class JournalService:
         return journal
 
     async def count_comments(self, session: AsyncSession, issue_id: int) -> int:
-        """Count journals for an issue that have a non-empty ``notes`` body.
+        """Count the comments of an issue (see :func:`comment_clause`).
 
-        Pure field-change journals (``notes`` NULL or empty) are excluded —
-        only real user comments are counted.
+        Pure field-change journals are excluded — only real user comments,
+        with text or with files, are counted.
         """
         stmt = select(func.count(Journal.id)).where(
             Journal.issue_id == issue_id,
-            Journal.notes.is_not(None),
-            func.length(func.trim(Journal.notes)) > 0,
+            comment_clause(),
             Journal.is_private.is_(False),
         )
         result = await session.execute(stmt)
@@ -614,8 +649,8 @@ class JournalService:
     ) -> tuple[list[Journal], int]:
         """Return a page of comment journals for an issue plus total count.
 
-        Filters to journals with a non-empty ``notes`` body (real comments,
-        not pure field-change entries), or with *include_changes* to every
+        Filters to comments (:func:`comment_clause`: a non-empty ``notes``
+        body or files attached, not pure field-change entries), or with *include_changes* to every
         entry that is not private, field changes included. Eagerly loads the
         author, and the field changes with *include_changes*.
 
@@ -626,7 +661,7 @@ class JournalService:
 
         base_where: tuple[Any, ...] = (Journal.issue_id == issue_id, Journal.is_private.is_(False))
         if not include_changes:
-            base_where += (Journal.notes.is_not(None), func.length(func.trim(Journal.notes)) > 0)
+            base_where += (comment_clause(),)
 
         total_stmt = select(func.count(Journal.id)).where(*base_where)
         total = int((await session.execute(total_stmt)).scalar_one())

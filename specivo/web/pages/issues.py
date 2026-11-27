@@ -41,6 +41,7 @@ from specivo.services.saved_filter_service import SavedFilterService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import order_versions
+from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import (
     IssueForReader,
     ProjectForReader,
@@ -697,6 +698,7 @@ async def issue_detail(
     window = _activity_window(user, all_journals, activity_page)
     journals = window["journals"]
     controls = await _member_controls(db, user, issue, journals, sidebar["issue_schemas"])
+    comment_files = await comment_files_context(db, user, journals)
 
     # Resolve which KEY-123 references in the rendered text are issues the
     # reader may see (anonymous visitors by the anonymous rules), so the
@@ -755,6 +757,7 @@ async def issue_detail(
             "agent_session_count": agent_session_count,
             "issue_tags": sidebar["issue_tags"],
             **controls,
+            **comment_files,
             "metadata_value_names": value_names,
             # Computed metadata is derived from the project's configuration,
             # which is not part of what an anonymous visitor may read.

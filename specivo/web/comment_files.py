@@ -1,0 +1,84 @@
+"""The files under issue comments: tiles for the activity feed and the composer's limits."""
+
+from __future__ import annotations
+
+from pathlib import PurePath
+from typing import TYPE_CHECKING, Any
+
+from specivo.core.config import get_settings
+from specivo.services.attachment_service import ALLOWED_CONTENT_TYPES, AttachmentService
+from specivo.services.comment_service import MAX_FILES_PER_COMMENT, CommentService
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.attachment import Attachment
+    from specivo.models.journal import Journal
+    from specivo.models.user import User
+
+_attachments = AttachmentService()
+_comments = CommentService()
+
+# File extension -> colour class of the ``.file-icon`` badge, as the
+# attachments component (frontend/js/components/attachments.js) maps them.
+_ICON_CLASSES: dict[str, str] = {
+    "pdf": "pdf",
+    "doc": "doc",
+    "docx": "doc",
+    "xls": "xls",
+    "xlsx": "xls",
+    "csv": "xls",
+    "zip": "zip",
+    "gz": "zip",
+    "tar": "zip",
+    "7z": "zip",
+    "rar": "zip",
+    "txt": "txt",
+    "md": "txt",
+    "json": "txt",
+    "yml": "txt",
+    "yaml": "txt",
+}
+
+
+def attachment_tile(attachment: Attachment) -> dict[str, Any]:
+    """What a tile shows for one file: a thumbnail for an image, else a badge with the extension."""
+    ext = PurePath(attachment.filename).suffix.lstrip(".").lower()
+    return {
+        "id": attachment.id,
+        "filename": attachment.filename,
+        "filesize": attachment.filesize,
+        "created_at": attachment.created_at,
+        "is_image": AttachmentService.has_thumbnail(attachment),
+        "download_url": AttachmentService.download_url(attachment.id),
+        "thumbnail_url": AttachmentService.thumbnail_url(attachment.id),
+        "ext_label": ext[:4].upper(),
+        "icon_class": _ICON_CLASSES.get(ext, "generic"),
+    }
+
+
+def composer_limits() -> dict[str, Any]:
+    """The limits the comment composer checks a file against before sending it."""
+    return {
+        "maxBytes": get_settings().attachment_max_size_mb * 1024 * 1024,
+        "maxFiles": MAX_FILES_PER_COMMENT,
+        "allowedTypes": sorted(ALLOWED_CONTENT_TYPES),
+    }
+
+
+async def comment_files_context(db: AsyncSession, user: User, journals: Sequence[Journal]) -> dict[str, Any]:
+    """Template context for the comments in *journals*: their file tiles and which ones *user* may edit.
+
+    ``comment_files`` maps a journal id to its tiles (files *user* may open),
+    ``editable_comment_ids`` holds the comments *user* may edit, and
+    ``comment_limits`` the composer's limits.
+    """
+    files = await _attachments.comment_attachments(db, journals, user)
+    comments = [j for j in journals if (j.notes or "").strip() or j.id in files]
+    return {
+        "comment_files": {jid: [attachment_tile(a) for a in atts] for jid, atts in files.items()},
+        "editable_comment_ids": await _comments.editable_ids(db, user, comments),
+        "comment_limits": composer_limits(),
+    }

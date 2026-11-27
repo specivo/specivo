@@ -1,0 +1,228 @@
+"""CommentService: issue comments that carry files.
+
+A comment and the files sent with it are saved in one transaction: the
+comment row, the attachment rows (``container_type="Journal"``) and their
+history details. Files are written to disk as they are read; when anything
+fails before the transaction commits, the files written so far are removed
+again, so a failed submit leaves no file behind.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from sqlalchemy import select
+
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.i18n import gettext as _
+from specivo.models.attachment import Attachment
+from specivo.models.journal import Journal
+from specivo.services.attachment_service import AttachmentService
+from specivo.services.journal_service import JournalService
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from fastapi import Request, UploadFile
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.issue import Issue
+    from specivo.models.user import User
+
+logger = logging.getLogger(__name__)
+
+#: Most files one comment save may carry.
+MAX_FILES_PER_COMMENT = 20
+
+
+@dataclass
+class CommentSave:
+    """The comment a save wrote, and the files it added and removed."""
+
+    journal: Journal
+    added: list[Attachment] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+
+class CommentService:
+    """Create and edit issue comments together with their files."""
+
+    def __init__(self) -> None:
+        self._attachments = AttachmentService()
+        self._journals = JournalService()
+
+    async def can_edit(self, session: AsyncSession, user: User, journal: Journal) -> bool:
+        """Whether *user* may edit comment *journal*: its text and its files.
+
+        ``edit_notes``, or ``edit_own_notes`` on their own comment, the rule
+        that decides who may add files to it (admins pass).
+        """
+        if user.is_anonymous or journal.issue_id is None:
+            return False
+        return await self._attachments.can_attach_to_container(session, user, "Journal", journal.id)
+
+    async def editable_ids(self, session: AsyncSession, user: User, journals: Sequence[Journal]) -> set[int]:
+        """The ids of the comments among *journals* that *user* may edit."""
+        if user.is_anonymous:
+            return set()
+        return {j.id for j in journals if await self.can_edit(session, user, j)}
+
+    async def create(
+        self,
+        session: AsyncSession,
+        issue: Issue,
+        user: User,
+        notes: str,
+        files: Sequence[UploadFile],
+        *,
+        reply_to_id: int | None = None,
+        api_key_id: int | None = None,
+        request: Request | None = None,
+    ) -> CommentSave:
+        """Add a comment with *files* to *issue*.
+
+        The comment needs text or at least one file. Each file is recorded in
+        the comment's own history entry. The caller checks the right to
+        comment, and commits.
+
+        Raises ``ValidationError`` for an empty comment, too many files, or a
+        file refused by size or type (named in the message).
+        """
+        files = [f for f in files if f.filename]
+        self._check_count(len(files))
+        if not notes.strip() and not files:
+            raise ValidationError(_("Write a comment or attach a file."), field="notes")
+
+        journal = await self._journals.add_comment(
+            session, issue, user, notes, api_key_id=api_key_id, reply_to_id=reply_to_id
+        )
+        save = CommentSave(journal=journal)
+        await self._add_files(session, journal, user, files, save, history_id=journal.id, request=request)
+        return save
+
+    async def edit(
+        self,
+        session: AsyncSession,
+        issue: Issue,
+        journal: Journal,
+        user: User,
+        *,
+        notes: str | None,
+        files: Sequence[UploadFile] = (),
+        remove_attachment_ids: Sequence[int] = (),
+        request: Request | None = None,
+    ) -> CommentSave:
+        """Change comment *journal*: its text (when *notes* is not None), add *files*, remove files.
+
+        The caller checks :meth:`can_edit`. Removing a file someone else
+        attached takes the right to change it (``AttachmentService.can_change_attachment``),
+        ``PermissionDeniedError`` otherwise; an id that is not a file of this
+        comment is ``NotFoundError``. The file changes are recorded in the
+        issue's history in one new entry. The comment must keep text or a
+        file (``ValidationError``).
+        """
+        if journal.issue_id != issue.id:
+            raise NotFoundError(f"Journal {journal.id} not found on this issue")
+        files = [f for f in files if f.filename]
+
+        current = await self._attachments.list_for_container(session, "Journal", journal.id)
+        by_id = {a.id: a for a in current}
+        to_remove: list[Attachment] = []
+        for attachment_id in dict.fromkeys(remove_attachment_ids):
+            attachment = by_id.get(attachment_id)
+            if attachment is None:
+                raise NotFoundError(f"Attachment {attachment_id} not found on this comment")
+            if not await self._attachments.can_change_attachment(session, user, attachment):
+                raise PermissionDeniedError(_("You do not have permission to change this file."))
+            to_remove.append(attachment)
+
+        self._check_count(len(current) - len(to_remove) + len(files))
+        text = (journal.notes or "") if notes is None else notes
+        if not text.strip() and len(current) == len(to_remove) and not files:
+            raise ValidationError(_("Write a comment or attach a file."), field="notes")
+
+        if notes is not None:
+            await self._journals.edit_comment(session, journal, user, notes)
+
+        # New files first: a file refused by size or type then fails the save
+        # before any file has been removed (a removed file is gone from disk
+        # at once, a rolled-back row would point at nothing).
+        save = CommentSave(journal=journal)
+        history = await self._add_files(session, journal, user, files, save, history_id=None, request=request)
+        for attachment in to_remove:
+            save.removed.append(attachment.filename)
+            history = await self._attachments.delete(session, attachment, user=user, request=request, history=history)
+        return save
+
+    async def _add_files(
+        self,
+        session: AsyncSession,
+        journal: Journal,
+        user: User,
+        files: Sequence[UploadFile],
+        save: CommentSave,
+        *,
+        history_id: int | None,
+        request: Request | None,
+    ) -> Journal | None:
+        """Attach *files* to *journal*; on failure, remove the ones already written.
+
+        *history_id* names the entry the first file's history detail joins
+        (see ``JournalService.upload_journal``); the rest follow the first.
+        Returns the history entry the files were recorded in, if any.
+        """
+        history: Journal | None = None
+        try:
+            for upload in files:
+                try:
+                    uploaded = await self._attachments.upload(
+                        session,
+                        "Journal",
+                        journal.id,
+                        upload,
+                        user,
+                        request=request,
+                        journal_id=history_id,
+                    )
+                except ValueError as exc:
+                    raise ValidationError(f"{upload.filename}: {exc}", field="files") from exc
+                save.added.append(uploaded.attachment)
+                if uploaded.journal is not None:
+                    history = uploaded.journal
+                    history_id = history.id
+        except BaseException:
+            self.discard_files(save.added)
+            raise
+        return history
+
+    def discard_files(self, attachments: Sequence[Attachment]) -> None:
+        """Remove the stored files of *attachments* whose rows will not be committed."""
+        for attachment in attachments:
+            path = self._attachments._file_path(attachment.disk_filename)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("Could not remove uncommitted attachment file %s: %s", path, exc)
+
+    @staticmethod
+    def _check_count(count: int) -> None:
+        if count > MAX_FILES_PER_COMMENT:
+            raise ValidationError(
+                _("A comment can carry at most %(count)s files.") % {"count": MAX_FILES_PER_COMMENT},
+                field="files",
+            )
+
+    async def get_comment(self, session: AsyncSession, issue: Issue, journal_id: int, user: User) -> Journal:
+        """Comment *journal_id* of *issue* that *user* may read, else ``NotFoundError``."""
+        journal = await self._journals.get_readable(session, journal_id, issue.id, user)
+        has_files = await session.scalar(
+            select(Attachment.id)
+            .where(Attachment.container_type == "Journal", Attachment.container_id == journal.id)
+            .limit(1)
+        )
+        if not (journal.notes or "").strip() and has_files is None:
+            # An entry recording field changes only is not a comment.
+            raise NotFoundError(f"Comment {journal_id} not found on this issue")
+        return journal

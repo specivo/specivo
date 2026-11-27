@@ -5,6 +5,9 @@
 {% if comment_text %}
 <blockquote style="margin: 0 0 1em; padding: 0 0 0 12px; border-left: 3px solid #ddd; white-space: pre-wrap;">{{ comment_text }}</blockquote>
 {% endif %}
+{% if attachment_names %}
+<p style="margin: 0 0 1em;">{{ attachments_label }}<br>{% for name in attachment_names %}{{ name }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+{% endif %}
 {% if url %}
 <p><a href="{{ url }}" style="display: inline-block; padding: 8px 16px; background-color: #2563EB; color: #ffffff; text-decoration: none; border-radius: 4px;">{{ link_label }}</a></p>
 {% endif %}

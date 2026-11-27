@@ -1186,11 +1186,13 @@ async def specivo_list_comments(
         Field(description="Also list field-change entries, each change with record names next to ids."),
     ] = False,
 ) -> str:
-    """List comments (notes-only journals) on an issue, paginated.
+    """List comments on an issue, paginated.
 
     Pure field-change journals are excluded; only real user comments are
-    returned. Use specivo_show_issue to see the total count first, then
-    page through with limit/offset. With include_changes=true the whole
+    returned, with text or with files. Each comment lists its attached files
+    you may open: name, size, type, attachment id and download URL. Use
+    specivo_show_issue to see the total count first, then page through with
+    limit/offset. With include_changes=true the whole
     history is listed: each field change as "status_id: New (id 1) ->
     In Progress (id 2)", naming only records you may see.
     """

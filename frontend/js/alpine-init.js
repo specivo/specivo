@@ -34,6 +34,7 @@ import { issueForm } from './components/issue-form';
 import { metadataFieldRenderer } from './components/metadata-field-renderer';
 import { issueMetadataPanel } from './components/issue-metadata-panel';
 import { commentForm } from './components/comment-form';
+import { attachmentGallery } from './components/attachment-gallery';
 import { replyForm } from './components/reply-form';
 import { markdownEditor } from './components/markdown-editor';
 import { descriptionEditor } from './components/description-editor';
@@ -107,6 +108,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('metadataFieldRenderer', metadataFieldRenderer);
   Alpine.data('issueMetadataPanel', issueMetadataPanel);
   Alpine.data('commentForm', commentForm);
+  Alpine.data('attachmentGallery', attachmentGallery);
   Alpine.data('replyForm', replyForm);
   Alpine.data('markdownEditor', markdownEditor);
   Alpine.data('descriptionEditor', descriptionEditor);

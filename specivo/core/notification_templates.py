@@ -38,6 +38,8 @@ MENTION_IN_APP_TITLE = _l("[{issue_key}] {actor_name} mentioned you")
 # --- Link at the end of every issue mail ---
 EMAIL_VIEW_ISSUE = _l("View issue")
 EMAIL_VIEW_COMMENT = _l("View comment")
+# Heads the list of files sent with a comment.
+EMAIL_ATTACHED_FILES = _l("Attached files:")
 
 # --- Password reset ---
 PASSWORD_RESET_EMAIL_SUBJECT = _l("Password reset request")
