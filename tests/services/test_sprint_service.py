@@ -448,19 +448,25 @@ async def test_webhook_only_for_moved_issues(
     assert emitted == [pending.id]
 
 
-async def test_complete_does_not_notify_watchers(
-    db_session: AsyncSession, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+async def test_complete_notifies_the_watchers_of_the_issues_it_moves_on(
+    db_session: AsyncSession, world: dict[str, Any]
 ) -> None:
-    from specivo.services.notification_service import NotificationService
+    from sqlalchemy import select
 
-    calls: list[Any] = []
+    from specivo.models.notification import Notification
+    from specivo.models.watcher import Watcher
+    from tests.factories.user import AdminUserFactory
 
-    async def fake_notify(*args: Any, **kwargs: Any) -> None:
-        calls.append(args)
-
-    monkeypatch.setattr(NotificationService, "notify_watchers", fake_notify)
     sprint, done, pending = await _active_with_issues(db_session, world)
+    watcher = AdminUserFactory.build(login="sfj_watcher", status="active")
+    db_session.add(watcher)
+    await db_session.flush()
+    db_session.add_all([Watcher(issue_id=i.id, user_id=watcher.id) for i in (done, pending)])
+    await db_session.flush()
 
     await _svc.complete_sprint(db_session, sprint, world["user"])
 
-    assert calls == []
+    rows = (await db_session.execute(select(Notification).where(Notification.user_id == watcher.id))).scalars().all()
+    # The done issue stays in the sprint: only the moved one is a change.
+    assert [(r.issue_id, r.kind, r.reason) for r in rows] == [(pending.id, "issue_change", "watching")]
+    assert rows[0].data["events"][0]["changes"] == [{"field": "sprint_id", "old": str(sprint.id), "new": None}]

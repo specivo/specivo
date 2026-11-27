@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -86,17 +85,32 @@ async def test_relations_added_and_removed_over_mcp_are_in_both_histories(db_ses
     assert ("blocked", "MSE-1", None) in await _relation_history(db_session, "MSE-2")
 
 
-async def test_an_mcp_update_notifies_like_a_rest_one(
-    db_session: AsyncSession, w: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assignment, watchers = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(tools._notification_svc, "notify_assignment", assignment)
-    monkeypatch.setattr(tools._notification_svc, "notify_watchers", watchers)
+async def test_an_mcp_update_notifies_like_a_rest_one(db_session: AsyncSession, w: World) -> None:
+    from specivo.models.notification import Notification
+    from specivo.models.watcher import Watcher
 
-    await tools._update_issue(db_session, w.admin, "MSE-1", assigned_to_id=w.other.id, status_id=w.status_id)
+    assignee = AdminUserFactory.build(login="mse_assignee", status="active")
+    watcher = AdminUserFactory.build(login="mse_watcher", status="active")
+    db_session.add_all([assignee, watcher])
+    await db_session.flush()
+    issue = (
+        await db_session.execute(select(Issue).where(Issue.project_key == "MSE", Issue.sequence_number == 1))
+    ).scalar_one()
+    db_session.add(Watcher(issue_id=issue.id, user_id=watcher.id))
+    await db_session.flush()
 
-    assert assignment.await_args.kwargs["new_assignee_id"] == w.other.id
-    assert watchers.await_args.kwargs["event_type"] == "status_change"
+    await tools._update_issue(db_session, w.admin, "MSE-1", assigned_to_id=assignee.id, subject="MSE 1 renamed")
+
+    rows = (
+        await db_session.execute(
+            select(Notification.user_id, Notification.kind, Notification.reason).where(
+                Notification.issue_id == issue.id
+            )
+        )
+    ).all()
+    assert sorted(map(tuple, rows)) == sorted(
+        [(assignee.id, "assignment", "assigned"), (watcher.id, "issue_change", "watching")]
+    )
 
 
 async def test_mcp_audit_rows_name_the_project_and_the_event(db_session: AsyncSession, w: World) -> None:

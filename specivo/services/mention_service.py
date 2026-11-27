@@ -1,53 +1,65 @@
-"""MentionService — parse @mentions and create notification records."""
+"""MentionService: parse @mentions and record who was mentioned in a comment.
+
+Notifying the mentioned users is the notification writer's job
+(:mod:`specivo.services.notification_writer`), from the domain event of the
+comment or of the description change.
+"""
 
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.reaction import Mention
 from specivo.models.user import User
 from specivo.services.anonymous_user_service import real_users_clause
-from specivo.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
 
 # Regex to find @mentions: matches @username where username is alphanumeric, dots, hyphens, underscores
 _MENTION_RE = re.compile(r"@([\w.-]+)")
+#: Distinct logins read from one text; the rest are ignored, so a text cannot make the lookup unbounded.
+MAX_MENTIONS = 100
 
 
 class MentionService:
-    """Service layer for @mention parsing and notification."""
-
-    def __init__(self) -> None:
-        self._notification_service = NotificationService()
+    """Service layer for @mention parsing and records."""
 
     def parse_mentions(self, text: str) -> list[str]:
-        """Extract unique usernames from @mentions in text.
+        """Extract unique usernames from @mentions in text, at most :data:`MAX_MENTIONS`, in text order.
 
         Returns a list of unique usernames (without the @ prefix).
         """
-        return list(dict.fromkeys(_MENTION_RE.findall(text)))
+        logins: dict[str, None] = {}
+        for match in _MENTION_RE.finditer(text):
+            logins.setdefault(match.group(1))
+            if len(logins) >= MAX_MENTIONS:
+                break
+        return list(logins)
 
-    async def mentioned_users(self, session: AsyncSession, text: str | None, actor: User) -> list[User]:
+    async def mentioned_users(self, session: AsyncSession, text: str | None, actor: User | None) -> list[User]:
         """The active, real users named with ``@login`` in *text*, in order of appearance, without *actor*.
 
         Reads nothing when *text* names nobody.
         """
-        usernames = self.parse_mentions(text or "")
-        if not usernames:
+        return await self.users_by_logins(session, self.parse_mentions(text or ""), actor)
+
+    async def users_by_logins(self, session: AsyncSession, logins: Sequence[str], actor: User | None) -> list[User]:
+        """The active, real users with these *logins*, in the order given, without *actor*. One query, or none."""
+        logins = list(dict.fromkeys(logins))[:MAX_MENTIONS]
+        if not logins:
             return []
         result = await session.execute(
-            select(User).where(User.login.in_(usernames), User.status == "active", real_users_clause())
+            select(User).where(User.login.in_(logins), User.status == "active", real_users_clause())
         )
         users_by_login: dict[str, User] = {u.login: u for u in result.scalars().all()}
-        found = (users_by_login.get(username) for username in usernames)
-        return [user for user in found if user is not None and user.id != actor.id]
+        found = (users_by_login.get(login) for login in logins)
+        return [user for user in found if user is not None and (actor is None or user.id != actor.id)]
 
     async def process_mentions(
         self,
@@ -55,48 +67,21 @@ class MentionService:
         journal: Journal,
         text: str,
         actor: User,
-        *,
-        notify: bool = True,
     ) -> list[Mention]:
-        """Parse @mentions from text, create Mention records, and trigger notifications.
+        """Record a ``Mention`` for each active user named with ``@login`` in *text*.
 
-        - Only creates mentions for users that actually exist in the database.
-        - Does not create a mention for the actor (no self-mention).
-        - Silently ignores nonexistent usernames.
-        - Notifies only the mentioned users who can see the issue, in app and
-          by email as their ``mention`` preferences allow
-          (``NotificationService.notify_mentions``).
+        Unknown logins and a self-mention are skipped. Whether the mentioned
+        users can see the issue is not checked here: the mention is recorded
+        either way, and the notification writer notifies only those who can.
+        ``JournalService.add_comment`` calls this for every comment.
 
-        With ``notify=False`` only the records are written: the caller passes
-        the mentioned users to ``NotificationService.notify_comment``, which
-        notifies them and keeps them from also getting the comment notification.
-
-        Returns the list of created Mention records.
+        Returns the created Mention records.
         """
-        created_mentions: list[Mention] = []
-        # Unknown logins and a self-mention are skipped.
-        for mentioned_user in await self.mentioned_users(session, text, actor):
-            mention = Mention(
-                journal_id=journal.id,
-                user_id=mentioned_user.id,
-            )
-            session.add(mention)
-            created_mentions.append(mention)
-
-        # Only users who can see the issue hear about it; the mention itself is
-        # still recorded.
-        if notify and created_mentions and journal.issue_id is not None:
-            issue = await session.get(Issue, journal.issue_id)
-            if issue is not None:
-                mentioned_ids = [mention.user_id for mention in created_mentions]
-                await self._notification_service.notify_mentions(session, issue, journal, mentioned_ids, actor)
-
+        created_mentions = [
+            Mention(journal_id=journal.id, user_id=user.id) for user in await self.mentioned_users(session, text, actor)
+        ]
         if created_mentions:
+            session.add_all(created_mentions)
             await session.flush()
-            logger.debug(
-                "Processed %d mention(s) in journal %d",
-                len(created_mentions),
-                journal.id,
-            )
-
+            logger.debug("Processed %d mention(s) in journal %d", len(created_mentions), journal.id)
         return created_mentions

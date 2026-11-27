@@ -19,6 +19,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
+from specivo.models.notification import NotificationPreference
 from specivo.models.project import Project
 from specivo.models.user import User
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -146,6 +147,10 @@ async def test_assign_update_comment_thread_together(
     as_updater = await _login(client, updater.login)
     as_commenter = await _login(client, commenter.login)
     as_recipient = await _login(client, recipient.login)
+
+    # Status changes are not mailed by default; this recipient asked for them.
+    db_session.add(NotificationPreference(user_id=recipient.id, project_id=None, category="changes", email=True))
+    await db_session.commit()
 
     issue = await _create_issue(client, as_assigner, project, tracker, statuses[0], priority, "Fix login")
     key = issue["key"]

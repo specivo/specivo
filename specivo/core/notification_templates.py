@@ -2,8 +2,8 @@
 
 Every string here is lazy: it is translated when it is formatted, in the
 locale active at that moment. The renderer formats in-app sentences in the
-reader's language; ``NotificationService`` formats mail once per recipient
-inside ``recipient_locale``.
+reader's language; :mod:`specivo.services.notification_mail` formats mail once
+per recipient inside ``recipient_locale``.
 
 Placeholders are named and always stand for a whole value (a name, a list of
 names, a number), never for a piece of a sentence, so translators can reorder
@@ -15,7 +15,7 @@ In-app sentences (:mod:`specivo.services.notification_render`):
   locale ("Maya, Ivan and Release bot"), ``{count}``: a number, ``{status}``:
   a status name.
 
-Mail (``NotificationService``):
+Mail (:mod:`specivo.services.notification_mail`):
 
 - ``issue_key``: e.g. "ACME-15", ``issue_subject``: e.g. "Fix login bug",
   ``actor_name``: e.g. "John Doe".

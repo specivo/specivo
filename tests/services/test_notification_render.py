@@ -452,27 +452,37 @@ async def test_the_same_rows_render_in_thai(db_session: AsyncSession, world: Wor
     assert all(v.kind_label for v in views)
 
 
-async def test_events_merged_by_the_interim_writer_name_the_latest_actor_first(
-    db_session: AsyncSession, world: World
-) -> None:
-    from specivo.services.notification_service import NotificationService
+async def _write_row(
+    db: AsyncSession, world: World, issue: Issue, *, kind: str, actor_id: int, journal_id: int | None = None
+) -> int:
+    """Write one event for the reader through the notification writer's upsert; returns the row id."""
+    from specivo.services.notification_writer import RowSpec, upsert_rows
 
-    service = NotificationService()
+    [row] = await upsert_rows(
+        db,
+        [
+            RowSpec(
+                user_id=world.reader.id,
+                kind=kind,
+                reason="watching",
+                project_id=world.project.id,
+                issue_id=issue.id,
+                journal_id=journal_id,
+                actor_id=actor_id,
+                at=utcnow(),
+            )
+        ],
+    )
+    return row.id
+
+
+async def test_events_merged_by_the_writer_name_the_latest_actor_first(db_session: AsyncSession, world: World) -> None:
     issue = await world.issue(db_session)
     first = await _journal(db_session, issue, world.actor, "First comment")
     second = await _journal(db_session, issue, world.agent, "Second comment")
 
     async def write(actor: User, journal: Journal) -> int:
-        return await service.create_notification(
-            db_session,
-            user_id=world.reader.id,
-            kind="comment",
-            reason="watching",
-            project_id=world.project.id,
-            issue_id=issue.id,
-            actor_id=actor.id,
-            journal_id=journal.id,
-        )
+        return await _write_row(db_session, world, issue, kind="comment", actor_id=actor.id, journal_id=journal.id)
 
     row_id = await write(world.actor, first)
     assert await write(world.agent, second) == row_id
@@ -487,25 +497,14 @@ async def test_events_merged_by_the_interim_writer_name_the_latest_actor_first(
     assert view.excerpt == "Second comment"
 
 
-async def test_the_interim_writer_keeps_the_caps(db_session: AsyncSession, world: World) -> None:
-    from specivo.services.notification_service import NotificationService
-
-    service = NotificationService()
+async def test_the_writer_keeps_the_caps(db_session: AsyncSession, world: World) -> None:
     issue = await world.issue(db_session)
     people = [UserFactory.build(login=f"nrd_many_{n}") for n in range(7)]
     db_session.add_all(people)
     await db_session.flush()
     row_id = 0
     for n in range(12):
-        row_id = await service.create_notification(
-            db_session,
-            user_id=world.reader.id,
-            kind="status_change",
-            reason="watching",
-            project_id=world.project.id,
-            issue_id=issue.id,
-            actor_id=people[n % 7].id,
-        )
+        row_id = await _write_row(db_session, world, issue, kind="status_change", actor_id=people[n % 7].id)
     row = (await db_session.execute(select(Notification).where(Notification.id == row_id))).scalar_one()
     await db_session.refresh(row)
     assert row.event_count == 12
