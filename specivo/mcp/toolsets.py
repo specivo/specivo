@@ -9,7 +9,7 @@ needs; the others are opt-in:
   relations, wiki, search and the link graph; ``specivo_metadata``,
   ``specivo_tag`` and the read-only lists their arguments point to (tags,
   metadata schemas, versions, sprints); time logging and the timer; the agent
-  session; the setup guide.
+  session; the caller's notifications; the setup guide.
 - ``planning``: managing versions and sprints (create, update, start,
   complete, delete) and listing their issues.
 - ``recurring``: recurring task patterns and their occurrences.
@@ -101,6 +101,8 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_log_time",
         "specivo_timer",
         "specivo_agent_session",
+        # What needs the agent's attention
+        "specivo_notifications",
     ),
     PLANNING: (
         "specivo_list_version_issues",
@@ -142,7 +144,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
 
 #: One line per toolset, for the setup guide and error messages.
 TOOLSET_SUMMARIES: dict[str, str] = {
-    CORE: "issues, comments, relations, wiki, search and links, metadata and tags, time, lookups",
+    CORE: "issues, comments, relations, wiki, search and links, metadata and tags, time, notifications, lookups",
     PLANNING: "manage versions and sprints",
     RECURRING: "recurring task patterns",
     ADMIN: "manage metadata schemas and tags",
