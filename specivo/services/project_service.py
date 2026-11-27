@@ -10,7 +10,7 @@ from fastapi import Request
 from sqlalchemy import CursorResult, and_, delete, exists, false, func, or_, select, text, union
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import (
@@ -42,6 +42,7 @@ from specivo.services.permission_service import (
     anonymous_role,
     check_permission,
     member_principal_clause,
+    membership_roles,
     projects_granting,
 )
 from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
@@ -369,16 +370,9 @@ class ProjectService:
             return
         if project.is_public:
             return
-        stmt = (
-            select(Member.id)
-            .where(
-                Member.project_id == project.id,
-                member_principal_clause(user.id),
-            )
-            .limit(1)
-        )
-        result = await session.execute(stmt)
-        if result.scalar_one_or_none() is None:
+        # The membership rows the permission checks resolve (and cache for the
+        # session): a page that has checked a permission here asks nothing again.
+        if await membership_roles(session, user, project) is None:
             raise NotFoundError(f"Project '{project.key}' not found")
 
     async def get_readable_by_key(self, session: AsyncSession, key: str, user: User) -> Project:
@@ -970,7 +964,8 @@ class ProjectService:
             select(Member)
             .where(Member.project_id == project.id)
             .options(
-                selectinload(Member.user),
+                # Many-to-one: joined in the same query (group-held rows join no user).
+                joinedload(Member.user),
                 selectinload(Member.member_roles).joinedload(MemberRole.role),
             )
         )

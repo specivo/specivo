@@ -228,6 +228,11 @@ def _role_cache(session: AsyncSession) -> dict[Any, Any]:
     return cache
 
 
+def role_cache(session: AsyncSession) -> dict[Any, Any]:
+    """The per-session cache of resolved roles and memberships (and what is derived from them)."""
+    return _role_cache(session)
+
+
 def clear_role_cache(session: AsyncSession) -> None:
     """Forget the roles resolved through *session*.
 
@@ -238,6 +243,35 @@ def clear_role_cache(session: AsyncSession) -> None:
     session.info.pop(_ROLE_CACHE_KEY, None)
 
 
+async def _memberships(session: AsyncSession, user: User) -> dict[int, tuple[ResolvedRole, ...]]:
+    """The roles of every membership *user* holds, by project; one query per session.
+
+    The union of the user's own rows and every row held by a group they are
+    in, deduplicated per project. A membership that carries no roles still
+    counts and maps to an empty tuple. Read once for all projects: a page
+    checks permissions in its project, filters issues across every project the
+    user is in and lists people, and all of that reads these rows.
+    """
+    cache = _role_cache(session)
+    key = ("memberships", user.id)
+    if key not in cache:
+        rows = await session.execute(
+            select(Member.project_id, Role)
+            .select_from(Member)
+            .outerjoin(MemberRole, MemberRole.member_id == Member.id)
+            .outerjoin(Role, Role.id == MemberRole.role_id)
+            .where(member_principal_clause(user.id))
+        )
+        by_project: dict[int, dict[int, ResolvedRole]] = {}
+        for project_id, role in rows:
+            roles = by_project.setdefault(project_id, {})
+            if role is not None and role.id not in roles:
+                roles[role.id] = ResolvedRole.of(role)
+        cache[key] = {project_id: tuple(roles.values()) for project_id, roles in by_project.items()}
+    memberships: dict[int, tuple[ResolvedRole, ...]] = cache[key]
+    return memberships
+
+
 async def _membership_roles(session: AsyncSession, user: User, project: Project) -> tuple[ResolvedRole, ...] | None:
     """Return the roles *user*'s membership rows carry on *project*, or None without a membership row.
 
@@ -245,33 +279,17 @@ async def _membership_roles(session: AsyncSession, user: User, project: Project)
     deduplicated. A membership row that carries no roles still counts as a
     membership and yields an empty tuple, not None.
     """
-    cache = _role_cache(session)
-    key = ("member", user.id, project.id)
-    if key in cache:
-        cached: tuple[ResolvedRole, ...] | None = cache[key]
-        return cached
+    return (await _memberships(session, user)).get(project.id)
 
-    rows = (
-        await session.execute(
-            select(Member.id, Role)
-            .select_from(Member)
-            .outerjoin(MemberRole, MemberRole.member_id == Member.id)
-            .outerjoin(Role, Role.id == MemberRole.role_id)
-            .where(Member.project_id == project.id, member_principal_clause(user.id))
-        )
-    ).all()
 
-    result: tuple[ResolvedRole, ...] | None
-    if not rows:
-        result = None
-    else:
-        by_id: dict[int, ResolvedRole] = {}
-        for _member_id, role in rows:
-            if role is not None and role.id not in by_id:
-                by_id[role.id] = ResolvedRole.of(role)
-        result = tuple(by_id.values())
-    cache[key] = result
-    return result
+async def membership_roles(session: AsyncSession, user: User, project: Project) -> tuple[ResolvedRole, ...] | None:
+    """The roles *user*'s membership rows carry on *project*, or None without one; cached per session."""
+    return await _membership_roles(session, user, project)
+
+
+async def user_memberships(session: AsyncSession, user: User) -> dict[int, tuple[ResolvedRole, ...]]:
+    """The roles of every membership *user* holds, by project id (see ``_memberships``); cached per session."""
+    return await _memberships(session, user)
 
 
 async def get_non_member_role(session: AsyncSession) -> ResolvedRole | None:
@@ -514,14 +532,7 @@ async def sees_all_users(session: AsyncSession, user: User) -> bool:
     if user.is_anonymous:
         return False
 
-    membership_roles = (
-        select(Role.users_visibility)
-        .select_from(Member)
-        .join(MemberRole, MemberRole.member_id == Member.id)
-        .join(Role, Role.id == MemberRole.role_id)
-        .where(member_principal_clause(user.id))
-    )
-    visibilities = set((await session.execute(membership_roles.distinct())).scalars().all())
+    visibilities = {role.users_visibility for roles in (await _memberships(session, user)).values() for role in roles}
     if visibilities:
         return USERS_VISIBILITY_ALL in visibilities
 

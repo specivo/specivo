@@ -689,6 +689,8 @@ class AttachmentService:
         session: AsyncSession,
         issue_id: int,
         reader: User,
+        *,
+        issue_visible: bool = False,
     ) -> dict[str, str]:
         """Build a filename → download URL map of one issue's attachments *reader* may open.
 
@@ -697,11 +699,15 @@ class AttachmentService:
         to one of its comments take part — never files of another issue — and
         only when *reader* may see the issue (``can_view_container``). Files
         on a private note take part for admins only, as everywhere else. If
-        several share a filename, the most recent wins.
+        several share a filename, the most recent wins. *issue_visible*: the
+        caller has established that *reader* may see the issue (the issue
+        page, which loaded it for them), so it is not checked again.
         """
         from specivo.models.journal import Journal
 
-        if reader.is_anonymous or not await self.can_view_container(session, reader, "Issue", issue_id):
+        if reader.is_anonymous:
+            return {}
+        if not issue_visible and not await self.can_view_container(session, reader, "Issue", issue_id):
             return {}
 
         journal_ids = select(Journal.id).where(Journal.issue_id == issue_id)

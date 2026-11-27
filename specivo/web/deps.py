@@ -749,6 +749,16 @@ async def load_header_notifications(request: Request, db: AsyncSession, user: ob
     setattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, state)
 
 
+def header_notifications_unread(request: Request) -> int | None:
+    """The unread count ``load_header_notifications`` found for this request, or None when it did not count.
+
+    A page that would mark notifications read can skip that write when this
+    is 0: there is nothing unread to mark.
+    """
+    state = getattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, None)
+    return None if state is None else int(state.unread)
+
+
 def header_notifications_read(request: Request, count: int) -> None:
     """Take *count* rows the page just marked read off the header's unread count.
 
@@ -1161,13 +1171,19 @@ async def readable_issue(db: AsyncSession, user: User, issue_ref: str) -> Reader
     from fastapi import HTTPException
 
     from specivo.core.exceptions import NotFoundError
+    from specivo.models.project import Project
     from specivo.services.issue_service import IssueService
+    from specivo.services.project_service import ProjectService
 
     try:
         issue = await IssueService().get_by_display_key_with_relations(db, issue_ref, user=user)
+        # The issue's own project, loaded with it: no second lookup by key.
+        project = await db.get(Project, issue.project_id)
+        if project is None:
+            raise NotFoundError(ISSUE_NOT_FOUND)
+        await ProjectService().require_project_access(db, project, user)
     except NotFoundError:
         raise HTTPException(status_code=404, detail=ISSUE_NOT_FOUND) from None
-    project = await readable_project(db, user, issue.project_key)
     return ReaderIssue(project, issue)
 
 
