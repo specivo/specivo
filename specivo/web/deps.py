@@ -741,8 +741,8 @@ async def load_header_notifications(request: Request, db: AsyncSession, user: ob
         return
     if hasattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY):
         return
+    from specivo.services.notification_preferences import live_announcements
     from specivo.services.notification_service import NotificationService
-    from specivo.services.notification_writer import live_announcements
 
     unread = await NotificationService().unread_count(db, user)  # type: ignore[arg-type]
     state = HeaderNotifications(unread=unread, live_announcements=live_announcements(user))  # type: ignore[arg-type]

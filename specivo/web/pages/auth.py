@@ -292,12 +292,19 @@ async def preferences_page(
     """Render the user preferences page."""
     from specivo.core.config import get_settings
     from specivo.core.locales import TIMEZONE_CHOICES, get_language_choices
+    from specivo.models.project import Project
     from specivo.services.auth_service import AuthService
+    from specivo.services.notification_preferences import read_preferences as read_notification_preferences
     from specivo.services.settings_service import SettingsService
 
     settings = get_settings()
     palette = await SettingsService().get_avatar_palette(db)
     sessions = await AuthService().list_sessions(db, user.id)
+    notification_prefs = await read_notification_preferences(db, user)
+    project_names: dict[str, str] = {}
+    if notification_prefs.projects:
+        rows = await db.execute(select(Project.key, Project.name).where(Project.key.in_(notification_prefs.projects)))
+        project_names = {key: name for key, name in rows}
     templates = get_templates()
     return templates.TemplateResponse(
         request,
@@ -311,6 +318,8 @@ async def preferences_page(
             "language_choices": get_language_choices(settings.available_languages),
             "timezone_choices": TIMEZONE_CHOICES,
             "password_min_length": settings.password_min_length,
+            "notification_prefs": notification_prefs.model_dump(mode="json"),
+            "notification_project_names": project_names,
         },
     )
 

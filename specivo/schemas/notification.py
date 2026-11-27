@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 # Kept equal to the constants in ``specivo.models.notification`` (a unit test checks).
 Kind = Literal["mention", "assignment", "comment", "status_change", "issue_change", "system"]
@@ -145,27 +145,77 @@ class NotificationBulkOut(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Preferences (one row per user, project and category)
+# Preferences: one document per user
 # ---------------------------------------------------------------------------
 
-
-class NotificationPreferenceUpdate(BaseModel):
-    """Payload for creating or updating one category's channels, globally or for one project."""
-
-    category: Category
-    in_app: bool = True
-    email: bool = True
-    project_id: int | None = None
+AgentActivity = Literal["all", "important", "none"]
+#: Most projects one ``PUT`` may name.
+MAX_PREFERENCE_PROJECTS = 100
+#: ``email_delay_minutes`` range.
+MAX_EMAIL_DELAY_MINUTES = 60
 
 
-class NotificationPreferenceOut(BaseModel):
-    """Response schema for a notification preference."""
+class ChannelsDoc(BaseModel):
+    """The two channels of one category. Both are required; anything else is refused (422)."""
 
-    id: int
-    user_id: int
-    project_id: int | None
-    category: Category
-    in_app: bool
-    email: bool
-    created_at: datetime
-    updated_at: datetime
+    model_config = ConfigDict(extra="forbid")
+
+    in_app: StrictBool
+    email: StrictBool
+
+
+CategoryChannels = dict[Category, ChannelsDoc]
+
+
+def _direct_in_app_kept(categories: CategoryChannels | None, where: str) -> None:
+    direct = (categories or {}).get("direct")
+    if direct is not None and not direct.in_app:
+        raise ValueError(f"{where}: mentions and assignments always reach the inbox (direct.in_app must be true)")
+
+
+class NotificationPreferencesOut(BaseModel):
+    """The effective preferences of the caller.
+
+    ``categories`` are the global choices with the built-in defaults filled
+    in. ``projects`` maps a project key to the categories that project
+    overrides (only those; the rest follow ``categories``).
+    """
+
+    categories: CategoryChannels
+    projects: dict[str, CategoryChannels]
+    agent_activity: AgentActivity
+    email_delay_minutes: int
+    live_announcements: bool
+
+
+class NotificationPreferencesIn(BaseModel):
+    """``PUT`` body: the same shape as the answer, every key optional.
+
+    A key left out is not changed. ``categories`` sets the global choice of
+    each category given. A project entry replaces that project's overrides
+    with exactly the categories given; ``null`` (or ``{}``) removes them.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    categories: CategoryChannels | None = None
+    projects: dict[Annotated[str, Field(min_length=1, max_length=50)], CategoryChannels | None] | None = Field(
+        default=None, max_length=MAX_PREFERENCE_PROJECTS
+    )
+    agent_activity: AgentActivity | None = None
+    email_delay_minutes: StrictInt | None = Field(default=None, ge=0, le=MAX_EMAIL_DELAY_MINUTES)
+    live_announcements: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def _direct_stays_in_the_inbox(self) -> NotificationPreferencesIn:
+        _direct_in_app_kept(self.categories, "categories")
+        for key, categories in (self.projects or {}).items():
+            _direct_in_app_kept(categories, f"projects.{key}")
+        return self
+
+    def touches_global(self) -> bool:
+        """Whether the body changes anything outside the projects (refused to a project-limited key)."""
+        return any(
+            value is not None
+            for value in (self.categories, self.agent_activity, self.email_delay_minutes, self.live_announcements)
+        )

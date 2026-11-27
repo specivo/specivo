@@ -588,7 +588,7 @@ async def test_add_comment_records_mentions_and_notifies(db_session, w):
 
 
 async def test_a_problem_in_the_rules_does_not_fail_the_change(db_session, w, caplog):
-    with patch("specivo.services.notification_writer._channels", side_effect=KeyError("bad category")):
+    with patch("specivo.services.notification_writer.resolve_channels", side_effect=KeyError("bad category")):
         journal = await JournalService().add_comment(db_session, w.issue, w.users["actor"], "NWR still saved")
 
     assert journal.id is not None

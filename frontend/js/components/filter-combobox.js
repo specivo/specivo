@@ -23,6 +23,10 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
      value      the text field's starting text (freeText: the field's current value)
      scopeField name of another field of the same form whose value is sent as
                 `project`, so the suggestions follow e.g. a project select.
+     pickEvent  for a field that adds to a list kept by an enclosing component
+                (e.g. "Add project"): picking a suggestion dispatches this
+                event with {value, label, secondary}, clears the text and never
+                submits the form.
 
    Kind 'issue' rows come from an issue search answering
    [{key, subject, project_key, status}]: the key is the value. */
@@ -37,6 +41,7 @@ export function filterCombobox(config) {
         pageSize: cfg.pageSize || 20,
         freeText: !!cfg.freeText,
         scopeField: cfg.scopeField || '',
+        pickEvent: cfg.pickEvent || '',
 
         // A free-text field starts with the value the server rendered into it.
         // A filter field can also start with text (what was typed and matched nothing).
@@ -329,6 +334,15 @@ export function filterCombobox(config) {
         },
 
         choose(item) {
+            if (this.pickEvent) {
+                this.$dispatch(this.pickEvent, { value: item.value, label: item.label, secondary: item.secondary });
+                // Clearing the text is not a new search.
+                this._picked = this.query !== '';
+                this.query = '';
+                this._lastQuery = null;
+                this.close();
+                return;
+            }
             if (this.freeText) {
                 this._picked = this.query !== item.value;
                 this.query = item.value;

@@ -4,7 +4,6 @@ Covers:
 - Email queued on assignment change (via channel dispatch)
 - Email queued on comment (to watchers)
 - No email when preference disabled
-- Notification preferences CRUD (per category)
 - No self-notification on assignment
 """
 
@@ -266,66 +265,6 @@ async def test_no_email_when_preference_disabled(
         # No email should have been queued for second_user
         all_to_emails = [call.args[0] for call in mock_delay.call_args_list]
         assert second_user.email not in all_to_emails
-
-
-@pytest.mark.asyncio
-async def test_notification_preferences_crud(
-    client: AsyncClient,
-    db_session: AsyncSession,
-    admin_user: User,
-    admin_token: str,
-    project: Project,
-) -> None:
-    """GET and PATCH notification preferences, one row per category."""
-    # GET — initially empty (defaults apply)
-    resp = await client.get(
-        "/api/v1/notification-preferences/",
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == []
-
-    # PATCH — disable direct email
-    resp = await client.patch(
-        "/api/v1/notification-preferences/",
-        json={"category": "direct", "email": False, "in_app": True},
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert data["category"] == "direct"
-    assert data["email"] is False
-    assert data["in_app"] is True
-    assert data["project_id"] is None
-
-    # GET — now has one preference
-    resp = await client.get(
-        "/api/v1/notification-preferences/",
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 200, resp.text
-    prefs = resp.json()
-    assert len(prefs) == 1
-    assert prefs[0]["category"] == "direct"
-    assert prefs[0]["email"] is False
-
-    # PATCH — re-enable email: the same row is updated
-    resp = await client.patch(
-        "/api/v1/notification-preferences/",
-        json={"category": "direct", "email": True, "in_app": True},
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["email"] is True
-    assert resp.json()["id"] == prefs[0]["id"]
-
-    # An unknown category is refused
-    resp = await client.patch(
-        "/api/v1/notification-preferences/",
-        json={"category": "assignment", "email": True},
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 422, resp.text
 
 
 @pytest.mark.asyncio
