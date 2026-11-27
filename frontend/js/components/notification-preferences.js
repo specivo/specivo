@@ -5,12 +5,17 @@
    whole card with one PUT to the same URL:
 
      categories    the global grid: in-app and e-mail per category
-     projects      per-project overrides; a project listed here stores its full
-                   grid, a project removed from the list is sent as null
+     projects      per-project overrides; a project added or edited here is sent
+                   with its full grid, one removed from the list as null
      agent_activity, email_delay_minutes, live_announcements
 
    Mentions and assignments always reach the inbox: that cell is checked and
    disabled, and the payload always sends it on (the API refuses it off).
+
+   Only projects added, changed or removed in this visit are sent; a project
+   the user did not touch keeps its stored rows. Until a project's grid is
+   edited, the categories it does not override show the current global
+   choice and are marked as inherited.
 
    Config (from the template):
      prefs         the effective document (GET's answer)
@@ -86,16 +91,44 @@ export function notificationPreferences(config) {
                     if (CATEGORIES.indexOf(cat) === -1) hidden[cat] = channels(stored[cat]);
                 });
                 var before = known[key];
+                var overridden = {};
+                Object.keys(stored).forEach(function (cat) { overridden[cat] = true; });
                 return {
                     key: key,
                     name: names[key] || (before && before.name) || key,
                     open: !!(before && before.open),
                     // Categories the project does not override show the global choice.
                     grid: grid(stored, cats),
-                    hidden: hidden
+                    hidden: hidden,
+                    overridden: overridden,
+                    // Not edited in this visit: left out of the PUT, so the stored rows stay as they are.
+                    edited: false
                 };
             });
             this.removed = [];
+        },
+
+        /* ---- Inherited cells ---- */
+
+        /* A category the project does not override, in a grid not edited yet,
+           follows the global grid and is marked "same as above". */
+        isInherited(project, category) {
+            return !project.edited && !project.overridden[category];
+        },
+
+        globalChanged() {
+            var self = this;
+            this.projects.forEach(function (p) {
+                if (p.edited) return;
+                CATEGORIES.forEach(function (cat) {
+                    if (!p.overridden[cat]) p.grid[cat] = channels(self.global[cat]);
+                });
+                p.grid.direct.in_app = true;
+            });
+        },
+
+        markEdited(project) {
+            project.edited = true;
         },
 
         /* ---- Labels ---- */
@@ -134,7 +167,9 @@ export function notificationPreferences(config) {
                 name: detail.label || key,
                 open: true,
                 grid: grid(this.global, null),
-                hidden: {}
+                hidden: {},
+                overridden: {},
+                edited: true
             };
             this.projects.push(project);
             this.projects.sort(function (a, b) { return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0); });
@@ -194,7 +229,9 @@ export function notificationPreferences(config) {
             categories.direct.in_app = true;
             Object.keys(this.globalHidden).forEach(function (cat) { categories[cat] = self.globalHidden[cat]; });
             var projects = {};
+            // Only projects added or changed in this visit; the rest are left out (unchanged).
             this.projects.forEach(function (p) {
+                if (!p.edited) return;
                 var cats = {};
                 CATEGORIES.forEach(function (cat) { cats[cat] = channels(p.grid[cat]); });
                 cats.direct.in_app = true;

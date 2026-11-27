@@ -18,7 +18,7 @@
    target   the Alpine expression of the grid object ("global" or "project.grid")
    per_project  true inside the projects' x-for: the hidden labels name the project #}
 {% macro np_grid(target, per_project, caption) %}
-<table class="sp-np-grid">
+<table class="sp-np-grid"{% if per_project %} @change="markEdited(project)"{% else %} @change="globalChanged()"{% endif %}>
   <caption class="sp-visually-hidden">{{ caption }}</caption>
   <thead>
     <tr>
@@ -29,18 +29,19 @@
   </thead>
   <tbody>
     {% for category, label, hint in np_rows %}
-    <tr>
+    <tr{% if per_project %} :class="{ 'sp-np-inherited': isInherited(project, '{{ category }}') }"{% endif %}>
       <th scope="row">
         <span class="sp-np-row-label">{{ label }}</span>
         {% if hint %}<span class="sp-np-row-hint">{{ hint }}</span>{% endif %}
+        {% if per_project %}<span class="sp-np-row-hint sp-np-same" x-show="isInherited(project, '{{ category }}')" data-np-same="{{ category }}">{% trans %}Same as above{% endtrans %}</span>{% endif %}
       </th>
       {% for channel, channel_label in [("in_app", np_in_app), ("email", np_email)] %}
       <td>
         <label class="sp-np-cell">
           {% if category == "direct" and channel == "in_app" %}
-          <input type="checkbox" checked disabled data-np-cell="{{ category }}-{{ channel }}">
+          <input type="checkbox" class="sp-checkbox-accent" checked disabled data-np-cell="{{ category }}-{{ channel }}">
           {% else %}
-          <input type="checkbox" x-model="{{ target }}.{{ category }}.{{ channel }}" data-np-cell="{{ category }}-{{ channel }}">
+          <input type="checkbox" class="sp-checkbox-accent" x-model="{{ target }}.{{ category }}.{{ channel }}" data-np-cell="{{ category }}-{{ channel }}">
           {% endif %}
           {% set cell_text = label ~ ", " ~ channel_label ~ ((" (" ~ _("always on") ~ ")") if category == "direct" and channel == "in_app" else "") %}
           {% if per_project %}
@@ -97,7 +98,7 @@
 
     <div class="form-group sp-np-field">
       <label class="sp-np-check">
-        <input type="checkbox" id="sp-np-live" x-model="liveAnnouncements">
+        <input type="checkbox" class="sp-checkbox-accent" id="sp-np-live" x-model="liveAnnouncements">
         <span>{% trans %}Announce live changes to screen readers{% endtrans %}</span>
       </label>
     </div>

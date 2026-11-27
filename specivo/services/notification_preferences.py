@@ -31,15 +31,16 @@ the user-level settings are account-wide (403).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Mapping
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import ARRAY, Text, bindparam, delete, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.models.notification import CATEGORIES, NotificationCategory, NotificationPreference
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -50,7 +51,7 @@ from specivo.schemas.notification import (
     NotificationPreferencesIn,
     NotificationPreferencesOut,
 )
-from specivo.services.api_key_scope import require_unlimited_key
+from specivo.services.api_key_scope import project_in_scope, require_unlimited_key
 
 #: ``(in_app, email)``.
 Channels = tuple[bool, bool]
@@ -122,23 +123,37 @@ _USER_DEFAULTS: dict[str, Any] = {
 }
 
 
-def _store_user_settings(user: User, changes: Mapping[str, Any]) -> None:
-    """Write the given user-level settings; a value equal to its default is removed instead."""
+# Sets the user's notification settings from the row's current value (never from the
+# object loaded at request start): the stored object (or {} when it is missing or not an
+# object) with ``:set`` merged in and the keys in ``:drop`` removed; an empty result
+# removes the ``notifications`` key. The merge expression appears twice on purpose.
+_UPDATE_USER_SETTINGS = text(
+    "UPDATE users SET preferences = CASE"
+    " WHEN ((CASE WHEN jsonb_typeof(preferences -> 'notifications') = 'object'"
+    " THEN preferences -> 'notifications' ELSE '{}'::jsonb END)"
+    " || CAST(:set AS jsonb)) - CAST(:drop AS text[]) = '{}'::jsonb"
+    " THEN preferences - 'notifications'"
+    " ELSE jsonb_set(preferences, '{notifications}',"
+    " ((CASE WHEN jsonb_typeof(preferences -> 'notifications') = 'object'"
+    " THEN preferences -> 'notifications' ELSE '{}'::jsonb END)"
+    " || CAST(:set AS jsonb)) - CAST(:drop AS text[]))"
+    " END WHERE id = :user_id"
+).bindparams(bindparam("drop", type_=ARRAY(Text)))
+
+
+async def _store_user_settings(session: AsyncSession, user: User, changes: Mapping[str, Any]) -> None:
+    """Write the given user-level settings; a value equal to its default is removed instead.
+
+    One atomic UPDATE that merges into the stored ``preferences`` document, so
+    a concurrent change of another key (an avatar colour, another setting)
+    is never overwritten. The in-memory user is refreshed afterwards.
+    """
     if not changes:
         return
-    settings = dict(user_settings(user))
-    for key, value in changes.items():
-        if value == _USER_DEFAULTS[key]:
-            settings.pop(key, None)
-        else:
-            settings[key] = value
-    prefs = dict(user.preferences) if isinstance(user.preferences, dict) else {}
-    if settings:
-        prefs[SETTINGS_KEY] = settings
-    else:
-        prefs.pop(SETTINGS_KEY, None)
-    # A new dict, so the JSONB column is marked changed.
-    user.preferences = prefs
+    to_set = {key: value for key, value in changes.items() if value != _USER_DEFAULTS[key]}
+    to_drop = sorted(key for key in changes if key not in to_set)
+    await session.execute(_UPDATE_USER_SETTINGS, {"set": json.dumps(to_set), "drop": to_drop, "user_id": user.id})
+    await session.refresh(user, ["preferences"])
 
 
 # ---------------------------------------------------------------------------
@@ -233,35 +248,33 @@ async def update_preferences(
 ) -> NotificationPreferencesOut:
     """Apply a ``PUT`` body and answer the new effective document.
 
-    A project the caller cannot reach is a ``NotFoundError`` (404), checked
-    for every project before anything is written. A project-limited API key
-    that touches the global part or the user-level settings is refused (403).
+    A project with overrides that the caller cannot reach is a
+    ``NotFoundError`` (404), and two entries naming one project a
+    ``ValidationError`` (422), both checked before anything is written (see
+    :func:`_resolve_projects`). A project-limited API key that touches the
+    global part or the user-level settings is refused (403).
     """
     if data.touches_global():
         require_unlimited_key()
 
-    project_changes: list[tuple[int, Mapping[Category, ChannelsDoc] | None]] = []
-    if data.projects:
-        from specivo.services.project_service import ProjectService
+    project_changes = await _resolve_projects(session, user, data.projects or {})
 
-        projects = ProjectService()
-        seen: set[int] = set()
-        for key, categories in data.projects.items():
-            try:
-                project = await projects.get_readable_by_key(session, key.upper(), user)
-            except NotFoundError:
-                raise NotFoundError(f"Project '{key}' not found", field="projects") from None
-            if project.id in seen:
-                continue
-            seen.add(project.id)
-            project_changes.append((project.id, categories))
-
+    # Lock the user's rows in one order first, so two PUTs of the same user wait
+    # for each other instead of deadlocking; every write below follows the same
+    # order (global first, then projects by id, categories sorted).
+    await session.execute(
+        select(NotificationPreference.id)
+        .where(NotificationPreference.user_id == user.id)
+        .order_by(NotificationPreference.project_id.asc().nulls_first(), NotificationPreference.category)
+        .with_for_update()
+    )
     if data.categories:
         await _write_global(session, user.id, data.categories)
-    for project_id, overrides in project_changes:
+    for project_id, overrides in sorted(project_changes.items()):
         await _replace_project(session, user.id, project_id, overrides or {})
 
-    _store_user_settings(
+    await _store_user_settings(
+        session,
         user,
         {
             key: value
@@ -277,10 +290,49 @@ async def update_preferences(
     return await read_preferences(session, user)
 
 
+async def _resolve_projects(
+    session: AsyncSession, user: User, entries: Mapping[str, Mapping[Category, ChannelsDoc] | None]
+) -> dict[int, Mapping[Category, ChannelsDoc] | None]:
+    """Project id per entry of a ``PUT``, all resolved before anything is written.
+
+    An entry with overrides needs a project the caller may reach (404
+    otherwise). A ``null`` entry only removes the caller's own rows, so it
+    needs no read access: a project the caller lost (or that no longer
+    exists) can still be cleaned up; a key that names nothing, or a project
+    outside a limited API key, is skipped. Two entries naming one project
+    (case variants, an old key and the current one) are a 422.
+    """
+    from specivo.services.project_service import ProjectService
+
+    projects = ProjectService()
+    resolved: dict[int, Mapping[Category, ChannelsDoc] | None] = {}
+    named_by: dict[int, str] = {}
+    for key, categories in entries.items():
+        if categories is None:
+            try:
+                project = await projects.get_by_key(session, key.upper())
+            except NotFoundError:
+                continue
+            if not project_in_scope(project.id):
+                continue
+        else:
+            try:
+                project = await projects.get_readable_by_key(session, key.upper(), user)
+            except NotFoundError:
+                raise NotFoundError(f"Project '{key}' not found", field="projects") from None
+        if project.id in named_by:
+            raise ValidationError(
+                f"Projects '{named_by[project.id]}' and '{key}' name the same project", field="projects"
+            )
+        named_by[project.id] = key
+        resolved[project.id] = categories
+    return resolved
+
+
 async def _write_global(session: AsyncSession, user_id: int, categories: Mapping[Category, ChannelsDoc]) -> None:
     """Store each category's global choice; a choice equal to the default removes the row."""
     to_store = {c: ch for c, ch in categories.items() if (ch.in_app, ch.email) != DEFAULT_CHANNELS[c]}
-    to_default = [c for c in categories if c not in to_store]
+    to_default = sorted(c for c in categories if c not in to_store)
     if to_default:
         await session.execute(
             delete(NotificationPreference).where(
@@ -300,7 +352,7 @@ async def _replace_project(
         NotificationPreference.user_id == user_id, NotificationPreference.project_id == project_id
     )
     if categories:
-        stmt = stmt.where(NotificationPreference.category.not_in(list(categories)))
+        stmt = stmt.where(NotificationPreference.category.not_in(sorted(categories)))
     await session.execute(stmt)
     await _upsert(session, user_id, project_id, categories)
 
@@ -313,7 +365,7 @@ async def _upsert(
     stmt = pg_insert(NotificationPreference).values(
         [
             {"user_id": user_id, "project_id": project_id, "category": c, "in_app": ch.in_app, "email": ch.email}
-            for c, ch in categories.items()
+            for c, ch in sorted(categories.items())
         ]
     )
     await session.execute(

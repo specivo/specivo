@@ -11,15 +11,16 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import bindparam, func, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification, NotificationPreference
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.watcher import Watcher
@@ -280,15 +281,71 @@ async def test_user_settings_are_stored_and_defaults_removed(db_session, w):
 
 
 async def test_a_project_the_user_cannot_see_is_not_found_and_nothing_is_written(db_session, w):
+    off = {"changes": {"in_app": False, "email": False}}
     with pytest.raises(NotFoundError):
         await prefs.update_preferences(
             db_session,
             w.user,
-            _doc(categories={"comments": {"in_app": False, "email": False}}, projects={"NPO": None}),
+            _doc(categories={"comments": {"in_app": False, "email": False}}, projects={"NPO": off}),
         )
     with pytest.raises(NotFoundError):
-        await prefs.update_preferences(db_session, w.user, _doc(projects={"NOPE": None}))
+        await prefs.update_preferences(db_session, w.user, _doc(projects={"NOPE": off}))
     assert await _stored(db_session, w.user) == {}
+
+
+async def test_removing_the_overrides_of_a_project_the_user_lost_works(db_session, w):
+    db_session.add(
+        NotificationPreference(user_id=w.user.id, project_id=w.other.id, category="changes", in_app=False, email=False)
+    )
+    await db_session.flush()
+
+    # NPO is not readable by the user; NOPE names nothing and is skipped. Neither fails the call.
+    await prefs.update_preferences(
+        db_session,
+        w.user,
+        _doc(categories={"comments": {"in_app": True, "email": False}}, projects={"NPO": None, "NOPE": None}),
+    )
+
+    assert await _stored(db_session, w.user) == {(None, "comments"): (True, False)}
+
+
+@pytest.mark.parametrize("second", ["nps", "NPSOLD"])
+async def test_two_entries_naming_one_project_are_refused(db_session, w, second):
+    db_session.add(ProjectKeyAlias(project_id=w.project.id, old_key="NPSOLD", renamed_by_id=w.actor.id))
+    await db_session.flush()
+    off = {"changes": {"in_app": False, "email": False}}
+
+    with pytest.raises(ValidationError) as caught:
+        await prefs.update_preferences(db_session, w.user, _doc(projects={"NPS": off, second: None}))
+
+    assert "'NPS'" in caught.value.message and f"'{second}'" in caught.value.message
+    assert await _stored(db_session, w.user) == {}
+
+
+async def test_user_settings_merge_into_the_stored_document(db_session, w):
+    """The settings are merged in the database, so a change made since the user was loaded is kept."""
+    await db_session.execute(
+        text("UPDATE users SET preferences = :p WHERE id = :id").bindparams(bindparam("p", type_=JSONB)),
+        {"p": {"avatar_color": "#654321", "notifications": {"agent_activity": "none"}}, "id": w.user.id},
+    )
+    assert w.user.preferences.get("avatar_color") != "#654321"  # the loaded object is stale
+
+    doc = await prefs.update_preferences(db_session, w.user, _doc(email_delay_minutes=5))
+
+    assert w.user.preferences == {
+        "avatar_color": "#654321",
+        "notifications": {"agent_activity": "none", "email_delay_minutes": 5},
+    }
+    assert (doc.agent_activity, doc.email_delay_minutes) == ("none", 5)
+
+
+async def test_a_notifications_value_that_is_not_an_object_is_replaced(db_session, w):
+    await db_session.execute(
+        text("UPDATE users SET preferences = :p WHERE id = :id").bindparams(bindparam("p", type_=JSONB)),
+        {"p": {"notifications": ["all"]}, "id": w.user.id},
+    )
+    await prefs.update_preferences(db_session, w.user, _doc(live_announcements=False))
+    assert w.user.preferences == {"notifications": {"live_announcements": False}}
 
 
 async def test_overrides_of_a_project_the_user_lost_are_not_listed(db_session, w):
@@ -315,7 +372,9 @@ async def test_a_limited_key_changes_only_its_projects(db_session, w):
         with pytest.raises(PermissionDeniedError):
             await prefs.update_preferences(db_session, w.user, _doc(live_announcements=False))
         with pytest.raises(NotFoundError):
-            await prefs.update_preferences(db_session, w.user, _doc(projects={"NPO": None}))
+            await prefs.update_preferences(db_session, w.user, _doc(projects={"NPO": {}}))
+        # Removing a project outside the key is skipped, not refused.
+        await prefs.update_preferences(db_session, w.user, _doc(projects={"NPO": None}))
         doc = await prefs.update_preferences(
             db_session, w.user, _doc(projects={"NPS": {"comments": {"in_app": False, "email": True}}})
         )

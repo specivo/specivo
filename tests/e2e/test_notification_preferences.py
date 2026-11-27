@@ -233,6 +233,38 @@ def test_a_project_override_from_the_keyboard(auth_page: Page, user_api: httpx.C
     assert user_api.get(API).json()["projects"] == {}
 
 
+def test_an_untouched_project_keeps_its_rows_and_follows_the_grid_above(
+    auth_page: Page, user_api: httpx.Client, project: dict
+) -> None:
+    key = project["key"]
+    user_api.put(API, json={"projects": {key: {"changes": {"in_app": False, "email": False}}}})
+    page = auth_page
+    _open(page)
+    item = page.locator(f'[data-np-project="{key}"]')
+    item.locator("summary").click()
+    scope = f'[data-np-project="{key}"] .sp-np-grid'
+
+    # Comments are not overridden: they show the global choice, marked as inherited.
+    expect(item.locator('[data-np-same="comments"]')).to_be_visible()
+    expect(item.locator('[data-np-same="changes"]')).to_be_hidden()
+    expect(_cell(page, "comments", "email", scope)).to_be_checked()
+    _cell(page, "comments", "email").uncheck()
+    expect(_cell(page, "comments", "email", scope)).not_to_be_checked()
+    expect(_cell(page, "changes", "in_app", scope)).not_to_be_checked()
+
+    # Saving the global change does not pin the project's other categories.
+    _save(page)
+    doc = user_api.get(API).json()
+    assert doc["categories"]["comments"] == {"in_app": True, "email": False}
+    assert doc["projects"] == {key: {"changes": {"in_app": False, "email": False}}}
+
+    # Editing the project's grid stores its full grid; the inherited marks go.
+    _cell(page, "direct", "email", scope).uncheck()
+    expect(item.locator('[data-np-same="comments"]')).to_be_hidden()
+    _save(page)
+    assert set(user_api.get(API).json()["projects"][key]) == {"direct", "comments", "changes"}
+
+
 def test_every_checkbox_has_a_label(auth_page: Page, user_api: httpx.Client) -> None:
     page = auth_page
     _open(page)

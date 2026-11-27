@@ -144,7 +144,11 @@ async def test_invalid_bodies_are_422(auth_client: AsyncClient, member: User, bo
 async def test_a_project_the_caller_cannot_see_is_404(auth_client: AsyncClient, member: User) -> None:
     for key in ("NPAH", "NOSUCH"):
         resp = await auth_client.put(
-            API, json={"categories": {"comments": {"in_app": False, "email": False}}, "projects": {key: None}}
+            API,
+            json={
+                "categories": {"comments": {"in_app": False, "email": False}},
+                "projects": {key: {"changes": {"in_app": False, "email": False}}},
+            },
         )
         assert resp.status_code == 404, resp.text
     # Nothing was written: the global part is still the default.
@@ -173,13 +177,39 @@ async def test_a_project_limited_key_touches_only_its_projects(
 
     assert (await agent_client.put(API, json={"categories": DEFAULTS})).status_code == 403
     assert (await agent_client.put(API, json={"email_delay_minutes": 5})).status_code == 403
-    assert (await agent_client.put(API, json={"projects": {"NPAB": None}})).status_code == 404
+    assert (await agent_client.put(API, json={"projects": {"NPAB": {}}})).status_code == 404
+    # Removing a project outside the key is skipped: NPAB's row stays.
+    assert (await agent_client.put(API, json={"projects": {"NPAB": None}})).status_code == 200
     resp = await agent_client.put(API, json={"projects": {"NPAA": {"comments": {"in_app": False, "email": True}}}})
     assert resp.status_code == 200, resp.text
     assert resp.json()["projects"] == {"NPAA": {"comments": {"in_app": False, "email": True}}}
 
     agent_client.headers["Authorization"] = f"Bearer {agent_client.state.raw_key}"
     assert set((await agent_client.get(API)).json()["projects"]) == {"NPAA", "NPAB"}
+
+
+async def test_a_null_entry_removes_the_rows_of_a_project_the_caller_lost(
+    auth_client: AsyncClient, db_session: AsyncSession, member: User, world: World
+) -> None:
+    db_session.add(
+        NotificationPreference(user_id=member.id, project_id=world.hidden.id, category="changes", in_app=False)
+    )
+    await db_session.commit()
+
+    resp = await auth_client.put(API, json={"projects": {"NPAH": None, "GONE": None}, "agent_activity": "none"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["agent_activity"] == "none"
+    left = await db_session.scalar(select(NotificationPreference.id).where(NotificationPreference.user_id == member.id))
+    assert left is None
+
+
+async def test_two_keys_for_one_project_are_422(auth_client: AsyncClient, member: User) -> None:
+    off = {"changes": {"in_app": False, "email": False}}
+    resp = await auth_client.put(API, json={"projects": {"NPAA": off, "npaa": None}})
+
+    assert resp.status_code == 422, resp.text
+    assert "NPAA" in resp.text and "npaa" in resp.text
 
 
 async def test_the_old_patch_route_is_gone(auth_client: AsyncClient) -> None:
