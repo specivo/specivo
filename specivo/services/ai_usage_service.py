@@ -633,6 +633,9 @@ class AiUsageService:
             billing=billing,
         )
         total = await session.scalar(select(func.count()).select_from(AiUsageEntry).where(*conditions)) or 0
+        if limit == 0 or not total:
+            # Only the count was asked for, or there is nothing to page through.
+            return [], int(total)
         rows = (
             (
                 await session.execute(
@@ -735,6 +738,14 @@ class AiUsageService:
             items = [(Money(total, code), day) for day, code, total in (await session.execute(stmt)).all()]
             setattr(summary, name, items)
         return summary
+
+    async def entry_conditions(self, session: AsyncSession, viewer: User, **filters: Any) -> list[ColumnElement[bool]]:
+        """The WHERE conditions ``list_entries`` would use for *filters*, visibility included.
+
+        For a caller that counts entries inside a query of its own (the issue
+        page's tab counts) instead of running ``list_entries``.
+        """
+        return await self._list_conditions(session, viewer, **filters)
 
     async def _list_conditions(  # noqa: C901, PLR0912, PLR0913
         self,

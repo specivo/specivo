@@ -14,7 +14,6 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
-from specivo.models.sprint import Sprint
 from specivo.models.version import Version
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
@@ -50,14 +49,14 @@ from specivo.web.deps import (
     get_templates,
     get_web_reader,
     header_notifications_read,
+    header_notifications_unread,
     readable_issue,
     redirect_to,
     refuse_anonymous_web,
 )
 from specivo.web.deps import get_active_sprint_id as _get_active_sprint_id
-from specivo.web.pages.ai_issue_usage import tab_entry_count as ai_usage_tab_entry_count
+from specivo.web.issue_activity import activity_window
 from specivo.web.pages.issue_agents import can_view_agents
-from specivo.web.pages.issue_agents import tab_session_count as agents_tab_session_count
 from specivo.web.thread_tree import build_thread_tree
 
 if TYPE_CHECKING:
@@ -503,15 +502,13 @@ async def _issue_page_permissions(db: AsyncSession, user: User, project: Project
     }
 
 
-async def _issue_sidebar(
-    db: AsyncSession, user: User, project: Project, issue: Issue, *, can_view_time_entries: bool
-) -> dict[str, Any]:
-    """Members, sprints, schemas, time entries, watchers and tags of the sidebar and tabs.
+async def _issue_sidebar(db: AsyncSession, user: User, project: Project, issue: Issue) -> dict[str, Any]:
+    """Members, the sprint, schemas, watchers and tags of the sidebar.
 
     Everything an anonymous visitor cannot see is not loaded at all, rather
     than loaded and hidden in the template: members and watchers name people,
-    time entries name people and hours, attachments are outside the anonymous
-    scope, and metadata schemas are project configuration.
+    and metadata schemas are project configuration. Time entries and
+    attachments are not loaded here: their tabs load them when opened.
     """
     from specivo.services.metadata_schema_service import MetadataSchemaService
     from specivo.services.watcher_service import WatcherService
@@ -520,98 +517,50 @@ async def _issue_sidebar(
         return {
             "members": [],
             "current_sprint": None,
-            "active_sprint_id": None,
             "issue_schemas": [],
-            "tab_ctx": {"time_entries": [], "time_entry_count": 0, "time_logged": 0},
             "watchers": [],
             "issue_tags": [],
         }
     members = await _project_svc.list_members(db, project)
-    # Load the current sprint (if any) for the sidebar autocomplete to pin it.
-    # Versions and sprints lists are no longer prefetched — the sidebar uses
-    # the /api/v1/projects/{key}/versions/search/ and /sprints/search/ endpoints
-    # for autocomplete.
-    current_sprint = None
-    if issue.sprint_id is not None:
-        current_sprint = await db.get(Sprint, issue.sprint_id)
-    # Derive the current active sprint for project-wide UI bits (e.g. sprint
-    # badge on activity) with a single targeted query.
-    active_sprint_id_result = await db.execute(
-        select(Sprint.id).where(Sprint.project_id == project.id, Sprint.status == "active")
-    )
-    active_sprint_id = active_sprint_id_result.scalar_one_or_none()
+    # The issue's sprint (pinned in the sidebar's sprint autocomplete) was
+    # loaded with the issue. Versions and sprints are not prefetched: the
+    # sidebar searches /api/v1/projects/{key}/versions/search/ and
+    # /sprints/search/ as the user types.
     issue_schemas = await MetadataSchemaService().list_for_project(db, project.id)
-    # Attachments are lazy-loaded via htmx when the Attachments tab is opened
-    # (see /partials/issues/{key}/attachments/). Time entries stay eager because
-    # the sidebar displays the time_logged sum derived from the list.
-    time_entries = await _time_svc.list_for_issue(db, issue.id, project, user) if can_view_time_entries else []
-    time_logged = sum((te.hours or 0) for te in time_entries)
     return {
         "members": members,
-        "current_sprint": current_sprint,
-        "active_sprint_id": active_sprint_id,
+        "current_sprint": issue.sprint if issue.sprint_id is not None else None,
         "issue_schemas": issue_schemas,
-        "tab_ctx": {
-            "time_entries": time_entries,
-            "time_entry_count": len(time_entries),
-            "time_logged": time_logged,
-        },
         "watchers": await WatcherService().list_watchers(db, issue, viewer=user),
         "issue_tags": _tags_to_dicts(await _tag_svc.tags_for_issue(db, issue.id)),
     }
 
 
-def _activity_window(user: User, all_journals: list[Any], activity_page: int | None) -> dict[str, Any]:
-    """The page of the activity feed to show, with the paging values the template needs."""
-    from specivo.core.constants import ACTIVITY_DEFAULT_PER_PAGE, ACTIVITY_PER_PAGE_OPTIONS
-
-    activity_per_page = user.preferences.get("activity_per_page", ACTIVITY_DEFAULT_PER_PAGE)
-    if activity_per_page not in ACTIVITY_PER_PAGE_OPTIONS:
-        activity_per_page = ACTIVITY_DEFAULT_PER_PAGE
-
-    activity_total = len(all_journals)
-    activity_total_pages = max(1, (activity_total + activity_per_page - 1) // activity_per_page)
-    # When the caller does not pin a page, default to the LAST one — that's
-    # where the newest journal entry lives in the ascending feed. The
-    # description editor's save() does window.location.reload() with no
-    # query params, so without this default the user would land on page 1
-    # (oldest entries) and conclude that history was not updated.
-    if activity_page is None or activity_page > activity_total_pages:
-        activity_page = activity_total_pages
-
-    activity_start = (activity_page - 1) * activity_per_page
-    return {
-        "journals": all_journals[activity_start : activity_start + activity_per_page],
-        "activity_page": activity_page,
-        "activity_per_page": activity_per_page,
-        "activity_total_pages": activity_total_pages,
-        "activity_total": activity_total,
-        "activity_per_page_options": ACTIVITY_PER_PAGE_OPTIONS,
-    }
-
-
-def _last_activity_at(issue: Issue, all_journals: list[Any]) -> Any:
+def _last_activity_at(issue: Issue, newest_journal_at: Any) -> Any:
     """The most recent of the issue's update and its last journal."""
     last_activity_at = issue.updated_at
-    last_journal_at = all_journals[-1].created_at if all_journals else None
-    if last_journal_at and (not last_activity_at or last_journal_at > last_activity_at):
-        last_activity_at = last_journal_at
+    if newest_journal_at and (not last_activity_at or newest_journal_at > last_activity_at):
+        last_activity_at = newest_journal_at
     return last_activity_at
 
 
 async def _member_controls(
     db: AsyncSession, user: User, issue: Issue, journals: list[Any], issue_schemas: list[Any]
 ) -> dict[str, Any]:
-    """Reactions, the issue's metadata schemas and the move targets: none of them for an anonymous visitor."""
+    """Reactions and the issue's metadata schemas: neither for an anonymous visitor.
+
+    The Move card's project field searches the projects as the user types
+    (``GET /api/v1/projects/?q=``), so no project list is loaded here.
+    """
     from specivo.schemas.metadata_schema import MetadataSchemaOut
 
     if user.is_anonymous:
         # Reactions are a control, not content: rendering the row would offer
         # a button that cannot be pressed.
-        return {"reactions_by_journal": {}, "metadata_schemas_data": [], "move_targets": []}
-    # Load emoji reactions for all journals (paginated subset)
+        return {"reactions_by_journal": {}, "metadata_schemas_data": []}
+    # Load emoji reactions for the journals on the page
     journal_ids = [j.id for j in journals]
-    reactions_by_journal_raw = await _reaction_svc.list_reactions_bulk(db, journal_ids, user.id)
+    reactions_by_journal_raw = await _reaction_svc.list_reactions_bulk(db, journal_ids, user.id) if journal_ids else {}
     reactions_by_journal = {
         jid: [{"emoji": r.emoji, "count": r.count, "reacted_by_me": r.reacted_by_me} for r in groups]
         for jid, groups in reactions_by_journal_raw.items()
@@ -619,20 +568,20 @@ async def _member_controls(
     # Filter to applicable schemas (project-wide + issue's tracker)
     applicable_schemas = [s for s in issue_schemas if s.tracker_id is None or s.tracker_id == issue.tracker_id]
     metadata_schemas_data = [MetadataSchemaOut.model_validate(s).model_dump(mode="json") for s in applicable_schemas]
-    # Candidate target projects for the "Move" action (visible to the user,
-    # excluding the issue's current project).
-    visible_projects, _total = await _project_svc.list_projects(db, user, limit=200)
     return {
         "reactions_by_journal": reactions_by_journal,
         "metadata_schemas_data": metadata_schemas_data,
-        "move_targets": [p for p in visible_projects if p.id != issue.project_id],
     }
 
 
 async def _issue_development(db: AsyncSession, user: User, project: Project, issue: Issue) -> dict[str, Any]:
-    """Branch name and development activity. Neither is shown to a visitor without an account:
-    commit authors and forge logins are not theirs to read."""
-    from specivo.web.issue_development import can_edit_development, development_context, load_development
+    """Branch name and who may edit development links. Neither is shown to a visitor without an account:
+    commit authors and forge logins are not theirs to read.
+
+    The Development tab's body is not built here: the tab loads it when opened
+    (``/partials/issues/{key}/development/``); the page only needs its count.
+    """
+    from specivo.web.issue_development import can_edit_development, development_context
 
     if user.is_anonymous:
         return {"branch_name": None, **development_context(None, can_edit=False)}
@@ -644,9 +593,8 @@ async def _issue_development(db: AsyncSession, user: User, project: Project, iss
         display_key=issue.display_key,
         subject=issue.subject,
     )
-    development = await load_development(db, issue)
     can_edit_dev = await can_edit_development(db, user, project.id)
-    return {"branch_name": branch_name, **development_context(development, can_edit=can_edit_dev)}
+    return {"branch_name": branch_name, **development_context(None, can_edit=can_edit_dev)}
 
 
 @short_router.get("/issue/{issue_ref}/", response_class=HTMLResponse)
@@ -657,7 +605,14 @@ async def issue_detail(
     activity_page: int | None = Query(None, ge=1),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """Render the issue detail page."""
+    """Render the issue detail page.
+
+    The tabs' contents load when a tab is opened (or straight away when the
+    address names it): the page reads only what is on screen and one query
+    with the count of every tab (``specivo.web.issue_tabs``).
+    """
+    from specivo.web.issue_tabs import issue_tab_counts
+
     if reader is None:
         return refuse_anonymous_web(request)
     user = cast("User", reader)
@@ -669,15 +624,25 @@ async def issue_detail(
     project, issue = resolved
     if redirect := _retired_ref_redirect(request, issue_ref, issue):
         return redirect
-    if not anonymous:
-        # Opening the issue marks the reader's unread notifications about it
-        # read; the store queues ``notification.changed`` for their other tabs.
-        # The header's badge, counted before this, drops them too.
+    # Opening the issue marks the reader's unread notifications about it
+    # read; the store queues ``notification.changed`` for their other tabs.
+    # The header's badge, counted before this, drops them too. With nothing
+    # unread at all (the header counted 0) there is nothing to mark.
+    if not anonymous and header_notifications_unread(request) != 0:
         header_notifications_read(request, await _notification_svc.mark_read_for_issue(db, user, issue.id))
 
     flags = await _issue_page_permissions(db, user, project)
-    ai_usage_count = await ai_usage_tab_entry_count(db, user, project, issue) if flags["show_ai_usage_tab"] else 0
-    agent_session_count = await agents_tab_session_count(db, user, project, issue) if flags["show_agents_tab"] else 0
+    counts = await issue_tab_counts(
+        db,
+        user,
+        project,
+        issue,
+        development=not anonymous,
+        time_entries=flags["can_view_time_entries"],
+        ai_usage=flags["show_ai_usage_tab"],
+        agents=flags["show_agents_tab"],
+        active_sprint=not anonymous,
+    )
 
     # NOTE: these awaits are sequential on purpose. They are logically
     # independent and we explored wrapping them in asyncio.gather() on
@@ -685,15 +650,10 @@ async def issue_detail(
     # uses a single rollback-based connection for isolation (see
     # _make_test_get_db in conftest_base). New sessions from the global
     # factory bypass that connection and cannot see uncommitted fixture
-    # state, so gather breaks integration tests. Left sequential; real
-    # wins come from the joinedload/JOIN collapses below and from
-    # htmx-deferred tabs.
-    all_journals = await _journal_svc.list_for_issue(
-        db,
-        issue.id,
-        include_private=await _journal_svc.can_view_private_notes(db, user, issue.project_id),
-        own_private_of=user.id,
-    )
+    # state, so gather breaks integration tests. Left sequential; the wins
+    # come from reading each thing once and from htmx-deferred tabs.
+    window = await activity_window(db, user, issue, activity_page)
+    journals = window["journals"]
     lookups = await _get_lookups(db)
 
     # Relations are visibility-filtered in the service, so one pointing at an
@@ -701,10 +661,8 @@ async def issue_detail(
     # list below that an anonymous visitor still gets.
     relations = await _relation_svc.list_for_issue(db, issue, user)
 
-    sidebar = await _issue_sidebar(db, user, project, issue, can_view_time_entries=flags["can_view_time_entries"])
+    sidebar = await _issue_sidebar(db, user, project, issue)
     members = sidebar["members"]
-    window = _activity_window(user, all_journals, activity_page)
-    journals = window["journals"]
     controls = await _member_controls(db, user, issue, journals, sidebar["issue_schemas"])
     comment_files = await comment_files_context(db, user, issue.project_id, journals)
 
@@ -712,23 +670,26 @@ async def issue_detail(
     # reader may see (anonymous visitors by the anonymous rules), so the
     # markdown filter links only those; any other renders like an unknown key.
     known_issue_refs = await _issue_svc.resolve_known_issue_refs(
-        db, user, issue.description, *[j.notes for j in all_journals]
+        db, user, issue.description, *[j.notes for j in journals]
     )
 
     # Bare filenames in the description and comments resolve against this
     # issue's own attachments that the reader may open (none for anonymous).
-    attachment_map = await _attachment_svc.build_issue_attachment_map(db, issue.id, user)
+    # The reader was just shown the issue, so it is not checked again.
+    attachment_map = await _attachment_svc.build_issue_attachment_map(db, issue.id, user, issue_visible=True)
 
     # Anonymous visitors get it too: on an issue they may see, the number is no secret.
     issue_imported_from = await imported_from(db, issue.id)
 
     # Names for the ids the activity feed's field changes hold.
+    issue_schemas_here = [s for s in sidebar["issue_schemas"] if s.content_type == "issue"]
     lookup_maps = await activity_lookup_maps(
         db,
         user,
-        all_journals,
+        journals,
         members=members,
         sprint_id=issue.sprint_id,
+        schemas_by_project=None if anonymous else {project.id: issue_schemas_here},
     )
 
     # The people and versions the issue's user and version fields hold, named as history names them.
@@ -755,14 +716,16 @@ async def issue_detail(
             "members": members,
             "lookup_maps": lookup_maps,
             "imported_from": issue_imported_from,
-            **sidebar["tab_ctx"],
+            "time_entry_count": counts.time_entries,
+            "time_logged": counts.time_logged,
             "relation_count": len(relations),
             **development,
+            "dev_count": counts.development,
             "current_sprint": sidebar["current_sprint"],
             "relations": relations,
             **flags,
-            "ai_usage_count": ai_usage_count,
-            "agent_session_count": agent_session_count,
+            "ai_usage_count": counts.ai_usage,
+            "agent_session_count": counts.agent_blocks,
             "issue_tags": sidebar["issue_tags"],
             **controls,
             **comment_files,
@@ -774,9 +737,9 @@ async def issue_detail(
             "attachment_map": attachment_map,
             "watchers": sidebar["watchers"],
             "is_watching": any(w.id == user.id for w in sidebar["watchers"]),
-            "last_activity_at": _last_activity_at(issue, all_journals),
+            "last_activity_at": _last_activity_at(issue, window["newest_journal_at"]),
             **window,
-            "active_sprint_id": sidebar["active_sprint_id"],
+            "active_sprint_id": counts.active_sprint_id,
             **lookups,
         },
     )

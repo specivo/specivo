@@ -36,6 +36,8 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 NOW = datetime.now(UTC)
 SHA = "a1" * 20
 REPO_URL = "https://forge.example.com/example-org/widgets"
+# The tab's body: the page loads it from here when the tab is opened.
+DEV_PARTIAL = "/partials/issues/{}/development/"
 
 
 async def _member(db: AsyncSession, login: str, project, permissions: list[str]) -> None:
@@ -192,8 +194,15 @@ def _panel(page: str) -> str:
 
 
 class TestSummary:
+    async def test_page_loads_the_panel_only_when_the_tab_opens(self, client, db_session, seeded):
+        page = await _get(client, "/issue/DTAB-1/", "devtab_viewer")
+        assert 'data-testid="development-tab"' in page
+        assert 'data-testid="development-panel"' not in page
+        assert 'hx-get="/partials/issues/DTAB-1/development/"' in page
+        assert 'hx-trigger="sp-show-tab-development from:body once, sp-dev-refresh"' in page
+
     async def test_counts_and_combined_statuses(self, client, db_session, seeded):
-        panel = _panel(await _get(client, "/issue/DTAB-1/", "devtab_viewer"))
+        panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_viewer"))
         stat = {
             k: re.search(rf'data-testid="development-stat-{k}">(.*?)</li>', panel, re.S)
             for k in ("pull_request", "review", "ci", "deployment", "commit")
@@ -209,7 +218,7 @@ class TestSummary:
         assert "alex@example.com" not in panel
 
     async def test_latest_deployment_per_environment_type(self, client, db_session, seeded):
-        panel = _panel(await _get(client, "/issue/DTAB-1/", "devtab_viewer"))
+        panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_viewer"))
         deployed = re.findall(
             r'data-testid="development-deployed" data-environment-type="(\w*)">(.*?)</li>', panel, re.S
         )
@@ -222,7 +231,7 @@ class TestSummary:
         assert f'href="{REPO_URL}/deployments/production-eu"' in production
 
     async def test_released_in_links_the_version(self, client, db_session, seeded):
-        panel = _panel(await _get(client, "/issue/DTAB-1/", "devtab_viewer"))
+        panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_viewer"))
         released = re.search(r'data-testid="development-released">(.*?)</li>', panel, re.S).group(1)
         assert "Released in" in released
         version = seeded["version"]
@@ -230,7 +239,7 @@ class TestSummary:
         assert f'href="{REPO_URL}/releases/tag/v1.4"' in released
 
     async def test_repository_links_to_the_forge(self, client, db_session, seeded):
-        panel = _panel(await _get(client, "/issue/DTAB-1/", "devtab_viewer"))
+        panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_viewer"))
         assert f'href="{REPO_URL}"' in panel
 
     async def test_empty_parts_are_hidden(self, client, db_session, seeded):
@@ -249,7 +258,7 @@ class TestSummary:
         await db_session.flush()
         db_session.add(IssueCommitLink(commit_id=commit.id, issue_id=seeded["issues"][1].id, source="message"))
         await db_session.commit()
-        panel = _panel(await _get(client, "/issue/DTAB-2/", "devtab_viewer"))
+        panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-2"), "devtab_viewer"))
         assert 'data-testid="development-stat-commit"' in panel
         for hidden in ("stat-pull_request", "stat-review", "stat-ci", "stat-deployment", "deployed", "released"):
             assert f'data-testid="development-{hidden}"' not in panel
@@ -259,7 +268,7 @@ class TestSummary:
 
 class TestTimeline:
     async def test_all_kinds_newest_first(self, client, db_session, seeded):
-        panel = _panel(await _get(client, "/issue/DTAB-1/", "devtab_viewer"))
+        panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_viewer"))
         kinds = re.findall(r'data-testid="development-item" data-kind="(\w+)"', panel)
         assert kinds == ["release", "deployment", "deployment", "ci", "review", "pull_request", "commit"]
         assert 'data-kind="pull_request"' in panel and "fixes" in panel
@@ -281,7 +290,7 @@ class TestTimeline:
 
     async def test_show_more_pages(self, client, db_session, seeded, monkeypatch):
         monkeypatch.setattr("specivo.web.issue_development.DEVELOPMENT_TAB_PAGE_SIZE", 3)
-        panel = _panel(await _get(client, "/issue/DTAB-1/", "devtab_viewer"))
+        panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_viewer"))
         assert len(re.findall(r'data-testid="development-item"', panel)) == 3
         more = re.search(r'data-testid="development-more"\s+hx-get="([^"]+)"', panel)
         assert more and "offset=3" in more.group(1)
@@ -299,7 +308,7 @@ class TestTimeline:
 
 class TestControls:
     async def test_editor_gets_detach_and_move_on_commits_and_pull_requests(self, client, db_session, seeded):
-        panel = _panel(await _get(client, "/issue/DTAB-1/", "devtab_editor"))
+        panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_editor"))
         menus = re.findall(r'data-dev-kind="(\w+)" data-dev-id="(\d+)" data-dev-label="([^"]+)"', panel)
         assert sorted(menus) == sorted(
             [("commit", str(seeded["commit"].id), SHA[:7]), ("pull_request", str(seeded["pr"].id), "#7")]
@@ -309,10 +318,11 @@ class TestControls:
 
     async def test_viewer_gets_no_controls(self, client, db_session, seeded):
         page = await _get(client, "/issue/DTAB-1/", "devtab_viewer")
-        assert 'data-testid="development-panel"' in page
-        assert "data-dev-id" not in page
-        assert 'data-testid="development-detach"' not in page
         assert 'data-testid="development-move-dialog"' not in page
+        panel = await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_viewer")
+        assert 'data-testid="development-panel"' in panel
+        assert "data-dev-id" not in panel
+        assert 'data-testid="development-detach"' not in panel
 
     async def test_partials_follow_the_same_rule(self, client, db_session, seeded):
         editor = await _get(client, "/partials/issues/DTAB-1/development/", "devtab_editor")

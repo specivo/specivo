@@ -383,6 +383,40 @@ class AgentTimelineService:
         await builder.load_descendants()
         return sorted(builder.blocks.values(), key=lambda b: (b.last_activity_at, b.root.primary.id), reverse=True)
 
+    async def seed_count(self, session: AsyncSession, user: User, project: Project, issue: Issue) -> Any:
+        """A scalar subquery: how many sessions of *issue* and its sub-issues *user* may see, before grouping.
+
+        Zero exactly when the tab lists no block, so a page can put it in a
+        query it runs anyway and build the blocks (``count_for_issue``) only
+        when it is not.
+        """
+        visible = await self._sessions.visible_conditions(session, project.id, user)
+        issue_ids = select(Issue.id).where(Issue.id.in_(_issue_tree_ids(issue.id)))
+        visibility = await self._issue_visibility(session, user)
+        if visibility is not None:
+            issue_ids = issue_ids.where(or_(Issue.id == issue.id, visibility))
+        usage_keys = select(AiUsageEntry.user_id, AiUsageEntry.external_session_id).where(
+            AiUsageEntry.issue_id.in_(issue_ids), AiUsageEntry.external_session_id.is_not(None)
+        )
+        return (
+            select(func.count())
+            .select_from(AgentSession)
+            .where(
+                *visible,
+                or_(
+                    AgentSession.issue_id.in_(issue_ids),
+                    tuple_(AgentSession.user_id, AgentSession.external_session_id).in_(usage_keys),
+                ),
+            )
+            .scalar_subquery()
+        )
+
+    @staticmethod
+    async def _issue_visibility(session: AsyncSession, user: User) -> Any:
+        from specivo.services.issue_service import IssueService
+
+        return await IssueService().visible_issues_clause(session, user)
+
     async def count_for_issue(
         self, session: AsyncSession, user: User, project: Project, issue: Issue, include_subtree: bool = False
     ) -> int:

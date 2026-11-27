@@ -123,14 +123,17 @@
    value        the field's current value
    input_class  class of the text input: "filter-input" in filter rows,
                 "form-input" in a stacked form
+   kind         "issue", or "project" for a project key field (GET
+                /api/v1/projects/?q=: the name is shown, the key filled in)
+   required     whether the field must be filled before the form submits
 #}
-{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input') %}
+{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false) %}
 {% set list_id = "sp-issue-" ~ input_id ~ "-list" %}
 <div class="sp-filter-combo sp-issue-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
      data-issue-combo="{{ name }}"
      x-data='filterCombobox({
        endpoint: {{ endpoint | tojson }},
-       kind: "issue",
+       kind: {{ kind | tojson }},
        listId: {{ list_id | tojson }},
        freeText: true,
        value: {{ value | tojson }},
@@ -150,7 +153,7 @@
          placeholder="{{ placeholder }}"
          maxlength="{{ maxlength }}"
          value="{{ value }}"
-         autocomplete="off"
+         {% if required %}required {% endif %}autocomplete="off"
          spellcheck="false"
          {% if testid %}data-testid="{{ testid }}"{% endif %}
          x-model="query"

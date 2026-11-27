@@ -359,7 +359,11 @@ async def test_issue_move_via_web(
     _lookups: tuple,
     _project: Project,
 ):
-    """Detail page shows the Move form; POST moves the issue and redirects."""
+    """Detail page shows the Move form; POST moves the issue and redirects.
+
+    The form's project field searches the projects as the user types, so the
+    page does not list them.
+    """
     _status, tracker, _priority = _lookups
     user = admin_client.state.user
     token = admin_client.state.token
@@ -373,7 +377,8 @@ async def test_issue_move_via_web(
     detail = await admin_client.get(f"/issue/{issue.display_key}/", cookies={"access_token": token})
     assert detail.status_code == 200
     assert "Move issue" in detail.text
-    assert "WIS2" in detail.text
+    assert 'name="target_project_key"' in detail.text
+    assert "WIS2" not in detail.text
 
     resp = await admin_client.post(
         f"/issue/{issue.display_key}/move/",
