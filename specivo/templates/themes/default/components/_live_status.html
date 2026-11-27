@@ -1,0 +1,8 @@
+{# Connection indicator for a live component (board, issue page): include it
+   next to the component. Shown only while live updates are reconnecting or
+   have fallen back to polling ($store.realtime, frontend/js/stores.js); it
+   never claims that anything is saved or queued. #}
+<p class="sp-live-status" role="status" x-data x-show="$store.realtime.paused" x-cloak>
+  <svg class="sp-live-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+  <span>{% trans %}Live updates paused. Reconnecting…{% endtrans %}</span>
+</p>

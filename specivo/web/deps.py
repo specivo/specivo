@@ -525,6 +525,11 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
 
     templates.env.globals["app_url_notice"] = app_url_notice
 
+    # Whether live updates are on (``REALTIME_ENABLED``), for the
+    # <meta name="sp-realtime"> tag base.html writes for signed-in users.
+    # A function, so a test that changes the settings sees the change.
+    templates.env.globals["realtime_enabled"] = _realtime_enabled
+
     return templates
 
 
@@ -702,6 +707,12 @@ async def load_active_timer(request: Request, db: AsyncSession, user: object) ->
 
     summary = await TimeEntryService().timer_summary(db, user)  # type: ignore[arg-type]
     setattr(request.state, ACTIVE_TIMER_STATE_KEY, summary)
+
+
+def _realtime_enabled() -> bool:
+    from specivo.core.config import get_settings
+
+    return get_settings().realtime_enabled
 
 
 def _active_timer_context(request: Request) -> dict[str, object]:
