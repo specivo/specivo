@@ -264,7 +264,7 @@
                       <div class="sp-meta-tags">
                         <template x-for="(tag, i) in (metadata[field.key] || [])" :key="i">
                           <span class="sp-meta-tag">
-                            <span x-text="tag"></span>
+                            <span class="sp-meta-tag-text" :title="tag" x-text="tag"></span>
                             <span class="sp-meta-tag-remove" @click.stop="metadata[field.key].splice(i, 1)">
                               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
                             </span>

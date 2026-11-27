@@ -129,7 +129,10 @@
       "countFields": _("%(filled)s/%(total)s fields"),
       "saving": _("Saving..."),
       "saveMetadata": _("Save Metadata"),
-      "saveFailed": _("The metadata could not be saved.")
+      "saveFailed": _("The metadata could not be saved."),
+      "showAll": _("Show all (%(count)s)"),
+      "showLess": _("Show less"),
+      "moreValues": _("+%(count)s more")
     } | tojson }} })'>
       {# Toggle header (always visible) #}
       <button class="sp-metadata-toggle" :class="{ open: expanded }" @click="expanded = !expanded" type="button">
@@ -145,20 +148,25 @@
       </button>
 
       {# Summary chips (visible when collapsed). Array values render as separate
-         clickable tag-links to the metadata-filtered search. #}
+         clickable tag-links to the metadata-filtered search; a long list shows
+         its first few values and "+N more", which opens the panel. A long value
+         is cut short, with the whole value in its tooltip. #}
       <div class="sp-metadata-summary" x-show="!expanded">
         <template x-for="chip in summaryChips" :key="chip.key">
           <span class="sp-ms-chip" :class="chip.chipClass">
             <span class="sp-ms-key" x-text="chip.label + ':'"></span>
             <template x-for="(val, vi) in chip.values" :key="vi">
               <template x-if="val.href">
-                <a class="sp-ms-val sp-ms-val-link" :href="val.href" @click.stop x-text="val.text"></a>
+                <a class="sp-ms-val sp-ms-val-link" :href="val.href" :title="val.text" @click.stop x-text="val.text"></a>
               </template>
             </template>
             <template x-for="(val, vi) in chip.values" :key="'s' + vi">
               <template x-if="!val.href">
-                <span class="sp-ms-val" x-text="val.text"></span>
+                <span class="sp-ms-val" :title="val.text" x-text="val.text"></span>
               </template>
+            </template>
+            <template x-if="chip.more">
+              <button type="button" class="sp-ms-more" :aria-expanded="expanded ? 'true' : 'false'" @click.stop="expandField(chip.key)" x-text="chip.moreLabel"></button>
             </template>
           </span>
         </template>
@@ -210,21 +218,28 @@
                 </div>
               </template>
 
-              {# Tags #}
+              {# Tags. A list longer than ten shows its first ten and "Show all (N)";
+                 adding a value or Backspace on a cut list shows the whole list
+                 first, so no value changes out of sight. #}
               <template x-if="field.inputType === 'tags'">
                 <div>
-                  <div class="sp-meta-tags">
-                    <template x-for="(tag, i) in (metadata[field.key] || [])" :key="i">
+                  <div class="sp-meta-tags" :id="'sp-meta-tags-' + field.key">
+                    <template x-for="item in visibleTags(field.key)" :key="item.index">
                       <span class="sp-meta-tag">
-                        <span x-text="valueText(field.key, tag)"></span>
-                        <span class="sp-meta-tag-remove" @click.stop="metadata[field.key].splice(i, 1); dirty = true">
+                        <span class="sp-meta-tag-text" :title="valueText(field.key, item.tag)" x-text="valueText(field.key, item.tag)"></span>
+                        <span class="sp-meta-tag-remove" @click.stop="metadata[field.key].splice(item.index, 1); dirty = true">
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
                         </span>
                       </span>
                     </template>
                     <input type="text" :placeholder="(metadata[field.key] || []).length === 0 ? i18n.tagsPlaceholder : i18n.addMore" @keydown.enter.prevent="addTag(field.key, $event)" @keydown.comma.prevent="addTag(field.key, $event)" @keydown.backspace="removeLastTag(field.key, $event)">
                   </div>
-                  <div class="form-hint">{% trans %}Press Enter or comma to add{% endtrans %}</div>
+                  <div class="sp-meta-tags-footer">
+                    <span class="form-hint">{% trans %}Press Enter or comma to add{% endtrans %}</span>
+                    <template x-if="isLong(field.key)">
+                      <button type="button" class="sp-meta-tags-more" :aria-expanded="showAll[field.key] ? 'true' : 'false'" :aria-controls="'sp-meta-tags-' + field.key" @click="toggleShowAll(field.key)" x-text="showAllLabel(field.key)"></button>
+                    </template>
+                  </div>
                 </div>
               </template>
 
@@ -257,7 +272,7 @@
 
         {# Save bar #}
         <div class="sp-metadata-save" x-show="dirty || error">
-          <span class="sp-save-hint" x-show="!error" style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-right:auto">{% trans %}You have unsaved metadata changes{% endtrans %}</span>
+          <span class="sp-save-hint" x-show="!error">{% trans %}You have unsaved metadata changes{% endtrans %}</span>
           <span class="sp-metadata-error" x-show="error" x-text="error" role="alert"></span>
           <button class="sp-btn sp-btn-ghost sp-btn-sm" type="button" @click="revert()">{% trans %}Discard{% endtrans %}</button>
           <button class="sp-btn sp-btn-primary sp-btn-sm" type="button" :disabled="saving" @click="save()">
