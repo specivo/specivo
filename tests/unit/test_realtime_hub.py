@@ -465,7 +465,7 @@ class TestGrantRefresh:
         assert len(ttls) > 1
         assert all(225 <= t <= 300 for t in ttls)
 
-    async def test_failed_refresh_keeps_the_old_grant_and_retries(self, hub, authoriser, clock):
+    async def test_failed_refresh_delivers_nothing_then_retries_and_resyncs(self, hub, authoriser, clock):
         conn = FakeConnection()
         await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
         plain = authoriser.reauthorise
@@ -482,15 +482,19 @@ class TestGrantRefresh:
         clock.now += timedelta(minutes=6)
         hub.dispatch(issue_event(issue_id=1))
         await settle(hub)
+        # Fail closed: the connection stays open, but the event is not sent on
+        # a grant that could not be confirmed.
         assert conn.closed_with is None
         assert hub.connection_count == 1
-        assert [e["payload"]["issue_id"] for e in conn.events()] == [1]
+        assert conn.events() == []
         assert hub.counters["grant_refresh_failed"] == 1
 
         hub.dispatch(issue_event(issue_id=2))
         await settle(hub)
         assert calls == 2
-        assert [e["payload"]["issue_id"] for e in conn.events()] == [1, 2]
+        assert [e["payload"]["issue_id"] for e in conn.events()] == [2]
+        # The client missed an event, so it is told to refetch.
+        assert any(m.get("type") == "resync" for m in conn.sent)
 
 
 class TestAudienceGuard:
