@@ -231,16 +231,10 @@ async def test_an_assignee_who_does_not_watch_still_hears_about_changes(db_sessi
 
 
 async def test_new_mentions_in_a_changed_description_are_notified_once(db_session, w):
-    await _update(
-        db_session,
-        w,
-        ("description", "NWR ask @nwr_reader", "NWR ask @nwr_reader and @nwr_mentioned"),
-    )
+    mentions = await _edit_description(db_session, w, "NWR ask @nwr_reader", "NWR ask @nwr_reader and @nwr_mentioned")
 
-    who = _by_name(w, await _who(db_session, w))
-    assert who["mentioned"] == ("mention", "mentioned")
-    assert "reader" not in who  # already mentioned before the change
-    assert who["watcher"] == ("issue_change", "watching")
+    assert mentions == {"mentioned": ("mention", "mentioned")}  # reader was mentioned before the change
+    assert _by_name(w, await _who(db_session, w))["watcher"] == ("issue_change", "watching")
 
 
 async def test_notes_alone_on_an_update_notify_like_a_comment(db_session, w):
@@ -631,3 +625,92 @@ async def test_the_number_of_queries_does_not_grow_with_recipients(db_session, w
 
     assert many == few
     assert await db_session.scalar(select(func.count()).select_from(Notification)) >= 18
+
+
+# ---------------------------------------------------------------------------
+# Description mentions read the full text, not the 500-character journal detail
+# ---------------------------------------------------------------------------
+
+
+async def _edit_description(db: AsyncSession, w: World, before: str, after: str) -> dict[str, tuple[str, str]]:
+    """Set *before* quietly, then edit it to *after* through the service; the rows of the edit by name."""
+    from specivo.schemas.issue import IssueUpdate
+    from specivo.services.issue_service import IssueService
+
+    w.issue.description = before
+    await db.commit()
+    await db.refresh(w.issue)
+    await IssueService().update_with_journal(
+        db, w.issue, IssueUpdate(description=after, lock_version=w.issue.lock_version), w.users["actor"]
+    )
+    return {k: v for k, v in _by_name(w, await _who(db, w)).items() if v[0] == "mention"}
+
+
+async def test_a_mention_added_after_500_characters_is_notified(db_session, w):
+    before = "NWR " + "a" * 696
+    assert await _edit_description(db_session, w, before, before + " @nwr_mentioned") == {
+        "mentioned": ("mention", "mentioned")
+    }
+
+
+async def test_a_mention_cut_at_500_characters_does_not_name_another_login(db_session, w):
+    ali = UserFactory.build(login="nwr_ali", status="active")
+    db_session.add(ali)
+    await db_session.flush()
+    await _member(db_session, w.project, ali, w.role)
+    clear_role_cache(db_session)
+    w.users["ali"] = ali
+    after = "b" * 488 + " @nwr_alice_unknown " + "c" * 200  # the cut at 497 leaves "@nwr_ali"
+
+    assert await _edit_description(db_session, w, "NWR before", after) == {}
+
+
+async def test_an_edit_near_the_start_does_not_notify_mentions_already_there(db_session, w):
+    before = "d" * 489 + " @nwr_reader " + "e" * 200 + " @nwr_mentioned"  # the old cut at 497 splits @nwr_reader
+    after = before[30:]  # shifts the old mentions to before the 500-character cut
+
+    assert await _edit_description(db_session, w, before, after) == {}
+
+
+async def test_mentions_are_capped_per_text(db_session, w):
+    from specivo.services.mention_service import MAX_MENTIONS, MentionService
+
+    text = " ".join(f"@nwr_ghost_{n}" for n in range(MAX_MENTIONS + 50)) + " @nwr_mentioned"
+    logins = MentionService().parse_mentions(text)
+    assert len(logins) == MAX_MENTIONS
+    assert logins[0] == "nwr_ghost_0" and "nwr_mentioned" not in logins
+
+    statements: list[str] = []
+
+    def _count(conn, cursor, statement, *args) -> None:
+        if "FROM users" in statement:
+            statements.append(statement)
+
+    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
+    event.listen(engine, "before_cursor_execute", _count)
+    try:
+        users = await MentionService().mentioned_users(db_session, text, w.users["actor"])
+    finally:
+        event.remove(engine, "before_cursor_execute", _count)
+    assert users == []  # the real login came after the cap
+    assert len(statements) == 1
+
+
+async def test_an_event_with_nobody_to_tell_reads_only_the_watchers(db_session, w):
+    await db_session.execute(Watcher.__table__.delete().where(Watcher.issue_id == w.issue.id))
+    w.issue.assigned_to_id = None
+    await db_session.flush()
+    journal = await _journal(db_session, w, "actor")
+    statements: list[str] = []
+
+    def _count(conn, cursor, statement, *args) -> None:
+        statements.append(statement)
+
+    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
+    event.listen(engine, "before_cursor_execute", _count)
+    try:
+        await write_for_event(db_session, IssueEvent("commented", w.issue, w.users["actor"], journal))
+    finally:
+        event.remove(engine, "before_cursor_execute", _count)
+
+    assert len(statements) == 1 and "watchers" in statements[0]

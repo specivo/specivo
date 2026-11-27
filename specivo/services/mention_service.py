@@ -23,17 +23,24 @@ logger = logging.getLogger(__name__)
 
 # Regex to find @mentions: matches @username where username is alphanumeric, dots, hyphens, underscores
 _MENTION_RE = re.compile(r"@([\w.-]+)")
+#: Distinct logins read from one text; the rest are ignored, so a text cannot make the lookup unbounded.
+MAX_MENTIONS = 100
 
 
 class MentionService:
     """Service layer for @mention parsing and records."""
 
     def parse_mentions(self, text: str) -> list[str]:
-        """Extract unique usernames from @mentions in text.
+        """Extract unique usernames from @mentions in text, at most :data:`MAX_MENTIONS`, in text order.
 
         Returns a list of unique usernames (without the @ prefix).
         """
-        return list(dict.fromkeys(_MENTION_RE.findall(text)))
+        logins: dict[str, None] = {}
+        for match in _MENTION_RE.finditer(text):
+            logins.setdefault(match.group(1))
+            if len(logins) >= MAX_MENTIONS:
+                break
+        return list(logins)
 
     async def mentioned_users(self, session: AsyncSession, text: str | None, actor: User | None) -> list[User]:
         """The active, real users named with ``@login`` in *text*, in order of appearance, without *actor*.
@@ -44,13 +51,14 @@ class MentionService:
 
     async def users_by_logins(self, session: AsyncSession, logins: Sequence[str], actor: User | None) -> list[User]:
         """The active, real users with these *logins*, in the order given, without *actor*. One query, or none."""
+        logins = list(dict.fromkeys(logins))[:MAX_MENTIONS]
         if not logins:
             return []
         result = await session.execute(
-            select(User).where(User.login.in_(list(logins)), User.status == "active", real_users_clause())
+            select(User).where(User.login.in_(logins), User.status == "active", real_users_clause())
         )
         users_by_login: dict[str, User] = {u.login: u for u in result.scalars().all()}
-        found = (users_by_login.get(login) for login in dict.fromkeys(logins))
+        found = (users_by_login.get(login) for login in logins)
         return [user for user in found if user is not None and (actor is None or user.id != actor.id)]
 
     async def process_mentions(

@@ -74,7 +74,12 @@ Change = tuple[str, str, str | None, str | None]
 
 @dataclass(frozen=True, slots=True)
 class IssueSnapshot:
-    """The fields of an issue that decide who sees it and which board lane it is in, taken before a change."""
+    """The fields of an issue that decide who sees it and which board lane it is in, taken before a change.
+
+    ``description`` is the full text before the change, for the notification
+    writer to find mentions added by an edit (the journal detail is cut at
+    500 characters). It never goes into a live event or a webhook payload.
+    """
 
     project_id: int
     is_private: bool
@@ -82,6 +87,7 @@ class IssueSnapshot:
     assigned_to_id: int | None
     status_id: int | None
     sprint_id: int | None
+    description: str | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def of(cls, issue: Issue) -> IssueSnapshot:
@@ -92,6 +98,7 @@ class IssueSnapshot:
             assigned_to_id=issue.assigned_to_id,
             status_id=issue.status_id,
             sprint_id=issue.sprint_id,
+            description=issue.description,
         )
 
 
@@ -173,7 +180,8 @@ async def issue_updated(
 ) -> None:
     """``issue.updated`` on the project and the issue topic.
 
-    *before* is the issue as it was before the update; *changes* are the
+    *before* is the issue as it was before the update (its ``description``,
+    the full old text, is for the notification writer only); *changes* are the
     details the journal recorded (``JournalService.record_change_with_details``
     returns them, so nothing is read back). ``changed`` lists the journal's
     field names (``status_id``, ``assigned_to_id``, ...); a file recorded in

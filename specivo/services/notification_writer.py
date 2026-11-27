@@ -17,8 +17,10 @@ For one event:
                     ``status_change`` when the status changed (the row's
                     ``changes`` list every changed field), else
                     ``issue_change`` for other fields, else ``comment`` for
-                    notes alone; users newly mentioned in the description or
-                    mentioned in the notes: ``mention``
+                    notes alone; users newly mentioned in the description
+                    (full old text from ``before.description``, new from the
+                    issue; never the journal detail, which is cut at 500
+                    characters) or mentioned in the notes: ``mention``
    ``commented``    mentioned users: ``mention``; the author of the parent
                     comment: ``comment`` with reason ``reply``; the assignee
                     and the watchers: ``comment``
@@ -401,9 +403,11 @@ async def _updated(session: AsyncSession, event: IssueEvent, found: _Candidates)
         found.followers(await _followers(session, issue), follower_kind)
     logins: list[str] = []
     if _DESCRIPTION in attrs:
-        old, new = attrs[_DESCRIPTION]
-        before = set(_mention_logins(old))
-        logins += [login for login in _mention_logins(new) if login not in before]
+        # The full texts: the journal detail is cut at 500 characters, which
+        # would miss later mentions and cut a login in two at the boundary.
+        old_text = event.before.description if event.before is not None else attrs[_DESCRIPTION][0]
+        before = set(_mention_logins(old_text))
+        logins += [login for login in _mention_logins(issue.description) if login not in before]
     if event.journal is not None:
         logins += _mention_logins(event.journal.notes)
     found.mentions(await _mentioned_ids(session, list(dict.fromkeys(logins)), event.actor))
