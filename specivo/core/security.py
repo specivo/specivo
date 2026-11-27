@@ -140,6 +140,7 @@ async def mark_sessions_revoked(session_ids: Iterable[uuid.UUID | str]) -> None:
     refresh rows are already deleted, so the session still ends when its
     current access token expires.
     """
+    session_ids = list(session_ids)
     keys = [f"{REVOKED_SESSION_PREFIX}{sid}" for sid in session_ids]
     if not keys:
         return
@@ -154,6 +155,11 @@ async def mark_sessions_revoked(session_ids: Iterable[uuid.UUID | str]) -> None:
             await pipe.execute()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Redis revoked-session write failed (%d sessions): %s", len(keys), exc)
+
+    # Close the WebSockets of these sessions on every API process now.
+    from specivo.realtime.control import sessions_revoked
+
+    await sessions_revoked(session_ids)
 
 
 async def is_access_token_revoked(jti: str | None, sid: str | None) -> bool:

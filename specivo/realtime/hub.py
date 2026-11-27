@@ -265,6 +265,18 @@ class Hub:
         """Client topic -> internal topic of a connection's subscriptions."""
         return dict(self._get(connection_id).client_topics)
 
+    def connection_sessions(self) -> list[tuple[str, int, str | None]]:
+        """``(connection id, user id, session id)`` of every connection, for the session re-check."""
+        return [(c.id, c.user_id, c.session_id) for c in self._conns.values()]
+
+    def close_connection(self, connection_id: str, code: int, reason: str) -> bool:
+        """Close one connection with *code* (the route's session re-check); False when it is gone."""
+        conn = self._conns.get(connection_id)
+        if conn is None:
+            return False
+        self._drop(conn, code, reason)
+        return True
+
     def register(self, socket: Connection, *, user_id: int, session_id: str | None) -> str:
         """Add an authenticated socket; returns its connection id.
 

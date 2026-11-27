@@ -37,6 +37,8 @@ its own session on the global engine.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol
@@ -245,16 +247,27 @@ class Authoriser(Protocol):
 
 
 class DatabaseAuthoriser:
-    """Resolves grants in a short session of its own on the global engine."""
+    """Resolves grants in a short session of its own.
+
+    *open_session* returns an async context manager yielding a session; by
+    default a session from ``get_session_factory()`` on the global engine. The
+    WebSocket route passes one that honours the ``get_db`` override, so tests
+    see their own uncommitted rows.
+    """
+
+    def __init__(self, open_session: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None) -> None:
+        self._open_session = open_session or _factory_session
 
     async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:
-        from specivo.core.database import get_session_factory
-
-        async with get_session_factory()() as session:
+        async with self._open_session() as session:
             return await authorise(session, user_id, ref)
 
     async def reauthorise(self, user_id: int, grant: Grant) -> Grant | Refusal:
-        from specivo.core.database import get_session_factory
-
-        async with get_session_factory()() as session:
+        async with self._open_session() as session:
             return await reauthorise(session, user_id, grant)
+
+
+def _factory_session() -> AbstractAsyncContextManager[AsyncSession]:
+    from specivo.core.database import get_session_factory
+
+    return get_session_factory()()

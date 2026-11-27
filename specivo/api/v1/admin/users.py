@@ -16,6 +16,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError
 from specivo.core.utils import utcnow
 from specivo.models.user import User
+from specivo.realtime.control import user_disabled
 from specivo.schemas.auth import ApiKeyCreate, ApiKeyCreated, ApiKeyOut
 from specivo.schemas.hermes import (
     HermesReceiverCreate,
@@ -349,6 +350,8 @@ async def lock_user(
     user.status = "locked"
     user.locked_until = body.locked_until if body else None
     await db.flush()
+    # A locked account signs in nowhere: close its live update sockets.
+    user_disabled(db, user.id)
     await db.refresh(user)
 
     try:  # noqa: SIM105

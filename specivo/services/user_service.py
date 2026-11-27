@@ -35,6 +35,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.models.auth import ApiKey
 from specivo.models.user import User
+from specivo.realtime.control import user_disabled
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.session_service import SessionService
@@ -186,6 +187,7 @@ class UserService:
             db, user.id, reason=DEACTIVATION_REVOKE_REASON, actor_id=actor_id
         )
         keys = await ApiKeyService().deactivate_all(db, user.id)
+        user_disabled(db, user.id)
         record_user_deprovisioned(
             user_id=user.id,
             reason=reason,

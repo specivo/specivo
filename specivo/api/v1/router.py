@@ -49,6 +49,7 @@ from specivo.api.v1.metadata import router as metadata_router
 from specivo.api.v1.notifications import router as notifications_router
 from specivo.api.v1.projects import router as projects_router
 from specivo.api.v1.reactions import router as reactions_router
+from specivo.api.v1.realtime import router as realtime_router
 from specivo.api.v1.recurring_patterns import router as recurring_patterns_router
 from specivo.api.v1.relations import router as relations_router
 from specivo.api.v1.repositories import router as repositories_router
@@ -101,6 +102,7 @@ api_router.include_router(search_router)
 api_router.include_router(search_admin_router)
 api_router.include_router(admin_workflows_router)
 api_router.include_router(notifications_router)
+api_router.include_router(realtime_router)
 api_router.include_router(reactions_router)
 api_router.include_router(saved_filters_router)
 api_router.include_router(admin_embedding_models_router)

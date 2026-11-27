@@ -52,7 +52,7 @@ from specivo.web.router import web_router
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):  # noqa: ARG001
+async def lifespan(app: FastAPI):
     settings = get_settings()
     setup_logging(debug=settings.debug)
 
@@ -125,11 +125,25 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
     from specivo.mcp.mount import get_mcp_session_manager
 
     mcp_sm = get_mcp_session_manager()
-    if mcp_sm is not None:
-        async with mcp_sm.run():
+    # Live updates: the hub, its Redis subscriber and the session re-check.
+    # On shutdown every socket is closed with 1001 (the client reconnects).
+    realtime = None
+    if settings.realtime_enabled:
+        from specivo.realtime.router import create_runtime
+
+        realtime = create_runtime()
+        await realtime.start()
+    app.state.realtime = realtime
+    try:
+        if mcp_sm is not None:
+            async with mcp_sm.run():
+                yield
+        else:
             yield
-    else:
-        yield
+    finally:
+        app.state.realtime = None
+        if realtime is not None:
+            await realtime.stop()
 
     await close_redis()
     await engine.dispose()
@@ -339,6 +353,12 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         for router_entry in plugin.get_routers(prefix=api_v1_prefix):
             plugin_router, kwargs = router_entry
             application.include_router(plugin_router, **kwargs)
+
+    # Live updates: the WebSocket at {prefix}/ws/ (the ticket endpoint is in
+    # the API router). The lifespan starts the hub it serves.
+    from specivo.realtime.router import router as realtime_ws_router
+
+    application.include_router(realtime_ws_router, prefix=sp)
 
     # Incoming webhooks — behind stealth prefix
     application.include_router(hooks_router, prefix=sp)

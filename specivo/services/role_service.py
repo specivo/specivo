@@ -42,6 +42,7 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
 from specivo.models.role import Role, RoleBuiltin
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
+from specivo.realtime.control import access_changed
 from specivo.schemas.role import RoleCreate, RoleUpdate
 from specivo.services.permission_catalogue import FULL_ACCESS, normalise_permissions, not_allowed_for_non_member
 from specivo.services.permission_service import ANONYMOUS_ROLE_NAME, clear_role_cache
@@ -263,6 +264,8 @@ class RoleService:
             raise ConflictError("Someone else changed this role; reload to see their changes") from exc
         await session.refresh(role)
         clear_role_cache(session)
+        # Permissions or visibility of every holder may have changed.
+        access_changed(session)
         return role, changes
 
     async def _apply_name(self, session: AsyncSession, role: Role, name: str, changes: dict[str, Any]) -> None:
