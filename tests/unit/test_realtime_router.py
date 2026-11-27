@@ -56,3 +56,15 @@ def test_unauthenticated_counter_is_per_address():
     runtime.release_unauthenticated("198.51.100.1")
     runtime.release_unauthenticated("198.51.100.2")
     assert not runtime.unauthenticated
+
+
+def test_uvicorn_is_started_with_a_websocket_frame_limit():
+    """The route refuses messages over 4 KB; uvicorn drops frames over 64 KB before they are buffered."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    assert '"--ws-max-size", "65536"' in (root / "Dockerfile").read_text()
+    for compose in root.glob("docker-compose*.yml"):
+        for line in compose.read_text().splitlines():
+            if "uvicorn specivo.main:app" in line:
+                assert "--ws-max-size 65536" in line, compose.name

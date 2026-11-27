@@ -66,6 +66,8 @@ from specivo.importers.core.id_map import IdMapScope, ScopeRenameError, list_sco
 from specivo.importers.core.links_file import LinksFileError, LinksStore, read_scope
 from specivo.importers.load.pending_links import LinksOutcome, resolve_links_file
 from specivo.models.user import User
+from specivo.realtime.control import access_changed
+from specivo.realtime.publisher import drain
 from specivo.services.anonymous_user_service import RESERVED_LOGIN_PREFIX, is_reserved_login
 from specivo.services.auth_utils import hash_password, legacy_hashes_expired
 from specivo.services.metadata_schema_service import InvalidIssues, MetadataSchemaService
@@ -108,7 +110,10 @@ async def _create_admin(
             print(f"Admin user '{login}' already exists — skipping.")
             return
         user.is_admin = True
+        # Live update subscriptions of this user are re-resolved as an admin's.
+        access_changed(session, user_id=user.id)
         await session.commit()
+        await drain()
         print(f"User '{login}' promoted to admin.")
         return
 

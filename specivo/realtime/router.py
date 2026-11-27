@@ -6,16 +6,18 @@ A connection goes through these steps:
    name the request's own ``Host``; otherwise the handshake is refused
    (HTTP 403) before the socket is accepted. CSRF middleware does not cover
    WebSocket handshakes, so this check is the protection against cross-site
-   WebSocket hijacking; the ticket is the second layer. A client address may
-   hold at most ``realtime_max_unauthenticated_per_ip`` sockets that have not
+   WebSocket hijacking; the ticket is the second layer. A client address (an
+   IPv6 client by its /64, ``rate_limit_subject``) may hold at most
+   ``realtime_max_unauthenticated_per_ip`` sockets that have not
    authenticated yet (per process; :mod:`specivo.core.client_ip` decides the
    address, so trusted proxies are honoured).
 2. **Authentication.** The first message must be ``auth`` with a ticket
    (:mod:`specivo.realtime.tickets`) within ``auth_deadline_seconds``;
-   anything else, a bad ticket, a revoked session or a user who is not active
-   closes the socket with 4401. A refused ticket is recorded through the
-   auth-failure audit path (first failure per address and reason in the
-   window). The client lists the protocol versions it speaks; with none in
+   anything else, a bad ticket, a revoked or ended session or a user who is
+   not active closes the socket with 4401. The session is checked again right
+   after the hub registers the socket, so a revocation in between is not
+   missed. A refused ticket is recorded through the auth-failure audit path
+   (first failure per address and reason in the window). The client lists the protocol versions it speaks; with none in
    common the socket gets ``error`` and 4400.
 3. **Registered.** The hub takes the socket (:class:`HubAtCapacity` -> 1013)
    and the client gets ``ready``. From here on every message to the socket
@@ -60,7 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.websockets import WebSocketState
 
-from specivo.core.client_ip import get_client_ip
+from specivo.core.client_ip import get_client_ip, rate_limit_subject
 from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
 from specivo.realtime.broker import Broker
@@ -180,19 +182,20 @@ class RealtimeRuntime:
     async def recheck_sessions(self) -> int:
         """Close (4401) connections whose session ended or whose user is not active; returns how many.
 
-        A failure to ask Redis or the database closes nothing: the control
-        messages are the primary signal, and closing every socket on a blip
-        would only bring every client back at once.
+        The database is authoritative (a revocation deletes the session's
+        refresh rows); the Redis revoked-session marker only shortens the
+        window, so a Redis failure skips the marker and the database check still
+        runs. A database failure closes nothing: the control messages are the
+        primary signal, and closing every socket on a blip would only bring
+        every client back at once.
         """
         snapshot = self.hub.connection_sessions()
         if not snapshot:
             return 0
         session_ids = sorted({sid for _cid, _uid, sid in snapshot if sid})
-        revoked = await _revoked_sessions(session_ids)
-        if revoked is None:
-            return 0
+        revoked = await _revoked_sessions(session_ids) or set()
         try:
-            active_users, live_sessions = await self._live(
+            active_users, live_sessions = await self.live_state(
                 {uid for _cid, uid, _sid in snapshot}, [sid for sid in session_ids if sid not in revoked]
             )
         except Exception as exc:  # noqa: BLE001
@@ -207,7 +210,8 @@ class RealtimeRuntime:
                 self.hub.counters["session_recheck_closed"] += 1
         return closed
 
-    async def _live(self, user_ids: set[int], session_ids: list[str]) -> tuple[set[int], set[str]]:
+    async def live_state(self, user_ids: set[int], session_ids: list[str]) -> tuple[set[int], set[str]]:
+        """Which of *user_ids* are active, and which of *session_ids* still have an unexpired refresh row."""
         from specivo.models.auth import RefreshToken
         from specivo.models.user import User
 
@@ -386,9 +390,11 @@ async def realtime_socket(websocket: WebSocket) -> None:
         await websocket.close()
         return
     ip = get_client_ip(websocket) or "unknown"
-    if not runtime.claim_unauthenticated(ip):
+    # An IPv6 client usually holds a whole /64: count it as one address.
+    subject = rate_limit_subject(ip)
+    if not runtime.claim_unauthenticated(subject):
         runtime.hub.counters["refused_unauthenticated"] += 1
-        logger.info("Realtime handshake refused: too many unauthenticated sockets from %s", ip)
+        logger.info("Realtime handshake refused: too many unauthenticated sockets from %s", subject)
         await websocket.close()
         return
 
@@ -399,7 +405,7 @@ async def realtime_socket(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         owner = None
     finally:
-        runtime.release_unauthenticated(ip)
+        runtime.release_unauthenticated(subject)
     if owner is None:
         return
 
@@ -410,6 +416,14 @@ async def realtime_socket(websocket: WebSocket) -> None:
         await _close(websocket, CLOSE_AT_CAPACITY, "server at capacity")
         return
     try:
+        # A revocation published between the check in _authenticate and
+        # register() found no socket to close; its Redis marker and deleted
+        # refresh rows are already visible, so check once more now that the
+        # hub would receive any later control message.
+        if not await _session_usable(runtime, owner):
+            hub.close_connection(connection_id, CLOSE_UNAUTHENTICATED, "session ended")
+            await _wait_closed(websocket)
+            return
         hub.send(
             connection_id,
             Envelope(
@@ -462,7 +476,7 @@ async def _authenticate(
 
 
 async def _session_usable(runtime: RealtimeRuntime, owner: TicketOwner) -> bool:
-    """The ticket's session is not revoked and its user is active (fails closed)."""
+    """The ticket's session is not revoked, still live, and its user is active (fails closed)."""
     from specivo.core.security import is_access_token_revoked
     from specivo.models.user import User
 
@@ -471,7 +485,10 @@ async def _session_usable(runtime: RealtimeRuntime, owner: TicketOwner) -> bool:
     try:
         async with runtime.open_session() as session:
             user = await session.get(User, owner.user_id)
-            return user is not None and user.status == "active" and not user.is_system_principal
+            if user is None or user.status != "active" or user.is_system_principal:
+                return False
+        _active, live = await runtime.live_state({owner.user_id}, [owner.session_id])
+        return owner.session_id in live
     except Exception as exc:  # noqa: BLE001
         logger.warning("Realtime authentication refused: database unavailable (%s)", type(exc).__name__)
         return False

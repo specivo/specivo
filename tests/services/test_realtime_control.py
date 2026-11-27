@@ -118,3 +118,11 @@ async def test_role_change_sends_access_changed_for_every_grant(db_session: Asyn
     )
     await db_session.commit()
     assert payloads(realtime_recorder, "control.access_changed") == [{}]
+
+
+async def test_cli_promotion_to_admin_sends_access_changed(db_session: AsyncSession, world, realtime_recorder):
+    from specivo.cli.admin import _create_admin
+
+    await _create_admin(db_session, world["user"].login, world["user"].email, "unused-password")
+    assert world["user"].is_admin is True
+    assert payloads(realtime_recorder, "control.access_changed") == [{"user_id": world["user"].id}]

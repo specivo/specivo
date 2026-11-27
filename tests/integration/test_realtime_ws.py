@@ -36,7 +36,7 @@ from specivo.realtime.tickets import TICKET_KEY_PREFIX, ticket_key
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.project_service import Principal, ProjectService
 from specivo.testing.conftest_base import _test_app
-from specivo.testing.ws import TestWebSocket, WebSocketRejected, realtime_runtime, ws_connect
+from specivo.testing.ws import TestWebSocket, WebSocketClosed, WebSocketRejected, realtime_runtime, ws_connect
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -305,6 +305,18 @@ class TestHandshake:
                     pass
 
 
+class TestUnauthenticatedPerAddress:
+    async def test_ipv6_addresses_of_one_slash_64_share_the_limit(self, client: AsyncClient):
+        async with limited_runtime(max_unauthenticated_per_ip=1):
+            async with ws_connect(_test_app, client=("2001:db8:0:1::1", 4000)):
+                with pytest.raises(WebSocketRejected):
+                    async with ws_connect(_test_app, client=("2001:db8:0:1::abcd", 4001)):
+                        pass
+                # Another /64 is another client.
+                async with ws_connect(_test_app, client=("2001:db8:0:2::1", 4002)):
+                    pass
+
+
 # ---------------------------------------------------------------------------
 # Authentication
 # ---------------------------------------------------------------------------
@@ -376,6 +388,39 @@ class TestAuthentication:
             error = await ws.receive_type("error")
             assert error["payload"]["code"] == "unsupported_version"
             assert await ws.wait_closed() == 4400
+
+
+class TestRevocationDuringAuthentication:
+    async def test_revoked_between_check_and_register_closes_4401_without_ready(
+        self, client: AsyncClient, world, runtime, monkeypatch
+    ):
+        from specivo.core.security import mark_sessions_revoked
+        from specivo.realtime import router as rt_router
+
+        real_check = rt_router._session_usable
+        calls = 0
+
+        async def check_then_revoke(rt: Any, owner: Any) -> bool:
+            nonlocal calls
+            calls += 1
+            usable = await real_check(rt, owner)
+            if calls == 1:
+                # The revocation lands after the first check and before register():
+                # its control message finds no socket to close.
+                await mark_sessions_revoked([owner.session_id])
+                assert runtime.hub.connection_count == 0
+            return usable
+
+        monkeypatch.setattr(rt_router, "_session_usable", check_then_revoke)
+        access = await sign_in(client, world["reader"])
+        ticket = await get_ticket(client, access)
+        async with ws_connect(_test_app) as ws:
+            await ws.send_json(auth_message(ticket))
+            with pytest.raises(WebSocketClosed) as closed:
+                await ws.receive_type("ready", skip=())
+        assert closed.value.code == 4401
+        assert calls == 2
+        assert runtime.hub.connection_count == 0
 
 
 # ---------------------------------------------------------------------------
@@ -547,6 +592,29 @@ class TestSessionBinding:
             assert await runtime.recheck_sessions() == 0
             await db_session.execute(delete(RefreshToken).where(RefreshToken.user_id == world["reader"].id))
             await db_session.commit()
+            assert await runtime.recheck_sessions() == 1
+            assert await ended.wait_closed() == 4401
+            await alive.expect_nothing()
+
+    async def test_recheck_still_uses_the_database_while_redis_is_down(
+        self, client: AsyncClient, db_session: AsyncSession, world, runtime, monkeypatch
+    ):
+        import specivo.core.redis as redis_module
+
+        async with (
+            connected(client, world["reader"]) as (ended, _),
+            connected(client, world["reader2"]) as (
+                alive,
+                _,
+            ),
+        ):
+            await db_session.execute(delete(RefreshToken).where(RefreshToken.user_id == world["reader"].id))
+            await db_session.commit()
+
+            async def redis_down() -> Any:
+                raise ConnectionError("redis is down")
+
+            monkeypatch.setattr(redis_module, "get_redis", redis_down)
             assert await runtime.recheck_sessions() == 1
             assert await ended.wait_closed() == 4401
             await alive.expect_nothing()
