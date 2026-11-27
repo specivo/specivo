@@ -33,6 +33,7 @@ from specivo.services.issue_list_filters import (
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from, is_plain_number, visible_issue_keys
 from specivo.services.journal_service import JournalService
+from specivo.services.notification_service import NotificationService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
@@ -72,6 +73,7 @@ _attachment_svc = AttachmentService()
 _issue_svc = IssueService()
 _time_svc = TimeEntryService()
 _journal_svc = JournalService()
+_notification_svc = NotificationService()
 _project_svc = ProjectService()
 _reaction_svc = ReactionService()
 _relation_svc = RelationService()
@@ -666,6 +668,10 @@ async def issue_detail(
     project, issue = resolved
     if redirect := _retired_ref_redirect(request, issue_ref, issue):
         return redirect
+    if not anonymous:
+        # Opening the issue marks the reader's unread notifications about it
+        # read; the store queues ``notification.changed`` for their other tabs.
+        await _notification_svc.mark_read_for_issue(db, user, issue.id)
 
     flags = await _issue_page_permissions(db, user, project)
     ai_usage_count = await ai_usage_tab_entry_count(db, user, project, issue) if flags["show_ai_usage_tab"] else 0

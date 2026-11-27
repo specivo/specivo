@@ -330,7 +330,7 @@ async def test_people_and_notifications_outside_the_limit_are_hidden(client: Asy
     assert {n["subject"]["ref"] for n in items} == {w.a_issue["key"]}
     # The actor is outside the key's projects: not named.
     assert [a["name"] for a in items[0]["actors"]] == ["Someone"]
-    assert (await client.get("/api/v1/notifications/unread-count/")).json()["count"] == 1
+    assert (await client.get("/api/v1/notifications/counts/")).json()["total"] == 1
 
 
 # ---------------------------------------------------------------------------

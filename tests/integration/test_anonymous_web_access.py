@@ -325,6 +325,8 @@ async def test_a_page_outside_the_allowlist_is_never_served(client: AsyncClient,
         f"/projects/{live.both.key}/wiki/{live.wiki_slug}/history/",
         f"/issue/{live.public_issue.display_key}/edit/",
         "/my/notifications/",
+        "/partials/notifications/popup/",
+        "/partials/notifications/list/",
         "/admin/",
     ):
         resp = await client.get(path, follow_redirects=False)

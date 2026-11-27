@@ -11,24 +11,24 @@
 
 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-space-xl);">
   <h1 style="font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 700;">{% trans %}Notifications{% endtrans %}</h1>
-  {% if unread_count > 0 %}
-  <form method="post" action="{{ base }}/api/v1/notifications/mark-all-read/" style="margin: 0;">
-    <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Mark all read{% endtrans %}</button>
-  </form>
-  {% endif %}
 </div>
 
 <!-- Filter tabs -->
 <div style="display: flex; gap: var(--sp-space-sm); margin-bottom: var(--sp-space-lg); border-bottom: 2px solid var(--sp-border);">
   <a href="{{ base }}/my/notifications/"
      class="btn"
-     style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if not unread_only else 'opacity: 0.6;' }}">
-    {% trans %}All{% endtrans %}
+     style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if state == 'inbox' else 'opacity: 0.6;' }}">
+    {% trans %}Inbox{% endtrans %}
   </a>
-  <a href="{{ base }}/my/notifications/?unread_only=true"
+  <a href="{{ base }}/my/notifications/?state=unread"
      class="btn"
-     style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if unread_only else 'opacity: 0.6;' }}">
+     style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if state == 'unread' else 'opacity: 0.6;' }}">
     {% trans count=unread_count %}Unread (%(count)s){% endtrans %}
+  </a>
+  <a href="{{ base }}/my/notifications/?state=done"
+     class="btn"
+     style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if state == 'done' else 'opacity: 0.6;' }}">
+    {% trans %}Done{% endtrans %}
   </a>
 </div>
 
@@ -76,10 +76,10 @@
 {% if cursor or next_cursor %}
 <div style="display: flex; justify-content: center; gap: var(--sp-space-md); margin-top: var(--sp-space-xl);">
   {% if cursor %}
-  <a href="{{ base }}/my/notifications/?limit={{ limit }}{{ '&unread_only=true' if unread_only else '' }}" class="sp-btn sp-btn-ghost">{% trans %}Newest{% endtrans %}</a>
+  <a href="{{ base }}/my/notifications/?{{ first_query }}" class="sp-btn sp-btn-ghost">{% trans %}Newest{% endtrans %}</a>
   {% endif %}
   {% if next_cursor %}
-  <a href="{{ base }}/my/notifications/?cursor={{ next_cursor | urlencode }}&limit={{ limit }}{{ '&unread_only=true' if unread_only else '' }}" class="sp-btn sp-btn-ghost">{% trans %}Next{% endtrans %}</a>
+  <a href="{{ base }}/my/notifications/?{{ next_query }}" class="sp-btn sp-btn-ghost">{% trans %}Next{% endtrans %}</a>
   {% endif %}
 </div>
 {% endif %}

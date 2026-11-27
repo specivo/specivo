@@ -117,7 +117,8 @@ class NotificationFilterIn(BaseModel):
 
     state: State = "inbox"
     kind: list[Kind] = Field(default_factory=list)
-    project_key: str | None = None
+    project_key: str | None = Field(default=None, max_length=50)
+    issue_ref: str | None = Field(default=None, max_length=80)
 
 
 class NotificationBulkIn(BaseModel):
@@ -137,18 +138,6 @@ class NotificationBulkIn(BaseModel):
 class NotificationBulkOut(BaseModel):
     updated: int
     unread_count: int
-
-
-class UnreadCountOut(BaseModel):
-    """Unread notification count response."""
-
-    count: int
-
-
-class MarkAllReadOut(BaseModel):
-    """Response for mark-all-read action."""
-
-    marked: int
 
 
 # ---------------------------------------------------------------------------
