@@ -386,19 +386,31 @@ async def test_web_log_time_form_requires_log_time(client: AsyncClient, world: d
 
 async def test_issue_time_tab_follows_permissions(client: AsyncClient, world: dict) -> None:
     url = f"/issue/{world['issue'].display_key}/"
+    # The tab's list of entries is loaded from here when the tab is opened.
+    tab_url = f"/partials/issues/{world['issue'].display_key}/time/"
 
-    full = (await client.get(url, cookies=await _cookies(client, "ttp_full"))).text
-    assert "timeLogForm(" in full and "by-viewer" in full and "Time Logged" in full
+    async def page_and_tab(login: str) -> tuple[str, int, str]:
+        cookies = await _cookies(client, login)
+        page = (await client.get(url, cookies=cookies)).text
+        tab = await client.get(tab_url, cookies=cookies)
+        return page, tab.status_code, tab.text
 
-    viewer = (await client.get(url, cookies=await _cookies(client, "ttp_viewer"))).text
-    assert "timeLogForm(" not in viewer and "by-full" in viewer and "Time Logged" in viewer
+    full, status, tab = await page_and_tab("ttp_full")
+    assert "timeLogForm(" in full and "Time Logged" in full
+    assert status == 200 and "by-viewer" in tab
 
-    logger = (await client.get(url, cookies=await _cookies(client, "ttp_logger"))).text
+    viewer, status, tab = await page_and_tab("ttp_viewer")
+    assert "timeLogForm(" not in viewer and "Time Logged" in viewer
+    assert status == 200 and "by-full" in tab
+
+    logger, status, _tab = await page_and_tab("ttp_logger")
     assert "timeLogForm(" in logger
     assert "by-full" not in logger and "by-logger" not in logger and "Time Logged" not in logger
+    assert status == 404
 
-    reader = (await client.get(url, cookies=await _cookies(client, "ttp_reader"))).text
+    reader, status, _tab = await page_and_tab("ttp_reader")
     assert "tab === 'time'" not in reader and "timeLogForm(" not in reader and "by-full" not in reader
+    assert status == 404
 
 
 async def test_version_page_hides_time_logged_without_view(

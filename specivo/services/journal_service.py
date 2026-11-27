@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import Select, and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -106,6 +107,21 @@ def comment_clause() -> ColumnElement[bool]:
         .exists()
     )
     return or_(and_(Journal.notes.is_not(None), func.length(func.trim(Journal.notes)) > 0), has_files)
+
+
+class JournalPage(NamedTuple):
+    """One page of an issue's activity feed (see ``JournalService.page_for_issue``)."""
+
+    journals: list[Journal]
+    total: int
+    page: int
+    total_pages: int
+    newest_at: datetime | None
+
+
+def _pages(total: int, per_page: int) -> int:
+    """How many pages of *per_page* a feed of *total* entries fills (at least one)."""
+    return max(1, (total + per_page - 1) // per_page)
 
 
 class JournalService:
@@ -713,6 +729,68 @@ class JournalService:
         result = await session.execute(stmt)
         return list(result.scalars().all()), total
 
+    @staticmethod
+    def _issue_journals_stmt(issue_id: int, include_private: bool, own_private_of: int | None) -> Select:
+        """Journals of *issue_id* the reader may see, with their authors and details (see ``list_for_issue``)."""
+        stmt = (
+            select(Journal)
+            .where(Journal.issue_id == issue_id)
+            .options(
+                joinedload(Journal.user),
+                joinedload(Journal.resolved_by),
+                selectinload(Journal.details),
+            )
+        )
+        if not include_private:
+            if own_private_of is not None:
+                stmt = stmt.where(or_(Journal.is_private.is_(False), Journal.user_id == own_private_of))
+            else:
+                stmt = stmt.where(Journal.is_private.is_(False))
+        return stmt
+
+    async def page_for_issue(
+        self,
+        session: AsyncSession,
+        issue_id: int,
+        *,
+        per_page: int,
+        page: int | None = None,
+        include_private: bool = False,
+        own_private_of: int | None = None,
+    ) -> JournalPage:
+        """One page of the issue's activity feed (oldest first), with the total, in one query plus the details.
+
+        The feed is paged from its start, ``per_page`` entries a page, the
+        way ``list_for_issue`` sliced would. Without *page*, or past the
+        end, the last page: read newest first, so the default view costs the
+        same as any other page and never loads the whole history. The total
+        and the newest entry's time come from window functions on the same
+        rows.
+        """
+        base = self._issue_journals_stmt(issue_id, include_private, own_private_of).add_columns(
+            func.count().over().label("total"), func.max(Journal.created_at).over().label("newest")
+        )
+        if page is not None:
+            rows = (
+                await session.execute(
+                    base.order_by(Journal.created_at.asc(), Journal.id.asc())
+                    .offset((page - 1) * per_page)
+                    .limit(per_page)
+                )
+            ).all()
+            if rows:
+                total = int(rows[0].total)
+                return JournalPage([row[0] for row in rows], total, page, _pages(total, per_page), rows[0].newest)
+        rows = (
+            await session.execute(base.order_by(Journal.created_at.desc(), Journal.id.desc()).limit(per_page))
+        ).all()
+        total = int(rows[0].total) if rows else 0
+        pages = _pages(total, per_page)
+        on_last = total - (pages - 1) * per_page
+        journals = [row[0] for row in rows[:on_last]]
+        journals.reverse()
+        return JournalPage(journals, total, pages, pages, rows[0].newest if rows else None)
+
     async def list_for_issue(
         self,
         session: AsyncSession,
@@ -730,27 +808,11 @@ class JournalService:
         same server-side timestamp) are broken by id, so the order — and the
         activity pages sliced from it — is deterministic.
 
-        Eagerly loads ``user`` and ``details`` relationships.
+        Eagerly loads ``user`` and ``details`` relationships (authors joined
+        into the main SELECT, details in one more query).
         """
-        stmt = (
-            select(Journal)
-            .where(Journal.issue_id == issue_id)
-            .options(
-                # joinedload collapses 1:1 author load into the main SELECT
-                # (saves one round-trip vs. selectinload).
-                joinedload(Journal.user),
-                joinedload(Journal.resolved_by),
-                # details is a collection — keep as selectinload (one extra query).
-                selectinload(Journal.details),
-            )
-            .order_by(Journal.created_at.asc(), Journal.id.asc())
+        stmt = self._issue_journals_stmt(issue_id, include_private, own_private_of).order_by(
+            Journal.created_at.asc(), Journal.id.asc()
         )
-
-        if not include_private:
-            if own_private_of is not None:
-                stmt = stmt.where(or_(Journal.is_private.is_(False), Journal.user_id == own_private_of))
-            else:
-                stmt = stmt.where(Journal.is_private.is_(False))
-
         result = await session.execute(stmt)
         return list(result.scalars().all())

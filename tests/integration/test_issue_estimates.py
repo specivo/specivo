@@ -279,7 +279,10 @@ async def test_time_tab_total_shows_the_estimates_like_the_time_spent(
         )
     )
     await db_session.commit()
-    resp = await admin_client.get(f"/issue/{data['key']}/", cookies={"access_token": admin_client.state.token})
+    # The Time tab's list and its total are loaded from the tab's partial when it is opened.
+    resp = await admin_client.get(
+        f"/partials/issues/{data['key']}/time/", cookies={"access_token": admin_client.state.token}
+    )
     assert resp.status_code == 200, resp.text
     # Hours with one decimal, like the estimate beside them.
     assert "6.0h est." in resp.text

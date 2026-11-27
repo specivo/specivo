@@ -476,34 +476,44 @@ class IssueService:
         return limit if clause is None else and_(clause, limit)
 
     async def _visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
-        """``visible_issues_clause`` before the API key project limit is applied."""
+        """``visible_issues_clause`` before the API key project limit is applied.
+
+        Built once per session and user (kept with the session's role cache,
+        so ``clear_role_cache`` forgets it): a page that filters relations,
+        issue references and agent sessions by it reads the memberships and
+        the instance switch once.
+        """
         if user.is_admin:
             return None
+        from specivo.services.permission_service import role_cache
+
+        cache = role_cache(session)
+        key = ("visible_issues", user.id, user.is_anonymous)
+        if key not in cache:
+            cache[key] = await self._build_visible_issues_clause(session, user)
+        clause: ColumnElement[bool] = cache[key]
+        return clause
+
+    async def _build_visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool]:
+        """The uncached body of ``_visible_issues_clause`` (never called for an admin)."""
 
         from specivo.services.anonymous_access_service import is_anonymous_access_enabled
         from specivo.services.permission_service import (
             Permission,
             get_non_member_role,
-            member_principal_clause,
-            role_grants,
+            user_memberships,
         )
 
         clauses: list[ColumnElement[bool]] = []
         member_project_ids: set[int] = set()
 
         if not user.is_anonymous:
-            rows = await session.execute(
-                select(Member.project_id, Role.issues_visibility, Role.permissions)
-                .select_from(Member)
-                .outerjoin(MemberRole, MemberRole.member_id == Member.id)
-                .outerjoin(Role, Role.id == MemberRole.role_id)
-                .where(member_principal_clause(user.id))
-            )
             visibilities_by_project: dict[int, set[str]] = defaultdict(set)
-            for project_id, visibility, permissions in rows:
+            for project_id, roles in (await user_memberships(session, user)).items():
                 member_project_ids.add(project_id)
-                if visibility is not None and role_grants(permissions, Permission.VIEW_ISSUES):
-                    visibilities_by_project[project_id].add(visibility)
+                for role in roles:
+                    if role.grants(Permission.VIEW_ISSUES):
+                        visibilities_by_project[project_id].add(role.issues_visibility)
 
             projects_by_level: dict[str, list[int]] = defaultdict(list)
             for project_id, visibilities in visibilities_by_project.items():
@@ -903,8 +913,16 @@ class IssueService:
                     # Beyond the column's range the query itself would fail.
                     raise NotFoundError(f"Issue {display_key!r} not found")
 
+                from sqlalchemy.orm import joinedload
+
+                # The project comes along: the visibility check and the
+                # caller's permission checks read it from the identity map,
+                # which keeps it only while something refers to it.
                 result = await session.execute(
-                    select(Issue).where(Issue.project_key == project_key).where(Issue.sequence_number == seq)
+                    select(Issue)
+                    .where(Issue.project_key == project_key)
+                    .where(Issue.sequence_number == seq)
+                    .options(joinedload(Issue.project))
                 )
                 issue = result.scalar_one_or_none()
                 if issue is None:
@@ -964,6 +982,11 @@ class IssueService:
                 joinedload(Issue.author),
                 joinedload(Issue.assigned_to),
                 joinedload(Issue.fixed_version),
+                # The project (for the visibility check, which reads it with
+                # ``session.get``) and the sprint come from the identity map
+                # afterwards, so the issue page does not fetch them again.
+                joinedload(Issue.project),
+                joinedload(Issue.sprint),
             )
         )
         issue = result.scalar_one_or_none()
@@ -1009,6 +1032,8 @@ class IssueService:
                         joinedload(Issue.author),
                         joinedload(Issue.assigned_to),
                         joinedload(Issue.fixed_version),
+                        joinedload(Issue.project),
+                        joinedload(Issue.sprint),
                     )
                 )
                 issue = result.scalar_one_or_none()
@@ -1134,16 +1159,18 @@ class IssueService:
         for key, num in await session.execute(current):
             known.add(f"{key}-{num}")
 
-        aliases = select(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).where(
-            tuple_(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).in_(pairs)
-        )
-        if visibility is not None:
-            aliases = aliases.join(Issue, Issue.id == IssueRefAlias.issue_id).where(visibility)
-        alias_rows = await session.execute(aliases)
-        for key, num in alias_rows:
-            known.add(f"{key}-{num}")
-
+        # Only the refs no current issue answers can be retired ones.
         remaining = [(key, num) for key, num in pairs if f"{key}-{num}" not in known]
+        if remaining:
+            aliases = select(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).where(
+                tuple_(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).in_(remaining)
+            )
+            if visibility is not None:
+                aliases = aliases.join(Issue, Issue.id == IssueRefAlias.issue_id).where(visibility)
+            for key, num in await session.execute(aliases):
+                known.add(f"{key}-{num}")
+
+        remaining = [(key, num) for key, num in remaining if f"{key}-{num}" not in known]
         if remaining:
             renamed = (
                 select(ProjectKeyAlias.old_key, Issue.sequence_number)

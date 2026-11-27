@@ -29,13 +29,6 @@ def selected_kinds(kinds: Sequence[str] | None) -> list[str]:
     return [k for k in DEVELOPMENT_KINDS if k in wanted]
 
 
-def development_tab_count(development: IssueDevelopmentOut | None) -> int:
-    """The tab's count: linked pull requests plus linked commits (0 hides the tab on the page)."""
-    if development is None:
-        return 0
-    return len(development.pull_requests) + development.commit_count
-
-
 async def can_edit_development(db: AsyncSession, user: User, project_id: int) -> bool:
     """Whether *user* gets the detach and move controls: ``edit_issues``, as the REST endpoints require."""
     if user.is_anonymous:

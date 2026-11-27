@@ -134,6 +134,12 @@ def test_hash_opens_the_tab(admin_page: Page, issue_with_development: dict) -> N
     expect(admin_page).not_to_have_url(re.compile(r"#"))
 
 
+def test_tab_query_parameter_opens_the_development_tab(admin_page: Page, issue_with_development: dict) -> None:
+    admin_page.goto(f"/issue/{issue_with_development['key']}/?tab=development")
+    expect(admin_page.get_by_test_id("development-panel")).to_be_visible()
+    expect(_tab(admin_page)).to_have_class(re.compile(r"\bactive\b"))
+
+
 def test_hash_opens_a_lazy_tab(admin_page: Page, issue_with_development: dict) -> None:
     admin_page.goto(f"/issue/{issue_with_development['key']}/#attachments")
     expect(admin_page.locator("#issue-attachments-tab")).to_be_visible()

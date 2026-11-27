@@ -284,11 +284,13 @@
     </div>
     {% endif %}
 
-    {# Activity tabs. Development is there only for a signed-in reader
-       (``development`` is None for a visitor without an account) and only
-       when pull requests or commits are linked: a branch alone is not work
-       to show. ``#<tab>`` in the address opens a tab (issueTabs). #}
-    {% set dev_count = (development.pull_requests | length) + development.commit_count if development else 0 %}
+    {# Activity tabs. Development is there only for a signed-in reader and
+       only when pull requests or commits are linked (``dev_count``): a
+       branch alone is not work to show. The page renders the tabs' counts
+       only; each tab other than Activity and Relations loads its content
+       through its own partial when first opened. ``#<tab>`` (or
+       ``?tab=<tab>``) in the address opens a tab, and loads it, straight
+       away (issueTabs). #}
     <div class="activity-tabs" x-data="issueTabs()">
       <div class="activity-tabs-header">
         <a class="activity-tab" data-tab="activity" :class="{ active: tab === 'activity' }" @click.prevent="show('activity')" href="#activity">{% trans %}Activity{% endtrans %} <span class="tab-count">{{ activity_total if activity_total is defined else (journals | length if journals is defined else 0) }}</span></a>
@@ -353,8 +355,9 @@
         {% endif %}
       </div>
 
-      {# Development tab: a summary of the linked work and its timeline. The
-         body reloads itself (sp-dev-refresh) after a detach or move. #}
+      {# Development tab: a summary of the linked work and its timeline,
+         loaded when the tab is first opened. The body reloads itself
+         (sp-dev-refresh) after a detach or move. #}
       {% if dev_count %}
       <div x-show="tab === 'development'" x-cloak data-testid="development-tab-panel"
            x-data='issueDevelopment({ issueKey: {{ issue.display_key | tojson }}, i18n: {{ {
@@ -368,9 +371,9 @@
         <div class="flash flash-error sp-dev-error" role="alert" x-show="error" x-cloak data-testid="development-error"><span x-text="error"></span></div>
         <div id="issue-development" x-ref="body"
              hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/development/"
-             hx-trigger="sp-dev-refresh"
+             hx-trigger="sp-show-tab-development from:body once, sp-dev-refresh"
              hx-swap="innerHTML">
-          {% include "pages/issues/_development.html" %}
+          <div class="sp-tab-loading" data-testid="development-loading">{% trans %}Loading development activity…{% endtrans %}</div>
         </div>
         {% if can_edit_development %}
         <template x-if="move">
@@ -473,50 +476,15 @@
         </div>
         {% endif %}
 
-        {% if not can_view_time_entries %}
-        {# Logging time does not let one read the project's time entries. #}
-        {% elif time_entries %}
-        <table class="sp-table" style="width: 100%; margin-top: var(--sp-space-md);">
-          <thead>
-            <tr>
-              <th>{% trans %}Date{% endtrans %}</th>
-              <th>{% trans %}User{% endtrans %}</th>
-              <th>{% trans %}Hours{% endtrans %}</th>
-              <th>{% trans %}Activity{% endtrans %}</th>
-              <th>{% trans %}Comment{% endtrans %}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for te in time_entries %}
-            <tr>
-              <td style="font-size:var(--sp-font-size-sm);">{{ te.spent_on.strftime('%Y-%m-%d') if te.spent_on else '--' }}</td>
-              <td style="font-size:var(--sp-font-size-sm);">
-                <div style="display:flex;align-items:center;gap:var(--sp-space-xs);">
-                  {{ avatar(te.user.login if te.user else '?', size='xs', color=te.user.preferences.avatar_color|default('') if te.user else '', avatar_url=te.user.avatar_url|default('') if te.user else '', display_name=te.user.display_name|default('') if te.user else '') }}
-                  {{ te.user.login if te.user else _('Unknown') }}
-                </div>
-              </td>
-              <td style="font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);font-weight:600;">{{ te.hours }}h</td>
-              <td style="font-size:var(--sp-font-size-sm);">
-                {% if te.activity %}<span class="badge-status">{{ te.activity.name }}</span>{% else %}--{% endif %}
-              </td>
-              <td style="font-size:var(--sp-font-size-sm);color:var(--sp-text-muted);">{{ te.comments or '' }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td colspan="2" style="font-weight:600;font-size:var(--sp-font-size-sm);">{% trans %}Total{% endtrans %}</td>
-              <td style="font-family:var(--sp-font-mono);font-weight:600;font-size:var(--sp-font-size-sm);">{{ time_logged if time_logged is defined else '0.0' }}h / {{ '%.1f' | format(issue.estimated_hours) if issue.estimated_hours else '--' }}{% trans %}h est.{% endtrans %}
-                {%- if issue.original_estimate is not none %} · {{ '%.1f' | format(issue.original_estimate) }}{% trans %}h original{% endtrans %}{% endif %}
-                {%- if issue.remaining_estimate is not none %} · {{ '%.1f' | format(issue.remaining_estimate) }}{% trans %}h remaining{% endtrans %}{% endif %}</td>
-              <td colspan="2"></td>
-            </tr>
-          </tfoot>
-        </table>
-        {% else %}
-        <div style="text-align: center; padding: var(--sp-space-xl); color: var(--sp-text-muted); font-size: var(--sp-font-size-sm);">
-          {% trans %}No time entries logged.{% endtrans %}
+        {# Logging time does not let one read the project's time entries. The
+           list is loaded when the tab is first opened. #}
+        {% if can_view_time_entries %}
+        <div id="issue-time-entries"
+             data-testid="time-tab-entries"
+             hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/time/"
+             hx-trigger="sp-show-tab-time from:body once"
+             hx-swap="innerHTML">
+          <div class="sp-tab-loading">{% trans %}Loading time entries…{% endtrans %}</div>
         </div>
         {% endif %}
       </div>

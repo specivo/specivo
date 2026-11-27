@@ -81,12 +81,6 @@ async def can_view_agents(db: AsyncSession, user: User, project: Project, reques
     return await check_permission(user, project.id, Permission.MANAGE_PROJECT, db, request=request)
 
 
-async def tab_session_count(db: AsyncSession, user: User, project: Project, issue: Issue) -> int:
-    """How many blocks the tab lists by default (sub-issues included when there are any), for its badge."""
-    has_children = bool(await db.scalar(select(exists().where(Issue.parent_id == issue.id))))
-    return await _timeline.count_for_issue(db, user, project, issue, include_subtree=has_children)
-
-
 def _client_label(agent_session: AgentSession) -> str:
     if not agent_session.client_name:
         return ""

@@ -203,6 +203,7 @@ async def activity_lookup_maps(
     members: Sequence[dict[str, Any]] = (),
     sprint_id: int | None = None,
     people_by_login: bool = True,
+    schemas_by_project: dict[int, list[Any]] | None = None,
 ) -> ActivityLookups:
     """Return ``{map: {id as text: name}}`` for the activity feed of *journals*.
 
@@ -219,6 +220,8 @@ async def activity_lookup_maps(
     convention), everyone by display name. *members*, the issue's project's
     members, are named without a further check. People and versions an
     imported custom field change names are named by the same rules.
+    *schemas_by_project* holds issue metadata schemas the caller has loaded
+    already (project id to schemas); only the other projects' are read.
 
     The project limit of the authenticating API key applies through the
     access rules themselves (``specivo.services.api_key_scope``): records,
@@ -241,9 +244,22 @@ async def activity_lookup_maps(
             "project_id": await _projects(db, readable, referenced["project_id"]),
             HIDDEN_PARENTS: await _hidden_parents(db, user, journals),
             ATTACHMENTS: await _attachments(db, user, journals),
-            FIELD_LABELS: field_labels(await issue_schemas(db, {j.project_id for j in journals if j.project_id})),
+            FIELD_LABELS: field_labels(await _journal_schemas(db, journals, schemas_by_project or {})),
         }
     )
+
+
+async def _journal_schemas(db: AsyncSession, journals: Iterable[Journal], known: dict[int, list[Any]]) -> list[Any]:
+    """The issue metadata schemas of the journals' projects, reading only those not in *known*."""
+    project_ids = {j.project_id for j in journals if j.project_id}
+    missing = project_ids - known.keys()
+    loaded = await issue_schemas(db, missing) if missing else []
+    have = [
+        schema
+        for project_id in sorted(project_ids & known.keys())
+        for schema in sorted(known[project_id], key=lambda s: (s.tracker_id is not None, s.name))
+    ]
+    return sorted([*have, *loaded], key=lambda s: (s.project_id, s.tracker_id is not None, s.name))
 
 
 async def metadata_value_names(

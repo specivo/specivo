@@ -359,7 +359,11 @@ async def test_issue_move_via_web(
     _lookups: tuple,
     _project: Project,
 ):
-    """Detail page shows the Move form; POST moves the issue and redirects."""
+    """Detail page shows the Move form; POST moves the issue and redirects.
+
+    The form's project field searches the projects as the user types, so the
+    page does not list them.
+    """
     _status, tracker, _priority = _lookups
     user = admin_client.state.user
     token = admin_client.state.token
@@ -373,7 +377,8 @@ async def test_issue_move_via_web(
     detail = await admin_client.get(f"/issue/{issue.display_key}/", cookies={"access_token": token})
     assert detail.status_code == 200
     assert "Move issue" in detail.text
-    assert "WIS2" in detail.text
+    assert 'name="target_project_key"' in detail.text
+    assert "WIS2" not in detail.text
 
     resp = await admin_client.post(
         f"/issue/{issue.display_key}/move/",
@@ -386,3 +391,60 @@ async def test_issue_move_via_web(
 
     moved = await admin_client.get("/issue/WIS2-1/", cookies={"access_token": token})
     assert moved.status_code == 200
+
+
+@pytest.mark.integration
+async def test_issue_move_by_a_typed_key(
+    admin_client: AsyncClient,
+    db_session: AsyncSession,
+    _lookups: tuple,
+    _project: Project,
+):
+    """The Move field takes free text: a typed key, in any case, with spaces around it, names the target."""
+    _status, tracker, _priority = _lookups
+    issue = await _create_issue(db_session, _project, admin_client.state.user, tracker, subject="Move by key")
+    db_session.add(ProjectFactory.build(key="WIS3", identifier="web-issue-typed"))
+    await db_session.commit()
+
+    resp = await admin_client.post(
+        f"/issue/{issue.display_key}/move/",
+        data={"target_project_key": "  wis3 "},
+        cookies={"access_token": admin_client.state.token},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 302, resp.text
+    assert "/issue/WIS3-1/" in resp.headers["location"]
+
+
+@pytest.mark.integration
+async def test_issue_move_to_text_that_names_no_project_explains_itself(
+    admin_client: AsyncClient,
+    db_session: AsyncSession,
+    _lookups: tuple,
+    _project: Project,
+):
+    """A project name (or anything else) that is not a key goes back to the page with a message; nothing moves."""
+    _status, tracker, _priority = _lookups
+    issue = await _create_issue(db_session, _project, admin_client.state.user, tracker, subject="Stay put")
+    key = issue.display_key
+    cookies = {"access_token": admin_client.state.token}
+
+    resp = await admin_client.post(
+        f"/issue/{key}/move/",
+        data={"target_project_key": "Website <redesign>"},
+        cookies=cookies,
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303, resp.text
+    location = resp.headers["location"]
+    assert location.startswith(f"/issue/{key}/?move_error=")
+
+    page = await admin_client.get(location, cookies=cookies)
+    assert page.status_code == 200
+    assert 'data-testid="move-target-error"' in page.text
+    assert "No project matches “Website &lt;redesign&gt;”" in page.text
+    assert 'aria-describedby="sp-move-target-error"' in page.text
+    assert "<redesign>" not in page.text
+    # The issue is where it was.
+    assert (await admin_client.get(f"/issue/{key}/", cookies=cookies)).status_code == 200
+    assert 'data-testid="move-target-error"' not in (await admin_client.get(f"/issue/{key}/", cookies=cookies)).text

@@ -39,6 +39,7 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.realtime.control import access_changed
 from specivo.services.anonymous_user_service import refuse_anonymous_user
+from specivo.services.permission_service import clear_role_cache
 
 # Sentinel for "argument not supplied", so ``description=None`` can mean
 # "clear the description" and still be distinguishable from "leave it alone".
@@ -352,6 +353,8 @@ class UserGroupService:
 
         session.add(UserGroupMember(group_id=group_id, user_id=user_id))
         await session.flush()
+        # Memberships and the visibility filter are cached per session.
+        clear_role_cache(session)
         access_changed(session, user_id=user_id)
         return True
 
@@ -376,4 +379,6 @@ class UserGroupService:
 
         await session.execute(sql_delete(UserGroupMember).where(UserGroupMember.id == link_id))
         await session.flush()
+        # Memberships and the visibility filter are cached per session.
+        clear_role_cache(session)
         access_changed(session, user_id=user_id)

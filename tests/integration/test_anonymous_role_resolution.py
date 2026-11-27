@@ -226,7 +226,7 @@ async def test_anonymous_resolution_leaves_nothing_in_the_session_cache(
     await check_permission(anonymous, opted_in.id, Permission.VIEW_ISSUES, db_session)
 
     cache: dict[Any, Any] = db_session.info.get("specivo.role_cache", {})
-    # Membership entries are keyed ("member", user_id, project_id).
+    # Per-user entries are keyed (kind, user_id, ...), e.g. ("memberships", user_id).
     assert not [key for key in cache if isinstance(key, tuple) and key[1] == anonymous.id]
 
 
