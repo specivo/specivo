@@ -21,6 +21,7 @@ from specivo.models.attachment import Attachment
 from specivo.models.journal import Journal
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.journal_service import JournalService
+from specivo.services.permission_service import Permission, check_permission
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -63,11 +64,33 @@ class CommentService:
             return False
         return await self._attachments.can_attach_to_container(session, user, "Journal", journal.id)
 
-    async def editable_ids(self, session: AsyncSession, user: User, journals: Sequence[Journal]) -> set[int]:
-        """The ids of the comments among *journals* that *user* may edit."""
+    async def editable_ids(
+        self, session: AsyncSession, user: User, project_id: int, journals: Sequence[Journal]
+    ) -> set[int]:
+        """The ids of the comments among *journals*, all of one issue in project *project_id*, that *user* may edit.
+
+        The rule of :meth:`can_edit`, with the two permissions resolved once
+        for the project rather than once per comment.
+        """
         if user.is_anonymous:
             return set()
-        return {j.id for j in journals if await self.can_edit(session, user, j)}
+        comments = [j for j in journals if j.issue_id is not None]
+        if not comments:
+            return set()
+        if await check_permission(user, project_id, Permission.EDIT_NOTES, session):
+            return {j.id for j in comments}
+        if await check_permission(user, project_id, Permission.EDIT_OWN_NOTES, session):
+            return {j.id for j in comments if j.user_id == user.id}
+        return set()
+
+    @staticmethod
+    def can_add_files(user: User, journal: Journal) -> bool:
+        """Whether files may be added to *journal* by *user*, who may edit it.
+
+        A private note's files are shown to admins only (``can_view_container``),
+        so anyone else would add files they could not see afterwards.
+        """
+        return not journal.is_private or user.is_admin
 
     async def create(
         self,
@@ -126,7 +149,15 @@ class CommentService:
         if journal.issue_id != issue.id:
             raise NotFoundError(f"Journal {journal.id} not found on this issue")
         files = [f for f in files if f.filename]
+        if files and not self.can_add_files(user, journal):
+            raise ValidationError(_("Files cannot be added to a private note."), field="files")
 
+        # Two edits of one comment run one after the other: the per-issue
+        # journal lock (held to the end of the transaction) is taken before the
+        # comment and its files are read, so a file removed by the first edit
+        # is gone when the second looks, and is not removed (and recorded) twice.
+        await self._journals.lock_issue(session, issue.id)
+        await session.refresh(journal)
         current = await self._attachments.list_for_container(session, "Journal", journal.id)
         by_id = {a.id: a for a in current}
         to_remove: list[Attachment] = []
@@ -151,9 +182,17 @@ class CommentService:
         # at once, a rolled-back row would point at nothing).
         save = CommentSave(journal=journal)
         history = await self._add_files(session, journal, user, files, save, history_id=None, request=request)
-        for attachment in to_remove:
-            save.removed.append(attachment.filename)
-            history = await self._attachments.delete(session, attachment, user=user, request=request, history=history)
+        try:
+            for attachment in to_remove:
+                save.removed.append(attachment.filename)
+                history = await self._attachments.delete(
+                    session, attachment, user=user, request=request, history=history
+                )
+        except BaseException:
+            # The save fails: the new files' rows go with the rollback, so
+            # their files on disk go too.
+            self.discard_files(save.added)
+            raise
         return save
 
     async def _add_files(

@@ -698,7 +698,7 @@ async def issue_detail(
     window = _activity_window(user, all_journals, activity_page)
     journals = window["journals"]
     controls = await _member_controls(db, user, issue, journals, sidebar["issue_schemas"])
-    comment_files = await comment_files_context(db, user, journals)
+    comment_files = await comment_files_context(db, user, issue.project_id, journals)
 
     # Resolve which KEY-123 references in the rendered text are issues the
     # reader may see (anonymous visitors by the anonymous rules), so the

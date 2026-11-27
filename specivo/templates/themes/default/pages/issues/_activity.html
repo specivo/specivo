@@ -136,7 +136,8 @@
         {% if can_edit %}
         <template x-if="editing">
           <div class="sp-comment-edit">
-            {{ comment_composer(issue, comment_limits, mode='edit', journal=j, tiles=files, user=user) }}
+            {{ comment_composer(issue, comment_limits, mode='edit', journal=j, tiles=files, user=user,
+                 can_attach=(attach_blocked_ids is not defined or j.id not in attach_blocked_ids)) }}
           </div>
         </template>
         {% endif %}

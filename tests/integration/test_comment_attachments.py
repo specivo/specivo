@@ -18,10 +18,12 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from fastapi import UploadFile
 from httpx import AsyncClient
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import Headers
 
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
@@ -31,6 +33,8 @@ from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.services import attachment_service
+from specivo.services.attachment_service import AttachmentService
+from specivo.services.comment_service import CommentService
 from specivo.services.journal_service import JournalService
 from specivo.services.notification_service import NotificationService
 from specivo.services.permission_service import clear_role_cache
@@ -407,6 +411,19 @@ async def test_an_undecodable_image_has_no_thumbnail(
     assert (await admin_client.get(f"/api/v1/attachments/{file_id}/thumbnail/")).status_code == 404
 
 
+async def test_an_image_of_another_format_sent_as_png_has_no_thumbnail(
+    admin_client: AsyncClient, db_session: AsyncSession, issue: Issue
+) -> None:
+    """Only the PNG, JPEG, GIF and WebP decoders run, whatever type the client declared."""
+    bmp = io.BytesIO()
+    Image.new("RGB", (40, 20), "white").save(bmp, "BMP")
+    bmp.seek(0)
+    created = await _post(admin_client, issue, "Disguised.", [("disguised.png", bmp, "image/png")])
+    file_id = created.json()["attachments"][0]["id"]
+
+    assert (await admin_client.get(f"/api/v1/attachments/{file_id}/thumbnail/")).status_code == 404
+
+
 async def test_the_page_shows_thumbnails_not_originals(
     admin_client: AsyncClient, db_session: AsyncSession, issue: Issue
 ) -> None:
@@ -483,3 +500,176 @@ async def test_the_editor_loads_the_comment_from_the_api(
     db_session.add(entry)
     await db_session.commit()
     assert (await admin_client.get(f"/api/v1/issues/{issue.display_key}/journals/{entry.id}/")).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: edit rights in bulk, files on disk, locking, private notes
+# ---------------------------------------------------------------------------
+
+
+def _upload_file(name: str, content: bytes, content_type: str) -> UploadFile:
+    return UploadFile(file=io.BytesIO(content), filename=name, headers=Headers({"content-type": content_type}))
+
+
+async def test_edit_rights_take_the_same_queries_for_any_number_of_comments(
+    db_session: AsyncSession, issue: Issue
+) -> None:
+    author = await _member(db_session, issue, "cmtf_counted", ["view_issues", "add_issue_notes", "edit_own_notes"])
+    other = UserFactory.build(login="cmtf_counted_other", status="active")
+    db_session.add(other)
+    await db_session.flush()
+    journals = [
+        Journal(
+            issue_id=issue.id,
+            project_id=issue.project_id,
+            user_id=author.id if n % 2 else other.id,
+            notes=f"Comment {n}",
+            sequence=n,
+        )
+        for n in range(1, 13)
+    ]
+    db_session.add_all(journals)
+    await db_session.commit()
+    service = CommentService()
+
+    async def counted(subset: list[Journal]) -> tuple[set[int], int]:
+        clear_role_cache(db_session)
+        statements: list[str] = []
+
+        def _count(conn, cursor, statement, *args) -> None:
+            statements.append(statement)
+
+        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
+        event.listen(engine, "before_cursor_execute", _count)
+        try:
+            ids = await service.editable_ids(db_session, author, issue.project_id, subset)
+        finally:
+            event.remove(engine, "before_cursor_execute", _count)
+        return ids, len(statements)
+
+    await counted(journals[:2])  # warm-up: the project row lands in the identity map
+    two_ids, two_queries = await counted(journals[:2])
+    all_ids, all_queries = await counted(journals)
+
+    assert two_ids == {journals[0].id}
+    assert all_ids == {j.id for j in journals if j.user_id == author.id}
+    assert all_queries == two_queries <= 2
+
+
+async def test_a_failed_edit_removes_the_files_it_wrote(
+    admin_client: AsyncClient, db_session: AsyncSession, issue: Issue, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = await _post(admin_client, issue, "Keep me.", [_pdf("old.pdf")])
+    journal = await db_session.get(Journal, created.json()["id"])
+    old_id = created.json()["attachments"][0]["id"]
+    before = set(_stored_files(upload_dir))
+
+    async def broken_delete(*args, **kwargs):
+        raise RuntimeError("disk on fire")
+
+    service = CommentService()
+    monkeypatch.setattr(service._attachments, "delete", broken_delete)
+    with pytest.raises(RuntimeError):
+        await service.edit(
+            db_session,
+            issue,
+            journal,
+            admin_client.state.user,
+            notes=None,
+            files=[_upload_file("new.txt", b"new", "text/plain")],
+            remove_attachment_ids=[old_id],
+        )
+
+    assert set(_stored_files(upload_dir)) == before
+
+
+async def test_a_deleted_file_stays_on_disk_until_the_delete_is_committed(
+    admin_client: AsyncClient, db_session: AsyncSession, issue: Issue, upload_dir: Path
+) -> None:
+    created = await _post(admin_client, issue, "Two files.", [_pdf("first.pdf"), _pdf("second.pdf")])
+    first_id, second_id = (a["id"] for a in created.json()["attachments"])
+    service = AttachmentService()
+
+    first = await db_session.get(Attachment, first_id)
+    first_path = upload_dir / first.disk_filename
+    await service.delete(db_session, first)
+    assert first_path.is_file()  # not committed yet
+    await db_session.commit()
+    assert not first_path.exists()
+
+    second = await db_session.get(Attachment, second_id)
+    second_path = upload_dir / second.disk_filename
+    await service.delete(db_session, second)
+    await db_session.rollback()
+    assert second_path.is_file()  # the delete was rolled back, the file stays
+
+
+async def test_a_file_removed_by_one_edit_is_not_removed_again(admin_client: AsyncClient, issue: Issue) -> None:
+    created = await _post(admin_client, issue, "Two.", [_pdf("a.pdf"), _pdf("b.pdf")])
+    journal_id = created.json()["id"]
+    first_id = created.json()["attachments"][0]["id"]
+
+    assert (await _patch(admin_client, issue, journal_id, remove=[first_id])).status_code == 200
+    # A second edit naming the same file (as a concurrent one would, once it
+    # gets the lock) finds it gone.
+    assert (await _patch(admin_client, issue, journal_id, remove=[first_id])).status_code == 404
+
+
+async def test_the_edit_takes_the_issue_lock_before_reading_the_files(
+    admin_client: AsyncClient, db_session: AsyncSession, issue: Issue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = await _post(admin_client, issue, "Locked.", [_pdf()])
+    journal = await db_session.get(Journal, created.json()["id"])
+    service = CommentService()
+    calls: list[str] = []
+    real_lock, real_list = service._journals.lock_issue, service._attachments.list_for_container
+
+    async def lock(*args, **kwargs):
+        calls.append("lock")
+        return await real_lock(*args, **kwargs)
+
+    async def listing(*args, **kwargs):
+        calls.append("list")
+        return await real_list(*args, **kwargs)
+
+    monkeypatch.setattr(service._journals, "lock_issue", lock)
+    monkeypatch.setattr(service._attachments, "list_for_container", listing)
+    await service.edit(db_session, issue, journal, admin_client.state.user, notes="Still locked.")
+
+    assert calls == ["lock", "list"]
+
+
+async def test_any_decoder_error_means_no_thumbnail(
+    admin_client: AsyncClient, issue: Issue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = await _post(admin_client, issue, "Crafted.", [_png("crafted.png")])
+    file_id = created.json()["attachments"][0]["id"]
+
+    def crafted(source: Path, target: Path) -> None:
+        raise ZeroDivisionError("division by zero in a decoder")
+
+    monkeypatch.setattr(attachment_service, "_render_thumbnail", crafted)
+    assert (await admin_client.get(f"/api/v1/attachments/{file_id}/thumbnail/")).status_code == 404
+
+
+async def test_files_cannot_be_added_to_a_private_note_by_its_author(
+    client: AsyncClient, db_session: AsyncSession, issue: Issue
+) -> None:
+    author = await _member(db_session, issue, "cmtf_private", ["view_issues", "add_issue_notes", "edit_own_notes"])
+    note = Journal(
+        issue_id=issue.id, project_id=issue.project_id, user_id=author.id, notes="Only me.", is_private=True, sequence=1
+    )
+    db_session.add(note)
+    await db_session.commit()
+    headers = await _bearer(client, author)
+
+    refused = await _patch(client, issue, note.id, headers=headers, files=[_pdf()])
+    assert refused.status_code == 422, refused.text
+    assert "private note" in refused.text
+    assert (await _comment_files(db_session, note.id)) == []
+
+    edited = await _patch(client, issue, note.id, headers=headers, notes="Only me, edited.")
+    assert edited.status_code == 200, edited.text
+
+    page = await client.get(f"/issue/{issue.display_key}/", headers=headers)
+    assert "Files cannot be added to a private note." in page.text

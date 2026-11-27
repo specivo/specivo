@@ -124,6 +124,10 @@ class JournalService:
             {"issue_id": issue_id},
         )
 
+    async def lock_issue(self, session: AsyncSession, issue_id: int) -> None:
+        """Take the per-issue journal lock (see :meth:`_lock_issue`) for a caller outside this service."""
+        await self._lock_issue(session, issue_id)
+
     async def _next_sequence(self, session: AsyncSession, issue_id: int) -> int:
         """Return the next sequence number for this issue's journals.
 

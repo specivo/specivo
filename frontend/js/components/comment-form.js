@@ -50,6 +50,7 @@ export function commentForm(initial) {
         maxFiles: initial.maxFiles || 20,
         existingCount: initial.existingCount || 0,
         allowedTypes: initial.allowedTypes || [],
+        canAttach: initial.canAttach !== false,
         pending: [],
         removeIds: [],
         dragging: false,
@@ -136,6 +137,7 @@ export function commentForm(initial) {
 
         onDrop(event) {
             this.dragging = false;
+            if (!this.canAttach) return;
             var dt = event.dataTransfer;
             if (dt && dt.files && dt.files.length) this.addFiles(dt.files);
         },
@@ -143,6 +145,7 @@ export function commentForm(initial) {
         /* Only files are taken from the clipboard; pasted text goes into the
            textarea as usual. */
         onPaste(event) {
+            if (!this.canAttach) return;
             var items = event.clipboardData && event.clipboardData.items;
             if (!items) return;
             var files = [];

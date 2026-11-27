@@ -6,14 +6,15 @@ import asyncio
 import logging
 import os
 import uuid
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request, UploadFile
-from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import Select, and_, event, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.config import get_settings
@@ -37,9 +38,31 @@ logger = logging.getLogger(__name__)
 THUMBNAIL_DIR = "thumbnails"
 THUMBNAIL_CONTENT_TYPES: frozenset[str] = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 THUMBNAIL_MAX_SIDE = 320
+# Pillow format names matching THUMBNAIL_CONTENT_TYPES; no other decoder is tried.
+THUMBNAIL_FORMATS: tuple[str, ...] = ("PNG", "JPEG", "GIF", "WEBP")
 # Images larger than this (in pixels) get no thumbnail: decoding them would
 # take more memory than a preview is worth, and guards against pixel bombs.
-THUMBNAIL_MAX_PIXELS = 50_000_000
+THUMBNAIL_MAX_PIXELS = 25_000_000
+# At most this many thumbnails are decoded at once per process: each decode
+# holds a full image in memory and a worker thread.
+THUMBNAIL_RENDER_SLOTS = 2
+_render_semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _render_slots() -> asyncio.Semaphore:
+    """The semaphore bounding concurrent thumbnail renders, one per event loop."""
+    loop = asyncio.get_running_loop()
+    semaphore = _render_semaphores.get(loop)
+    if semaphore is None:
+        semaphore = _render_semaphores[loop] = asyncio.Semaphore(THUMBNAIL_RENDER_SLOTS)
+    return semaphore
+
+
+# Files of deleted attachments wait in the session until its transaction
+# commits (see AttachmentService.delete); a rollback keeps them.
+_UNLINK_KEY = "specivo.attachments.unlink_after_commit"
 
 # Resolved lazily to avoid import-time get_settings() (breaks CI/test imports).
 _upload_dir: Path | None = None
@@ -424,7 +447,7 @@ class AttachmentService:
         request: Request | None = None,
         history: Journal | None = None,
     ) -> Journal | None:
-        """Delete the DB record, the file on disk and its thumbnail.
+        """Delete the DB record, and the file on disk and its thumbnail once that is committed.
 
         The search index entry goes with the row (see ``search_index_service``).
         A file removed by *user* from an issue, or from a comment on one that
@@ -454,12 +477,9 @@ class AttachmentService:
                 )
                 await session.flush()
 
-        # Remove from disk (best-effort — DB row is already gone)
-        for path in (file_path, thumb_path):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning("Could not delete attachment file %s: %s", path, exc)
+        # The file and its thumbnail are removed once the row's deletion is
+        # committed; a rolled-back delete keeps them (see _unlink_committed).
+        unlink_after_commit(session, [file_path, thumb_path])
 
         logger.info("Deleted attachment id=%d filename=%r", att_id, att_filename)
 
@@ -975,13 +995,18 @@ class AttachmentService:
         source = self._file_path(attachment.disk_filename)
         if not source.is_file():
             raise NotFoundError(f"Attachment {attachment.id} file not found on disk")
-        try:
-            await asyncio.to_thread(_render_thumbnail, source, target)
-        except (OSError, ValueError) as exc:
-            # Pillow raises OSError for a file it cannot decode; _render_thumbnail
-            # raises ValueError for one that is too large.
-            logger.info("No thumbnail for attachment %d: %s", attachment.id, exc)
-            raise NotFoundError(f"Attachment {attachment.id} has no thumbnail") from exc
+        async with _render_slots():
+            if target.is_file():  # made by a request that held the slot before this one
+                return target
+            try:
+                await asyncio.to_thread(_render_thumbnail, source, target)
+            except Exception as exc:
+                # An undecodable or crafted file can make a decoder raise almost
+                # anything (OSError, SyntaxError, EOFError, struct.error,
+                # ZeroDivisionError...); _render_thumbnail raises ValueError for
+                # one that is too large. None of it is the reader's fault: no thumbnail.
+                logger.info("No thumbnail for attachment %d: %s: %s", attachment.id, type(exc).__name__, exc)
+                raise NotFoundError(f"Attachment {attachment.id} has no thumbnail") from exc
         return target
 
     # ------------------------------------------------------------------
@@ -1028,9 +1053,15 @@ def _render_thumbnail(source: Path, target: Path) -> None:
     from PIL import Image, ImageOps
 
     try:
-        opened = Image.open(source)
+        # Only the decoders for the types a thumbnail is offered for: the
+        # declared content type comes from the client, so without this a file
+        # sent as image/png could reach any of Pillow's other format plugins.
+        opened = Image.open(source, formats=THUMBNAIL_FORMATS)
     except Image.DecompressionBombError as exc:
         raise ValueError(str(exc)) from exc
+    except SyntaxError as exc:
+        # Some Pillow plugins report a malformed header as SyntaxError.
+        raise ValueError(f"image could not be decoded: {exc}") from exc
     with opened:
         width, height = opened.size
         if width * height > THUMBNAIL_MAX_PIXELS:
@@ -1048,3 +1079,29 @@ def _render_thumbnail(source: Path, target: Path) -> None:
             os.replace(partial, target)
         finally:
             partial.unlink(missing_ok=True)
+
+
+def unlink_after_commit(session: AsyncSession, paths: Iterable[Path]) -> None:
+    """Remove *paths* from disk when *session*'s transaction commits, and keep them on a rollback.
+
+    For the files of attachment rows the transaction deletes: removing them
+    at once would leave the rows pointing at nothing if the commit failed.
+    """
+    session.info.setdefault(_UNLINK_KEY, []).extend(paths)
+
+
+@event.listens_for(Session, "after_commit")
+def _unlink_committed(session: Session) -> None:
+    paths: list[Path] | None = session.info.pop(_UNLINK_KEY, None)
+    for path in paths or ():
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Could not delete attachment file %s: %s", path, exc)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _keep_rolled_back(session: Session, previous_transaction: Any) -> None:
+    # Only the outermost rollback undoes the deletes (as for webhook deliveries).
+    if previous_transaction.parent is None:
+        session.info.pop(_UNLINK_KEY, None)

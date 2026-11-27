@@ -76,7 +76,7 @@
    ``mode`` is "create" (a new comment under the activity) or "edit" (an
    existing comment ``journal``, with its ``tiles``). Edit mode lives inside
    an element whose Alpine scope has ``editing``; Cancel sets it to false. #}
-{% macro comment_composer(issue, limits, mode='create', journal=none, tiles=[], user=none) %}
+{% macro comment_composer(issue, limits, mode='create', journal=none, tiles=[], user=none, can_attach=True) %}
 {% set config = {
   'displayKey': issue.display_key,
   'mode': mode,
@@ -85,6 +85,7 @@
   'maxFiles': limits.maxFiles,
   'existingCount': tiles | length,
   'allowedTypes': limits.allowedTypes,
+  'canAttach': can_attach,
 } %}
 <div class="comment-form sp-composer"
      data-testid="{{ 'comment-composer' if mode == 'create' else 'comment-edit-composer' }}"
@@ -99,7 +100,7 @@
      data-msg-failed="{{ _('Saving the comment failed.') }}"
      data-msg-connect-failed="{{ _('Unable to connect.') }}"
      data-msg-file-label="{{ _('FILE') }}"
-     @dragover.prevent="dragging = true"
+     @dragover.prevent="dragging = canAttach"
      @dragleave.self="dragging = false"
      @drop.prevent="onDrop($event)">
   <label class="sp-visually-hidden" for="composer-text-{{ journal.id if journal else 'new' }}">{% if mode == 'create' %}{% trans %}Comment{% endtrans %}{% else %}{% trans %}Edit comment{% endtrans %}{% endif %}</label>
@@ -146,12 +147,17 @@
 
   <div class="comment-form-footer">
     <div class="sp-composer-tools">
+      {% if can_attach %}
       <button type="button" class="sp-btn sp-btn-ghost sp-composer-attach" data-testid="comment-attach-button"
               title="{{ _('Attach files') }}" aria-label="{{ _('Attach files') }}" @click="$refs.fileInput.click()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
       </button>
       <input type="file" multiple hidden x-ref="fileInput" data-testid="comment-file-input" @change="onFileInput($event)">
       <span class="hint">{% trans %}Supports Markdown. Use @username to mention. Drop or paste files to attach them.{% endtrans %}</span>
+      {% else %}
+      {# A private note's files are shown to admins only, so nobody else adds any. #}
+      <span class="hint">{% trans %}Files cannot be added to a private note.{% endtrans %}</span>
+      {% endif %}
     </div>
     <div class="sp-composer-actions">
       {% if mode == 'edit' %}

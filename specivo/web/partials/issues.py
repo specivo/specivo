@@ -174,7 +174,7 @@ async def issue_activity_partial(
         sprint_id=issue.sprint_id,
     )
 
-    comment_files = await comment_files_context(db, user, journals)
+    comment_files = await comment_files_context(db, user, issue.project_id, journals)
 
     templates = get_templates()
     return templates.TemplateResponse(

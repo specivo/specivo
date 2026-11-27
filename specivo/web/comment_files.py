@@ -68,17 +68,22 @@ def composer_limits() -> dict[str, Any]:
     }
 
 
-async def comment_files_context(db: AsyncSession, user: User, journals: Sequence[Journal]) -> dict[str, Any]:
-    """Template context for the comments in *journals*: their file tiles and which ones *user* may edit.
+async def comment_files_context(
+    db: AsyncSession, user: User, project_id: int, journals: Sequence[Journal]
+) -> dict[str, Any]:
+    """Template context for the comments in *journals* (of one issue in *project_id*).
 
     ``comment_files`` maps a journal id to its tiles (files *user* may open),
-    ``editable_comment_ids`` holds the comments *user* may edit, and
-    ``comment_limits`` the composer's limits.
+    ``editable_comment_ids`` holds the comments *user* may edit,
+    ``attach_blocked_ids`` those of them *user* may not add files to (a
+    private note, for anyone but an admin), and ``comment_limits`` the
+    composer's limits.
     """
     files = await _attachments.comment_attachments(db, journals, user)
     comments = [j for j in journals if (j.notes or "").strip() or j.id in files]
     return {
         "comment_files": {jid: [attachment_tile(a) for a in atts] for jid, atts in files.items()},
-        "editable_comment_ids": await _comments.editable_ids(db, user, comments),
+        "editable_comment_ids": await _comments.editable_ids(db, user, project_id, comments),
+        "attach_blocked_ids": {j.id for j in comments if not CommentService.can_add_files(user, j)},
         "comment_limits": composer_limits(),
     }

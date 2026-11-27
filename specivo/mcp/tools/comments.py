@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import prefixed, public_url
@@ -108,8 +110,18 @@ def _file_line(attachment: Attachment) -> str:
     """One file of a comment: name, size, type, id and where to download it."""
     url = AttachmentService.download_url(attachment.id)
     where = public_url(url) or prefixed(url)
-    kind = attachment.content_type or "application/octet-stream"
-    return f"{attachment.filename} ({_size(attachment.filesize)}, {kind}) id {attachment.id}: {where}"
+    kind = _one_line(attachment.content_type or "application/octet-stream")
+    name = _one_line(attachment.filename)
+    return f"{name} ({_size(attachment.filesize)}, {kind}) id {attachment.id}: {where}"
+
+
+def _one_line(text: str) -> str:
+    """*text* with control characters and line breaks replaced by spaces.
+
+    File names are stored as the uploader sent them; a name holding a line
+    break could otherwise forge further lines of the listing.
+    """
+    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
 
 
 def _size(num_bytes: int) -> str:
