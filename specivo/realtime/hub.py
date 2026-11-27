@@ -153,6 +153,9 @@ class _Subscription:
     client_topic: str
     grant: Grant
     ttl: float  # this grant's age limit, the setting minus up to a quarter of jitter
+    # Events were dropped because the grant could not be refreshed; the client
+    # gets a resync once a refresh succeeds again.
+    missed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -417,16 +420,21 @@ class Hub:
                     result = await self.authoriser.reauthorise(conn.user_id, sub.grant)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # the database is busy or down: keep the old grant  # noqa: BLE001
-                # It stays stale, so the next event tries again.
+            except Exception as exc:  # the database is busy or down  # noqa: BLE001
+                # Fail closed: a stale grant may no longer be valid (it can be
+                # one that an access change expired), so nothing is delivered
+                # on it. The connection stays open, the grant stays stale so
+                # the next event tries again, and the client is told to resync
+                # once a refresh succeeds.
                 self.counters["grant_refresh_failed"] += 1
                 logger.warning(
-                    "Realtime grant refresh failed connection=%s topic=%s (%s); keeping the old grant",
+                    "Realtime grant refresh failed connection=%s topic=%s (%s); event not delivered",
                     conn.id,
                     sub.client_topic,
                     type(exc).__name__,
                 )
-                result = None
+                sub.missed = True
+                return False
             if conn.closed or conn.subs.get(item.topic) is not sub:
                 return False
             if isinstance(result, Refusal):
@@ -441,9 +449,11 @@ class Hub:
                     ).to_dict()
                 )
                 return False
-            if result is not None:
-                sub.grant = result
-                sub.ttl = self._ttl()
+            sub.grant = result
+            sub.ttl = self._ttl()
+            if sub.missed:
+                sub.missed = False
+                self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         if item.refresh_only:
             return False
         if item.event is not None and not audience_allows(sub.grant, conn.user_id, item.event.audience):
