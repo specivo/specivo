@@ -1,5 +1,5 @@
 ---
-description: Configure Specivo — .env vs .env.local, the key environment variables, external database and Redis, the data directory, SMTP, and the embedding model.
+description: Configure Specivo — .env vs .env.local, the key environment variables, external database and Redis, the data directory, SMTP, reverse proxies and live updates (WebSockets), and the embedding model.
 ---
 
 # Configuration
@@ -65,6 +65,7 @@ docker compose up -d
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
 | `TRUSTED_PROXY_HOPS` | How many proxies in a row stand in front of Specivo. Default `1`. |
+| `REALTIME_ENABLED` | Live updates in the browser over a WebSocket at `/ws/`. Default `true`. A reverse proxy of your own must let it through. See [Live updates (WebSockets)](#live-updates-websockets). |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_TLS` / `SMTP_USER` / `SMTP_PASSWORD` | Outbound email (optional). |
 | `SMTP_MESSAGE_ID_DOMAIN` | Domain in the `Message-ID` and `List-Id` of outgoing mail: a plain host name such as `mail.example.com`; any other value stops Specivo from starting. Default: the domain of `SMTP_FROM`. |
 | `MARKDOWN_RENDER_DEADLINE_SECONDS` | CPU seconds one Markdown field (a description, a comment, a wiki page) may use to render before it is shown as plain text instead. It also may not take more than 4 times this in elapsed time. A backstop: text that would render slowly is caught before rendering. Counts CPU time, so a busy host does not trigger it. Default `2`, scaled by `MARKDOWN_RENDER_SPEED_FACTOR`; the largest realistic pages need under half a second on a fast machine. See [Size and complexity limits](../reference/markdown.md#size-and-complexity-limits). |
@@ -210,8 +211,9 @@ STEALTH_PREFIX=/x7k2-tracker
 
 It covers everything: the web pages, their stylesheets, scripts, fonts and images, the API, the
 [MCP](../ai-agents/connecting.md) endpoint, repository webhooks, single sign-on and SCIM, the
-health check, the installable app (its start page and scope) and the API docs. With the setting
-above, people sign in at `https://specivo.example.com/x7k2-tracker/` and agents connect to
+health check, the [live updates socket](#live-updates-websockets), the installable app (its start
+page and scope) and the API docs. With the setting above, people sign in at
+`https://specivo.example.com/x7k2-tracker/` and agents connect to
 `https://specivo.example.com/x7k2-tracker/mcp/`. Every link, form, redirect and request the
 pages make stays under the prefix, and so do the links in rendered Markdown (issue references,
 `[[wiki links]]` and attachments). Links you write in Markdown with a path of their own
@@ -229,8 +231,8 @@ indexed (see [Search engines](#search-engines)).
 - **Reverse proxy.** Pass the path through unchanged. The proxy forwards
   `https://specivo.example.com/x7k2-tracker/...` to Specivo as `/x7k2-tracker/...`; it must not
   strip the prefix or rewrite it. The bundled nginx already does this, and reads the same
-  `STEALTH_PREFIX` from `.env` for its cache, health check and MCP streaming rules. Write it
-  there without a trailing slash.
+  `STEALTH_PREFIX` from `.env` for its cache, health check, MCP streaming and WebSocket rules.
+  Write it there without a trailing slash.
 - **Changing it.** Restart after a change. Bookmarks, an installed app, MCP client settings,
   repository webhooks and the addresses registered at an identity provider all hold the old
   path and must be updated. Links stored in Markdown keep working: Specivo adds the prefix when
@@ -451,6 +453,117 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
   `proxy_set_header Connection "";`.
 
 A proxy that cuts a stream does not end the session: the agent reconnects and carries on.
+
+## Live updates (WebSockets)
+
+Signed-in pages keep one WebSocket open to Specivo, so the notification bell, boards and issue
+pages update while you look at them. The socket lives at `/ws/`, after the `STEALTH_PREFIX` if you
+set one (`https://specivo.example.com/x7k2-tracker/ws/`). Before it connects, the page asks for a
+short-lived ticket with an ordinary request to `/api/v1/realtime/ticket/`, so nothing beyond the
+normal sign-in is involved. Anonymous visitors open no socket.
+
+The bundled nginx is already set up for it. No extra container or service is needed.
+
+### Your own reverse proxy
+
+If Caddy, Traefik, a load balancer, a CDN or your own nginx stands in front of Specivo (in front of
+the bundled nginx, or instead of it), make sure that for `/ws/` it:
+
+- **lets the connection upgrade to a WebSocket.** nginx needs `proxy_http_version 1.1;` and passes
+  the `Upgrade` and `Connection` headers on (see the example below). Caddy's `reverse_proxy` and
+  Traefik pass upgrades on without extra settings. On a load balancer or CDN, check that WebSockets
+  are switched on.
+- **keeps an idle connection open for well over 25 seconds.** Specivo sends a message on every
+  socket every 25 seconds, and the browser drops a connection that has been silent for 60. An idle
+  or read timeout of 60 seconds or more works; the bundled nginx uses 120 seconds. Most proxies
+  default to 60 seconds or more.
+- **passes the `Host` header on as the browser sent it, or `APP_URL` is right.** Specivo accepts a
+  socket only when the page that opens it comes from this instance: the browser's `Origin` must be
+  the address in [`APP_URL`](#public-address-app_url) or name the same host and port as the `Host`
+  header Specivo receives. A proxy that rewrites `Host` (for example to `localhost:9933`) and an
+  `APP_URL` left at its default make every socket fail with `403`. Setting `APP_URL` to the address
+  people use is the simplest fix.
+- **names the client.** The limit of unauthenticated sockets per address uses the client's address,
+  so set [`TRUSTED_PROXIES` and `TRUSTED_PROXY_HOPS`](#client-addresses-behind-a-proxy) as for the
+  other rate limits. Otherwise everyone behind the proxy shares one limit.
+- **does not buffer.** nginx: `proxy_buffering off;`.
+
+For nginx, a block like this in front of the bundled stack (add the prefix to the path if you use
+one):
+
+```nginx
+location /ws/ {
+    proxy_pass http://127.0.0.1:9933;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_read_timeout 120s;
+}
+```
+
+To check a proxy from the command line, ask for an upgrade with your own address as the origin.
+`101 Switching Protocols` means the socket gets through. `403` means Specivo refused it: the origin
+check (see `APP_URL` above) or a path outside the `STEALTH_PREFIX`. A `400`, `404`, `502` or a plain
+page means the proxy did not pass the upgrade on:
+
+```bash
+curl -si --http1.1 -o /dev/null -w '%{http_code}\n' --max-time 3 \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Origin: https://specivo.example.com' \
+  https://specivo.example.com/ws/
+```
+
+In the browser, the developer tools show the socket under **Network → WS**.
+
+### When WebSockets are blocked
+
+Specivo stays fully usable without them. After five failed attempts a page stops trying for a
+while: the notification bell then checks for new notifications every minute, and boards and issue
+pages work as they did before live updates (reload to see changes by others). Pages with live
+content show "Live updates paused. Reconnecting…" while the socket is down. The page tries the
+socket again every minute and switches back as soon as it connects.
+
+To switch live updates off altogether, for example while you sort out a proxy:
+
+```bash
+# .env
+REALTIME_ENABLED=false
+```
+
+Pages then ask for no ticket and open no socket, and the bell checks every minute.
+
+### Several API processes
+
+Live events go through Redis to every API process, so running uvicorn with `--workers`, or several
+`api` containers behind a load balancer, needs no extra configuration and no sticky sessions: the
+ticket is kept in Redis, so the ticket request and the socket may reach different processes.
+
+If you start uvicorn yourself instead of using the image, pass `--ws-max-size 65536` as the image
+does, so a frame over 64 KB is refused before it is read into memory.
+
+### Limits
+
+All are optional; the defaults suit most installs.
+
+| Variable | Purpose / default |
+|---|---|
+| `REALTIME_ENABLED` | Live updates over WebSockets. Default `true`. With `false` the ticket endpoint answers `404`, no socket is accepted, and pages poll. |
+| `REALTIME_MAX_CONNECTIONS` | Sockets one API process accepts. Default `1000`. Further ones are closed and the browsers retry later. |
+| `REALTIME_MAX_CONNECTIONS_PER_USER` | Sockets per person (one per open tab). Default `10`; opening another closes that person's oldest, and that tab falls back to polling. |
+| `REALTIME_MAX_UNAUTHENTICATED_PER_IP` | Sockets one client address may hold before they have signed in with a ticket. Default `20`. |
+| `REALTIME_MAX_SUBSCRIPTIONS` | Projects and issues one socket may follow at once. Default `50`. |
+| `REALTIME_MAX_MESSAGE_BYTES` | Largest message a browser may send. Default `4096`. |
+| `REALTIME_INBOUND_MESSAGES` / `REALTIME_INBOUND_WINDOW_SECONDS` | Messages a browser may send per window. Default `20` per `10` seconds. |
+| `REALTIME_SEND_QUEUE_SIZE` | Messages waiting for one slow browser before its socket is closed (it reconnects and catches up). Default `100`. |
+| `REALTIME_TICKET_RATE_LIMIT_PER_MINUTE` | Tickets per person and minute. Default `30`. |
+| `REALTIME_HEARTBEAT_SECONDS` | Seconds between the messages that keep a socket alive. Default `25`. Keep it well under your proxy's idle timeout and under 60. |
+| `REALTIME_GRANT_TTL_SECONDS` | How often, at most, a socket re-checks that its person may still see what it follows. Default `300`. Changes to members and roles apply at once anyway. |
+| `REALTIME_GRANT_REFRESH_CONCURRENCY` | Such re-checks one process runs at the same time. Default `8`. |
 
 ## Repository integrations and webhooks
 

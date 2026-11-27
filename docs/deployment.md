@@ -410,13 +410,19 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        # WebSocket support
+        # WebSocket support (live updates at /ws/)
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_read_timeout 120s;
     }
 }
 ```
+
+Browsers keep a WebSocket open at `/ws/` (after `STEALTH_PREFIX`) for live updates. Whatever proxy
+you use must let it upgrade, keep it open well past the 25 second heartbeat, and either pass `Host`
+on unchanged or have `APP_URL` set to the public address. See "Live updates (WebSockets)" in the
+[configuration guide](guide/en/install/configuration.md#live-updates-websockets).
 
 ### Option 2: Caddy (auto-HTTPS)
 
