@@ -86,6 +86,9 @@ class AuditEvent(StrEnum):
     # issue on its agent session (details: ``external_session_id``,
     # ``parent_external_session_id``, ``issue`` as a key only).
     AGENT_SESSION_LINKED = "agent_session_linked"
+    # An MCP client marked its own notifications read or done (details: ``op``,
+    # ``ids``, ``issue_ref`` or ``project_key``, and ``updated``, the rows changed).
+    NOTIFICATIONS_UPDATED = "notifications_updated"
     VERSIONS_LISTED = "versions_listed"
     VERSION_CREATED = "version_created"
     VERSION_UPDATED = "version_updated"
@@ -488,6 +491,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.TIME_LOGGED,
             AuditEvent.TIMER_STARTED,
             AuditEvent.AGENT_SESSION_LINKED,
+            AuditEvent.NOTIFICATIONS_UPDATED,
             AuditEvent.VERSIONS_LISTED,
             AuditEvent.VERSION_CREATED,
             AuditEvent.VERSION_UPDATED,

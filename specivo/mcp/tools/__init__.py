@@ -75,6 +75,10 @@ from specivo.mcp.tools.metadata import (
     _metadata,
     _update_metadata_schema,
 )
+from specivo.mcp.tools.notifications import (
+    NOTIFICATION_OPS,
+    _notifications,
+)
 from specivo.mcp.tools.recurring import (
     _create_recurring_pattern,
     _delete_recurring_pattern,
@@ -208,6 +212,8 @@ __all__ = [
     "_list_metadata_schemas",
     "_metadata",
     "_update_metadata_schema",
+    "NOTIFICATION_OPS",
+    "_notifications",
     "_add_relation",
     "_list_relations",
     "_remove_relation",

@@ -76,6 +76,10 @@ _TOOL_SUMMARIES: dict[str, str] = {
         "This connection's agent session: op='set' (your client's session id, which selects its own session on "
         "a shared connection, parent id, issue_ref; '' clears it) or 'get'"
     ),
+    "specivo_notifications": (
+        "What needs your attention: your notifications; op='list' (unread by default), 'count', 'read' or "
+        "'done' (ids or issue_ref), 'read_all'"
+    ),
     "specivo_log_ai_usage": (
         "Log AI tokens an AI tool used (from a hook, the reporter or /cost output -- never estimated)"
     ),
@@ -155,6 +159,17 @@ def generate_setup_guide(fmt: str = "generic", mcp_server: MCPServer | None = No
 {toolset_section}
 
 ## Standard workflows
+
+### What needs my attention
+Agents get no push: ask when you start or resume a session.
+1. `specivo_notifications()` -- your unread notifications, newest first: issues assigned to you,
+   mentions, replies and activity on issues you watch. Each line has the notification id, its kind and
+   reason, the issue key and subject, a title and its age. `op="count"` gives just the numbers;
+   `state="inbox"` also lists what you read but did not mark done.
+2. Handle the item (read the issue, do the work, reply).
+3. `specivo_notifications(op="read", issue_ref="ACME-12")` -- marks that issue's notifications read
+   (`op="done"` also clears them from the inbox; `ids=[...]` marks single rows;
+   `op="read_all"` marks everything, or one `project_key`).
 
 ### Find context before coding
 1. `specivo_search(query, project_key)` -- relevant issues/wiki (default `mode="hybrid"`)
@@ -510,6 +525,8 @@ the security audit log. Notable cases:
   anyone else sees and changes the budgets on their own accounts (with self-service on). Budgets on company
   accounts, on a payer and administrators' changes to somebody else's write `ai_spend_budget_*`
   events; every change over MCP writes `ai_spend_budgets_changed`.
+- `specivo_notifications` reads and changes only the caller's own notifications, within the API
+  key's project limit; `read`, `done` and `read_all` write `notifications_updated`.
 - `specivo_create_issue` follows the tracker's private-by-default setting
   unless `is_private` is passed, which needs **`set_issues_private`**.
 
@@ -531,8 +548,8 @@ on them for approvals and retries:
   `specivo_ai_subscriptions` (its `delete` and `remove_member` ops),
   `specivo_ai_reimbursement_claims` and `specivo_ai_spend_budgets` (their `delete` ops).
 - **idempotentHint: true** -- updates by key, deletes, `specivo_add_relation`,
-  `specivo_tag` and `specivo_ai_usage`: a repeat with the same arguments
-  changes nothing more.
+  `specivo_tag`, `specivo_ai_usage` and `specivo_notifications`: a repeat with
+  the same arguments changes nothing more.
 - Creates, comments, appends, `specivo_edit_description`, `specivo_edit_wiki`,
   `specivo_log_time`, `specivo_log_ai_usage`, `specivo_timer`,
   `specivo_metadata` and `specivo_ai_billing_accounts` are not idempotent: do not blindly retry them after a
