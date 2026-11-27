@@ -603,6 +603,7 @@ async def issue_detail(
     request: Request,
     reader: object | None = Depends(get_web_reader, scope="function"),
     activity_page: int | None = Query(None, ge=1),
+    move_error: str | None = Query(None, max_length=200),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Render the issue detail page.
@@ -740,6 +741,8 @@ async def issue_detail(
             "last_activity_at": _last_activity_at(issue, window["newest_journal_at"]),
             **window,
             "active_sprint_id": counts.active_sprint_id,
+            # What was typed into the Move card when it named no project (see move_issue_form).
+            "move_error": None if anonymous else move_error,
             **lookups,
         },
     )
@@ -1013,8 +1016,15 @@ async def move_issue_form(
     if not await check_permission(user, issue.project_id, "edit_issues", db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    target = await _project_svc.get_by_key(db, target_project_key.upper())
-    await _project_svc.require_project_access(db, target, user)
+    # The field takes free text: a key (or a project's old key) picked from
+    # the suggestions or typed. Anything that names no project the user can
+    # reach goes back to the page with a message, the issue unchanged.
+    typed = target_project_key.strip()
+    try:
+        target = await _project_svc.get_by_key(db, typed.upper())
+        await _project_svc.require_project_access(db, target, user)
+    except NotFoundError:
+        return redirect_to(f"/issue/{issue.display_key}/?{urlencode({'move_error': typed[:200]})}", status_code=303)
     if not await check_permission(user, target.id, "add_issues", db):
         raise HTTPException(status_code=403, detail="Permission denied in target project")
 

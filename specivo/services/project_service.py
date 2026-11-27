@@ -41,6 +41,7 @@ from specivo.services.permission_service import (
     Permission,
     anonymous_role,
     check_permission,
+    clear_role_cache,
     member_principal_clause,
     membership_roles,
     projects_granting,
@@ -847,6 +848,8 @@ class ProjectService:
                 session.add(MemberRole(member_id=member.id, role_id=role_id))
 
         await session.flush()
+        # Memberships and the visibility filter are cached per session.
+        clear_role_cache(session)
         access_changed(session, project_id=project.id, user_id=principal.user_id)
         return member
 
@@ -870,6 +873,8 @@ class ProjectService:
             session.add(MemberRole(member_id=member.id, role_id=role_id))
 
         await session.flush()
+        # Memberships and the visibility filter are cached per session.
+        clear_role_cache(session)
         access_changed(session, project_id=project.id, user_id=principal.user_id)
         return member
 
@@ -886,6 +891,8 @@ class ProjectService:
 
         await session.delete(member)
         await session.flush()
+        # Memberships and the visibility filter are cached per session.
+        clear_role_cache(session)
         access_changed(session, project_id=project.id, user_id=principal.user_id)
 
     async def count_membership_rows(self, session: AsyncSession, project: Project) -> int:

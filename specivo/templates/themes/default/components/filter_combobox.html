@@ -126,8 +126,9 @@
    kind         "issue", or "project" for a project key field (GET
                 /api/v1/projects/?q=: the name is shown, the key filled in)
    required     whether the field must be filled before the form submits
+   described_by id of an error message for the field: marks it invalid too
 #}
-{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false) %}
+{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false, described_by='') %}
 {% set list_id = "sp-issue-" ~ input_id ~ "-list" %}
 <div class="sp-filter-combo sp-issue-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
      data-issue-combo="{{ name }}"
@@ -153,7 +154,7 @@
          placeholder="{{ placeholder }}"
          maxlength="{{ maxlength }}"
          value="{{ value }}"
-         {% if required %}required {% endif %}autocomplete="off"
+         {% if required %}required {% endif %}{% if described_by %}aria-describedby="{{ described_by }}" aria-invalid="true" {% endif %}autocomplete="off"
          spellcheck="false"
          {% if testid %}data-testid="{{ testid }}"{% endif %}
          x-model="query"

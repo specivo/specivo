@@ -48,10 +48,23 @@ the ceiling before it looks at a single role.
 
 Caching
 -------
-Membership roles and the Non member role are cached in ``session.info``, so
-the cache lives exactly as long as the request's (or MCP tool call's)
-session and is never shared between concurrent requests. Anonymous access
-and the instance switch are never cached: a change applies to the next call.
+Cached in ``session.info``, so the cache lives exactly as long as the
+request's (or MCP tool call's) session and is never shared between
+concurrent requests:
+
+- every membership of the user (their own and their groups'), with its
+  roles, read in one query for all projects (``_memberships``); it answers
+  ``check_permission``, ``require_project_access`` and ``sees_all_users``;
+- the Non member role;
+- the issue visibility filter built from those
+  (``IssueService.visible_issues_clause``), which also read the anonymous
+  access switch when it was built.
+
+``clear_role_cache`` forgets all of it; the services that add, change or
+remove memberships and group members call it, so a session that changes
+access and asks again sees the change. What stays live: the anonymous role
+of a project is resolved on every call from the project and the instance
+switch, so a change to either applies to the next ``check_permission``.
 """
 
 from __future__ import annotations
