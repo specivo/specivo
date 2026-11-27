@@ -293,20 +293,43 @@ async def test_a_project_the_user_cannot_see_is_not_found_and_nothing_is_written
     assert await _stored(db_session, w.user) == {}
 
 
-async def test_removing_the_overrides_of_a_project_the_user_lost_works(db_session, w):
-    db_session.add(
-        NotificationPreference(user_id=w.user.id, project_id=w.other.id, category="changes", in_app=False, email=False)
+@pytest.mark.parametrize("key", ["NPO", "npoold"])
+async def test_removing_the_overrides_of_a_project_the_user_lost_works(db_session, w, key):
+    db_session.add_all(
+        [
+            ProjectKeyAlias(project_id=w.other.id, old_key="NPOOLD", renamed_by_id=w.actor.id),
+            NotificationPreference(
+                user_id=w.user.id, project_id=w.other.id, category="changes", in_app=False, email=False
+            ),
+        ]
     )
     await db_session.flush()
 
-    # NPO is not readable by the user; NOPE names nothing and is skipped. Neither fails the call.
+    # NPO is not readable by the user, but the rows are theirs: by key or old key they go.
     await prefs.update_preferences(
         db_session,
         w.user,
-        _doc(categories={"comments": {"in_app": True, "email": False}}, projects={"NPO": None, "NOPE": None}),
+        _doc(categories={"comments": {"in_app": True, "email": False}}, projects={key: None, "NOPE": None}),
     )
 
     assert await _stored(db_session, w.user) == {(None, "comments"): (True, False)}
+
+
+@pytest.mark.parametrize("keys", [("NPO", "NPOOLD"), ("NOPE1", "NOPE2")], ids=["hidden", "missing"])
+async def test_null_entries_for_projects_without_own_rows_reveal_nothing(db_session, w, keys):
+    """A hidden project's key and its old key, or two keys naming nothing: skipped alike, no 422."""
+    db_session.add(ProjectKeyAlias(project_id=w.other.id, old_key="NPOOLD", renamed_by_id=w.actor.id))
+    db_session.add(
+        # Another user's row for the hidden project is never touched.
+        NotificationPreference(user_id=w.actor.id, project_id=w.other.id, category="changes", in_app=False)
+    )
+    await db_session.flush()
+
+    doc = await prefs.update_preferences(db_session, w.user, _doc(projects=dict.fromkeys(keys)))
+
+    assert doc.projects == {}
+    assert await _stored(db_session, w.user) == {}
+    assert await _stored(db_session, w.actor) == {(w.other.id, "changes"): (False, True)}
 
 
 @pytest.mark.parametrize("second", ["nps", "NPSOLD"])

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import NotificationPreference
-from specivo.models.project import Project
+from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
@@ -202,6 +202,20 @@ async def test_a_null_entry_removes_the_rows_of_a_project_the_caller_lost(
     assert resp.json()["agent_activity"] == "none"
     left = await db_session.scalar(select(NotificationPreference.id).where(NotificationPreference.user_id == member.id))
     assert left is None
+
+
+@pytest.mark.parametrize("keys", [("NPAH", "NPAHOLD"), ("NOPEA", "NOPEB")], ids=["hidden", "missing"])
+async def test_null_entries_cannot_probe_hidden_projects(
+    auth_client: AsyncClient, db_session: AsyncSession, member: User, world: World, keys: tuple[str, str]
+) -> None:
+    db_session.add(ProjectKeyAlias(project_id=world.hidden.id, old_key="NPAHOLD", renamed_by_id=member.id))
+    await db_session.commit()
+    before = (await auth_client.get(API)).json()
+
+    resp = await auth_client.put(API, json={"projects": dict.fromkeys(keys)})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == before
 
 
 async def test_two_keys_for_one_project_are_422(auth_client: AsyncClient, member: User) -> None:

@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.models.notification import CATEGORIES, NotificationCategory, NotificationPreference
-from specivo.models.project import Project
+from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.user import User
 from specivo.schemas.notification import (
     MAX_EMAIL_DELAY_MINUTES,
@@ -296,11 +296,15 @@ async def _resolve_projects(
     """Project id per entry of a ``PUT``, all resolved before anything is written.
 
     An entry with overrides needs a project the caller may reach (404
-    otherwise). A ``null`` entry only removes the caller's own rows, so it
-    needs no read access: a project the caller lost (or that no longer
-    exists) can still be cleaned up; a key that names nothing, or a project
-    outside a limited API key, is skipped. Two entries naming one project
-    (case variants, an old key and the current one) are a 422.
+    otherwise). A ``null`` entry only removes the caller's own rows, so it is
+    resolved **only** against projects the caller already has preference rows
+    for (by current key or retired key) or may read; a key that matches none
+    of those is skipped silently, whether or not such a project exists, so
+    the answer never tells a hidden project from a missing one. A project outside a
+    limited API key is skipped too. Two entries naming one project (case
+    variants, an old key and the current one) are a 422; only projects the
+    caller can read or already has rows for are ever resolved, so the 422
+    reveals nothing new.
     """
     from specivo.services.project_service import ProjectService
 
@@ -309,24 +313,43 @@ async def _resolve_projects(
     named_by: dict[int, str] = {}
     for key, categories in entries.items():
         if categories is None:
-            try:
-                project = await projects.get_by_key(session, key.upper())
-            except NotFoundError:
-                continue
-            if not project_in_scope(project.id):
+            project_id = await _own_project_id(session, user.id, key.upper())
+            if project_id is None:
+                # Not one of the caller's own: a project the caller can read still
+                # counts for the duplicate check; anything else is skipped.
+                try:
+                    project_id = (await projects.get_readable_by_key(session, key.upper(), user)).id
+                except NotFoundError:
+                    continue
+            if not project_in_scope(project_id):
                 continue
         else:
             try:
-                project = await projects.get_readable_by_key(session, key.upper(), user)
+                project_id = (await projects.get_readable_by_key(session, key.upper(), user)).id
             except NotFoundError:
                 raise NotFoundError(f"Project '{key}' not found", field="projects") from None
-        if project.id in named_by:
+        if project_id in named_by:
             raise ValidationError(
-                f"Projects '{named_by[project.id]}' and '{key}' name the same project", field="projects"
+                f"Projects '{named_by[project_id]}' and '{key}' name the same project", field="projects"
             )
-        named_by[project.id] = key
-        resolved[project.id] = categories
+        named_by[project_id] = key
+        resolved[project_id] = categories
     return resolved
+
+
+async def _own_project_id(session: AsyncSession, user_id: int, key: str) -> int | None:
+    """The project named *key* (current or retired key) among those *user_id* has preference rows for."""
+    stmt = (
+        select(NotificationPreference.project_id)
+        .join(Project, Project.id == NotificationPreference.project_id)
+        .outerjoin(ProjectKeyAlias, ProjectKeyAlias.project_id == Project.id)
+        .where(
+            NotificationPreference.user_id == user_id,
+            or_(Project.key == key, ProjectKeyAlias.old_key == key),
+        )
+        .limit(1)
+    )
+    return await session.scalar(stmt)
 
 
 async def _write_global(session: AsyncSession, user_id: int, categories: Mapping[Category, ChannelsDoc]) -> None:
