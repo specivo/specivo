@@ -535,6 +535,8 @@ class ProjectService:
             if project.is_public != data.is_public:
                 access_changed(session, project_id=project.id)
             project.is_public = data.is_public
+            # Cached roles and visibility in this session follow the change.
+            clear_role_cache(session)
         if data.status is not None and data.status != project.status:
             # Archiving is reversible only through the admin archive and
             # unarchive actions; an update moves between active and closed.
@@ -763,6 +765,7 @@ class ProjectService:
         access_changed(session, project_id=project.id)
         await session.delete(project)
         await session.flush()
+        clear_role_cache(session)
 
     # -----------------------------------------------------------------------
     # Membership

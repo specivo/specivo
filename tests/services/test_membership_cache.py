@@ -94,3 +94,13 @@ async def test_group_membership_changes_apply_in_the_same_session(db_session: As
 
     await _groups.remove_user(db_session, group.id, world["user"].id)
     assert await _sees(db_session, world) == (False, False)
+
+
+async def test_deleting_a_group_applies_in_the_same_session(db_session: AsyncSession, world: dict) -> None:
+    group = await _groups.create(db_session, "mcache-group-del")
+    await _projects.add_member(db_session, world["project"], Principal.group(group.id), [world["role"].id])
+    await _groups.add_user(db_session, group.id, world["user"].id)
+    assert await _sees(db_session, world) == (True, True)  # cached: a member through the group
+
+    await _groups.delete(db_session, group.id)
+    assert await _sees(db_session, world) == (False, False)
