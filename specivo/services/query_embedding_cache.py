@@ -58,7 +58,7 @@ def _encode(vector: list[float]) -> str:
     return base64.b64encode(array("f", vector).tobytes()).decode("ascii")
 
 
-def _decode(value: str, dimensions: int) -> list[float] | None:
+def _decode(value: str | bytes, dimensions: int) -> list[float] | None:
     try:
         raw = base64.b64decode(value, validate=True)
         floats = array("f")
