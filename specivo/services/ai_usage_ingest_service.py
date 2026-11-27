@@ -20,8 +20,10 @@ stored as ``attribution_method``:
    MCP calls. Inferred-like: dropped with a warning when unusable;
 2. the issue of an MCP agent session (``mcp_session``): one carrying the
    record's ``session_id``, then one carrying its ``parent_session_id``, then
-   one overlapping ``[started_at, ended_at]``; each time the reporting
-   account's sessions first, then, for an on-behalf record, the target user's;
+   one overlapping ``[started_at, ended_at]`` (only sessions without a client
+   session id of their own, and not of a different AI tool than the record's);
+   each time the reporting account's sessions first, then, for an on-behalf
+   record, the target user's;
 3. ``attribution.commits`` linked to an issue (``commit``): the issue most of
    them are linked to;
 4. an issue key in ``attribution.git_branch`` (``branch``), among the keys of
@@ -796,7 +798,7 @@ class AiUsageIngestService:
         if start is None or end is None:
             return found
         for user_id in users:
-            issue_id = await sessions.issue_for(session, user_id, start, end)
+            issue_id = await sessions.issue_for(session, user_id, start, end, tool=record.tool)
             if issue_id is not None:
                 found.append(issue_id)
         return found

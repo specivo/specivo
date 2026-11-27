@@ -286,6 +286,32 @@ async def test_issue_for_prefers_the_longest_overlap(db_session: AsyncSession, w
     assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(100)) == world.issue.id
 
 
+async def test_issue_for_skips_sessions_of_another_ai_tool(db_session: AsyncSession, world: World) -> None:
+    s = await _window(db_session, world, 0, 60, world.issue)
+    s.client_name = "claude-code"
+    await db_session.flush()
+
+    assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20), tool="codex") is None
+    assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20), tool="claude-code") == world.issue.id
+    # A record of a tool with no recognised MCP client (Hermes) does not match Claude Code either.
+    assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20), tool="hermes") is None
+    # Without a tool, or for a client that is no known AI tool, time alone decides.
+    assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20)) == world.issue.id
+    s.client_name = "python-httpx"
+    await db_session.flush()
+    assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20), tool="codex") == world.issue.id
+
+
+async def test_issue_for_skips_sessions_with_their_own_client_session_id(
+    db_session: AsyncSession, world: World
+) -> None:
+    s = await _window(db_session, world, 0, 60, world.issue)
+    s.external_session_id = "client-sess-1"
+    await db_session.flush()
+
+    assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20)) is None
+
+
 async def test_issue_for_accepts_a_reversed_window(db_session: AsyncSession, world: World) -> None:
     await _window(db_session, world, 0, 60, world.issue)
     assert await _svc.issue_for(db_session, world.agent.id, _at(50), _at(10)) == world.issue.id
