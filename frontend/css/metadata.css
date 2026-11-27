@@ -132,8 +132,10 @@
 .sp-metadata-heading h3 { font-family: var(--sp-font-display); font-size: var(--sp-font-size-md); font-weight: 600; color: var(--sp-text-primary); }
 .sp-metadata-heading .sp-meta-badge { font-size: var(--sp-font-size-xs); font-weight: 500; color: var(--sp-info); background: var(--sp-info-subtle); padding: 2px 8px; border-radius: 12px; }
 .sp-metadata-heading .sp-meta-schema { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-left: auto; }
-.sp-metadata-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-space-md) var(--sp-space-xl); }
-.sp-meta-field { margin-bottom: 0; }
+.sp-metadata-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-space-md) var(--sp-space-xl); }
+/* min-width: 0 lets a field shrink below its content, so a long list wraps instead of widening the grid. */
+.sp-meta-field { margin-bottom: 0; min-width: 0; }
+@media (max-width: 640px) { .sp-metadata-grid { grid-template-columns: minmax(0, 1fr); } }
 .sp-meta-field .sp-meta-label { display: flex; align-items: center; gap: var(--sp-space-xs); font-size: var(--sp-font-size-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sp-text-muted); margin-bottom: var(--sp-space-xs); }
 .sp-meta-field .sp-meta-type { font-size: 9px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--sp-info); background: var(--sp-info-subtle); padding: 0 5px; border-radius: 3px; font-family: var(--sp-font-mono); }
 .sp-meta-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); }
@@ -155,7 +157,13 @@
 .sp-meta-toggle-label { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-meta-tags { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); align-items: center; padding: 4px 8px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-input); min-height: 38px; cursor: text; transition: border-color 0.15s, box-shadow 0.15s; }
 .sp-meta-tags:focus-within { border-color: var(--sp-accent); box-shadow: 0 0 0 3px rgba(196,154,60,0.2); }
-.sp-meta-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; background: var(--sp-info-subtle); border: 1px solid rgba(37,99,235,0.15); border-radius: 4px; font-size: var(--sp-font-size-xs); color: var(--sp-info); font-weight: 500; }
+.sp-meta-tag { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 8px; background: var(--sp-info-subtle); border: 1px solid rgba(37,99,235,0.15); border-radius: 4px; font-size: var(--sp-font-size-xs); color: var(--sp-info); font-weight: 500; }
+/* A long value (a commit SHA, a URL) breaks inside its chip and stays whole and copyable. */
+.sp-meta-tag-text { min-width: 0; overflow-wrap: anywhere; }
+.sp-meta-tags-footer { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-space-xs) var(--sp-space-md); }
+.sp-meta-tags-more { padding: 0; margin-top: var(--sp-space-xs); background: none; border: none; cursor: pointer; font-family: var(--sp-font-body); font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-accent); }
+.sp-meta-tags-more:hover { text-decoration: underline; }
+.sp-meta-tags-more:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; border-radius: 2px; }
 .sp-meta-tag-remove { cursor: pointer; opacity: 0.6; display: flex; align-items: center; }
 .sp-meta-tag-remove:hover { opacity: 1; }
 .sp-meta-tag-remove svg { width: 12px; height: 12px; }
@@ -202,9 +210,14 @@ a.sp-tag-name:hover { text-decoration: underline; color: var(--sp-accent); }
 .sp-metadata-toggle .sp-mt-schemas { display: flex; gap: var(--sp-space-xs); margin-left: var(--sp-space-sm); }
 .sp-metadata-toggle .sp-mt-schema-badge { font-size: 10px; font-weight: 500; padding: 1px 7px; border-radius: 10px; background: var(--sp-info-subtle); color: var(--sp-info); }
 .sp-metadata-summary { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); padding: 0 var(--sp-space-xl) var(--sp-space-md); font-size: var(--sp-font-size-xs); }
-.sp-ms-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px; background: var(--sp-bg-input); border: 1px solid var(--sp-border); color: var(--sp-text-secondary); }
+.sp-ms-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 8px; border-radius: 4px; background: var(--sp-bg-input); border: 1px solid var(--sp-border); color: var(--sp-text-secondary); }
 .sp-ms-chip .sp-ms-key { color: var(--sp-text-muted); font-weight: 500; }
 .sp-ms-chip .sp-ms-val { font-weight: 500; color: var(--sp-text-primary); }
+/* In the one-line summary a long value is cut short; its tooltip holds the whole value. */
+.sp-ms-chip.sp-ms-tag .sp-ms-val { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-ms-more { padding: 0 4px; background: none; border: none; border-radius: 3px; cursor: pointer; font: inherit; font-weight: 600; color: inherit; white-space: nowrap; }
+.sp-ms-more:hover { text-decoration: underline; background: rgba(0,0,0,0.06); }
+.sp-ms-more:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .sp-ms-chip.sp-ms-tag { background: var(--sp-info-subtle); border-color: rgba(37,99,235,0.15); color: var(--sp-info); }
 .sp-ms-chip.sp-ms-enum { background: var(--sp-accent-subtle); border-color: rgba(196,154,60,0.15); color: var(--sp-accent); }
 .sp-ms-chip .sp-ms-val-link { color: inherit; text-decoration: none; cursor: pointer; padding: 0 4px; border-radius: 3px; transition: background 0.12s; }
@@ -214,6 +227,13 @@ a.sp-tag-name:hover { text-decoration: underline; color: var(--sp-accent); }
 .sp-metadata-save { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-space-sm); padding-top: var(--sp-space-lg); margin-top: var(--sp-space-lg); border-top: 1px solid var(--sp-border); }
 .sp-save-hint { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-right: auto; }
 .sp-metadata-error { font-size: var(--sp-font-size-xs); color: var(--sp-danger); margin-right: auto; overflow-wrap: anywhere; }
+/* Phones: tighter side padding leaves room for a whole commit SHA on one line, and shorter summary values. */
+@media (max-width: 640px) {
+  .sp-metadata-toggle { padding: var(--sp-space-md); }
+  .sp-metadata-summary { padding: 0 var(--sp-space-md) var(--sp-space-md); }
+  .sp-metadata-content { padding: 0 var(--sp-space-md) var(--sp-space-md); }
+  .sp-ms-chip.sp-ms-tag .sp-ms-val { max-width: 8em; }
+}
 .sp-meta-toggle-row { display: flex; align-items: center; gap: var(--sp-space-sm); }
 
 /* ----------------------------------------------------------------------- */
