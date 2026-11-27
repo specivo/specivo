@@ -1,0 +1,22 @@
+{# One page of the inbox list (GET /partials/notifications/list/), in the full variant, with a
+   "load more" control carrying the next cursor. Context: notifications, notification_actors,
+   unread_count, next_cursor, next_query (the list's query string with the next cursor),
+   first_page, user. The inbox page appends later pages to the same list; the empty state is sent
+   only for the first page. No inline styles or scripts. #}
+{% from "pages/notifications/_item.html" import notification_item %}
+{% set tz = user.timezone if user else 'UTC' %}
+<div class="sp-notif-page" data-unread-count="{{ unread_count }}"{% if next_cursor %} data-next-cursor="{{ next_cursor }}"{% endif %}>
+  {% if notifications %}
+  <ul class="sp-notif-list sp-notif-list-full" aria-label="{% trans %}Notifications{% endtrans %}">
+    {% for n in notifications %}{{ notification_item(n, notification_actors, tz, 'full') }}{% endfor %}
+  </ul>
+  {% elif first_page %}
+  <p class="sp-notif-empty">{% trans %}No notifications.{% endtrans %}</p>
+  {% endif %}
+  {% if next_query %}
+  <div class="sp-notif-more">
+    <a class="sp-btn sp-btn-ghost sp-notif-load-more" href="{{ base }}/my/notifications/?{{ next_query }}"
+       data-fragment-url="{{ base }}/partials/notifications/list/?{{ next_query }}">{% trans %}Load more{% endtrans %}</a>
+  </div>
+  {% endif %}
+</div>

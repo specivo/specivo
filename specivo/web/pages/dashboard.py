@@ -28,11 +28,12 @@ from specivo.models.version import Version
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import dashboard_service as dash
 from specivo.services.ai_spend_report_service import ReportRow
-from specivo.services.notification_render import NotificationView, render_notifications
+from specivo.services.notification_render import NotificationView
 from specivo.services.notification_service import NotificationService
 from specivo.services.project_service import ProjectService
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect, redirect_to
 from specivo.web.pages.ai_usage.rows import _money_view
+from specivo.web.partials.notifications import list_query
 
 logger = logging.getLogger(__name__)
 
@@ -121,9 +122,9 @@ async def dashboard(
 
     today = datetime.date.today()
     scope = await dash.load_scope(db, user)
-    rows, _ = await _notif_svc.list_notifications(db, user.id, limit=5)
-    notifications = await render_notifications(db, user, rows)
-    unread_count = await _notif_svc.get_unread_count(db, user.id)
+    inbox = await _notif_svc.list_page(db, user, limit=5)
+    notifications = inbox.items
+    unread_count = inbox.unread_count
 
     my_issues_limit = 10
     my_issues, my_issues_total = await dash.my_open_issues(db, scope, offset=0, limit=my_issues_limit)
@@ -479,21 +480,28 @@ async def _recent_wiki(db: AsyncSession, scope: dash.DashboardScope) -> list[dic
 async def notifications_page(
     request: Request,
     db: AsyncSession = DB_SESSION,
-    unread_only: bool = Query(False),
+    state: str = Query("inbox"),
+    kind: list[str] = Query(default_factory=list),
+    project_key: str | None = Query(None, max_length=50),
+    issue_ref: str | None = Query(None, max_length=80),
     cursor: str | None = Query(None, max_length=200),
     limit: int = Query(25, ge=1, le=100),
 ) -> Response:
-    """Render the notifications page, one page per cursor."""
+    """Render the notifications page, one page per cursor, with the list's filters.
+
+    It takes the query parameters of ``/partials/notifications/list/``, so the
+    fragment's "load more" link works without JavaScript.
+    """
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:
         return login_redirect(request)
     user = cast("User", user_obj)
 
-    rows, next_cursor = await _notif_svc.list_notifications(
-        db, user.id, unread_only=unread_only, limit=limit, cursor=cursor
+    filters = await _notif_svc.build_filter(
+        db, user, state=state, kinds=kind, project_key=project_key, issue_ref=issue_ref
     )
-    notifications = await render_notifications(db, user, rows)
-    unread_count = await _notif_svc.get_unread_count(db, user.id)
+    page = await _notif_svc.list_page(db, user, filters, cursor=cursor, limit=limit)
+    notifications = page.items
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -504,10 +512,29 @@ async def notifications_page(
             "active_page": "notifications",
             "notifications": notifications,
             "notification_actors": await _notification_actors(db, notifications),
-            "unread_count": unread_count,
-            "unread_only": unread_only,
+            "unread_count": page.unread_count,
+            "state": filters.state,
             "cursor": cursor,
-            "next_cursor": next_cursor,
+            "next_cursor": page.next_cursor,
+            "next_query": (
+                list_query(
+                    state=filters.state,
+                    kinds=list(filters.kinds),
+                    project_key=project_key,
+                    issue_ref=issue_ref,
+                    limit=limit,
+                    cursor=page.next_cursor,
+                )
+                if page.next_cursor
+                else None
+            ),
+            "first_query": list_query(
+                state=filters.state,
+                kinds=list(filters.kinds),
+                project_key=project_key,
+                issue_ref=issue_ref,
+                limit=limit,
+            ),
             "limit": limit,
         },
     )

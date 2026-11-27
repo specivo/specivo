@@ -3,10 +3,10 @@ export const notifications = {
 
         async refresh() {
             try {
-                var res = await spFetch('/api/v1/notifications/unread-count/');
+                var res = await spFetch('/api/v1/notifications/counts/');
                 if (res.ok) {
                     var data = await res.json();
-                    this.unreadCount = data.count;
+                    this.unreadCount = data.total;
                 }
             } catch (_e) {
                 /* Silently ignore — notifications are non-critical */
