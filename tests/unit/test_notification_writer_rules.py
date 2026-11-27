@@ -10,13 +10,11 @@ import pytest
 from specivo.models.user import User
 from specivo.services import notification_mail
 from specivo.services.notification_mail import IssueMail, build_payload
+from specivo.services.notification_preferences import DEFAULT_CHANNELS, agent_activity, email_delay
 from specivo.services.notification_writer import (
-    DEFAULT_CHANNELS,
     Candidate,
-    agent_activity,
     agent_filter_allows,
     can_be_mailed,
-    email_delay,
     is_automation,
     strongest,
 )

@@ -163,3 +163,50 @@
   {{ _combo_menu(list_id, label) }}
 </div>
 {% endmacro %}
+
+{# --- Picker that adds to a list (filterCombobox with pickEvent) ---
+   A field whose suggestions are added to a list an enclosing Alpine component
+   keeps (e.g. the projects with notification overrides). Picking one
+   dispatches `event` with {value, label, secondary}, clears the field and
+   never submits the form. The field has no name, so it sends nothing.
+
+   input_id     id of the text input, for the <label for>
+   label        accessible name of the suggestion list
+   endpoint     search URL (see filterCombobox)
+   kind         row shape, e.g. "project"
+   event        name of the event dispatched on a pick
+   input_class  "form-input" in a stacked form, "filter-input" in a filter row
+#}
+{% macro pick_combobox(input_id, label, placeholder, endpoint, kind, event, input_class='form-input', testid='') %}
+{% set list_id = "sp-pick-" ~ input_id ~ "-list" %}
+<div class="sp-filter-combo sp-pick-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
+     x-data='filterCombobox({
+       endpoint: {{ endpoint | tojson }},
+       kind: {{ kind | tojson }},
+       listId: {{ list_id | tojson }},
+       pickEvent: {{ event | tojson }}
+     })'>
+  <input type="text"
+         id="{{ input_id }}"
+         class="{{ input_class }} sp-filter-combo-input"
+         role="combobox"
+         aria-autocomplete="list"
+         aria-haspopup="listbox"
+         aria-expanded="false"
+         :aria-expanded="expanded()"
+         aria-controls="{{ list_id }}"
+         :aria-activedescendant="activeId()"
+         placeholder="{{ placeholder }}"
+         autocomplete="off"
+         spellcheck="false"
+         {% if testid %}data-testid="{{ testid }}"{% endif %}
+         x-model="query"
+         @focus="onFocus()"
+         @blur="onBlur()"
+         @keydown.down.prevent="moveDown()"
+         @keydown.up.prevent="moveUp()"
+         @keydown.enter="onEnter($event)"
+         @keydown.escape.prevent="onEscape()">
+  {{ _combo_menu(list_id, label) }}
+</div>
+{% endmacro %}

@@ -1,0 +1,138 @@
+{# The Notifications card of /my/preferences/ (component notificationPreferences,
+   frontend/js/components/notification-preferences.js; styles in
+   frontend/css/pages/notification-preferences.css). The inbox page links to
+   #notifications. Saved with PUT /api/v1/notification-preferences/.
+
+   Context: notification_prefs (the GET document as a dict),
+   notification_project_names ({KEY: name} for its projects). #}
+{% from "components/filter_combobox.html" import pick_combobox %}
+{% set np_rows = [
+  ("direct", _("Mentions and assignments"), _("Also replies to your comments.")),
+  ("comments", _("Comments"), ""),
+  ("changes", _("Status and field changes"), ""),
+] %}
+{% set np_in_app = _("In-app") %}
+{% set np_email = _("E-mail") %}
+
+{# One grid of checkboxes: a row per category, a column per channel.
+   target   the Alpine expression of the grid object ("global" or "project.grid")
+   per_project  true inside the projects' x-for: the hidden labels name the project #}
+{% macro np_grid(target, per_project, caption) %}
+<table class="sp-np-grid"{% if per_project %} @change="markEdited(project)"{% else %} @change="globalChanged()"{% endif %}>
+  <caption class="sp-visually-hidden">{{ caption }}</caption>
+  <thead>
+    <tr>
+      <th scope="col"><span class="sp-visually-hidden">{% trans %}Notification{% endtrans %}</span></th>
+      <th scope="col">{{ np_in_app }}</th>
+      <th scope="col">{{ np_email }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for category, label, hint in np_rows %}
+    <tr{% if per_project %} :class="{ 'sp-np-inherited': isInherited(project, '{{ category }}') }"{% endif %}>
+      <th scope="row">
+        <span class="sp-np-row-label">{{ label }}</span>
+        {% if hint %}<span class="sp-np-row-hint">{{ hint }}</span>{% endif %}
+        {% if per_project %}<span class="sp-np-row-hint sp-np-same" x-show="isInherited(project, '{{ category }}')" data-np-same="{{ category }}">{% trans %}Same as above{% endtrans %}</span>{% endif %}
+      </th>
+      {% for channel, channel_label in [("in_app", np_in_app), ("email", np_email)] %}
+      <td>
+        <label class="sp-np-cell">
+          {% if category == "direct" and channel == "in_app" %}
+          <input type="checkbox" class="sp-checkbox-accent" checked disabled data-np-cell="{{ category }}-{{ channel }}">
+          {% else %}
+          <input type="checkbox" class="sp-checkbox-accent" x-model="{{ target }}.{{ category }}.{{ channel }}" data-np-cell="{{ category }}-{{ channel }}">
+          {% endif %}
+          {% set cell_text = label ~ ", " ~ channel_label ~ ((" (" ~ _("always on") ~ ")") if category == "direct" and channel == "in_app" else "") %}
+          {% if per_project %}
+          <span class="sp-visually-hidden" x-text='cellLabel(project, {{ label | tojson }}, {{ (channel_label ~ ((" (" ~ _("always on") ~ ")") if category == "direct" and channel == "in_app" else "")) | tojson }})'></span>
+          {% else %}
+          <span class="sp-visually-hidden">{{ cell_text }}</span>
+          {% endif %}
+        </label>
+      </td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+<section class="card sp-np-card" id="notifications" aria-labelledby="sp-np-title"
+         x-data='notificationPreferences({
+           prefs: {{ notification_prefs | tojson }},
+           projectNames: {{ notification_project_names | tojson }},
+           i18n: {{ {
+             "saved": _("Notification settings saved."),
+             "saveFailed": _("Failed to save"),
+             "errorWithMessage": _("Error: %(message)s"),
+             "connectFailed": _("Unable to connect."),
+             "delayInvalid": _("Enter a whole number of minutes from 0 to 60."),
+             "added": _("%(project)s added. Its settings start as a copy of the ones above."),
+             "removed": _("%(project)s removed. Save to apply."),
+             "alreadyListed": _("%(project)s is already in the list.")
+           } | tojson }}
+         })'>
+  <h2 class="sp-np-title" id="sp-np-title">{% trans %}Notifications{% endtrans %}</h2>
+  <p class="sp-np-intro">{% trans %}Choose what reaches your inbox and your e-mail. You are never notified about your own changes.{% endtrans %}</p>
+
+  <form class="sp-np-form" @submit.prevent="save()" novalidate>
+    {{ np_grid("global", false, _("Notifications for all projects")) }}
+
+    <div class="form-group sp-np-field">
+      <label class="form-label" for="sp-np-agent">{% trans %}AI and automation activity{% endtrans %}</label>
+      <select id="sp-np-agent" class="form-input sp-np-input" x-model="agentActivity" aria-describedby="sp-np-agent-hint">
+        <option value="all">{% trans %}All{% endtrans %}</option>
+        <option value="important">{% trans %}Important only{% endtrans %}</option>
+        <option value="none">{% trans %}None{% endtrans %}</option>
+      </select>
+      <p class="form-hint" id="sp-np-agent-hint">{% trans %}What AI agents and automations do on issues you follow. "Important only" keeps their mentions, assignments and replies.{% endtrans %}</p>
+    </div>
+
+    <div class="form-group sp-np-field">
+      <label class="form-label" for="sp-np-delay">{% trans %}Delay before e-mail for comments (minutes){% endtrans %}</label>
+      <input type="number" id="sp-np-delay" class="form-input sp-np-input sp-np-delay" min="0" max="60" step="1" inputmode="numeric"
+             x-model="emailDelay" aria-describedby="sp-np-delay-hint" :aria-invalid="delayError ? 'true' : 'false'">
+      <p class="form-hint" id="sp-np-delay-hint">{% trans %}From 0 to 60. Mentions and assignments are sent at once.{% endtrans %}</p>
+    </div>
+
+    <div class="form-group sp-np-field">
+      <label class="sp-np-check">
+        <input type="checkbox" class="sp-checkbox-accent" id="sp-np-live" x-model="liveAnnouncements">
+        <span>{% trans %}Announce live changes to screen readers{% endtrans %}</span>
+      </label>
+    </div>
+
+    <fieldset class="sp-np-projects">
+      <legend class="form-label">{% trans %}Project overrides{% endtrans %}</legend>
+      <p class="form-hint sp-np-projects-hint">{% trans %}A project in this list uses its own settings instead of the ones above.{% endtrans %}</p>
+      <ul class="sp-np-project-list" x-show="projects.length" x-cloak>
+        <template x-for="project in projects" :key="project.key">
+          <li class="sp-np-project" :data-np-project="project.key">
+            <details :open="project.open" @toggle="toggleProject(project, $event)">
+              <summary class="sp-np-project-summary"><span x-text="projectLabel(project)"></span></summary>
+              <div class="sp-np-project-body">
+                {{ np_grid("project.grid", true, _("Project notifications")) }}
+                <button type="button" class="sp-btn sp-btn-ghost sp-np-remove" @click="removeProject(project)">
+                  {% trans %}Remove override{% endtrans %}<span class="sp-visually-hidden" x-text="': ' + project.key"></span>
+                </button>
+              </div>
+            </details>
+          </li>
+        </template>
+      </ul>
+      <p class="sp-np-empty" x-show="!projects.length">{% trans %}No project overrides.{% endtrans %}</p>
+      <div class="form-group sp-np-add" @sp-np-project-pick="addProject($event.detail)">
+        <label class="form-label" for="sp-np-add-project">{% trans %}Add project{% endtrans %}</label>
+        {{ pick_combobox("sp-np-add-project", _("Projects"), _("Search projects"), base ~ "/api/v1/projects/", "project", "sp-np-project-pick", testid="np-add-project") }}
+      </div>
+    </fieldset>
+
+    <div class="sp-np-actions">
+      <button type="submit" class="sp-btn sp-btn-primary" :disabled="saving">{% trans %}Save{% endtrans %}</button>
+    </div>
+    <div class="sp-np-message" role="status" aria-live="polite">
+      <span x-show="message" x-cloak :class="messageError ? 'sp-msg-danger' : 'sp-msg-success'" x-text="message"></span>
+    </div>
+  </form>
+</section>

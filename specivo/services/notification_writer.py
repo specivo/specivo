@@ -34,8 +34,8 @@ For one event:
    may read private notes in the project, or wrote it;
 4. one row per user: the strongest reason wins (:data:`REASON_RANK`), then
    the kind (``assignment`` over a field change for a new assignee);
-5. preferences: project row, global row, built-in default per category
-   (:data:`DEFAULT_CHANNELS`); an actor that is an automation (a service
+5. preferences (:mod:`specivo.services.notification_preferences`): project
+   row, global row, built-in default per category; an actor that is an automation (a service
    account or a reserved ``$`` login) is filtered by the recipient's
    ``agent_activity`` (``all``, ``important``: direct kinds only, ``none``);
    in-app off with e-mail on writes the row already done;
@@ -59,12 +59,12 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, literal_column, or_, select, union_all
+from sqlalchemy import func, literal_column, select, union_all
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,7 +78,6 @@ from specivo.models.notification import (
     Notification,
     NotificationCategory,
     NotificationKind,
-    NotificationPreference,
     NotificationReason,
     category_for,
     change_entry,
@@ -92,6 +91,7 @@ from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
 from specivo.services import notification_mail
+from specivo.services.notification_preferences import agent_activity, email_delay, resolve_channels
 from specivo.services.notification_store import UPSERT_MERGED_DATA, lock_user_groups
 
 if TYPE_CHECKING:
@@ -113,20 +113,6 @@ REASON_RANK: dict[str, int] = {
     )
 }
 _KIND_RANK: dict[str, int] = {kind: rank for rank, kind in enumerate(KINDS)}
-
-#: Built-in ``(in_app, email)`` per category, used when the user has no preference row.
-DEFAULT_CHANNELS: dict[str, tuple[bool, bool]] = {
-    NotificationCategory.DIRECT: (True, True),
-    NotificationCategory.COMMENTS: (True, True),
-    # Owner decision: no mail for status and field changes unless the user turns it on.
-    NotificationCategory.CHANGES: (True, False),
-    NotificationCategory.SYSTEM: (True, True),
-}
-
-AGENT_ACTIVITY_VALUES = ("all", "important", "none")
-DEFAULT_AGENT_ACTIVITY = "all"
-DEFAULT_EMAIL_DELAY_MINUTES = 10
-MAX_EMAIL_DELAY_MINUTES = 60
 
 _ATTR = "attr"
 _STATUS = "status_id"
@@ -187,34 +173,6 @@ def strongest(candidates: Iterable[Candidate]) -> Candidate:
 def is_automation(actor: User | None) -> bool:
     """Whether *actor* is not a person: a service account (an AI agent) or a reserved ``$`` login."""
     return actor is not None and (bool(actor.is_service_account) or actor.is_system_principal)
-
-
-def _notification_settings(user: User) -> Mapping[str, Any]:
-    prefs = user.preferences if isinstance(user.preferences, dict) else {}
-    settings = prefs.get("notifications")
-    return settings if isinstance(settings, dict) else {}
-
-
-def agent_activity(user: User) -> str:
-    """The user's ``agent_activity`` setting: ``all`` (default), ``important`` or ``none``."""
-    value = _notification_settings(user).get("agent_activity")
-    return value if value in AGENT_ACTIVITY_VALUES else DEFAULT_AGENT_ACTIVITY
-
-
-def email_delay(user: User) -> timedelta:
-    """The user's ``email_delay_minutes``, 0 to 60, default 10."""
-    raw = _notification_settings(user).get("email_delay_minutes", DEFAULT_EMAIL_DELAY_MINUTES)
-    try:
-        minutes = int(raw)
-    except TypeError, ValueError:
-        minutes = DEFAULT_EMAIL_DELAY_MINUTES
-    return timedelta(minutes=min(max(minutes, 0), MAX_EMAIL_DELAY_MINUTES))
-
-
-def live_announcements(user: User) -> bool:
-    """The user's ``live_announcements`` setting: screen reader announcements of live changes, default on."""
-    value = _notification_settings(user).get("live_announcements", True)
-    return value if isinstance(value, bool) else True
 
 
 def agent_filter_allows(user: User, category: str) -> bool:
@@ -288,7 +246,7 @@ async def _write(session: AsyncSession, event: IssueEvent) -> None:
         return
 
     chosen = {user.id: strongest(candidates[user.id]) for user in users}
-    channels = await _channels(
+    channels = await resolve_channels(
         session, issue.project_id, {(uid, category_for(c.kind, c.reason)) for uid, c in chosen.items()}
     )
 
@@ -492,43 +450,6 @@ async def _private_note_readers(
                 if any(role is not None and role.grants(Permission.VIEW_PRIVATE_NOTES) for role in fallback):
                     granted.update(outsiders)
     return [u for u in users if u.is_admin or u.id == note_author_id or u.id in granted]
-
-
-# ---------------------------------------------------------------------------
-# Preferences
-# ---------------------------------------------------------------------------
-
-
-async def _channels(
-    session: AsyncSession, project_id: int, wanted: Collection[tuple[int, str]]
-) -> dict[tuple[int, str], tuple[bool, bool]]:
-    """``(in_app, email)`` per ``(user_id, category)``: the project row, else the global row, else the default.
-
-    One query for every user and category of the event.
-    """
-    if not wanted:
-        return {}
-    user_ids = {uid for uid, _category in wanted}
-    categories = {category for _uid, category in wanted}
-    rows = await session.execute(
-        select(
-            NotificationPreference.user_id,
-            NotificationPreference.project_id,
-            NotificationPreference.category,
-            NotificationPreference.in_app,
-            NotificationPreference.email,
-        ).where(
-            NotificationPreference.user_id.in_(user_ids),
-            NotificationPreference.category.in_(categories),
-            or_(NotificationPreference.project_id == project_id, NotificationPreference.project_id.is_(None)),
-        )
-    )
-    project_rows: dict[tuple[int, str], tuple[bool, bool]] = {}
-    global_rows: dict[tuple[int, str], tuple[bool, bool]] = {}
-    for user_id, pref_project_id, category, in_app, email in rows:
-        target = global_rows if pref_project_id is None else project_rows
-        target[(user_id, category)] = (bool(in_app), bool(email))
-    return {key: project_rows.get(key) or global_rows.get(key) or DEFAULT_CHANNELS[key[1]] for key in wanted}
 
 
 # ---------------------------------------------------------------------------

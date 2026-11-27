@@ -62,6 +62,7 @@ import { timeLogForm } from './components/time-log-form';
 import { headerTimer } from './components/header-timer';
 import { notificationBell } from './components/notification-bell';
 import { notificationInbox } from './components/notification-inbox';
+import { notificationPreferences } from './components/notification-preferences';
 import { timerStart } from './components/timer-start';
 import { relationForm } from './components/relation-form';
 import { journalReactions } from './components/journal-reactions';
@@ -146,6 +147,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('headerTimer', headerTimer);
   Alpine.data('notificationBell', notificationBell);
   Alpine.data('notificationInbox', notificationInbox);
+  Alpine.data('notificationPreferences', notificationPreferences);
   Alpine.data('timerStart', timerStart);
   Alpine.data('relationForm', relationForm);
   Alpine.data('journalReactions', journalReactions);

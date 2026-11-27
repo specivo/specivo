@@ -12,13 +12,9 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.database import DB_SESSION, DbSession
-from specivo.core.exceptions import NotFoundError
+from specivo.core.database import DbSession
 from specivo.core.security import get_current_user
-from specivo.models.notification import NotificationPreference
 from specivo.models.user import User
 from specivo.schemas.notification import (
     MAX_NOTIFICATION_ID,
@@ -27,11 +23,11 @@ from specivo.schemas.notification import (
     NotificationCountsOut,
     NotificationListOut,
     NotificationOut,
-    NotificationPreferenceOut,
-    NotificationPreferenceUpdate,
+    NotificationPreferencesIn,
+    NotificationPreferencesOut,
     NotificationStateIn,
 )
-from specivo.services.api_key_scope import project_in_scope, scope_clause
+from specivo.services import notification_preferences
 from specivo.services.notification_service import NotificationService
 from specivo.services.notification_store import DEFAULT_LIMIT, MAX_LIMIT
 
@@ -40,84 +36,35 @@ router = APIRouter(tags=["notifications"])
 _notification_service = NotificationService()
 
 
-@router.get(
-    "/notification-preferences/",
-    response_model=list[NotificationPreferenceOut],
-)
-async def list_notification_preferences(
-    project_key: str | None = Query(default=None),
+@router.get("/notification-preferences/", response_model=NotificationPreferencesOut)
+async def get_notification_preferences(
+    db: DbSession,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
-) -> list[NotificationPreferenceOut]:
-    """List the current user's notification preferences.
+) -> NotificationPreferencesOut:
+    """The caller's effective notification preferences, defaults filled in.
 
-    Optionally filter by project_key.
+    ``projects`` lists the per-project overrides (only the categories each
+    overrides) of the projects the caller may reach; a project-limited API key
+    sees its projects only.
     """
-    stmt = select(NotificationPreference).where(NotificationPreference.user_id == current_user.id)
-    # A project-limited API key reads the preferences of its projects only.
-    limit = scope_clause(NotificationPreference.project_id)
-    if limit is not None:
-        stmt = stmt.where(limit)
-
-    if project_key is not None:
-        from specivo.models.project import Project
-
-        proj_result = await db.execute(select(Project.id).where(Project.key == project_key.upper()))
-        project_id = proj_result.scalar_one_or_none()
-        if project_id is not None:
-            stmt = stmt.where(NotificationPreference.project_id == project_id)
-        else:
-            return []
-
-    stmt = stmt.order_by(NotificationPreference.project_id.nulls_first(), NotificationPreference.category)
-    result = await db.execute(stmt)
-    return [NotificationPreferenceOut.model_validate(p, from_attributes=True) for p in result.scalars()]
+    return await notification_preferences.read_preferences(db, current_user)
 
 
-@router.patch(
-    "/notification-preferences/",
-    response_model=NotificationPreferenceOut,
-)
-async def update_notification_preference(
-    data: NotificationPreferenceUpdate,
+@router.put("/notification-preferences/", response_model=NotificationPreferencesOut)
+async def put_notification_preferences(
+    data: NotificationPreferencesIn,
+    db: DbSession,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
-) -> NotificationPreferenceOut:
-    """Create or update one category's channels for the current user.
+) -> NotificationPreferencesOut:
+    """Change the caller's notification preferences; answers the new effective document.
 
-    Upserts based on (user_id, project_id, category). A project-limited API
-    key may set preferences for its projects only, not the global ones.
+    Keys left out are unchanged. ``categories`` sets the global choice per
+    category; a ``projects`` entry replaces that project's overrides (``null``
+    removes them). An unknown category or channel, or ``direct.in_app`` false,
+    is a 422; a project the caller cannot see is a 404. A project-limited API
+    key may change only its projects' overrides (403 for the rest).
     """
-    if not project_in_scope(data.project_id):
-        raise NotFoundError("Project not found")
-    stmt = select(NotificationPreference).where(
-        NotificationPreference.user_id == current_user.id,
-        NotificationPreference.category == data.category,
-    )
-    if data.project_id is not None:
-        stmt = stmt.where(NotificationPreference.project_id == data.project_id)
-    else:
-        stmt = stmt.where(NotificationPreference.project_id.is_(None))
-
-    result = await db.execute(stmt)
-    pref = result.scalar_one_or_none()
-
-    if pref is None:
-        pref = NotificationPreference(
-            user_id=current_user.id,
-            project_id=data.project_id,
-            category=data.category,
-            in_app=data.in_app,
-            email=data.email,
-        )
-        db.add(pref)
-    else:
-        pref.in_app = data.in_app
-        pref.email = data.email
-
-    await db.flush()
-    await db.refresh(pref)
-    return NotificationPreferenceOut.model_validate(pref, from_attributes=True)
+    return await notification_preferences.update_preferences(db, current_user, data)
 
 
 # ---------------------------------------------------------------------------

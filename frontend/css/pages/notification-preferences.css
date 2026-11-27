@@ -1,0 +1,53 @@
+/* Preferences > Notifications (pages/auth/_notification_preferences.html,
+   component notificationPreferences). */
+
+.sp-np-card { padding: var(--sp-space-xl); margin-bottom: var(--sp-space-xl); scroll-margin-top: var(--sp-space-xl); }
+.sp-np-title { font-size: var(--sp-font-size-md); font-weight: 600; margin: 0 0 var(--sp-space-sm); color: var(--sp-text-primary); }
+.sp-np-intro { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); margin: 0 0 var(--sp-space-lg); line-height: 1.5; }
+
+/* The grid: a category per row, a channel per column. */
+.sp-np-grid { width: 100%; border-collapse: collapse; margin-bottom: var(--sp-space-lg); }
+.sp-np-grid th, .sp-np-grid td { padding: var(--sp-space-xs) var(--sp-space-sm); border-bottom: 1px solid var(--sp-border); vertical-align: middle; }
+.sp-np-grid thead th { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-muted); text-align: center; }
+.sp-np-grid thead th:first-child { text-align: left; }
+.sp-np-grid tbody th { text-align: left; font-weight: 400; padding-left: 0; }
+.sp-np-grid th[scope="col"]:not(:first-child), .sp-np-grid td { width: 5.5rem; }
+.sp-np-row-label { display: block; font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); }
+.sp-np-row-hint { display: block; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+/* A category the project does not override: it follows the grid above. */
+.sp-np-inherited td, .sp-np-inherited th { background: var(--sp-bg-page); }
+.sp-np-same { font-style: italic; }
+
+/* The whole cell is the label, so the target is large on a phone. */
+.sp-np-cell { display: flex; align-items: center; justify-content: center; min-height: var(--sp-control-height); cursor: pointer; margin: 0; }
+.sp-np-cell input { margin: 0; cursor: pointer; }
+.sp-np-cell input:disabled { cursor: not-allowed; }
+.sp-np-cell:has(input:disabled) { cursor: not-allowed; }
+
+.sp-np-field { margin-bottom: var(--sp-space-lg); }
+.sp-np-input { max-width: 300px; }
+.sp-np-delay { max-width: 8rem; }
+.sp-np-check { display: inline-flex; align-items: center; gap: var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); cursor: pointer; }
+.sp-np-check input { margin: 0; cursor: pointer; }
+
+/* Project overrides. */
+.sp-np-projects { border: 0; padding: 0; margin: 0 0 var(--sp-space-lg); min-width: 0; }
+.sp-np-projects > legend { padding: 0; }
+.sp-np-projects-hint { margin: 0 0 var(--sp-space-sm); }
+.sp-np-project-list { list-style: none; margin: 0 0 var(--sp-space-md); padding: 0; }
+.sp-np-project { border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); margin-bottom: var(--sp-space-sm); }
+.sp-np-project-summary { padding: var(--sp-space-sm) var(--sp-space-md); cursor: pointer; font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-primary); overflow-wrap: anywhere; }
+.sp-np-project-summary:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-np-project-body { padding: 0 var(--sp-space-md) var(--sp-space-md); }
+.sp-np-project-body .sp-np-grid { margin-bottom: var(--sp-space-md); }
+.sp-np-empty { font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin: 0 0 var(--sp-space-md); }
+.sp-np-add { margin-bottom: 0; max-width: 360px; }
+
+.sp-np-actions { display: flex; gap: var(--sp-space-sm); }
+.sp-np-message { min-height: 1.5em; }
+
+@media (max-width: 480px) {
+  .sp-np-card { padding: var(--sp-space-lg); }
+  .sp-np-grid th[scope="col"]:not(:first-child), .sp-np-grid td { width: 4.25rem; padding-left: var(--sp-space-xs); padding-right: var(--sp-space-xs); }
+  .sp-np-input, .sp-np-add { max-width: none; }
+}
