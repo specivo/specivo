@@ -49,6 +49,7 @@ from specivo.web.deps import (
     WebUser,
     get_templates,
     get_web_reader,
+    header_notifications_read,
     readable_issue,
     redirect_to,
     refuse_anonymous_web,
@@ -671,7 +672,8 @@ async def issue_detail(
     if not anonymous:
         # Opening the issue marks the reader's unread notifications about it
         # read; the store queues ``notification.changed`` for their other tabs.
-        await _notification_svc.mark_read_for_issue(db, user, issue.id)
+        # The header's badge, counted before this, drops them too.
+        header_notifications_read(request, await _notification_svc.mark_read_for_issue(db, user, issue.id))
 
     flags = await _issue_page_permissions(db, user, project)
     ai_usage_count = await ai_usage_tab_entry_count(db, user, project, issue) if flags["show_ai_usage_tab"] else 0

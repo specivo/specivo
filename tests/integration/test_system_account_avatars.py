@@ -107,7 +107,7 @@ async def test_git_journal_in_activity_uses_the_icon(client, db_session: AsyncSe
     assert "$G" not in resp.text
 
 
-async def test_notification_from_git_shows_the_icon_in_the_header(client, db_session: AsyncSession) -> None:
+async def test_notification_from_git_shows_the_icon_in_the_bell_popup(client, db_session: AsyncSession) -> None:
     from tests.factories.notification import NotificationFactory
 
     git = (await db_session.execute(select(User).where(User.login == "$git"))).scalar_one()
@@ -141,8 +141,9 @@ async def test_notification_from_git_shows_the_icon_in_the_header(client, db_ses
 
     login = await client.post("/api/v1/auth/login/", json={"login": "avatar_notified", "password": TEST_PASSWORD})
     assert login.status_code == 200, login.text
-    resp = await client.get("/my/notifications/", cookies={"access_token": login.json()["access_token"]})
+    # The bell's popup list (loaded when it opens) shows the actor's avatar.
+    resp = await client.get("/partials/notifications/popup/", cookies={"access_token": login.json()["access_token"]})
     assert resp.status_code == 200, resp.text
-    header = resp.text[resp.text.index('class="notif-list"') :]
-    header = header[: header.index("updated the issue")]
-    assert "sp-avatar-icon-git" in header
+    item = resp.text[resp.text.index('class="sp-notif-list') :]
+    item = item[: item.index("updated the issue")]
+    assert "sp-avatar-icon-git" in item

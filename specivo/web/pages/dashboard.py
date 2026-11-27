@@ -44,7 +44,7 @@ _notif_svc = NotificationService()
 
 
 async def _notification_actors(db: AsyncSession, notifications: list[NotificationView]) -> dict[int, User]:
-    """The users who acted in *notifications*, by id: the header's notification list shows their avatars.
+    """The users who acted in *notifications*, by id, for their avatars on the notifications page.
 
     Only actors the reader may see are named in a rendered notification, so only those are loaded.
     """
@@ -122,10 +122,6 @@ async def dashboard(
 
     today = datetime.date.today()
     scope = await dash.load_scope(db, user)
-    inbox = await _notif_svc.list_page(db, user, limit=5)
-    notifications = inbox.items
-    unread_count = inbox.unread_count
-
     my_issues_limit = 10
     my_issues, my_issues_total = await dash.my_open_issues(db, scope, offset=0, limit=my_issues_limit)
     _label_projects(scope, my_issues)
@@ -135,9 +131,6 @@ async def dashboard(
         "active_page": "dashboard",
         "projects": scope.projects[:10],
         "total_projects": len(scope.projects),
-        "notifications": notifications,
-        "notification_actors": await _notification_actors(db, notifications),
-        "unread_count": unread_count,
         "today": today,
         "attention": await dash.attention_counts(db, scope, today),
         "my_issues": my_issues,

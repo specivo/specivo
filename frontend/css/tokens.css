@@ -111,6 +111,18 @@
   --sp-tracker-task: #c49a3c;
   --sp-tracker-support: #D97706;
 
+  /* Notification kinds (the bell's popup and the notifications page).
+     Each reaches at least 3:1 against --sp-bg-surface; the kind is also
+     told apart by its icon and, for mention and assignment, a filled
+     marker. The app has no dark theme yet: a theme that adds one
+     redefines these with it. */
+  --sp-notif-mention: #7C3AED;
+  --sp-notif-assignment: #2563EB;
+  --sp-notif-comment: #0E7490;
+  --sp-notif-status: #15803D;
+  --sp-notif-change: #B45309;
+  --sp-notif-system: #6B7280;
+
   /* Border */
   --sp-border: #e5e3dc;
   --sp-border-strong: #d1cfca;

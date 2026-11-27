@@ -211,6 +211,12 @@ def email_delay(user: User) -> timedelta:
     return timedelta(minutes=min(max(minutes, 0), MAX_EMAIL_DELAY_MINUTES))
 
 
+def live_announcements(user: User) -> bool:
+    """The user's ``live_announcements`` setting: screen reader announcements of live changes, default on."""
+    value = _notification_settings(user).get("live_announcements", True)
+    return value if isinstance(value, bool) else True
+
+
 def agent_filter_allows(user: User, category: str) -> bool:
     """Whether *user* hears about an automation's event of *category* (``agent_activity``)."""
     setting = agent_activity(user)

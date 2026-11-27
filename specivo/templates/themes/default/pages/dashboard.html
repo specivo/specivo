@@ -11,7 +11,9 @@
     <p class="sp-dash-head-meta sp-greeting-meta">
       <span class="sp-dash-head-date">{{ today | localdate('yMMMMEEEEd') }}</span>
       &middot; <strong>{{ total_projects }}</strong> {{ _('project') if total_projects == 1 else _('projects') }}
-      &middot; {{ unread_count }} {{ _('unread notification') if unread_count == 1 else _('unread notifications') }}
+      {# The unread count the header bell shows (``header_notifications``, put in every page's context by ``specivo.web.deps``). #}
+      {% set _unread = header_notifications.unread if header_notifications else 0 %}
+      &middot; {{ _unread }} {{ _('unread notification') if _unread == 1 else _('unread notifications') }}
     </p>
   </div>
 
