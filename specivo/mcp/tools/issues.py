@@ -18,7 +18,6 @@ from specivo.mcp.tools._common import (
     _issue_svc,
     _journal_svc,
     _log_tool,
-    _notification_svc,
     _project_svc,
     _require_permission,
     _tag_svc,
@@ -550,15 +549,6 @@ async def _update_issue(  # noqa: PLR0913
     status_before, assignee_before = issue.status_id, issue.assigned_to_id
     updated = await _issue_svc.update(session, issue, data, user, notes=notes, api_key_id=mcp_api_key_id_var.get())
     await session.flush()
-    # The same notifications as an edit over REST.
-    await _notification_svc.notify_issue_updated(
-        session,
-        updated,
-        user,
-        old_assignee_id=assignee_before,
-        assigned_to_id=data.assigned_to_id,
-        status_given=data.status_id is not None,
-    )
     await _log_tool(
         session,
         user,

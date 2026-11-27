@@ -37,7 +37,23 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast, get_args
 
-from sqlalchemy import ColumnElement, Delete, and_, any_, delete, exists, func, or_, select, text, tuple_, update
+from sqlalchemy import (
+    ARRAY,
+    ColumnElement,
+    Delete,
+    Text,
+    and_,
+    any_,
+    bindparam,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    text,
+    tuple_,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
@@ -104,8 +120,15 @@ UPSERT_MERGED_DATA = text(
 ).bindparams(max_events=MAX_EVENTS, max_actors=MAX_ACTORS)
 
 
-def _group_lock_key(user_id: int, key: str) -> ColumnElement[int]:
-    return func.hashtextextended(f"notification-group:{int(user_id)}:{key}", 0)
+def _group_lock_name(user_id: int, key: str) -> str:
+    return f"notification-group:{int(user_id)}:{key}"
+
+
+#: Locks the names in ``:names`` one after the other, in array order, in one statement.
+_LOCK_NAMES = text(
+    "SELECT count(pg_advisory_xact_lock(hashtextextended(t.name, 0)))"
+    " FROM unnest(:names) WITH ORDINALITY AS t(name, ord)"
+).bindparams(bindparam("names", type_=ARRAY(Text)))
 
 
 async def lock_groups(session: AsyncSession, user_id: int, keys: Iterable[str]) -> None:
@@ -116,8 +139,20 @@ async def lock_groups(session: AsyncSession, user_id: int, keys: Iterable[str]) 
     ``(user_id, group_key)`` and the unique unread index never fails between
     them. The locks are released at commit or rollback.
     """
-    for key in sorted(set(keys)):
-        await session.execute(select(func.pg_advisory_xact_lock(_group_lock_key(user_id, key))))
+    await lock_user_groups(session, ((user_id, key) for key in keys))
+
+
+async def lock_user_groups(session: AsyncSession, groups: Iterable[tuple[int, str]]) -> None:
+    """Lock the ``(user_id, group_key)`` pairs of *groups*, of any number of users, in one statement.
+
+    The pairs are locked in one global order, sorted by ``(user_id, key)``,
+    so two writers that each lock the groups of several users can never wait
+    for each other in a cycle. :func:`lock_groups` is the one-user form and
+    uses the same lock names.
+    """
+    names = [_group_lock_name(user_id, key) for user_id, key in sorted({(int(u), k) for u, k in groups})]
+    if names:
+        await session.execute(_LOCK_NAMES, {"names": names})
 
 
 _UNREAD: ColumnElement[bool] = and_(Notification.read_at.is_(None), Notification.done_at.is_(None))

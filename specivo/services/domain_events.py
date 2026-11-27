@@ -24,8 +24,8 @@ Each issue function does three things, in this order:
    a move and a relation or file history entry never had a webhook event and
    still have none);
 2. calls :func:`write_notifications` with an :class:`IssueEvent`, in the same
-   transaction. Today it does nothing; the notification writer replaces its
-   body, and the services stay as they are;
+   transaction: the notification writer
+   (:mod:`specivo.services.notification_writer`) writes the rows;
 3. queues the live event(s) with :func:`specivo.realtime.publisher.publish`,
    sent after the outermost commit.
 
@@ -121,16 +121,18 @@ class IssueEvent:
     mentioned_user_ids: tuple[int, ...] = field(default=())
 
 
-async def write_notifications(session: AsyncSession, event: IssueEvent) -> None:  # noqa: ARG001 - filled in by the notification writer
+async def write_notifications(session: AsyncSession, event: IssueEvent) -> None:
     """Write the notification rows for *event* in the caller's transaction.
 
-    The hook for the notification writer: it runs inside the transaction of
-    the change, after the webhook rows and before the live event is queued,
-    for every writer. It does nothing yet; the notification writer fills in
-    this body (recipients, precedence, grouping, preferences) and must not
-    raise for a recipient problem, since that would fail the change.
+    The hook of the notification writer
+    (:func:`specivo.services.notification_writer.write_for_event`): it runs
+    inside the transaction of the change, after the webhook rows and before
+    the live event is queued, for every writer. It never raises: a problem
+    with a recipient is logged and does not fail the change.
     """
-    return
+    from specivo.services.notification_writer import write_for_event  # it imports the services that import this
+
+    await write_for_event(session, event)
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +305,7 @@ async def issue_moved(
 
 
 async def issue_history_added(
-    session: AsyncSession, issue: Issue, journal: Journal, actor: User | None, kind: str
+    session: AsyncSession, issue: Issue, journal: Journal, actor: User | None, kind: str, name: str | None = None
 ) -> None:
     """``issue.updated`` for a relation or a file recorded in the issue's history (*kind*: the detail property).
 
@@ -313,9 +315,16 @@ async def issue_history_added(
     update (files sent with an edit), *kind* is added to that event's
     ``changed``, which is still queued; a comment's files and the second file
     of an upload add nothing.
+
+    *name* is the file name of an ``attachment`` entry: a comment's mail,
+    still queued in this transaction, names its files.
     """
     if is_suppressed(session):
         return
+    if kind == "attachment" and name:
+        from specivo.services import notification_mail
+
+        notification_mail.note_attachment(session, journal.id, name)
     announced: dict[int, dict[str, Any] | None] = session.info.get(_ANNOUNCED_KEY, {})
     if journal.id in announced:
         queued = announced[journal.id]

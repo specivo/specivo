@@ -331,7 +331,7 @@ class JournalService:
                 new_value=filename,
             )
         )
-        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL)
+        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL, name=filename)
         return journal
 
     async def upload_journal(self, session: AsyncSession, issue: Issue, user: User, journal_id: int) -> Journal | None:
@@ -540,10 +540,13 @@ class JournalService:
         )
         from specivo.services.mention_service import MentionService  # it imports this module
 
-        mentioned = (
-            [] if domain_events.is_suppressed(session) else await MentionService().mentioned_users(session, notes, user)
+        # Every caller records the @mentions; the notification writer notifies them.
+        mentions = (
+            []
+            if domain_events.is_suppressed(session)
+            else await MentionService().process_mentions(session, journal, notes, user)
         )
-        await domain_events.issue_commented(session, issue, journal, user, [u.id for u in mentioned])
+        await domain_events.issue_commented(session, issue, journal, user, [m.user_id for m in mentions])
         return journal
 
     async def edit_comment(self, session: AsyncSession, journal: Journal, user: User, notes: str) -> Journal:

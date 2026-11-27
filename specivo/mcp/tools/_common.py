@@ -19,7 +19,6 @@ from specivo.models.user import User
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
-from specivo.services.notification_service import NotificationService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -44,7 +43,6 @@ _relation_svc = RelationService()
 _sprint_svc = SprintService()
 _recurring_pattern_svc = RecurringPatternService()
 _tag_svc = TagService()
-_notification_svc = NotificationService()
 
 
 async def _log_tool(

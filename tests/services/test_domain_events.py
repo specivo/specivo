@@ -349,10 +349,13 @@ class TestQueryCost:
     async def test_domain_events_add_no_statement_per_issue(
         self, db_session, w, realtime_recorder, monkeypatch: pytest.MonkeyPatch
     ):
-        with_events = len(await self._complete_counting(db_session, w, "DEV With", 6))
-
         async def nothing(*args: Any, **kwargs: Any) -> None:
             return None
+
+        # The notification writer's own cost is per event and does not grow with
+        # recipients (see test_notification_writer); this measures webhooks and live events.
+        monkeypatch.setattr(domain_events, "write_notifications", nothing)
+        with_events = len(await self._complete_counting(db_session, w, "DEV With", 6))
 
         monkeypatch.setattr(domain_events, "issue_updated", nothing)
         without = len(await self._complete_counting(db_session, w, "DEV Without", 6))

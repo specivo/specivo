@@ -71,9 +71,7 @@ from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from
 from specivo.services.journal_service import JournalService
-from specivo.services.mention_service import MentionService
 from specivo.services.metadata_fields import field_labels, humanise, issue_schemas
-from specivo.services.notification_service import NotificationService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
@@ -96,8 +94,6 @@ _attachment_service = AttachmentService()
 _comment_service = CommentService()
 _saved_filter_service = SavedFilterService()
 _workflow_service = WorkflowService()
-_notification_service = NotificationService()
-_mention_service = MentionService()
 _reaction_svc = ReactionService()
 _similar_service = SimilarIssueService()
 _agent_timeline = AgentTimelineService()
@@ -624,17 +620,8 @@ async def update_issue(
     if data.is_private is not None and data.is_private != issue.is_private:  # noqa: SIM102
         if not await check_permission(current_user, issue.project_id, "set_issues_private", db):
             raise PermissionDeniedError("You do not have permission to change issue privacy")
-    old_assignee_id = issue.assigned_to_id
+    # The service emits the domain event that notifies the people concerned.
     issue, journal = await _service.update_with_journal(db, issue, data, current_user)
-
-    await _notification_service.notify_issue_updated(
-        db,
-        issue,
-        current_user,
-        old_assignee_id=old_assignee_id,
-        assigned_to_id=data.assigned_to_id,
-        status_given=data.status_id is not None,
-    )
 
     # Reload with relationships
     issue = await _service.get_with_relations(db, issue.id)
@@ -1073,7 +1060,7 @@ async def add_comment(
         api_key_id=api_key_id,
         reply_to_id=data.reply_to_id,
     )
-    journal = await _announce_comment(db, issue, journal, current_user, data.notes)
+    journal = await _reload_journal(db, journal.id)
     await db.commit()  # commit before response to avoid reload race condition
     return _journal_out(journal, await _journal_names(db, current_user, [journal]))
 
@@ -1087,39 +1074,6 @@ async def _reload_journal(db: AsyncSession, journal_id: int) -> Journal:
         .execution_options(populate_existing=True)
     )
     return result.scalar_one()
-
-
-async def _announce_comment(
-    db: AsyncSession,
-    issue: Issue,
-    journal: Journal,
-    actor: User,
-    notes: str,
-    attachment_names: list[str] | None = None,
-) -> Journal:
-    """Record the @mentions of a new comment and notify about it; returns the journal reloaded.
-
-    The mentioned people, the assignee and the watchers are notified in one
-    pass, so nobody hears about the comment twice. *attachment_names* are the
-    files sent with it, named in the notification.
-    """
-    journal = await _reload_journal(db, journal.id)
-    mentions = await _mention_service.process_mentions(
-        session=db,
-        journal=journal,
-        text=notes,
-        actor=actor,
-        notify=False,
-    )
-    await _notification_service.notify_comment(
-        session=db,
-        issue=issue,
-        journal=journal,
-        actor=actor,
-        mentioned_user_ids=[mention.user_id for mention in mentions],
-        attachment_names=attachment_names or [],
-    )
-    return journal
 
 
 async def _comment_files_form(request: Request) -> tuple[list[UploadFile], list[int]]:
@@ -1191,9 +1145,7 @@ async def add_comment_with_files(
         save = await _comment_service.create(
             db, issue, current_user, notes, files, reply_to_id=reply_to_id, request=request
         )
-        journal = await _announce_comment(
-            db, issue, save.journal, current_user, notes, [a.filename for a in save.added]
-        )
+        journal = await _reload_journal(db, save.journal.id)
         await db.commit()
     except BaseException:
         if save is not None:

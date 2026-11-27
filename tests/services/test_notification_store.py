@@ -514,17 +514,23 @@ async def test_mark_unread_takes_the_group_lock_before_reading_the_group(
 
 
 async def test_writing_an_event_takes_the_same_group_lock(db_session: AsyncSession, world: World) -> None:
-    from specivo.services.notification_service import NotificationService
+    from specivo.services.notification_writer import RowSpec, upsert_rows
 
     before = await _advisory_locks(db_session)
-    await NotificationService().create_notification(
+    await upsert_rows(
         db_session,
-        user_id=world.reader.id,
-        kind="comment",
-        reason="watching",
-        project_id=world.alpha.id,
-        issue_id=world.issues[0].id,
-        actor_id=world.actor.id,
+        [
+            RowSpec(
+                user_id=world.reader.id,
+                kind="comment",
+                reason="watching",
+                project_id=world.alpha.id,
+                issue_id=world.issues[0].id,
+                journal_id=None,
+                actor_id=world.actor.id,
+                at=utcnow(),
+            )
+        ],
     )
     assert await _advisory_locks(db_session) == before + 1
     # The same lock key: locking the group again in this transaction adds no new lock.

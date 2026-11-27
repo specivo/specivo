@@ -10,7 +10,7 @@ from typing import Protocol, runtime_checkable
 class NotificationPayload:
     """Channel-agnostic notification content.
 
-    Built by NotificationService once per recipient, in the recipient's
+    Built by ``notification_mail.build_payload`` once per recipient, in the recipient's
     language and timezone, and consumed by every channel. Each channel formats
     this into its own wire format.
     """

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
@@ -25,6 +26,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
 
+from specivo.core.utils import utcnow
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import ATTACHMENT_DETAIL, Journal, JournalDetail
@@ -32,11 +34,12 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.user import User
+from specivo.models.watcher import Watcher
 from specivo.services import attachment_service
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.comment_service import CommentService
 from specivo.services.journal_service import JournalService
-from specivo.services.notification_service import NotificationService
+from specivo.services.notification_mail import IssueMail, build_payload
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -238,18 +241,44 @@ async def test_commenting_with_files_takes_add_issue_notes(
 
 
 async def test_the_mail_names_the_files(db_session: AsyncSession, issue: Issue) -> None:
-    actor = UserFactory.build(login="cmtf_mailer", status="active", display_name="Dana Reed")
-    db_session.add(actor)
-    await db_session.flush()
-    journal = Journal(issue_id=issue.id, project_id=issue.project_id, user_id=actor.id, notes="", sequence=1)
-
-    payload = NotificationService()._build_comment_payload(
-        issue=issue, journal=journal, actor=actor, attachment_names=["crash.log", "screen.png"]
+    mail = IssueMail(
+        kind="comment",
+        to_email="reader@example.com",
+        language="en",
+        timezone="UTC",
+        issue_id=issue.id,
+        issue_key=issue.display_key,
+        issue_subject=issue.subject,
+        project_id=issue.project_id,
+        actor_id=None,
+        actor_name="Dana Reed",
+        occurred_at=utcnow(),
+        journal_id=1,
+        comment_text="",
+        attachment_names=["crash.log", "screen.png"],
     )
 
-    assert "crash.log" in payload.body_text and "screen.png" in payload.body_text
+    payload = build_payload(mail)
+
+    assert "crash.log" in (payload.body_text or "") and "screen.png" in (payload.body_text or "")
     assert "crash.log" in (payload.body_html or "") and "screen.png" in (payload.body_html or "")
     assert payload.body_plain == "crash.log, screen.png"
+
+
+async def test_a_comment_with_files_mails_the_watchers_with_the_file_names(
+    client: AsyncClient, db_session: AsyncSession, issue: Issue
+) -> None:
+    commenter = await _member(db_session, issue, "cmtf_files_author", ["view_issues", "add_issue_notes"])
+    watcher = await _member(db_session, issue, "cmtf_files_watcher", ["view_issues"])
+    db_session.add(Watcher(issue_id=issue.id, user_id=watcher.id))
+    await db_session.commit()
+
+    with patch("specivo.tasks.notifications.send_notification_email.delay") as delay:
+        created = await _post(client, issue, "See the log", [_pdf()], await _bearer(client, commenter))
+    assert created.status_code == 201, created.text
+
+    [call] = [c for c in delay.call_args_list if c.args[0] == watcher.email]
+    assert "report.pdf" in call.args[3]
 
 
 # ---------------------------------------------------------------------------
