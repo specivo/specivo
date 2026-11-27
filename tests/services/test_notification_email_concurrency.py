@@ -20,7 +20,8 @@ from specivo.models.notification import Notification
 from specivo.models.project import Project
 from specivo.models.role import Role
 from specivo.models.user import User
-from specivo.services.notification_email import deliver_due
+from specivo.services.notification_email import claim_due, deliver_due
+from specivo.services.notification_email import send as send_mails
 from specivo.services.notification_writer import RowSpec, upsert_rows
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -87,14 +88,13 @@ async def test_two_runs_at_once_mail_each_row_once(db_engine: AsyncEngine) -> No
         with patch(SEND) as send:
             async with AsyncSession(db_engine) as first, AsyncSession(db_engine) as second:
                 # The first run holds the rows until it commits; the second skips them instead of waiting.
-                taken = await deliver_due(first, now=utcnow())
+                taken = await claim_due(first, now=utcnow())
                 skipped = await deliver_due(second, now=utcnow())
-                await second.commit()
                 await first.commit()
+                sent, unsent = send_mails(taken.outgoing)
                 # After the first commit nothing is due any more.
                 again = await deliver_due(second, now=utcnow())
-                await second.commit()
-        assert (taken.selected, taken.sent) == (2, 2)
+        assert (taken.selected, len(taken.outgoing), sent, unsent) == (2, 2, 2, [])
         assert (skipped.selected, skipped.sent) == (0, 0)
         assert (again.selected, again.sent) == (0, 0)
         assert sorted(c.args[0] for c in send.call_args_list) == sorted(u.email for u in users[1:])

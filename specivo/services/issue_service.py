@@ -584,6 +584,25 @@ class IssueService:
         ids = list(dict.fromkeys(user_ids))
         if not ids:
             return []
+        users, visible = await self._resolve_viewers(session, [(issue, uid) for uid in ids])
+        return [users[uid] for uid in ids if (issue.id, uid) in visible]
+
+    async def visible_pairs(self, session: AsyncSession, pairs: Iterable[tuple[Issue, int]]) -> set[tuple[int, int]]:
+        """``(issue id, user id)`` for the pairs of *pairs* whose user may see the issue.
+
+        :meth:`users_who_can_view` over many issues at once (the e-mail
+        sweeper's batch): the same rules, in a number of queries that grows
+        with the public projects among the issues, not with the pairs.
+        """
+        _users, visible = await self._resolve_viewers(session, list(pairs))
+        return visible
+
+    async def _resolve_viewers(
+        self, session: AsyncSession, pairs: list[tuple[Issue, int]]
+    ) -> tuple[dict[int, User], set[tuple[int, int]]]:
+        """The active, real users among *pairs* by id, and the ``(issue id, user id)`` pairs that are visible."""
+        if not pairs:
+            return {}, set()
 
         from specivo.models.user_group import UserGroupMember
         from specivo.services.anonymous_user_service import real_users_clause
@@ -594,53 +613,62 @@ class IssueService:
             role_grants,
         )
 
+        user_ids = {uid for _, uid in pairs}
+        project_ids = {issue.project_id for issue, _ in pairs}
         result = await session.execute(
-            select(User).where(User.id.in_(ids), User.status == "active", real_users_clause())
+            select(User).where(User.id.in_(user_ids), User.status == "active", real_users_clause())
         )
         users = {user.id: user for user in result.scalars().all()}
         if not users:
-            return []
+            return {}, set()
 
-        direct = select(Member.user_id.label("user_id"), Member.id.label("member_id")).where(
-            Member.project_id == issue.project_id, Member.user_id.in_(users)
-        )
+        direct = select(
+            Member.user_id.label("user_id"), Member.project_id.label("project_id"), Member.id.label("member_id")
+        ).where(Member.project_id.in_(project_ids), Member.user_id.in_(users))
         via_group = (
-            select(UserGroupMember.user_id, Member.id)
+            select(UserGroupMember.user_id, Member.project_id, Member.id)
             .join(Member, Member.group_id == UserGroupMember.group_id)
-            .where(Member.project_id == issue.project_id, UserGroupMember.user_id.in_(users))
+            .where(Member.project_id.in_(project_ids), UserGroupMember.user_id.in_(users))
         )
         principals = union_all(direct, via_group).subquery()
         rows = await session.execute(
-            select(principals.c.user_id, Role.issues_visibility, Role.permissions)
+            select(principals.c.user_id, principals.c.project_id, Role.issues_visibility, Role.permissions)
             .select_from(principals)
             .outerjoin(MemberRole, MemberRole.member_id == principals.c.member_id)
             .outerjoin(Role, Role.id == MemberRole.role_id)
         )
         # A membership whose roles grant no view_issues shows nothing and is
         # not topped up by the Non member role, as in get_user_roles.
-        member_visibilities: dict[int, set[str]] = defaultdict(set)
-        for user_id, visibility, permissions in rows:
-            granted = member_visibilities[user_id]
+        member_visibilities: dict[tuple[int, int], set[str]] = defaultdict(set)
+        for user_id, project_id, visibility, permissions in rows:
+            granted = member_visibilities[(user_id, project_id)]
             if visibility is not None and role_grants(permissions, Permission.VIEW_ISSUES):
                 granted.add(visibility)
 
-        non_member_visibilities: set[str] = set()
-        project = await session.get(Project, issue.project_id)
-        if project is not None and project.is_public:
-            fallback = [await get_non_member_role(session), await anonymous_role(session, project)]
-            non_member_visibilities = {
+        projects = await session.execute(select(Project).where(Project.id.in_(project_ids)))
+        non_member_visibilities: dict[int, set[str]] = {}
+        non_member_role = None
+        for project in projects.scalars().all():
+            if not project.is_public:
+                continue
+            if non_member_role is None:
+                non_member_role = await get_non_member_role(session)
+            fallback = [non_member_role, await anonymous_role(session, project)]
+            non_member_visibilities[project.id] = {
                 role.issues_visibility for role in fallback if role is not None and role.grants(Permission.VIEW_ISSUES)
             }
 
-        visible: list[User] = []
-        for user_id in ids:
+        visible: set[tuple[int, int]] = set()
+        for issue, user_id in pairs:
             user = users.get(user_id)
             if user is None:
                 continue
-            visibilities = member_visibilities.get(user_id, non_member_visibilities)
+            visibilities = member_visibilities.get(
+                (user_id, issue.project_id), non_member_visibilities.get(issue.project_id, set())
+            )
             if user.is_admin or self._visible_at(issue, user, self._best_visibility(visibilities)):
-                visible.append(user)
-        return visible
+                visible.add((issue.id, user_id))
+        return users, visible
 
     async def list_visible_children(self, session: AsyncSession, issue: Issue, user: User) -> list[Issue]:
         """Return *issue*'s direct children that *user* may see, in nested-set order."""

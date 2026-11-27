@@ -25,7 +25,8 @@ from specivo.tasks._async import run_async, task_session
 logger = logging.getLogger(__name__)
 
 _SWEEP_LOCK_KEY = "specivo:sweep_notification_emails"
-# Longer than one sweep can take (MAX_BATCHES batches); the lock expires if the worker dies.
+# Longer than one sweep can take (it starts no batch after SWEEP_BUDGET_SECONDS, 240 s);
+# the lock expires if the worker dies.
 _SWEEP_LOCK_TIMEOUT = 300
 
 
@@ -107,10 +108,10 @@ def _is_transient(exc: BaseException) -> bool:
 
 @celery_app.task(ignore_result=True)
 def deliver_notification_emails(notification_ids: list[int]) -> int:
-    """Mail the rows *notification_ids* that are due; returns the number of mails queued.
+    """Mail the rows *notification_ids* that still have a mail pending; returns the number of mails queued.
 
-    Rows another run holds, rows no longer due and rows read in the meantime
-    are skipped; the sweeper covers anything this task does not reach.
+    Rows another run holds and rows read in the meantime are skipped; the
+    sweeper covers anything this task does not reach.
     """
     sent: int = run_async(_deliver(notification_ids))
     return sent
@@ -121,7 +122,6 @@ async def _deliver(notification_ids: list[int]) -> int:
 
     async with task_session() as session:
         result = await deliver_due(session, ids=notification_ids, limit=max(1, len(notification_ids)))
-        await session.commit()
     return result.sent
 
 
@@ -133,20 +133,14 @@ def sweep_notification_emails() -> int:
 
 
 async def _sweep() -> int:
-    from specivo.services.notification_email import BATCH_SIZE, MAX_BATCHES, deliver_due
+    from specivo.services.notification_email import sweep
 
-    sent = 0
     async with beat_lock(_SWEEP_LOCK_KEY, _SWEEP_LOCK_TIMEOUT) as acquired:
         if not acquired:
             logger.debug("Notification e-mail sweep skipped: another worker holds the lock")
             return 0
         async with task_session() as session:
-            for _ in range(MAX_BATCHES):
-                result = await deliver_due(session, limit=BATCH_SIZE)
-                await session.commit()
-                sent += result.sent
-                if result.stopped or result.selected < BATCH_SIZE:
-                    break
+            sent = await sweep(session)
     if sent:
         logger.info("Notification e-mail sweep queued %d mail(s)", sent)
     return sent

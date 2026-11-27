@@ -25,7 +25,7 @@ from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.notification import NotificationPreference
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.testing.notification_email import deliver_handed_over, sweep_mail
+from specivo.testing.notification_email import deliver_handed_over, sweep_mail, wait_for_hand_offs
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
@@ -173,6 +173,7 @@ async def test_assign_update_comment_thread_together(
         )
         assert resp.status_code == 200, resp.text
         # An assignment is a direct request: handed over at commit, no delay.
+        wait_for_hand_offs()
         assert handoff.call_count == 1
         await deliver_handed_over(db_session, handoff)
     assert all(call.args[0] != assigner.email for call in delay.call_args_list)

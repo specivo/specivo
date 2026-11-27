@@ -39,6 +39,7 @@ from specivo.services.journal_service import JournalService
 from specivo.services.notification_store import NotificationStore
 from specivo.services.notification_writer import write_for_event
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.notification_email import wait_for_hand_offs
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -399,6 +400,7 @@ async def test_a_rollback_leaves_no_rows_and_publishes_nothing(db_session, w, re
         assert await _rows(db_session, w)
         await db_session.rollback()
         await db_session.commit()
+        wait_for_hand_offs()
 
     left = await db_session.scalar(
         select(func.count()).select_from(Notification).where(Notification.issue_id == issue_id)
@@ -523,6 +525,7 @@ async def test_rows_due_now_are_handed_over_after_commit(db_session, w):
         await _comment(db_session, w, mentioned=("mentioned",))
         handoff.assert_not_called()  # nothing leaves before commit
         await db_session.commit()
+        wait_for_hand_offs()
 
     # Only the mention is due now; the comments of the watchers wait for their delay.
     [mention] = [r for r in await _rows(db_session, w) if r.user_id == w.id("mentioned")]
@@ -530,9 +533,11 @@ async def test_rows_due_now_are_handed_over_after_commit(db_session, w):
 
 
 async def test_a_mail_problem_never_fails_the_commit(db_session, w):
-    with patch(HANDOFF, side_effect=RuntimeError("broker")):
+    with patch(HANDOFF, side_effect=RuntimeError("broker")) as handoff:
         await _comment(db_session, w, mentioned=("mentioned",))
         await db_session.commit()
+        wait_for_hand_offs()
+    assert handoff.call_count == 1
     assert await _rows(db_session, w)
 
 

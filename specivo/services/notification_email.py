@@ -11,13 +11,18 @@ Two paths reach :func:`deliver_due`, which does the work under row locks:
 * **Immediate.** The writer hands the rows it wrote that are already due to
   :func:`queue_due`. After the outermost transaction commits they go to the
   Celery task ``deliver_notification_emails`` (never before commit; a
-  rollback, or a rolled-back savepoint, drops them).
+  rollback, or a rolled-back savepoint, drops them). The publish runs on a
+  small thread pool, so a slow broker never blocks the event loop.
 * **Sweeper.** The beat task ``sweep_notification_emails`` runs every minute
-  and takes every row with ``email_due_at <= now``: delayed rows, and rows
-  whose immediate hand-off was lost (broker down at commit time).
+  and takes every row with ``email_due_at <= now`` (:func:`sweep`, batches
+  of :data:`BATCH_SIZE`, at most :data:`SWEEP_BUDGET_SECONDS`): delayed rows,
+  and rows whose immediate hand-off was lost (broker down at commit time).
 
-For each due row, locked with ``FOR UPDATE SKIP LOCKED`` so two runs never
-take the same row:
+Each batch (:func:`claim_due`) locks its rows with ``FOR UPDATE SKIP LOCKED``,
+so two runs never take the same row, builds the mails with a number of
+queries that grows with the recipients and projects of the batch, not with
+its rows, settles the rows and commits; only then are the mails queued
+(:func:`send`). For each row:
 
 * the row is still unread and not done (or it was written done because the
   user's in-app channel is off: then e-mail is its only channel), the
@@ -29,8 +34,10 @@ take the same row:
 
 Either way ``email_due_at`` is cleared and ``emailed_event_count`` set to
 ``event_count``, so the next event that merges into the row starts a new
-mail with only what is new. A mail that cannot be queued (broker down)
-leaves its row due for the next sweep.
+mail with only what is new. A row whose mail cannot be built or rendered is
+logged and settled, so it never blocks the sweep. A mail that cannot be
+queued because the broker is down is put back as due (:func:`release`);
+any other refusal is logged and the mail dropped.
 
 The mail keeps the content and headers of one event mail: the same subject
 per issue, threading and ``X-Specivo-*`` (:mod:`specivo.core.mail_headers`,
@@ -42,8 +49,11 @@ with its time, comment and files.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -52,7 +62,7 @@ from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import event as sa_event
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -69,10 +79,14 @@ from specivo.services.channels.base import NotificationChannel, NotificationPayl
 
 logger = logging.getLogger(__name__)
 
-#: Rows locked and mailed per batch (one transaction each).
-BATCH_SIZE = 100
+#: Rows locked and mailed per batch (one transaction each); small, so the row locks are short.
+BATCH_SIZE = 25
 #: Batches one sweep takes at most; the rest waits for the next minute.
-MAX_BATCHES = 50
+MAX_BATCHES = 200
+#: A sweep starts no new batch after this many seconds: it must end well before its beat lock (300 s) expires.
+SWEEP_BUDGET_SECONDS = 240.0
+#: How long :func:`wait_for_hand_offs` waits for hand-offs in flight.
+HAND_OFF_WAIT_SECONDS = 5.0
 #: ``data`` flag of a row written done because the in-app channel is off: e-mail is its only channel.
 EMAIL_ONLY_KEY = "email_only"
 
@@ -82,6 +96,11 @@ _PENDING_KEY = "notification_email_due"
 _MARKS_KEY = "notification_email_savepoint_marks"
 #: Journal detail property of a file attached to an issue.
 _ATTACHMENT = "attachment"
+
+# The hand-off after commit publishes to the broker on these threads, never on the event loop.
+_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="notification-mail")
+_inflight: set[Future[None]] = set()
+_inflight_lock = threading.Lock()
 
 _EMAIL_TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates" / "_shared"
 _email_env = Environment(
@@ -271,12 +290,33 @@ def wants_mail(row: Notification) -> bool:
 
 
 @dataclass(slots=True)
+class Outgoing:
+    """One rendered mail of a claimed row, sent after the claim commits."""
+
+    row_id: int
+    to_email: str
+    payload: NotificationPayload
+    #: ``emailed_event_count`` before the claim, restored when the mail cannot be queued.
+    emailed_before: int
+    #: ``event_count`` the claim settled the row at.
+    settled_at: int
+
+
+@dataclass(slots=True)
+class Claim:
+    """What :func:`claim_due` took: the rows locked and settled, and the mails to send."""
+
+    selected: int = 0
+    outgoing: list[Outgoing] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class Delivery:
     """What one :func:`deliver_due` call did."""
 
     selected: int = 0
     sent: int = 0
-    #: A mail could not be queued (the broker is down): the rest of the batch stays due.
+    #: The broker is down: the mails not queued were put back as due.
     stopped: bool = False
 
 
@@ -292,29 +332,41 @@ def _email_channel() -> NotificationChannel:
     return channel
 
 
-async def deliver_due(
+def broker_down(exc: BaseException) -> bool:
+    """Whether *exc* means the broker cannot be reached (so every later mail would fail too)."""
+    from kombu.exceptions import OperationalError
+    from redis.exceptions import ConnectionError as RedisConnectionError
+    from redis.exceptions import TimeoutError as RedisTimeoutError
+
+    return isinstance(exc, OperationalError | RedisConnectionError | RedisTimeoutError | ConnectionError | TimeoutError)
+
+
+async def claim_due(
     session: AsyncSession,
     *,
     ids: Iterable[int] | None = None,
     now: datetime | None = None,
     limit: int = BATCH_SIZE,
-) -> Delivery:
-    """Mail up to *limit* rows due at *now* (only those in *ids* when given); the caller commits.
+) -> Claim:
+    """Lock up to *limit* due rows, settle them and render their mails; the caller commits, then sends.
 
-    The rows are locked with ``FOR UPDATE SKIP LOCKED``: a row another run
-    holds is left to it. Each row is mailed at most once per due time: its
-    ``email_due_at`` is cleared and ``emailed_event_count`` set to
-    ``event_count`` whether or not a mail went out. Mails are queued before
-    the caller commits, so a mail that cannot be queued leaves its row (and
-    the rest of the batch) due for the next sweep.
+    Without *ids*: the rows with ``email_due_at <= now``. With *ids* (the
+    immediate hand-off): those rows while any mail is pending, whatever the
+    clock says, since the writer already found them due. The rows are locked
+    with ``FOR UPDATE SKIP LOCKED`` (a row another run holds is left to it),
+    and every row taken is settled: ``email_due_at`` cleared,
+    ``emailed_event_count`` set to ``event_count``. A row whose mail cannot be
+    built or rendered is logged and settled too, so it never blocks the sweep.
     """
     now = now or utcnow()
-    stmt = select(Notification).where(Notification.email_due_at.is_not(None), Notification.email_due_at <= now)
+    stmt = select(Notification).where(Notification.email_due_at.is_not(None))
     if ids is not None:
         id_list = sorted({int(i) for i in ids})
         if not id_list:
-            return Delivery()
+            return Claim()
         stmt = stmt.where(Notification.id.in_(id_list))
+    else:
+        stmt = stmt.where(Notification.email_due_at <= now)
     stmt = (
         stmt.order_by(Notification.email_due_at, Notification.id)
         .limit(limit)
@@ -322,41 +374,125 @@ async def deliver_due(
         .execution_options(populate_existing=True)
     )
     rows = list((await session.execute(stmt)).scalars().all())
-    result = Delivery(selected=len(rows))
+    claim = Claim(selected=len(rows))
     if not rows:
-        return result
+        return claim
 
     mails = await build_mails(session, rows)
-    settled: list[int] = []
-    channel = _email_channel() if mails else None
     for row in rows:
         mail = mails.get(row.id)
-        if mail is not None and channel is not None:
-            to_email, language, issue_mail = mail
-            try:
-                with recipient_locale(language):
-                    payload = build_payload(issue_mail)
-            except Exception:  # a row that cannot be rendered must not hold back the others
-                logger.exception("Could not render the notification mail of row %s", row.id)
-            else:
-                try:
-                    channel.dispatch(payload, {"email": to_email})
-                except Exception as exc:  # broker down: the next sweep tries again  # noqa: BLE001
-                    logger.warning(
-                        "Could not queue notification mail of row %s (%s); it stays due", row.id, type(exc).__name__
-                    )
-                    result.stopped = True
-                    break
-                result.sent += 1
-        settled.append(row.id)
-    if settled:
+        if mail is None:
+            continue
+        to_email, language, issue_mail = mail
+        try:
+            with recipient_locale(language):
+                payload = build_payload(issue_mail)
+        except Exception:  # one row that cannot be rendered must not hold back the others
+            logger.exception("Could not render the notification mail of row %s; it is skipped", row.id)
+            continue
+        claim.outgoing.append(Outgoing(row.id, to_email, payload, row.emailed_event_count, row.event_count))
+    await session.execute(
+        update(Notification)
+        .where(Notification.id.in_([row.id for row in rows]))
+        .values(email_due_at=None, emailed_event_count=Notification.event_count)
+        .execution_options(synchronize_session="fetch")
+    )
+    return claim
+
+
+def send(outgoing: Sequence[Outgoing]) -> tuple[int, list[Outgoing]]:
+    """Queue each mail with the e-mail channel; returns ``(queued, not queued because the broker is down)``.
+
+    A mail the channel refuses for another reason is logged and dropped; when
+    the broker cannot be reached the rest is returned, to be put back.
+    """
+    if not outgoing:
+        return 0, []
+    channel = _email_channel()
+    sent = 0
+    for index, mail in enumerate(outgoing):
+        try:
+            channel.dispatch(mail.payload, {"email": mail.to_email})
+        except Exception as exc:
+            if broker_down(exc):
+                logger.warning(
+                    "Broker unreachable (%s): %d notification mail(s) stay due",
+                    type(exc).__name__,
+                    len(outgoing) - index,
+                )
+                return sent, list(outgoing[index:])
+            logger.exception("Could not queue the notification mail of row %s; it is skipped", mail.row_id)
+            continue
+        sent += 1
+    return sent, []
+
+
+async def release(session: AsyncSession, unsent: Sequence[Outgoing], now: datetime) -> None:
+    """Make the rows of *unsent* due again, unless another run has mailed them since; the caller commits."""
+    for mail in unsent:
         await session.execute(
             update(Notification)
-            .where(Notification.id.in_(settled))
-            .values(email_due_at=None, emailed_event_count=Notification.event_count)
-            .execution_options(synchronize_session="fetch")
+            .where(Notification.id == mail.row_id, Notification.emailed_event_count == mail.settled_at)
+            .values(
+                email_due_at=func.least(Notification.email_due_at, now),
+                emailed_event_count=mail.emailed_before,
+            )
+            .execution_options(synchronize_session=False)
         )
-    return result
+
+
+async def deliver_due(
+    session: AsyncSession,
+    *,
+    ids: Iterable[int] | None = None,
+    now: datetime | None = None,
+    limit: int = BATCH_SIZE,
+) -> Delivery:
+    """Claim one batch (:func:`claim_due`), commit, then queue its mails; commits itself.
+
+    The row locks last only while the batch is built and settled, not while
+    the mails go to the broker. A mail that cannot be queued because the
+    broker is down is put back as due (:func:`release`) for the next sweep.
+    """
+    now = now or utcnow()
+    claim = await claim_due(session, ids=ids, now=now, limit=limit)
+    await session.commit()
+    sent, unsent = send(claim.outgoing)
+    if unsent:
+        await release(session, unsent, now)
+        await session.commit()
+    return Delivery(selected=claim.selected, sent=sent, stopped=bool(unsent))
+
+
+async def sweep(
+    session: AsyncSession,
+    *,
+    now: datetime | None = None,
+    batch_size: int = BATCH_SIZE,
+    max_batches: int = MAX_BATCHES,
+    budget_seconds: float = SWEEP_BUDGET_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
+    """Deliver every due row, batch after batch; returns the number of mails queued.
+
+    Stops when a batch comes back short, the broker is down, *max_batches*
+    have run or *budget_seconds* have passed (the run must end before its
+    beat lock expires). Each batch starts from a clean session: nothing
+    loaded for an earlier batch (an issue, a journal, a user, a role) is
+    reused, so a change made meanwhile is respected.
+    """
+    from specivo.services.permission_service import clear_role_cache
+
+    started = clock()
+    sent = 0
+    for _ in range(max_batches):
+        result = await deliver_due(session, now=now, limit=batch_size)
+        sent += result.sent
+        session.expunge_all()
+        clear_role_cache(session)
+        if result.stopped or result.selected < batch_size or clock() - started >= budget_seconds:
+            break
+    return sent
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +518,14 @@ def _at(value: object, fallback: datetime) -> datetime:
     return fallback
 
 
+def _journal_ids(events: Iterable[dict[str, Any]]) -> set[int]:
+    return {int(e["journal_id"]) for e in events if e.get("journal_id") is not None}
+
+
+def _actor_ids(events: Iterable[dict[str, Any]]) -> list[int]:
+    return [int(e["actor_id"]) for e in events if e.get("actor_id") is not None]
+
+
 async def build_mails(
     session: AsyncSession, rows: Sequence[Notification]
 ) -> dict[int, tuple[str, str | None, IssueMail]]:
@@ -390,6 +534,10 @@ async def build_mails(
     A row is left out when it no longer wants mail (:func:`wants_mail`), has
     no new event, or its recipient cannot be mailed, can no longer see the
     issue or switched e-mail off for the row's category since it was written.
+    Everything is loaded fresh (``populate_existing``) and in batches: the
+    number of queries grows with the recipients and projects of the batch,
+    not with its rows. A row whose mail cannot be put together is logged and
+    left out.
     """
     todo: list[tuple[Notification, int, list[dict[str, Any]]]] = []
     for row in rows:
@@ -403,18 +551,26 @@ async def build_mails(
 
     users = {
         u.id: u
-        for u in (await session.execute(select(User).where(User.id.in_({r.user_id for r, _, _ in todo})))).scalars()
+        for u in (
+            await session.execute(
+                select(User)
+                .where(User.id.in_({r.user_id for r, _, _ in todo}))
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
     }
     todo = [t for t in todo if (u := users.get(t[0].user_id)) is not None and can_be_mailed(u)]
     if not todo:
         return {}
 
-    issue_ids = {r.issue_id for r, _, _ in todo if r.issue_id is not None}
     issues: dict[int, tuple[Issue, Project]] = {
         issue.id: (issue, project)
         for issue, project in (
             await session.execute(
-                select(Issue, Project).join(Project, Project.id == Issue.project_id).where(Issue.id.in_(issue_ids))
+                select(Issue, Project)
+                .join(Project, Project.id == Issue.project_id)
+                .where(Issue.id.in_({r.issue_id for r, _, _ in todo}))
+                .execution_options(populate_existing=True)
             )
         ).all()
     }
@@ -422,41 +578,68 @@ async def build_mails(
     todo = [t for t in todo if t[0].id in keep]
     if not todo:
         return {}
-    journals, files = await _journals_and_files(
-        session, {int(e["journal_id"]) for _, _, events in todo for e in events if e.get("journal_id") is not None}
+
+    journals, files = await _journals_and_files(session, _journal_ids(e for _, _, events in todo for e in events))
+    actor_names = await _visible_actor_names(
+        session, {uid: users[uid] for uid in {r.user_id for r, _, _ in todo}}, todo
     )
+    private_ok = await _private_note_readers(session, users, issues, todo, journals)
 
     out: dict[int, tuple[str, str | None, IssueMail]] = {}
     for row, count, events in todo:
-        issue, project = issues[row.issue_id]  # type: ignore[index]
-        user = users[row.user_id]
-        actor_ids = [int(e["actor_id"]) for e in events if e.get("actor_id") is not None]
-        actors = await _visible_actor_names(session, user, actor_ids)
-        private_ok = await _reads_private_notes(session, user, project, events, journals)
-        mail_events = [_mail_event(row, issue, user, e, journals, files, actors, private_ok) for e in events] or [
-            MailEvent(actor_name=None, occurred_at=row.last_event_at)
-        ]
-        newest_first = list(dict.fromkeys(reversed(actor_ids)))
-        out[row.id] = (
-            user.email,
-            user.language,
-            IssueMail(
-                kind=row.kind,
-                reason=row.reason,
-                to_email=user.email,
-                timezone=user.timezone,
-                issue_id=issue.id,
-                issue_key=issue.display_key,
-                issue_subject=issue.subject,
-                project_id=issue.project_id,
-                actor_id=row.actor_id,
-                events=mail_events,
-                event_count=count,
-                actor_names=[actors[i] for i in newest_first if i in actors],
-                hidden_actors=sum(1 for i in newest_first if i not in actors),
-            ),
-        )
+        try:
+            out[row.id] = _assemble(
+                row,
+                count,
+                events,
+                users[row.user_id],
+                issues[row.issue_id],  # type: ignore[index]
+                journals,
+                files,
+                actor_names.get(row.user_id, {}),
+                private_ok,
+            )
+        except Exception:  # one bad row must not hold back the others
+            logger.exception("Could not build the notification mail of row %s; it is skipped", row.id)
     return out
+
+
+def _assemble(
+    row: Notification,
+    count: int,
+    events: list[dict[str, Any]],
+    user: User,
+    found: tuple[Issue, Project],
+    journals: dict[int, Journal],
+    files: dict[int, list[str]],
+    actors: dict[int, str],
+    private_ok: set[tuple[int, int]],
+) -> tuple[str, str | None, IssueMail]:
+    issue, project = found
+    reads_private = (user.id, project.id) in private_ok
+    mail_events = [_mail_event(row, issue, user, e, journals, files, actors, reads_private) for e in events] or [
+        MailEvent(actor_name=None, occurred_at=row.last_event_at)
+    ]
+    newest_first = list(dict.fromkeys(reversed(_actor_ids(events))))
+    return (
+        user.email,
+        user.language,
+        IssueMail(
+            kind=row.kind,
+            reason=row.reason,
+            to_email=user.email,
+            timezone=user.timezone,
+            issue_id=issue.id,
+            issue_key=issue.display_key,
+            issue_subject=issue.subject,
+            project_id=issue.project_id,
+            actor_id=row.actor_id,
+            events=mail_events,
+            event_count=count,
+            actor_names=[actors[i] for i in newest_first if i in actors],
+            hidden_actors=sum(1 for i in newest_first if i not in actors),
+        ),
+    )
 
 
 async def _still_qualify(
@@ -464,23 +647,15 @@ async def _still_qualify(
 ) -> set[int]:
     """Ids of *rows* whose recipient may still see the issue and still has e-mail on for the category.
 
-    The visibility check runs once per issue (``IssueService.users_who_can_view``),
-    the preference lookup once per project (``resolve_channels``: the project's
+    One visibility check for the whole batch (``IssueService.visible_pairs``),
+    one preference lookup per project (``resolve_channels``: the project's
     rows, else the global ones, else the defaults).
     """
     from specivo.services.issue_service import IssueService
     from specivo.services.notification_preferences import resolve_channels
 
-    by_issue: dict[int, set[int]] = defaultdict(set)
-    for row in rows:
-        if row.issue_id in issues:
-            by_issue[row.issue_id].add(row.user_id)
-    can_see: set[tuple[int, int]] = set()
-    service = IssueService()
-    for issue_id, user_ids in by_issue.items():
-        can_see.update(
-            (issue_id, u.id) for u in await service.users_who_can_view(session, issues[issue_id][0], user_ids)
-        )
+    rows = [r for r in rows if r.issue_id in issues]
+    can_see = await IssueService().visible_pairs(session, [(issues[r.issue_id][0], r.user_id) for r in rows])  # type: ignore[index]
     visible = [r for r in rows if (r.issue_id, r.user_id) in can_see]
 
     by_project: dict[int, set[tuple[int, str]]] = defaultdict(set)
@@ -504,7 +679,14 @@ async def _journals_and_files(
     files: dict[int, list[str]] = defaultdict(list)
     if not journal_ids:
         return {}, files
-    journals = {j.id: j for j in (await session.execute(select(Journal).where(Journal.id.in_(journal_ids)))).scalars()}
+    journals = {
+        j.id: j
+        for j in (
+            await session.execute(
+                select(Journal).where(Journal.id.in_(journal_ids)).execution_options(populate_existing=True)
+            )
+        ).scalars()
+    }
     details = await session.execute(
         select(JournalDetail.journal_id, JournalDetail.new_value)
         .where(JournalDetail.journal_id.in_(journal_ids), JournalDetail.property == _ATTACHMENT)
@@ -546,37 +728,73 @@ def _mail_event(
     )
 
 
-async def _visible_actor_names(session: AsyncSession, reader: User, actor_ids: list[int]) -> dict[int, str]:
-    """Display names of the actors *reader* may list; anyone else is "Someone" in the mail."""
-    if not actor_ids:
-        return {}
-    from specivo.services.permission_service import visible_users_clause
-
-    stmt = select(User.id, User.display_name).where(User.id.in_(set(actor_ids)))
-    clause = await visible_users_clause(session, reader)
-    if clause is not None:
-        stmt = stmt.where(clause)
-    return {int(uid): name for uid, name in (await session.execute(stmt)).all()}
-
-
-async def _reads_private_notes(
+async def _visible_actor_names(
     session: AsyncSession,
-    reader: User,
-    project: Project,
-    events: list[dict[str, Any]],
+    recipients: dict[int, User],
+    todo: Sequence[tuple[Notification, int, list[dict[str, Any]]]],
+) -> dict[int, dict[int, str]]:
+    """``{recipient id: {actor id: name}}`` for the actors each recipient may list; the others are "Someone".
+
+    One query for all recipients who may list every user, and one for each
+    of the others (their reachable projects differ): per recipient, never
+    per row.
+    """
+    from specivo.services.permission_service import sees_all_users, visible_users_clause
+
+    wanted: dict[int, set[int]] = defaultdict(set)
+    for row, _count, events in todo:
+        wanted[row.user_id].update(_actor_ids(events))
+    out: dict[int, dict[int, str]] = {}
+    everyone: list[int] = []
+    for uid, actor_ids in wanted.items():
+        if not actor_ids:
+            continue
+        reader = recipients[uid]
+        if await sees_all_users(session, reader):
+            everyone.append(uid)
+            continue
+        clause = await visible_users_clause(session, reader)
+        stmt = select(User.id, User.display_name).where(User.id.in_(actor_ids))
+        if clause is not None:
+            stmt = stmt.where(clause)
+        out[uid] = {int(i): name for i, name in (await session.execute(stmt)).all()}
+    if everyone:
+        all_ids = set().union(*(wanted[uid] for uid in everyone))
+        names = {
+            int(i): name
+            for i, name in (await session.execute(select(User.id, User.display_name).where(User.id.in_(all_ids)))).all()
+        }
+        for uid in everyone:
+            out[uid] = {i: names[i] for i in wanted[uid] if i in names}
+    return out
+
+
+async def _private_note_readers(
+    session: AsyncSession,
+    users: dict[int, User],
+    issues: dict[int, tuple[Issue, Project]],
+    todo: Sequence[tuple[Notification, int, list[dict[str, Any]]]],
     journals: dict[int, Journal],
-) -> bool:
-    """Whether *reader* may read the private notes among *events* (only asked when there is one)."""
-    private = any(
-        (j := journals.get(int(e["journal_id"]))) is not None and j.is_private and j.user_id != reader.id
-        for e in events
-        if e.get("journal_id") is not None
-    )
-    if not private:
-        return True
+) -> set[tuple[int, int]]:
+    """``(user id, project id)`` where the recipient may read private notes; only asked where one is in the mail.
+
+    One ``projects_granting`` call per recipient with such a note, for all of
+    their projects in the batch.
+    """
     from specivo.services.permission_service import Permission, projects_granting
 
-    return project.id in await projects_granting(session, reader, [project], Permission.VIEW_PRIVATE_NOTES)
+    wanted: dict[int, dict[int, Project]] = defaultdict(dict)
+    for row, _count, events in todo:
+        for journal_id in _journal_ids(events):
+            journal = journals.get(journal_id)
+            if journal is not None and journal.is_private and journal.user_id != row.user_id:
+                project = issues[row.issue_id][1]  # type: ignore[index]
+                wanted[row.user_id][project.id] = project
+    granted: set[tuple[int, int]] = set()
+    for uid, projects in wanted.items():
+        allowed = await projects_granting(session, users[uid], projects.values(), Permission.VIEW_PRIVATE_NOTES)
+        granted.update((uid, pid) for pid in allowed)
+    return granted
 
 
 # ---------------------------------------------------------------------------
@@ -608,6 +826,27 @@ def hand_off(notification_ids: Sequence[int]) -> None:
         )
 
 
+def _submit_hand_off(notification_ids: list[int]) -> None:
+    """Run :func:`hand_off` on a worker thread: publishing to the broker must not block the event loop."""
+    with _inflight_lock:
+        future = _executor.submit(hand_off, notification_ids)
+        _inflight.add(future)
+    future.add_done_callback(_forget)
+
+
+def _forget(future: Future[None]) -> None:
+    with _inflight_lock:
+        _inflight.discard(future)
+
+
+def wait_for_hand_offs(timeout: float = HAND_OFF_WAIT_SECONDS) -> None:
+    """Wait for hand-offs still running (tests, and a process about to stop)."""
+    with _inflight_lock:
+        pending = list(_inflight)
+    if pending:
+        wait(pending, timeout=timeout)
+
+
 @sa_event.listens_for(Session, "after_commit")
 def _after_commit(session: Session) -> None:
     if session.in_nested_transaction():
@@ -615,7 +854,10 @@ def _after_commit(session: Session) -> None:
         return
     pending: list[int] | None = session.info.pop(_PENDING_KEY, None)
     if pending:
-        hand_off(sorted(set(pending)))
+        try:
+            _submit_hand_off(sorted(set(pending)))
+        except Exception:  # never fail a commit that already happened; the sweeper sends them
+            logger.warning("Could not start the hand-off of %d notification mail(s)", len(pending), exc_info=True)
 
 
 @sa_event.listens_for(Session, "after_transaction_create")

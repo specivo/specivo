@@ -247,11 +247,17 @@ def _no_notification_mail_queue():
     """
     from unittest.mock import MagicMock, patch
 
+    from specivo.services.notification_email import wait_for_hand_offs
+
     with (
         patch("specivo.tasks.notifications.send_notification_email.delay", MagicMock()),
         patch("specivo.tasks.notifications.deliver_notification_emails.delay", MagicMock()),
     ):
-        yield
+        try:
+            yield
+        finally:
+            # The hand-off runs on a thread: let it finish while the patch is still in place.
+            wait_for_hand_offs()
 
 
 @pytest.fixture

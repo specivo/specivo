@@ -14,6 +14,8 @@ text, headers). Rows due at commit are handed to ``deliver_notification_emails``
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -22,7 +24,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
@@ -34,13 +36,14 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.watcher import Watcher
+from specivo.services import notification_email
 from specivo.services.domain_events import IssueEvent, IssueSnapshot
 from specivo.services.journal_service import JournalService
-from specivo.services.notification_email import deliver_due
+from specivo.services.notification_email import claim_due, deliver_due
 from specivo.services.notification_store import NotificationStore
 from specivo.services.notification_writer import RowSpec, upsert_rows, write_for_event
 from specivo.services.permission_service import clear_role_cache
-from specivo.testing.notification_email import deliver_handed_over, sweep_mail
+from specivo.testing.notification_email import deliver_handed_over, sweep_mail, wait_for_hand_offs
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -126,7 +129,10 @@ async def w(db_session: AsyncSession) -> World:
 def _outbox() -> Iterator[tuple[MagicMock, MagicMock]]:
     """``(send, handoff)``: the captured ``send_notification_email`` and ``deliver_notification_emails`` calls."""
     with patch(SEND) as send, patch(HANDOFF) as handoff:
-        yield send, handoff
+        try:
+            yield send, handoff
+        finally:
+            wait_for_hand_offs()
 
 
 def _to(send: MagicMock) -> list[str]:
@@ -176,6 +182,7 @@ async def _row(db: AsyncSession, w: World, name: str, kind: str = "comment") -> 
 async def test_a_mention_is_mailed_right_after_commit(db_session, w):
     with _outbox() as (send, handoff):
         await _comment(db_session, w, "NEM please look @nem_mentioned")
+        wait_for_hand_offs()
         [call] = handoff.call_args_list
         mention = await _row(db_session, w, "mentioned", "mention")
         assert call.args[0] == [mention.id]  # only the direct row; the watchers' comments wait
@@ -199,6 +206,7 @@ async def test_a_rolled_back_request_sends_nothing(db_session, w):
         )
         await db_session.rollback()
         await db_session.commit()
+        wait_for_hand_offs()
         handoff.assert_not_called()
         assert await sweep_mail(db_session, later=LATER) == 0
     send.assert_not_called()
@@ -357,7 +365,6 @@ async def test_a_broker_failure_leaves_the_row_due(db_session, w):
     await _comment(db_session, w, "NEM retry")
     with patch(SEND, side_effect=ConnectionError("broker down")):
         result = await deliver_due(db_session, now=utcnow() + LATER)
-        await db_session.commit()
     assert result.stopped and result.sent == 0
     assert (await _row(db_session, w, "watcher")).email_due_at is not None
     with _outbox() as (send, _handoff):
@@ -452,3 +459,165 @@ async def test_a_combined_mail_is_rendered_in_the_recipient_language(db_session,
     # Each event in the recipient's language (the grouped lead follows once the catalogue has it).
     assert thai.count("Nem Actor แสดงความคิดเห็น") == 2
     assert "Nem Actor commented" not in thai
+
+
+# ---------------------------------------------------------------------------
+# Robustness of the delivery
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("change", ["note_made_private", "user_locked"])
+async def test_a_later_batch_sees_changes_made_after_an_earlier_one(db_session, w, change):
+    journal = await _comment(db_session, w, "NEM secret plan")
+    watcher_row, thai_row = await _row(db_session, w, "watcher"), await _row(db_session, w, "thai")
+    # Order the two rows: the watcher's batch first, then the Thai reader's.
+    watcher_row.email_due_at = utcnow() - timedelta(minutes=2)
+    thai_row.email_due_at = utcnow() - timedelta(minutes=1)
+    await db_session.commit()
+    thai_id = w.id("thai")
+
+    with _outbox() as (send, _handoff):
+        first = await deliver_due(db_session, limit=1)
+        assert first.sent == 1 and _to(send) == [w.email("watcher")]
+        # Changed behind the session's back, as another request would: the objects loaded above are stale.
+        if change == "note_made_private":
+            stmt = update(Journal).where(Journal.id == journal.id).values(is_private=True)
+        else:
+            stmt = update(User).where(User.id == thai_id).values(status="locked")
+        await db_session.execute(stmt.execution_options(synchronize_session=False))
+        await db_session.commit()
+        await deliver_due(db_session, limit=1)
+
+    if change == "note_made_private":
+        _subject, text, _headers = _mail_to(send, w.email("thai"))
+        assert "NEM secret plan" not in text  # the Thai reader may not read private notes
+    else:
+        assert w.email("thai") not in _to(send)
+
+
+async def _due_comment_rows(db: AsyncSession, w: World, count: int, *, due: datetime | None = None) -> list[int]:
+    """*count* new issues with a comment each, and a watcher row per issue due at *due* (default now)."""
+    now = utcnow()
+    specs: list[RowSpec] = []
+    for n in range(count):
+        issue: Issue = IssueFactory.build(
+            project_id=w.project.id,
+            project_key=w.project.key,
+            subject=f"NEM batch {n}",
+            author_id=w.id("author"),
+            tracker_id=w.issue.tracker_id,
+            status_id=w.issue.status_id,
+            priority_id=w.issue.priority_id,
+        )
+        db.add(issue)
+        await db.flush()
+        journal = Journal(issue_id=issue.id, project_id=w.project.id, user_id=w.id("actor"), notes="NEM", sequence=1)
+        db.add(journal)
+        await db.flush()
+        specs.append(
+            RowSpec(
+                user_id=w.id("watcher"),
+                kind="comment",
+                reason="watching",
+                project_id=w.project.id,
+                issue_id=issue.id,
+                journal_id=journal.id,
+                actor_id=w.id("actor"),
+                at=now,
+                email_due_at=due or now,
+            )
+        )
+    written = await upsert_rows(db, specs)
+    await db.commit()
+    return [row.id for row in written]
+
+
+async def test_the_queries_of_a_batch_do_not_grow_with_its_rows(db_session, w):
+    async def statements_for(count: int) -> int:
+        await _due_comment_rows(db_session, w, count)
+        seen: list[str] = []
+
+        def _count(conn, cursor, statement, *args) -> None:
+            seen.append(statement)
+
+        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
+        event.listen(engine, "before_cursor_execute", _count)
+        try:
+            claim = await claim_due(db_session, limit=count)
+        finally:
+            event.remove(engine, "before_cursor_execute", _count)
+        await db_session.commit()
+        assert len(claim.outgoing) == count
+        return len(seen)
+
+    few = await statements_for(5)
+    many = await statements_for(20)
+    assert many <= few + 2, (few, many)
+
+
+async def test_one_row_that_cannot_be_built_does_not_block_the_others(db_session, w):
+    ids = await _due_comment_rows(db_session, w, 3)
+    real = notification_email._assemble
+
+    def assemble(row, *args, **kwargs):
+        if row.id == ids[1]:
+            raise RuntimeError("bad row")
+        return real(row, *args, **kwargs)
+
+    with _outbox() as (send, _handoff), patch.object(notification_email, "_assemble", assemble):
+        assert await sweep_mail(db_session) == 2
+    due = (await db_session.execute(select(Notification.email_due_at).where(Notification.id.in_(ids)))).scalars()
+    assert set(due) == {None}  # the bad row is settled too, so it never blocks a sweep
+    assert send.call_count == 2
+
+
+async def test_a_refused_mail_is_skipped_but_a_broker_failure_puts_the_rest_back(db_session, w):
+    ids = await _due_comment_rows(db_session, w, 3)
+    with patch(SEND, side_effect=[ValueError("refused"), None, ConnectionError("broker down")]) as send:
+        result = await deliver_due(db_session)
+    assert (result.selected, result.sent, result.stopped) == (3, 1, True)
+    rows = {
+        r.id: r
+        for r in (
+            await db_session.execute(
+                select(Notification).where(Notification.id.in_(ids)).execution_options(populate_existing=True)
+            )
+        ).scalars()
+    }
+    order = [c.args[2] for c in send.call_args_list]  # the html of each attempt, in row order
+    assert len(order) == 3
+    # The refused and the queued mail are settled; the one the broker never got is due again.
+    assert [rows[i].email_due_at is None for i in ids] == [True, True, False]
+    assert [rows[i].emailed_event_count for i in ids] == [1, 1, 0]
+
+
+async def test_the_sweep_starts_no_batch_past_its_time_budget(db_session, w):
+    await _due_comment_rows(db_session, w, 3)
+    ticks = iter([0.0, 10.0, 250.0, 500.0])
+    with _outbox() as (send, _handoff):
+        sent = await notification_email.sweep(db_session, batch_size=1, budget_seconds=240, clock=lambda: next(ticks))
+    assert sent == 2  # after the second batch 250 s have passed: no third
+    assert send.call_count == 2
+
+
+async def test_the_immediate_task_mails_rows_the_writer_found_due_whatever_the_clock(db_session, w):
+    [row_id] = await _due_comment_rows(db_session, w, 1, due=utcnow() + timedelta(minutes=5))
+    with _outbox() as (send, _handoff):
+        assert await sweep_mail(db_session) == 0  # not due for the sweeper
+        result = await deliver_due(db_session, ids=[row_id])
+    assert result.sent == 1
+    assert _to(send) == [w.email("watcher")]
+
+
+async def test_the_hand_off_does_not_block_the_commit(db_session, w):
+    release = threading.Event()
+    with patch(HANDOFF, side_effect=lambda ids: release.wait(5)) as handoff:
+        await JournalService().add_comment(
+            session=db_session, issue=w.issue, user=w.users["actor"], notes="NEM @nem_mentioned"
+        )
+        started = time.monotonic()
+        await db_session.commit()
+        assert time.monotonic() - started < 1  # the publish waits on its thread, not here
+        release.set()
+        wait_for_hand_offs()
+    assert handoff.call_count == 1
