@@ -303,8 +303,38 @@ async def test_no_javascript_paths(
 async def test_unknown_values_and_unseen_projects(auth_client: AsyncClient, reader: User) -> None:
     assert (await auth_client.get(PAGE, params={"kind": "reaction"})).status_code == 422
     assert (await auth_client.get(PAGE, params={"state": "bogus"})).status_code == 422
+    # project_key, the canonical parameter, stays strict.
     assert (await auth_client.get(PAGE, params={"project_key": "NOPE"})).status_code == 404
-    assert (await auth_client.get(PAGE, params={"project": "NOPE"})).status_code == 404
+    assert (await auth_client.get(PAGE, params={"project_key": "K" * 51})).status_code == 422
+    assert (await auth_client.get(PAGE, params={"project_key": "NPGB"})).status_code == 200
+
+
+@pytest.mark.parametrize("typed", ["NOPE", "Page Alpha", "NPG", "x" * 120], ids=["key", "name", "partial", "long"])
+async def test_typed_project_text_that_matches_nothing_shows_no_match(
+    auth_client: AsyncClient, rows: dict[str, Notification], typed: str
+) -> None:
+    """The project field's text without JavaScript: no 404 or 422, an empty list, the text kept."""
+    resp = await auth_client.get(PAGE, params={"project": typed, "kind": "comment"})
+    assert resp.status_code == 200, resp.text
+    html = resp.text
+    assert _ids(html) == []
+    assert "No notifications match these filters." in html
+    assert "No project matches this text." in html
+    assert f'value="{typed}"' in html and 'aria-describedby="sp-notif-project-nomatch"' in html
+    # Nothing to count and no live comparison or "Mark all read" on an empty view.
+    assert 'data-counts-url=""' in html and 'data-paged="true"' in html
+    assert "sp-notif-inbox-mark-all" not in html
+    assert re.search(r'data-notif-kind-count="comment" hidden', html)
+    assert '<input type="hidden" name="kind" value="comment">' in html
+    # The other filters' links drop the text.
+    chip = unescape(re.search(r'href="([^"]+)" data-notif-chip="mention"', html).group(1))
+    assert "project" not in chip
+
+    # A typed text that is a key still filters, and the canonical key wins over the text.
+    match = await auth_client.get(PAGE, params={"project": "npgb", "kind": "comment"})
+    assert _ids(match.text) == [rows["b_comment"].id]
+    both = await auth_client.get(PAGE, params={"project_key": "NPGA", "project": typed, "kind": "comment"})
+    assert both.status_code == 200 and _ids(both.text) == [rows["a_comment"].id]
 
 
 async def test_a_visitor_is_sent_to_the_login_page(client: AsyncClient) -> None:

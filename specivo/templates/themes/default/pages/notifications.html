@@ -19,20 +19,22 @@
 <div class="sp-notif-inbox" x-data="notificationInbox"
      data-state="{{ state }}"
      data-fragment-url="{{ base }}/partials/notifications/list/?{{ filter_query }}"
-     data-counts-url="{{ base }}/api/v1/notifications/counts/{% if counts_query %}?{{ counts_query }}{% endif %}"
+     data-counts-url="{% if not unmatched_project %}{{ base }}/api/v1/notifications/counts/{% if counts_query %}?{{ counts_query }}{% endif %}{% endif %}"
      data-filter='{{ bulk_filter | tojson }}'
-     data-paged="{{ 'true' if cursor else 'false' }}"
+     data-paged="{{ 'true' if cursor or unmatched_project else 'false' }}"
      data-announce="{{ 'false' if header_notifications and not header_notifications.live_announcements else 'true' }}"
      data-i18n='{{ inbox_i18n | tojson }}'>
 
   <div class="page-header sp-notif-inbox-header">
     <h1>{% trans %}Notifications{% endtrans %}</h1>
     <div class="page-header-actions sp-notif-inbox-actions">
+      {% if not unmatched_project %}
       <button type="button" class="sp-btn sp-btn-ghost sp-notif-inbox-mark-all sp-notif-needs-js"
               :disabled="busy" @click="markAllRead">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>
         <span>{% trans %}Mark all read{% endtrans %}</span>
       </button>
+      {% endif %}
       <a class="sp-btn sp-btn-ghost sp-notif-settings-link" href="{{ base }}/my/preferences/#notifications">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>{% trans %}Notification settings{% endtrans %}</span>
@@ -73,7 +75,8 @@
     <div class="sp-form-field sp-notif-project-field">
       {% if project_chip %}<span class="filter-label">{% trans %}Project{% endtrans %}</span>
       {% else %}<label class="filter-label" for="sp-notif-project">{% trans %}Project{% endtrans %}</label>{% endif %}
-      {{ filter_combobox("project_key", _("Project"), _("All projects"), base ~ "/api/v1/projects/", "project", chip=project_chip, text_name="project", input_id="sp-notif-project") }}
+      {{ filter_combobox("project_key", _("Project"), _("All projects"), base ~ "/api/v1/projects/", "project", chip=project_chip, text_name="project", input_id="sp-notif-project", text_value=unmatched_project or '', described_by='sp-notif-project-nomatch' if unmatched_project else '') }}
+      {% if unmatched_project %}<span class="form-error sp-notif-project-nomatch" id="sp-notif-project-nomatch">{% trans %}No project matches this text. Pick one from the suggestions or type its key.{% endtrans %}</span>{% endif %}
     </div>
     {% if issue_ref %}
     <div class="sp-form-field">

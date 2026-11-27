@@ -160,7 +160,9 @@ export function notificationInbox() {
         },
 
         updateSelection() {
-            var boxes = this.feed.querySelectorAll('.sp-notif-select');
+            // Rows hidden while a request is pending are not part of the selection.
+            var boxes = Array.prototype.slice.call(this.feed.querySelectorAll('.sp-notif-select'))
+                .filter(function (box) { return !box.closest('[hidden]'); });
             var checked = this.selectedBoxes().length;
             this.selectedCount = checked;
             var all = this.$refs.selectAll;
@@ -207,7 +209,9 @@ export function notificationInbox() {
 
         async refreshCounts() {
             try {
-                var res = await spFetch(this._root.dataset.countsUrl);
+                var url = this._root.dataset.countsUrl;
+                if (!url) return;  // a project text that matched nothing: there is nothing to count
+                var res = await spFetch(url);
                 if (!res.ok) return;
                 var data = await res.json();
                 this.applyCounts(data.total, data.by_kind || {});
@@ -302,7 +306,10 @@ export function notificationInbox() {
                 return;
             }
             // Marking unread can merge the row into another unread row of its group.
-            if (data.id !== undefined && String(data.id) !== idOf(item)) this.renumber(item, String(data.id));
+            if (data.id !== undefined && String(data.id) !== idOf(item)) {
+                this.renumber(item, String(data.id));
+                this.updateSelection();
+            }
             this.say(unread ? this.i18n.markedUnread : this.i18n.markedRead);
             this.refreshCounts();
         },
@@ -440,6 +447,8 @@ export function notificationInbox() {
             var existing = this.feed.querySelector('.sp-notif-item[data-notif-id="' + id + '"]');
             if (existing && existing !== item) {
                 this.removeItems([item]);
+                // A selected row may have gone: the toolbar and select-all follow.
+                this.updateSelection();
                 return;
             }
             var old = idOf(item);

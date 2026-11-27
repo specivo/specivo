@@ -445,6 +445,13 @@ def test_without_javascript_the_filters_work_and_actions_are_hidden(
         page.wait_for_url(re.compile(r"project="))
         expect(page.locator("[data-filter-chip='project_key']")).to_contain_text(project["name"])
         expect(_items(page)).to_have_count(1)
+        # Text that names no project: the empty list, the text kept in the field.
+        page.locator("[data-filter-chip='project_key'] .sp-filter-chip-clear").click()
+        page.locator("#sp-notif-project").fill("No such project anywhere")
+        page.locator(".sp-notif-filters button[type='submit']").click()
+        expect(page.locator(".sp-notif-project-nomatch")).to_be_visible()
+        expect(page.locator("#sp-notif-project")).to_have_value("No such project anywhere")
+        expect(_items(page)).to_have_count(0)
     finally:
         context.close()
 

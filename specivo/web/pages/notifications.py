@@ -15,6 +15,7 @@ issue the reader cannot see a 404, as on the fragment and the REST list.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any, cast
 from urllib.parse import urlencode
 
@@ -23,6 +24,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
+from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import ngettext
 from specivo.models.project import Project
@@ -37,6 +39,8 @@ router = APIRouter(tags=["web-notifications"], include_in_schema=False)
 _notif_svc = NotificationService()
 
 PAGE_PATH = "/my/notifications/"
+#: The longest project key the ``project_key`` parameter takes.
+KEY_MAX_LENGTH = 50
 #: The kind filter chips, in order. ``system`` is not produced yet, so it has no chip.
 CHIP_KINDS = ("mention", "assignment", "comment", "status_change", "issue_change")
 
@@ -97,7 +101,7 @@ async def notifications_page(
     state: str = Query("inbox"),
     kind: list[str] = Query(default_factory=list),
     project_key: str | None = Query(None, max_length=50),
-    project: str | None = Query(None, max_length=50),
+    project: str | None = Query(None, max_length=200),
     issue_ref: str | None = Query(None, max_length=80),
     cursor: str | None = Query(None, max_length=200),
     limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
@@ -106,17 +110,39 @@ async def notifications_page(
 
     ``project`` is the project field's text, sent when the form is submitted
     without JavaScript (no suggestion picked); it is read as a project key.
+    Being typed, it is forgiving: text that names no project the reader can
+    see (a name, part of a key, anything too long for a key) shows the empty
+    "no match" list with the text kept in the field, where ``project_key``
+    (the canonical parameter) is a 404 or 422 as on the fragment.
     """
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:
         return login_redirect(request)
     user = cast("User", user_obj)
 
-    project_key = (project_key or project or "").strip() or None
+    typed = (project or "").strip() if not (project_key or "").strip() else ""
+    project_key = (project_key or "").strip() or None
     issue_ref = (issue_ref or "").strip() or None
-    filters = await _notif_svc.build_filter(
-        db, user, state=state, kinds=kind, project_key=project_key, issue_ref=issue_ref
-    )
+    unmatched_project: str | None = None
+    if typed and len(typed) <= KEY_MAX_LENGTH:
+        try:
+            filters = await _notif_svc.build_filter(
+                db, user, state=state, kinds=kind, project_key=typed, issue_ref=issue_ref
+            )
+            project_key = typed
+        except NotFoundError as exc:
+            if exc.field != "project_key":
+                raise
+            unmatched_project = typed
+    elif typed:
+        unmatched_project = typed
+    if not typed or unmatched_project is not None:
+        filters = await _notif_svc.build_filter(
+            db, user, state=state, kinds=kind, project_key=project_key, issue_ref=issue_ref
+        )
+    if unmatched_project is not None:
+        # An empty tuple matches no project: the list, the counts and the tab are empty.
+        filters = dataclasses.replace(filters, project_ids=())
     kinds = list(filters.kinds)
     the_project = await db.get(Project, filters.project_ids[0]) if filters.project_ids else None
     if the_project is not None:
@@ -190,7 +216,8 @@ async def notifications_page(
             "next_cursor": page.next_cursor,
             "next_query": next_query,
             "first_page": cursor is None,
-            "filtered": bool(kinds or project_key or issue_ref),
+            "filtered": bool(kinds or project_key or issue_ref or unmatched_project),
+            "unmatched_project": unmatched_project,
             "filter_query": list_query(
                 state=state, kinds=kinds, project_key=project_key, issue_ref=issue_ref, limit=limit
             ),
