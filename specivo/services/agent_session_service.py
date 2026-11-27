@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, and_, func, not_, or_, select, update
+from sqlalchemy import ColumnElement, and_, false, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
@@ -62,6 +62,19 @@ LINEAGE_MAX_DEPTH = 10
 
 _CLIENT_NAME_MAX = 100
 _CLIENT_VERSION_MAX = 50
+
+#: AI tools recognised by the client name of their MCP connection: a client name that
+#: starts with the tool's slug belongs to that tool ("claude-code", "codex-mcp-client",
+#: "gemini-cli-mcp-client", "cursor-vscode", "opencode").
+_TOOL_CLIENT_PREFIXES = ("claude-code", "codex", "gemini-cli", "cursor", "copilot", "opencode")
+
+
+def _other_tool_client(tool: str) -> ColumnElement[bool]:
+    """Whether a session's client is a recognised AI tool other than *tool*."""
+    name = func.lower(AgentSession.client_name)
+    others = [name.startswith(prefix) for prefix in _TOOL_CLIENT_PREFIXES if not tool.lower().startswith(prefix)]
+    return and_(AgentSession.client_name.is_not(None), or_(*others)) if others else false()
+
 
 # The first product token of a User-Agent: ``name`` or ``name/version``.
 # Examples:
@@ -467,6 +480,7 @@ class AgentSessionService:
         user_id: int,
         started_at: datetime,
         ended_at: datetime,
+        tool: str | None = None,
     ) -> int | None:
         """Return the issue of *user_id*'s agent session overlapping ``[started_at, ended_at]``.
 
@@ -476,20 +490,31 @@ class AgentSessionService:
         touching at a single instant counts as overlapping. ``None`` when no
         session overlaps. The caller still checks that the user may log to
         the issue: this is an attribution hint, not a permission.
+
+        Time only links usage to a session that nothing else identifies, so
+        two kinds of session never match: one that carries its client's own
+        session id (it is matched by that id, as in
+        ``agent_session_usage.session_match``), and, given the usage's *tool*,
+        one whose client is a different AI tool (a Codex run in one repository
+        is not the Claude Code session working on an issue in another).
         """
         if ended_at < started_at:
             started_at, ended_at = ended_at, started_at
         overlap = func.least(AgentSession.last_activity_at, ended_at) - func.greatest(
             AgentSession.started_at, started_at
         )
+        conditions: list[ColumnElement[bool]] = [
+            AgentSession.user_id == user_id,
+            AgentSession.issue_id.is_not(None),
+            AgentSession.external_session_id.is_(None),
+            AgentSession.started_at <= ended_at,
+            AgentSession.last_activity_at >= started_at,
+        ]
+        if tool:
+            conditions.append(not_(_other_tool_client(tool)))
         stmt = (
             select(AgentSession.issue_id)
-            .where(
-                AgentSession.user_id == user_id,
-                AgentSession.issue_id.is_not(None),
-                AgentSession.started_at <= ended_at,
-                AgentSession.last_activity_at >= started_at,
-            )
+            .where(*conditions)
             .order_by(overlap.desc(), AgentSession.last_activity_at.desc(), AgentSession.id.desc())
             .limit(1)
         )

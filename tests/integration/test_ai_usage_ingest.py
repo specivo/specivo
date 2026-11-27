@@ -558,7 +558,7 @@ async def test_env_issue_is_recorded_as_env(client: AsyncClient, w: World) -> No
 
 
 async def _session(
-    db: AsyncSession, w: World, key: str, user: str, issue: Issue, start: datetime, end: datetime
+    db: AsyncSession, w: World, key: str, user: str, issue: Issue, start: datetime, end: datetime, **kw: Any
 ) -> None:
     db.add(
         AgentSession(
@@ -567,6 +567,7 @@ async def _session(
             issue_id=issue.id,
             started_at=start,
             last_activity_at=end,
+            **kw,
         )
     )
     await db.commit()
@@ -607,6 +608,63 @@ async def test_mcp_session_issue_overlapping_the_window(
     assert results[0]["attribution"] == {"method": "mcp_session", "project_key": "INGX", "issue_ref": "INGX-7"}
     assert results[1]["attribution"]["method"] == "commit"
     assert results[2]["attribution"]["method"] == "none"
+
+
+async def test_mcp_session_overlap_skips_sessions_of_another_ai_tool(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    # A Claude Code session works on INGX-7 while a Codex run happens in another repository.
+    await _session(
+        db_session,
+        w,
+        "bot_mcp",
+        "bot",
+        w.issues[7],
+        datetime(2026, 11, 5, 1, 0, tzinfo=UTC),
+        datetime(2026, 11, 5, 2, 0, tzinfo=UTC),
+        client_type="mcp",
+        client_name="claude-code",
+    )
+    window = {"started_at": "2026-11-05T01:10:00Z", "ended_at": "2026-11-05T01:20:00Z"}
+
+    codex, claude = await post(
+        client,
+        w,
+        "bot",
+        record("k-tool-codex", tool="codex", model="gpt-5", session_id="codex-run-1", **window),
+        record("k-tool-claude", session_id="claude-run-1", **window),
+    )
+
+    assert codex["attribution"]["method"] == "none"
+    assert codex["attribution"]["issue_ref"] is None
+    # The same tool still matches by time.
+    assert claude["attribution"] == {"method": "mcp_session", "project_key": "INGX", "issue_ref": "INGX-7"}
+
+
+async def test_mcp_session_overlap_skips_sessions_with_their_own_client_session_id(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    # This session is identified by its client's session id: only that id links usage to it.
+    await _session(
+        db_session,
+        w,
+        "bot_mcp",
+        "bot",
+        w.issues[7],
+        datetime(2026, 11, 5, 1, 0, tzinfo=UTC),
+        datetime(2026, 11, 5, 2, 0, tzinfo=UTC),
+        client_type="mcp",
+        external_session_id="hermes-conv-1",
+    )
+
+    [result] = await post(
+        client,
+        w,
+        "bot",
+        record("k-own-id", session_id="other-run", started_at="2026-11-05T01:10:00Z", ended_at="2026-11-05T01:20:00Z"),
+    )
+
+    assert result["attribution"]["method"] == "none"
 
 
 async def _external_session(
