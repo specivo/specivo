@@ -7,7 +7,8 @@
 - Read and done rows do not count; above 99 the badge says "99+"; at zero the
   badge is hidden and the name is plain "Notifications".
 - The issue page marks the issue's rows read and its badge leaves them out.
-- An anonymous visitor gets no bell and no count.
+- An anonymous visitor gets no bell and no count, on an error page too;
+  an error page for a signed-in user keeps the count.
 - Only a full ``GET`` counts: an htmx request and a ``POST`` skip the query.
 - The user's ``live_announcements`` setting reaches the component.
 - The bell is markup for the ``notificationBell`` component: no inline style
@@ -247,3 +248,26 @@ async def test_only_a_full_page_load_counts(method: str, headers: dict[str, str]
 
     assert session.calls == 0
     assert not hasattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY)
+
+
+async def test_an_error_page_without_a_session_has_no_bell(client: AsyncClient) -> None:
+    resp = await client.get("/no-such-page/", headers={"Accept": "text/html"})
+
+    assert resp.status_code == 404
+    assert "sp-notif-bell" not in resp.text
+    assert 'x-data="notificationBell"' not in resp.text
+
+
+async def test_an_error_page_for_a_signed_in_user_keeps_the_count(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await _rows(db_session, world.reader, world.issues[1], 2)
+
+    resp = await client.get(
+        f"/projects/{world.project.key}/wiki/no-such-page/",
+        cookies=_cookies(world.reader),
+        headers={"Accept": "text/html"},
+    )
+
+    assert resp.status_code == 404
+    assert _bell(resp.text) == ("2", False, "Notifications, 2 unread")

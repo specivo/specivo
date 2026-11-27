@@ -67,7 +67,14 @@ export function notificationBell() {
                 markAllFailed: 'Could not mark the notifications read.'
             });
             this.announceEnabled = this.$el.dataset.announce !== 'false';
-            this.store.unreadCount = parseInt(this.$el.dataset.unreadCount, 10) || 0;
+            // The server's count, when it rendered one; otherwise ask for it
+            // rather than claim zero.
+            var rendered = parseInt(this.$el.dataset.unreadCount, 10);
+            if (isNaN(rendered)) {
+                this.refreshCountNow();
+            } else {
+                this.store.unreadCount = rendered;
+            }
 
             var self = this;
             this.$el.addEventListener('show.bs.dropdown', function () { self.onOpen(); });
@@ -149,7 +156,13 @@ export function notificationBell() {
         speak() {
             if (!this.count) return;
             this._lastAnnouncedAt = Date.now();
-            this.announcement = pluralize(this.count, this.i18n.announceOne, this.i18n.announceOther);
+            // Empty the region first and fill it on the next tick: a screen
+            // reader only speaks a change, so the same sentence twice in a row
+            // (the count fell and rose back) would otherwise be silent.
+            var text = pluralize(this.count, this.i18n.announceOne, this.i18n.announceOther);
+            var self = this;
+            this.announcement = '';
+            setTimeout(function () { self.announcement = text; }, 50);
         },
 
         // -- the popup -------------------------------------------------------
@@ -284,6 +297,9 @@ export function notificationBell() {
                     self.markItemRead(item);
                 });
                 this.applyCount(typeof data.unread_count === 'number' ? data.unread_count : 0);
+                // A live change held back while the user was in the list (it
+                // may have added rows) is applied now, so the list is current.
+                if (this._listStale && this.open) await this.loadList();
             } catch (_e) {
                 this.error = this.i18n.markAllFailed;
             } finally {

@@ -309,3 +309,45 @@ def test_the_header_and_the_popup_fit_the_viewport(
     assert overflow <= 0
     if os.environ.get("SP_SHOT"):
         page.screenshot(path=f"{os.environ['SP_SHOT']}-bell-{width}.png")
+
+
+def test_mark_all_read_applies_a_change_held_back_while_the_pointer_was_in_the_list(
+    auth_page: Page, api_client: httpx.Client, user_api: httpx.Client, bell_project: dict
+) -> None:
+    _mention(api_client, bell_project["key"], "Held list first")
+    page = auth_page
+    page.goto(f"/projects/{bell_project['key']}/")
+    _expect_online(page)
+    _open_popup(page)
+    expect(_items(page)).to_have_count(1)
+    _items(page).first.hover()  # the pointer rests in the list: a live change waits
+
+    _mention(api_client, bell_project["key"], "Held list second")
+    expect(_badge(page)).to_have_text("2", timeout=5000)
+    expect(_items(page)).to_have_count(1)
+
+    # From the keyboard, so the pointer stays in the list and keeps holding it.
+    page.locator(".sp-notif-mark-all").focus()
+    page.keyboard.press("Enter")
+    expect(_badge(page)).to_be_hidden()
+    expect(_items(page)).to_have_count(2)
+    expect(_items(page).first.locator(".sp-notif-subject")).to_contain_text("Held list second")
+    expect(page.locator("#sp-notif-popup .sp-notif-unread")).to_have_count(0)
+
+
+def test_an_error_page_without_a_session_has_no_bell_and_asks_for_no_count(browser, e2e_server: str) -> None:
+    context = browser.new_context(base_url=e2e_server)
+    try:
+        page = context.new_page()
+        counts: list[str] = []
+        page.on("request", lambda r: counts.append(r.url) if "/notifications/counts/" in r.url else None)
+
+        resp = page.goto("/no-such-page/")
+        assert resp is not None and resp.status == 404
+        page.wait_for_load_state("load")
+        page.wait_for_timeout(1500)
+
+        expect(page.locator(".sp-notif-bell")).to_have_count(0)
+        assert counts == []
+    finally:
+        context.close()

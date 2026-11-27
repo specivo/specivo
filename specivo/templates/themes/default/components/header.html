@@ -99,12 +99,14 @@
        every signed-in page's context, so the badge is right without
        JavaScript; the component keeps it current from live events and polls,
        and loads the popup's list when it opens. Notifications belong to an
-       account, so the bell is absent for a visitor without one. #}
-    {% if not anonymous %}
+       account: the bell renders only when the request resolved a signed-in
+       user and counted their rows, so a visitor without a session (on an
+       error page, say, whose context has no user) gets no bell and no polling. #}
+    {% if header_notifications and not anonymous %}
     {% set _hn = header_notifications %}
-    {% set _unread = _hn.unread if _hn else 0 %}
+    {% set _unread = _hn.unread %}
     {% set _badge = '99+' if _unread > 99 else _unread | string %}
-    <div class="dropdown sp-notif-bell" x-data="notificationBell" data-unread-count="{{ _unread }}" data-announce="{{ 'false' if _hn and not _hn.live_announcements else 'true' }}" data-i18n='{{ {
+    <div class="dropdown sp-notif-bell" x-data="notificationBell" data-unread-count="{{ _unread }}" data-announce="{{ 'true' if _hn.live_announcements else 'false' }}" data-i18n='{{ {
       "label": _("Notifications"),
       "labelOne": ngettext("Notifications, %(num)s unread", "Notifications, %(num)s unread", 1),
       "labelOther": ngettext("Notifications, %(num)s unread", "Notifications, %(num)s unread", 2),
