@@ -37,6 +37,7 @@ from specivo.models.scim import ScimResource
 from specivo.models.sso import SsoProvider
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
+from specivo.realtime.control import access_changed
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.scim import events
 from specivo.services.scim.config_service import scim_base_url
@@ -220,6 +221,8 @@ class ScimGroupService:
         if added or removed:
             await db.flush()
             clear_role_cache(db)
+            for user_id in (*added, *removed):
+                access_changed(db, user_id=user_id)
         return added, sorted(removed)
 
     async def create(self, db: AsyncSession, provider: SsoProvider, body: Any) -> tuple[ScimResource, UserGroup]:

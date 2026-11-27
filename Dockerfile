@@ -95,4 +95,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["specivo-healthcheck"]
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536"]

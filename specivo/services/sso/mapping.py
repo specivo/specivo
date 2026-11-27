@@ -65,6 +65,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.sso import SsoGroupMapping, SsoProvider, UserIdentity
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
+from specivo.realtime.control import access_changed
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.session_service import SessionService
 from specivo.services.sso import events
@@ -286,6 +287,7 @@ async def apply_mapping(
         return False
     await db.flush()
     clear_role_cache(db)
+    access_changed(db, user_id=user.id)
     events.roles_synced(
         provider_slug=provider.slug,
         user_id=user.id,

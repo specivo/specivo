@@ -37,6 +37,7 @@ from specivo.models.project import Project
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
+from specivo.realtime.control import access_changed
 from specivo.services.anonymous_user_service import refuse_anonymous_user
 
 # Sentinel for "argument not supplied", so ``description=None`` can mean
@@ -137,6 +138,8 @@ class UserGroupService:
 
         await session.delete(group)
         await session.flush()
+        # The group's users are gone with it; their grants are re-resolved.
+        access_changed(session)
 
         return GroupDeletion(
             group_id=group_id,
@@ -349,6 +352,7 @@ class UserGroupService:
 
         session.add(UserGroupMember(group_id=group_id, user_id=user_id))
         await session.flush()
+        access_changed(session, user_id=user_id)
         return True
 
     async def remove_user(self, session: AsyncSession, group_id: int, user_id: int) -> None:
@@ -372,3 +376,4 @@ class UserGroupService:
 
         await session.execute(sql_delete(UserGroupMember).where(UserGroupMember.id == link_id))
         await session.flush()
+        access_changed(session, user_id=user_id)

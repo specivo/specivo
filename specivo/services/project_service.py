@@ -30,6 +30,7 @@ from specivo.models.role import Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
+from specivo.realtime.control import access_changed
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
@@ -525,6 +526,8 @@ class ProjectService:
                 from specivo.services.anonymous_access_service import clear_anonymous_permissions_for_private
 
                 await clear_anonymous_permissions_for_private(session, project, actor, request=request)
+            if project.is_public != data.is_public:
+                access_changed(session, project_id=project.id)
             project.is_public = data.is_public
         if data.status is not None and data.status != project.status:
             # Archiving is reversible only through the admin archive and
@@ -751,6 +754,7 @@ class ProjectService:
             raise ConflictError(
                 message=f"Project '{project.key}' has subprojects; delete or move them before deleting it"
             )
+        access_changed(session, project_id=project.id)
         await session.delete(project)
         await session.flush()
 
@@ -838,6 +842,7 @@ class ProjectService:
                 session.add(MemberRole(member_id=member.id, role_id=role_id))
 
         await session.flush()
+        access_changed(session, project_id=project.id, user_id=principal.user_id)
         return member
 
     async def update_member_roles(
@@ -860,6 +865,7 @@ class ProjectService:
             session.add(MemberRole(member_id=member.id, role_id=role_id))
 
         await session.flush()
+        access_changed(session, project_id=project.id, user_id=principal.user_id)
         return member
 
     async def remove_member(
@@ -875,6 +881,7 @@ class ProjectService:
 
         await session.delete(member)
         await session.flush()
+        access_changed(session, project_id=project.id, user_id=principal.user_id)
 
     async def count_membership_rows(self, session: AsyncSession, project: Project) -> int:
         """Return the number of membership rows on a project — its access grants.
