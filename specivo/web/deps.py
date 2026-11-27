@@ -6,6 +6,7 @@ import logging
 import os
 import subprocess
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, NamedTuple, overload
@@ -362,7 +363,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
 
     templates = Jinja2Templates(
         directory=str(TEMPLATES_DIR / "default"),
-        context_processors=[_active_timer_context, _search_engine_context],
+        context_processors=[_active_timer_context, _header_notifications_context, _search_engine_context],
     )
     templates.env.loader = ChoiceLoader(loaders)
 
@@ -678,6 +679,7 @@ async def get_current_user_optional(
     redirect_if_password_change_required(request, user_obj)
 
     await load_active_timer(request, db, user_obj)
+    await load_header_notifications(request, db, user_obj)
     return user_obj
 
 
@@ -707,6 +709,66 @@ async def load_active_timer(request: Request, db: AsyncSession, user: object) ->
 
     summary = await TimeEntryService().timer_summary(db, user)  # type: ignore[arg-type]
     setattr(request.state, ACTIVE_TIMER_STATE_KEY, summary)
+
+
+# ---------------------------------------------------------------------------
+# The notification bell in the page header
+# ---------------------------------------------------------------------------
+
+# Where ``load_header_notifications`` leaves the bell's state (a
+# ``HeaderNotifications``) for ``_header_notifications_context``.
+HEADER_NOTIFICATIONS_STATE_KEY = "header_notifications"
+
+
+@dataclass(frozen=True, slots=True)
+class HeaderNotifications:
+    """What the bell in the page header needs: the unread count and the user's announcement setting."""
+
+    unread: int
+    live_announcements: bool
+
+
+async def load_header_notifications(request: Request, db: AsyncSession, user: object) -> None:
+    """Count *user*'s unread notifications for the header bell, once per full page load.
+
+    The same guard as ``load_active_timer``: only a ``GET`` that is not an htmx
+    request renders the header, so everything else skips the query (one
+    ``count`` on the user's own rows). The bell's badge is therefore right
+    without JavaScript on every signed-in page; the component keeps it current
+    from there.
+    """
+    if request.method != "GET" or request.headers.get("hx-request"):
+        return
+    if hasattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY):
+        return
+    from specivo.services.notification_service import NotificationService
+    from specivo.services.notification_writer import live_announcements
+
+    unread = await NotificationService().unread_count(db, user)  # type: ignore[arg-type]
+    state = HeaderNotifications(unread=unread, live_announcements=live_announcements(user))  # type: ignore[arg-type]
+    setattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, state)
+
+
+def header_notifications_read(request: Request, count: int) -> None:
+    """Take *count* rows the page just marked read off the header's unread count.
+
+    For a page that marks notifications read after ``load_header_notifications``
+    has counted them (the issue page does, for the issue's rows), so its badge
+    does not show rows the same response already read.
+    """
+    state = getattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, None)
+    if state is None or count <= 0:
+        return
+    setattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, replace(state, unread=max(0, state.unread - count)))
+
+
+def _header_notifications_context(request: Request) -> dict[str, object]:
+    """Template context processor: ``header_notifications`` for the bell (None when not loaded).
+
+    Named apart from any page variable on purpose: a context processor's keys
+    override the page's own context.
+    """
+    return {"header_notifications": getattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, None)}
 
 
 def _realtime_enabled() -> bool:

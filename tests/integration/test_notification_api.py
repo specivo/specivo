@@ -13,7 +13,7 @@ Covers:
 - ``notification.changed`` is queued once per state change, after commit;
 - ``/partials/notifications/popup/`` and ``/partials/notifications/list/``;
 - opening the issue page marks the issue's unread rows read;
-- the interim inbox page and the dashboard still render the rows.
+- the interim inbox page renders the rows; the dashboard and the header bell say the count.
 """
 
 from __future__ import annotations
@@ -550,7 +550,7 @@ async def test_opening_the_issue_page_marks_its_notifications_read(
     assert realtime_recorder.flush() == []  # nothing left to mark
 
 
-async def test_the_inbox_page_and_the_dashboard_render_the_rows(
+async def test_the_inbox_page_renders_the_rows_and_the_dashboard_the_count(
     auth_client: AsyncClient, db_session: AsyncSession, world: World, reader: User
 ) -> None:
     a1, a2, a3 = world.a_issues
@@ -566,9 +566,13 @@ async def test_the_inbox_page_and_the_dashboard_render_the_rows(
     assert "Maya Chen changed the status" not in page.text
     assert (await auth_client.get("/my/notifications/", params={"state": "bogus"})).status_code == 422
 
+    # The dashboard no longer lists rows for the header; the bell loads them when it opens.
     dashboard = await auth_client.get("/")
     assert dashboard.status_code == 200, dashboard.text
-    assert "Maya Chen assigned this to you" in dashboard.text
+    assert "3 unread notifications" in dashboard.text
+    assert (
+        'class="sp-notif-badge" aria-hidden="true" :hidden="hasNoUnread" x-text="badgeText">3</span>' in dashboard.text
+    )
 
 
 # ---------------------------------------------------------------------------

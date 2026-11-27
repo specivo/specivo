@@ -1,16 +1,24 @@
+// The signed-in user's unread notification count: the header bell
+// (components/notification-bell.js) seeds it from the server-rendered badge
+// and keeps it current; anything else on the page may read it.
 export const notifications = {
         unreadCount: 0,
 
-        async refresh() {
+        /** GET /counts/ -> its total, or null when it could not be read. */
+        async fetchTotal() {
             try {
                 var res = await spFetch('/api/v1/notifications/counts/');
-                if (res.ok) {
-                    var data = await res.json();
-                    this.unreadCount = data.total;
-                }
+                if (!res.ok) return null;
+                var data = await res.json();
+                return typeof data.total === 'number' ? data.total : null;
             } catch (_e) {
-                /* Silently ignore — notifications are non-critical */
+                return null;  /* notifications are non-critical */
             }
+        },
+
+        async refresh() {
+            var total = await this.fetchTotal();
+            if (total !== null) this.unreadCount = total;
         }
     };
 
