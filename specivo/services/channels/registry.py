@@ -27,6 +27,18 @@ def register_channel(channel: NotificationChannel) -> None:
     logger.info("Registered notification channel: %s", key)
 
 
+def register_core_channels() -> None:
+    """Register the built-in channels (e-mail) that are not registered yet.
+
+    Called by the app at start-up and by the Celery worker, which sends the
+    notification mail; safe to call more than once.
+    """
+    from specivo.services.channels.email_channel import EmailChannel
+
+    if "email" not in _channels:
+        register_channel(EmailChannel())
+
+
 def get_channel(key: str) -> NotificationChannel | None:
     return _channels.get(key)
 

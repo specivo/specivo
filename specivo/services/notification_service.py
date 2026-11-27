@@ -1,7 +1,7 @@
 """NotificationService: a user's inbox as the REST API, the HTML fragments and the pages use it.
 
 Rows are written by :mod:`specivo.services.notification_writer` from domain
-events; mail goes through :mod:`specivo.services.notification_mail`. The state
+events; mail goes through :mod:`specivo.services.notification_email`. The state
 operations and their live event (``notification.changed``, queued after
 commit) live in :mod:`specivo.services.notification_store`; rendering in
 :mod:`specivo.services.notification_render`. This service adds what the

@@ -2,7 +2,7 @@
 
 Every string here is lazy: it is translated when it is formatted, in the
 locale active at that moment. The renderer formats in-app sentences in the
-reader's language; :mod:`specivo.services.notification_mail` formats mail once
+reader's language; :mod:`specivo.services.notification_email` formats mail once
 per recipient inside ``recipient_locale``.
 
 Placeholders are named and always stand for a whole value (a name, a list of
@@ -15,7 +15,7 @@ In-app sentences (:mod:`specivo.services.notification_render`):
   locale ("Maya, Ivan and Release bot"), ``{count}``: a number, ``{status}``:
   a status name.
 
-Mail (:mod:`specivo.services.notification_mail`):
+Mail (:mod:`specivo.services.notification_email`):
 
 - ``issue_key``: e.g. "ACME-15", ``issue_subject``: e.g. "Fix login bug",
   ``actor_name``: e.g. "John Doe".
@@ -62,7 +62,9 @@ def ngettext_lazy(singular: str, plural: str) -> LazyPlural:
 # specivo.core.mail_headers), so a mail client threads every mail about one
 # issue together; the *_EMAIL_LEAD line says what happened, first in the body.
 # The *_IN_APP_TITLE strings are the payload title the e-mail channel falls
-# back to; in-app items are rendered from the sentences below.
+# back to; in-app items are rendered from the sentences below. A mail that
+# covers several events of one notification starts with its *_GROUPED
+# sentence below and lists each event with its *_EMAIL_LEAD line.
 
 # --- Assignment ---
 ASSIGNMENT_EMAIL_LEAD = _l("Assigned to you by {actor_name}")
@@ -85,6 +87,10 @@ EMAIL_VIEW_ISSUE = _l("View issue")
 EMAIL_VIEW_COMMENT = _l("View comment")
 # Heads the list of files sent with a comment.
 EMAIL_ATTACHED_FILES = _l("Attached files:")
+# Closes a mail that covers more events than the notification still keeps.
+EMAIL_EARLIER_EVENTS = ngettext_lazy(
+    "{count} earlier event is not shown here.", "{count} earlier events are not shown here."
+)
 
 # --- Password reset ---
 PASSWORD_RESET_EMAIL_SUBJECT = _l("Password reset request")

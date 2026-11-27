@@ -313,7 +313,7 @@ async def issue_moved(
 
 
 async def issue_history_added(
-    session: AsyncSession, issue: Issue, journal: Journal, actor: User | None, kind: str, name: str | None = None
+    session: AsyncSession, issue: Issue, journal: Journal, actor: User | None, kind: str
 ) -> None:
     """``issue.updated`` for a relation or a file recorded in the issue's history (*kind*: the detail property).
 
@@ -324,15 +324,11 @@ async def issue_history_added(
     ``changed``, which is still queued; a comment's files and the second file
     of an upload add nothing.
 
-    *name* is the file name of an ``attachment`` entry: a comment's mail,
-    still queued in this transaction, names its files.
+    A comment's mail names its files from the history entry when it is
+    sent, after commit.
     """
     if is_suppressed(session):
         return
-    if kind == "attachment" and name:
-        from specivo.services import notification_mail
-
-        notification_mail.note_attachment(session, journal.id, name)
     announced: dict[int, dict[str, Any] | None] = session.info.get(_ANNOUNCED_KEY, {})
     if journal.id in announced:
         queued = announced[journal.id]

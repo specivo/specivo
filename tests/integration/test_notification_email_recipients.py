@@ -12,16 +12,17 @@ reach the mail:
 
 The mail is captured at ``send_notification_email.delay`` and then run
 through the task with SMTP mocked, so the checks read the real MIME message.
-Events go through the services or the notification writer and are committed,
-since mail is handed over after commit. Everyone here asked for e-mail about
-field changes, which is off by default.
+Events go through the services or the notification writer and are committed;
+then the e-mail sweeper runs as it would once every delay has passed
+(``sweep_mail``), still under the actor's French request. Everyone here asked
+for e-mail about field changes, which is off by default.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email import message_from_string, policy
 from email.message import EmailMessage
 from unittest.mock import MagicMock, patch
@@ -47,6 +48,7 @@ from specivo.services.domain_events import IssueEvent, IssueSnapshot
 from specivo.services.journal_service import JournalService
 from specivo.services.notification_render import render_notifications
 from specivo.services.notification_writer import write_for_event
+from specivo.testing.notification_email import sweep_mail
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -145,10 +147,16 @@ def _captured() -> Iterator[MagicMock]:
         deactivate()
 
 
-def _messages(delay: MagicMock) -> dict[str, EmailMessage]:
-    """Run each queued mail through the task with SMTP mocked; the parsed messages by recipient."""
+async def _messages(db: AsyncSession, delay: MagicMock) -> dict[str, EmailMessage]:
+    """Send the due mail, run each through the task with SMTP mocked; the parsed messages by recipient."""
     from specivo.tasks.notifications import send_notification_email
 
+    activate("fr")
+    try:
+        with patch("specivo.tasks.notifications.send_notification_email.delay", delay):
+            await sweep_mail(db, later=timedelta(hours=1))
+    finally:
+        deactivate()
     messages: dict[str, EmailMessage] = {}
     for call in delay.call_args_list:
         smtp = MagicMock()
@@ -208,7 +216,7 @@ async def test_each_recipient_reads_their_own_language_and_timezone(db_session: 
     with _captured() as delay:
         await _comment(db_session, world, "Ner looks good")
 
-    messages = _messages(delay)
+    messages = await _messages(db_session, delay)
     thai_text, thai_html = _parts(messages[world.email("thai")])
     english_text, english_html = _parts(messages[world.email("english")])
 
@@ -248,7 +256,7 @@ async def test_language_not_offered_falls_back_to_the_instance_default(
     with _captured() as delay:
         await _status_change(db_session, world)
 
-    text, _html = _parts(_messages(delay)[world.email("english")])
+    text, _html = _parts((await _messages(db_session, delay))[world.email("english")])
     assert text.splitlines()[0] == "อัปเดตโดย Ner Actor"
 
 
@@ -261,7 +269,7 @@ async def test_mentioned_user_gets_a_mention_email(db_session: AsyncSession, wor
     with _captured() as delay:
         await _comment(db_session, world, "Ner please check @ner_mentioned")
 
-    message = _messages(delay)[world.email("mentioned")]
+    message = (await _messages(db_session, delay))[world.email("mentioned")]
     text, _html = _parts(message)
     assert text.splitlines()[0] == "Ner Actor mentioned you"
     assert message["X-Specivo-Event"] == "mention"
@@ -279,7 +287,7 @@ async def test_mention_of_user_who_cannot_see_the_issue_sends_nothing(db_session
     with _captured() as delay:
         await _comment(db_session, world, "Ner ping @ner_outsider")
 
-    assert world.email("outsider") not in _messages(delay)
+    assert world.email("outsider") not in (await _messages(db_session, delay))
     assert await _inbox(db_session, world, "outsider") == []
 
 
@@ -291,15 +299,16 @@ async def test_a_comment_records_every_mention_and_mails_those_who_can_see_the_i
 
     recorded = await db_session.execute(select(Mention.user_id).where(Mention.journal_id == journal.id))
     assert set(recorded.scalars()) == {world.users["mentioned"].id, world.users["outsider"].id}
-    assert world.email("mentioned") in _messages(delay)
-    assert world.email("outsider") not in _messages(delay)
+    messages = await _messages(db_session, delay)
+    assert world.email("mentioned") in messages
+    assert world.email("outsider") not in messages
 
 
 async def test_watcher_who_is_mentioned_gets_one_mail_and_it_is_the_mention(db_session: AsyncSession, world: World):
     with _captured() as delay:
         await _comment(db_session, world, "Ner over to you @ner_watching_mentioned")
 
-    messages = _messages(delay)  # fails on a second mail to the same address
+    messages = await _messages(db_session, delay)  # fails on a second mail to the same address
     assert set(messages) == {world.email(n) for n in ("thai", "english", "watching_mentioned")}
     assert messages[world.email("watching_mentioned")]["X-Specivo-Event"] == "mention"
     assert messages[world.email("english")]["X-Specivo-Event"] == "comment"
@@ -323,7 +332,7 @@ async def test_mention_preferences_are_respected(db_session: AsyncSession, world
     with _captured() as delay:
         await _comment(db_session, world, "Ner see @ner_mentioned and @ner_watching_mentioned")
 
-    messages = _messages(delay)
+    messages = await _messages(db_session, delay)
     assert world.email("mentioned") not in messages
     assert world.email("watching_mentioned") not in messages
     assert world.email("english") in messages
@@ -347,7 +356,7 @@ async def test_comment_endpoint_sends_mentions_once(client: AsyncClient, db_sess
         )
     assert resp.status_code == 201, resp.text
 
-    messages = _messages(delay)
+    messages = await _messages(db_session, delay)
     assert set(messages) == {world.email(n) for n in ("thai", "english", "mentioned", "watching_mentioned")}
     assert messages[world.email("mentioned")]["X-Specivo-Event"] == "mention"
     assert messages[world.email("watching_mentioned")]["X-Specivo-Event"] == "mention"
@@ -362,7 +371,7 @@ async def test_comment_mail_links_to_the_comment(db_session: AsyncSession, world
     with _captured() as delay:
         journal = await _comment(db_session, world, "Ner a comment")
 
-    text, html = _parts(_messages(delay)[world.email("english")])
+    text, html = _parts((await _messages(db_session, delay))[world.email("english")])
     url = f"{APP_URL}/issue/{world.issue.display_key}/#journal-{journal.id}"
     assert f"View comment: {url}" in text
     assert f'href="{url}"' in html
@@ -376,7 +385,7 @@ async def test_update_mail_links_to_the_issue_under_the_stealth_prefix(
     with _captured() as delay:
         await _status_change(db_session, world)
 
-    text, html = _parts(_messages(delay)[world.email("english")])
+    text, html = _parts((await _messages(db_session, delay))[world.email("english")])
     url = f"{APP_URL}/hidden/issue/{world.issue.display_key}/"
     assert f"View issue: {url}" in text
     assert f'href="{url}"' in html
@@ -387,7 +396,7 @@ async def test_local_app_url_still_links(db_session: AsyncSession, world: World,
     with _captured() as delay:
         await _status_change(db_session, world)
 
-    text, _html = _parts(_messages(delay)[world.email("english")])
+    text, _html = _parts((await _messages(db_session, delay))[world.email("english")])
     assert f"http://localhost:8030/issue/{world.issue.display_key}/" in text
 
 
@@ -398,7 +407,7 @@ async def test_unset_app_url_leaves_the_link_out(
     with _captured() as delay:
         await _status_change(db_session, world)
 
-    text, html = _parts(_messages(delay)[world.email("english")])
+    text, html = _parts((await _messages(db_session, delay))[world.email("english")])
     assert "View issue" not in text and "View issue" not in html
     assert "href" not in html
 
@@ -412,7 +421,7 @@ async def test_user_content_is_escaped_in_html_and_kept_in_the_text_part(db_sess
     with _captured() as delay:
         await _comment(db_session, world, 'Ner <img src=x onerror="alert(2)"> & <b>bold</b>')
 
-    message = _messages(delay)[world.email("english")]
+    message = (await _messages(db_session, delay))[world.email("english")]
     assert message.is_multipart()
     assert message.get_content_type() == "multipart/alternative"
     text, html = _parts(message)
@@ -436,4 +445,4 @@ async def test_private_issue_subject_reaches_only_people_who_can_see_it(db_sessi
 
     # Private issues show to members with issues_visibility 'all'; the outsider
     # still watches but gets no mail, so the subject goes nowhere else.
-    assert world.email("outsider") not in _messages(delay)
+    assert world.email("outsider") not in (await _messages(db_session, delay))

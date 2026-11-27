@@ -24,6 +24,8 @@ _RECURRING_BEAT_INTERVAL_SECONDS = int(os.environ.get("RECURRING_TASKS_BEAT_INTE
 
 # Mirrors specivo.core.constants.WEBHOOK_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
+# How often due notification e-mail is sent (delayed mail, and mail whose hand-off at commit was lost).
+_NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
 
@@ -78,6 +80,10 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.webhooks.sweep_webhook_deliveries",
                 "schedule": _WEBHOOK_SWEEP_INTERVAL_SECONDS,
             },
+            "sweep-notification-emails": {
+                "task": "specivo.tasks.notifications.sweep_notification_emails",
+                "schedule": _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS,
+            },
             "sweep-repository-deliveries": {
                 "task": "specivo.tasks.repositories.sweep_repository_deliveries",
                 "schedule": _REPOSITORY_SWEEP_INTERVAL_SECONDS,
@@ -125,7 +131,15 @@ def _bootstrap_worker(**_kwargs) -> None:
     from specivo.core.plugin_manager import bootstrap
 
     bootstrap()
+    _register_channels()
     _warn_about_app_url()
+
+
+def _register_channels() -> None:
+    """Register the e-mail channel: the worker renders and queues notification mail."""
+    from specivo.services.channels.registry import register_core_channels
+
+    register_core_channels()
 
 
 def _warn_about_app_url() -> None:

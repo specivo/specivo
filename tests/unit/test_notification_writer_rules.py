@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 
+from specivo.models.notification import Notification
 from specivo.models.user import User
-from specivo.services import notification_mail
-from specivo.services.notification_mail import IssueMail, build_payload
+from specivo.services.notification_email import IssueMail, MailEvent, build_payload, wants_mail
 from specivo.services.notification_preferences import DEFAULT_CHANNELS, agent_activity, email_delay
 from specivo.services.notification_writer import (
     Candidate,
@@ -28,6 +27,7 @@ def _user(**fields: object) -> User:
         "email": "person@example.com",
         "is_service_account": False,
         "is_anonymous": False,
+        "status": "active",
         "preferences": {},
     }
     return User(**(base | fields))
@@ -98,21 +98,25 @@ def test_service_accounts_and_users_without_an_address_are_never_mailed() -> Non
     assert can_be_mailed(_user())
     assert not can_be_mailed(_user(is_service_account=True))
     assert not can_be_mailed(_user(email=""))
+    assert not can_be_mailed(_user(status="locked"))
+    assert not can_be_mailed(_user(login="$git"))
 
 
-def _mail(**fields: object) -> IssueMail:
+AT = datetime(2026, 11, 6, 14, 5, tzinfo=UTC)
+
+
+def _mail(events: list[MailEvent] | None = None, **fields: object) -> IssueMail:
     base: dict[str, object] = {
         "kind": "mention",
+        "reason": "mentioned",
         "to_email": "person@example.com",
-        "language": "en",
         "timezone": "UTC",
         "issue_id": 7,
         "issue_key": "NWU-7",
         "issue_subject": "NWU subject",
         "project_id": 1,
         "actor_id": 3,
-        "actor_name": "Dana Reed",
-        "occurred_at": datetime(2026, 11, 6, 14, 5, tzinfo=UTC),
+        "events": events if events is not None else [MailEvent(actor_name="Dana Reed", occurred_at=AT)],
     }
     return IssueMail(**(base | fields))  # type: ignore[arg-type]
 
@@ -126,18 +130,73 @@ def test_a_mention_in_a_description_links_to_the_issue() -> None:
 
 
 def test_a_mail_without_an_actor_names_someone() -> None:
-    assert build_payload(_mail(kind="status_change", actor_name=None)).event_text == "Updated by Someone"
+    mail = _mail([MailEvent(actor_name=None, occurred_at=AT)], kind="status_change", reason="watching")
+    assert build_payload(mail).event_text == "Updated by Someone"
 
 
-def test_one_failing_mail_does_not_stop_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
-    channel = MagicMock()
-    channel.is_configured_for_user.return_value = True
-    channel.dispatch.side_effect = [RuntimeError("broker"), None]
-    monkeypatch.setattr(notification_mail, "get_channel", lambda key: channel)
-
-    notification_mail.send([_mail(to_email="a@example.com"), _mail(to_email="b@example.com")])
-
-    assert [c.args[1] for c in channel.dispatch.call_args_list] == [
-        {"email": "a@example.com"},
-        {"email": "b@example.com"},
+def test_a_mail_of_several_comments_leads_with_the_group_and_lists_each() -> None:
+    events = [
+        MailEvent(actor_name="Dana Reed", occurred_at=AT, journal_id=11, comment_text="First NWU note"),
+        MailEvent(actor_name="Lee Park", occurred_at=AT + timedelta(minutes=2), journal_id=12, comment_text="Second"),
+        MailEvent(
+            actor_name="Dana Reed",
+            occurred_at=AT + timedelta(minutes=4),
+            journal_id=13,
+            comment_text="",
+            attachment_names=["trace.log"],
+        ),
     ]
+    payload = build_payload(
+        _mail(events, kind="comment", reason="watching", event_count=3, actor_names=["Dana Reed", "Lee Park"])
+    )
+
+    text = payload.body_text or ""
+    assert text.splitlines()[0] == "3 comments by Dana Reed and Lee Park"
+    assert payload.event_text == "3 comments by Dana Reed and Lee Park"
+    assert "Dana Reed commented (Nov 6, 2026, 14:05 (UTC))" in text
+    assert "Lee Park commented (Nov 6, 2026, 14:07 (UTC))" in text
+    assert text.index("First NWU note") < text.index("Second") < text.index("- trace.log")
+    # The link goes to the first comment the mail covers.
+    assert payload.entity_url is not None and payload.entity_url.endswith("#journal-11")
+    assert "First NWU note" in (payload.body_html or "") and "trace.log" in (payload.body_html or "")
+
+
+def test_a_mail_says_when_it_covers_more_events_than_the_row_keeps() -> None:
+    events = [MailEvent(actor_name="Dana Reed", occurred_at=AT)]
+    text = build_payload(_mail(events, kind="status_change", reason="watching", event_count=4)).body_text or ""
+    assert text.splitlines()[0] == "4 status changes by Someone"
+    assert "3 earlier events are not shown here." in text
+
+
+def test_a_reply_group_says_replies() -> None:
+    events = [
+        MailEvent(actor_name="Dana Reed", occurred_at=AT, journal_id=1, comment_text="a"),
+        MailEvent(actor_name="Dana Reed", occurred_at=AT, journal_id=2, comment_text="b"),
+    ]
+    payload = build_payload(_mail(events, kind="comment", reason="reply", event_count=2, actor_names=["Dana Reed"]))
+    assert payload.event_text == "2 replies to your comment by Dana Reed"
+
+
+@pytest.mark.parametrize(
+    ("read", "done", "email_only", "expected"),
+    [
+        (False, False, False, True),
+        (True, False, False, False),
+        (True, True, False, False),
+        (True, True, True, True),
+    ],
+)
+def test_only_unread_rows_and_email_only_rows_want_mail(read, done, email_only, expected) -> None:
+    row = Notification(
+        read_at=AT if read else None,
+        done_at=AT if done else None,
+        data={"email_only": True} if email_only else {},
+    )
+    assert wants_mail(row) is expected
+
+
+def test_the_email_sweeper_runs_every_minute() -> None:
+    from specivo.tasks import celery_app
+
+    entry = celery_app.conf.beat_schedule["sweep-notification-emails"]
+    assert entry == {"task": "specivo.tasks.notifications.sweep_notification_emails", "schedule": 60}

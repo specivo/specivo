@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -44,6 +45,7 @@ from specivo.services.journal_service import JournalService
 from specivo.services.notification_writer import write_for_event
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.watcher_service import WatcherService
+from specivo.testing.notification_email import sweep_mail
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -141,7 +143,10 @@ def _emails() -> Iterator[MagicMock]:
         yield delay
 
 
-def _emailed(delay: MagicMock) -> set[str]:
+async def _emailed(db: AsyncSession, delay: MagicMock) -> set[str]:
+    """Send the due mail, every delay passed; the addresses mailed."""
+    with patch("specivo.tasks.notifications.send_notification_email.delay", delay):
+        await sweep_mail(db, later=timedelta(hours=1))
     return {call.args[0] for call in delay.call_args_list}
 
 
@@ -192,7 +197,7 @@ async def test_update_on_private_issue_skips_watchers_who_cannot_see_it(db_sessi
         await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == _ids(world, "author", "assignee", "admin")
-    assert _emailed(delay) == _addresses(world, "author", "assignee", "admin")
+    assert await _emailed(db_session, delay) == _addresses(world, "author", "assignee", "admin")
 
 
 async def test_comment_on_private_issue_skips_watchers_who_cannot_see_it(db_session: AsyncSession, world: World):
@@ -202,7 +207,7 @@ async def test_comment_on_private_issue_skips_watchers_who_cannot_see_it(db_sess
         await _comment(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == _ids(world, "author", "assignee", "admin")
-    assert _emailed(delay) == _addresses(world, "author", "assignee", "admin")
+    assert await _emailed(db_session, delay) == _addresses(world, "author", "assignee", "admin")
 
 
 async def test_assignment_to_user_who_cannot_see_the_issue_is_not_notified(db_session: AsyncSession, world: World):
@@ -214,7 +219,7 @@ async def test_assignment_to_user_who_cannot_see_the_issue_is_not_notified(db_se
         await _assigned(db_session, issue, world.users["actor"], world.users["assignee"].id)
 
     assert await _notified(db_session, issue) == set()
-    assert _emailed(delay) == set()
+    assert await _emailed(db_session, delay) == set()
 
 
 async def test_assignment_to_member_who_can_see_the_issue_is_notified(db_session: AsyncSession, world: World):
@@ -226,7 +231,7 @@ async def test_assignment_to_member_who_can_see_the_issue_is_notified(db_session
         await _assigned(db_session, issue, world.users["actor"], world.users["assignee"].id)
 
     assert await _notified(db_session, issue) == _ids(world, "member")
-    assert _emailed(delay) == _addresses(world, "member")
+    assert await _emailed(db_session, delay) == _addresses(world, "member")
 
 
 async def test_assignee_who_lost_membership_gets_no_assignment_or_comment(db_session: AsyncSession, world: World):
@@ -241,7 +246,7 @@ async def test_assignee_who_lost_membership_gets_no_assignment_or_comment(db_ses
         await _comment(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == set()
-    assert _emailed(delay) == set()
+    assert await _emailed(db_session, delay) == set()
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +266,7 @@ async def test_watcher_who_lost_membership_is_skipped_and_notified_again_once_ba
     with _emails() as delay:
         await _status_change(db_session, issue, world.users["actor"])
     assert await _notified(db_session, issue) == set()
-    assert _emailed(delay) == set()
+    assert await _emailed(db_session, delay) == set()
     # Still a watcher, so access coming back restores the notifications.
     assert [u.id for u in await _watchers.list_watchers(db_session, issue)] == [world.users["member"].id]
 
@@ -270,7 +275,7 @@ async def test_watcher_who_lost_membership_is_skipped_and_notified_again_once_ba
     with _emails() as delay:
         await _status_change(db_session, issue, world.users["actor"])
     assert await _notified(db_session, issue) == _ids(world, "member")
-    assert _emailed(delay) == _addresses(world, "member")
+    assert await _emailed(db_session, delay) == _addresses(world, "member")
 
 
 async def test_watchers_without_access_stay_in_the_watcher_list(db_session: AsyncSession, world: World):
@@ -297,7 +302,7 @@ async def test_public_issue_notifies_every_member_and_admin_but_not_outsider_loc
 
     expected = ("author", "assignee", "member", "admin")
     assert await _notified(db_session, issue) == _ids(world, *expected)
-    assert _emailed(delay) == _addresses(world, *expected)
+    assert await _emailed(db_session, delay) == _addresses(world, *expected)
 
 
 async def test_locked_admin_gets_nothing(db_session: AsyncSession, world: World):
@@ -309,7 +314,7 @@ async def test_locked_admin_gets_nothing(db_session: AsyncSession, world: World)
         await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == set()
-    assert _emailed(delay) == set()
+    assert await _emailed(db_session, delay) == set()
 
 
 async def test_deactivated_member_gets_nothing(db_session: AsyncSession, world: World):
