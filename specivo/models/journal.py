@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -63,6 +64,10 @@ class Journal(Base, TimestampMixin):
         Index("idx_journals_created_at_brin", "created_at", postgresql_using="brin"),
         # Composite index for project activity feed (I10 fix)
         Index("idx_journals_project_created", "project_id", "created_at"),
+        # The user foreign keys without an index of their own: deleting a user
+        # clears them (SET NULL). Partial, as most entries hold neither.
+        Index("ix_journals_edited_by_id", "edited_by_id", postgresql_where=text("edited_by_id IS NOT NULL")),
+        Index("ix_journals_resolved_by_id", "resolved_by_id", postgresql_where=text("resolved_by_id IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
