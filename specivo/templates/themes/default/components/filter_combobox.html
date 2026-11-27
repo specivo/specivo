@@ -43,7 +43,7 @@
 
    name      query parameter, e.g. "assigned_to_id"
    label     accessible name of the field, e.g. "Assignee"
-   kind      "user" | "tag" | "version" | "model"
+   kind      "user" | "tag" | "version" | "model" | "project" (GET /api/v1/projects/?q=, the key is the value)
    chip      None, or {value, label, clear_url, [login, display_name, avatar_url, avatar_color], [color]}
    specials  fixed options listed first: [{value, label, [user]}]
    text_name when set, the text field is submitted under this name too, so the

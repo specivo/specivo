@@ -320,9 +320,11 @@ class NotificationStore:
         stmt = select(func.count()).select_from(Notification).where(inbox_clause(user_id), _UNREAD)
         return int((await session.execute(stmt)).scalar_one())
 
-    async def counts(self, session: AsyncSession, user_id: int) -> Counts:
-        """Unread rows in total and per kind, in one query."""
+    async def counts(self, session: AsyncSession, user_id: int, project_ids: tuple[int, ...] | None = None) -> Counts:
+        """Unread rows in total and per kind, in one query; only of *project_ids* when given."""
         stmt = select(Notification.kind, func.count()).where(inbox_clause(user_id), _UNREAD).group_by(Notification.kind)
+        if project_ids is not None:
+            stmt = stmt.where(Notification.project_id.in_(project_ids))
         by_kind = dict.fromkeys(KINDS, 0)
         for kind, count in (await session.execute(stmt)).all():
             by_kind[kind] = int(count)

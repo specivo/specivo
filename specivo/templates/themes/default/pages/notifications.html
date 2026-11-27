@@ -1,4 +1,11 @@
 {% extends "base.html" %}
+{# The notifications page (specivo/web/pages/notifications.py). Works without JavaScript: the tabs, the kind
+   chips, the project field and "load more" are links and a GET form. The notificationInbox component
+   (frontend/js/components/notification-inbox.js) adds the item and bulk actions, "Mark all read" and the
+   live "new notifications" pill; the controls that need it stay hidden until it has started
+   (.sp-notif-inbox-live). Styles: frontend/css/pages/notifications.css; the item base is in header.css. #}
+{% from "pages/notifications/_item.html" import kind_icon %}
+{% from "components/filter_combobox.html" import filter_combobox %}
 
 {% block title %}{% trans %}Notifications{% endtrans %} - {{ brand_name }}{% endblock %}
 
@@ -9,83 +16,115 @@
   <span class="current">{% trans %}Notifications{% endtrans %}</span>
 </div>
 
-<div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-space-xl);">
-  <h1 style="font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 700;">{% trans %}Notifications{% endtrans %}</h1>
-</div>
+<div class="sp-notif-inbox" x-data="notificationInbox"
+     data-state="{{ state }}"
+     data-fragment-url="{{ base }}/partials/notifications/list/?{{ filter_query }}"
+     data-counts-url="{{ base }}/api/v1/notifications/counts/{% if counts_query %}?{{ counts_query }}{% endif %}"
+     data-filter='{{ bulk_filter | tojson }}'
+     data-paged="{{ 'true' if cursor else 'false' }}"
+     data-announce="{{ 'false' if header_notifications and not header_notifications.live_announcements else 'true' }}"
+     data-i18n='{{ inbox_i18n | tojson }}'>
 
-<!-- Filter tabs -->
-<div style="display: flex; gap: var(--sp-space-sm); margin-bottom: var(--sp-space-lg); border-bottom: 2px solid var(--sp-border);">
-  <a href="{{ base }}/my/notifications/"
-     class="btn"
-     style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if state == 'inbox' else 'opacity: 0.6;' }}">
-    {% trans %}Inbox{% endtrans %}
-  </a>
-  <a href="{{ base }}/my/notifications/?state=unread"
-     class="btn"
-     style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if state == 'unread' else 'opacity: 0.6;' }}">
-    {% trans count=unread_count %}Unread (%(count)s){% endtrans %}
-  </a>
-  <a href="{{ base }}/my/notifications/?state=done"
-     class="btn"
-     style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if state == 'done' else 'opacity: 0.6;' }}">
-    {% trans %}Done{% endtrans %}
-  </a>
-</div>
-
-<!-- Notification list -->
-{% if notifications %}
-<div style="display: flex; flex-direction: column; gap: 1px; background: var(--sp-border); border-radius: var(--sp-radius, 8px); overflow: hidden;">
-  {% for notif in notifications %}
-  <div class="card" style="padding: var(--sp-space-md); border-radius: 0; display: flex; align-items: flex-start; gap: var(--sp-space-md); {{ 'background: var(--sp-bg-secondary);' if notif.is_unread else '' }}">
-    <!-- Type icon -->
-    <div style="flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; background: var(--sp-bg-tertiary, var(--sp-bg-secondary)); display: flex; align-items: center; justify-content: center;">
-      {% if notif.kind == 'assignment' %}
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      {% elif notif.kind in ('comment', 'mention') %}
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      {% else %}
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-      {% endif %}
+  <div class="page-header sp-notif-inbox-header">
+    <h1>{% trans %}Notifications{% endtrans %}</h1>
+    <div class="page-header-actions sp-notif-inbox-actions">
+      <button type="button" class="sp-btn sp-btn-ghost sp-notif-inbox-mark-all sp-notif-needs-js"
+              :disabled="busy" @click="markAllRead">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>
+        <span>{% trans %}Mark all read{% endtrans %}</span>
+      </button>
+      <a class="sp-btn sp-btn-ghost sp-notif-settings-link" href="{{ base }}/my/preferences/#notifications">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>{% trans %}Notification settings{% endtrans %}</span>
+      </a>
     </div>
-    <!-- Content -->
-    <div style="flex: 1; min-width: 0;">
-      <div style="font-weight: {{ '600' if notif.is_unread else '400' }}; margin-bottom: 2px;">
-        {% if notif.subject %}<a href="{{ base }}{{ notif.subject.url }}">{{ notif.subject.ref }}</a> {% endif %}{{ notif.title }}
-      </div>
-      {% if notif.subject %}
-      <div style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted);">{{ notif.subject.title }}</div>
-      {% endif %}
-      {% if notif.excerpt %}
-      <div style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-        {{ notif.excerpt }}
-      </div>
-      {% endif %}
-      <div style="font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-top: 4px;">
-        {{ notif.last_event_at | localtime(user.timezone) if notif.last_event_at else '' }}
-      </div>
-    </div>
-    <!-- Read indicator -->
-    {% if notif.is_unread %}
-    <span style="flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--sp-accent); margin-top: 6px;"></span>
-    {% endif %}
   </div>
-  {% endfor %}
-</div>
 
-<!-- Pagination -->
-{% if cursor or next_cursor %}
-<div style="display: flex; justify-content: center; gap: var(--sp-space-md); margin-top: var(--sp-space-xl);">
+  <nav class="filter-tabs sp-notif-tabs" aria-label="{% trans %}Notification state{% endtrans %}">
+    {% for tab in tabs %}
+    <a class="filter-tab{% if tab.state == state %} active{% endif %}" href="{{ base }}{{ tab.url }}" data-notif-tab="{{ tab.state }}"{% if tab.state == state %} aria-current="page"{% endif %}>
+      {{ tab.label }}{% if tab.count is not none %} <span class="sp-notif-tab-count" data-notif-unread-total{% if not tab.count %} hidden{% endif %}><span class="sp-visually-hidden">: </span>{{ tab.count }}</span>{% endif %}
+    </a>
+    {% endfor %}
+  </nav>
+
+  <form method="get" action="{{ base }}/my/notifications/" class="sp-form-row sp-notif-filters" aria-label="{% trans %}Filter notifications{% endtrans %}">
+    {% if state != 'inbox' %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+    {% for k in kinds %}<input type="hidden" name="kind" value="{{ k }}">{% endfor %}
+    {% if issue_ref %}<input type="hidden" name="issue_ref" value="{{ issue_ref }}">{% endif %}
+    <div class="sp-form-field sp-notif-kind-field">
+      <span class="filter-label" id="sp-notif-kind-label">{% trans %}Kind{% endtrans %}</span>
+      <ul class="sp-notif-chips" aria-labelledby="sp-notif-kind-label">
+        {% for chip in kind_chips %}
+        <li>
+          <a class="sp-notif-chip sp-notif-kind-{{ chip.kind | replace('_', '-') }}{% if chip.kind in ('mention', 'assignment') %} sp-notif-direct{% endif %}{% if chip.active %} sp-notif-chip-active{% endif %}"
+             href="{{ base }}{{ chip.url }}" data-notif-chip="{{ chip.kind }}"{% if chip.active %} aria-current="true"{% endif %}>
+            <span class="sp-notif-chip-icon">{{ kind_icon(chip.kind) }}</span>
+            <span class="sp-notif-chip-label">{{ chip.label }}</span>
+            <span class="sp-notif-chip-count" data-notif-kind-count="{{ chip.kind }}"{% if not chip.count %} hidden{% endif %}><span class="sp-visually-hidden">, {% trans %}unread:{% endtrans %} </span>{{ chip.count }}</span>
+          </a>
+        </li>
+        {% endfor %}
+        {% if clear_kinds_url %}
+        <li><a class="sp-notif-chip-clear" href="{{ base }}{{ clear_kinds_url }}">{% trans %}All kinds{% endtrans %}</a></li>
+        {% endif %}
+      </ul>
+    </div>
+    <div class="sp-form-field sp-notif-project-field">
+      {% if project_chip %}<span class="filter-label">{% trans %}Project{% endtrans %}</span>
+      {% else %}<label class="filter-label" for="sp-notif-project">{% trans %}Project{% endtrans %}</label>{% endif %}
+      {{ filter_combobox("project_key", _("Project"), _("All projects"), base ~ "/api/v1/projects/", "project", chip=project_chip, text_name="project", input_id="sp-notif-project") }}
+    </div>
+    {% if issue_ref %}
+    <div class="sp-form-field">
+      <span class="filter-label">{% trans %}Issue{% endtrans %}</span>
+      <span class="sp-filter-chip" data-filter-chip="issue_ref">
+        <span class="sp-filter-chip-label">{{ issue_ref }}</span>
+        <a href="{{ base }}{{ clear_issue_url }}" class="sp-filter-chip-clear" aria-label="{% trans %}Clear the issue filter{% endtrans %}" title="{% trans %}Clear the issue filter{% endtrans %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </a>
+      </span>
+    </div>
+    {% endif %}
+    <noscript><button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button></noscript>
+  </form>
+
+  {% include "components/_live_status.html" %}
+
+  {# The bulk form owns the item checkboxes (form="sp-notif-bulk"); it is never submitted. #}
+  <form id="sp-notif-bulk" class="sp-notif-bulk-form"></form>
+
+  <div class="sp-notif-toolbar sp-notif-needs-js" @change="onSelectAllChange" role="group" aria-label="{% trans %}Selected notifications{% endtrans %}">
+    <label class="sp-notif-select-all">
+      <input type="checkbox" form="sp-notif-bulk" data-select-all="ids" x-ref="selectAll">
+      <span>{% trans %}Select all on this page{% endtrans %}</span>
+    </label>
+    <div class="sp-notif-bulk-actions" x-cloak x-show="hasSelection">
+      <span class="sp-notif-selected" x-text="selectedText"></span>
+      {% if state == 'done' %}
+      <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" data-notif-bulk="undone" :disabled="busy" @click="bulkAction">{% trans %}Move to inbox{% endtrans %}</button>
+      {% else %}
+      <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" data-notif-bulk="read" :disabled="busy" @click="bulkAction">{% trans %}Mark read{% endtrans %}</button>
+      <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" data-notif-bulk="done" :disabled="busy" @click="bulkAction">{% trans %}Done{% endtrans %}</button>
+      {% endif %}
+      <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm sp-notif-clear-selection" @click="clearSelection">{% trans %}Clear selection{% endtrans %}</button>
+    </div>
+  </div>
+
+  <p class="sp-notif-inbox-error" role="status" x-cloak x-show="hasError" x-text="error"></p>
+  <div class="sp-visually-hidden" aria-live="polite" x-text="announcement"></div>
+
+  <div class="sp-notif-pill-row" x-cloak x-show="hasPending">
+    <button type="button" class="sp-notif-new-pill" @click="showNew" x-text="pillText"></button>
+  </div>
+
   {% if cursor %}
-  <a href="{{ base }}/my/notifications/?{{ first_query }}" class="sp-btn sp-btn-ghost">{% trans %}Newest{% endtrans %}</a>
+  <p class="sp-notif-paged"><a href="{{ base }}{{ first_page_url }}">{% trans %}Back to the newest{% endtrans %}</a></p>
   {% endif %}
-  {% if next_cursor %}
-  <a href="{{ base }}/my/notifications/?{{ next_query }}" class="sp-btn sp-btn-ghost">{% trans %}Next{% endtrans %}</a>
-  {% endif %}
+
+  <div class="sp-notif-feed" x-ref="feed" @click="onFeedClick" @change="onFeedChange"
+       @mouseenter="hold" @mouseleave="release" @focusin="hold" @focusout="releaseOnBlur">
+    {% include "pages/notifications/_list.html" %}
+  </div>
 </div>
-{% endif %}
-{% else %}
-<div class="card" style="padding: var(--sp-space-xl); text-align: center; color: var(--sp-text-muted);">
-  {% trans %}No notifications.{% endtrans %}
-</div>
-{% endif %}
 {% endblock %}

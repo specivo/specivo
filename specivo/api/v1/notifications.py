@@ -159,9 +159,16 @@ async def list_notifications(
 async def notification_counts(
     db: DbSession,
     current_user: User = Depends(get_current_user),
+    project_key: str | None = Query(None, max_length=50),
 ) -> NotificationCountsOut:
-    """Unread notifications in total and per kind (every kind listed, zero included)."""
-    counts = await _notification_service.counts(db, current_user)
+    """Unread notifications in total and per kind (every kind listed, zero included).
+
+    With ``project_key``, only that project's (a project the caller cannot see is a 404).
+    """
+    project_ids = None
+    if project_key:
+        project_ids = (await _notification_service.build_filter(db, current_user, project_key=project_key)).project_ids
+    counts = await _notification_service.counts(db, current_user, project_ids)
     return NotificationCountsOut(total=counts.total, by_kind=counts.by_kind)
 
 

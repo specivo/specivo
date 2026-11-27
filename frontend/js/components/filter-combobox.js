@@ -9,7 +9,8 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
 
    Config (from the template):
      endpoint   search URL; receives q, offset and limit, answers a JSON list
-     kind       'user' | 'tag' | 'version' | 'model' — how a row is shaped and drawn
+     kind       'user' | 'tag' | 'version' | 'model' | 'project' — how a row is
+                shaped and drawn
      listId     id of the listbox element (option ids derive from it)
      specials   fixed options listed first, e.g. Unassigned / Me / No release:
                 [{value, label, user?}]
@@ -122,6 +123,18 @@ export function filterCombobox(config) {
 
         _row(item) {
             if (this.kind === 'user') return this._userRow(item, item.id, '');
+            if (this.kind === 'project') {
+                // GET /api/v1/projects/?q=: the key is the value, the name the label.
+                return {
+                    key: 'v-' + item.key,
+                    value: String(item.key),
+                    label: item.name,
+                    secondary: item.key,
+                    isUser: false,
+                    color: '',
+                    special: false
+                };
+            }
             if (this.kind === 'issue') {
                 return {
                     key: 'v-' + item.key,

@@ -23,6 +23,7 @@ from specivo.web.pages.hermes_receivers import router as hermes_receiver_pages
 from specivo.web.pages.issue_agents import router as issue_agent_pages
 from specivo.web.pages.issues import router as issue_pages
 from specivo.web.pages.issues import short_router as issue_short_pages
+from specivo.web.pages.notifications import router as notification_pages
 from specivo.web.pages.projects import router as project_pages
 from specivo.web.pages.recurring import router as recurring_pages
 from specivo.web.pages.search import router as search_pages
@@ -38,6 +39,7 @@ from specivo.web.partials.notifications import router as notification_partials
 web_router = APIRouter(include_in_schema=False)
 
 web_router.include_router(dashboard_pages)
+web_router.include_router(notification_pages)
 web_router.include_router(auth_pages)
 web_router.include_router(sso_pages)
 web_router.include_router(connected_account_pages)

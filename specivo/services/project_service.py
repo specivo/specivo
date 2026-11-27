@@ -441,14 +441,25 @@ class ProjectService:
         user: User,
         offset: int = 0,
         limit: int = 50,
+        query: str | None = None,
     ) -> tuple[list[Project], int]:
-        """List the projects ``require_project_access`` admits for *user*."""
+        """List the projects ``require_project_access`` admits for *user*.
+
+        A non-empty *query* is a case-insensitive substring match on the key or
+        the name (the project filter fields search with it).
+        """
         count_stmt = select(func.count()).select_from(Project)
-        stmt = select(Project).order_by(Project.name).offset(offset).limit(limit)
+        stmt = select(Project).order_by(Project.name, Project.id).offset(offset).limit(limit)
         accessible = await self.accessible_projects_clause(session, user)
         if accessible is not None:
             count_stmt = count_stmt.where(accessible)
             stmt = stmt.where(accessible)
+        q = (query or "").strip()
+        if q:
+            pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            matches = or_(Project.key.ilike(pattern, escape="\\"), Project.name.ilike(pattern, escape="\\"))
+            count_stmt = count_stmt.where(matches)
+            stmt = stmt.where(matches)
 
         total = (await session.execute(count_stmt)).scalar_one()
         projects = (await session.execute(stmt)).scalars().all()
