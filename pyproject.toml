@@ -209,6 +209,18 @@ ignore_imports = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "Only the realtime package uses the hub and the broker"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "specivo.core", "specivo.models", "specivo.schemas", "specivo.services", "specivo.tasks",
+    "specivo.importers", "specivo.api", "specivo.web", "specivo.mcp", "specivo.scim", "specivo.cli",
+    "specivo.hooks", "specivo.ops", "specivo.testing",
+]
+# Producers use specivo.realtime.publisher (publish, publish_now) only.
+forbidden_modules = ["specivo.realtime.hub", "specivo.realtime.broker", "specivo.realtime.topics"]
+
+[[tool.importlinter.contracts]]
 name = "Core does not depend on entry points"
 type = "forbidden"
 allow_indirect_imports = true

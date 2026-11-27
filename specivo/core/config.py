@@ -301,6 +301,31 @@ class Settings(BaseSettings):
     smtp_timeout: int = 30
     webhook_timeout: int = 30
 
+    # Live updates over WebSockets (``specivo.realtime``). Off: the ticket
+    # endpoint answers 404 and browsers poll the notification counts instead.
+    realtime_enabled: bool = True
+    # Connections one API process accepts; more handshakes are closed with 1013.
+    realtime_max_connections: int = Field(default=1000, ge=1)
+    # Connections per user; the oldest is closed with 4409 when another opens.
+    realtime_max_connections_per_user: int = Field(default=10, ge=1)
+    # Sockets per client address that have not authenticated yet.
+    realtime_max_unauthenticated_per_ip: int = Field(default=20, ge=1)
+    # Subscriptions one connection may hold; more are refused with ``limit``.
+    realtime_max_subscriptions: int = Field(default=50, ge=1)
+    # Largest inbound message in bytes; a bigger one closes the socket with 4400.
+    realtime_max_message_bytes: int = Field(default=4096, ge=256)
+    # Inbound messages allowed per window; more close the socket with 4429.
+    realtime_inbound_messages: int = Field(default=20, ge=1)
+    realtime_inbound_window_seconds: int = Field(default=10, ge=1)
+    # Envelopes waiting for one connection; a full queue closes it with 4408.
+    realtime_send_queue_size: int = Field(default=100, ge=1)
+    # Ticket requests per user and minute; more get 429.
+    realtime_ticket_rate_limit_per_minute: int = Field(default=30, ge=1)
+    # Seconds between pings; a connection that misses two pongs is closed.
+    realtime_heartbeat_seconds: float = Field(default=25.0, gt=0)
+    # A subscription's grant older than this is resolved again before delivery.
+    realtime_grant_ttl_seconds: float = Field(default=300.0, gt=0)
+
     # Incoming repository webhooks (``/hooks/{provider}/{public_id}/``): the
     # largest body accepted, and requests per minute per integration and, for
     # hook URLs that match no integration, per client address.
