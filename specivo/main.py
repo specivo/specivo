@@ -262,11 +262,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     get_metadata_target_registry()
 
     # Register notification channels
-    from specivo.services.channels.email_channel import EmailChannel
-    from specivo.services.channels.registry import get_channel, register_channel
+    from specivo.services.channels.registry import register_core_channels
 
-    if get_channel("email") is None:
-        register_channel(EmailChannel())
+    register_core_channels()
 
     _plugin_manager = pm
 

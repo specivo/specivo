@@ -331,7 +331,7 @@ class JournalService:
                 new_value=filename,
             )
         )
-        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL, name=filename)
+        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL)
         return journal
 
     async def upload_journal(self, session: AsyncSession, issue: Issue, user: User, journal_id: int) -> Journal | None:

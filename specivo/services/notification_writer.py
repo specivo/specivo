@@ -44,8 +44,9 @@ For one event:
    lock in one global order (``notification_store.lock_user_groups``);
 7. ``email_due_at`` is set when the e-mail channel is on: now for a direct
    row, now plus the user's ``email_delay_minutes`` otherwise (the earlier
-   time wins when the row already had one); the mail itself is handed to
-   :mod:`specivo.services.notification_mail`, sent after commit;
+   time wins when the row already had one); rows already due (direct ones)
+   are handed to :mod:`specivo.services.notification_email` after commit,
+   the rest wait for its sweeper;
 8. ``notification.changed`` (``created`` or ``updated``) is queued on each
    recipient's user topic.
 
@@ -90,7 +91,8 @@ from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
-from specivo.services import notification_mail
+from specivo.services import notification_email
+from specivo.services.notification_email import EMAIL_ONLY_KEY
 from specivo.services.notification_preferences import agent_activity, email_delay, resolve_channels
 from specivo.services.notification_store import UPSERT_MERGED_DATA, lock_user_groups
 
@@ -158,6 +160,7 @@ class WrittenRow:
     id: int
     user_id: int
     inserted: bool
+    email_due_at: datetime | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +190,7 @@ def agent_filter_allows(user: User, category: str) -> bool:
 
 def can_be_mailed(user: User) -> bool:
     """Service accounts and users without an address never get mail."""
-    return not user.is_service_account and bool(user.email)
+    return notification_email.can_be_mailed(user)
 
 
 def _attr_changes(event: IssueEvent) -> list[tuple[str, str | None, str | None]]:
@@ -256,7 +259,6 @@ async def _write(session: AsyncSession, event: IssueEvent) -> None:
     journal_id = journal.id if journal is not None else None
     actor_id = actor.id if actor is not None else None
     rows: list[RowSpec] = []
-    mails: list[notification_mail.IssueMail] = []
     for user in users:
         candidate = chosen[user.id]
         category = category_for(candidate.kind, candidate.reason)
@@ -269,7 +271,6 @@ async def _write(session: AsyncSession, event: IssueEvent) -> None:
         email_due_at = None
         if email:
             email_due_at = now if category == NotificationCategory.DIRECT else now + email_delay(user)
-            mails.append(_mail(event, user, candidate.kind, now))
         rows.append(
             RowSpec(
                 user_id=user.id,
@@ -295,8 +296,10 @@ async def _write(session: AsyncSession, event: IssueEvent) -> None:
                 payload={"reason": "created" if row.inserted else "updated", "notification_id": row.id},
             ),
         )
-    for mail in mails:
-        notification_mail.queue_mail(session, mail)
+    # Due now (a direct request, or a pending mail merged into): mailed right after commit.
+    notification_email.queue_due(
+        session, (row.id for row in written if row.email_due_at is not None and row.email_due_at <= now)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -466,7 +469,8 @@ async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[Wr
     kept), puts the actor first in ``data.actor_ids``, takes the latest
     journal, actor and time, keeps the stronger reason and the earlier
     pending ``email_due_at``. A row written done (in-app off, e-mail on)
-    never merges. At most one row per user and group per call.
+    never merges, and is flagged ``email_only`` in ``data`` so the e-mail
+    sweeper still mails it. At most one row per user and group per call.
     """
     if not rows:
         return []
@@ -487,6 +491,7 @@ async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[Wr
                     event_entry(journal_id=row.journal_id, actor_id=row.actor_id, at=row.at, changes=row.changes)
                 ],
                 "actor_ids": [row.actor_id] if row.actor_id is not None else [],
+                **({EMAIL_ONLY_KEY: True} if row.done else {}),
             },
             "last_event_at": row.at,
             "email_due_at": row.email_due_at,
@@ -515,30 +520,11 @@ async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[Wr
             "data": UPSERT_MERGED_DATA,
             "updated_at": func.now(),
         },
-    ).returning(Notification.id, Notification.user_id, literal_column("(xmax = 0)").label("inserted"))
+    ).returning(
+        Notification.id,
+        Notification.user_id,
+        literal_column("(xmax = 0)").label("inserted"),
+        Notification.email_due_at,
+    )
     result = await session.execute(upsert)
-    return [WrittenRow(int(rid), int(uid), bool(inserted)) for rid, uid, inserted in result.all()]
-
-
-def _mail(event: IssueEvent, user: User, kind: str, now: datetime) -> notification_mail.IssueMail:
-    issue = event.issue
-    journal = event.journal
-    # A comment, or a mention in a comment (not one in a description).
-    with_comment = journal is not None and (
-        kind == NotificationKind.COMMENT or (kind == NotificationKind.MENTION and bool(journal.notes))
-    )
-    return notification_mail.IssueMail(
-        kind=kind,
-        to_email=user.email,
-        language=user.language,
-        timezone=user.timezone,
-        issue_id=issue.id,
-        issue_key=issue.display_key,
-        issue_subject=issue.subject,
-        project_id=issue.project_id,
-        actor_id=event.actor.id if event.actor is not None else None,
-        actor_name=event.actor.display_name if event.actor is not None else None,
-        occurred_at=now,
-        journal_id=journal.id if with_comment and journal is not None else None,
-        comment_text=(journal.notes or "") if with_comment and journal is not None else None,
-    )
+    return [WrittenRow(int(rid), int(uid), bool(inserted), due) for rid, uid, inserted, due in result.all()]

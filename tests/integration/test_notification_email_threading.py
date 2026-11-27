@@ -3,12 +3,15 @@
 Covers:
 - assign, update and comment by three different actors: the recipient's three
   mails share Subject and References, have different Message-IDs and the
-  matching X-Specivo-Event; no actor receives mail about their own action
+  matching X-Specivo-Event; no actor receives mail about their own action.
+  The assignment is mailed right after commit, the status change and the
+  comment by the sweeper once their delay has passed
 - an issue subject with CR/LF is sent sanitised and adds no Bcc header
 """
 
 from __future__ import annotations
 
+from datetime import timedelta
 from email import message_from_string, policy
 from email.message import EmailMessage
 from unittest.mock import MagicMock, patch
@@ -22,6 +25,7 @@ from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.notification import NotificationPreference
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.testing.notification_email import deliver_handed_over, sweep_mail, wait_for_hand_offs
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
@@ -29,6 +33,9 @@ from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
 pytestmark = pytest.mark.integration
 
 _DELAY = "specivo.tasks.notifications.send_notification_email.delay"
+_HANDOFF = "specivo.tasks.notifications.deliver_notification_emails.delay"
+# Past every e-mail delay (60 minutes at most).
+LATER = timedelta(hours=1)
 
 
 async def _login(client: AsyncClient, login: str) -> dict[str, str]:
@@ -158,13 +165,17 @@ async def test_assign_update_comment_thread_together(
     assert resp.status_code in (200, 201), resp.text
 
     sent: list[EmailMessage] = []
-    with patch(_DELAY) as delay:
+    with patch(_DELAY) as delay, patch(_HANDOFF) as handoff:
         resp = await client.patch(
             f"/api/v1/issues/{key}/",
             json={"assigned_to_id": recipient.id, "lock_version": issue["lock_version"]},
             headers=as_assigner,
         )
         assert resp.status_code == 200, resp.text
+        # An assignment is a direct request: handed over at commit, no delay.
+        wait_for_hand_offs()
+        assert handoff.call_count == 1
+        await deliver_handed_over(db_session, handoff)
     assert all(call.args[0] != assigner.email for call in delay.call_args_list)
     sent += [m for m in _render(delay) if m["To"] == recipient.email]
 
@@ -175,12 +186,15 @@ async def test_assign_update_comment_thread_together(
             headers=as_updater,
         )
         assert resp.status_code == 200, resp.text
+        assert await sweep_mail(db_session) == 0  # not yet: changes are mailed after the delay
+        await sweep_mail(db_session, later=LATER)
     assert all(call.args[0] != updater.email for call in delay.call_args_list)
     sent += [m for m in _render(delay) if m["To"] == recipient.email]
 
     with patch(_DELAY) as delay:
         resp = await client.post(f"/api/v1/issues/{key}/journals/", json={"notes": "Looks good"}, headers=as_commenter)
         assert resp.status_code == 201, resp.text
+        await sweep_mail(db_session, later=LATER)
     assert all(call.args[0] != commenter.email for call in delay.call_args_list)
     sent += [m for m in _render(delay) if m["To"] == recipient.email]
 
@@ -226,6 +240,7 @@ async def test_crafted_subject_is_sanitised(
             headers=as_assigner,
         )
         assert resp.status_code == 200, resp.text
+        await sweep_mail(db_session)
     [msg] = _render(delay)
     assert msg["Bcc"] is None
     assert msg["Subject"] == f"[{issue['key']}] Fix login Bcc: x@example.com"

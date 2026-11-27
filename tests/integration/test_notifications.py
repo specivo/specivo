@@ -9,6 +9,7 @@ Covers:
 
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -20,6 +21,7 @@ from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.notification import NotificationPreference
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.testing.notification_email import sweep_mail
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
@@ -170,6 +172,7 @@ async def test_email_queued_on_assignment(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 200, resp.text
+        await sweep_mail(db_session, later=timedelta(hours=1))
         # Celery task should have been called with second_user's email
         assert mock_delay.called
         call_args = mock_delay.call_args
@@ -216,6 +219,7 @@ async def test_email_queued_on_comment(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 201, resp.text
+        await sweep_mail(db_session, later=timedelta(hours=1))
         assert mock_delay.called
         # Gather all emails that were queued
         all_to_emails = [call.args[0] for call in mock_delay.call_args_list]
@@ -262,6 +266,7 @@ async def test_no_email_when_preference_disabled(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 200, resp.text
+        await sweep_mail(db_session, later=timedelta(hours=1))
         # No email should have been queued for second_user
         all_to_emails = [call.args[0] for call in mock_delay.call_args_list]
         assert second_user.email not in all_to_emails
@@ -298,5 +303,6 @@ async def test_assignment_no_self_notify(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 200, resp.text
+        await sweep_mail(db_session, later=timedelta(hours=1))
         # No notification email should be sent
         mock_delay.assert_not_called()

@@ -33,12 +33,13 @@ from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.watcher import Watcher
 from specivo.realtime.envelope import MessageType
-from specivo.services import notification_mail
+from specivo.services import notification_email
 from specivo.services.domain_events import IssueEvent, IssueSnapshot
 from specivo.services.journal_service import JournalService
 from specivo.services.notification_store import NotificationStore
 from specivo.services.notification_writer import write_for_event
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.notification_email import wait_for_hand_offs
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -46,6 +47,7 @@ from tests.factories.user import ServiceAccountFactory, UserFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
 
+HANDOFF = "specivo.tasks.notifications.deliver_notification_emails.delay"
 NAMES = ("actor", "author", "assignee", "watcher", "mentioned", "outsider", "reader", "agent", "other")
 
 
@@ -393,15 +395,12 @@ async def test_the_writer_publishes_created_then_updated(db_session, w, realtime
 
 async def test_a_rollback_leaves_no_rows_and_publishes_nothing(db_session, w, realtime_recorder):
     issue_id = w.issue.id
-    undo = _install_email_channel()
-    try:
-        with patch("specivo.tasks.notifications.send_notification_email.delay") as delay:
-            await _comment(db_session, w, mentioned=("mentioned",))
-            assert await _rows(db_session, w)
-            await db_session.rollback()
-            await db_session.commit()
-    finally:
-        undo()
+    with patch(HANDOFF) as delay:
+        await _comment(db_session, w, mentioned=("mentioned",))
+        assert await _rows(db_session, w)
+        await db_session.rollback()
+        await db_session.commit()
+        wait_for_hand_offs()
 
     left = await db_session.scalar(
         select(func.count()).select_from(Notification).where(Notification.issue_id == issue_id)
@@ -521,55 +520,44 @@ async def test_agent_activity_does_not_filter_people(db_session, w):
 # ---------------------------------------------------------------------------
 
 
-async def test_mail_is_handed_over_after_commit_and_names_files_added_later(db_session, w):
-    notification_mail_channel = _install_email_channel()
-    with patch("specivo.tasks.notifications.send_notification_email.delay") as delay:
-        journal = await JournalService().add_comment(db_session, w.issue, w.users["actor"], "NWR with a file")
-        await JournalService().record_attachment_added(
-            db_session, w.issue, w.users["actor"], 1, "trace.log", journal=journal
-        )
-        delay.assert_not_called()  # nothing leaves before commit
+async def test_rows_due_now_are_handed_over_after_commit(db_session, w):
+    with patch(HANDOFF) as handoff:
+        await _comment(db_session, w, mentioned=("mentioned",))
+        handoff.assert_not_called()  # nothing leaves before commit
         await db_session.commit()
+        wait_for_hand_offs()
 
-    to = {call.args[0]: call.args for call in delay.call_args_list}
-    assert set(to) == {w.users[n].email for n in ("author", "assignee", "watcher")}
-    assert "trace.log" in to[w.users["watcher"].email][3]
-    notification_mail_channel()
-
-
-def _install_email_channel():
-    """Register the e-mail channel for this test (the app registers it at start-up); returns the undo."""
-    from specivo.services.channels import registry
-    from specivo.services.channels.email_channel import EmailChannel
-
-    had = registry.get_channel("email")
-    if had is None:
-        registry.register_channel(EmailChannel())
-
-    def undo() -> None:
-        if had is None:
-            registry._channels.pop("email", None)
-
-    return undo
+    # Only the mention is due now; the comments of the watchers wait for their delay.
+    [mention] = [r for r in await _rows(db_session, w) if r.user_id == w.id("mentioned")]
+    assert [call.args[0] for call in handoff.call_args_list] == [[mention.id]]
 
 
 async def test_a_mail_problem_never_fails_the_commit(db_session, w):
-    undo = _install_email_channel()
-    try:
-        with patch("specivo.tasks.notifications.send_notification_email.delay", side_effect=RuntimeError("broker")):
-            await _comment(db_session, w)
-            await db_session.commit()
-    finally:
-        undo()
+    with patch(HANDOFF, side_effect=RuntimeError("broker")) as handoff:
+        await _comment(db_session, w, mentioned=("mentioned",))
+        await db_session.commit()
+        wait_for_hand_offs()
+    assert handoff.call_count == 1
     assert await _rows(db_session, w)
 
 
 async def test_queued_mail_is_dropped_on_rollback(db_session, w):
-    await _comment(db_session, w)
-    assert db_session.info.get(notification_mail._PENDING_KEY)
+    await _comment(db_session, w, mentioned=("mentioned",))
+    assert db_session.info.get(notification_email._PENDING_KEY)
     await db_session.rollback()
 
-    assert not db_session.info.get(notification_mail._PENDING_KEY)
+    assert not db_session.info.get(notification_email._PENDING_KEY)
+
+
+async def test_a_mail_queued_in_a_rolled_back_savepoint_is_dropped(db_session, w):
+    await _comment(db_session, w, mentioned=("mentioned",))
+    kept = list(db_session.info[notification_email._PENDING_KEY])
+    savepoint = await db_session.begin_nested()
+    await _comment(db_session, w, by="author", mentioned=("watcher",))
+    assert len(db_session.info[notification_email._PENDING_KEY]) > len(kept)
+    await savepoint.rollback()
+
+    assert db_session.info[notification_email._PENDING_KEY] == kept
 
 
 # ---------------------------------------------------------------------------

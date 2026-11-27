@@ -2,11 +2,19 @@
 {% block content %}
 <p><strong>{{ lead }}</strong><br><span style="color: #666; font-size: 13px;">{{ occurred_at }}</span></p>
 <p><strong>{{ issue_key }}</strong> {{ issue_subject }}</p>
-{% if comment_text %}
-<blockquote style="margin: 0 0 1em; padding: 0 0 0 12px; border-left: 3px solid #ddd; white-space: pre-wrap;">{{ comment_text }}</blockquote>
+{% for event in events %}
+{% if several %}
+<p style="margin: 1em 0 0.25em;">{{ event.lead }} <span style="color: #666; font-size: 13px;">{{ event.occurred_at }}</span></p>
 {% endif %}
-{% if attachment_names %}
-<p style="margin: 0 0 1em;">{{ attachments_label }}<br>{% for name in attachment_names %}{{ name }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+{% if event.comment_text %}
+<blockquote style="margin: 0 0 1em; padding: 0 0 0 12px; border-left: 3px solid #ddd; white-space: pre-wrap;">{{ event.comment_text }}</blockquote>
+{% endif %}
+{% if event.attachment_names %}
+<p style="margin: 0 0 1em;">{{ attachments_label }}<br>{% for name in event.attachment_names %}{{ name }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+{% endif %}
+{% endfor %}
+{% if omitted %}
+<p style="color: #666; font-size: 13px;">{{ omitted }}</p>
 {% endif %}
 {% if url %}
 <p><a href="{{ url }}" style="display: inline-block; padding: 8px 16px; background-color: #2563EB; color: #ffffff; text-decoration: none; border-radius: 4px;">{{ link_label }}</a></p>

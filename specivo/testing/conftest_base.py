@@ -238,16 +238,26 @@ def _no_realtime_redis():
 def _no_notification_mail_queue():
     """Keep notification mail off the Celery broker unless a test patches the task itself (autouse where imported).
 
-    The notification writer queues a mail after every committed comment or
-    assignment that reaches someone, whoever wrote it, and the rollback
-    fixture's ``commit()`` sends it, so without this such tests would push
-    tasks to the shared test Redis. A test that patches
-    ``send_notification_email.delay`` itself takes precedence inside its patch.
+    The notification writer hands every committed mention, assignment or
+    reply that reaches someone to ``deliver_notification_emails`` after
+    commit, and the rollback fixture's ``commit()`` triggers that, so without
+    this such tests would push tasks to the shared test Redis. Mail sent by
+    other code goes through ``send_notification_email.delay``. A test that
+    patches either itself takes precedence inside its patch.
     """
     from unittest.mock import MagicMock, patch
 
-    with patch("specivo.tasks.notifications.send_notification_email.delay", MagicMock()):
-        yield
+    from specivo.services.notification_email import wait_for_hand_offs
+
+    with (
+        patch("specivo.tasks.notifications.send_notification_email.delay", MagicMock()),
+        patch("specivo.tasks.notifications.deliver_notification_emails.delay", MagicMock()),
+    ):
+        try:
+            yield
+        finally:
+            # The hand-off runs on a thread: let it finish while the patch is still in place.
+            wait_for_hand_offs()
 
 
 @pytest.fixture

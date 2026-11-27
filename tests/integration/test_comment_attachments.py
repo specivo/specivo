@@ -14,6 +14,7 @@ Editing takes ``edit_notes``, or ``edit_own_notes`` on one's own comment.
 from __future__ import annotations
 
 import io
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,8 +40,9 @@ from specivo.services import attachment_service
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.comment_service import CommentService
 from specivo.services.journal_service import JournalService
-from specivo.services.notification_mail import IssueMail, build_payload
+from specivo.services.notification_email import IssueMail, MailEvent, build_payload
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.notification_email import sweep_mail
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -243,19 +245,23 @@ async def test_commenting_with_files_takes_add_issue_notes(
 async def test_the_mail_names_the_files(db_session: AsyncSession, issue: Issue) -> None:
     mail = IssueMail(
         kind="comment",
+        reason="watching",
         to_email="reader@example.com",
-        language="en",
         timezone="UTC",
         issue_id=issue.id,
         issue_key=issue.display_key,
         issue_subject=issue.subject,
         project_id=issue.project_id,
         actor_id=None,
-        actor_name="Dana Reed",
-        occurred_at=utcnow(),
-        journal_id=1,
-        comment_text="",
-        attachment_names=["crash.log", "screen.png"],
+        events=[
+            MailEvent(
+                actor_name="Dana Reed",
+                occurred_at=utcnow(),
+                journal_id=1,
+                comment_text="",
+                attachment_names=["crash.log", "screen.png"],
+            )
+        ],
     )
 
     payload = build_payload(mail)
@@ -275,7 +281,9 @@ async def test_a_comment_with_files_mails_the_watchers_with_the_file_names(
 
     with patch("specivo.tasks.notifications.send_notification_email.delay") as delay:
         created = await _post(client, issue, "See the log", [_pdf()], await _bearer(client, commenter))
-    assert created.status_code == 201, created.text
+        assert created.status_code == 201, created.text
+        # A comment on a watched issue is mailed by the sweeper once the delay has passed.
+        await sweep_mail(db_session, later=timedelta(hours=1))
 
     [call] = [c for c in delay.call_args_list if c.args[0] == watcher.email]
     assert "report.pdf" in call.args[3]

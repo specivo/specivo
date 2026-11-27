@@ -1,4 +1,14 @@
-"""Celery task for sending notification emails."""
+"""Celery tasks for notification e-mail.
+
+- ``send_notification_email``: send one mail over SMTP.
+- ``deliver_notification_emails``: mail notification rows that were due when
+  their transaction committed (mentions, assignments, replies), handed over by
+  ``specivo.services.notification_email`` after commit.
+- ``sweep_notification_emails``: every minute (beat), mail every row whose
+  ``email_due_at`` has passed: the delayed kinds, and rows whose hand-off was
+  lost. Runs under a ``beat_lock``; the row locks keep a concurrent
+  ``deliver_notification_emails`` from mailing a row twice.
+"""
 
 from __future__ import annotations
 
@@ -7,10 +17,17 @@ import smtplib
 
 from specivo.core.config import get_settings
 from specivo.core.constants import CELERY_MAX_RETRIES, CELERY_RETRY_DELAY_EMAIL
+from specivo.core.locks import beat_lock
 from specivo.core.mail_headers import build_message
 from specivo.tasks import celery_app
+from specivo.tasks._async import run_async, task_session
 
 logger = logging.getLogger(__name__)
+
+_SWEEP_LOCK_KEY = "specivo:sweep_notification_emails"
+# Longer than one sweep can take (it starts no batch after SWEEP_BUDGET_SECONDS, 240 s);
+# the lock expires if the worker dies.
+_SWEEP_LOCK_TIMEOUT = 300
 
 
 @celery_app.task(bind=True, max_retries=CELERY_MAX_RETRIES, default_retry_delay=CELERY_RETRY_DELAY_EMAIL)
@@ -87,3 +104,43 @@ def _is_transient(exc: BaseException) -> bool:
         return False
     # Socket-level errors: refused or reset connections, timeouts, DNS failures.
     return isinstance(exc, OSError)
+
+
+@celery_app.task(ignore_result=True)
+def deliver_notification_emails(notification_ids: list[int]) -> int:
+    """Mail the rows *notification_ids* that still have a mail pending; returns the number of mails queued.
+
+    Rows another run holds and rows read in the meantime are skipped; the
+    sweeper covers anything this task does not reach.
+    """
+    sent: int = run_async(_deliver(notification_ids))
+    return sent
+
+
+async def _deliver(notification_ids: list[int]) -> int:
+    from specivo.services.notification_email import deliver_due
+
+    async with task_session() as session:
+        result = await deliver_due(session, ids=notification_ids, limit=max(1, len(notification_ids)))
+    return result.sent
+
+
+@celery_app.task(ignore_result=True)
+def sweep_notification_emails() -> int:
+    """Mail every notification row whose ``email_due_at`` has passed; returns the number of mails queued."""
+    sent: int = run_async(_sweep())
+    return sent
+
+
+async def _sweep() -> int:
+    from specivo.services.notification_email import sweep
+
+    async with beat_lock(_SWEEP_LOCK_KEY, _SWEEP_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Notification e-mail sweep skipped: another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            sent = await sweep(session)
+    if sent:
+        logger.info("Notification e-mail sweep queued %d mail(s)", sent)
+    return sent

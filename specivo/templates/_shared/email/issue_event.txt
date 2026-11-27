@@ -2,11 +2,15 @@
 {{ occurred_at }}
 
 [{{ issue_key }}] {{ issue_subject }}
-{% if comment_text %}
-{{ comment_text }}
-{% endif %}{% if attachment_names %}
+{% for event in events %}{% if several %}
+{{ event.lead }} ({{ event.occurred_at }})
+{% endif %}{% if event.comment_text %}
+{{ event.comment_text }}
+{% endif %}{% if event.attachment_names %}
 {{ attachments_label }}
-{% for name in attachment_names %}- {{ name }}
-{% endfor %}{% endif %}{% if url %}
+{% for name in event.attachment_names %}- {{ name }}
+{% endfor %}{% endif %}{% endfor %}{% if omitted %}
+{{ omitted }}
+{% endif %}{% if url %}
 {{ link_label }}: {{ url }}
 {% endif %}
