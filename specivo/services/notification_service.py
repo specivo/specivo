@@ -140,8 +140,9 @@ class NotificationService:
         [view] = await render_notifications(session, user, [row])
         return view
 
-    async def counts(self, session: AsyncSession, user: User) -> Counts:
-        return await self._store.counts(session, user.id)
+    async def counts(self, session: AsyncSession, user: User, project_ids: tuple[int, ...] | None = None) -> Counts:
+        """Unread rows in total and per kind; only of *project_ids* when given (``build_filter`` resolves a key)."""
+        return await self._store.counts(session, user.id, project_ids)
 
     async def unread_count(self, session: AsyncSession, user: User) -> int:
         return await self._store.unread_count(session, user.id)

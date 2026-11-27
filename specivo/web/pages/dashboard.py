@@ -1,4 +1,4 @@
-"""Web dashboard and notifications pages."""
+"""Web dashboard page."""
 
 from __future__ import annotations
 
@@ -28,30 +28,15 @@ from specivo.models.version import Version
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import dashboard_service as dash
 from specivo.services.ai_spend_report_service import ReportRow
-from specivo.services.notification_render import NotificationView
-from specivo.services.notification_service import NotificationService
 from specivo.services.project_service import ProjectService
-from specivo.web.deps import get_current_user_optional, get_templates, login_redirect, redirect_to
+from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
 from specivo.web.pages.ai_usage.rows import _money_view
-from specivo.web.partials.notifications import list_query
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["web-dashboard"], include_in_schema=False)
 
 _project_svc = ProjectService()
-_notif_svc = NotificationService()
-
-
-async def _notification_actors(db: AsyncSession, notifications: list[NotificationView]) -> dict[int, User]:
-    """The users who acted in *notifications*, by id, for their avatars on the notifications page.
-
-    Only actors the reader may see are named in a rendered notification, so only those are loaded.
-    """
-    actor_ids = {n.actor_id for n in notifications[:5] if n.actor_id is not None}
-    if not actor_ids:
-        return {}
-    return {u.id: u for u in (await db.execute(select(User).where(User.id.in_(actor_ids)))).scalars()}
 
 
 def _visible(clause: ColumnElement[bool] | None) -> ColumnElement[bool]:
@@ -467,67 +452,3 @@ async def _recent_wiki(db: AsyncSession, scope: dash.DashboardScope) -> list[dic
         }
         for r in (await db.execute(wiki_stmt)).all()
     ]
-
-
-@router.get("/my/notifications/", response_class=HTMLResponse)
-async def notifications_page(
-    request: Request,
-    db: AsyncSession = DB_SESSION,
-    state: str = Query("inbox"),
-    kind: list[str] = Query(default_factory=list),
-    project_key: str | None = Query(None, max_length=50),
-    issue_ref: str | None = Query(None, max_length=80),
-    cursor: str | None = Query(None, max_length=200),
-    limit: int = Query(25, ge=1, le=100),
-) -> Response:
-    """Render the notifications page, one page per cursor, with the list's filters.
-
-    It takes the query parameters of ``/partials/notifications/list/``, so the
-    fragment's "load more" link works without JavaScript.
-    """
-    user_obj = await get_current_user_optional(request, db)
-    if not user_obj:
-        return login_redirect(request)
-    user = cast("User", user_obj)
-
-    filters = await _notif_svc.build_filter(
-        db, user, state=state, kinds=kind, project_key=project_key, issue_ref=issue_ref
-    )
-    page = await _notif_svc.list_page(db, user, filters, cursor=cursor, limit=limit)
-    notifications = page.items
-
-    templates = get_templates()
-    return templates.TemplateResponse(
-        request,
-        "pages/notifications.html",
-        context={
-            "user": user,
-            "active_page": "notifications",
-            "notifications": notifications,
-            "notification_actors": await _notification_actors(db, notifications),
-            "unread_count": page.unread_count,
-            "state": filters.state,
-            "cursor": cursor,
-            "next_cursor": page.next_cursor,
-            "next_query": (
-                list_query(
-                    state=filters.state,
-                    kinds=list(filters.kinds),
-                    project_key=project_key,
-                    issue_ref=issue_ref,
-                    limit=limit,
-                    cursor=page.next_cursor,
-                )
-                if page.next_cursor
-                else None
-            ),
-            "first_query": list_query(
-                state=filters.state,
-                kinds=list(filters.kinds),
-                project_key=project_key,
-                issue_ref=issue_ref,
-                limit=limit,
-            ),
-            "limit": limit,
-        },
-    )

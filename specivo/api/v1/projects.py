@@ -213,17 +213,18 @@ def _anonymous_project_out(project) -> ProjectOut:
 async def list_projects(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    q: str | None = Query(None, max_length=100, description="Case-insensitive match on the key or the name"),
     current_user: User = Depends(get_reader, scope="function"),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[ProjectOut]:
-    """List the projects the caller may reach.
+    """List the projects the caller may reach, optionally only those whose key or name contains ``q``.
 
     ``ProjectService.accessible_projects_clause`` decides the set, so an
     anonymous visitor sees exactly the public, active, opted-in projects and
     nothing else — the listing cannot disagree with what the detail routes
     would serve.
     """
-    projects, total = await _service.list_projects(db, current_user, offset=offset, limit=limit)
+    projects, total = await _service.list_projects(db, current_user, offset=offset, limit=limit, query=q)
 
     if current_user.is_anonymous:
         return PaginatedResponse(

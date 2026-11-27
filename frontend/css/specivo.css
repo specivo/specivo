@@ -86,6 +86,7 @@
 @import "./pages/admin-roles.css";
 @import "./pages/agent-sessions.css";
 @import "./live-status.css";
+@import "./pages/notifications.css";
 
 /* Form control sizing and the select arrow: last, so it wins over the
    per-component control rules above. */

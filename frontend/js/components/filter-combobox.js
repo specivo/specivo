@@ -9,7 +9,8 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
 
    Config (from the template):
      endpoint   search URL; receives q, offset and limit, answers a JSON list
-     kind       'user' | 'tag' | 'version' | 'model' — how a row is shaped and drawn
+     kind       'user' | 'tag' | 'version' | 'model' | 'project' — how a row is
+                shaped and drawn
      listId     id of the listbox element (option ids derive from it)
      specials   fixed options listed first, e.g. Unassigned / Me / No release:
                 [{value, label, user?}]
@@ -19,7 +20,7 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
                 input itself carries the form value (so typing a value works
                 without JS), and picking a suggestion fills it in instead of
                 submitting the form. Used by the issue picker.
-     value      freeText only: the field's current value
+     value      the text field's starting text (freeText: the field's current value)
      scopeField name of another field of the same form whose value is sent as
                 `project`, so the suggestions follow e.g. a project select.
 
@@ -38,7 +39,8 @@ export function filterCombobox(config) {
         scopeField: cfg.scopeField || '',
 
         // A free-text field starts with the value the server rendered into it.
-        query: cfg.freeText && cfg.value ? String(cfg.value) : '',
+        // A filter field can also start with text (what was typed and matched nothing).
+        query: cfg.value ? String(cfg.value) : '',
         items: [],
         open: false,
         loading: false,
@@ -122,6 +124,18 @@ export function filterCombobox(config) {
 
         _row(item) {
             if (this.kind === 'user') return this._userRow(item, item.id, '');
+            if (this.kind === 'project') {
+                // GET /api/v1/projects/?q=: the key is the value, the name the label.
+                return {
+                    key: 'v-' + item.key,
+                    value: String(item.key),
+                    label: item.name,
+                    secondary: item.key,
+                    isUser: false,
+                    color: '',
+                    special: false
+                };
+            }
             if (this.kind === 'issue') {
                 return {
                     key: 'v-' + item.key,

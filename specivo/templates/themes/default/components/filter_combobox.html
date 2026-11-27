@@ -43,15 +43,17 @@
 
    name      query parameter, e.g. "assigned_to_id"
    label     accessible name of the field, e.g. "Assignee"
-   kind      "user" | "tag" | "version" | "model"
+   kind      "user" | "tag" | "version" | "model" | "project" (GET /api/v1/projects/?q=, the key is the value)
    chip      None, or {value, label, clear_url, [login, display_name, avatar_url, avatar_color], [color]}
    specials  fixed options listed first: [{value, label, [user]}]
    text_name when set, the text field is submitted under this name too, so the
              field works without JS: the server reads it (e.g. a login) when
              no suggestion was picked
    input_id  id of the text field, for a visible <label for>
+   text_value the text field's starting text (e.g. what was typed and matched nothing)
+   described_by id of an element describing the field (e.g. that message)
 #}
-{% macro filter_combobox(name, label, placeholder, endpoint, kind, chip=none, specials=[], project_key='', text_name='', input_id='') %}
+{% macro filter_combobox(name, label, placeholder, endpoint, kind, chip=none, specials=[], project_key='', text_name='', input_id='', text_value='', described_by='') %}
 {% set list_id = "sp-filter-" ~ name ~ "-list" %}
 {% if chip %}
 <span class="sp-filter-chip" data-filter-chip="{{ name }}">
@@ -76,10 +78,11 @@
        kind: {{ kind | tojson }},
        listId: {{ list_id | tojson }},
        specials: {{ specials | tojson }},
-       projectKey: {{ project_key | tojson }}
+       projectKey: {{ project_key | tojson }}{% if text_value %},
+       value: {{ text_value | tojson }}{% endif %}
      })'>
   <input type="text"
-         {% if text_name %}name="{{ text_name }}" {% endif %}{% if input_id %}id="{{ input_id }}" {% endif %}class="filter-select sp-filter-combo-input"
+         {% if text_name %}name="{{ text_name }}" {% endif %}{% if input_id %}id="{{ input_id }}" {% endif %}{% if text_value %}value="{{ text_value }}" {% endif %}{% if described_by %}aria-describedby="{{ described_by }}" aria-invalid="true" {% endif %}class="filter-select sp-filter-combo-input"
          role="combobox"
          aria-autocomplete="list"
          aria-haspopup="listbox"
