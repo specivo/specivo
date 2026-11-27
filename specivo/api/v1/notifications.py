@@ -21,6 +21,7 @@ from specivo.core.security import get_current_user
 from specivo.models.notification import NotificationPreference
 from specivo.models.user import User
 from specivo.schemas.notification import (
+    MAX_NOTIFICATION_ID,
     NotificationBulkIn,
     NotificationBulkOut,
     NotificationCountsOut,
@@ -123,8 +124,8 @@ async def update_notification_preference(
 # In-app notification inbox
 # ---------------------------------------------------------------------------
 
-#: Notification ids are BIGINT; anything outside that range names no row.
-NotificationId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+#: A notification id in the path, refused (422) outside the BIGINT range like the bulk ids.
+NotificationId = Annotated[int, Path(ge=1, le=MAX_NOTIFICATION_ID)]
 
 
 @router.get("/notifications/", response_model=NotificationListOut)

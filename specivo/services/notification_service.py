@@ -73,15 +73,24 @@ class NotificationService:
         """
         project_ids: tuple[int, ...] | None = None
         issue_id: int | None = None
+        # The lookups also resolve retired keys and refs, and their "not found"
+        # can name the project's current key or the issue's internal id. The
+        # caller only ever learns of the key or ref as written.
         if project_key:
             from specivo.services.project_service import ProjectService
 
-            project = await ProjectService().get_readable_by_key(session, project_key.upper(), user)
+            try:
+                project = await ProjectService().get_readable_by_key(session, project_key.upper(), user)
+            except NotFoundError:
+                raise NotFoundError(f"Project '{project_key}' not found", field="project_key") from None
             project_ids = (project.id,)
         if issue_ref:
             from specivo.services.issue_service import IssueService
 
-            issue = await IssueService().get_by_display_key(session, issue_ref, user)
+            try:
+                issue = await IssueService().get_by_display_key(session, issue_ref, user)
+            except NotFoundError:
+                raise NotFoundError(f"Issue '{issue_ref}' not found", field="issue_ref") from None
             issue_id = issue.id
         # NotificationFilter validates the state and the kinds.
         return NotificationFilter(

@@ -34,7 +34,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast, get_args
 
 from sqlalchemy import (
@@ -63,6 +63,7 @@ from specivo.models.notification import KINDS, MAX_ACTORS, MAX_EVENTS, Notificat
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
+from specivo.schemas.notification import MAX_NOTIFICATION_ID
 from specivo.services.api_key_scope import scope_clause
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,9 @@ ACTIONS: tuple[str, ...] = get_args(Action)
 
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
+#: A cursor's timestamp must fall in these years (UTC); a real row's always does.
+_MIN_CURSOR_YEAR = 2
+_MAX_CURSOR_YEAR = 9998
 
 #: Retention deletes this many rows per statement, each batch committed on its own.
 PURGE_BATCH = 1000
@@ -212,14 +216,27 @@ class Cursor:
 
     @classmethod
     def decode(cls, value: str) -> Cursor:
+        """Parse a cursor from a client; anything this module did not produce is a 422 "Invalid cursor".
+
+        The cursor is client input: the id must fit the BIGINT column and the
+        timestamp must be aware and representable in UTC (a date at the edge
+        of the calendar with an offset would overflow when the driver
+        converts it), so neither can reach the query as an error.
+        """
         try:
             raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)).decode()
             moment, _, row_id = raw.partition("|")
             parsed = datetime.fromisoformat(moment)
             if parsed.tzinfo is None:
                 raise ValueError("naive timestamp")
-            return cls(parsed, int(row_id))
-        except (ValueError, UnicodeDecodeError, binascii.Error):
+            moment_utc = parsed.astimezone(UTC)
+            if not _MIN_CURSOR_YEAR <= moment_utc.year <= _MAX_CURSOR_YEAR:
+                raise ValueError("timestamp out of range")
+            ident = int(row_id)
+            if not 1 <= ident <= MAX_NOTIFICATION_ID:
+                raise ValueError("id out of range")
+            return cls(moment_utc, ident)
+        except (ValueError, OverflowError, UnicodeDecodeError, binascii.Error):
             raise ValidationError("Invalid cursor", field="cursor") from None
 
     @classmethod

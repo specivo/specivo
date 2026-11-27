@@ -18,6 +18,7 @@ Covers:
 
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass
 from datetime import timedelta
@@ -32,7 +33,7 @@ from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
@@ -568,3 +569,61 @@ async def test_the_inbox_page_and_the_dashboard_render_the_rows(
     dashboard = await auth_client.get("/")
     assert dashboard.status_code == 200, dashboard.text
     assert "Maya Chen assigned this to you" in dashboard.text
+
+
+# ---------------------------------------------------------------------------
+# Hostile input
+# ---------------------------------------------------------------------------
+
+
+def _cursor(raw: str) -> str:
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+CRAFTED_CURSORS = [
+    _cursor(f"2026-11-27T10:00:00+00:00|{2**63}"),  # beyond BIGINT
+    _cursor("2026-11-27T10:00:00+00:00|0"),
+    _cursor("2026-11-27T10:00:00+00:00|-5"),
+    _cursor("2026-11-27T10:00:00+00:00|" + "9" * 100),  # far beyond BIGINT, within the length limit
+    _cursor("0001-01-01T00:00:00+05:00|1"),  # before year 1 in UTC
+    _cursor("9999-12-31T23:59:59-05:00|1"),  # after year 9999 in UTC
+    _cursor("2026-11-27T10:00:00|1"),  # naive
+]
+
+
+@pytest.mark.parametrize("path", [API, "/partials/notifications/list/", "/my/notifications/"])
+async def test_a_crafted_cursor_is_422_on_every_list(auth_client: AsyncClient, path: str) -> None:
+    for cursor in CRAFTED_CURSORS:
+        resp = await auth_client.get(path, params={"cursor": cursor})
+        assert resp.status_code == 422, (path, cursor[:40], resp.status_code, resp.text[:200])
+        assert resp.json()["errors"][0]["message"] == "Invalid cursor"
+
+
+async def test_bulk_ids_outside_the_bigint_range_are_422(auth_client: AsyncClient) -> None:
+    for bad in (2**63, 0, -1):
+        resp = await auth_client.post(f"{API}bulk/", json={"action": "read", "ids": [1, bad]})
+        assert resp.status_code == 422, (bad, resp.text)
+    ok = await auth_client.post(f"{API}bulk/", json={"action": "read", "ids": [2**63 - 1]})
+    assert ok.status_code == 200 and ok.json()["updated"] == 0
+
+
+async def test_a_retired_key_of_an_unseen_project_does_not_reveal_the_current_key(
+    auth_client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    # The private project B was once called NAPOLD; the reader is no member of it.
+    db_session.add(ProjectKeyAlias(project_id=world.b.id, old_key="NAPOLD", renamed_by_id=world.actor.id))
+    await db_session.commit()
+
+    for method, path, kwargs in (
+        ("get", API, {"params": {"project_key": "napold"}}),
+        ("get", "/partials/notifications/list/", {"params": {"project_key": "napold"}}),
+        ("post", f"{API}bulk/", {"json": {"action": "read", "filter": {"project_key": "napold"}}}),
+    ):
+        resp = await getattr(auth_client, method)(path, **kwargs)
+        assert resp.status_code == 404, (path, resp.text)
+        assert world.b.key not in resp.text, path
+        assert resp.json()["errors"][0]["message"] == "Project 'napold' not found"
+
+    resp = await auth_client.get(API, params={"issue_ref": str(world.b_issue.id)})
+    assert resp.status_code == 404
+    assert world.b_issue.display_key not in resp.text

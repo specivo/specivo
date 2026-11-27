@@ -8,7 +8,7 @@ item is served, under the reader's current permissions.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -21,6 +21,10 @@ Action = Literal["read", "unread", "done", "undone"]
 
 #: Most ids one bulk call may name.
 MAX_BULK_IDS = 500
+#: Notification ids are BIGINT; anything outside ``1..MAX_NOTIFICATION_ID`` names no row.
+MAX_NOTIFICATION_ID = 2**63 - 1
+#: A notification id in a request body, refused (422) outside the column's range.
+NotificationIdIn = Annotated[int, Field(ge=1, le=MAX_NOTIFICATION_ID)]
 
 
 class _FromView(BaseModel):
@@ -125,7 +129,7 @@ class NotificationBulkIn(BaseModel):
     """A bulk state change: on the rows ``ids`` or, instead, on the rows ``filter`` selects."""
 
     action: Action
-    ids: list[int] | None = Field(default=None, max_length=MAX_BULK_IDS)
+    ids: list[NotificationIdIn] | None = Field(default=None, max_length=MAX_BULK_IDS)
     filter: NotificationFilterIn | None = None
 
     @model_validator(mode="after")
