@@ -25,6 +25,7 @@ frontend/
   js/spend-chart.js     AI spend report and My AI usage charts (ECharts); its own bundle, loaded by those pages only
   js/stores.js          Alpine store factories (notifications, sidebar)
   js/lib/*.js           shared helpers (csrf, anchored-menu, echarts: the tree-shaken chart library)
+  js/lib/realtime.js    live updates client (window.spRealtime): socket, subscriptions, reconnect, polling fallback
   js/components/*.js     one Alpine factory per file
   js/features/*/        complex features (markdown editor)
   js/modules/*.js        vanilla initX() modules

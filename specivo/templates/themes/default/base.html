@@ -4,6 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sp-base" content="{{ base }}">
+  {# Live updates (frontend/js/lib/realtime.js): signed-in users only, so an
+     anonymous visitor never asks for a ticket or opens a socket. "0" when the
+     instance has them switched off: the client then only polls. #}
+  {% if user is defined and user and not anonymous %}
+  <meta name="sp-realtime" content="{{ '1' if realtime_enabled() else '0' }}">
+  <meta name="sp-user-id" content="{{ user.id }}">
+  {% endif %}
   <title>{% block title %}{{ brand_name }}{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="{{ base }}/static/img/favicon.svg">
   <link rel="manifest" href="{{ base }}/manifest.json">
