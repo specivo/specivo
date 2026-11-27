@@ -259,7 +259,7 @@ def _decode(
         raise _reject(TokenRejection.KEY_MISMATCH, "key rejected by the verifier") from None
     except InvalidAlgorithmError:  # pragma: no cover - select_signing_key binds the algorithm first
         raise _reject(TokenRejection.ALG_NOT_ALLOWED) from None
-    except (PyJWTError, ValueError, TypeError, AttributeError):
+    except PyJWTError, ValueError, TypeError, AttributeError:
         raise _reject(TokenRejection.MALFORMED, "payload") from None
     if not isinstance(payload, dict):  # pragma: no cover - PyJWT returns a dict or raises
         raise _reject(TokenRejection.MALFORMED, "payload")
@@ -496,7 +496,7 @@ def _precheck_unverified(raw: str, *, issuer: str, client_id: str, now: float | 
     """
     try:
         payload = jwt.decode(raw, options={"verify_signature": False})
-    except (PyJWTError, ValueError, TypeError):
+    except PyJWTError, ValueError, TypeError:
         raise _reject(TokenRejection.MALFORMED, "payload") from None
     if not isinstance(payload, dict):  # pragma: no cover - PyJWT returns a dict or raises
         raise _reject(TokenRejection.MALFORMED, "payload")

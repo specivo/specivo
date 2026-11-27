@@ -124,7 +124,7 @@ _agent_session_svc = AgentSessionService()
 
 
 @asynccontextmanager
-async def _get_session_and_user() -> AsyncGenerator[tuple, None]:
+async def _get_session_and_user() -> AsyncGenerator[tuple]:
     """Open a DB session, re-authenticate, and track AgentSession.
 
     The raw key was stashed by ``SpvTokenVerifier`` at transport level.

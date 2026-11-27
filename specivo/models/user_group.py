@@ -39,7 +39,7 @@ class UserGroup(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    group_members: Mapped[list["UserGroupMember"]] = relationship(
+    group_members: Mapped[list[UserGroupMember]] = relationship(
         "UserGroupMember",
         back_populates="group",
         lazy="raise",
@@ -92,10 +92,10 @@ class UserGroupMember(Base, TimestampMixin):
         nullable=True,
     )
 
-    group: Mapped["UserGroup"] = relationship(
+    group: Mapped[UserGroup] = relationship(
         "UserGroup", back_populates="group_members", foreign_keys=[group_id], lazy="raise"
     )
-    user: Mapped["User"] = relationship("User", foreign_keys=[user_id], lazy="raise")
+    user: Mapped[User] = relationship("User", foreign_keys=[user_id], lazy="raise")
 
     def __repr__(self) -> str:
         return f"<UserGroupMember id={self.id} group_id={self.group_id} user_id={self.user_id}>"

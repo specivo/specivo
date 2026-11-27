@@ -274,7 +274,7 @@ def parse_amount(value: object, field_name: str = "amount", *, allow_zero: bool 
         raise _invalid("Enter the fee as a decimal number such as 20.00", field_name)
     try:
         amount = to_decimal(text)
-    except (MoneyError, TypeError):
+    except MoneyError, TypeError:
         raise _invalid("Enter the fee as a decimal number such as 20.00", field_name) from None
     if amount < 0 or (amount == 0 and not allow_zero):
         raise _invalid("The fee cannot be negative" if allow_zero else "The fee must be more than zero", field_name)
@@ -305,7 +305,7 @@ def parse_seat_count(value: object, field_name: str = "seat_count") -> int:
         raise _invalid("Enter the number of seats", field_name)
     try:
         seats = int(str(value).strip()) if isinstance(value, str) else int(value)  # type: ignore[call-overload]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         raise _invalid("Enter the number of seats as a whole number", field_name) from None
     if isinstance(value, float) and value != seats:
         raise _invalid("Enter the number of seats as a whole number", field_name)

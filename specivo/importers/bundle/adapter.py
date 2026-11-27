@@ -461,7 +461,7 @@ def _source_from_manifest(path: Path, limits: BundleLimits) -> tuple[str, str]:
             return fallback
         source = loads(raw)["source"]
         system, instance = source["system"], source.get("instance")
-    except (OSError, BadZipFile, KeyError, TypeError, ValueError, RuntimeError):
+    except OSError, BadZipFile, KeyError, TypeError, ValueError, RuntimeError:
         return fallback
     if not isinstance(system, str) or not system:
         return fallback

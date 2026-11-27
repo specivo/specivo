@@ -63,9 +63,9 @@ class Member(Base, TimestampMixin):
         nullable=False,
     )
 
-    user: Mapped["User | None"] = relationship("User", foreign_keys=[user_id], lazy="raise")
-    group: Mapped["UserGroup | None"] = relationship("UserGroup", foreign_keys=[group_id], lazy="raise")
-    member_roles: Mapped[list["MemberRole"]] = relationship(
+    user: Mapped[User | None] = relationship("User", foreign_keys=[user_id], lazy="raise")
+    group: Mapped[UserGroup | None] = relationship("UserGroup", foreign_keys=[group_id], lazy="raise")
+    member_roles: Mapped[list[MemberRole]] = relationship(
         "MemberRole",
         back_populates="member",
         cascade="all, delete-orphan",
@@ -107,10 +107,10 @@ class MemberRole(Base):
     # member_roles.id from the ancestor project, or NULL for direct assignment
     inherited_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    member: Mapped["Member"] = relationship(
+    member: Mapped[Member] = relationship(
         "Member", back_populates="member_roles", foreign_keys=[member_id], lazy="raise"
     )
-    role: Mapped["Role"] = relationship("Role", foreign_keys=[role_id], lazy="raise")
+    role: Mapped[Role] = relationship("Role", foreign_keys=[role_id], lazy="raise")
 
     def __repr__(self) -> str:
         return f"<MemberRole id={self.id} member_id={self.member_id} role_id={self.role_id}>"

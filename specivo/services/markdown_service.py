@@ -752,7 +752,7 @@ def extract_links(text: str | None, instance_origin: str | None = None) -> list[
                     RenderDeadline(render_allowance()),
                 ],
             )
-        except (RenderDeadlineError, RecursionError):
+        except RenderDeadlineError, RecursionError:
             pass
         else:
             wiki = [FoundLink("wiki", _wiki_slugify(target), label=label) for target, label in wiki_found]

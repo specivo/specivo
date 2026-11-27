@@ -234,7 +234,7 @@ def normalize_email(raw: str) -> str:
         if len(value) > _EMAIL_MAX_LENGTH:
             raise ValueError("too long")
         return _EMAIL_ADAPTER.validate_python(value)
-    except (PydanticValidationError, ValueError):
+    except PydanticValidationError, ValueError:
         raise ValidationError(
             message=email_change_error_message("email_change_address_invalid") or "", field="new_email"
         ) from None

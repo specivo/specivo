@@ -177,7 +177,7 @@ def _checkpw(password: bytes, encoded: str) -> bool:
     """
     try:
         result = bcrypt.checkpw(password, encoded.encode("ascii"))
-    except (ValueError, TypeError, UnicodeError):
+    except ValueError, TypeError, UnicodeError:
         return False
     rounds = _bcrypt_rounds(encoded) or 0
     if rounds > _bcrypt_cost_spent.get():
@@ -412,7 +412,7 @@ class DjangoPBKDF2SHA256Hasher:
             if algorithm != self.algorithm:
                 return False
             rounds, salt, expected = self._parse(django_encoded)
-        except (ValueError, binascii.Error):
+        except ValueError, binascii.Error:
             logger.warning("Unreadable %s password hash; treated as no match", self.algorithm)
             return False
         actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), rounds)

@@ -1126,7 +1126,7 @@ def audit_category_labels() -> dict[AuditCategory, str]:
 def _viewer_zone(user: User) -> ZoneInfo:
     try:
         return ZoneInfo(user.timezone or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
+    except ZoneInfoNotFoundError, ValueError:
         return ZoneInfo("UTC")
 
 

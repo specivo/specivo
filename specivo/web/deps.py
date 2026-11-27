@@ -123,7 +123,7 @@ def _to_user_tz(dt: datetime | None, tz_name: str = "UTC") -> datetime | None:
 
     try:
         tz = ZoneInfo(tz_name) if tz_name else UTC
-    except (ZoneInfoNotFoundError, KeyError):
+    except ZoneInfoNotFoundError, KeyError:
         tz = UTC
 
     return dt.astimezone(tz)
@@ -476,7 +476,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
                 return {}
             try:
                 parsed: dict = _json.loads(raw)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 return {}
             return parsed
 
@@ -951,7 +951,7 @@ async def get_web_reader(
     request: Request,
     response: Response,
     db: AsyncSession = DB_SESSION,
-) -> AsyncGenerator[object | None, None]:
+) -> AsyncGenerator[object | None]:
     """Dependency: the signed-in user, the anonymous principal, or nothing.
 
     The web counterpart of ``specivo.core.security.get_reader``, and a thin one

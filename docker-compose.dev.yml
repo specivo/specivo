@@ -12,7 +12,7 @@
 
 services:
   frontend:
-    image: node:22-slim
+    image: node:24-slim
     working_dir: /src/frontend
     command: sh -c "npm ci --no-audit --no-fund && npm run watch"
     volumes:

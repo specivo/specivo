@@ -2436,5 +2436,5 @@ def money_from(amount: object, currency: object) -> Money:
     """A ``Money`` from client values (amount as a decimal string), or a 422 on ``reported_cost``."""
     try:
         return Money(amount, str(currency).strip().upper())  # type: ignore[arg-type]
-    except (MoneyError, TypeError, ValueError):
+    except MoneyError, TypeError, ValueError:
         raise _invalid("reported_cost needs a decimal amount and a currency code", "reported_cost") from None

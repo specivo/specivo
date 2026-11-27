@@ -132,7 +132,7 @@ def matches(actual: Any, expected: Any) -> bool:
     if isinstance(expected, int | float):
         try:
             return float(actual) == float(expected)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return False
     if isinstance(actual, list):
         return any(matches(item, expected) for item in actual)
@@ -414,6 +414,6 @@ async def _post_with_deadline(
     for _ in range(_ATTEMPTS):
         try:
             return await asyncio.wait_for(http.post(url, headers=headers, json=payload), timeout=config.timeout)
-        except (TimeoutError, httpx.TransportError):
+        except TimeoutError, httpx.TransportError:
             continue
     return None

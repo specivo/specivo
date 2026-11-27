@@ -250,7 +250,7 @@ async def last_result(session: AsyncSession, project_id: int | None) -> dict[str
         return None
     try:
         value = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         return None
     return value if isinstance(value, dict) else None
 

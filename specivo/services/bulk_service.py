@@ -162,9 +162,7 @@ class BulkService:
         # An issue with subtasks cannot be deleted, so delete deepest first: in
         # a nested set a subtask's lft is above its parent's, and a selection
         # holding a parent with all its subtasks is deleted whole, in any order.
-        lft_by_id = dict(
-            (await session.execute(select(Issue.id, Issue.lft).where(Issue.id.in_(issue_ids)))).tuples().all()
-        )
+        lft_by_id = dict((await session.execute(select(Issue.id, Issue.lft).where(Issue.id.in_(issue_ids)))).all())
         ordered = sorted(issue_ids, key=lambda i: lft_by_id.get(i) or 0, reverse=True)
 
         for issue_id in ordered:

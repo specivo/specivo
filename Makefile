@@ -167,7 +167,7 @@ playwright-install:
 # Node container (force the container with FRONTEND_BUILD=docker).
 # -----------------------------------------------------------------------------
 
-FRONTEND_NODE_IMAGE ?= node:22-slim
+FRONTEND_NODE_IMAGE ?= node:24-slim
 
 frontend-build:
 	@if [ "$(FRONTEND_BUILD)" != "docker" ] && command -v npm >/dev/null 2>&1; then \

@@ -24,13 +24,12 @@ from specivo.core.currency_data import (
 
 pytestmark = pytest.mark.unit
 
-# Tender in CLDR (Babel 2.18) but withdrawn from ISO 4217.
-#   BGN: Bulgaria adopted the euro on 2026-01-01.
-BABEL_TENDER_NOT_IN_ISO = frozenset({"BGN"})
+# Tender in CLDR (Babel 2.19) but withdrawn from ISO 4217. Empty while the two
+# agree; a code goes here when ISO withdraws it before CLDR does.
+BABEL_TENDER_NOT_IN_ISO: frozenset[str] = frozenset()
 
-# In ISO 4217 but not yet in CLDR (Babel 2.18).
-#   XAD: Arab Accounting Dinar, a fund code.
-ISO_NOT_IN_BABEL = frozenset({"XAD"})
+# In ISO 4217 but not yet in CLDR (Babel 2.19). Empty while the two agree.
+ISO_NOT_IN_BABEL: frozenset[str] = frozenset()
 
 # ISO minor units differ from CLDR's display precision. CLDR shows these
 # without decimals because the minor unit is not used in practice; ISO, which
@@ -39,6 +38,9 @@ ISO_NOT_IN_BABEL = frozenset({"XAD"})
 MINOR_UNITS_DIFFER_FROM_CLDR = {
     "AFN": (2, 0),
     "ALL": (2, 0),
+    "COP": (2, 0),
+    "HUF": (2, 0),
+    "IDR": (2, 0),
     "IQD": (3, 0),
     "IRR": (2, 0),
     "KPW": (2, 0),
@@ -46,7 +48,6 @@ MINOR_UNITS_DIFFER_FROM_CLDR = {
     "LBP": (2, 0),
     "MGA": (2, 0),
     "MMK": (2, 0),
-    "RSD": (2, 0),
     "SOS": (2, 0),
     "SYP": (2, 0),
     "YER": (2, 0),

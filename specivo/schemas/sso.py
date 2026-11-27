@@ -84,7 +84,7 @@ def _check_url(value: str) -> str:
     value = value.strip()
     try:
         url = httpx.URL(value)
-    except (httpx.InvalidURL, TypeError, ValueError):
+    except httpx.InvalidURL, TypeError, ValueError:
         raise ValueError("must be an absolute http(s) URL") from None
     if url.scheme not in ("https", "http") or not url.host:
         raise ValueError("must be an absolute http(s) URL")

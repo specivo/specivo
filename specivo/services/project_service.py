@@ -594,7 +594,7 @@ class ProjectService:
             raise not_found
         try:
             await self.require_project_access(session, parent, actor)
-        except (NotFoundError, AnonymousAccessDeniedError):
+        except NotFoundError, AnonymousAccessDeniedError:
             raise not_found from None
         if not await check_permission(actor, parent.id, Permission.MANAGE_PROJECT, session):
             raise PermissionDeniedError("You do not have the 'manage_project' permission in the new parent project")

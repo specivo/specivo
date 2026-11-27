@@ -111,7 +111,7 @@ async def _resolve_issue_project_for_reader(
     try:
         issue = await _issue_svc.get_by_display_key_with_relations(db, issue_ref, user=user)
         project = await _project_svc.get_readable_by_key(db, issue.project_key, user)
-    except (NotFoundError, AnonymousAccessDeniedError):
+    except NotFoundError, AnonymousAccessDeniedError:
         return None
     return project, issue
 
@@ -335,7 +335,7 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 try:
                     sid = int(k[4:-7])
                     col_offsets[sid] = max(0, int(v))
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     pass
         board_base_params = "&".join(non_col_parts)
 

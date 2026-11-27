@@ -229,7 +229,7 @@ async def my_ai_usage(  # noqa: PLR0913
     elif filters.project:
         try:
             selected_project = await _project_for(db, user, filters.project)
-        except (NotFoundError, PermissionDeniedError):
+        except NotFoundError, PermissionDeniedError:
             filters.project = ""
     common: dict[str, Any] = {
         "project": selected_project,

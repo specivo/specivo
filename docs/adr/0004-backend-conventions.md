@@ -893,8 +893,8 @@ Operational detail — how to run the suite, the `DATABASE_URL` override the Mak
 ### 17. Code Style
 
 **Tooling:**
-- `ruff` -- linter and formatter, `target-version = "py312"`, `line-length = 120`, rules: `["E", "F", "I", "N", "W", "UP"]`.
-- `mypy` -- `python_version = "3.12"`, `strict = false`, `warn_return_any = true`.
+- `ruff` -- linter and formatter, `target-version = "py314"`, `line-length = 120`, rules: `["E", "F", "I", "N", "W", "UP"]`.
+- `mypy` -- `python_version = "3.14"`, `strict = false`, `warn_return_any = true`.
 - Tests relax `F841` (unused variables) and `N806` (PascalCase locals).
 
 **Naming:**

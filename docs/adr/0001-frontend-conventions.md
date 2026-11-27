@@ -62,7 +62,7 @@ Five bundles are produced:
   `{{ versioned['specivo.min.css'] }}`. This replaced the old Python startup SHA hashing.
 - **Generated, never committed:** `specivo/static/dist/` is gitignored. The bundles are built
   wherever they are needed:
-  - **Docker image** — a multi-stage `Dockerfile`: a `node:22-slim` stage (on the build host's
+  - **Docker image** — a multi-stage `Dockerfile`: a `node:24-slim` stage (on the build host's
     native platform, since the output is platform-independent) runs `npm ci && npm run build`;
     the Python stage copies `dist/` in after the source. The runtime image and end users never
     need Node. `.dockerignore` keeps any local `dist/` and `node_modules` out of the context.

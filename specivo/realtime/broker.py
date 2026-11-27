@@ -154,7 +154,7 @@ class Broker:
                 continue
             try:
                 data = json.loads(message["data"])
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 logger.warning("Realtime broker: ignoring a message that is not JSON")
                 continue
             if isinstance(data, dict):

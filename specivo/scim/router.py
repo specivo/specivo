@@ -144,7 +144,7 @@ async def _json_body(request: Request) -> Any:
         chunks.append(chunk)
     try:
         body = json.loads(b"".join(chunks))
-    except (ValueError, UnicodeDecodeError, RecursionError):
+    except ValueError, UnicodeDecodeError, RecursionError:
         raise ScimError.invalid_syntax("The request body is not valid JSON.") from None
     if _too_deep(body):
         raise ScimError.invalid_syntax(f"The request body is nested deeper than {_MAX_JSON_DEPTH} levels.")

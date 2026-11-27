@@ -78,6 +78,7 @@ from collections.abc import Awaitable
 from typing import Any, cast
 
 from redis.asyncio import Redis
+from redis.typing import EncodableT, FieldT
 
 _KEY_PREFIX = "mcp:session:"
 
@@ -133,7 +134,7 @@ class RedisSessionStore:
         and the SDK itself treats session ids as unique.
         """
         now = int(time.time())
-        payload: dict[str, str] = {
+        payload: dict[FieldT, EncodableT] = {
             "created_at": str(now),
             "last_seen_at": str(now),
         }
@@ -253,5 +254,5 @@ async def check_redis_persistence(redis: Redis) -> bool:
         return True
     if not cfg:
         return True
-    value = cfg.get("appendonly", "").lower() if isinstance(cfg, dict) else ""
+    value = (cfg.get("appendonly") or "").lower() if isinstance(cfg, dict) else ""
     return value == "yes"

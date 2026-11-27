@@ -685,5 +685,5 @@ class Hub:
 def _int_or_none(value: Any) -> int | None:
     try:
         return None if value is None else int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None

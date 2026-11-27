@@ -144,7 +144,7 @@ async def _currency_choices(db: AsyncSession) -> list[dict[str, str]]:
 def _snapshot_info() -> dict[str, Any]:
     try:
         snapshot = load_snapshot()
-    except (OSError, SeedFormatError, ValueError):
+    except OSError, SeedFormatError, ValueError:
         return {"ok": False}
     return {
         "ok": True,
@@ -550,7 +550,7 @@ async def admin_ai_model_price_seed(
     """Load the prices bundled with this version."""
     try:
         outcome = await _service.load_seed(db, actor=user, request=request)
-    except (SeedFormatError, OSError):
+    except SeedFormatError, OSError:
         return _redirect(_BASE_URL, {"error": "seed_invalid"}, anchor="bundled")
     if not outcome.changed:
         return _redirect(_BASE_URL, {"notice": "seed_unchanged"}, anchor="bundled")

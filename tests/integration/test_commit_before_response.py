@@ -40,7 +40,7 @@ pytestmark = pytest.mark.integration
 def _recording_get_db(connection: AsyncConnection, events: list[str]):
     """The test suite's session override, noting when it commits."""
 
-    async def _override() -> AsyncGenerator[AsyncSession, None]:
+    async def _override() -> AsyncGenerator[AsyncSession]:
         await connection.begin_nested()
         session = AsyncSession(bind=connection, expire_on_commit=False)
         try:

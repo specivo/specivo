@@ -313,7 +313,7 @@ async def evaluate(
             full = page_ref if page_ref.lower().startswith("wiki:") else f"wiki:{issue.project_key}/{page_ref}"
             try:
                 page = await resolve_root(session, user, full)
-            except (AppError, ValueError):
+            except AppError, ValueError:
                 result.missing_pages.append(page_ref)
                 continue
             refs[(page[0], int(page[1]))] = full

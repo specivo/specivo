@@ -39,7 +39,7 @@ class SettingsService:
                 palette = json.loads(raw)
                 if isinstance(palette, list) and palette:
                     return palette
-            except (json.JSONDecodeError, TypeError):
+            except json.JSONDecodeError, TypeError:
                 pass
         from specivo.core.constants import DEFAULT_AVATAR_PALETTE
 

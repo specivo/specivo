@@ -293,7 +293,7 @@ def recipient_timezone(name: object) -> tzinfo:
     if isinstance(name, str) and name:
         try:
             return ZoneInfo(name)
-        except (ValueError, KeyError, OSError):
+        except ValueError, KeyError, OSError:
             logger.debug("Unknown timezone %r, using UTC", name)
     return UTC
 

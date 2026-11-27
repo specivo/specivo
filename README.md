@@ -150,7 +150,7 @@ For any other system, [migration-sdk](https://github.com/specivo/migration-sdk) 
 
 ## Tech
 
-- Python 3.12, FastAPI, SQLAlchemy 2.0 async, Pydantic V2
+- Python 3.14, FastAPI, SQLAlchemy 2.0 async, Pydantic V2
 - PostgreSQL 18 with ltree and pgvector, Redis
 - Celery for background jobs
 - Jinja2, Alpine.js, htmx on the frontend
