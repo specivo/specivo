@@ -5,17 +5,19 @@
    whole card with one PUT to the same URL:
 
      categories    the global grid: in-app and e-mail per category
-     projects      per-project overrides; a project added or edited here is sent
-                   with its full grid, one removed from the list as null
+     projects      per-project overrides: only the rows that differ from the
+                   global grid (none: null), one removed from the list as null
      agent_activity, email_delay_minutes, live_announcements
 
    Mentions and assignments always reach the inbox: that cell is checked and
    disabled, and the payload always sends it on (the API refuses it off).
 
-   Only projects added, changed or removed in this visit are sent; a project
-   the user did not touch keeps its stored rows. Until a project's grid is
-   edited, the categories it does not override show the current global
-   choice and are marked as inherited.
+   A project stores only the rows (categories) that differ from the global
+   grid. Every other row of its grid shows the current global choice, follows
+   it when the global grid changes, and is marked "Same as above". Editing a
+   row so it differs makes it an override; editing it back makes it inherited
+   again. Only projects whose overrides changed in this visit (or that were
+   added or removed) are sent; the rest keep their stored rows.
 
    Config (from the template):
      prefs         the effective document (GET's answer)
@@ -28,6 +30,17 @@ var CATEGORIES = ['direct', 'comments', 'changes'];
 function channels(src, fallback) {
     var c = src || fallback || {};
     return { in_app: c.in_app !== false, email: !!c.email };
+}
+
+function same(a, b) {
+    return !!a && !!b && a.in_app === b.in_app && a.email === b.email;
+}
+
+/* A stable text of a project's overrides, to tell whether they changed. */
+function signature(own) {
+    return JSON.stringify(Object.keys(own).sort().map(function (cat) {
+        return [cat, own[cat].in_app, own[cat].email];
+    }));
 }
 
 function grid(src, fallback) {
@@ -47,7 +60,7 @@ export function notificationPreferences(config) {
         errorWithMessage: 'Error: %(message)s',
         connectFailed: 'Unable to connect.',
         delayInvalid: 'Enter a whole number of minutes from 0 to 60.',
-        added: '%(project)s added. Its settings start as a copy of the ones above.',
+        added: '%(project)s added. Its rows follow the ones above until you change them.',
         removed: '%(project)s removed. Save to apply.',
         alreadyListed: '%(project)s is already in the list.'
     }, cfg.i18n || {});
@@ -91,18 +104,26 @@ export function notificationPreferences(config) {
                     if (CATEGORIES.indexOf(cat) === -1) hidden[cat] = channels(stored[cat]);
                 });
                 var before = known[key];
-                var overridden = {};
-                Object.keys(stored).forEach(function (cat) { overridden[cat] = true; });
+                var shown = grid(stored, cats);
+                var storedOwn = {};
+                var own = {};
+                CATEGORIES.forEach(function (cat) {
+                    if (!stored[cat]) return;
+                    storedOwn[cat] = channels(stored[cat]);
+                    // A stored row equal to the global row is inherited (and dropped on the next save).
+                    if (!same(shown[cat], self.global[cat])) own[cat] = channels(shown[cat]);
+                });
                 return {
                     key: key,
                     name: names[key] || (before && before.name) || key,
                     open: !!(before && before.open),
-                    // Categories the project does not override show the global choice.
-                    grid: grid(stored, cats),
+                    grid: shown,
                     hidden: hidden,
-                    overridden: overridden,
-                    // Not edited in this visit: left out of the PUT, so the stored rows stay as they are.
-                    edited: false
+                    // The rows that differ from the global grid: what the project overrides.
+                    own: own,
+                    // What the server holds, so an unchanged project is left out of the PUT.
+                    stored: signature(storedOwn),
+                    added: false
                 };
             });
             this.removed = [];
@@ -110,25 +131,43 @@ export function notificationPreferences(config) {
 
         /* ---- Inherited cells ---- */
 
-        /* A category the project does not override, in a grid not edited yet,
-           follows the global grid and is marked "same as above". */
+        /* A row the project does not override follows the global grid. */
         isInherited(project, category) {
-            return !project.edited && !project.overridden[category];
+            return !project.own[category];
         },
 
         globalChanged() {
             var self = this;
             this.projects.forEach(function (p) {
-                if (p.edited) return;
+                var own = Object.assign({}, p.own);
                 CATEGORIES.forEach(function (cat) {
-                    if (!p.overridden[cat]) p.grid[cat] = channels(self.global[cat]);
+                    if (!own[cat]) {
+                        p.grid[cat] = channels(self.global[cat]);
+                    } else if (same(own[cat], self.global[cat])) {
+                        // The global row now matches the override: it is inherited again.
+                        delete own[cat];
+                    }
                 });
                 p.grid.direct.in_app = true;
+                p.own = own;
             });
         },
 
-        markEdited(project) {
-            project.edited = true;
+        /* A cell of a project's grid changed: its row is an override while it differs from the global row. */
+        projectRowChanged(project, event) {
+            var cell = event && event.target && event.target.getAttribute('data-np-cell');
+            if (!cell) return;
+            var cat = cell.split('-')[0];
+            if (CATEGORIES.indexOf(cat) === -1) return;
+            var own = Object.assign({}, project.own);
+            var row = channels(project.grid[cat]);
+            if (cat === 'direct') row.in_app = true;
+            if (same(row, this.global[cat])) delete own[cat]; else own[cat] = row;
+            project.own = own;
+        },
+
+        _changed(project) {
+            return project.added || signature(project.own) !== project.stored;
         },
 
         /* ---- Labels ---- */
@@ -168,8 +207,9 @@ export function notificationPreferences(config) {
                 open: true,
                 grid: grid(this.global, null),
                 hidden: {},
-                overridden: {},
-                edited: true
+                own: {},
+                stored: signature({}),
+                added: true
             };
             this.projects.push(project);
             this.projects.sort(function (a, b) { return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0); });
@@ -229,14 +269,15 @@ export function notificationPreferences(config) {
             categories.direct.in_app = true;
             Object.keys(this.globalHidden).forEach(function (cat) { categories[cat] = self.globalHidden[cat]; });
             var projects = {};
-            // Only projects added or changed in this visit; the rest are left out (unchanged).
+            // Only projects whose overrides changed (or that were added); the rest are left out.
             this.projects.forEach(function (p) {
-                if (!p.edited) return;
+                if (!self._changed(p)) return;
                 var cats = {};
-                CATEGORIES.forEach(function (cat) { cats[cat] = channels(p.grid[cat]); });
-                cats.direct.in_app = true;
+                Object.keys(p.own).forEach(function (cat) { cats[cat] = channels(p.own[cat]); });
+                if (cats.direct) cats.direct.in_app = true;
                 Object.keys(p.hidden).forEach(function (cat) { cats[cat] = p.hidden[cat]; });
-                projects[p.key] = cats;
+                // No row differs from the global grid: nothing to store for the project.
+                projects[p.key] = Object.keys(cats).length ? cats : null;
             });
             this.removed.forEach(function (key) { projects[key] = null; });
             return {

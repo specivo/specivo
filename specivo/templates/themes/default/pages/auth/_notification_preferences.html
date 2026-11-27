@@ -18,7 +18,7 @@
    target   the Alpine expression of the grid object ("global" or "project.grid")
    per_project  true inside the projects' x-for: the hidden labels name the project #}
 {% macro np_grid(target, per_project, caption) %}
-<table class="sp-np-grid"{% if per_project %} @change="markEdited(project)"{% else %} @change="globalChanged()"{% endif %}>
+<table class="sp-np-grid"{% if per_project %} @change="projectRowChanged(project, $event)"{% else %} @change="globalChanged()"{% endif %}>
   <caption class="sp-visually-hidden">{{ caption }}</caption>
   <thead>
     <tr>
@@ -68,7 +68,7 @@
              "errorWithMessage": _("Error: %(message)s"),
              "connectFailed": _("Unable to connect."),
              "delayInvalid": _("Enter a whole number of minutes from 0 to 60."),
-             "added": _("%(project)s added. Its settings start as a copy of the ones above."),
+             "added": _("%(project)s added. Its rows follow the ones above until you change them."),
              "removed": _("%(project)s removed. Save to apply."),
              "alreadyListed": _("%(project)s is already in the list.")
            } | tojson }}
@@ -105,7 +105,7 @@
 
     <fieldset class="sp-np-projects">
       <legend class="form-label">{% trans %}Project overrides{% endtrans %}</legend>
-      <p class="form-hint sp-np-projects-hint">{% trans %}A project in this list uses its own settings instead of the ones above.{% endtrans %}</p>
+      <p class="form-hint sp-np-projects-hint">{% trans %}A project in this list can change any row of the grid above. Rows you leave as they are keep following your global settings.{% endtrans %}</p>
       <ul class="sp-np-project-list" x-show="projects.length" x-cloak>
         <template x-for="project in projects" :key="project.key">
           <li class="sp-np-project" :data-np-project="project.key">

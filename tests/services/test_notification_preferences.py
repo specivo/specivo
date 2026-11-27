@@ -315,6 +315,24 @@ async def test_removing_the_overrides_of_a_project_the_user_lost_works(db_sessio
     assert await _stored(db_session, w.user) == {(None, "comments"): (True, False)}
 
 
+async def test_two_keys_of_a_lost_project_are_combined_without_a_422(db_session, w):
+    """The old and the current key of a project the user can no longer read: both remove, no 422."""
+    db_session.add_all(
+        [
+            ProjectKeyAlias(project_id=w.other.id, old_key="NPOOLD", renamed_by_id=w.actor.id),
+            NotificationPreference(
+                user_id=w.user.id, project_id=w.other.id, category="changes", in_app=False, email=False
+            ),
+        ]
+    )
+    await db_session.flush()
+
+    doc = await prefs.update_preferences(db_session, w.user, _doc(projects={"NPOOLD": None, "npo": None}))
+
+    assert doc.projects == {}
+    assert await _stored(db_session, w.user) == {}
+
+
 @pytest.mark.parametrize("keys", [("NPO", "NPOOLD"), ("NOPE1", "NOPE2")], ids=["hidden", "missing"])
 async def test_null_entries_for_projects_without_own_rows_reveal_nothing(db_session, w, keys):
     """A hidden project's key and its old key, or two keys naming nothing: skipped alike, no 422."""

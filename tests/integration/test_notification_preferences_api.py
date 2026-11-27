@@ -218,6 +218,24 @@ async def test_null_entries_cannot_probe_hidden_projects(
     assert resp.json() == before
 
 
+async def test_old_and_new_key_of_a_lost_project_remove_its_rows_without_a_422(
+    auth_client: AsyncClient, db_session: AsyncSession, member: User, world: World
+) -> None:
+    db_session.add_all(
+        [
+            ProjectKeyAlias(project_id=world.hidden.id, old_key="NPAHOLD", renamed_by_id=member.id),
+            NotificationPreference(user_id=member.id, project_id=world.hidden.id, category="changes", in_app=False),
+        ]
+    )
+    await db_session.commit()
+
+    resp = await auth_client.put(API, json={"projects": {"NPAHOLD": None, "NPAH": None}})
+
+    assert resp.status_code == 200, resp.text
+    left = await db_session.scalar(select(NotificationPreference.id).where(NotificationPreference.user_id == member.id))
+    assert left is None
+
+
 async def test_two_keys_for_one_project_are_422(auth_client: AsyncClient, member: User) -> None:
     off = {"changes": {"in_app": False, "email": False}}
     resp = await auth_client.put(API, json={"projects": {"NPAA": off, "npaa": None}})

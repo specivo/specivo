@@ -296,15 +296,17 @@ async def _resolve_projects(
     """Project id per entry of a ``PUT``, all resolved before anything is written.
 
     An entry with overrides needs a project the caller may reach (404
-    otherwise). A ``null`` entry only removes the caller's own rows, so it is
-    resolved **only** against projects the caller already has preference rows
-    for (by current key or retired key) or may read; a key that matches none
-    of those is skipped silently, whether or not such a project exists, so
-    the answer never tells a hidden project from a missing one. A project outside a
-    limited API key is skipped too. Two entries naming one project (case
-    variants, an old key and the current one) are a 422; only projects the
-    caller can read or already has rows for are ever resolved, so the 422
-    reveals nothing new.
+    otherwise). A ``null`` entry only removes the caller's own rows: it is
+    resolved against the projects the caller may read, else against the
+    projects the caller already has preference rows for (by current key or
+    retired key, :func:`_own_project_id`); any other key is skipped silently,
+    so the answer never tells a hidden project from a missing one. A project
+    outside a limited API key is skipped too.
+
+    Two entries naming one readable project (case variants, an old key and the
+    current one) are a 422. Entries that name a project the caller can no
+    longer read are combined silently instead, so no answer reveals that two
+    keys belong to a project the caller lost.
     """
     from specivo.services.project_service import ProjectService
 
@@ -312,22 +314,19 @@ async def _resolve_projects(
     resolved: dict[int, Mapping[Category, ChannelsDoc] | None] = {}
     named_by: dict[int, str] = {}
     for key, categories in entries.items():
-        if categories is None:
-            project_id = await _own_project_id(session, user.id, key.upper())
-            if project_id is None:
-                # Not one of the caller's own: a project the caller can read still
-                # counts for the duplicate check; anything else is skipped.
-                try:
-                    project_id = (await projects.get_readable_by_key(session, key.upper(), user)).id
-                except NotFoundError:
-                    continue
-            if not project_in_scope(project_id):
-                continue
-        else:
-            try:
-                project_id = (await projects.get_readable_by_key(session, key.upper(), user)).id
-            except NotFoundError:
+        project_id: int | None
+        try:
+            project_id = (await projects.get_readable_by_key(session, key.upper(), user)).id
+        except NotFoundError:
+            if categories is not None:
                 raise NotFoundError(f"Project '{key}' not found", field="projects") from None
+            # A project the caller cannot read: only their own rows, and never a 422.
+            project_id = await _own_project_id(session, user.id, key.upper())
+            if project_id is not None and project_in_scope(project_id):
+                resolved[project_id] = None
+            continue
+        if categories is None and not project_in_scope(project_id):
+            continue
         if project_id in named_by:
             raise ValidationError(
                 f"Projects '{named_by[project_id]}' and '{key}' name the same project", field="projects"
