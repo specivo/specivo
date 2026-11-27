@@ -322,11 +322,11 @@ class TestGrants:
     async def test_stale_grant_is_resolved_again_before_delivery(self, hub, authoriser, clock):
         conn = FakeConnection()
         await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
-        clock.now += timedelta(minutes=4)
+        clock.now += timedelta(minutes=3)  # under the shortest jittered age (225 s)
         hub.dispatch(issue_event(issue_id=1))
         await settle(hub)
         assert authoriser.reauthorised == 0
-        clock.now += timedelta(minutes=2)
+        clock.now += timedelta(minutes=3)  # over the setting (300 s)
         hub.dispatch(issue_event(issue_id=2))
         await settle(hub)
         assert authoriser.reauthorised == 1
@@ -424,3 +424,101 @@ class TestHeartbeat:
             hub.log_counters()
         assert "connected=1" in caplog.text
         assert not any(hub.counters.values())
+
+
+class TestGrantRefresh:
+    async def test_refreshes_are_bounded_per_process(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, grant_refresh_concurrency=2)
+        gate = asyncio.Event()
+        running = 0
+        peak = 0
+        plain = authoriser.reauthorise
+
+        async def slow_reauthorise(user_id, grant):
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            await gate.wait()
+            running -= 1
+            return await plain(user_id, grant)
+
+        authoriser.reauthorise = slow_reauthorise
+        conns = [FakeConnection() for _ in range(6)]
+        for i, conn in enumerate(conns):
+            await hub.subscribe(hub.register(conn, user_id=100 + i, session_id=str(i)), "project:ACME")
+        clock.now += timedelta(minutes=6)
+        hub.dispatch(issue_event())
+        for _ in range(50):
+            await asyncio.sleep(0)
+        assert peak == 2
+        gate.set()
+        await settle(hub)
+        assert all(len(c.events()) == 1 for c in conns)
+        await hub.close()
+
+    async def test_grant_ages_are_jittered(self, hub):
+        ttls = set()
+        for i in range(10):
+            cid = hub.register(FakeConnection(), user_id=100 + i, session_id=str(i))
+            await hub.subscribe(cid, "project:ACME")
+            ttls.add(hub._get(cid).subs[project_topic(ACME)].ttl)
+        assert len(ttls) > 1
+        assert all(225 <= t <= 300 for t in ttls)
+
+    async def test_failed_refresh_keeps_the_old_grant_and_retries(self, hub, authoriser, clock):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        plain = authoriser.reauthorise
+        calls = 0
+
+        async def flaky(user_id, grant):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise ConnectionError("database is down")
+            return await plain(user_id, grant)
+
+        authoriser.reauthorise = flaky
+        clock.now += timedelta(minutes=6)
+        hub.dispatch(issue_event(issue_id=1))
+        await settle(hub)
+        assert conn.closed_with is None
+        assert hub.connection_count == 1
+        assert [e["payload"]["issue_id"] for e in conn.events()] == [1]
+        assert hub.counters["grant_refresh_failed"] == 1
+
+        hub.dispatch(issue_event(issue_id=2))
+        await settle(hub)
+        assert calls == 2
+        assert [e["payload"]["issue_id"] for e in conn.events()] == [1, 2]
+
+
+class TestAudienceGuard:
+    async def test_issue_event_without_audience_is_dropped(self, hub, caplog):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        bare = LiveEvent(MessageType.ISSUE_UPDATED, (project_topic(ACME),), {"issue_id": 1})
+        with caplog.at_level("ERROR", logger="specivo.realtime.hub"):
+            hub.dispatch(bare.to_channel_message())
+        await settle(hub)
+        assert conn.events() == []
+        assert hub.counters["dropped_no_audience"] == 1
+        assert "without an audience" in caplog.text
+
+    async def test_project_changed_needs_none(self, hub):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        changed = LiveEvent(MessageType.PROJECT_CHANGED, (project_topic(ACME),), {"project_id": ACME, "count": 25})
+        hub.dispatch(changed.to_channel_message())
+        await settle(hub)
+        assert [e["type"] for e in conn.events()] == ["project.changed"]
+
+
+async def test_publisher_failures_are_in_the_counter_log(hub, caplog):
+    from specivo.realtime.publisher import stats
+
+    stats["publish_failed"] += 3
+    with caplog.at_level("INFO", logger="specivo.realtime.hub"):
+        hub.log_counters()
+    assert "publish_failed=3" in caplog.text
+    assert stats["publish_failed"] == 0

@@ -24,9 +24,12 @@ message):
 * ``project:<id>`` / ``issue:<id>`` topics go to subscriptions on that
   internal topic whose grant passes :func:`~specivo.realtime.topics.audience_allows`;
   the envelope carries the subscription's client topic (``project:ACME``);
-* a grant older than ``grant_ttl_seconds`` is resolved again in the writer
-  before delivery; a lost grant removes the subscription and the client gets
-  ``unsubscribed`` with ``forbidden``;
+* a grant older than ``grant_ttl_seconds`` (minus up to a quarter of
+  jitter, so grants resolved together do not expire together) is resolved
+  again in the writer before delivery, at most ``grant_refresh_concurrency``
+  at a time per process; if that fails (database busy or down) the old grant
+  is kept and the next event tries again; a lost grant removes the
+  subscription and the client gets ``unsubscribed`` with ``forbidden``;
 * an event identical (type, topic, entity id) to one still waiting in the
   queue is dropped;
 * a full queue closes that connection with 4408.
@@ -54,6 +57,7 @@ import asyncio
 import contextlib
 import itertools
 import logging
+import random
 import secrets
 import time
 from collections import Counter, defaultdict
@@ -76,7 +80,8 @@ from specivo.realtime.envelope import (
     EnvelopeError,
     MessageType,
 )
-from specivo.realtime.events import TOPIC_USER, LiveEvent, split_topic
+from specivo.realtime.events import TOPIC_USER, LiveEvent, lacks_audience, split_topic
+from specivo.realtime.publisher import stats as publisher_stats
 from specivo.realtime.topics import (
     Authoriser,
     DatabaseAuthoriser,
@@ -118,6 +123,7 @@ class HubLimits:
     send_queue_size: int = 100
     heartbeat_seconds: float = 25.0
     grant_ttl_seconds: float = 300.0
+    grant_refresh_concurrency: int = 8
 
     @classmethod
     def from_settings(cls) -> HubLimits:
@@ -131,6 +137,7 @@ class HubLimits:
             send_queue_size=s.realtime_send_queue_size,
             heartbeat_seconds=s.realtime_heartbeat_seconds,
             grant_ttl_seconds=s.realtime_grant_ttl_seconds,
+            grant_refresh_concurrency=s.realtime_grant_refresh_concurrency,
         )
 
 
@@ -145,6 +152,7 @@ class SubscribeResult:
 class _Subscription:
     client_topic: str
     grant: Grant
+    ttl: float  # this grant's age limit, the setting minus up to a quarter of jitter
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +203,9 @@ class Hub:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._loops: list[asyncio.Task[None]] = []
         self.counters: Counter[str] = Counter()
+        # One hub per process, so this bounds the process's concurrent grant
+        # re-resolutions (each takes a database connection).
+        self._refresh_slots = asyncio.Semaphore(self.limits.grant_refresh_concurrency)
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -400,8 +411,22 @@ class Hub:
         sub = conn.subs.get(item.topic)
         if sub is None:
             return False
-        if sub.grant.is_stale(self._now(), self.limits.grant_ttl_seconds):
-            result = await self.authoriser.reauthorise(conn.user_id, sub.grant)
+        if self._is_stale(sub):
+            try:
+                async with self._refresh_slots:
+                    result = await self.authoriser.reauthorise(conn.user_id, sub.grant)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # the database is busy or down: keep the old grant  # noqa: BLE001
+                # It stays stale, so the next event tries again.
+                self.counters["grant_refresh_failed"] += 1
+                logger.warning(
+                    "Realtime grant refresh failed connection=%s topic=%s (%s); keeping the old grant",
+                    conn.id,
+                    sub.client_topic,
+                    type(exc).__name__,
+                )
+                result = None
             if conn.closed or conn.subs.get(item.topic) is not sub:
                 return False
             if isinstance(result, Refusal):
@@ -416,7 +441,9 @@ class Hub:
                     ).to_dict()
                 )
                 return False
-            sub.grant = result
+            if result is not None:
+                sub.grant = result
+                sub.ttl = self._ttl()
         if item.refresh_only:
             return False
         if item.event is not None and not audience_allows(sub.grant, conn.user_id, item.event.audience):
@@ -466,8 +493,9 @@ class Hub:
             # Another key for the same target (a retired key): keep one subscription.
             conn.client_topics[ref.name] = resolved.topic
             existing.grant = resolved
+            existing.ttl = self._ttl()
             return SubscribeResult(True, topic_name)
-        conn.subs[resolved.topic] = _Subscription(client_topic=topic_name, grant=resolved)
+        conn.subs[resolved.topic] = _Subscription(client_topic=topic_name, grant=resolved, ttl=self._ttl())
         conn.client_topics[ref.name] = resolved.topic
         self._by_topic[resolved.topic].add(conn.id)
         return SubscribeResult(True, topic_name)
@@ -511,6 +539,11 @@ class Hub:
         if event.type in CONTROL_TYPES:
             self._control(event)
             return
+        if lacks_audience(event):
+            # publish() refuses these; one from an older or foreign publisher must not reach everyone.
+            self.counters["dropped_no_audience"] += 1
+            logger.error("Realtime: dropping %s on %s without an audience", event.type, ", ".join(event.topics))
+            return
         for topic in event.topics:
             parsed = split_topic(topic)
             if parsed is None:
@@ -526,9 +559,7 @@ class Hub:
                 if subscriber is None or sub is None:
                     continue
                 conn = subscriber
-                if not sub.grant.is_stale(self._now(), self.limits.grant_ttl_seconds) and not audience_allows(
-                    sub.grant, conn.user_id, event.audience
-                ):
+                if not self._is_stale(sub) and not audience_allows(sub.grant, conn.user_id, event.audience):
                     self.counters["dropped_audience"] += 1
                     continue
                 self._enqueue(conn, self._event_item(event, topic, sub.client_topic))
@@ -607,8 +638,18 @@ class Hub:
             conn.missed_pongs += 1
             self._enqueue(conn, _Item(Envelope(MessageType.PING), dedup_key=("ping",)))
 
+    def _ttl(self) -> float:
+        """A grant age limit with jitter, so grants resolved together do not all expire together."""
+        return self.limits.grant_ttl_seconds * random.uniform(0.75, 1.0)  # noqa: S311 - jitter, not security
+
+    def _is_stale(self, sub: _Subscription) -> bool:
+        return sub.grant.is_stale(self._now(), sub.ttl)
+
     def log_counters(self) -> None:
-        """Log and reset the event counters (once a minute)."""
+        """Log and reset the event counters and the publisher's failure count (once a minute)."""
+        failed = publisher_stats.pop("publish_failed", 0)
+        if failed:
+            self.counters["publish_failed"] += failed
         if any(self.counters.values()):
             logger.info(
                 "Realtime hub: connections=%d subscriptions=%d %s",

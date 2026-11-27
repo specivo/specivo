@@ -12,8 +12,9 @@ key to an id at subscribe time and routes by id.
 The audience says who may receive an event on a project or issue topic; the
 hub checks it against each subscription's grant
 (:func:`specivo.realtime.topics.audience_allows`). ``audience=None`` means the
-event has no per-row visibility (``project.changed``, events on the user
-topic): every valid grant on the topic receives it.
+event has no per-row visibility, and is allowed only for ``project.changed``
+and for events on the user topic (:func:`lacks_audience`): ``publish`` raises
+for any other event without one, and the hub drops it.
 
 On the Redis channel an event is the client envelope plus ``topics`` and
 ``audience`` (:meth:`LiveEvent.to_channel_message`).
@@ -25,7 +26,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from specivo.realtime.envelope import PROTOCOL_VERSION, EnvelopeError, new_event_id, now_ts
+from specivo.realtime.envelope import PROTOCOL_VERSION, EnvelopeError, MessageType, new_event_id, now_ts
 
 TOPIC_PROJECT = "project"
 TOPIC_ISSUE = "issue"
@@ -47,7 +48,8 @@ def user_topic(user_id: int) -> str:
 def split_topic(topic: str) -> tuple[str, int] | None:
     """``("project", 12)`` for ``"project:12"``; None for anything that is not an internal key."""
     kind, sep, raw_id = topic.partition(":")
-    if not sep or kind not in (TOPIC_PROJECT, TOPIC_ISSUE, TOPIC_USER) or not raw_id.isdigit():
+    # ``str.isdigit`` alone accepts characters such as "²" that ``int`` refuses.
+    if not sep or kind not in (TOPIC_PROJECT, TOPIC_ISSUE, TOPIC_USER) or not (raw_id.isascii() and raw_id.isdigit()):
         return None
     return kind, int(raw_id)
 
@@ -183,3 +185,14 @@ class LiveEvent:
             if key in self.payload:
                 return self.payload[key]
         return None
+
+
+def lacks_audience(event: LiveEvent) -> bool:
+    """Whether *event* is on a project or issue topic without an audience, which only ``project.changed`` may be.
+
+    Such an event would reach every subscriber of the topic whatever the
+    issue's visibility; a producer that forgets the audience must fail, not leak.
+    """
+    if event.audience is not None or event.type == MessageType.PROJECT_CHANGED:
+        return False
+    return any((split_topic(t) or ("", 0))[0] in (TOPIC_PROJECT, TOPIC_ISSUE) for t in event.topics)

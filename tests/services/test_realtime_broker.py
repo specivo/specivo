@@ -165,3 +165,24 @@ async def test_broker_ignores_garbage(hubs):
         await client.aclose()
     await wait_until(lambda: hub_a.counters["malformed"] == 1)
     assert conn.types() == ["subscribed"]
+
+
+async def test_first_connect_after_failures_resyncs_the_hub():
+    """Sockets can register while Redis is still unreachable; the late first connect must resync them."""
+    hub = Hub(authoriser=AllowAll(), limits=HubLimits())
+    broker = Broker(
+        hub.dispatch, hub.resync_all, redis_url="redis://localhost:1/0", backoff_initial=0.05, backoff_max=0.1
+    )
+    conn = FakeConnection()
+    hub.register(conn, user_id=1, session_id="s")
+    await broker.start()
+    try:
+        await asyncio.sleep(0.2)
+        assert not broker.connected.is_set()
+        broker.redis_url = os.environ["REDIS_URL"]
+        await wait_until(broker.connected.is_set)
+        await wait_until(lambda: conn.types() == ["resync"])
+        assert broker.reconnects == 1
+    finally:
+        await broker.stop()
+        await hub.close()

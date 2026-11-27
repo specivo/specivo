@@ -131,6 +131,8 @@ class TestLiveEvent:
         assert split_topic("project:ACME") is None
         assert split_topic("wiki:1") is None
         assert split_topic("project") is None
+        assert split_topic("project:\u00b2") is None  # superscript two: isdigit() but not int()
+        assert split_topic("issue:\u0661\u0662") is None  # Arabic-Indic digits
 
     def test_topics_are_deduplicated_in_order(self):
         event = LiveEvent("issue.updated", ("project:1", "issue:2", "project:1"))
@@ -174,3 +176,14 @@ class TestLiveEvent:
         assert LiveEvent("project.changed", payload={"project_id": 1}).entity_id() == 1
         assert LiveEvent("notification.changed", payload={"notification_id": 9}).entity_id() == 9
         assert LiveEvent("notification.changed", payload={"reason": "bulk"}).entity_id() is None
+
+
+def test_lacks_audience():
+    from specivo.realtime.events import lacks_audience
+
+    assert lacks_audience(LiveEvent("issue.updated", (project_topic(1),)))
+    assert lacks_audience(LiveEvent("issue.commented", (issue_topic(1),)))
+    assert not lacks_audience(LiveEvent("issue.updated", (project_topic(1),), audience=Audience(project_id=1)))
+    assert not lacks_audience(LiveEvent("project.changed", (project_topic(1),)))
+    assert not lacks_audience(LiveEvent("notification.changed", (user_topic(1),)))
+    assert not lacks_audience(LiveEvent("control.user_disabled"))

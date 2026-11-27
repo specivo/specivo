@@ -9,9 +9,13 @@ process.
 Every message is decoded from JSON and passed to ``on_message`` (the hub's
 ``dispatch``). When the connection drops, the broker reconnects with
 exponential backoff and full jitter (``0.5 s`` doubling up to ``30 s``);
-after every successful reconnect, not the first connect, it calls
-``on_reconnect`` (the hub's ``resync_all``), since anything published
-meanwhile is lost: Redis pub/sub delivers at most once.
+the backoff starts over only after a connection stayed up for
+``STABLE_SECONDS``, so a flapping Redis is not hammered. Whenever a
+connection is established after a failed attempt (including a first connect
+that only succeeded on a retry) it calls ``on_reconnect`` (the hub's
+``resync_all``), since anything published meanwhile is lost: Redis pub/sub
+delivers at most once. A failure while creating the client is retried like
+any other.
 
 Callbacks must be quick and synchronous; exceptions they raise are logged and
 the loop continues.
@@ -37,6 +41,8 @@ logger = logging.getLogger(__name__)
 
 BACKOFF_INITIAL_SECONDS = 0.5
 BACKOFF_MAX_SECONDS = 30.0
+#: A connection that stayed up this long resets the backoff; a flapping one does not.
+STABLE_SECONDS = 5.0
 #: How long one read waits for a message before it checks for a stop.
 _READ_TIMEOUT_SECONDS = 1.0
 #: The subscriber pings Redis this often, so a connection that died silently is noticed.
@@ -55,6 +61,7 @@ class Broker:
         channel: str = CHANNEL,
         backoff_initial: float = BACKOFF_INITIAL_SECONDS,
         backoff_max: float = BACKOFF_MAX_SECONDS,
+        stable_seconds: float = STABLE_SECONDS,
     ) -> None:
         if redis_url is None:
             from specivo.core.config import get_settings
@@ -66,6 +73,7 @@ class Broker:
         self.on_reconnect = on_reconnect
         self.backoff_initial = backoff_initial
         self.backoff_max = backoff_max
+        self.stable_seconds = stable_seconds
         self.connected = asyncio.Event()
         self.reconnects = 0
         self._task: asyncio.Task[None] | None = None
@@ -86,42 +94,58 @@ class Broker:
                 await task
         self.connected.clear()
 
+    def _open(self) -> tuple[Any, Any]:
+        """A new client and its pubsub object (a separate method so tests can replace it)."""
+        # No retries inside redis-py: it would reconnect and resubscribe
+        # silently, and the hub would never know to send ``resync``.
+        client = aioredis.from_url(
+            self.redis_url,
+            decode_responses=True,
+            retry=Retry(NoBackoff(), 0),
+            health_check_interval=_HEALTH_CHECK_SECONDS,
+        )
+        return client, client.pubsub()
+
     async def _run(self) -> None:
+        loop = asyncio.get_running_loop()
         delay = self.backoff_initial
-        ever_connected = False
+        failed_before = False
         while not self._stopping:
-            # No retries inside redis-py: it would reconnect and resubscribe
-            # silently, and the hub would never know to send ``resync``.
-            client = aioredis.from_url(
-                self.redis_url,
-                decode_responses=True,
-                retry=Retry(NoBackoff(), 0),
-                health_check_interval=_HEALTH_CHECK_SECONDS,
-            )
-            pubsub = client.pubsub()
+            client: Any = None
+            pubsub: Any = None
+            connected_at: float | None = None
             try:
+                client, pubsub = self._open()
                 await pubsub.subscribe(self.channel)
+                connected_at = loop.time()
                 self.connected.set()
-                delay = self.backoff_initial
-                if ever_connected:
+                if failed_before:
+                    # Anything published while this process had no subscriber
+                    # is lost, whether or not it was ever connected before:
+                    # sockets may have registered with the hub meanwhile.
+                    failed_before = False
                     self.reconnects += 1
-                    logger.info("Realtime broker reconnected to Redis")
+                    logger.info("Realtime broker (re)connected to Redis after a failure")
                     self._call(self.on_reconnect)
-                ever_connected = True
                 await self._read(pubsub)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # Redis gone: back off and reconnect  # noqa: BLE001
+            except Exception as exc:  # Redis gone or unusable: back off and retry  # noqa: BLE001
                 self.connected.clear()
+                failed_before = True
+                if connected_at is not None and loop.time() - connected_at >= self.stable_seconds:
+                    delay = self.backoff_initial  # it was up long enough: start the backoff over
                 wait = random.uniform(0, delay)  # noqa: S311 - jitter, not security
                 logger.warning("Realtime broker lost Redis (%s: %s); retrying in %.1f s", type(exc).__name__, exc, wait)
                 await asyncio.sleep(wait)
                 delay = min(delay * 2, self.backoff_max)
             finally:
-                with contextlib.suppress(Exception):
-                    await pubsub.aclose()
-                with contextlib.suppress(Exception):
-                    await client.aclose()
+                if pubsub is not None:
+                    with contextlib.suppress(Exception):
+                        await pubsub.aclose()
+                if client is not None:
+                    with contextlib.suppress(Exception):
+                        await client.aclose()
 
     async def _read(self, pubsub: Any) -> None:
         while not self._stopping:

@@ -325,6 +325,8 @@ class Settings(BaseSettings):
     realtime_heartbeat_seconds: float = Field(default=25.0, gt=0)
     # A subscription's grant older than this is resolved again before delivery.
     realtime_grant_ttl_seconds: float = Field(default=300.0, gt=0)
+    # Grant re-resolutions one process runs at once (each holds a database connection).
+    realtime_grant_refresh_concurrency: int = Field(default=8, ge=1)
 
     # Incoming repository webhooks (``/hooks/{provider}/{public_id}/``): the
     # largest body accepted, and requests per minute per integration and, for
