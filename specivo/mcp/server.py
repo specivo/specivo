@@ -1809,6 +1809,7 @@ async def specivo_agent_session(
         "issue_ref": "list, read, done: only this issue, e.g. ACME-12.",
         "ids": "read, done: ids from op='list'.",
         "limit": "",
+        "cursor": "list: next page, from the previous list.",
     },
 )
 async def specivo_notifications(
@@ -1864,12 +1865,22 @@ async def specivo_notifications(
         int,
         Field(description="For 'list': how many notifications to return, 1-50.", ge=1, le=50),
     ] = 10,
+    cursor: Annotated[
+        str | None,
+        Field(
+            description=(
+                "For 'list': the cursor a previous list printed ('More rows: ... cursor=...'), with the same "
+                "filters, for the next page."
+            ),
+        ),
+    ] = None,
 ) -> str:
     """Your own notifications: what needs your attention, and marking it handled.
 
     Ops: list (the default: unread notifications, newest first, one line each
     with the id, state, kind and reason, the issue key and subject, the title
-    and the age; filter with state, kind, project_key, issue_ref and limit);
+    and the age; filter with state, kind, project_key, issue_ref and limit;
+    when more rows match, the last line gives the cursor for the next page);
     count (unread in total and per kind, optionally in project_key); read and
     done (with ids or issue_ref; done also marks read and removes the row from
     the inbox); read_all (every unread notification, optionally only in
@@ -1881,7 +1892,7 @@ async def specivo_notifications(
     more. Changes are audited.
     """
     async with _get_session_and_user() as (session, user):
-        return await _notifications(session, user, op, state, kind, project_key, issue_ref, ids, limit)
+        return await _notifications(session, user, op, state, kind, project_key, issue_ref, ids, limit, cursor)
 
 
 _NO_COUNTERS = (

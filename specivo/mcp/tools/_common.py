@@ -8,6 +8,8 @@ call them.
 
 from __future__ import annotations
 
+import unicodedata
+
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -90,6 +92,16 @@ async def _log_tool(
             .execution_options(synchronize_session=False)
         )
     await session.flush()
+
+
+def _one_line(text: str) -> str:
+    """*text* with control characters and line breaks replaced by spaces.
+
+    Names and titles are stored as people typed them (file names, display
+    names, status names); one holding a line break could otherwise forge
+    further lines of a tool's listing.
+    """
+    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
 
 
 async def _get_project(session: AsyncSession, user: User, key: str) -> Project:

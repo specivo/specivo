@@ -258,6 +258,7 @@ AI usage.
 | Event | Who acted | Details |
 |---|---|---|
 | `agent_session_linked` | the agent account, over MCP (`specivo_agent_session` setting the client session ids or the working issue) | the session and, in the project of the issue, the issue; when the issue was cleared (`issue_ref=""`), `issue_cleared` holds the key it had. Clearing a session that has no issue writes nothing |
+| `notifications_updated` | the agent account, over MCP (`specivo_notifications` marking notifications read or done: `read`, `done`, `read_all`) | `tool: "notifications"`, `source: "mcp"`, `op`, the `ids`, `issue_ref` or `project_key` it named, and `updated` (how many changed); in the project of the issue or project when one was named |
 | `member_change` with `action: "agent_works_for_changed"` | the administrator | `target_user_id`, `target_login` (the agent), `works_for_id` and `previous_works_for_id` |
 | `hermes_receiver_created`, `hermes_receiver_updated`, `hermes_receiver_deleted` | whoever managed the receiver | the receiver |
 | `hermes_event_rejected` | none (the sender is not signed in) | the reason the event was refused |

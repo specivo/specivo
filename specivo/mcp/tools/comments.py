@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import unicodedata
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import prefixed, public_url
 from specivo.core.exceptions import ValidationError
 from specivo.mcp.client_context import mcp_api_key_id_var
-from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _require_permission
+from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _one_line, _require_permission
 from specivo.models.attachment import Attachment
 from specivo.models.journal import ATTACHMENT_DETAIL, SPRINT_DETAIL, JournalDetail
 from specivo.models.user import User
@@ -113,15 +111,6 @@ def _file_line(attachment: Attachment) -> str:
     kind = _one_line(attachment.content_type or "application/octet-stream")
     name = _one_line(attachment.filename)
     return f"{name} ({_size(attachment.filesize)}, {kind}) id {attachment.id}: {where}"
-
-
-def _one_line(text: str) -> str:
-    """*text* with control characters and line breaks replaced by spaces.
-
-    File names are stored as the uploader sent them; a name holding a line
-    break could otherwise forge further lines of the listing.
-    """
-    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
 
 
 def _size(num_bytes: int) -> str:

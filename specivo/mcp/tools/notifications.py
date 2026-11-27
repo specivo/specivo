@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import recipient_locale
 from specivo.core.utils import utcnow
-from specivo.mcp.tools._common import _log_tool
+from specivo.mcp.tools._common import _log_tool, _one_line
 from specivo.models.issue import Issue
 from specivo.models.notification import KINDS
 from specivo.models.user import User
@@ -53,18 +53,24 @@ def _age(moment: datetime, now: datetime) -> str:
 
 
 def _line(view: NotificationView, now: datetime) -> str:
-    """One compact line: id, state, kind and reason, issue key and subject, the title, the age."""
+    """One compact line: id, state, kind and reason, issue key and subject, the title, the age.
+
+    Every stored text goes through ``_one_line``: a display name or a status
+    name holding a line break would otherwise forge further lines.
+    """
     age = _age(view.last_event_at, now)
     state = "done" if view.is_done else ("unread" if view.is_unread else "read")
+    kind = _one_line(view.kind)
+    title = _one_line(view.title)
     if not view.accessible:
         # No reason, no issue, no names: the reader may no longer see what it was about.
-        return f"#{view.id} [{state}] {view.kind} (inaccessible): {view.title} ({age} ago)"
+        return f"#{view.id} [{state}] {kind} (inaccessible): {title} ({age} ago)"
     where = ""
     if view.subject is not None:
-        where = f" {view.subject.ref} {view.subject.title!r}"
+        where = f" {_one_line(view.subject.ref)} {_one_line(view.subject.title)!r}"
     elif view.project is not None:
-        where = f" {view.project.key}"
-    return f"#{view.id} [{state}] {view.kind}/{view.reason}{where}: {view.title} ({age} ago)"
+        where = f" {_one_line(view.project.key)}"
+    return f"#{view.id} [{state}] {kind}/{_one_line(view.reason)}{where}: {title} ({age} ago)"
 
 
 def _kinds(kind: str | Sequence[str] | None) -> tuple[str, ...]:
@@ -96,6 +102,7 @@ async def _list(
     project_key: str | None,
     issue_ref: str | None,
     limit: int,
+    cursor: str | None,
 ) -> str:
     if not 1 <= limit <= MAX_LIST_LIMIT:
         raise ValidationError(message=f"limit must be between 1 and {MAX_LIST_LIMIT}", field="limit")
@@ -103,7 +110,7 @@ async def _list(
         session, user, state=state, kinds=kinds, project_key=project_key, issue_ref=issue_ref
     )
     with recipient_locale(user.language):
-        page = await _svc.list_page(session, user, filters, limit=limit)
+        page = await _svc.list_page(session, user, filters, cursor=cursor, limit=limit)
     await _log_tool(
         session,
         user,
@@ -116,9 +123,11 @@ async def _list(
     if kinds:
         scope.append("kind " + ", ".join(kinds))
     if project_key:
-        scope.append(f"project {project_key.upper()}")
+        scope.append(f"project {_one_line(project_key.upper())}")
     if issue_ref:
-        scope.append(f"issue {issue_ref.upper()}")
+        scope.append(f"issue {_one_line(issue_ref.upper())}")
+    if cursor:
+        scope.append("next page")
     header = (
         f"Notifications ({'; '.join(scope)}): {len(page.items)} shown, newest first. "
         f"Unread in all: {page.unread_count}."
@@ -128,7 +137,7 @@ async def _list(
     now = utcnow()
     lines = [header, *(_line(view, now) for view in page.items)]
     if page.next_cursor is not None:
-        lines.append(f"More rows match: raise limit (at most {MAX_LIST_LIMIT}) or narrow with kind or project_key.")
+        lines.append(f"More rows: call again with the same filters and cursor={page.next_cursor}")
     return "\n".join(lines)
 
 
@@ -144,7 +153,7 @@ async def _count(session: AsyncSession, user: User, project_key: str | None) -> 
         {"op": "count", "project_key": project_key},
         project_id=project_ids[0] if project_ids else None,
     )
-    where = f" in {project_key.upper()}" if project_key else ""
+    where = f" in {_one_line(project_key.upper())}" if project_key else ""
     by_kind = ", ".join(f"{kind} {counts.by_kind.get(kind, 0)}" for kind in KINDS)
     return f"Unread notifications{where}: {counts.total}\nBy kind: {by_kind}"
 
@@ -203,10 +212,12 @@ async def _notifications(
     issue_ref: str | None = None,
     ids: Sequence[int] | None = None,
     limit: int = DEFAULT_LIST_LIMIT,
+    cursor: str | None = None,
 ) -> str:
     """List, count or mark the caller's own notifications.
 
-    Ops: list (``state``, ``kind``, ``project_key``, ``issue_ref``, ``limit``);
+    Ops: list (``state``, ``kind``, ``project_key``, ``issue_ref``, ``limit``,
+    ``cursor`` from the previous page);
     count (unread total and per kind, optionally in ``project_key``); read and
     done (``ids`` or ``issue_ref``); read_all (every unread row, optionally only
     in ``project_key``). Ids that are not the caller's, or outside the API key's
@@ -225,7 +236,8 @@ async def _notifications(
         kinds = _kinds(kind)
         # NotificationFilter refuses an unknown kind; check first so nothing is looked up for nothing.
         NotificationFilter(state=state, kinds=kinds)  # type: ignore[arg-type]
-        return await _list(session, user, state, kinds, project_key, issue_ref, limit)
+        cursor = cursor.strip() if cursor and cursor.strip() else None
+        return await _list(session, user, state, kinds, project_key, issue_ref, limit, cursor)
     if op == "count":
         return await _count(session, user, project_key)
     return await _change(session, user, op, ids, issue_ref, project_key)

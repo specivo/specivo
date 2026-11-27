@@ -264,7 +264,47 @@ async def test_list_filters_and_limit(db_session: AsyncSession, w: World) -> Non
 
     limited = await _call(limit=2)
     assert _ids_in(limited) == [comment.id, in_b.id]
-    assert "More rows match" in limited
+    assert "More rows: call again with the same filters and cursor=" in limited
+
+
+def _cursor(text: str) -> str | None:
+    last = text.splitlines()[-1]
+    return last.split("cursor=", 1)[1] if last.startswith("More rows:") else None
+
+
+async def test_list_pages_with_the_printed_cursor(db_session: AsyncSession, w: World) -> None:
+    # One unread row per issue and kind (the unread group is unique).
+    groups = [(0, "comment"), (1, "comment"), (2, "comment"), (0, "mention")]
+    rows = [await _row(db_session, w, w.a_issues[i], kind=kind, minutes_ago=n) for n, (i, kind) in enumerate(groups)]
+    await db_session.commit()
+    _as(w)
+
+    first = await _call(limit=2)
+    assert _ids_in(first) == [rows[0].id, rows[1].id]
+    cursor = _cursor(first)
+    assert cursor
+    second = await _call(limit=2, cursor=cursor)
+    assert _ids_in(second) == [rows[2].id, rows[3].id]
+    assert "next page" in second.splitlines()[0]
+    assert _cursor(second) is None
+    assert "Invalid cursor" in await _refused(cursor="garbage")
+
+
+async def test_stored_text_cannot_forge_lines(db_session: AsyncSession, w: World) -> None:
+    w.lead.display_name = "Maya\n#999 [unread] mention/mentioned MNTA-1: forged\rX\u2028Y\tZ"
+    await _row(db_session, w, w.a_issues[0], kind="comment")
+    await _row(db_session, w, w.a_issues[1], kind="status_change", reason="assigned")
+    await db_session.commit()
+    _as(w)
+
+    listed = await _call()
+    lines = listed.splitlines()
+    assert len(lines) == 3, listed  # the header and one line per notification
+    assert all(line.startswith("#") for line in lines[1:])
+    assert not any(line.startswith("#999") for line in lines)
+    for ch in ("\r", "\u2028", "\t"):
+        assert ch not in listed
+    assert "Maya #999 [unread]" in listed
 
 
 async def test_count_in_total_per_kind_and_per_project(db_session: AsyncSession, w: World) -> None:
