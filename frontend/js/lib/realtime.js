@@ -48,6 +48,7 @@ export const DEFAULTS = {
     seenIds: 200,
     // The server allows 20 inbound messages per 10 seconds (auth counts).
     sendLimit: 18,
+    urgentReserve: 2,   // of sendLimit, kept free for auth and pong
     sendWindowMs: 10000,
 };
 
@@ -102,7 +103,7 @@ export function createRealtime(env) {
     var ready = false;
     var started = false;
     var stopped = false;           // signed out, replaced, or switched off: no more sockets
-    var failures = 0;              // connection attempts that failed since the last "ready"
+    var failures = 0;              // failed attempts since the last connection that lasted
     var authRetried = false;       // a 4401 already got its one fresh ticket
     var wasOnline = false;         // a later "ready" is a reconnect and resyncs
     var suspended = false;         // closed because the tab was hidden
@@ -171,8 +172,11 @@ export function createRealtime(env) {
         sentAt = sentAt.filter(function (t) { return now - t < options.sendWindowMs; });
         var socket = ws;
         if (!socket || socket.readyState !== 1) return;
-        while (outbox.length && sentAt.length < options.sendLimit) {
-            socket.send(JSON.stringify(outbox.shift()));
+        while (outbox.length) {
+            // Ordinary messages leave headroom in the window for urgent ones.
+            var cap = outbox[0].urgent ? options.sendLimit : options.sendLimit - options.urgentReserve;
+            if (sentAt.length >= cap) break;
+            socket.send(JSON.stringify(outbox.shift().message));
             sentAt.push(now);
         }
         if (outbox.length) {
@@ -181,10 +185,22 @@ export function createRealtime(env) {
         }
     }
 
-    function send(type, payload) {
+    /**
+     * Queue a message. `urgent` ones (auth, pong) jump the queue, so a batch
+     * of re-subscribes never delays the authentication or a heartbeat answer.
+     */
+    function send(type, payload, urgent) {
         var message = {v: 1, type: type};
         if (payload) message.payload = payload;
-        outbox.push(message);
+        var item = {message: message, urgent: !!urgent};
+        if (urgent) {
+            // Behind earlier urgent messages (auth before a pong), ahead of the rest.
+            var at = 0;
+            while (at < outbox.length && outbox[at].urgent) at += 1;
+            outbox.splice(at, 0, item);
+        } else {
+            outbox.push(item);
+        }
         flush();
     }
 
@@ -194,6 +210,8 @@ export function createRealtime(env) {
         clear('dead');
         clear('flush');
         outbox = [];
+        // The server counts inbound messages per connection.
+        sentAt = [];
         ready = false;
         topics.forEach(function (entry) { entry.active = false; });
         if (ws) {
@@ -293,7 +311,7 @@ export function createRealtime(env) {
         armDeadTimer();
         socket.onopen = function () {
             if (attempt !== generation) return;
-            send('auth', {ticket: ticket, versions: PROTOCOL_VERSIONS});
+            send('auth', {ticket: ticket, versions: PROTOCOL_VERSIONS}, true);
             armDeadTimer();
         };
         socket.onmessage = function (event) {
@@ -319,7 +337,14 @@ export function createRealtime(env) {
     function closed(code) {
         if (ready) {
             needsResync = true;
-            if (env.now() - readyAt >= options.stableAfterMs) failures = 0;
+            // Only a connection that lasted counts as a success: one that
+            // ends right after "ready" stays a failed attempt, so a server
+            // that accepts and drops at once leads to backoff and fallback,
+            // and a quick 4401 does not earn another immediate ticket.
+            if (env.now() - readyAt >= options.stableAfterMs) {
+                failures = 0;
+                authRetried = false;
+            }
         }
         if (code === 4409) {
             // A newer connection of this user replaced this one: stop here,
@@ -367,7 +392,7 @@ export function createRealtime(env) {
         var payload = message.payload || {};
         switch (message.type) {
         case 'ping':
-            send('pong');
+            send('pong', null, true);
             break;
         case 'ready':
             onReady();
@@ -393,10 +418,8 @@ export function createRealtime(env) {
         var reconnect = needsResync || wasOnline || failures > 0 || state === 'fallback';
         ready = true;
         readyAt = env.now();
-        authRetried = false;
         needsResync = false;
         wasOnline = true;
-        failures = 0;
         setState('online');
         topics.forEach(function (entry, topic) {
             entry.active = true;

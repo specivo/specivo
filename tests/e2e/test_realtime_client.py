@@ -16,6 +16,7 @@ and records what the handlers saw in ``window.__rt``.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 
@@ -90,10 +91,13 @@ class _SocketRelay:
 
     A refused socket is closed from the test (``pump``), not inside the route
     handler: a Playwright call there would wait on the dispatcher that runs it.
+    With ``accept_then_drop`` a refused socket first gets a ``ready``, like a
+    server that accepts the ticket and drops the connection at once.
     """
 
     def __init__(self, page: Page) -> None:
         self.blocked = False
+        self.accept_then_drop = False
         self.opened: list[WebSocketRoute] = []
         self.refused = 0
         self._pending: list[WebSocketRoute] = []
@@ -108,7 +112,10 @@ class _SocketRelay:
 
     def pump(self) -> None:
         while self._pending:
-            self._pending.pop().close(code=1011, reason="blocked by the test")
+            ws = self._pending.pop()
+            if self.accept_then_drop:
+                ws.send(json.dumps({"v": 1, "id": "R", "type": "ready", "payload": {"heartbeat_seconds": 25}}))
+            ws.close(code=1011, reason="blocked by the test")
             self.refused += 1
 
 
@@ -207,6 +214,31 @@ def test_a_blocked_socket_falls_back_to_polling_and_recovers(admin_page: Page) -
     admin_page.wait_for_timeout(2500)
     assert _rt(admin_page, "polls") == polls
     assert _html_state(admin_page) == "online"
+
+
+def test_a_server_that_drops_right_after_ready_leads_to_backoff_and_fallback(admin_page: Page) -> None:
+    admin_page.add_init_script(_PROBES)
+    relay = _SocketRelay(admin_page)
+    relay.blocked = True
+    relay.accept_then_drop = True
+
+    admin_page.goto("/projects/")
+
+    def fallen_back() -> bool:
+        relay.pump()
+        return _html_state(admin_page) == "fallback"
+
+    _wait_until(admin_page, fallen_back, timeout=20)
+    # Each attempt reached "ready", yet a connection that ends at once is a
+    # failed attempt: three of them (the test's fallbackAfterFailures), not a loop.
+    assert "online" in _rt(admin_page, "states")  # type: ignore[operator]
+    assert 3 <= relay.refused <= 4
+    attempts = relay.refused
+    admin_page.wait_for_timeout(1500)
+    relay.pump()
+    # In fallback the socket is retried only every fallbackIntervalMs (1 s here).
+    assert relay.refused - attempts <= 2
+    assert _html_state(admin_page) == "fallback"
 
 
 def test_the_socket_connects_under_the_stealth_prefix(prefixed_admin_page: Page, e2e_prefixed_server: str) -> None:
