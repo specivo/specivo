@@ -134,7 +134,8 @@ class TestGetPrefsV2:
         session = AsyncMock()
 
         pref = MagicMock()
-        pref.channels = {"email": False, "in_app": True}
+        pref.in_app = True
+        pref.email = False
 
         mock_result = MagicMock()
         mock_result.scalar_one_or_none.return_value = pref

@@ -111,7 +111,7 @@
         <div class="notif-list">
           {% if notifications is defined and notifications %}
             {% for n in notifications[:5] %}
-            <div class="notif-item{% if not n.read %} unread{% endif %}">
+            <div class="notif-item{% if n.is_unread %} unread{% endif %}">
               {% set actor = notification_actors.get(n.actor_id) if notification_actors is defined else none %}
               <div class="notif-avatar">
                 {% if actor %}
@@ -122,7 +122,7 @@
               </div>
               <div class="notif-body">
                 <div class="notif-text">{{ n.title }}</div>
-                <div class="notif-meta">{{ n.time_ago }}</div>
+                <div class="notif-meta">{{ n.last_event_at | localtime(user.timezone) if n.last_event_at and user is defined and user else '' }}</div>
               </div>
             </div>
             {% endfor %}

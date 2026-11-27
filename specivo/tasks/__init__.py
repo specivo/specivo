@@ -64,6 +64,10 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",
                 "schedule": 86400,  # daily
             },
+            "purge-old-notifications": {
+                "task": "specivo.tasks.cleanup.purge_old_notifications",
+                "schedule": 86400,  # daily
+            },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.
             "check-ai-spend-budgets": {

@@ -30,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.i18n import activate, deactivate
+from specivo.core.i18n import activate, deactivate, recipient_locale
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.member import Member, MemberRole
@@ -41,6 +41,7 @@ from specivo.models.user import User
 from specivo.models.watcher import Watcher
 from specivo.services.journal_service import JournalService
 from specivo.services.mention_service import MentionService
+from specivo.services.notification_render import render_notifications
 from specivo.services.notification_service import NotificationService
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -181,7 +182,7 @@ async def _comment_with_mentions(db: AsyncSession, world: World, notes: str) -> 
 async def _inbox(db: AsyncSession, world: World, name: str) -> list[Notification]:
     rows = await db.execute(
         select(Notification).where(
-            Notification.user_id == world.users[name].id, Notification.entity_id == world.issue.id
+            Notification.user_id == world.users[name].id, Notification.issue_id == world.issue.id
         )
     )
     return list(rows.scalars().all())
@@ -214,14 +215,18 @@ async def test_each_recipient_reads_their_own_language_and_timezone(db_session: 
     assert "a commenté" not in english_text + thai_text
 
 
-async def test_in_app_title_is_in_the_recipients_language(db_session: AsyncSession, world: World):
+async def test_in_app_row_stores_no_text_and_is_rendered_for_its_reader(db_session: AsyncSession, world: World):
     with _captured():
         await _notifications.notify_watchers(db_session, world.issue, "status_change", world.users["actor"])
 
     [thai] = await _inbox(db_session, world, "thai")
     [english] = await _inbox(db_session, world, "english")
-    assert thai.title == f"[{world.issue.display_key}] อัปเดตโดย Ner Actor"
-    assert english.title == f"[{world.issue.display_key}] Updated by Ner Actor"
+    assert thai.kind == english.kind == "status_change"
+    reader = world.users["english"]
+    with recipient_locale(reader.language):
+        [view] = await render_notifications(db_session, reader, [english])
+    assert view.title == "Ner Actor changed the status"
+    assert view.subject is not None and view.subject.ref == world.issue.display_key
 
 
 async def test_language_not_offered_falls_back_to_the_instance_default(
@@ -252,8 +257,13 @@ async def test_mentioned_user_gets_a_mention_email(db_session: AsyncSession, wor
     assert text.splitlines()[0] == "Ner Actor mentioned you"
     assert message["X-Specivo-Event"] == "mention"
     [notification] = await _inbox(db_session, world, "mentioned")
-    assert notification.event_type == "mention"
-    assert notification.title == f"[{world.issue.display_key}] Ner Actor mentioned you"
+    assert notification.kind == "mention"
+    assert notification.reason == "mentioned"
+    reader = world.users["mentioned"]
+    with recipient_locale(reader.language):
+        [view] = await render_notifications(db_session, reader, [notification])
+    assert view.title == "Ner Actor mentioned you"
+    assert view.excerpt == "Ner please check @ner_mentioned"
 
 
 async def test_mention_of_user_who_cannot_see_the_issue_sends_nothing(db_session: AsyncSession, world: World):
@@ -280,21 +290,18 @@ async def test_watcher_who_is_mentioned_gets_one_mail_and_it_is_the_mention(db_s
     assert set(messages) == {world.email(n) for n in ("thai", "english", "watching_mentioned")}
     assert messages[world.email("watching_mentioned")]["X-Specivo-Event"] == "mention"
     assert messages[world.email("english")]["X-Specivo-Event"] == "comment"
-    assert [n.event_type for n in await _inbox(db_session, world, "watching_mentioned")] == ["mention"]
+    assert [n.kind for n in await _inbox(db_session, world, "watching_mentioned")] == ["mention"]
 
 
 async def test_mention_preferences_are_respected(db_session: AsyncSession, world: World):
     db_session.add_all(
         [
             NotificationPreference(
-                user_id=world.users["mentioned"].id, project_id=None, event_type="mention", channels={"email": False}
+                user_id=world.users["mentioned"].id, project_id=None, category="direct", email=False
             ),
-            # A watcher who turned mention mail off still gets the comment mail.
+            # A watcher who turned direct mail off still gets the comment mail.
             NotificationPreference(
-                user_id=world.users["watching_mentioned"].id,
-                project_id=None,
-                event_type="mention",
-                channels={"email": False},
+                user_id=world.users["watching_mentioned"].id, project_id=None, category="direct", email=False
             ),
         ]
     )
@@ -307,8 +314,8 @@ async def test_mention_preferences_are_respected(db_session: AsyncSession, world
     assert world.email("mentioned") not in messages
     assert messages[world.email("watching_mentioned")]["X-Specivo-Event"] == "comment"
     # In app, the mention still arrives, once
-    assert [n.event_type for n in await _inbox(db_session, world, "mentioned")] == ["mention"]
-    assert [n.event_type for n in await _inbox(db_session, world, "watching_mentioned")] == ["mention"]
+    assert [n.kind for n in await _inbox(db_session, world, "mentioned")] == ["mention"]
+    assert [n.kind for n in await _inbox(db_session, world, "watching_mentioned")] == ["mention"]
 
 
 async def test_comment_endpoint_sends_mentions_once(client: AsyncClient, db_session: AsyncSession, world: World):

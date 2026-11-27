@@ -1,40 +1,170 @@
-"""Notification models — in-app notifications, preferences, and channel configs."""
+"""Notification models: in-app notifications, preferences, and channel configs.
+
+A notification row stores structure, never text: what happened (``kind``),
+why this user sees it (``reason``), typed links to the issue, the latest
+history entry and the latest actor, and a small JSON document with the
+events merged into the row. The sentence a reader sees is rendered when the
+row is read, in the reader's language and under the reader's current
+permissions (:mod:`specivo.services.notification_render`).
+
+Rows for one user, issue and kind merge while they are unread and not done:
+``group_key`` is ``<kind>:issue:<issue_id>`` and a unique partial index on
+``(user_id, group_key) WHERE read_at IS NULL AND done_at IS NULL`` is both the
+merge target and the unread count index.
+
+``data`` holds:
+
+* ``events``: at most :data:`MAX_EVENTS` entries, oldest first,
+  ``{"journal_id", "actor_id", "at", "changes"}``; ``changes`` entries are
+  ``{"field", "old", "new"}`` with raw ids, as ``journal_details`` stores them
+  (see :func:`change_entry`: free text fields keep no values);
+* ``actor_ids``: at most :data:`MAX_ACTORS` distinct actors, newest first.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
+from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
-    Text,
     UniqueConstraint,
+    func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, TimestampMixin
 
 
+class NotificationKind(StrEnum):
+    """What happened. Drives the icon, the filter and the preference category."""
+
+    MENTION = "mention"
+    ASSIGNMENT = "assignment"
+    COMMENT = "comment"
+    STATUS_CHANGE = "status_change"
+    ISSUE_CHANGE = "issue_change"
+    # Reserved: not produced yet; the only kind without a project.
+    SYSTEM = "system"
+
+
+class NotificationReason(StrEnum):
+    """Why this user sees the notification, strongest first."""
+
+    MENTIONED = "mentioned"
+    ASSIGNED = "assigned"
+    REPLY = "reply"
+    AUTHOR = "author"
+    WATCHING = "watching"
+
+
+class NotificationCategory(StrEnum):
+    """The unit of notification preferences."""
+
+    DIRECT = "direct"
+    COMMENTS = "comments"
+    CHANGES = "changes"
+    SYSTEM = "system"
+
+
+#: Kinds in the order of their precedence for one user and one event.
+KINDS: tuple[str, ...] = tuple(k.value for k in NotificationKind)
+#: Reasons, strongest first: a user who qualifies twice gets the first.
+REASONS: tuple[str, ...] = tuple(r.value for r in NotificationReason)
+CATEGORIES: tuple[str, ...] = tuple(c.value for c in NotificationCategory)
+
+_KIND_CATEGORY: dict[str, NotificationCategory] = {
+    NotificationKind.MENTION: NotificationCategory.DIRECT,
+    NotificationKind.ASSIGNMENT: NotificationCategory.DIRECT,
+    NotificationKind.COMMENT: NotificationCategory.COMMENTS,
+    NotificationKind.STATUS_CHANGE: NotificationCategory.CHANGES,
+    NotificationKind.ISSUE_CHANGE: NotificationCategory.CHANGES,
+    NotificationKind.SYSTEM: NotificationCategory.SYSTEM,
+}
+
+
+def category_for(kind: str, reason: str | None = None) -> NotificationCategory:
+    """The preference category of a notification: a comment that replies to the user is direct."""
+    if kind == NotificationKind.COMMENT and reason == NotificationReason.REPLY:
+        return NotificationCategory.DIRECT
+    try:
+        return _KIND_CATEGORY[kind]
+    except KeyError:
+        raise ValueError(f"unknown notification kind {kind!r}") from None
+
+
+#: ``data.events`` keeps this many entries; ``event_count`` keeps counting.
+MAX_EVENTS = 10
+#: ``data.actor_ids`` keeps this many distinct actors.
+MAX_ACTORS = 5
+#: Width of ``group_key``.
+GROUP_KEY_LENGTH = 80
+
+#: Fields whose values are free text (the issue subject, the description):
+#: a change of them is recorded without its values, so no row stores text.
+TEXT_FIELDS: frozenset[str] = frozenset({"subject", "description"})
+
+
+def group_key(kind: str, issue_id: int | None) -> str:
+    """``<kind>:issue:<issue_id>``, the key unread rows merge on; ``system`` rows have no issue."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown notification kind {kind!r}")
+    if issue_id is None:
+        if kind != NotificationKind.SYSTEM:
+            raise ValueError("only system notifications go without an issue")
+        return f"{kind}:none"
+    return f"{kind}:issue:{int(issue_id)}"
+
+
+def change_entry(field: str, old: Any, new: Any) -> dict[str, Any]:
+    """One ``changes`` entry, ``{field, old, new}`` with raw values; text fields keep none."""
+    if field in TEXT_FIELDS:
+        return {"field": field, "old": None, "new": None}
+    return {
+        "field": field,
+        "old": None if old is None else str(old),
+        "new": None if new is None else str(new),
+    }
+
+
+def event_entry(
+    *, journal_id: int | None, actor_id: int | None, at: datetime, changes: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """One ``data.events`` entry."""
+    return {"journal_id": journal_id, "actor_id": actor_id, "at": at.isoformat(), "changes": list(changes or [])}
+
+
+def merge_data(older: Mapping[str, Any] | None, newer: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Fold two ``data`` documents into one: events in time order, the newest kept; actors newest first."""
+    older = older or {}
+    newer = newer or {}
+    events = [*(older.get("events") or []), *(newer.get("events") or [])]
+    events.sort(key=lambda e: str(e.get("at") or ""))
+    actors: list[int] = []
+    for actor_id in [*(newer.get("actor_ids") or []), *(older.get("actor_ids") or [])]:
+        if actor_id is not None and actor_id not in actors:
+            actors.append(actor_id)
+    return {**older, **newer, "events": events[-MAX_EVENTS:], "actor_ids": actors[:MAX_ACTORS]}
+
+
 class NotificationPreference(Base, TimestampMixin):
-    """User preference for notification channels.
+    """One user's channels for one notification category, globally or for one project.
 
-    Each row controls which channels are enabled for a specific event type,
-    optionally scoped to a project. The ``channels`` JSONB column stores
-    per-channel enablement: ``{"email": true, "in_app": false}``.
-
-    When no row exists for a (user, project, event_type) triple, all channels
-    default to enabled.
-
-    Event types:
-    - ``assignment`` — issue assigned to the user
-    - ``comment`` — new comment on a watched issue
-    - ``status_change`` — status changed on a watched issue
-    - ``mention`` — user mentioned in a comment
+    One row per ``(user_id, project_id, category)``; ``project_id`` is null for
+    the user's global choice. Lookup order: the project row, the global row,
+    the built-in default.
     """
 
     __tablename__ = "notification_preferences"
@@ -43,85 +173,77 @@ class NotificationPreference(Base, TimestampMixin):
         UniqueConstraint(
             "user_id",
             "project_id",
-            "event_type",
-            name="uq_notification_pref",
+            "category",
+            name="uq_notification_preferences_user_project_category",
+            postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint(
+            "category IN ('direct', 'comments', 'changes', 'system')",
+            name="ck_notification_preferences_category",
         ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     project_id: Mapped[int | None] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"),
-        nullable=True,
-        index=True,
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
     )
-
-    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
-
-    channels: Mapped[dict] = mapped_column(
-        JSON,
-        nullable=False,
-        default=dict,
-        server_default="{}",
-    )
+    category: Mapped[str] = mapped_column(String(20), nullable=False)
+    in_app: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    email: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
 
 class Notification(Base, TimestampMixin):
-    """In-app notification record.
+    """One item in a user's inbox: structure only, rendered when it is read.
 
-    Each row represents a single notification delivered to a user's inbox.
-    Notifications are created by the NotificationService alongside channel
-    notifications, controlled by the ``in_app`` key in the channels preference.
+    States: unread (``read_at`` and ``done_at`` null), read (``read_at`` set),
+    done (``done_at`` set; marking done also sets ``read_at``).
     """
 
     __tablename__ = "notifications"
 
+    __table_args__ = (
+        Index("ix_notifications_inbox", "user_id", text("last_event_at DESC"), text("id DESC")),
+        Index(
+            "uq_notifications_unread_group",
+            "user_id",
+            "group_key",
+            unique=True,
+            postgresql_where=text("read_at IS NULL AND done_at IS NULL"),
+        ),
+        Index("ix_notifications_email_due_at", "email_due_at", postgresql_where=text("email_due_at IS NOT NULL")),
+        CheckConstraint("project_id IS NOT NULL OR kind = 'system'", name="ck_notifications_project"),
+        CheckConstraint("event_count >= 1", name="ck_notifications_event_count"),
+    )
+
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    reason: Mapped[str] = mapped_column(String(30), nullable=False)
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
     )
-
-    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
-
-    entity_type: Mapped[str] = mapped_column(String(30), nullable=False)
-
-    entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
-
-    project_id: Mapped[int] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
+    issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=True, index=True)
+    # The latest history entry: the link anchor and the source of the excerpt.
+    journal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("journals.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # The latest actor.
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    group_key: Mapped[str] = mapped_column(String(GROUP_KEY_LENGTH), nullable=False)
+    event_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The sort key of the inbox.
+    last_event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # When an e-mail should go out; null when none is pending.
+    email_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    emailed_event_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
-    actor_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-
-    title: Mapped[str] = mapped_column(String(500), nullable=False)
-
-    body: Mapped[str | None] = mapped_column(Text, nullable=True)
-
-    is_read: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=False,
-        server_default="false",
-    )
-
-    read_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-    )
+    @property
+    def is_unread(self) -> bool:
+        return self.read_at is None and self.done_at is None
 
 
 class NotificationChannelConfig(Base, TimestampMixin):

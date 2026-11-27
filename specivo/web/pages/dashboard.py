@@ -28,6 +28,7 @@ from specivo.models.version import Version
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import dashboard_service as dash
 from specivo.services.ai_spend_report_service import ReportRow
+from specivo.services.notification_render import NotificationView, render_notifications
 from specivo.services.notification_service import NotificationService
 from specivo.services.project_service import ProjectService
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect, redirect_to
@@ -41,9 +42,12 @@ _project_svc = ProjectService()
 _notif_svc = NotificationService()
 
 
-async def _notification_actors(db: AsyncSession, notifications: list) -> dict[int, User]:
-    """The users who acted in *notifications*, by id: the header's notification list shows their avatars."""
-    actor_ids = {n.actor_id for n in notifications[:5]}
+async def _notification_actors(db: AsyncSession, notifications: list[NotificationView]) -> dict[int, User]:
+    """The users who acted in *notifications*, by id: the header's notification list shows their avatars.
+
+    Only actors the reader may see are named in a rendered notification, so only those are loaded.
+    """
+    actor_ids = {n.actor_id for n in notifications[:5] if n.actor_id is not None}
     if not actor_ids:
         return {}
     return {u.id: u for u in (await db.execute(select(User).where(User.id.in_(actor_ids)))).scalars()}
@@ -117,7 +121,8 @@ async def dashboard(
 
     today = datetime.date.today()
     scope = await dash.load_scope(db, user)
-    notifications, _ = await _notif_svc.list_notifications(db, user.id, limit=5)
+    rows, _ = await _notif_svc.list_notifications(db, user.id, limit=5)
+    notifications = await render_notifications(db, user, rows)
     unread_count = await _notif_svc.get_unread_count(db, user.id)
 
     my_issues_limit = 10
@@ -475,18 +480,19 @@ async def notifications_page(
     request: Request,
     db: AsyncSession = DB_SESSION,
     unread_only: bool = Query(False),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=200),
     limit: int = Query(25, ge=1, le=100),
 ) -> Response:
-    """Render the notifications page."""
+    """Render the notifications page, one page per cursor."""
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:
         return login_redirect(request)
     user = cast("User", user_obj)
 
-    notifications, total = await _notif_svc.list_notifications(
-        db, user.id, unread_only=unread_only, offset=offset, limit=limit
+    rows, next_cursor = await _notif_svc.list_notifications(
+        db, user.id, unread_only=unread_only, limit=limit, cursor=cursor
     )
+    notifications = await render_notifications(db, user, rows)
     unread_count = await _notif_svc.get_unread_count(db, user.id)
 
     templates = get_templates()
@@ -498,10 +504,10 @@ async def notifications_page(
             "active_page": "notifications",
             "notifications": notifications,
             "notification_actors": await _notification_actors(db, notifications),
-            "total": total,
             "unread_count": unread_count,
             "unread_only": unread_only,
-            "offset": offset,
+            "cursor": cursor,
+            "next_cursor": next_cursor,
             "limit": limit,
         },
     )
