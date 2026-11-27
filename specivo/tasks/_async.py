@@ -42,10 +42,17 @@ async def task_session():
     connections stay bound to the first loop, so later tasks fail with
     "got Future attached to a different loop". A dedicated NullPool engine
     created and disposed inside the task avoids any cross-loop pool reuse.
+
+    Live events the session committed are sent by tasks on this loop
+    (``specivo.realtime.publisher``); they are awaited before the engine is
+    disposed, because the loop ends right after the task's coroutine.
     """
+    from specivo.realtime.publisher import drain
+
     engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             yield session
     finally:
+        await drain()
         await engine.dispose()

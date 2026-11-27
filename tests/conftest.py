@@ -32,6 +32,7 @@ from specivo.testing.conftest_base import (  # noqa: F401
     client,
     db_engine,
     db_session,
+    realtime_recorder,
     tool_engine,
     unauth_client,
 )

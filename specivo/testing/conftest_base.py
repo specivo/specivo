@@ -210,6 +210,31 @@ async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) 
 
 
 # ---------------------------------------------------------------------------
+# Live events
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def realtime_recorder():
+    """Record live events instead of publishing them to Redis.
+
+    Installs a ``RecordingPublisher`` (``specivo.realtime.publisher``) for the
+    test and restores the previous publisher afterwards. Events queued with
+    ``publish`` land in ``recorder.pending`` when the session commits;
+    ``recorder.flush()`` stands in for the send and returns them.
+    ``publish_now`` records straight into ``recorder.published``.
+    """
+    from specivo.realtime.publisher import RecordingPublisher, set_publisher
+
+    recorder = RecordingPublisher()
+    previous = set_publisher(recorder)
+    try:
+        yield recorder
+    finally:
+        set_publisher(previous)
+
+
+# ---------------------------------------------------------------------------
 # HTTP clients
 # ---------------------------------------------------------------------------
 
