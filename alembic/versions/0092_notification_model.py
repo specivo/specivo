@@ -15,8 +15,9 @@ and a JSONB ``data`` document; ``read_at`` and ``done_at``; ``last_event_at``,
 the inbox sort key; ``email_due_at`` and ``emailed_event_count`` for the
 e-mail sweeper. Indexes: the inbox ``(user_id, last_event_at DESC, id DESC)``,
 the unique partial ``(user_id, group_key) WHERE read_at IS NULL AND done_at IS
-NULL`` (merge target and unread count), the partial ``(email_due_at)``, and
-one per foreign key column for cascades and filters.
+NULL`` (merge target and unread count), the partial ``(email_due_at)``, two
+partial ``(last_event_at)`` indexes for retention (read or done rows, unread
+rows), and one per foreign key column for cascades and filters.
 
 ``notification_preferences``: one row per ``(user_id, project_id, category)``
 (``NULLS NOT DISTINCT``, so one global row per category) with ``in_app`` and
@@ -87,6 +88,19 @@ def upgrade() -> None:
         "notifications",
         ["email_due_at"],
         postgresql_where=sa.text("email_due_at IS NOT NULL"),
+    )
+    # Retention deletes read or done rows and unread rows by age, each a range scan.
+    op.create_index(
+        "ix_notifications_purge_settled",
+        "notifications",
+        ["last_event_at"],
+        postgresql_where=sa.text("read_at IS NOT NULL OR done_at IS NOT NULL"),
+    )
+    op.create_index(
+        "ix_notifications_purge_unread",
+        "notifications",
+        ["last_event_at"],
+        postgresql_where=sa.text("read_at IS NULL AND done_at IS NULL"),
     )
     for column in ("project_id", "issue_id", "journal_id", "actor_id"):
         op.create_index(f"ix_notifications_{column}", "notifications", [column])

@@ -23,7 +23,7 @@
   <a href="{{ base }}/my/notifications/"
      class="btn"
      style="{{ 'border-bottom: 2px solid var(--sp-accent); font-weight: 600;' if not unread_only else 'opacity: 0.6;' }}">
-    {% trans count=total %}All (%(count)s){% endtrans %}
+    {% trans %}All{% endtrans %}
   </a>
   <a href="{{ base }}/my/notifications/?unread_only=true"
      class="btn"

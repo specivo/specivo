@@ -212,6 +212,17 @@ class Notification(Base, TimestampMixin):
             postgresql_where=text("read_at IS NULL AND done_at IS NULL"),
         ),
         Index("ix_notifications_email_due_at", "email_due_at", postgresql_where=text("email_due_at IS NOT NULL")),
+        # Retention: one range scan per kind of row (``notification_store.purge_statement``).
+        Index(
+            "ix_notifications_purge_settled",
+            "last_event_at",
+            postgresql_where=text("read_at IS NOT NULL OR done_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_notifications_purge_unread",
+            "last_event_at",
+            postgresql_where=text("read_at IS NULL AND done_at IS NULL"),
+        ),
         CheckConstraint("project_id IS NOT NULL OR kind = 'system'", name="ck_notifications_project"),
         CheckConstraint("event_count >= 1", name="ck_notifications_event_count"),
     )

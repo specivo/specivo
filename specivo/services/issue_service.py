@@ -20,6 +20,7 @@ from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
+from specivo.models.notification import Notification
 from specivo.models.project import PROJECT_STATUS_ACTIVE, Project, ProjectKeyAlias
 from specivo.models.role import Role
 from specivo.models.tag import TagLink
@@ -1392,6 +1393,9 @@ class IssueService:
 
         # Re-sync denormalized project_id on issue-attached rows.
         await session.execute(update(Journal).where(Journal.issue_id == issue.id).values(project_id=target_project.id))
+        await session.execute(
+            update(Notification).where(Notification.issue_id == issue.id).values(project_id=target_project.id)
+        )
         await session.execute(
             update(TimeEntry).where(TimeEntry.issue_id == issue.id).values(project_id=target_project.id)
         )

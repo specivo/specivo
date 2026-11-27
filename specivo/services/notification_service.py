@@ -44,7 +44,12 @@ from specivo.models.user import User
 from specivo.services.channels.base import NotificationPayload
 from specivo.services.channels.registry import get_all_channels
 from specivo.services.issue_service import IssueService
-from specivo.services.notification_store import NotificationFilter, NotificationStore
+from specivo.services.notification_store import (
+    UPSERT_MERGED_DATA,
+    NotificationFilter,
+    NotificationStore,
+    lock_groups,
+)
 from specivo.services.watcher_service import WatcherService
 
 logger = logging.getLogger(__name__)
@@ -354,11 +359,14 @@ class NotificationService:
 
         Interim: the notification writer replaces this with rows written from
         domain events. An unread row of the same group absorbs the event
-        (``INSERT ... ON CONFLICT`` on the unique partial index), so a second
-        event never fails on it; it only bumps the count and the latest actor,
-        journal and time.
+        (``INSERT ... ON CONFLICT`` on the unique partial index): the count
+        goes up, the latest actor, journal and time win, and the event is
+        merged into ``data`` (``UPSERT_MERGED_DATA``). The group's advisory
+        lock (``lock_groups``) serialises this with mark unread and undone.
         """
         now = utcnow()
+        key = group_key(kind, issue_id)
+        await lock_groups(session, user_id, [key])
         event = event_entry(journal_id=journal_id, actor_id=actor_id, at=now)
         stmt = pg_insert(Notification).values(
             user_id=user_id,
@@ -368,7 +376,7 @@ class NotificationService:
             issue_id=issue_id,
             journal_id=journal_id,
             actor_id=actor_id,
-            group_key=group_key(kind, issue_id),
+            group_key=key,
             event_count=1,
             data={"events": [event], "actor_ids": [actor_id] if actor_id is not None else []},
             last_event_at=now,
@@ -381,6 +389,7 @@ class NotificationService:
                 "actor_id": stmt.excluded.actor_id,
                 "journal_id": stmt.excluded.journal_id,
                 "last_event_at": stmt.excluded.last_event_at,
+                "data": UPSERT_MERGED_DATA,
                 "updated_at": func.now(),
             },
         ).returning(Notification.id)

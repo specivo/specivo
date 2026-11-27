@@ -19,7 +19,7 @@ from datetime import timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -86,7 +86,8 @@ async def _row(db: AsyncSession, world: World, *, issue: Issue | None = None, **
     issue = issue or world.issues[0]
     fields.setdefault("user_id", world.reader.id)
     fields.setdefault("actor_id", world.actor.id)
-    row = NotificationFactory.build(project_id=issue.project_id, issue_id=issue.id, **fields)
+    fields.setdefault("project_id", issue.project_id)
+    row = NotificationFactory.build(issue_id=issue.id, **fields)
     db.add(row)
     await db.flush()
     return row
@@ -440,3 +441,107 @@ async def test_deleting_the_issue_removes_its_rows(db_session: AsyncSession, wor
     await db_session.commit()
     await db_session.execute(Issue.__table__.delete().where(Issue.id == world.issues[4].id))
     assert await db_session.scalar(select(func.count()).where(Notification.id == row.id)) == 0
+
+
+# ---------------------------------------------------------------------------
+# Moved issues, group locks, scope of the merge
+# ---------------------------------------------------------------------------
+
+
+async def test_a_row_follows_its_issue_to_another_project(db_session: AsyncSession, world: World) -> None:
+    from specivo.services.issue_service import IssueService
+
+    issue = world.issues[4]
+    row = await _row(db_session, world, issue=issue, kind="comment")
+    world.beta.issue_sequence = 1  # the fixture created NSTB-1 directly
+    await db_session.flush()
+    await IssueService().move(db_session, issue, world.beta, world.actor)
+    await db_session.refresh(row)
+    assert row.project_id == world.beta.id
+
+    beta_rows = await store.list_page(db_session, world.reader.id, NotificationFilter(project_ids=(world.beta.id,)))
+    assert [r.id for r in beta_rows.items] == [row.id]
+
+    with bound_scope(ProjectScope(frozenset({world.alpha.id}))):
+        assert (await store.list_page(db_session, world.reader.id, NotificationFilter(state="all"))).items == []
+        assert await store.unread_count(db_session, world.reader.id) == 0
+        assert await store.mark_read(db_session, world.reader.id, [row.id]) == 0
+
+
+async def test_a_stale_project_id_never_reaches_a_key_limited_to_the_old_project(
+    db_session: AsyncSession, world: World
+) -> None:
+    issue = world.issues[3]
+    row = await _row(db_session, world, issue=issue, kind="mention")
+    # The issue changes project behind the row's back: the row still says alpha.
+    await db_session.execute(Issue.__table__.update().where(Issue.id == issue.id).values(project_id=world.beta.id))
+    await db_session.refresh(row)
+    assert row.project_id == world.alpha.id
+
+    with bound_scope(ProjectScope(frozenset({world.alpha.id}))):
+        assert (await store.list_page(db_session, world.reader.id, NotificationFilter(state="all"))).items == []
+        assert (await store.counts(db_session, world.reader.id)).total == 0
+        assert await store.get(db_session, world.reader.id, row.id) is None
+        assert await store.mark_done(db_session, world.reader.id, [row.id]) == 0
+        assert await store.apply(db_session, world.reader.id, "read", filters=NotificationFilter(state="all")) == 0
+    with bound_scope(ProjectScope(frozenset({world.alpha.id, world.beta.id}))):
+        assert await store.unread_count(db_session, world.reader.id) == 1
+
+
+async def _advisory_locks(db: AsyncSession) -> int:
+    sql = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+    return int((await db.execute(text(sql))).scalar_one())
+
+
+async def test_mark_unread_takes_the_group_lock_before_reading_the_group(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services import notification_store
+
+    row = await _row(db_session, world, kind="comment", read_at=utcnow())
+    calls: list[tuple[int, list[str]]] = []
+    real = notification_store.lock_groups
+
+    async def recording(session, user_id, keys):
+        calls.append((user_id, sorted(keys)))
+        await real(session, user_id, keys)
+
+    monkeypatch.setattr(notification_store, "lock_groups", recording)
+    before = await _advisory_locks(db_session)
+    await store.mark_unread(db_session, world.reader.id, [row.id])
+    assert calls == [(world.reader.id, [row.group_key])]
+    assert await _advisory_locks(db_session) == before + 1  # held until the transaction ends
+
+
+async def test_writing_an_event_takes_the_same_group_lock(db_session: AsyncSession, world: World) -> None:
+    from specivo.services.notification_service import NotificationService
+
+    before = await _advisory_locks(db_session)
+    await NotificationService().create_notification(
+        db_session,
+        user_id=world.reader.id,
+        kind="comment",
+        reason="watching",
+        project_id=world.alpha.id,
+        issue_id=world.issues[0].id,
+        actor_id=world.actor.id,
+    )
+    assert await _advisory_locks(db_session) == before + 1
+    # The same lock key: locking the group again in this transaction adds no new lock.
+    from specivo.services.notification_store import lock_groups
+
+    await lock_groups(db_session, world.reader.id, [f"comment:issue:{world.issues[0].id}"])
+    assert await _advisory_locks(db_session) == before + 1
+
+
+async def test_the_merge_never_folds_a_row_outside_the_keys_projects(db_session: AsyncSession, world: World) -> None:
+    issue = world.issues[2]
+    target = await _row(db_session, world, issue=issue, kind="comment", read_at=utcnow())
+    # Inconsistent on purpose: an unread row of the same group recorded under beta.
+    outside = await _row(db_session, world, issue=issue, kind="comment", project_id=world.beta.id)
+
+    savepoint = await db_session.begin_nested()
+    with bound_scope(ProjectScope(frozenset({world.alpha.id}))), pytest.raises(IntegrityError):
+        await store.mark_unread(db_session, world.reader.id, [target.id])
+    await savepoint.rollback()
+    assert outside.id in await _ids(db_session, world.reader)

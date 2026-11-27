@@ -35,14 +35,15 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Literal, get_args
+from typing import Any, Literal, cast, get_args
 
-from sqlalchemy import ColumnElement, Delete, and_, any_, delete, func, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, Delete, and_, any_, delete, exists, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.utils import utcnow
-from specivo.models.notification import KINDS, Notification, merge_data
+from specivo.models.issue import Issue
+from specivo.models.notification import KINDS, MAX_ACTORS, MAX_EVENTS, Notification, merge_data
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
@@ -69,10 +70,54 @@ def inbox_clause(user_id: int) -> ColumnElement[bool]:
 
     A project-limited API key reads only the notifications of its projects
     (``specivo.services.api_key_scope``); project-less ones are outside it.
+    For a row about an issue the issue's *current* project must be inside the
+    limit too, so a row is never reachable through a stale ``project_id``
+    (``IssueService.move`` also re-syncs the column).
     """
     own: ColumnElement[bool] = Notification.user_id == user_id
     limit = scope_clause(Notification.project_id)
-    return own if limit is None else and_(own, limit)
+    if limit is None:
+        return own
+    # The same limit, on the issue's current project.
+    issue_limit = cast("ColumnElement[bool]", scope_clause(Issue.project_id))
+    issue_in_scope = or_(
+        Notification.issue_id.is_(None),
+        exists(select(Issue.id).where(Issue.id == Notification.issue_id, issue_limit)),
+    )
+    return and_(own, limit, issue_in_scope)
+
+
+#: ``ON CONFLICT DO UPDATE`` value of ``data`` when an event merges into the unread row of its group:
+#: the incoming ``events`` appended (oldest first, the newest :data:`MAX_EVENTS` kept) and the
+#: incoming ``actor_ids`` put first (distinct, :data:`MAX_ACTORS` kept), as ``merge_data`` does.
+UPSERT_MERGED_DATA = text(
+    "notifications.data || jsonb_build_object("
+    "'events', (SELECT coalesce(jsonb_agg(e ORDER BY ord), '[]'::jsonb) FROM ("
+    "SELECT e, ord FROM jsonb_array_elements("
+    "coalesce(notifications.data->'events', '[]'::jsonb) || coalesce(excluded.data->'events', '[]'::jsonb)"
+    ") WITH ORDINALITY AS t(e, ord) ORDER BY ord DESC LIMIT :max_events) AS newest), "
+    "'actor_ids', (SELECT coalesce(jsonb_agg(a ORDER BY first_seen), '[]'::jsonb) FROM ("
+    "SELECT a, min(ord) AS first_seen FROM jsonb_array_elements("
+    "coalesce(excluded.data->'actor_ids', '[]'::jsonb) || coalesce(notifications.data->'actor_ids', '[]'::jsonb)"
+    ") WITH ORDINALITY AS t(a, ord) WHERE a <> 'null'::jsonb GROUP BY a ORDER BY first_seen LIMIT :max_actors"
+    ") AS distinct_actors))"
+).bindparams(max_events=MAX_EVENTS, max_actors=MAX_ACTORS)
+
+
+def _group_lock_key(user_id: int, key: str) -> ColumnElement[int]:
+    return func.hashtextextended(f"notification-group:{int(user_id)}:{key}", 0)
+
+
+async def lock_groups(session: AsyncSession, user_id: int, keys: Iterable[str]) -> None:
+    """Take transaction-scoped advisory locks on the user's notification groups, in a fixed order.
+
+    Every path that can make a row of a group unread (writing an event, mark
+    unread, undone) takes the lock first, so they serialise per
+    ``(user_id, group_key)`` and the unique unread index never fails between
+    them. The locks are released at commit or rollback.
+    """
+    for key in sorted(set(keys)):
+        await session.execute(select(func.pg_advisory_xact_lock(_group_lock_key(user_id, key))))
 
 
 _UNREAD: ColumnElement[bool] = and_(Notification.read_at.is_(None), Notification.done_at.is_(None))
@@ -369,11 +414,12 @@ class NotificationStore:
         existing: list[Notification] = []
         if becoming_unread:
             keys = {t.group_key for t in becoming_unread}
+            await lock_groups(session, user_id, keys)
             existing = list(
                 (
                     await session.execute(
                         select(Notification)
-                        .where(Notification.user_id == user_id, Notification.group_key.in_(keys), _UNREAD)
+                        .where(inbox_clause(user_id), Notification.group_key.in_(keys), _UNREAD)
                         .order_by(Notification.id)
                         .with_for_update()
                         .execution_options(populate_existing=True)
@@ -412,25 +458,24 @@ class NotificationStore:
         return mapping
 
 
-def purge_statement(cutoff_read: datetime, cutoff_unread: datetime, batch_size: int) -> Delete:
-    """Delete the oldest *batch_size* rows past retention.
+_SETTLED: ColumnElement[bool] = or_(Notification.read_at.is_not(None), Notification.done_at.is_not(None))
 
-    Read or done rows older than *cutoff_read*, unread rows older than *cutoff_unread*.
 
-    The batch is collected into an array first (``id = ANY(ARRAY(SELECT ...))``)
-    so Postgres runs it once and deletes through the primary key, as the
-    webhook delivery purge does.
+def purge_statement(*, settled: bool, cutoff: datetime, batch_size: int) -> Delete:
+    """Delete the oldest *batch_size* read or done (*settled*) or unread rows whose last event is before *cutoff*.
+
+    Each kind has its own partial index on ``last_event_at``
+    (``ix_notifications_purge_settled``, ``ix_notifications_purge_unread``,
+    whose predicates these conditions repeat), so a batch is a range scan from
+    the oldest row and never reads the rest of the table. The batch is
+    collected into an array first (``id = ANY(ARRAY(SELECT ...))``) so Postgres
+    runs it once and deletes through the primary key, as the webhook delivery
+    purge does.
     """
-    expired = or_(
-        and_(
-            or_(Notification.read_at.is_not(None), Notification.done_at.is_not(None)),
-            Notification.last_event_at < cutoff_read,
-        ),
-        and_(_UNREAD, Notification.last_event_at < cutoff_unread),
-    )
+    state = _SETTLED if settled else _UNREAD
     batch = (
         select(Notification.id)
-        .where(expired)
+        .where(state, Notification.last_event_at < cutoff)
         .order_by(Notification.last_event_at)
         .limit(batch_size)
         .with_for_update(skip_locked=True)
@@ -453,13 +498,15 @@ async def purge_old_notifications(
     if retention_days <= 0:
         return 0
     now = utcnow()
-    stmt = purge_statement(now - timedelta(days=retention_days), now - timedelta(days=2 * retention_days), batch_size)
     total = 0
-    for _ in range(max_batches):
-        result = await session.execute(stmt)
-        await session.commit()
-        count = int(getattr(result, "rowcount", 0) or 0)
-        total += count
-        if count < batch_size:
-            break
+    cutoffs = ((True, now - timedelta(days=retention_days)), (False, now - timedelta(days=2 * retention_days)))
+    for settled, cutoff in cutoffs:
+        stmt = purge_statement(settled=settled, cutoff=cutoff, batch_size=batch_size)
+        for _ in range(max_batches):
+            result = await session.execute(stmt)
+            await session.commit()
+            count = int(getattr(result, "rowcount", 0) or 0)
+            total += count
+            if count < batch_size:
+                break
     return total

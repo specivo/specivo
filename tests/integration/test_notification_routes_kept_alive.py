@@ -139,6 +139,7 @@ async def test_the_pages_render_the_rows(admin_client: AsyncClient, db_session: 
     assert "Maya Chen commented" in page.text and "Kept alive 1" in page.text
     assert "cursor=" in page.text  # a link to the next page
     assert "Maya Chen changed the status" not in page.text  # third row is on the next page
+    assert "All (" not in page.text  # the tab carries no count it does not have
 
     dashboard = await admin_client.get("/")
     assert dashboard.status_code == 200, dashboard.text
