@@ -214,6 +214,26 @@ async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) 
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_realtime_redis():
+    """Keep committed live events away from Redis unless a test asks for them (autouse where imported).
+
+    The services queue live events on every issue change, and the rollback
+    fixture's ``commit()`` dispatches them, so without this every such test
+    would publish on the shared test Redis. A ``RecordingPublisher`` takes
+    them instead and nothing reads it. ``realtime_recorder`` and a test that
+    installs a ``RedisPublisher`` itself (``set_publisher``) replace it for
+    their own duration.
+    """
+    from specivo.realtime.publisher import RecordingPublisher, set_publisher
+
+    previous = set_publisher(RecordingPublisher())
+    try:
+        yield
+    finally:
+        set_publisher(previous)
+
+
 @pytest.fixture
 def realtime_recorder():
     """Record live events instead of publishing them to Redis.

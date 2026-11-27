@@ -19,9 +19,9 @@ from specivo.models.issue import Issue
 from specivo.models.journal import ATTACHMENT_DETAIL, SPRINT_DETAIL, SPRINT_EVENTS, Journal, JournalDetail
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
+from specivo.services import domain_events
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission, check_permission
-from specivo.services.webhook_events import emit_issue_commented
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +153,27 @@ class JournalService:
         notes: str | None = None,
         api_key_id: int | None = None,
     ) -> Journal | None:
+        """Diff old vs new issue attributes and create a journal entry; see :meth:`record_change_with_details`."""
+        journal, _details = await self.record_change_with_details(
+            session, issue, user, old_attrs, new_attrs, notes, api_key_id
+        )
+        return journal
+
+    async def record_change_with_details(
+        self,
+        session: AsyncSession,
+        issue: Issue,
+        user: User,
+        old_attrs: dict,
+        new_attrs: dict,
+        notes: str | None = None,
+        api_key_id: int | None = None,
+    ) -> tuple[Journal | None, tuple[tuple[str, str, str | None, str | None], ...]]:
         """Diff old vs new issue attributes and create a journal entry.
+
+        Also returns the details written, as ``(property, prop_key, old, new)``
+        in the order they were added, so a caller (the domain events) need
+        not read them back.
 
         Creates ``JournalDetail`` rows for each field that changed.
         For description changes, stores the FULL old and new text (not a diff).
@@ -182,7 +202,7 @@ class JournalService:
                 details.append(("attr", prop_key, _truncate_for_storage(old_str), _truncate_for_storage(new_str)))
 
         if not details and not notes:
-            return None
+            return None, ()
 
         sequence = await self._next_sequence(session, issue.id)
 
@@ -217,7 +237,7 @@ class JournalService:
             len(details),
             notes,
         )
-        return journal
+        return journal, tuple(details)
 
     async def record_relation_change(
         self,
@@ -270,6 +290,7 @@ class JournalService:
             relation_type,
             other_issue_key,
         )
+        await domain_events.issue_history_added(session, issue, journal, user, "relation")
         return journal
 
     async def record_attachment_added(
@@ -310,6 +331,7 @@ class JournalService:
                 new_value=filename,
             )
         )
+        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL)
         return journal
 
     async def upload_journal(self, session: AsyncSession, issue: Issue, user: User, journal_id: int) -> Journal | None:
@@ -376,6 +398,7 @@ class JournalService:
                 new_value=None,
             )
         )
+        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL)
         return journal
 
     async def record_recurring_source(
@@ -515,7 +538,12 @@ class JournalService:
             sequence,
             issue.display_key,
         )
-        await emit_issue_commented(session, issue, journal, user)
+        from specivo.services.mention_service import MentionService  # it imports this module
+
+        mentioned = (
+            [] if domain_events.is_suppressed(session) else await MentionService().mentioned_users(session, notes, user)
+        )
+        await domain_events.issue_commented(session, issue, journal, user, [u.id for u in mentioned])
         return journal
 
     async def edit_comment(self, session: AsyncSession, journal: Journal, user: User, notes: str) -> Journal:

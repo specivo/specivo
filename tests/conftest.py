@@ -24,6 +24,7 @@ import pytest_asyncio
 from specivo.testing.conftest_base import (  # noqa: F401
     _create_test_app,
     _make_test_get_db,
+    _no_realtime_redis,
     _test_connection,
     _test_lifespan,
     admin_client,

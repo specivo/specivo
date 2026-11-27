@@ -34,6 +34,21 @@ class MentionService:
         """
         return list(dict.fromkeys(_MENTION_RE.findall(text)))
 
+    async def mentioned_users(self, session: AsyncSession, text: str | None, actor: User) -> list[User]:
+        """The active, real users named with ``@login`` in *text*, in order of appearance, without *actor*.
+
+        Reads nothing when *text* names nobody.
+        """
+        usernames = self.parse_mentions(text or "")
+        if not usernames:
+            return []
+        result = await session.execute(
+            select(User).where(User.login.in_(usernames), User.status == "active", real_users_clause())
+        )
+        users_by_login: dict[str, User] = {u.login: u for u in result.scalars().all()}
+        found = (users_by_login.get(username) for username in usernames)
+        return [user for user in found if user is not None and user.id != actor.id]
+
     async def process_mentions(
         self,
         session: AsyncSession,
@@ -58,26 +73,9 @@ class MentionService:
 
         Returns the list of created Mention records.
         """
-        usernames = self.parse_mentions(text)
-        if not usernames:
-            return []
-
-        # Batch-resolve usernames to user IDs
-        result = await session.execute(
-            select(User).where(User.login.in_(usernames), User.status == "active", real_users_clause())
-        )
-        users_by_login: dict[str, User] = {u.login: u for u in result.scalars().all()}
-
         created_mentions: list[Mention] = []
-
-        for username in usernames:
-            mentioned_user = users_by_login.get(username)
-            if mentioned_user is None:
-                continue
-            # Skip self-mention
-            if mentioned_user.id == actor.id:
-                continue
-
+        # Unknown logins and a self-mention are skipped.
+        for mentioned_user in await self.mentioned_users(session, text, actor):
             mention = Mention(
                 journal_id=journal.id,
                 user_id=mentioned_user.id,

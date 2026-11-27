@@ -20,10 +20,10 @@ from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.schemas.sprint import SprintCreate, SprintUpdate
+from specivo.services import domain_events
 from specivo.services.api_key_scope import project_in_scope
 from specivo.services.journal_service import JournalService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-from specivo.services.webhook_events import emit_issue_updated
 
 if TYPE_CHECKING:
     from sqlalchemy.sql import Select
@@ -298,7 +298,7 @@ class SprintService:
             if issue.status.is_done:
                 await _journal.record_sprint_event(session, issue, actor, sprint, "completed", api_key_id=api_key_id)
                 continue
-            was_private = issue.is_private
+            before = domain_events.IssueSnapshot.of(issue)
             issue.sprint_id = move_to_sprint_id
             try:
                 await session.flush()
@@ -306,7 +306,7 @@ class SprintService:
                 # Someone edited the issue after it was loaded above. The whole
                 # completion rolls back, so it can simply be run again.
                 raise ConflictError(_("Issue was modified by another request. Reload and retry.")) from exc
-            journal = await _journal.record_change(
+            journal, changes = await _journal.record_change_with_details(
                 session,
                 issue,
                 actor,
@@ -315,7 +315,7 @@ class SprintService:
                 api_key_id=api_key_id,
             )
             if journal is not None:
-                await emit_issue_updated(session, issue, journal, actor, was_private=was_private)
+                await domain_events.issue_updated(session, issue, journal, actor, before, changes)
 
         await _audit.log_event(
             session,

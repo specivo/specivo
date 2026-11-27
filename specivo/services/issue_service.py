@@ -27,6 +27,7 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import IssueCreate, IssueUpdate
+from specivo.services import domain_events
 from specivo.services.api_key_scope import project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
 from specivo.services.issue_list_filters import NO_VALUE
@@ -35,7 +36,6 @@ from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.nested_set_service import NestedSetService
 from specivo.services.watcher_service import WatcherService
-from specivo.services.webhook_events import emit_issue_created, emit_issue_deleted, emit_issue_updated
 
 logger = logging.getLogger(__name__)
 
@@ -835,7 +835,7 @@ class IssueService:
             data.parent_id,
         )
 
-        await emit_issue_created(session, issue, author)
+        await domain_events.issue_created(session, issue, author)
         return issue
 
     async def check_parent(self, session: AsyncSession, issue: Issue | None, parent: Issue) -> None:
@@ -1172,6 +1172,7 @@ class IssueService:
 
         # Snapshot current values BEFORE applying changes
         old_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
+        before = domain_events.IssueSnapshot.of(issue)
 
         # The fields are applied in this order, each validation right before
         # its field, as the queries they run flush what came before.
@@ -1188,7 +1189,7 @@ class IssueService:
         new_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
 
         # Record journal entry (returns None when nothing changed and no notes)
-        journal = await self._journal_service.record_change(
+        journal, changes = await self._journal_service.record_change_with_details(
             session=session,
             issue=issue,
             user=user,
@@ -1206,7 +1207,7 @@ class IssueService:
                 await self._watcher_service.auto_watch(session, issue, assignee)
 
         if journal is not None:
-            await emit_issue_updated(session, issue, journal, user, was_private=bool(old_attrs["is_private"]))
+            await domain_events.issue_updated(session, issue, journal, user, before, changes)
 
         logger.info(
             "Updated issue %s by user %d",
@@ -1356,6 +1357,7 @@ class IssueService:
 
         old_project_key = issue.project_key
         old_seq = issue.sequence_number
+        before = domain_events.IssueSnapshot.of(issue)
 
         # Keep the old display key resolvable after the move.
         session.add(
@@ -1407,7 +1409,7 @@ class IssueService:
         move_note = _("Moved from {old} to {new}.").format(old=f"{old_project_key}-{old_seq}", new=issue.display_key)
         if notes:
             move_note = f"{move_note}\n\n{notes}"
-        await self._journal_service.record_change(
+        journal = await self._journal_service.record_change(
             session=session,
             issue=issue,
             user=user,
@@ -1416,6 +1418,7 @@ class IssueService:
             notes=move_note,
             api_key_id=api_key_id,
         )
+        await domain_events.issue_moved(session, issue, journal, user, before)
 
         logger.info(
             "Moved issue id=%d from %s-%d to %s by user %d",
@@ -1451,7 +1454,7 @@ class IssueService:
         display_key = issue.display_key
         issue_id = issue.id
 
-        await emit_issue_deleted(session, issue, actor)
+        await domain_events.issue_deleted(session, issue, actor)
 
         await session.delete(issue)
         await session.flush()
