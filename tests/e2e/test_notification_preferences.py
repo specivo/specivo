@@ -258,11 +258,59 @@ def test_an_untouched_project_keeps_its_rows_and_follows_the_grid_above(
     assert doc["categories"]["comments"] == {"in_app": True, "email": False}
     assert doc["projects"] == {key: {"changes": {"in_app": False, "email": False}}}
 
-    # Editing the project's grid stores its full grid; the inherited marks go.
+    # Changing one row makes only that row an override; the others keep following.
     _cell(page, "direct", "email", scope).uncheck()
-    expect(item.locator('[data-np-same="comments"]')).to_be_hidden()
+    expect(item.locator('[data-np-same="direct"]')).to_be_hidden()
+    expect(item.locator('[data-np-same="comments"]')).to_be_visible()
     _save(page)
-    assert set(user_api.get(API).json()["projects"][key]) == {"direct", "comments", "changes"}
+    assert user_api.get(API).json()["projects"][key] == {
+        "direct": {"in_app": True, "email": False},
+        "changes": {"in_app": False, "email": False},
+    }
+
+    # Editing a row back to the global values makes it inherited again.
+    _cell(page, "direct", "email", scope).check()
+    expect(item.locator('[data-np-same="direct"]')).to_be_visible()
+    _save(page)
+    assert user_api.get(API).json()["projects"][key] == {"changes": {"in_app": False, "email": False}}
+
+
+def test_one_changed_row_stays_an_override_and_the_rest_follow_the_grid_above(
+    auth_page: Page, user_api: httpx.Client, project: dict
+) -> None:
+    key = project["key"]
+    page = auth_page
+    _open(page)
+    field = page.get_by_test_id("np-add-project")
+    field.focus()
+    field.press_sequentially(key)
+    rows = page.locator("#sp-pick-sp-np-add-project-list .sp-ac-row")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_have_attribute("aria-selected", "true")
+    page.keyboard.press("Enter")
+    item = page.locator(f'[data-np-project="{key}"]')
+    scope = f'[data-np-project="{key}"] .sp-np-grid'
+    for category in ("direct", "comments", "changes"):
+        expect(item.locator(f'[data-np-same="{category}"]')).to_be_visible()
+
+    # One row differs: only it is stored.
+    _cell(page, "changes", "email", scope).check()
+    expect(item.locator('[data-np-same="changes"]')).to_be_hidden()
+    _save(page)
+    assert user_api.get(API).json()["projects"] == {key: {"changes": {"in_app": True, "email": True}}}
+
+    # A later global change reaches the inherited rows, not the override.
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    item.locator("summary").click()
+    _cell(page, "comments", "email").uncheck()
+    expect(_cell(page, "comments", "email", scope)).not_to_be_checked()
+    expect(item.locator('[data-np-same="comments"]')).to_be_visible()
+    expect(_cell(page, "changes", "email", scope)).to_be_checked()
+    _save(page)
+    doc = user_api.get(API).json()
+    assert doc["categories"]["comments"] == {"in_app": True, "email": False}
+    assert doc["projects"] == {key: {"changes": {"in_app": True, "email": True}}}
 
 
 def test_every_checkbox_has_a_label(auth_page: Page, user_api: httpx.Client) -> None:
