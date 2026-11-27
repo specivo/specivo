@@ -134,3 +134,29 @@ async def test_mcp_history_entries_carry_the_api_key(db_session: AsyncSession, w
         .all()
     )
     assert journals and all(api_key_id == key.id for api_key_id in journals)
+
+
+async def test_an_mcp_status_change_queues_one_live_update(
+    db_session: AsyncSession, w: World, realtime_recorder
+) -> None:
+    from specivo.realtime.envelope import MessageType
+    from specivo.realtime.events import issue_topic, project_topic
+
+    done = StatusFactory.build(name="MSE Done", position=2, category="done")
+    db_session.add(done)
+    await db_session.commit()
+    realtime_recorder.flush()
+
+    await tools._update_issue(db_session, w.admin, "MSE-1", status_id=done.id)
+    await tools._add_comment(db_session, w.admin, "MSE-1", "Done by an agent")
+    await db_session.commit()
+
+    events = realtime_recorder.flush()
+    updated = [e for e in events if e.type == MessageType.ISSUE_UPDATED]
+    assert len(updated) == 1
+    issue_id = updated[0].payload["issue_id"]
+    assert updated[0].topics == (project_topic(w.project.id), issue_topic(issue_id))
+    assert updated[0].payload["changed"] == ["status_id"]
+    assert updated[0].payload["status"] == {"from": w.status_id, "to": done.id}
+    assert updated[0].audience is not None and updated[0].audience.project_id == w.project.id
+    assert [e.type for e in events if e.type == MessageType.ISSUE_COMMENTED] == [MessageType.ISSUE_COMMENTED]

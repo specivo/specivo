@@ -431,14 +431,14 @@ async def test_empty_sprint_writes_no_journal(db_session: AsyncSession, world: d
 async def test_webhook_only_for_moved_issues(
     db_session: AsyncSession, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import specivo.services.sprint_service as sprint_module
+    from specivo.services import webhook_events
 
     emitted: list[int] = []
 
     async def fake_emit(session: AsyncSession, issue: Issue, journal: Journal, actor: User | None, **_: Any) -> None:
         emitted.append(issue.id)
 
-    monkeypatch.setattr(sprint_module, "emit_issue_updated", fake_emit)
+    monkeypatch.setattr(webhook_events, "emit_issue_updated", fake_emit)
     db = db_session
     sprint, done, pending = await _active_with_issues(db, world)
     assert emitted == []

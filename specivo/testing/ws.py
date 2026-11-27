@@ -286,11 +286,12 @@ async def realtime_runtime(app: Any, *, with_broker: bool = False, **overrides: 
 
     By default there is no Redis broker: a :class:`LoopbackPublisher`
     (``runtime.loopback``) delivers published events to the hub. With
-    *with_broker* the real broker subscribes to the test Redis and the
-    publisher is left alone (serial tests only: the channel is shared). The
+    *with_broker* the real broker subscribes to the test Redis and a
+    ``RedisPublisher`` publishes there (serial tests only: the channel is
+    shared; the suite's default publisher records instead). The
     previous publisher and ``app.state.realtime`` are restored afterwards.
     """
-    from specivo.realtime.publisher import get_publisher, set_publisher
+    from specivo.realtime.publisher import RedisPublisher, get_publisher, set_publisher
     from specivo.realtime.router import create_runtime
 
     runtime = create_runtime(open_session=serialized_override_sessions(app), with_broker=with_broker, **overrides)
@@ -299,6 +300,8 @@ async def realtime_runtime(app: Any, *, with_broker: bool = False, **overrides: 
         loopback = LoopbackPublisher(runtime.hub.dispatch)
         runtime.loopback = loopback  # type: ignore[attr-defined]
         set_publisher(loopback)
+    else:
+        set_publisher(RedisPublisher())
     previous_state = getattr(app.state, "realtime", None)
     await runtime.start()
     if runtime.broker is not None:

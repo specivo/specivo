@@ -19,9 +19,9 @@ from specivo.models.issue import Issue
 from specivo.models.journal import ATTACHMENT_DETAIL, SPRINT_DETAIL, SPRINT_EVENTS, Journal, JournalDetail
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
+from specivo.services import domain_events
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission, check_permission
-from specivo.services.webhook_events import emit_issue_commented
 
 logger = logging.getLogger(__name__)
 
@@ -270,6 +270,7 @@ class JournalService:
             relation_type,
             other_issue_key,
         )
+        await domain_events.issue_history_added(session, issue, journal, user, "relation")
         return journal
 
     async def record_attachment_added(
@@ -310,6 +311,7 @@ class JournalService:
                 new_value=filename,
             )
         )
+        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL)
         return journal
 
     async def upload_journal(self, session: AsyncSession, issue: Issue, user: User, journal_id: int) -> Journal | None:
@@ -376,6 +378,7 @@ class JournalService:
                 new_value=None,
             )
         )
+        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL)
         return journal
 
     async def record_recurring_source(
@@ -515,7 +518,12 @@ class JournalService:
             sequence,
             issue.display_key,
         )
-        await emit_issue_commented(session, issue, journal, user)
+        from specivo.services.mention_service import MentionService  # it imports this module
+
+        mentioned = (
+            [] if domain_events.is_suppressed(session) else await MentionService().mentioned_users(session, notes, user)
+        )
+        await domain_events.issue_commented(session, issue, journal, user, [u.id for u in mentioned])
         return journal
 
     async def edit_comment(self, session: AsyncSession, journal: Journal, user: User, notes: str) -> Journal:
