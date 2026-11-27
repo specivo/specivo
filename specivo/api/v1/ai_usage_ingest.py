@@ -147,7 +147,7 @@ async def ingest(
     raw = await _read_body(request)
     try:
         body = json.loads(raw)
-    except (ValueError, UnicodeDecodeError, RecursionError):
+    except ValueError, UnicodeDecodeError, RecursionError:
         raise _bad_batch("The body is not valid JSON", code="invalid_json") from None
     if too_deep(body):
         raise _bad_batch("The body is nested too deeply")

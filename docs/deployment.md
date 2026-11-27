@@ -5,7 +5,7 @@
 - Docker 24+ with Docker Compose V2
 - 2 GB RAM minimum (4 GB recommended)
 - PostgreSQL 14+ with `ltree` and `pgvector` extensions (bundled or external, tested on 16 and 18)
-- Redis 7+ (bundled or external)
+- Redis 7+ (bundled or external; the bundled image is Redis 8)
 
 ## Quick Start (Online)
 
@@ -107,7 +107,7 @@ The bundle includes:
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
 | **db** | pgvector/pgvector:pg18 | PostgreSQL with pgvector (optional — use external) |
-| **redis** | redis:7-alpine | Cache, task broker, pub/sub (optional — use external) |
+| **redis** | redis:8-alpine | Cache, task broker, pub/sub (optional — use external) |
 
 ## Configuration
 

@@ -4,7 +4,7 @@ version = "0.15.0"
 description = "Your team's knowledge, finally findable. Self-hosted project tracking, wiki, and search that understands what you wrote."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 
 dependencies = [
     "fastapi>=0.115",
@@ -26,7 +26,8 @@ dependencies = [
     "pgvector>=0.4.2",
     "jinja2>=3.1.6",
     "babel>=2.16",
-    "markdown>=3.11.2",
+    # 3.11.4 renders a paragraph of many inline links in quadratic time (2000 links: 8 s, not 0.04 s).
+    "markdown>=3.11.2,!=3.11.4",
     "pygments>=2.20.0",
     "pillow>=13.0.0",
     "nh3>=0.3.4",
@@ -97,7 +98,7 @@ filterwarnings = [
 ]
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py314"
 line-length = 120
 extend-exclude = ["alembic/versions"]
 
@@ -159,7 +160,7 @@ extend-immutable-calls = [
 "specivo/{api,web,scim,mcp}/**" = ["ARG001"]
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.14"
 strict = false
 warn_return_any = true
 warn_unused_configs = true

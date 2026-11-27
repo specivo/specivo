@@ -82,6 +82,6 @@ async def redeem_ticket(raw: object) -> TicketOwner | None:
     try:
         data = json.loads(value)
         return TicketOwner(user_id=int(data["user_id"]), session_id=str(data["session_id"]))
-    except (ValueError, TypeError, KeyError):
+    except ValueError, TypeError, KeyError:
         logger.warning("Realtime ticket with an unreadable value ignored")
         return None

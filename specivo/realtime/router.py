@@ -523,7 +523,7 @@ async def _serve(websocket: WebSocket, hub: Hub, connection_id: str, inbound: _I
     while True:
         try:
             envelope = await inbound.receive()
-        except (WebSocketDisconnect, RuntimeError):
+        except WebSocketDisconnect, RuntimeError:
             return
         except _InboundClosed as exc:
             logger.info("Realtime connection=%s closed: %s", connection_id, exc.reason)

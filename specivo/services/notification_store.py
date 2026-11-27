@@ -236,7 +236,7 @@ class Cursor:
             if not 1 <= ident <= MAX_NOTIFICATION_ID:
                 raise ValueError("id out of range")
             return cls(moment_utc, ident)
-        except (ValueError, OverflowError, UnicodeDecodeError, binascii.Error):
+        except ValueError, OverflowError, UnicodeDecodeError, binascii.Error:
             raise ValidationError("Invalid cursor", field="cursor") from None
 
     @classmethod

@@ -136,7 +136,7 @@ def _settle(page: Page, ms: int = 1000) -> None:
 
 
 @pytest.fixture
-def reporter_page(browser, e2e_server, e2e_seed_data, _user_auth) -> Generator[tuple[Page, str], None, None]:
+def reporter_page(browser, e2e_server, e2e_seed_data, _user_auth) -> Generator[tuple[Page, str]]:
     """The regular E2E user's page; the test makes them a member with the role it needs."""
     _, cookies = _user_auth
     context: BrowserContext = browser.new_context(base_url=e2e_server)

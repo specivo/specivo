@@ -264,7 +264,7 @@ def _json_body(raw: str) -> Any:
         text = text.rsplit("```", 1)[0]
     try:
         return json.loads(text)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         raise AnswerRejectedError("The answer is not JSON") from None
 
 

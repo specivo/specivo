@@ -142,7 +142,7 @@ def kill_port_listeners(port: int) -> None:
 
 
 @pytest.fixture(scope="session")
-def e2e_server(_seed_lookups, _flush_redis) -> Generator[str, None, None]:
+def e2e_server(_seed_lookups, _flush_redis) -> Generator[str]:
     """Start uvicorn, wait for /health/, yield base URL, stop on teardown."""
     _fail_without_bundles()
     proc = _start_server(E2E_SERVER_BIND, E2E_SERVER_PORT, {}, f"{E2E_BASE_URL}/health/")
@@ -151,7 +151,7 @@ def e2e_server(_seed_lookups, _flush_redis) -> Generator[str, None, None]:
 
 
 @pytest.fixture(scope="session")
-def e2e_prefixed_server(_seed_lookups, _flush_redis) -> Generator[str, None, None]:
+def e2e_prefixed_server(_seed_lookups, _flush_redis) -> Generator[str]:
     """A server with ``STEALTH_PREFIX`` set; yields its base URL, prefix included.
 
     ``page.goto("/x/")`` resolves a leading slash against the origin, not the
@@ -210,7 +210,7 @@ def _start_server(bind: str, port: int, env: dict[str, str], health_url: str) ->
             r = httpx.get(health_url, timeout=3)
             if r.status_code == 200:
                 return proc
-        except (httpx.ConnectError, httpx.ReadTimeout, httpx.ReadError, OSError):
+        except httpx.ConnectError, httpx.ReadTimeout, httpx.ReadError, OSError:
             pass
         time.sleep(0.5)
     proc.kill()
@@ -335,7 +335,7 @@ def _admin_auth(e2e_server, e2e_seed_data) -> tuple[str, list[dict]]:
 
 
 @pytest.fixture
-def auth_context(browser, e2e_server, _user_auth) -> Generator[BrowserContext, None, None]:
+def auth_context(browser, e2e_server, _user_auth) -> Generator[BrowserContext]:
     """Browser context with auth cookies for a regular user."""
     _, cookies = _user_auth
     context = browser.new_context(base_url=e2e_server)
@@ -345,7 +345,7 @@ def auth_context(browser, e2e_server, _user_auth) -> Generator[BrowserContext, N
 
 
 @pytest.fixture
-def auth_page(auth_context) -> Generator[Page, None, None]:
+def auth_page(auth_context) -> Generator[Page]:
     """Page within an authenticated browser context (regular user)."""
     page = auth_context.new_page()
     yield page
@@ -353,7 +353,7 @@ def auth_page(auth_context) -> Generator[Page, None, None]:
 
 
 @pytest.fixture
-def admin_context(browser, e2e_server, _admin_auth) -> Generator[BrowserContext, None, None]:
+def admin_context(browser, e2e_server, _admin_auth) -> Generator[BrowserContext]:
     """Browser context with auth cookies for an admin user."""
     _, cookies = _admin_auth
     context = browser.new_context(base_url=e2e_server)
@@ -363,7 +363,7 @@ def admin_context(browser, e2e_server, _admin_auth) -> Generator[BrowserContext,
 
 
 @pytest.fixture
-def admin_page(admin_context) -> Generator[Page, None, None]:
+def admin_page(admin_context) -> Generator[Page]:
     """Page within an authenticated browser context (admin user)."""
     page = admin_context.new_page()
     yield page
@@ -376,7 +376,7 @@ def admin_page(admin_context) -> Generator[Page, None, None]:
 
 
 @pytest.fixture
-def api_client(e2e_server, _admin_auth) -> Generator[httpx.Client, None, None]:
+def api_client(e2e_server, _admin_auth) -> Generator[httpx.Client]:
     """httpx Client authenticated as admin, for seeding test data via REST API."""
     token, _ = _admin_auth
     client = httpx.Client(base_url=e2e_server, timeout=10)
@@ -397,7 +397,7 @@ def _prefixed_admin_auth(e2e_prefixed_server, e2e_seed_data) -> tuple[str, list[
 
 
 @pytest.fixture
-def prefixed_admin_page(browser, _prefixed_admin_auth) -> Generator[Page, None, None]:
+def prefixed_admin_page(browser, _prefixed_admin_auth) -> Generator[Page]:
     """A page signed in as admin on the prefixed server (``goto(f"{base}/...")``)."""
     _, cookies = _prefixed_admin_auth
     context = browser.new_context()
@@ -408,7 +408,7 @@ def prefixed_admin_page(browser, _prefixed_admin_auth) -> Generator[Page, None, 
 
 
 @pytest.fixture
-def prefixed_api(e2e_prefixed_server, _prefixed_admin_auth) -> Generator[httpx.Client, None, None]:
+def prefixed_api(e2e_prefixed_server, _prefixed_admin_auth) -> Generator[httpx.Client]:
     """httpx Client authenticated as admin on the prefixed server; paths are under the prefix."""
     token, _ = _prefixed_admin_auth
     client = httpx.Client(base_url=e2e_prefixed_server, timeout=10)

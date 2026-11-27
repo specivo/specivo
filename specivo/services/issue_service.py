@@ -1484,7 +1484,7 @@ class IssueService:
         """
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             pass
 
         name = str(value).strip()

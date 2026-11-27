@@ -177,7 +177,7 @@ def _usage_values(form: dict[str, Any]) -> dict[str, Any]:
         try:
             amount = Decimal(form["cost_amount"].replace(",", "."))
             cost = Money(amount, form["cost_currency"])
-        except (InvalidOperation, MoneyError, ValueError):
+        except InvalidOperation, MoneyError, ValueError:
             raise _FormError("amount_invalid", "cost_amount") from None
     return {
         "tool": form["tool"],

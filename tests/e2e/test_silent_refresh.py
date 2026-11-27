@@ -62,7 +62,7 @@ def refresh_server(e2e_seed_data):
             r = httpx.get(f"{_REFRESH_BASE_URL}/health/", timeout=3)
             if r.status_code == 200:
                 break
-        except (httpx.ConnectError, httpx.ReadTimeout, httpx.ReadError, OSError):
+        except httpx.ConnectError, httpx.ReadTimeout, httpx.ReadError, OSError:
             time.sleep(0.5)
     else:
         proc.kill()

@@ -121,7 +121,7 @@ async def _target(
     if key:
         try:
             project = await _project_for(db, user, key)
-        except (NotFoundError, PermissionDeniedError):
+        except NotFoundError, PermissionDeniedError:
             raise _FormError("project_unknown", "project") from None
     ref = issue_key.strip().upper()
     if ref:

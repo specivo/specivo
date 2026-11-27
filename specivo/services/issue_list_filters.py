@@ -58,7 +58,7 @@ def parse_id(raw: object) -> int | None:
         return None
     try:
         value = int(str(raw).strip())
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return value if value > 0 else None
 

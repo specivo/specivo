@@ -200,10 +200,10 @@ class SsoProvider(Base, TimestampMixin):
     # RESTRICT in the database: a provider with linked identities is disabled,
     # not deleted. passive_deletes="all" keeps the ORM from nulling the FK of
     # loaded identities so the database refuses the delete.
-    identities: Mapped[list["UserIdentity"]] = relationship(
+    identities: Mapped[list[UserIdentity]] = relationship(
         "UserIdentity", back_populates="provider", lazy="raise", passive_deletes="all"
     )
-    group_mappings: Mapped[list["SsoGroupMapping"]] = relationship(
+    group_mappings: Mapped[list[SsoGroupMapping]] = relationship(
         "SsoGroupMapping",
         back_populates="provider",
         lazy="raise",
@@ -245,8 +245,8 @@ class UserIdentity(Base, TimestampMixin):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     linked_via: Mapped[str] = mapped_column(String(20), nullable=False)
 
-    user: Mapped["User"] = relationship("User", foreign_keys=[user_id], lazy="raise")
-    provider: Mapped["SsoProvider"] = relationship(
+    user: Mapped[User] = relationship("User", foreign_keys=[user_id], lazy="raise")
+    provider: Mapped[SsoProvider] = relationship(
         "SsoProvider", back_populates="identities", foreign_keys=[provider_id], lazy="raise"
     )
 
@@ -278,10 +278,10 @@ class SsoGroupMapping(Base, TimestampMixin):
     idp_group: Mapped[str] = mapped_column(String(512), nullable=False)
     user_group_id: Mapped[int] = mapped_column(ForeignKey("user_groups.id", ondelete="CASCADE"), nullable=False)
 
-    provider: Mapped["SsoProvider"] = relationship(
+    provider: Mapped[SsoProvider] = relationship(
         "SsoProvider", back_populates="group_mappings", foreign_keys=[provider_id], lazy="raise"
     )
-    user_group: Mapped["UserGroup"] = relationship("UserGroup", foreign_keys=[user_group_id], lazy="raise")
+    user_group: Mapped[UserGroup] = relationship("UserGroup", foreign_keys=[user_group_id], lazy="raise")
 
     def __repr__(self) -> str:
         return (

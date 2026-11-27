@@ -102,7 +102,7 @@ def _check_url(value: Any, name: str, *, allow_insecure_http: bool) -> str:
     try:
         url = httpx.URL(value)
         scheme, host, fragment = url.scheme, url.host, url.fragment
-    except (httpx.InvalidURL, TypeError, ValueError):
+    except httpx.InvalidURL, TypeError, ValueError:
         raise _invalid(f"malformed_{name}") from None
     if scheme == "http" and not allow_insecure_http:
         raise _invalid(f"insecure_{name}")
@@ -231,7 +231,7 @@ async def get_provider_metadata(
                 return parse_discovery(
                     json.loads(cached), expected_issuer=provider.issuer, allow_insecure_http=allow_insecure
                 )
-            except (ValueError, SsoDiscoveryInvalidError):
+            except ValueError, SsoDiscoveryInvalidError:
                 logger.info("sso.discovery.cache_ignored provider=%s", provider.slug)
 
     url = provider.discovery_url or default_discovery_url(provider.issuer)

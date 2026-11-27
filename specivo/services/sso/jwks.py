@@ -200,7 +200,7 @@ def select_signing_key(
             continue
         try:
             return PyJWK(dict(jwk), algorithm=alg)
-        except (PyJWTError, ValueError, TypeError, KeyError):
+        except PyJWTError, ValueError, TypeError, KeyError:
             continue
     raise SsoTokenInvalidError(TokenRejection.KEY_MISMATCH, detail=f"kid={kid!r} alg={alg}")
 

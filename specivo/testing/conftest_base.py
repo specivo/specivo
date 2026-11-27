@@ -86,7 +86,7 @@ _test_app = _create_test_app()
 
 
 @pytest_asyncio.fixture
-async def db_engine() -> AsyncGenerator[AsyncEngine, None]:
+async def db_engine() -> AsyncGenerator[AsyncEngine]:
     """Per-test async engine on pytest's event loop."""
     from specivo.core.database import _register_ltree_codec
 
@@ -145,7 +145,7 @@ def tool_engine(db_engine: AsyncEngine) -> Iterator[AsyncEngine]:
 
 
 @pytest_asyncio.fixture
-async def _test_connection(db_engine: AsyncEngine) -> AsyncGenerator[AsyncConnection, None]:
+async def _test_connection(db_engine: AsyncEngine) -> AsyncGenerator[AsyncConnection]:
     """Per-test connection with a transaction that will be rolled back."""
     async with db_engine.connect() as conn:
         transaction = await conn.begin()
@@ -159,7 +159,7 @@ async def _test_connection(db_engine: AsyncEngine) -> AsyncGenerator[AsyncConnec
 
 
 @pytest_asyncio.fixture
-async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) -> AsyncGenerator[AsyncSession, None]:
+async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) -> AsyncGenerator[AsyncSession]:
     """Per-test session bound to the rollback connection.
 
     ``session.commit()`` is intercepted — it actually creates a savepoint
@@ -282,7 +282,7 @@ def _make_test_get_db(connection: AsyncConnection):
     This ensures the app sees all data written by the test fixtures.
     """
 
-    async def _override() -> AsyncGenerator[AsyncSession, None]:
+    async def _override() -> AsyncGenerator[AsyncSession]:
         await connection.begin_nested()
         session = AsyncSession(bind=connection, expire_on_commit=False)
         try:
@@ -302,7 +302,7 @@ async def client(
     db_engine: AsyncEngine,
     _test_connection: AsyncConnection,
     db_session: AsyncSession,  # noqa: ARG001
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """Async HTTP client (unauthenticated).
 
     Injects the test connection so get_db() returns sessions on the
@@ -321,7 +321,7 @@ async def client(
 
 
 @pytest_asyncio.fixture
-async def unauth_client() -> AsyncGenerator[AsyncClient, None]:
+async def unauth_client() -> AsyncGenerator[AsyncClient]:
     """HTTP client with no DB override — for testing public endpoints."""
     transport = ASGITransport(app=_test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -338,7 +338,7 @@ async def auth_client(
     db_engine: AsyncEngine,  # noqa: ARG001
     _test_connection: AsyncConnection,
     db_session: AsyncSession,
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """Client pre-authenticated as a regular active user via JWT.
 
     Creates a user, logs in via the API, and attaches the resulting
@@ -376,7 +376,7 @@ async def admin_client(
     db_engine: AsyncEngine,  # noqa: ARG001
     _test_connection: AsyncConnection,
     db_session: AsyncSession,
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """Client pre-authenticated as an admin user via JWT."""
     from specivo.testing.factories.user import TEST_PASSWORD, AdminUserFactory
 
@@ -408,7 +408,7 @@ async def agent_client(
     db_engine: AsyncEngine,  # noqa: ARG001
     _test_connection: AsyncConnection,
     db_session: AsyncSession,
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """Client pre-authenticated as a service account via API key."""
     from specivo.services.api_key_service import ApiKeyService
     from specivo.testing.factories.user import ServiceAccountFactory

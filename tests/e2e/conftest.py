@@ -37,7 +37,7 @@ from specivo.testing.e2e_base import (  # noqa: F401
 
 
 @pytest.fixture
-def signout_page(browser, e2e_server, e2e_seed_data) -> Generator[Page, None, None]:  # noqa: F811
+def signout_page(browser, e2e_server, e2e_seed_data) -> Generator[Page]:  # noqa: F811
     """Page signed in with a fresh login of the regular user.
 
     Signing out revokes the session on the server, so a test that signs out
@@ -205,7 +205,7 @@ def responsive_page(
     e2e_server,  # noqa: F811
     _admin_auth,  # noqa: F811
     viewport_name: str,
-) -> Generator[Page, None, None]:
+) -> Generator[Page]:
     """Authenticated page (admin) at the parametrized viewport size."""
     _, cookies = _admin_auth
     size = VIEWPORTS[viewport_name]

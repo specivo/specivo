@@ -26,7 +26,7 @@ def _discard(api: httpx.Client) -> None:
 
 
 @pytest.fixture
-def no_timer(api_client: httpx.Client) -> Generator[None, None, None]:
+def no_timer(api_client: httpx.Client) -> Generator[None]:
     _discard(api_client)
     yield
     _discard(api_client)

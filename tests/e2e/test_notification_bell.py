@@ -60,7 +60,7 @@ def _db_value(sql: str, *args: object) -> object:
 
 
 @pytest.fixture
-def user_api(e2e_server: str, _user_auth: tuple[str, list[dict]]) -> Generator[httpx.Client, None, None]:
+def user_api(e2e_server: str, _user_auth: tuple[str, list[dict]]) -> Generator[httpx.Client]:
     """The watching user's own API client; starts every test with an empty inbox (all done)."""
     token, _ = _user_auth
     client = httpx.Client(base_url=e2e_server, timeout=10, headers={"Authorization": f"Bearer {token}"})

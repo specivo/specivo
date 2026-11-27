@@ -90,7 +90,7 @@ async def _can_reach(db: AsyncSession, project: Project, user: User) -> bool:
     """
     try:
         await _project_service.require_project_access(db, project, user)
-    except (NotFoundError, PermissionDeniedError, UnauthorizedError):
+    except NotFoundError, PermissionDeniedError, UnauthorizedError:
         return False
     return True
 

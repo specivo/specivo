@@ -335,7 +335,7 @@ async def _default_activity_id(session: AsyncSession) -> int | None:
 def _local_date(moment: datetime | None, timezone: str) -> datetime:
     try:
         tz = ZoneInfo(timezone or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
+    except ZoneInfoNotFoundError, ValueError:
         tz = ZoneInfo("UTC")
     return (moment or utcnow()).astimezone(tz)
 

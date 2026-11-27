@@ -120,7 +120,7 @@ class OpenAICompatibleClient:
             raise LLMError(f"Could not reach the provider ({type(exc).__name__})") from None
         try:
             body = json.loads(bytes(raw).decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except UnicodeDecodeError, ValueError:
             body = None
         input_tokens, output_tokens = _usage(body)
         if status != 200:

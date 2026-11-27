@@ -206,7 +206,7 @@ def email_delay(user: User) -> timedelta:
     raw = _notification_settings(user).get("email_delay_minutes", DEFAULT_EMAIL_DELAY_MINUTES)
     try:
         minutes = int(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         minutes = DEFAULT_EMAIL_DELAY_MINUTES
     return timedelta(minutes=min(max(minutes, 0), MAX_EMAIL_DELAY_MINUTES))
 

@@ -466,7 +466,7 @@ class Settings(BaseSettings):
         return v
 
     @model_validator(mode="after")
-    def validate_cors_credentials_no_wildcard(self) -> "Settings":
+    def validate_cors_credentials_no_wildcard(self) -> Settings:
         """Reject CORS wildcard origin (``"*"``) when credentials are enabled.
 
         Browsers ignore ``Access-Control-Allow-Credentials: true`` if the

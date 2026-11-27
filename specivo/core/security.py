@@ -218,7 +218,7 @@ def access_token_session(token: str | None) -> AccessTokenSession | None:
         sub = payload.get("sub")
         user_id = int(sub) if sub is not None and str(sub).isdigit() else None
         return AccessTokenSession(session_id=session_id, user_id=user_id, expired=expired)
-    except (jwt.InvalidTokenError, ValueError):
+    except jwt.InvalidTokenError, ValueError:
         return None
 
 
@@ -360,7 +360,7 @@ async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
         )
     try:
         user_id = int(sub)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         raise AppError(code="auth_token_invalid", message="Invalid subject claim", status_code=401)  # noqa: B904
 
     result = await db.execute(select(User).where(User.id == user_id))
@@ -770,7 +770,7 @@ async def get_reader(
     request: Request,
     response: Response,
     db: AsyncSession = DB_SESSION,
-) -> AsyncGenerator[User, None]:
+) -> AsyncGenerator[User]:
     """FastAPI dependency: the signed-in user, or the anonymous principal.
 
     Used only on the routes in :data:`ANONYMOUS_READ_ROUTES`. Three cases,

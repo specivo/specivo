@@ -86,5 +86,5 @@ def decrypt(token: str, purpose: str, *, secret_key: str | None = None) -> str:
     key = secret_key if secret_key is not None else get_settings().secret_key
     try:
         return _fernet(key, purpose).decrypt(token.encode("utf-8")).decode("utf-8")
-    except (InvalidToken, UnicodeError, ValueError, TypeError):
+    except InvalidToken, UnicodeError, ValueError, TypeError:
         raise SecretUnreadableError(purpose) from None

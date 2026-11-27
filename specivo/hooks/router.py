@@ -199,7 +199,7 @@ async def receive_repository_webhook(
     delivery_id = provider.delivery_id(request.headers, body)
     try:
         payload: Any = json.loads(body)
-    except (ValueError, UnicodeDecodeError, RecursionError):
+    except ValueError, UnicodeDecodeError, RecursionError:
         payload = None
     status, detail, keep_payload = _classify(provider, integration, event, payload)
     integration_id = integration.id

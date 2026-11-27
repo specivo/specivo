@@ -80,7 +80,7 @@ def set_engine(engine: AsyncEngine) -> None:
     _session_factory = None  # Force recreation with new engine
 
 
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
+async def get_db() -> AsyncGenerator[AsyncSession]:
     """Yield a transactional async DB session; commit on clean exit.
 
     Commits when the handler returns normally, rolls back on any exception,

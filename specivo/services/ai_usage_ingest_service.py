@@ -287,7 +287,7 @@ class AiUsageIngestService:
         except AppError as exc:
             await savepoint.rollback()
             result.error = contract_error(exc)
-        except (IntegrityError, DBAPIError):
+        except IntegrityError, DBAPIError:
             await savepoint.rollback()
             logger.exception("AI usage ingest: record %d failed in the database", index)
             result.error = Problem("internal_error", "The record could not be stored; send it again later")
@@ -318,7 +318,7 @@ class AiUsageIngestService:
         if record.reported_amount is not None and record.reported_currency is not None:
             try:
                 reported = Money(record.reported_amount, record.reported_currency)
-            except (MoneyError, ValueError):
+            except MoneyError, ValueError:
                 raise RecordRejectedError(
                     "currency_unknown", f"Unknown currency '{record.reported_currency}'", "reported_cost.currency"
                 ) from None

@@ -169,7 +169,7 @@ def _short_int(value: int, locale: str) -> str:
         return _fmt_int(value, locale)
     try:
         return str(format_compact_decimal(value, format_type="short", locale=locale, fraction_digits=1))
-    except (ValueError, LookupError):
+    except ValueError, LookupError:
         return _fmt_int(value, locale)
 
 
