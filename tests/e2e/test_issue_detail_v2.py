@@ -115,4 +115,5 @@ def test_attachment_form_opens(admin_page: Page, api_client: httpx.Client) -> No
     upload_btn = admin_page.locator("button", has_text="Upload")
     expect(upload_btn).to_be_visible()
     upload_btn.click()
-    expect(admin_page.locator("input[type='file']")).to_be_attached()
+    # The comment composer has a file input of its own; this one is the tab's.
+    expect(admin_page.locator("#issue-attachments-tab input[type='file']")).to_be_attached()

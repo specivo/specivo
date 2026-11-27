@@ -167,6 +167,8 @@ ALPINE_URL_BINDINGS: dict[str, str] = {
     "lightbox.url": "attachments.js: spUrl(downloadPath(att))",
     "val.href": "issue-metadata-panel.js: metadataSearchUrl() returns spUrl(...)",
     "r.repo_url": "absolute: the repository on the forge",
+    "p.preview": "comment-form.js: a data: URL of a file picked for upload, not a server path",
+    "'#journal-' + att.comment.journal_id": "fragment link to a comment on the same page",
 }
 
 #: Template macros that build a query-only URL ("?a=b"), allowed as the start

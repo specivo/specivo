@@ -43,8 +43,29 @@ class JournalDetailOut(BaseModel):
     field_name: str | None = None
 
 
+class JournalAttachmentOut(BaseModel):
+    """A file attached to a comment.
+
+    ``thumbnail_url`` is set for images a preview can be made of; it serves a
+    small WebP, ``download_url`` the file itself.
+    """
+
+    id: int
+    filename: str
+    content_type: str | None
+    filesize: int
+    created_at: datetime
+    download_url: str
+    thumbnail_url: str | None = None
+
+
 class JournalOut(BaseModel):
-    """A single activity stream entry (field change and/or comment)."""
+    """A single activity stream entry (field change and/or comment).
+
+    ``attachments`` lists the files attached to the comment that the caller
+    may open. ``edited_at`` / ``edited_by_id`` are set once its text was
+    edited.
+    """
 
     model_config = {"from_attributes": True}
 
@@ -60,6 +81,9 @@ class JournalOut(BaseModel):
     resolved_by: IdName | None = None
     resolved_at: datetime | None = None
     resolved_summary: str | None = None
+    attachments: list[JournalAttachmentOut] = Field(default_factory=list)
+    edited_at: datetime | None = None
+    edited_by_id: int | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -4,6 +4,9 @@
 [{{ issue_key }}] {{ issue_subject }}
 {% if comment_text %}
 {{ comment_text }}
-{% endif %}{% if url %}
+{% endif %}{% if attachment_names %}
+{{ attachments_label }}
+{% for name in attachment_names %}- {{ name }}
+{% endfor %}{% endif %}{% if url %}
 {{ link_label }}: {{ url }}
 {% endif %}

@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.app_url import prefixed, public_url
 from specivo.core.exceptions import ValidationError
 from specivo.mcp.client_context import mcp_api_key_id_var
 from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _require_permission
+from specivo.models.attachment import Attachment
 from specivo.models.journal import ATTACHMENT_DETAIL, SPRINT_DETAIL, JournalDetail
 from specivo.models.user import User
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps
+from specivo.services.attachment_service import AttachmentService
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -38,8 +43,9 @@ async def _list_comments(
 ) -> str:
     """Return a paginated, formatted list of comments for an issue.
 
-    Only journals with a non-empty ``notes`` body are returned; pure
-    field-change journals are excluded, unless *include_changes*: then every
+    Only comments are returned (a ``notes`` body or files attached), each
+    with the files the user may open; pure field-change journals are
+    excluded, unless *include_changes*: then every
     entry is listed with its field changes, named and left out as the issue
     page does for the same user (see :mod:`specivo.services.activity_lookups`).
     """
@@ -59,6 +65,7 @@ async def _list_comments(
         session, issue.id, limit=limit, offset=offset, order=order, include_changes=include_changes
     )
     names = await activity_lookup_maps(session, user, comments, people_by_login=False) if include_changes else None
+    files = await AttachmentService().comment_attachments(session, comments, user)
 
     end = offset + len(comments)
     what = "History" if include_changes else "Comments"
@@ -78,6 +85,11 @@ async def _list_comments(
             if body or names is None:
                 for body_line in body.splitlines() or [""]:
                     lines.append(f"  {body_line}")  # noqa: PERF401
+            if j.edited_at is not None:
+                lines.append(f"  (edited {j.edited_at})")
+            if j.id in files:
+                lines.append("  Attachments:")
+                lines.extend(f"    - {_file_line(a)}" for a in files[j.id])
             lines.append("")
 
     if end < total:
@@ -92,6 +104,32 @@ async def _list_comments(
         project_id=issue.project_id,
     )
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _file_line(attachment: Attachment) -> str:
+    """One file of a comment: name, size, type, id and where to download it."""
+    url = AttachmentService.download_url(attachment.id)
+    where = public_url(url) or prefixed(url)
+    kind = _one_line(attachment.content_type or "application/octet-stream")
+    name = _one_line(attachment.filename)
+    return f"{name} ({_size(attachment.filesize)}, {kind}) id {attachment.id}: {where}"
+
+
+def _one_line(text: str) -> str:
+    """*text* with control characters and line breaks replaced by spaces.
+
+    File names are stored as the uploader sent them; a name holding a line
+    break could otherwise forge further lines of the listing.
+    """
+    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
+
+
+def _size(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes / (1024 * 1024):.1f} MB"
 
 
 def _change_line(detail: JournalDetail, names: ActivityLookups) -> str:

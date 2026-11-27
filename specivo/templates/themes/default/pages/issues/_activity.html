@@ -1,7 +1,14 @@
-{# Expects: thread_tree (list of {journal, replies}), lookup_maps, user, issue #}
+{# Expects: thread_tree (list of {journal, replies}), lookup_maps, user, issue;
+   comment_files / editable_comment_ids / comment_limits (specivo.web.comment_files). #}
 {% from "components/macros.html" import avatar %}
+{% from "components/attachments.html" import attachment_tiles, comment_composer %}
 
 {% macro render_journal(j, depth=0) %}
+{# The files attached to this comment, shown as tiles under its text. #}
+{% set files = comment_files.get(j.id, []) if comment_files is defined else [] %}
+{% set file_ids = files | map(attribute='id') | map('string') | list %}
+{% set is_comment = j.notes or files %}
+{% set can_edit = not anonymous and editable_comment_ids is defined and j.id in editable_comment_ids %}
 <div class="journal-entry{% if depth > 0 %} sp-reply-indent{% endif %}" id="journal-{{ j.id }}">
   <div style="display:flex;gap:var(--sp-space-md);padding:var(--sp-space-md) 0;width:100%;">
     {# The avatar is keyed on the login and the file is served without
@@ -21,6 +28,9 @@
         <span class="badge-status" style="font-size:var(--sp-font-size-xs);">{% trans %}Agent{% endtrans %}</span>
         {% endif %}
         <span style="color:var(--sp-text-muted);font-size:var(--sp-font-size-xs);">#{{ j.sequence }}</span>
+        {% if j.edited_at %}
+        <span class="sp-comment-edited" data-testid="comment-edited" title="{{ j.edited_at | localdt(user.timezone) }}">{% trans when=j.edited_at | timeago(user.timezone) %}edited %(when)s{% endtrans %}</span>
+        {% endif %}
         <span style="color:var(--sp-text-muted);font-size:var(--sp-font-size-xs);margin-left:auto;">{{ j.created_at | timeago(user.timezone) }}</span>
       </div>
 
@@ -35,7 +45,9 @@
       {# A sprint started or completed is named only through the lookups
          (ActivityLookups.sprint_name), which hide it when the reader may not
          open the sprint's project; without them it is left out. #}
-      {% for d in j.details if not (names.hides(d, anonymous=anonymous) if names is not none
+      {# A file sent with this comment is shown as a tile below, not as a change line. #}
+      {% for d in j.details if not (d.property == 'attachment' and d.prop_key in file_ids)
+           and not (names.hides(d, anonymous=anonymous) if names is not none
            else (d.prop_key == 'parent_id' or d.property in ('relation', 'sprint') or (anonymous and d.property == 'attachment'))) %}
       <div style="font-size:var(--sp-font-size-sm);margin-bottom:2px;">
         {% if d.property == 'recurring' %}
@@ -105,10 +117,30 @@
       {% endfor %}
       {% endif %}
 
-      {# Comment body #}
-      {% if j.notes %}
-      <div class="card" style="padding:var(--sp-space-md);margin-top:var(--sp-space-sm);">
-        <div class="prose" style="font-size:var(--sp-font-size-sm);">{{ j.notes | wiki_markdown(issue.project_key) }}</div>
+      {# Comment body and its files; the edit composer takes their place while editing. #}
+      {% if is_comment %}
+      <div class="sp-comment" {% if can_edit %}x-data="{ editing: false }"{% endif %} data-testid="comment-{{ j.id }}">
+        <div class="sp-comment-view" {% if can_edit %}x-show="!editing"{% endif %}>
+          {% if j.notes and j.notes.strip() %}
+          <div class="card" style="padding:var(--sp-space-md);margin-top:var(--sp-space-sm);">
+            <div class="prose" style="font-size:var(--sp-font-size-sm);">{{ j.notes | wiki_markdown(issue.project_key) }}</div>
+          </div>
+          {% endif %}
+          {% if files %}{{ attachment_tiles(files, user) }}{% endif %}
+          {% if can_edit %}
+          <div class="sp-journal-actions">
+            <a href="#" role="button" @click.prevent="editing = true" data-testid="comment-edit-link">{% trans %}Edit{% endtrans %}</a>
+          </div>
+          {% endif %}
+        </div>
+        {% if can_edit %}
+        <template x-if="editing">
+          <div class="sp-comment-edit">
+            {{ comment_composer(issue, comment_limits, mode='edit', journal=j, tiles=files, user=user,
+                 can_attach=(attach_blocked_ids is not defined or j.id not in attach_blocked_ids)) }}
+          </div>
+        </template>
+        {% endif %}
       </div>
       {% endif %}
 
@@ -124,7 +156,7 @@
       {# Action links + inline reply. Replying and resolving are writes, so
          they are absent for a visitor without an account rather than offered
          and refused. #}
-      {% if j.notes and not anonymous %}
+      {% if is_comment and not anonymous %}
       <div x-data='replyForm({ displayKey: "{{ issue.display_key }}", journalId: {{ j.id }} })'>
         <div class="sp-journal-actions">
           <a @click="showReply = !showReply" style="cursor:pointer;">{% trans %}↩ Reply{% endtrans %}</a>
@@ -150,7 +182,7 @@
       {% endif %}
 
       {# Emoji reactions #}
-      {% if j.notes and not anonymous %}
+      {% if is_comment and not anonymous %}
       {% set reactions = reactions_by_journal.get(j.id, []) if reactions_by_journal is defined else [] %}
       <div x-data='journalReactions({
         reactions: {{ reactions | tojson }},

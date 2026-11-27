@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, cast
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile, status
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from specivo.api.v1.tags import _log_tag as log_tag_event
+from specivo.core.app_url import prefixed
 from specivo.core.constants import (
     DEVELOPMENT_TIMELINE_DEFAULT_LIMIT,
     DEVELOPMENT_TIMELINE_MAX_LIMIT,
@@ -24,8 +26,10 @@ from specivo.core.exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
+from specivo.core.i18n import gettext as _
 from specivo.core.rate_limit import enforce_rate_limit, rate_limit
 from specivo.core.security import get_current_user, get_reader
+from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
@@ -45,7 +49,13 @@ from specivo.schemas.issue import (
     SimilarIssueOut,
     issue_out,
 )
-from specivo.schemas.journal import AddCommentRequest, JournalDetailOut, JournalOut, ResolveThreadRequest
+from specivo.schemas.journal import (
+    AddCommentRequest,
+    JournalAttachmentOut,
+    JournalDetailOut,
+    JournalOut,
+    ResolveThreadRequest,
+)
 from specivo.schemas.money import MoneyOut
 from specivo.schemas.repository import DevelopmentKind, IssueDevelopmentOut, MoveDevelopmentItemIn
 from specivo.schemas.saved_filter import SavedFilterDefinition
@@ -55,6 +65,7 @@ from specivo.services.activity_lookups import ActivityLookups, activity_lookup_m
 from specivo.services.agent_timeline_service import BLOCKS_PER_PAGE, AgentBlock, AgentPage, AgentTimelineService
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
+from specivo.services.comment_service import CommentService
 from specivo.services.computed_metadata_service import computed_values, load_project_settings
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version, time_bound
 from specivo.services.issue_service import IssueService
@@ -82,6 +93,7 @@ _tag_service = TagService()
 _journal_service = JournalService()
 _watcher_service = WatcherService()
 _attachment_service = AttachmentService()
+_comment_service = CommentService()
 _saved_filter_service = SavedFilterService()
 _workflow_service = WorkflowService()
 _notification_service = NotificationService()
@@ -517,12 +529,14 @@ async def get_issue(
             for u in user_result.scalars().all():
                 resolved_by_map[u.id] = u
         names = await _journal_names(db, current_user, raw_journals)
+        files = await _attachment_service.comment_attachments(db, raw_journals, current_user)
         journals_out = [
             _journal_out(
                 j,
                 names,
                 anonymous=anonymous,
                 resolved_by_user=resolved_by_map.get(j.resolved_by_id) if j.resolved_by_id else None,
+                attachments=files.get(j.id),
             )
             for j in raw_journals
         ]
@@ -958,8 +972,30 @@ async def _journal_names(db: AsyncSession, user: User, journals: list[Journal]) 
     return await activity_lookup_maps(db, user, journals, people_by_login=False)
 
 
+def _journal_attachment_out(attachment: Attachment) -> JournalAttachmentOut:
+    """One file of a comment, with the URLs that serve it and its thumbnail."""
+    return JournalAttachmentOut(
+        id=attachment.id,
+        filename=attachment.filename,
+        content_type=attachment.content_type,
+        filesize=attachment.filesize,
+        created_at=attachment.created_at,
+        download_url=prefixed(AttachmentService.download_url(attachment.id)),
+        thumbnail_url=(
+            prefixed(AttachmentService.thumbnail_url(attachment.id))
+            if AttachmentService.has_thumbnail(attachment)
+            else None
+        ),
+    )
+
+
 def _journal_out(
-    j: Journal, names: ActivityLookups, *, anonymous: bool = False, resolved_by_user: User | None = None
+    j: Journal,
+    names: ActivityLookups,
+    *,
+    anonymous: bool = False,
+    resolved_by_user: User | None = None,
+    attachments: list[Attachment] | None = None,
 ) -> JournalOut:
     """Build a JournalOut from a Journal with eagerly-loaded relationships.
 
@@ -997,6 +1033,9 @@ def _journal_out(
         resolved_by=resolved_by,
         resolved_at=j.resolved_at,
         resolved_summary=j.resolved_summary,
+        attachments=[_journal_attachment_out(a) for a in attachments or []],
+        edited_at=j.edited_at,
+        edited_by_id=j.edited_by_id,
         created_at=j.created_at,
         updated_at=j.updated_at,
     )
@@ -1034,33 +1073,229 @@ async def add_comment(
         api_key_id=api_key_id,
         reply_to_id=data.reply_to_id,
     )
-    # Reload with user relationship (journal was just flushed, needs full load)
+    journal = await _announce_comment(db, issue, journal, current_user, data.notes)
+    await db.commit()  # commit before response to avoid reload race condition
+    return _journal_out(journal, await _journal_names(db, current_user, [journal]))
+
+
+async def _reload_journal(db: AsyncSession, journal_id: int) -> Journal:
+    """The journal with its author and field changes loaded (populated afresh after a flush)."""
     result = await db.execute(
         select(Journal)
-        .where(Journal.id == journal.id)
+        .where(Journal.id == journal_id)
         .options(selectinload(Journal.user), selectinload(Journal.details))
+        .execution_options(populate_existing=True)
     )
-    journal = result.scalar_one()
+    return result.scalar_one()
 
-    # Record the @mentions, then notify the mentioned people, the assignee and
-    # the watchers in one pass, so nobody hears about this comment twice.
+
+async def _announce_comment(
+    db: AsyncSession,
+    issue: Issue,
+    journal: Journal,
+    actor: User,
+    notes: str,
+    attachment_names: list[str] | None = None,
+) -> Journal:
+    """Record the @mentions of a new comment and notify about it; returns the journal reloaded.
+
+    The mentioned people, the assignee and the watchers are notified in one
+    pass, so nobody hears about the comment twice. *attachment_names* are the
+    files sent with it, named in the notification.
+    """
+    journal = await _reload_journal(db, journal.id)
     mentions = await _mention_service.process_mentions(
         session=db,
         journal=journal,
-        text=data.notes,
-        actor=current_user,
+        text=notes,
+        actor=actor,
         notify=False,
     )
     await _notification_service.notify_comment(
         session=db,
         issue=issue,
         journal=journal,
-        actor=current_user,
+        actor=actor,
         mentioned_user_ids=[mention.user_id for mention in mentions],
+        attachment_names=attachment_names or [],
     )
+    return journal
 
-    await db.commit()  # commit before response to avoid reload race condition
-    return _journal_out(journal, await _journal_names(db, current_user, [journal]))
+
+async def _comment_files_form(request: Request) -> tuple[list[UploadFile], list[int]]:
+    """The ``files`` and ``remove_attachment_ids`` fields of a multipart comment save."""
+    form = await request.form()
+    files = [f for f in form.getlist("files") if isinstance(f, StarletteUploadFile)]
+    remove_ids: list[int] = []
+    for raw in form.getlist("remove_attachment_ids"):
+        if not isinstance(raw, str) or not raw.strip().isdigit():
+            raise ValidationError(_("remove_attachment_ids must hold attachment ids."), field="remove_attachment_ids")
+        remove_ids.append(int(raw))
+    return cast("list[UploadFile]", files), remove_ids
+
+
+@router.post(
+    "/issues/{issue_ref}/journals/with-files/",
+    response_model=JournalOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["journals"],
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "notes": {"type": "string"},
+                            "reply_to_id": {"type": "integer"},
+                            "files": {"type": "array", "items": {"type": "string", "format": "binary"}},
+                        },
+                    }
+                }
+            },
+            "required": True,
+        }
+    },
+)
+async def add_comment_with_files(
+    issue_ref: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> JournalOut:
+    """Add a comment with files to an issue (``multipart/form-data``).
+
+    Fields: ``notes`` (Markdown, may be empty when files are sent),
+    ``reply_to_id`` (optional) and ``files`` (repeated, up to 20). Takes
+    ``add_issue_notes``. The comment and its files are saved together: a file
+    refused by size or type fails the whole request (422) and nothing is
+    kept. Each file is recorded in the comment's history entry.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    if not await check_permission(current_user, issue.project_id, "add_issue_notes", db):
+        raise PermissionDeniedError("You do not have permission to comment on issues in this project")
+
+    form = await request.form()
+    notes = form.get("notes")
+    notes = notes if isinstance(notes, str) else ""
+    raw_reply = form.get("reply_to_id")
+    reply_to_id: int | None = None
+    if isinstance(raw_reply, str) and raw_reply.strip():
+        if not raw_reply.strip().isdigit():
+            raise ValidationError(_("reply_to_id must be a comment id."), field="reply_to_id")
+        reply_to_id = int(raw_reply)
+    files, _remove = await _comment_files_form(request)
+
+    save = None
+    try:
+        save = await _comment_service.create(
+            db, issue, current_user, notes, files, reply_to_id=reply_to_id, request=request
+        )
+        journal = await _announce_comment(
+            db, issue, save.journal, current_user, notes, [a.filename for a in save.added]
+        )
+        await db.commit()
+    except BaseException:
+        if save is not None:
+            _comment_service.discard_files(save.added)
+        raise
+    return _journal_out(journal, await _journal_names(db, current_user, [journal]), attachments=save.added)
+
+
+@router.get(
+    "/issues/{issue_ref}/journals/{journal_id}/",
+    response_model=JournalOut,
+    tags=["journals"],
+)
+async def get_comment(
+    issue_ref: str,
+    journal_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> JournalOut:
+    """Get one comment of an issue, with its text as written and its files.
+
+    A comment you may not read, or an entry that records field changes only,
+    is 404. The comment editor loads the text it edits from here.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    journal = await _comment_service.get_comment(db, issue, journal_id, current_user)
+    journal = await _reload_journal(db, journal.id)
+    files = await _attachment_service.comment_attachments(db, [journal], current_user)
+    return _journal_out(journal, await _journal_names(db, current_user, [journal]), attachments=files.get(journal.id))
+
+
+@router.patch(
+    "/issues/{issue_ref}/journals/{journal_id}/",
+    response_model=JournalOut,
+    tags=["journals"],
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "notes": {"type": "string"},
+                            "files": {"type": "array", "items": {"type": "string", "format": "binary"}},
+                            "remove_attachment_ids": {"type": "array", "items": {"type": "integer"}},
+                        },
+                    }
+                }
+            },
+            "required": True,
+        }
+    },
+)
+async def edit_comment(
+    issue_ref: str,
+    journal_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> JournalOut:
+    """Edit a comment: its text, and the files attached to it (``multipart/form-data``).
+
+    Fields, all optional: ``notes`` (the new text; leave it out to keep the
+    text), ``files`` (files to add, repeated) and ``remove_attachment_ids``
+    (repeated). Takes ``edit_notes``, or ``edit_own_notes`` on your own
+    comment (403 otherwise); removing a file someone else attached takes
+    ``edit_notes``. A comment you may not read is 404. The comment must keep
+    text or a file (422). Added and removed files are recorded in the
+    issue's history under their names.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    journal = await _comment_service.get_comment(db, issue, journal_id, current_user)
+    if not await _comment_service.can_edit(db, current_user, journal):
+        raise PermissionDeniedError(_("You do not have permission to edit this comment."))
+
+    form = await request.form()
+    raw_notes = form.get("notes")
+    notes = raw_notes if isinstance(raw_notes, str) else None
+    files, remove_ids = await _comment_files_form(request)
+
+    save = None
+    try:
+        save = await _comment_service.edit(
+            db,
+            issue,
+            journal,
+            current_user,
+            notes=notes,
+            files=files,
+            remove_attachment_ids=remove_ids,
+            request=request,
+        )
+        await db.commit()
+    except BaseException:
+        if save is not None:
+            _comment_service.discard_files(save.added)
+        raise
+    journal = await _reload_journal(db, journal_id)
+    files_now = await _attachment_service.comment_attachments(db, [journal], current_user)
+    return _journal_out(
+        journal, await _journal_names(db, current_user, [journal]), attachments=files_now.get(journal.id)
+    )
 
 
 @router.post(

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import uuid
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request, UploadFile
-from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import Select, and_, event, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.config import get_settings
@@ -21,7 +25,44 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from specivo.models.issue import Issue
+
 logger = logging.getLogger(__name__)
+
+# Thumbnails: a small WebP per image, made on first request and cached next to
+# the uploads. The tiles under comments and on the Attachments tab show these
+# instead of the full-size file.
+THUMBNAIL_DIR = "thumbnails"
+THUMBNAIL_CONTENT_TYPES: frozenset[str] = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+THUMBNAIL_MAX_SIDE = 320
+# Pillow format names matching THUMBNAIL_CONTENT_TYPES; no other decoder is tried.
+THUMBNAIL_FORMATS: tuple[str, ...] = ("PNG", "JPEG", "GIF", "WEBP")
+# Images larger than this (in pixels) get no thumbnail: decoding them would
+# take more memory than a preview is worth, and guards against pixel bombs.
+THUMBNAIL_MAX_PIXELS = 25_000_000
+# At most this many thumbnails are decoded at once per process: each decode
+# holds a full image in memory and a worker thread.
+THUMBNAIL_RENDER_SLOTS = 2
+_render_semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _render_slots() -> asyncio.Semaphore:
+    """The semaphore bounding concurrent thumbnail renders, one per event loop."""
+    loop = asyncio.get_running_loop()
+    semaphore = _render_semaphores.get(loop)
+    if semaphore is None:
+        semaphore = _render_semaphores[loop] = asyncio.Semaphore(THUMBNAIL_RENDER_SLOTS)
+    return semaphore
+
+
+# Files of deleted attachments wait in the session until its transaction
+# commits (see AttachmentService.delete); a rollback keeps them.
+_UNLINK_KEY = "specivo.attachments.unlink_after_commit"
 
 # Resolved lazily to avoid import-time get_settings() (breaks CI/test imports).
 _upload_dir: Path | None = None
@@ -112,6 +153,28 @@ class AttachmentService:
     def _file_path(self, disk_filename: str) -> Path:
         """Return the absolute path for a given disk_filename."""
         return _get_upload_dir() / disk_filename
+
+    def _thumbnail_path(self, disk_filename: str) -> Path:
+        """Return where the thumbnail of a stored file is cached."""
+        return _get_upload_dir() / THUMBNAIL_DIR / f"{Path(disk_filename).stem}.webp"
+
+    async def _history_issue(self, session: AsyncSession, container_type: str, container_id: int) -> Issue | None:
+        """The issue whose history records file changes on this container, if any.
+
+        An issue records its own files and those of its comments. A private
+        note's files are left out: the history entry would be readable by
+        everyone who may read the issue, the note is not.
+        """
+        from specivo.models.issue import Issue
+
+        if container_type == "Issue":
+            return await session.get(Issue, container_id)
+        if container_type == "Journal":
+            comment = await session.get(Journal, container_id)
+            if comment is None or comment.issue_id is None or comment.is_private:
+                return None
+            return await session.get(Issue, comment.issue_id)
+        return None
 
     async def upload_from_path(
         self,
@@ -235,11 +298,12 @@ class AttachmentService:
     ) -> AttachmentUpload:
         """Save file to disk, create a DB record, and record it in the issue's history.
 
-        A file attached to an issue is recorded as an ``attachment`` detail:
-        in *journal_id* when the upload came with that edit or comment, or
-        joins the batch whose first file was recorded there (see
-        ``JournalService.upload_journal``), otherwise in a new entry. Files
-        attached to other containers (wiki pages, comments) are not recorded.
+        A file attached to an issue, or to a comment on one that is not a
+        private note, is recorded in the issue's history as an
+        ``attachment`` detail: in *journal_id* when the upload came with that
+        edit or comment, or joins the batch whose first file was recorded
+        there (see ``JournalService.upload_journal``), otherwise in a new
+        entry. Files attached to wiki pages are not recorded.
         Imports go through :meth:`upload_from_path`, which records nothing:
         imported history carries its own attachment details.
 
@@ -248,17 +312,14 @@ class AttachmentService:
         the issue. The file is deleted from disk if the DB insert fails
         (atomic cleanup).
         """
-        from specivo.models.issue import Issue
         from specivo.services.journal_service import JournalService
 
         journals = JournalService()
-        issue: Issue | None = None
+        issue = await self._history_issue(session, container_type, container_id)
         history: Journal | None = None
-        if container_type == "Issue":
-            issue = await session.get(Issue, container_id)
-            if issue is not None and journal_id is not None:
-                # Checked before any file is written.
-                history = await journals.upload_journal(session, issue, author, journal_id)
+        if issue is not None and journal_id is not None:
+            # Checked before any file is written.
+            history = await journals.upload_journal(session, issue, author, journal_id)
 
         # Read the file content
         content = await file.read()
@@ -384,14 +445,18 @@ class AttachmentService:
         attachment: Attachment,
         user: User | None = None,
         request: Request | None = None,
-    ) -> None:
-        """Delete the DB record and the file on disk.
+        history: Journal | None = None,
+    ) -> Journal | None:
+        """Delete the DB record, and the file on disk and its thumbnail once that is committed.
 
         The search index entry goes with the row (see ``search_index_service``).
-        A file removed from an issue by *user* is recorded in the issue's
-        history, under its name.
+        A file removed by *user* from an issue, or from a comment on one that
+        is not a private note, is recorded in the issue's history under its
+        name: in *history* when given (several changes saved together), else
+        in a new entry. Returns the entry it was recorded in, if any.
         """
         file_path = self._file_path(attachment.disk_filename)
+        thumb_path = self._thumbnail_path(attachment.disk_filename)
         att_id = attachment.id
         att_filename = attachment.filename
         att_container_type = attachment.container_type
@@ -400,21 +465,21 @@ class AttachmentService:
         await session.delete(attachment)
         await session.flush()
 
-        if att_container_type == "Issue" and user is not None:
-            # The row is gone, so the issue's history keeps the file's name.
-            from specivo.models.issue import Issue
-            from specivo.services.journal_service import JournalService
-
-            issue = await session.get(Issue, att_container_id)
+        recorded: Journal | None = None
+        if user is not None:
+            issue = await self._history_issue(session, att_container_type, att_container_id)
             if issue is not None:
-                await JournalService().record_attachment_removed(session, issue, user, att_id, att_filename)
+                # The row is gone, so the issue's history keeps the file's name.
+                from specivo.services.journal_service import JournalService
+
+                recorded = await JournalService().record_attachment_removed(
+                    session, issue, user, att_id, att_filename, history
+                )
                 await session.flush()
 
-        # Remove from disk (best-effort — DB row is already gone)
-        try:
-            file_path.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning("Could not delete attachment file %s: %s", file_path, exc)
+        # The file and its thumbnail are removed once the row's deletion is
+        # committed; a rolled-back delete keeps them (see _unlink_committed).
+        unlink_after_commit(session, [file_path, thumb_path])
 
         logger.info("Deleted attachment id=%d filename=%r", att_id, att_filename)
 
@@ -437,6 +502,7 @@ class AttachmentService:
             )
         except Exception:  # noqa: BLE001
             logger.debug("Audit logging skipped for attachment %d delete", att_id)
+        return recorded
 
     async def get_by_id(self, session: AsyncSession, attachment_id: int) -> Attachment:
         """Fetch an attachment by ID, eagerly loading author.
@@ -537,6 +603,11 @@ class AttachmentService:
     def download_url(attachment_id: int) -> str:
         """Return the download URL of an attachment."""
         return f"/api/v1/attachments/{attachment_id}/download/"
+
+    @staticmethod
+    def thumbnail_url(attachment_id: int) -> str:
+        """Return the URL of an image attachment's thumbnail."""
+        return f"/api/v1/attachments/{attachment_id}/thumbnail/"
 
     async def visible_attachments_stmt(
         self,
@@ -900,3 +971,137 @@ class AttachmentService:
             .order_by(Attachment.created_at.asc())
         )
         return list(result.scalars().all())
+
+    # ------------------------------------------------------------------
+    # Thumbnails
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def has_thumbnail(attachment: Attachment) -> bool:
+        """Whether the attachment is an image a thumbnail can be made of."""
+        return (attachment.content_type or "") in THUMBNAIL_CONTENT_TYPES
+
+    async def thumbnail(self, attachment: Attachment) -> Path:
+        """Return the path of *attachment*'s thumbnail, making it on first use.
+
+        Raises ``NotFoundError`` when the file is not an image, is missing on
+        disk, cannot be decoded or is larger than ``THUMBNAIL_MAX_PIXELS``.
+        """
+        if not self.has_thumbnail(attachment):
+            raise NotFoundError(f"Attachment {attachment.id} has no thumbnail")
+        target = self._thumbnail_path(attachment.disk_filename)
+        if target.is_file():
+            return target
+        source = self._file_path(attachment.disk_filename)
+        if not source.is_file():
+            raise NotFoundError(f"Attachment {attachment.id} file not found on disk")
+        async with _render_slots():
+            if target.is_file():  # made by a request that held the slot before this one
+                return target
+            try:
+                await asyncio.to_thread(_render_thumbnail, source, target)
+            except Exception as exc:
+                # An undecodable or crafted file can make a decoder raise almost
+                # anything (OSError, SyntaxError, EOFError, struct.error,
+                # ZeroDivisionError...); _render_thumbnail raises ValueError for
+                # one that is too large. None of it is the reader's fault: no thumbnail.
+                logger.info("No thumbnail for attachment %d: %s: %s", attachment.id, type(exc).__name__, exc)
+                raise NotFoundError(f"Attachment {attachment.id} has no thumbnail") from exc
+        return target
+
+    # ------------------------------------------------------------------
+    # Comment attachments
+    # ------------------------------------------------------------------
+
+    async def comment_attachments(
+        self,
+        session: AsyncSession,
+        journals: Iterable[Journal],
+        reader: User,
+    ) -> dict[int, list[Attachment]]:
+        """The files attached to each of *journals* that *reader* may open, oldest first.
+
+        For journals of an issue the caller has already found visible to
+        *reader*. As ``can_view_container`` decides for a single comment: the
+        anonymous user gets none, and a private note's files are shown to
+        admins only. Journals without files are left out of the result.
+        """
+        if reader.is_anonymous:
+            return {}
+        ids = [j.id for j in journals if reader.is_admin or not j.is_private]
+        if not ids:
+            return {}
+        rows = await session.execute(
+            select(Attachment)
+            .where(Attachment.container_type == "Journal", Attachment.container_id.in_(ids))
+            .order_by(Attachment.created_at.asc(), Attachment.id.asc())
+        )
+        by_journal: dict[int, list[Attachment]] = {}
+        for attachment in rows.scalars().all():
+            by_journal.setdefault(attachment.container_id, []).append(attachment)
+        return by_journal
+
+
+def _render_thumbnail(source: Path, target: Path) -> None:
+    """Write a WebP thumbnail of the image at *source* to *target* (runs in a worker thread).
+
+    The longest side is scaled down to ``THUMBNAIL_MAX_SIDE``; the tile crops
+    it with CSS. The EXIF orientation is applied, transparency is kept and an
+    animated image gives its first frame. Written to a temporary name and
+    moved into place, so a concurrent reader never sees half a file.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        # Only the decoders for the types a thumbnail is offered for: the
+        # declared content type comes from the client, so without this a file
+        # sent as image/png could reach any of Pillow's other format plugins.
+        opened = Image.open(source, formats=THUMBNAIL_FORMATS)
+    except Image.DecompressionBombError as exc:
+        raise ValueError(str(exc)) from exc
+    except SyntaxError as exc:
+        # Some Pillow plugins report a malformed header as SyntaxError.
+        raise ValueError(f"image could not be decoded: {exc}") from exc
+    with opened:
+        width, height = opened.size
+        if width * height > THUMBNAIL_MAX_PIXELS:
+            raise ValueError(f"image of {width}x{height} pixels is too large for a thumbnail")
+        # JPEG: let the decoder scale down while reading, much cheaper than a full decode.
+        opened.draft("RGB", (THUMBNAIL_MAX_SIDE, THUMBNAIL_MAX_SIDE))
+        image = ImageOps.exif_transpose(opened) or opened
+        has_alpha = image.mode in ("RGBA", "LA", "PA") or (image.mode == "P" and "transparency" in image.info)
+        image = image.convert("RGBA" if has_alpha else "RGB")
+        image.thumbnail((THUMBNAIL_MAX_SIDE, THUMBNAIL_MAX_SIDE), Image.Resampling.LANCZOS)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f".{uuid.uuid4().hex}.part")
+        try:
+            image.save(partial, "WEBP", quality=80)
+            os.replace(partial, target)
+        finally:
+            partial.unlink(missing_ok=True)
+
+
+def unlink_after_commit(session: AsyncSession, paths: Iterable[Path]) -> None:
+    """Remove *paths* from disk when *session*'s transaction commits, and keep them on a rollback.
+
+    For the files of attachment rows the transaction deletes: removing them
+    at once would leave the rows pointing at nothing if the commit failed.
+    """
+    session.info.setdefault(_UNLINK_KEY, []).extend(paths)
+
+
+@event.listens_for(Session, "after_commit")
+def _unlink_committed(session: Session) -> None:
+    paths: list[Path] | None = session.info.pop(_UNLINK_KEY, None)
+    for path in paths or ():
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Could not delete attachment file %s: %s", path, exc)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _keep_rolled_back(session: Session, previous_transaction: Any) -> None:
+    # Only the outermost rollback undoes the deletes (as for webhook deliveries).
+    if previous_transaction.parent is None:
+        session.info.pop(_UNLINK_KEY, None)

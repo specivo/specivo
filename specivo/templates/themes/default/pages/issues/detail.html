@@ -677,17 +677,8 @@
 
     {# Comment form #}
     {% if not anonymous %}
-    <div class="comment-form" x-data='commentForm({ displayKey: {{ issue.display_key | tojson }} })'>
-      <textarea x-model="notes" placeholder="{{ _('Write a comment (Markdown supported)...') }}"></textarea>
-      <div class="comment-form-footer">
-        <span class="hint">{% trans %}Supports Markdown. Use @username to mention.{% endtrans %}</span>
-        <button class="sp-btn sp-btn-primary"
-                :disabled="!canSubmit"
-                @click="submit()">
-          {% trans %}Comment{% endtrans %}
-        </button>
-      </div>
-    </div>
+    {% from "components/attachments.html" import comment_composer %}
+    {{ comment_composer(issue, comment_limits, mode='create', user=user) }}
     {% endif %}
 
     {# Plugin slot for the issue detail page #}
