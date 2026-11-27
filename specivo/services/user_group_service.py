@@ -140,6 +140,7 @@ class UserGroupService:
         await session.delete(group)
         await session.flush()
         # The group's users are gone with it; their grants are re-resolved.
+        clear_role_cache(session)
         access_changed(session)
 
         return GroupDeletion(

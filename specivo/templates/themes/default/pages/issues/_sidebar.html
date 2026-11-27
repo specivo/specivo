@@ -367,13 +367,13 @@
    the reader can see as they type (GET /api/v1/projects/?q=), rather than
    listing every project in the page; the move itself checks the target.
    Text that names no project the reader may move to comes back here with
-   ``move_error`` set to what was typed. #}
+   ``move_error`` set; the typed text is not echoed back. #}
 <div class="card" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md);">
   <label style="{{ lbl }}" for="sp-move-target">{% trans %}Move{% endtrans %}</label>
   <form method="post" action="{{ base }}/issue/{{ issue.display_key }}/move/" class="sp-move-form" data-testid="move-form">
-    {{ issue_combobox("target_project_key", "sp-move-target", _("Projects"), _("Project name or key"), base ~ "/api/v1/projects/", testid="move-target-project", input_class="form-input", kind="project", required=true, value=move_error or '', described_by='sp-move-target-error' if move_error else '') }}
+    {{ issue_combobox("target_project_key", "sp-move-target", _("Projects"), _("Project name or key"), base ~ "/api/v1/projects/", testid="move-target-project", input_class="form-input", kind="project", required=true, described_by='sp-move-target-error' if move_error else '') }}
     {% if move_error %}
-    <div class="form-error" id="sp-move-target-error" role="alert" data-testid="move-target-error">{% trans text=move_error %}No project matches “%(text)s”. Pick one from the suggestions or type its key.{% endtrans %}</div>
+    <div class="form-error" id="sp-move-target-error" role="alert" data-testid="move-target-error">{% trans %}No project matches what you typed. Pick one from the suggestions or type its key.{% endtrans %}</div>
     {% endif %}
     <input type="text" name="notes" class="form-input" placeholder="{{ _('Optional note') }}" aria-label="{{ _('Optional note') }}">
     <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Move issue{% endtrans %}</button>

@@ -437,12 +437,13 @@ async def test_issue_move_to_text_that_names_no_project_explains_itself(
     )
     assert resp.status_code == 303, resp.text
     location = resp.headers["location"]
-    assert location.startswith(f"/issue/{key}/?move_error=")
+    assert location == f"/issue/{key}/?move_error=1"
 
     page = await admin_client.get(location, cookies=cookies)
     assert page.status_code == 200
     assert 'data-testid="move-target-error"' in page.text
-    assert "No project matches “Website &lt;redesign&gt;”" in page.text
+    assert "No project matches what you typed." in page.text
+    assert "redesign" not in page.text
     assert 'aria-describedby="sp-move-target-error"' in page.text
     assert "<redesign>" not in page.text
     # The issue is where it was.
