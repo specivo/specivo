@@ -41,3 +41,22 @@ async def test_an_odd_request_id_is_replaced(unauth_client: AsyncClient, sent: s
     echoed = resp.headers["x-request-id"]
     assert echoed != sent
     assert len(echoed) == 36  # a fresh UUID4
+
+
+def _csp_directives(value: str) -> dict[str, str]:
+    directives = {}
+    for part in value.split(";"):
+        name, _, sources = part.strip().partition(" ")
+        if name:
+            directives[name] = sources.strip()
+    return directives
+
+
+@pytest.mark.parametrize("path", ["/login/", "/health/", "/api/v1/projects/"])
+async def test_the_csp_allows_connections_to_the_own_origin_only(unauth_client: AsyncClient, path: str) -> None:
+    """The live-updates socket is same-origin; 'self' covers ws: and wss: on the page's host (CSP Level 3)."""
+    resp = await unauth_client.get(path)
+    directives = _csp_directives(resp.headers["content-security-policy"])
+    assert directives["connect-src"] == "'self'"
+    assert directives["default-src"] == "'self'"
+    assert directives["frame-ancestors"] == "'none'"

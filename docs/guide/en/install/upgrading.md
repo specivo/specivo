@@ -68,6 +68,18 @@ docker compose up -d
 - Read the release notes for the version you are moving to before you pull.
 - After upgrading, do a quick smoke test: sign in, open an issue, run a search.
 
+## Upgrading to 0.16.0
+
+### Live updates need WebSockets through your proxy
+
+Signed-in pages now keep a WebSocket open at `/ws/` (after the `STEALTH_PREFIX`) for live updates.
+Take the new `nginx/default.conf` with the release; it has a block for that path. If you replaced it
+with your own file, or another proxy stands in front of Specivo, follow
+[Live updates (WebSockets)](configuration.md#live-updates-websockets): allow the upgrade on `/ws/`,
+keep idle connections open for well over 25 seconds, and pass `Host` on unchanged or set `APP_URL`
+to the address people use. Until then pages fall back to checking for notifications every minute.
+If you start uvicorn yourself, add `--ws-max-size 65536`.
+
 ## Upgrading to 0.13.0
 
 ### The pg_trgm and btree_gist extensions

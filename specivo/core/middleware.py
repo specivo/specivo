@@ -39,11 +39,17 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     # ternaries, no property negation).  'unsafe-inline' needed for
     # style-src (inline style= attributes) and script-src (inline handlers
     # in a few legacy templates).
+    #
+    # connect-src is spelled out although default-src covers it: fetch, the
+    # live-updates WebSocket (``{prefix}/ws/``, same origin) and nothing else.
+    # CSP Level 3 makes 'self' match ws: and wss: on the page's own host and
+    # port; Chromium, Firefox and WebKit (Safari 16 and later) follow it. Older
+    # Safari refuses the socket, and the realtime client then polls instead.
     (
         b"content-security-policy",
         b"default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline';"
         b" style-src 'self' 'unsafe-inline';"
-        b" img-src 'self' data:; font-src 'self'; frame-ancestors 'none'",
+        b" img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     ),
 ]
 
