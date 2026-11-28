@@ -2,6 +2,7 @@
 # when it inspects Base.metadata.
 from specivo.models.agent_group import AgentGroup, AgentGroupMembership, GroupPolicy
 from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_activity import AgentWorkActivity
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_model_price import AiModelPrice
 from specivo.models.ai_provider import ProjectAiProvider
@@ -80,6 +81,7 @@ __all__ = [
     "AiSubscriptionMember",
     "AiTool",
     "AiUsageEntry",
+    "AgentWorkActivity",
     "BillingRate",
     "Base",
     "HermesDelivery",
