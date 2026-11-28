@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, delete, false, func, or_, select, tuple_, union_all, update
+from sqlalchemy import Select, and_, case, delete, false, func, literal, or_, select, tuple_, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -181,6 +182,28 @@ def _issue_order_by(sort: str) -> list[Any]:
         order_clauses = [Issue.created_at.desc()]
     order_clauses.append(Issue.id.asc())
     return order_clauses
+
+
+@dataclass(slots=True)
+class BoardLanes:
+    """What :meth:`IssueService.board_lanes` returns: the cards of each lane's page and each lane's total."""
+
+    #: Status id -> how many listed issues have that status.
+    counts: dict[int, int]
+    #: Status id -> the page shown, for lanes past page 1 (pages past the end moved back).
+    pages: dict[int, int]
+    per_lane: int
+    #: Ids of every listed issue across all pages (only when asked for).
+    ids: list[int] = field(default_factory=list)
+    #: Status id -> the cards of the page shown, in the board's order.
+    cards: dict[int, list[Issue]] = field(default_factory=dict)
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+    def page_of(self, status_id: int) -> int:
+        return self.pages.get(status_id, 1)
 
 
 class IssueService:
@@ -1607,6 +1630,73 @@ class IssueService:
         stmt = stmt.order_by(*_issue_order_by(sort)).offset(offset).limit(limit)
         issues = list((await session.execute(stmt)).scalars().all())
         return issues, total_count
+
+    async def board_lanes(
+        self,
+        session: AsyncSession,
+        project_id: int | None,
+        filters: dict,
+        sort: str,
+        user: User,
+        *,
+        per_lane: int,
+        lane_pages: dict[int, int] | None = None,
+        where: Iterable[ColumnElement[bool]] = (),
+        with_ids: bool = False,
+    ) -> BoardLanes:
+        """One page of every status lane of a board, and each lane's total, in a constant number of queries.
+
+        The issues are the ones :meth:`list_issues` would list for *filters*
+        (and the extra *where* conditions, such as a sprint), split by status.
+        Each lane shows page ``lane_pages[status_id]`` (default 1) of
+        *per_lane* cards in the *sort* order; a page past the end of its lane
+        is moved back to the lane's last page. One grouped count, one ranked
+        query (``row_number()`` per status), and the eager loads of the cards;
+        *with_ids* adds one query for the ids of every listed issue (all pages).
+        """
+        stmt = select(Issue)
+        if project_id is not None:
+            stmt = stmt.where(Issue.project_id == project_id)
+        stmt = await self._visibility_where(session, stmt, project_id, user)
+        stmt = await self._apply_filters(session, stmt, filters)
+        stmt = stmt.where(*where)
+
+        listed = stmt.with_only_columns(Issue.id, Issue.status_id).subquery()
+        count_rows = await session.execute(select(listed.c.status_id, func.count()).group_by(listed.c.status_id))
+        counts = {int(sid): int(n) for sid, n in count_rows.all() if sid is not None}
+        ids = [int(i) for i in (await session.execute(select(listed.c.id))).scalars()] if with_ids else []
+
+        pages: dict[int, int] = {}
+        for sid, page in (lane_pages or {}).items():
+            last = max(1, -(-counts.get(sid, 0) // per_lane))
+            if page > 1:
+                pages[sid] = min(page, last)
+        lanes = BoardLanes(counts=counts, pages=pages, per_lane=per_lane, ids=ids)
+        if not counts:
+            return lanes
+
+        rank = func.row_number().over(partition_by=Issue.status_id, order_by=_issue_order_by(sort)).label("rank")
+        ranked = stmt.with_only_columns(Issue.id, Issue.status_id, rank).subquery()
+        skip = (
+            case({sid: (page - 1) * per_lane for sid, page in pages.items()}, value=ranked.c.status_id, else_=0)
+            if pages
+            else literal(0)
+        )
+        cards_stmt = (
+            select(Issue)
+            .join(ranked, ranked.c.id == Issue.id)
+            .where(ranked.c.rank > skip, ranked.c.rank <= skip + per_lane)
+            .order_by(ranked.c.status_id, ranked.c.rank)
+            .options(
+                selectinload(Issue.tracker),
+                selectinload(Issue.status),
+                selectinload(Issue.priority),
+                selectinload(Issue.assigned_to),
+            )
+        )
+        for issue in (await session.execute(cards_stmt)).scalars().all():
+            lanes.cards.setdefault(issue.status_id, []).append(issue)
+        return lanes
 
     async def _visibility_where(
         self, session: AsyncSession, stmt: Select[Any], project_id: int | None, user: User

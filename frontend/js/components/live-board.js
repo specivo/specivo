@@ -4,7 +4,8 @@
 // The board is server-rendered and works without JavaScript. This component
 // keeps it current: it subscribes to the project topic, and when an event
 // may change what the board shows it refetches the board fragment for the
-// page's query string (data-fragment-url) and swaps it in. A refetch, not a
+// page's query string (data-fragment-url), with the page each lane shows
+// (lanes page on their own, in place), and swaps it in. A refetch, not a
 // DOM move, because a card can land on a column page that is not shown, and
 // the counts, pagers and progress bar change with it; the server already
 // renders all of that for this reader and these filters, and leaves out any
@@ -111,11 +112,19 @@ export function announcementText(sentences, total, i18n, lang) {
     return text + '.';
 }
 
-/** The fragment URL with the changed ids (at most MAX_CHANGED) appended. */
-export function fragmentUrl(base, changedIds) {
-    if (!changedIds.length) return base;
-    var sep = base.indexOf('?') >= 0 ? '&' : '?';
-    return base + sep + 'changed=' + changedIds.slice(0, MAX_CHANGED).map(encodeURIComponent).join(',');
+/**
+ * The fragment URL with the lane pages on screen ({statusId: page}, pages past 1)
+ * and the changed ids (at most MAX_CHANGED) appended.
+ */
+export function fragmentUrl(base, changedIds, lanePages) {
+    var parts = [];
+    var lanes = Object.keys(lanePages || {}).filter(function (sid) {
+        return /^[0-9]+$/.test(sid) && /^[0-9]+$/.test(String(lanePages[sid])) && Number(lanePages[sid]) > 1;
+    }).map(function (sid) { return sid + ':' + lanePages[sid]; });
+    if (lanes.length) parts.push('lanes=' + encodeURIComponent(lanes.join(',')));
+    if (changedIds.length) parts.push('changed=' + changedIds.slice(0, MAX_CHANGED).map(encodeURIComponent).join(','));
+    if (!parts.length) return base;
+    return base + (base.indexOf('?') >= 0 ? '&' : '?') + parts.join('&');
 }
 
 function reducedMotion() {
@@ -194,6 +203,18 @@ export function liveBoard() {
             var inner = this._root.querySelector('.sp-board-inner');
             var raw = inner ? inner.getAttribute('data-board-ids') || '' : '';
             this._ids = new Set(raw ? raw.split(',') : []);
+        },
+
+        /** The page each lane shows (lanes page on their own, in place), so a refresh keeps them. */
+        lanePages() {
+            var pages = {};
+            var content = this.content();
+            if (!content) return pages;
+            content.querySelectorAll('.kanban-column[data-status-id][data-lane-page]').forEach(function (col) {
+                var page = parseInt(col.getAttribute('data-lane-page'), 10);
+                if (page > 1) pages[col.getAttribute('data-status-id')] = page;
+            });
+            return pages;
         },
 
         hasCard(issueId) {
@@ -328,7 +349,7 @@ export function liveBoard() {
             this._inFlight = true;
             var html = null;
             try {
-                var res = await spFetch(fragmentUrl(this._url, foreign), {
+                var res = await spFetch(fragmentUrl(this._url, foreign, this.lanePages()), {
                     credentials: 'same-origin',
                     headers: {Accept: 'text/html'},
                     redirect: 'error',
@@ -380,6 +401,8 @@ export function liveBoard() {
             var pageY = window.scrollY;
 
             content.innerHTML = html;
+            // htmx does not watch the DOM: wire the new lane pagers (hx-get) in.
+            if (window.htmx) window.htmx.process(content);
             this.readIds();
 
             var board = content.querySelector('.kanban-board');

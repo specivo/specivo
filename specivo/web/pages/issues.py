@@ -40,12 +40,13 @@ from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import picker_order
 from specivo.web.boards import (
-    PROJECT_BOARD_LIMIT,
     IssueListQuery,
     board_context,
     live_config,
     live_query,
+    parse_lane_pages,
     project_board_empty,
+    project_lane_path,
 )
 from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import (
@@ -218,19 +219,14 @@ async def _switch_issue_list_view(request: Request, db: AsyncSession, user: User
 
     The form that sends ``view_set`` also carries the current ``view``, so the
     redirect drops every ``view`` and ``view_set`` and writes the chosen one
-    once. The page number and the board's column offsets are dropped too:
-    they belong to the view being left.
+    once. The page number is dropped too: it belongs to the view being left.
     """
     # A link or image on another site may switch the view, never the saved choice.
     cross_site = request.headers.get("sec-fetch-site") == "cross-site"
     if not user.is_anonymous and not cross_site and (user.preferences or {}).get(ISSUE_LIST_VIEW_PREFERENCE) != view:
         user.preferences = {**(user.preferences or {}), ISSUE_LIST_VIEW_PREFERENCE: view}
         await db.flush()
-    pairs = [
-        (k, v)
-        for k, v in request.query_params.multi_items()
-        if k not in ("view", "view_set", "page") and not (k.startswith("col_") and k.endswith("_offset"))
-    ]
+    pairs = [(k, v) for k, v in request.query_params.multi_items() if k not in ("view", "view_set", "page")]
     pairs.append(("view", view))
     return redirect_to(f"{request.url.path}?{urlencode(pairs)}", status_code=303)
 
@@ -252,6 +248,7 @@ async def issues_list(  # noqa: PLR0913
     view: str | None = Query(None),
     view_set: str | None = Query(None),
     board_per_col: int = Query(10, ge=5, le=50),
+    lanes: str = Query(""),
 ) -> Response:
     """Render the issue list page for a project (list and board views).
 
@@ -303,19 +300,18 @@ async def issues_list(  # noqa: PLR0913
     params = query.params()
     filters = query.filters(user)
 
-    # Board view loads more issues to fill columns
-    effective_limit = paging.limit if view != "board" else PROJECT_BOARD_LIMIT
-    effective_offset = paging.offset if view != "board" else 0
-
-    issues, total = await _issue_svc.list_issues(
-        db,
-        project_id=project.id,
-        filters=filters,
-        sort=sort,
-        offset=effective_offset,
-        limit=effective_limit,
-        user=user,
-    )
+    issues: list[Issue] = []
+    total = 0
+    if view != "board":
+        issues, total = await _issue_svc.list_issues(
+            db,
+            project_id=project.id,
+            filters=filters,
+            sort=sort,
+            offset=paging.offset,
+            limit=paging.limit,
+            user=user,
+        )
 
     lookups = await _get_lookups(db)
 
@@ -346,13 +342,25 @@ async def issues_list(  # noqa: PLR0913
 
     board: dict[str, Any] = {}
     if view == "board":
+        # Each lane loads its first page; its pager fetches the others in place. An
+        # anonymous reader may open no partial, so their lane links reload the page with ``lanes``.
+        board_lanes = await _issue_svc.board_lanes(
+            db,
+            project.id,
+            filters,
+            sort,
+            user,
+            per_lane=board_per_col,
+            lane_pages=parse_lane_pages(lanes) if anonymous else None,
+        )
         board = {
             **board_context(
-                issues=issues,
+                lanes=board_lanes,
                 statuses=lookups["statuses"],
-                total=total,
                 board_per_col=board_per_col,
-                query_params=request.query_params,
+                lane_path=project_lane_path(project.key),
+                query=live_query(request.query_params),
+                page_path=f"/projects/{project.key}/issues/" if anonymous else None,
             ),
             **project_board_empty(anonymous),
             "live": live_config(

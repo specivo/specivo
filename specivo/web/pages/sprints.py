@@ -19,7 +19,14 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.sprint_service import SprintService, count_done
-from specivo.web.boards import board_context, change_chips, live_config, live_query, sprint_board_empty
+from specivo.web.boards import (
+    board_context,
+    change_chips,
+    live_config,
+    live_query,
+    sprint_board_empty,
+    sprint_lane_path,
+)
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
 from specivo.web.pagination import LIST_PAGING, Paging
 
@@ -27,6 +34,9 @@ if TYPE_CHECKING:
     from specivo.models.project import Project
     from specivo.models.sprint import Sprint
     from specivo.models.user import User
+
+#: The sprint board's order within a lane: the oldest issue first.
+SPRINT_BOARD_SORT = "id:asc"
 
 router = APIRouter(tags=["web-sprints"], include_in_schema=False)
 
@@ -212,6 +222,17 @@ async def sprint_backlog(
     )
 
 
+async def sprint_for_board(db: AsyncSession, project: Project, sprint_id: int) -> Sprint:
+    """The sprint of a sprint board; 404 for one that does not exist or belongs to another project."""
+    try:
+        sprint = await _sprint_svc.get_by_id(db, sprint_id)
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="Sprint not found")  # noqa: B904
+    if sprint.project_id != project.id:
+        raise HTTPException(status_code=404, detail="Sprint not found in this project")
+    return sprint
+
+
 async def load_sprint_board(
     db: AsyncSession,
     request: Request,
@@ -220,31 +241,38 @@ async def load_sprint_board(
     sprint_id: int,
     board_per_col: int,
     changed_ids: list[int] | None = None,
+    lane_pages: dict[int, int] | None = None,
 ) -> tuple[Sprint, dict[str, Any]]:
     """The sprint and the board context for the sprint board page and its fragment.
 
     404 for a sprint that does not exist or belongs to another project. The
-    issues are the ones *user* may see (``SprintService.board_data``).
+    issues are the ones *user* may see, oldest first in each lane; each lane
+    shows its page (*lane_pages*, else the first). The live board's issue ids
+    are every issue of the sprint, so it knows a card on a lane page not shown.
     """
-    try:
-        sprint = await _sprint_svc.get_by_id(db, sprint_id)
-    except NotFoundError:
-        raise HTTPException(status_code=404, detail="Sprint not found")  # noqa: B904
-
-    if sprint.project_id != project.id:
-        raise HTTPException(status_code=404, detail="Sprint not found in this project")
-
+    sprint = await sprint_for_board(db, project, sprint_id)
     statuses = list((await db.execute(select(IssueStatus).order_by(IssueStatus.position))).scalars().all())
-    grouped = await _sprint_svc.board_data(db, sprint, user)
-    issues = sorted((i for column in grouped.values() for i in column), key=lambda i: i.id)
-    chips = await change_chips(db, user, project.id, issues, changed_ids, statuses) if changed_ids else None
+    lanes = await _issue_svc.board_lanes(
+        db,
+        None,
+        {"status": "all"},
+        SPRINT_BOARD_SORT,
+        user,
+        per_lane=board_per_col,
+        lane_pages=lane_pages,
+        where=[Issue.sprint_id == sprint.id],
+        with_ids=True,
+    )
+    shown = [issue for cards in lanes.cards.values() for issue in cards]
+    chips = await change_chips(db, user, project.id, shown, changed_ids, statuses) if changed_ids else None
     context = {
         **board_context(
-            issues=issues,
+            lanes=lanes,
             statuses=statuses,
-            total=len(issues),
             board_per_col=board_per_col,
-            query_params=request.query_params,
+            lane_path=sprint_lane_path(project.key, sprint.id),
+            query=live_query(request.query_params),
+            board_ids=lanes.ids,
             chips=chips,
         ),
         **sprint_board_empty(),

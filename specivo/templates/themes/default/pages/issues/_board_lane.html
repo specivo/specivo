@@ -1,0 +1,103 @@
+{#- One status lane of an issue board: header with the lane's total, the cards of the page shown and its pager.
+
+    Rendered for every lane by pages/issues/_board.html and alone by the lane
+    endpoints (specivo/web/partials/boards.py), which htmx swaps in place of
+    the lane when its pager is used: the page URL never changes. Context from
+    specivo.web.boards.board_context: board_columns (status id -> cards of the
+    page shown), board_counts (status id -> total), board_lane_pages (status id
+    -> page, when past page 1), board_per_col, board_lane_path, board_query and
+    board_chips. Without JavaScript the pager links open the lane endpoint as a
+    page of its own, with the same filters.
+-#}
+{% from "components/macros.html" import status_badge, priority_badge, tracker_badge, avatar %}
+
+{% macro lane_href(st, number) -%}
+  {%- set parts = [board_query] if board_query else [] -%}
+  {%- if board_page_path is defined and board_page_path -%}
+    {#- Reload the board page, with every lane's page (an anonymous reader opens no partial). -#}
+    {%- set ns = namespace(lanes=[]) -%}
+    {%- for sid, p in (board_lane_pages | dictsort) if sid != st.id %}{% set ns.lanes = ns.lanes + [sid ~ ":" ~ p] %}{% endfor -%}
+    {%- if number > 1 %}{% set ns.lanes = ns.lanes + [st.id ~ ":" ~ number] %}{% endif -%}
+    {%- if ns.lanes %}{% set _ = parts.append({"lanes": ns.lanes | join(",")} | urlencode) %}{% endif -%}
+    {{ board_page_path }}{{ "?" ~ (parts | join("&")) if parts else "" }}
+  {%- else -%}
+    {%- if number > 1 %}{% set _ = parts.append("page=" ~ number) %}{% endif -%}
+    {{ board_lane_path }}{{ st.id }}/{{ "?" ~ (parts | join("&")) if parts else "" }}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro lane_nav(st, number, dir, label, icon) -%}
+<a href="{{ base }}{{ lane_href(st, number) }}"{% if not (board_page_path is defined and board_page_path) %} hx-get="{{ base }}{{ lane_href(st, number) }}"
+   hx-target="closest .kanban-column" hx-swap="outerHTML"{% endif %} class="kanban-pager-btn"
+   data-lane-nav="{{ dir }}" aria-label="{{ label }}" title="{{ label }}">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="{{ icon }}"/></svg>
+</a>
+{%- endmacro %}
+
+{% macro board_lane(st) %}
+{% set col_issues = board_columns.get(st.id, []) %}
+{% set col_total = board_counts.get(st.id, 0) %}
+{% set col_page = board_lane_pages.get(st.id, 1) %}
+{% set col_pages = ((col_total - 1) // board_per_col) + 1 if col_total > 0 else 1 %}
+{% set first = (col_page - 1) * board_per_col + 1 %}
+{% set last = [col_page * board_per_col, col_total] | min %}
+<div class="kanban-column" data-status-id="{{ st.id }}" data-lane-page="{{ col_page }}"
+     role="group" aria-label="{{ st.name }}"
+     {% if col_total > board_per_col %}data-lane-range="{% trans first=first, last=last, total=col_total %}Showing %(first)s–%(last)s of %(total)s{% endtrans %}"{% endif %}>
+  <div class="kanban-column-header">
+    <span>{{ status_badge(st.name) }}</span>
+    <span class="kanban-count">{{ col_total }}</span>
+  </div>
+  <div class="kanban-cards">
+    {% for issue in col_issues %}
+    {% set chip = board_chips.get(issue.id) %}
+    <a href="{{ base }}/issue/{{ issue.display_key }}/" class="kanban-card" data-issue-id="{{ issue.id }}"{% if chip %} data-live-announce="{{ chip.announce }}"{% endif %}>
+      <div class="kanban-card-key">
+        {{ issue.display_key }}
+        {{ tracker_badge(issue.tracker.name if issue.tracker else '') }}
+      </div>
+      <div class="kanban-card-title">{{ issue.subject }}</div>
+      {% if chip %}<div class="sp-live-chip">{{ chip.text }}</div>{% endif %}
+      <div class="kanban-card-footer">
+        {{ priority_badge(issue.priority.name if issue.priority else 'Normal') }}
+        {% if issue.assigned_to %}
+        {{ avatar(issue.assigned_to.login, size='xs', color=issue.assigned_to.preferences.avatar_color|default(''), avatar_url=issue.assigned_to.avatar_url|default('')) }}
+        {% endif %}
+      </div>
+    </a>
+    {% endfor %}
+    {% if col_total == 0 %}
+    <div class="kanban-empty">{% trans %}No issues{% endtrans %}</div>
+    {% endif %}
+  </div>
+  {% if col_total > 0 %}
+  <div class="kanban-footer">
+    {% if col_total > board_per_col %}
+    <nav class="kanban-pager" aria-label="{% trans status=st.name %}Pages of %(status)s{% endtrans %}">
+      {% if col_page > 1 %}
+      {{ lane_nav(st, 1, "first", _("First page"), "M11 17l-5-5 5-5M18 17l-5-5 5-5") }}
+      {{ lane_nav(st, col_page - 1, "prev", _("Previous page"), "M15 18l-6-6 6-6") }}
+      {% else %}
+      <span class="kanban-pager-btn disabled" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></span>
+      <span class="kanban-pager-btn disabled" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></span>
+      {% endif %}
+
+      <span class="kanban-footer-info">{% trans first=first, last=last, total=col_total %}%(first)s–%(last)s of %(total)s{% endtrans %}</span>
+
+      {% if col_page < col_pages %}
+      {{ lane_nav(st, col_page + 1, "next", _("Next page"), "M9 18l6-6-6-6") }}
+      {{ lane_nav(st, col_pages, "last", _("Last page"), "M13 17l5-5-5-5M6 17l5-5-5-5") }}
+      {% else %}
+      <span class="kanban-pager-btn disabled" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></span>
+      <span class="kanban-pager-btn disabled" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></span>
+      {% endif %}
+    </nav>
+    {% else %}
+    <span class="kanban-footer-info">{% trans count=col_total %}%(count)s issue{% pluralize %}%(count)s issues{% endtrans %}</span>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% if lane_status is defined and lane_status %}{{ board_lane(lane_status) }}{% endif %}
