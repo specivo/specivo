@@ -29,6 +29,7 @@ from datetime import date
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Date,
     ForeignKey,
@@ -93,7 +94,7 @@ class AgentWorkActivity(Base, TimestampMixin):
 
     # -- anchor ----------------------------------------------------------------
     usage_entry_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("ai_usage_entries.id", ondelete="CASCADE"), nullable=False
+        BigInteger, ForeignKey("ai_usage_entries.id", ondelete="CASCADE"), nullable=False
     )
 
     # -- group -----------------------------------------------------------------

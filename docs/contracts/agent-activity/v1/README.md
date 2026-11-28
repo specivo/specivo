@@ -103,7 +103,7 @@ Required: `idempotency_key`, `usage_key`, `tool`, `session_id`, `usage_date`, `l
 | `usage_date` | any | The UTC day, `YYYY-MM-DD`; must be the anchor entry's day. Not in the future, at most 400 days old. |
 | `level` | any | `counts`, `names` or `commits`: the level the record was built at. See [Privacy levels](#privacy-levels). |
 | `activity_version` | any | Version of the summary definition; `1`. Stored, never interpreted. |
-| `thread` | counts | Opaque id of the thread, a hash (1 to 64 printable ASCII characters), never a name or path; `null` for a session's only thread. |
+| `thread` | counts | Opaque id of the thread: a hash in hex or base64url, 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_` and `-`, never a name or path; `null` for a session's only thread. |
 | `thread_kind` | counts | `main` (default) or `subagent`. |
 | `categories` | counts | Tool runs and their summed seconds by category: `{"edit": {"count": 23, "seconds": 140}, ...}`. Keys only from the fixed list `read`, `search`, `edit`, `shell`, `test`, `git`, `web`, `subagent`, `mcp`, `other`; another key **rejects** the record. A category without runs may be left out. `{}` is valid. |
 | `files_changed` | counts | Number of distinct files edited. |
@@ -113,10 +113,10 @@ Required: `idempotency_key`, `usage_key`, `tool`, `session_id`, `usage_date`, `l
 | `timeline` | counts | At most 300 segments `[start, end, category]`: the thread's active spans labelled with the category that took most of each. RFC 3339 timestamps with an offset, `start < end`, sorted, not overlapping (a segment may start where the previous one ends), within 24 hours of `usage_date` and not in the future. |
 | `mcp_servers` | names | At most 50 `{"server", "count", "seconds"}`; `server` is an MCP server name of 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_`, `.` and `-`, starting with a letter or digit. Each server once. |
 | `commands` | names | At most 100 `{"name", "count", "failed"}`. `name` is a program's base name, for `git` also its verb: it must match `^[a-z0-9][a-z0-9._+-]{0,31}( [a-z][a-z-]{0,23})?$` (`pytest`, `make`, `git commit`). Never arguments. Each name once, `failed <= count`. |
-| `files` | names | At most 200 `{"path", "edits", "added", "removed"}`. `path` is relative to the repository root, 1 to 255 characters: no leading `/`, `\` or `~`, no drive letter (`C:`), no `..` segment, no backslash, no control characters. Each path once. |
+| `files` | names | At most 200 `{"path", "edits", "added", "removed"}`. `path` is relative to the repository root, 1 to 255 characters: no leading `/`, `\` or `~`, no `..` segment, no `:` (so no drive letter and no URL), no backslash, no control characters (C0 or C1) and no bidirectional formatting characters (U+202A to U+202E, U+2066 to U+2069). Each path once. |
 | `files_outside` | names | Edited files that were counted but not named: outside the repository, or withheld by the reporter's patterns for secret-looking names. |
-| `agent_type` | names | The subagent's type name, 1 to 100 characters without control characters. |
-| `commits` | commits | At most 100 `{"sha", "branch", "subject", "committed_at"}`. `sha` 40 or 64 hex characters (stored in lower case, each once), `branch` up to 255 characters, `subject` the first line up to 200 characters, both without control characters, `committed_at` RFC 3339 with an offset. Only `sha` is required. |
+| `agent_type` | names | The subagent's type name: 1 to 100 characters of letters, digits, space, `_`, `.`, `:`, `@`, `+` and `-`, starting with a letter or digit (no `/`). |
+| `commits` | commits | At most 100 `{"sha", "branch", "subject", "committed_at"}`. `sha` 40 or 64 hex characters (stored in lower case, each once), `branch` up to 255 characters, `subject` the first line up to 200 characters, both without control characters (C0 or C1) or bidirectional formatting characters, `committed_at` RFC 3339 with an offset. Only `sha` is required. |
 | `on_behalf_of` | any | Login of the person the activity belongs to, as in the usage contract. See [Reporting for someone else](#reporting-for-someone-else). |
 
 All counts are whole numbers from 0 to 10^9.
@@ -144,9 +144,9 @@ other check of the record.
 
 No property of this contract can carry, at any level: prompts, model output, file contents,
 diffs, command arguments, environment variables, absolute paths, paths outside the repository,
-tool output, fetched URLs or search queries. Free text is limited to the commit `subject`
-(`commits` level only) and `agent_type`. Properties the server does not know are ignored with
-the warning `unknown_fields` and are **never stored**; a server rejects any value that breaks
+tool output, fetched URLs or search queries. The only free text is the commit `subject` and
+`branch` (`commits` level only). Properties the server does not know are ignored with
+the warning `unknown_fields` (which repeats at most ten names, each cut to 64 characters) and are **never stored**; a server rejects any value that breaks
 the patterns above **without echoing it** in the error.
 
 ## Groups, anchors and upserts
@@ -214,7 +214,7 @@ A batch whose envelope is valid always gets **HTTP 200**, even if every record w
 | `forbidden` | The account may not log this usage there; for `on_behalf_of`, any refusal (see above) | No |
 | `not_found` | The anchor entry's project cannot be reached | No |
 | `target_not_member`, `target_invalid` | The person is not an active member of the anchor's project, or not an active account | No |
-| `internal_error` | The server could not store the record | Yes, later |
+| `internal_error` | The server could not store the record (also when two pushes of the same key race) | Yes, later |
 
 **Warning codes**: `unknown_fields` (properties this server does not know were ignored and not
 stored). Treat unknown codes like the generic case: an unknown error means rejected, an unknown

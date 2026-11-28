@@ -88,9 +88,10 @@ TIMELINE_MARGIN = timedelta(hours=24)
 
 _SCHEMAS = ContractSchemas(SCHEMA_DIR)
 
-#: What :func:`_safe_path` refuses, once more after the schema: absolute paths
-#: (``/``, ``\\``, ``~``, a drive letter), a ``..`` segment, backslashes and control characters.
-_UNSAFE_PATH = re.compile(r"^[/\\~]|^[A-Za-z]:|(^|/)\.\.(/|$)|[\\\x00-\x1f\x7f]")
+#: What :func:`_safe_path` refuses, once more after the schema: absolute paths (``/``, ``\\``,
+#: ``~``), a ``..`` segment, ``:`` (drive letters, URLs), backslashes, C0 and C1 control
+#: characters and bidirectional formatting characters.
+_UNSAFE_PATH = re.compile(r"^[/\\~]|(^|/)\.\.(/|$)|[\\:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
 def record_validator() -> Draft202012Validator:
@@ -229,7 +230,7 @@ def _safe_path(path: str, where: str) -> str:
     if _UNSAFE_PATH.search(path):
         raise RecordRejectedError(
             "invalid_record",
-            f"{where} must be a repository-relative path without '..' segments, backslashes or control characters",
+            f"{where} must be a repository-relative path without '..' segments, ':', backslashes or control characters",
             where,
         )
     return path

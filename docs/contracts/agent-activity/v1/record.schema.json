@@ -66,10 +66,8 @@
         "string",
         "null"
       ],
-      "minLength": 1,
-      "maxLength": 64,
-      "pattern": "^[\\x21-\\x7e]+$",
-      "description": "Level counts. Opaque id of the thread (a hash, never a name or path); null for the session's only thread."
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Level counts. Opaque id of the thread: a hash in hex or base64url (1 to 64 characters of A-Z, a-z, 0-9, '_' and '-'), never a name or path; null for the session's only thread."
     },
     "thread_kind": {
       "enum": [
@@ -225,7 +223,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "pattern": "^(?![/\\\\~])(?![A-Za-z]:)(?!(.*/)?\\.\\.(/|$))[^\\x00-\\x1f\\x7f\\\\]+$"
+            "pattern": "^(?![/\\\\~])(?!(.*/)?\\.\\.(/|$))[^\\x00-\\x1f\\x7f-\\x9f\\u202a-\\u202e\\u2066-\\u2069\\\\:]+$"
           },
           "edits": {
             "$ref": "#/$defs/counter"
@@ -238,7 +236,7 @@
           }
         }
       },
-      "description": "Level names. Edited files by repository-relative path: no leading '/', '\\\\' or '~', no drive letter, no '..' segment, no backslash or control characters. Each path once."
+      "description": "Level names. Edited files by repository-relative path: no leading '/', '\\\\' or '~', no drive letter, no '..' segment, no ':' (so no drive letters or URLs), no backslash, control or bidirectional formatting characters. Each path once."
     },
     "files_outside": {
       "$ref": "#/$defs/counter",
@@ -249,10 +247,8 @@
         "string",
         "null"
       ],
-      "minLength": 1,
-      "maxLength": 100,
-      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
-      "description": "Level names. The subagent's type name."
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.:@+-]{0,99}$",
+      "description": "Level names. The subagent's type name: 1 to 100 characters of letters, digits, space, '_', '.', ':', '@', '+' and '-', starting with a letter or digit (no '/')."
     },
     "commits": {
       "type": [
@@ -278,7 +274,7 @@
             ],
             "minLength": 1,
             "maxLength": 255,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u202a-\\u202e\\u2066-\\u2069]+$"
           },
           "subject": {
             "type": [
@@ -286,7 +282,7 @@
               "null"
             ],
             "maxLength": 200,
-            "pattern": "^[^\\x00-\\x1f\\x7f]*$"
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u202a-\\u202e\\u2066-\\u2069]*$"
           },
           "committed_at": {
             "type": [

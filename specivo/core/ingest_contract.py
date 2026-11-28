@@ -143,6 +143,22 @@ def _sorted(errors: Any) -> list[SchemaError]:
     return sorted(errors, key=lambda e: [str(p) for p in e.absolute_path])
 
 
+class FieldPath(str):
+    """A property path as a dotted string (for messages) that keeps its parts.
+
+    The parts are what :func:`strip_unknown` walks, so a property name that
+    itself contains dots (``{"tokens.input": 1}``) is never read as a path into
+    real data.
+    """
+
+    parts: tuple[Any, ...]
+
+    def __new__(cls, parts: tuple[Any, ...]) -> FieldPath:
+        path = super().__new__(cls, ".".join(str(part) for part in parts))
+        path.parts = parts
+        return path
+
+
 def check_schema(
     validator: Draft202012Validator, instance: Any, *, skip: Any = None
 ) -> tuple[list[str], Problem | None]:
@@ -153,7 +169,7 @@ def check_schema(
     errors it accepts are ignored (the batch check leaves the records to the
     per-record check).
     """
-    unknown: list[str] = []
+    unknown: list[FieldPath] = []
     first: SchemaError | None = None
     pending = _sorted(validator.iter_errors(instance))
     while pending:
@@ -161,8 +177,8 @@ def check_schema(
         if skip is not None and skip(list(error.absolute_path)):
             continue
         if error.validator == "additionalProperties":
-            prefix = _path(error.absolute_path)
-            unknown.extend(f"{prefix}.{name}" if prefix else name for name in _extra_properties(error))
+            parts = tuple(error.absolute_path)
+            unknown.extend(FieldPath((*parts, name)) for name in _extra_properties(error))
             continue
         if error.validator in ("anyOf", "oneOf"):
             branch = _matching_branch(error)
@@ -178,15 +194,25 @@ def check_schema(
 
 
 def strip_unknown(value: Any, unknown: list[str]) -> Any:
-    """A copy of *value* without the properties at the dotted paths *unknown*."""
+    """A copy of *value* without the properties at the paths *unknown* (from :func:`check_schema`).
+
+    A plain string is split at dots; a :class:`FieldPath` is walked by its parts.
+    """
     if not unknown:
         return value
     result = json.loads(json.dumps(value))
-    for dotted in unknown:
-        *parents, name = dotted.split(".")
+    for path in unknown:
+        *parents, name = path.parts if isinstance(path, FieldPath) else tuple(path.split("."))
         node: Any = result
         for part in parents:
-            node = node[int(part)] if isinstance(node, list) else node.get(part)
+            if isinstance(node, list) and isinstance(part, int) and 0 <= part < len(node):
+                node = node[part]
+            elif isinstance(node, list) and isinstance(part, str) and part.isdigit() and int(part) < len(node):
+                node = node[int(part)]
+            elif isinstance(node, dict):
+                node = node.get(part)
+            else:
+                node = None
             if node is None:
                 break
         if isinstance(node, dict):
@@ -194,9 +220,19 @@ def strip_unknown(value: Any, unknown: list[str]) -> Any:
     return result
 
 
+#: Longest property name, and most names, an ``unknown_fields`` warning repeats back.
+_MAX_ECHOED_NAME = 64
+_MAX_ECHOED_NAMES = 10
+
+
+def _short(name: str) -> str:
+    return name if len(name) <= _MAX_ECHOED_NAME else name[: _MAX_ECHOED_NAME - 3] + "..."
+
+
 def unknown_fields_warning(unknown: list[str]) -> Problem:
-    names = ", ".join(unknown[:10]) + (" and more" if len(unknown) > 10 else "")
-    return Problem("unknown_fields", f"Ignored properties this server does not know: {names}", unknown[0])
+    shown = [_short(name) for name in unknown[:_MAX_ECHOED_NAMES]]
+    names = ", ".join(shown) + (" and more" if len(unknown) > _MAX_ECHOED_NAMES else "")
+    return Problem("unknown_fields", f"Ignored properties this server does not know: {names}", shown[0])
 
 
 def too_deep(value: Any, limit: int = MAX_JSON_DEPTH) -> bool:

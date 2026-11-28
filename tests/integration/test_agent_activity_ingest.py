@@ -355,6 +355,18 @@ async def test_unknown_properties_are_ignored_and_never_stored(
     assert "SECRET-CANARY" not in dump
 
 
+async def test_unknown_keys_with_dots_are_ignored_not_fatal(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    await push_usage(client, w, "bot", usage("u-main"))
+    raw = activity("a-dots", level="names", **NAMES)
+    raw.update({"test_runs.count": 1, "files.0.path": 1, "commands.0": 1})
+    [result] = await post(client, w, "bot", raw)
+    assert result["status"] == "created"
+    row = await stored(db_session, result["activity_id"])
+    assert (row.test_runs, row.details["files"]) == (2, NAMES["files"])
+
+
 async def test_summary_counts_each_status(client: AsyncClient, w: World) -> None:
     await push_usage(client, w, "bot", usage("u-main"))
     await post(client, w, "bot", activity("a-s1"))

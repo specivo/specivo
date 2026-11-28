@@ -216,6 +216,8 @@ def test_the_level_check_leaves_unreadable_records_to_the_schema() -> None:
         ({"session_id": ""}, "session_id"),
         ({"activity_version": 0}, "activity_version"),
         ({"thread": "x" * 65}, "thread"),
+        ({"thread": "src/secret_plan.py"}, "thread"),
+        ({"thread": ""}, "thread"),
         ({"thread_kind": "child"}, "thread_kind"),
         ({"categories": {"browse": {"count": 1, "seconds": 1}}}, "categories"),
         ({"categories": {"read": {"count": -1, "seconds": 1}}}, "categories.read.count"),
@@ -250,6 +252,10 @@ def test_schema_errors_name_the_field(changes: dict[str, Any], field: str) -> No
         "src/ma\u0000in.py",
         "src/main\n.py",
         "src/\x7f.py",
+        "src/\x85.py",
+        "a/\u202egnp.exe",
+        "https://example.com/x?q=1",
+        "file:secret",
         "a" * 256,
         "",
     ],
@@ -291,6 +297,7 @@ def test_command_names_are_accepted(name: str) -> None:
         ({"sha": "g" * 40}, "commits.0.sha"),
         ({"sha": SHA, "subject": "x" * 201}, "commits.0.subject"),
         ({"sha": SHA, "subject": "line one\nline two"}, "commits.0.subject"),
+        ({"sha": SHA, "subject": "evil \u202e txt"}, "commits.0.subject"),
         ({"sha": SHA, "branch": "feat/\x1b[31m"}, "commits.0.branch"),
         ({"sha": SHA, "committed_at": "2026-11-05 10:00"}, "commits.0.committed_at"),
         ({"subject": "no sha"}, "commits.0"),
@@ -307,6 +314,8 @@ def test_commit_rules(commit: dict[str, Any], field: str) -> None:
     [
         ({"mcp_servers": [{"server": "my server", "count": 1, "seconds": 1}]}, "mcp_servers.0.server"),
         ({"agent_type": "a\nb"}, "agent_type"),
+        ({"agent_type": "/home/me/.ssh/id_rsa"}, "agent_type"),
+        ({"agent_type": "see https://example.com"}, "agent_type"),
         ({"agent_type": "x" * 101}, "agent_type"),
         ({"files_outside": -1}, "files_outside"),
     ],
@@ -433,7 +442,7 @@ def test_parse_normalises_for_storage() -> None:
             files_changed=None,
             test_runs={"count": 3, "failed": 1},
             files=[{"path": "src/a.py", "edits": 1, "added": 4, "removed": 2}],
-            agent_type="  reviewer ",
+            agent_type="reviewer ",
             commits=[
                 {"sha": SHA.upper(), "branch": " main ", "subject": "", "committed_at": "2026-11-05T17:00:00+07:00"}
             ],
@@ -465,3 +474,32 @@ def test_parse_record_refuses_a_level_violation_on_its_own() -> None:
     with pytest.raises(RecordRejectedError) as caught:
         parse_record(_record(level="counts", files=[]), NOW)
     assert caught.value.problem.field == "files"
+
+
+@pytest.mark.parametrize("dotted", ["test_runs.count", "files.0.path", "categories.read", "level"])
+def test_unknown_keys_with_dots_never_strip_real_data(dotted: str) -> None:
+    raw = _record(
+        level="names",
+        test_runs={"count": 2, "failed": 1},
+        files=[{"path": "src/a.py", "edits": 1, "added": 1, "removed": 0}],
+    )
+    if dotted == "level":
+        raw = {**raw, "level.x": 1}
+    else:
+        raw[dotted] = 1
+    unknown, problem = check_schema(record_validator(), raw)
+    assert problem is None
+    record = parse_record(strip_unknown(raw, unknown), NOW)
+    assert (record.test_runs, record.level) == (2, "names")
+    assert record.details["files"][0]["path"] == "src/a.py"
+    assert record.categories == {"read": {"count": 1, "seconds": 2}}
+
+
+def test_the_unknown_fields_warning_cuts_long_names() -> None:
+    from specivo.core.ingest_contract import unknown_fields_warning
+
+    raw = _record(**{"k" * 5000: 1}, **{f"x{i}": 1 for i in range(20)})
+    unknown, _problem = check_schema(record_validator(), raw)
+    warning = unknown_fields_warning(unknown)
+    assert len(warning.message) < 1000
+    assert warning.field is not None and len(warning.field) <= 64

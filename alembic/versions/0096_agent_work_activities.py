@@ -52,7 +52,7 @@ def upgrade() -> None:
         ),
         sa.Column("idempotency_key", sa.String(128), nullable=False),
         sa.Column(
-            "usage_entry_id", sa.Integer(), sa.ForeignKey("ai_usage_entries.id", ondelete="CASCADE"), nullable=False
+            "usage_entry_id", sa.BigInteger(), sa.ForeignKey("ai_usage_entries.id", ondelete="CASCADE"), nullable=False
         ),
         sa.Column("tool_slug", sa.String(50), sa.ForeignKey("ai_tools.slug", ondelete="RESTRICT"), nullable=False),
         sa.Column("external_session_id", sa.String(200), nullable=False),
