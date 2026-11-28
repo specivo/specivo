@@ -54,6 +54,7 @@ def test_issues_list_renders(admin_page: Page, project_with_issues: str) -> None
     expect(issues.new_issue_button).to_be_visible()
 
 
+@pytest.mark.usefixtures("forget_issue_list_view")
 def test_board_view_toggle(admin_page: Page, project_with_issues: str) -> None:
     """Clicking the board view toggle switches to the kanban board."""
     admin_page.goto(f"/projects/{project_with_issues}/issues/")
@@ -92,14 +93,18 @@ def test_created_issue_appears(admin_page: Page, api_client: httpx.Client, proje
 
 
 def test_page_size_select_navigates_on_this_site(admin_page: Page, project_with_issues: str) -> None:
-    """Changing the page size reloads the same list with ``limit`` set and ``offset`` reset."""
+    """Changing the page size reloads the same list with ``limit`` set and ``offset`` reset.
+
+    The list's links name the view on screen, so a saved Board choice does not
+    turn the next page into the board.
+    """
     admin_page.goto(f"/projects/{project_with_issues}/issues/?offset=0&limit=10")
     admin_page.wait_for_load_state("networkidle")
     with admin_page.expect_navigation():
         admin_page.locator("select[data-pagination-limit]").select_option("25")
     url = urlsplit(admin_page.url)
     assert url.path.rstrip("/") == f"/projects/{project_with_issues}/issues"
-    assert parse_qs(url.query) == {"offset": ["0"], "limit": ["25"]}
+    assert parse_qs(url.query) == {"view": ["list"], "offset": ["0"], "limit": ["25"]}
 
 
 def test_board_per_column_select_keeps_the_other_parameters(admin_page: Page, project_with_issues: str) -> None:
