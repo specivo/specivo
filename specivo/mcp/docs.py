@@ -292,7 +292,7 @@ on the issue's Time tab and in the reports) and **agent-logged time entries** (w
 with these tools; shown as an estimate and never added to people's hours or to measured time).
 If the reporter measures your sessions, do not log or time your own work: your guess is worse
 than the measurement and only has to be kept out of the totals. You can check with
-`specivo_ai_usage(op="list")`: your entries from the reporter end with `active=...s (v1)`.
+`specivo_ai_usage(op="list")`: your entries from the reporter show `active=<seconds>s (v<N>)`.
 Use `specivo_log_time` and the timer for a person's own time, and from a client that has no
 reporter (a remote agent, for example); the entry then counts as agent time only on an issue that
 has no measured time. The tools stay available to everyone; nothing is blocked.

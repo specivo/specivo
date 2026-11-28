@@ -77,15 +77,13 @@ automation activity** in a person's settings decides what that person hears abou
 
 ## Mark an issue resolved and log time
 
-When a piece of work is done, the agent can update the status and, for a person's effort, record the
-time in one go.
+When a piece of work is done, the agent can update the status and record the effort in one go.
 
 > *"Mark ACME-42 as Resolved, set it to 100% done, and log 2 hours of Development time with a note
 > about the fix."*
 
 Setting the status to **Resolved** moves the issue into the done category; logging time records it
-against the issue with an activity (Development is the default). Ask for logged time when the hours
-are yours, or when the agent has no [AI usage reporter](reporting-ai-usage.md#measured-agent-time).
+against the issue with an activity (Development is the default). The example above is for a person's own hours: ask for logged time when they are yours, or when the agent has no [AI usage reporter](reporting-ai-usage.md#measured-agent-time).
 When a reporter measures the agent, leave time out of the request: the issue's **Time** tab shows
 how long the agent worked, and hours an agent logs itself are only an
 [estimate](../projects/time-tracking.md#which-number-is-which).

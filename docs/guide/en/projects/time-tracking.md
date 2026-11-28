@@ -120,18 +120,18 @@ and `client_name`, and a project's list takes the filters `source` and `agent_lo
 
 ### Which number is which
 
-Three kinds of time are kept apart and never added to each other:
+Three kinds of time are kept apart. People's hours are never mixed with agent time, and an estimate is never added to measured time on the same issue:
 
 | Kind | Where it comes from | Shown as |
 |---|---|---|
 | **People's hours** | Time entries a person logs: the form, a timer, a commit command, an import | *Time Logged*, the Time tab total, version and sprint totals, the dashboard's people hours |
-| **Measured agent time** | The [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time) reads the agent's own logs and sends how long it worked | **Agent time (measured)** on the Time tab and the AI usage tab, *agent hours* and *wall clock* in the spend reports |
-| **Agent-logged estimates** | Time entries an agent wrote itself with `specivo_log_time` or `specivo_timer`, or through an API key | *Logged by agents (estimate)*, and *agents (logged)* beside people's hours |
+| **Measured agent time** | The [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time) (0.6.0 or later) reads the agent's own logs and sends how long it worked | The **Agent time (measured)** block on the Time tab, *Agent time* on the AI usage tab, *agent hours* and *wall clock* in the spend reports |
+| **Agent-logged estimates** | Time entries an agent wrote itself with `specivo_log_time` or `specivo_timer`, through an API key, or under a service account | *Logged by agents (estimate)*, and *agents (logged)* beside people's hours |
 
 An agent cannot see a clock, so what it logs by hand is a guess. When the reporter measures an
 agent, the agent does not need to log its time at all. An agent without a reporter, such as a remote
-agent, can still log time: those hours stay visible as estimates and count as agent time only on
-issues that have no measured time.
+agent, can still log time: those hours stay visible as estimates and count as agent time only where
+there is no measured time: on the issue, or in the project for an entry without an issue.
 
 ### Measured agent time on the Time tab
 
