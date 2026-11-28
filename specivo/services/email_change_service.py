@@ -240,6 +240,23 @@ def normalize_email(raw: str) -> str:
         ) from None
 
 
+def can_receive_mail(address: str | None) -> bool:
+    """Whether a notice to ``address`` can be delivered at all.
+
+    Uses the same check as every new address (``EmailStr``), which refuses
+    reserved domains such as ``.invalid``, ``.test`` and ``.local``. A
+    service account or an imported account often carries such a placeholder;
+    a notice to it is skipped instead of queued to bounce.
+    """
+    if not address:
+        return False
+    try:
+        _EMAIL_ADAPTER.validate_python(address)
+    except PydanticValidationError, ValueError:
+        return False
+    return True
+
+
 def mask_email(address: str) -> str:
     """``n…@example.com``: enough for the owner to recognise, not to read off."""
     local, _sep, domain = address.partition("@")
@@ -731,8 +748,11 @@ class EmailChangeService:
     async def admin_set_email(self, db: AsyncSession, target: User, new_email: str, *, admin: User) -> tuple[str, str]:
         """Set ``target``'s address directly and mark it verified; returns ``(old, new)``.
 
-        The change is audited and both addresses get a notice. A pending
-        self-service change and pending password resets end. Raises 422 for
+        The change is audited and both addresses get a notice, except one
+        that cannot receive mail (a reserved placeholder such as
+        ``.invalid``, common on service accounts). A pending self-service
+        change and pending password resets end. Service accounts are
+        changed the same way; system (``$``) accounts are refused. Raises 422 for
         an invalid address, 400 when it is the current one and 409 when
         another account uses it.
         """
@@ -766,6 +786,9 @@ class EmailChangeService:
         brand = _brand()
         with _language(target.language):
             for to in dict.fromkeys([old_email, address]):
+                if not can_receive_mail(to):
+                    logger.info("email_change.admin notice skipped, address cannot receive mail user_id=%s", target.id)
+                    continue
                 _send(
                     to,
                     target.language,
