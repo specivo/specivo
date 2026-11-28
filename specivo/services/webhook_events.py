@@ -10,8 +10,10 @@ transaction:
 2. Otherwise it builds the payload and writes one ``pending``
    ``webhook_deliveries`` row per webhook in the caller's transaction (an
    outbox): a rollback takes the rows with it.
-3. ``after_commit`` queues ``deliver_webhook`` for the rows the transaction
-   wrote; a rollback queues nothing.
+3. After the outermost transaction commits, ``deliver_webhook`` is queued for
+   the rows it wrote (an :class:`~specivo.core.after_commit.AfterCommitQueue`).
+   A released savepoint queues nothing yet; a rollback queues nothing for the
+   rows it removed, including those of a rolled-back savepoint.
 4. The beat sweeper (``specivo.tasks.webhooks.sweep_webhook_deliveries``)
    re-queues pending rows whose ``next_attempt_at`` has passed, so a broker
    that is down at commit time delays a delivery but does not lose it.
@@ -74,6 +76,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, joinedload
 
+from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.constants import (
     WEBHOOK_BACKOFF_BASE_SECONDS,
     WEBHOOK_BACKOFF_MAX_SECONDS,
@@ -369,7 +372,7 @@ async def _write_deliveries(
         session.add(row)
         rows.append(row)
     await session.flush()
-    session.info.setdefault(_PENDING_KEY, []).extend(row.id for row in rows)
+    _pending.extend(session, (row.id for row in rows))
     logger.info("Webhook event %s for project %d: %d delivery(ies) pending", event_name.value, project_id, len(rows))
     return rows
 
@@ -395,11 +398,19 @@ def dispatch_deliveries(delivery_ids: Iterable[tuple[int, int]]) -> int:
     return queued
 
 
+def _dispatch_committed(delivery_ids: list[int]) -> None:
+    dispatch_deliveries((delivery_id, 0) for delivery_id in delivery_ids)
+
+
+#: Deliveries written by the transaction, queued once the outermost transaction commits.
+_pending: AfterCommitQueue[int] = AfterCommitQueue(_PENDING_KEY, _dispatch_committed)
+
+
 @event.listens_for(Session, "after_commit")
-def _after_commit(session: Session) -> None:
-    pending: list[int] | None = session.info.pop(_PENDING_KEY, None)
-    if pending:
-        dispatch_deliveries((delivery_id, 0) for delivery_id in pending)
+def _drop_dirty_subscriptions(session: Session) -> None:
+    if session.in_nested_transaction():
+        # A savepoint was released: the webhook change is not committed yet.
+        return
     dirty: set[int] | None = session.info.pop(_DIRTY_KEY, None)
     if dirty:
         try:
@@ -409,14 +420,6 @@ def _after_commit(session: Session) -> None:
         # Keep a reference until it finishes, or the loop may drop the task.
         _background.add(task)
         task.add_done_callback(_background.discard)
-
-
-@event.listens_for(Session, "after_soft_rollback")
-def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
-    # Only the outermost rollback discards the rows; a task queued for a row
-    # rolled back in a savepoint finds nothing and stops.
-    if previous_transaction.parent is None:
-        session.info.pop(_PENDING_KEY, None)
 
 
 # ---------------------------------------------------------------------------

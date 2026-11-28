@@ -162,23 +162,17 @@ async def _test_connection(db_engine: AsyncEngine) -> AsyncGenerator[AsyncConnec
 async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) -> AsyncGenerator[AsyncSession]:
     """Per-test session bound to the rollback connection.
 
-    ``session.commit()`` is intercepted — it actually creates a savepoint
-    so the outer transaction stays open. This means test code can call
-    ``commit()`` freely (and data is visible within the same connection)
-    but everything is rolled back after the test.
+    The connection is already inside a savepoint, so the session (in the
+    default ``conservative_savepoint`` join mode) runs each of its
+    transactions in a savepoint of its own: ``session.commit()`` releases
+    that savepoint and the outer transaction stays open. Test code can call
+    ``commit()`` freely (and data is visible within the same connection),
+    service code can use ``begin_nested()`` as in production, and everything
+    is rolled back after the test.
     """
-    # Start a nested transaction (savepoint) so commit() restarts it
-    # instead of committing the outer transaction.
     await _test_connection.begin_nested()
 
     session = AsyncSession(bind=_test_connection, expire_on_commit=False)
-
-    # When the session commits (i.e. the savepoint is released),
-    # immediately start a new savepoint so the outer txn stays open.
-    @sa_event.listens_for(session.sync_session, "after_transaction_end")
-    def _restart_savepoint(session_sync, transaction):
-        if transaction.nested and not transaction._parent.nested:
-            session_sync.begin_nested()
 
     yield session
     await session.close()
