@@ -177,8 +177,8 @@ A record can also say how long the agents of its bucket actually worked: `active
 half-open `[start, end)` periods in which any of them was active). All three or none. The AI
 usage reporter sends them for Claude Code and Codex sessions (Codex from reporter 0.6.0), and from
 reporter 0.8.0 for OpenCode 2 and, more coarsely, Gemini CLI. Other tools (Hermes, OpenCode 1,
-imported ccusage reports) and entries logged by hand, over REST or with `specivo_log_time`, have none and are shown
-as *not measured*, never as zero.
+imported ccusage reports) and entries logged by hand, over REST or with `specivo_log_ai_usage`,
+have none and are shown as *not measured*, never as zero.
 
 From these Specivo shows two numbers for an issue, on its **Time** tab (see
 [Time tracking](../projects/time-tracking.md#measured-agent-time-on-the-time-tab)) and its
@@ -261,7 +261,8 @@ Send tokens; Specivo computes the cost from its [AI model prices](../install/ai-
 - `cost_type` says how the usage is paid: `api`, `subscription`, `local`, `free` or `unknown`.
   Leave it out and Specivo takes the default cost type of the
   [billing account](../install/ai-billing-accounts.md#how-usage-finds-its-account) the usage is
-  paid through (for example `api` for a company gateway), or `subscription` when the person has an
+  paid through (for example `api` for a company gateway); an account without a default gives
+  `unknown`. With no account, it uses `subscription` when the person has an
   [AI subscription](../install/ai-subscriptions.md) covering the tool, otherwise `unknown`. A cost
   type you send always wins.
 - `route` names the backend the requests went through, as the tool names it: a gateway host, a
@@ -269,9 +270,10 @@ Send tokens; Specivo computes the cost from its [AI model prices](../install/ai-
   who pays through the billing accounts' route patterns and never changes the price. `provider`
   stays the model's maker.
 - `billing_account` names a billing account by its slug: one of the person's own or a company
-  account. A slug that names nothing the person may use is ignored with a warning, and Specivo
-  looks for the account as usual. The result of each record says which `payer` and
-  `billing_account` it got.
+  account. A slug that names nothing the person may use is ignored, and Specivo looks for the
+  account as usual. The result of each record says which `payer` and `billing_account` it got.
+  When you report for yourself, or as an administrator, an ignored slug adds the warning
+  `billing_account_unknown`; when you report for someone else, their personal account is not named.
 - When the tool knows what the provider charged, send it as `reported_cost`
   (`{"amount": "1.2345", "currency": "USD"}`). For `api` usage it is the spend.
 - `input` tokens must not include cache reads or writes; send those in `cache_read`,

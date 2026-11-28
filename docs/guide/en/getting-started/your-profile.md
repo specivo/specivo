@@ -81,9 +81,9 @@ audit log.
 
 This works for [service accounts](../ai-agents/api-keys.md#use-a-dedicated-service-account) too, for
 example to give an agent's account a real team mailbox. Only the reserved system accounts (whose
-login starts with `$`) cannot be changed. A placeholder address such as one ending in `.invalid`,
-`.test` or `.local` cannot receive mail, so it gets no notice. The page then says that only the new
-address was told. A service account signs in with API keys only, so a real address does not give it
+login starts with `$`) cannot be changed. If the old address is a placeholder, such as one ending in
+`.invalid`, `.test` or `.local`, it cannot receive mail and gets no notice. The page then says that
+only the new address was notified. A service account signs in with API keys only, so a real address does not give it
 a password: it cannot ask for a password reset, and a reset link sent to it does not work.
 
 ## Through the API

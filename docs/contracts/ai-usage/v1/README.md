@@ -310,9 +310,10 @@ everyone is priced the same way.
 | `free` | 0 |
 | `unknown` | Unknown |
 
-- Leave `cost_type` out (or `null`) to let the server decide: if the user has an AI subscription
-  covering the tool (or its provider) at `priced_at`, it is `subscription`, otherwise
-  `unknown`.
+- Leave `cost_type` out (or `null`) to let the server decide: the default cost type of the
+  billing account found (see above; an account without one gives `unknown`); with no account, if
+  the user has an AI subscription covering the tool (or its provider) at `priced_at`, it is
+  `subscription`, otherwise `unknown`.
 - `reported_cost` is stored for every cost type, but it is the spend only for `api`.
 - The server also stores what the usage would have cost at API prices (the "API equivalent"),
   whatever the cost type.

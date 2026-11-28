@@ -72,7 +72,8 @@ affects, and prices that usage again where its cost type changed.
 
 Open **Admin → AI billing accounts**. Fill in the form under **Add a company account** and click
 **Add account**. For a gateway, list the route names its users' tools report under **Route
-patterns**, choose **Employer** under **Who pays** and **API** as the default cost type. Click
+patterns**, choose **Employer** under **Who pays** and **API (pay per token)** as the default cost
+type. Click
 **Edit** on an account to change it or switch it off. Administrators also open a person's account
 from **Admin → AI subscriptions** (the **Billing account** column) to change it.
 
@@ -120,15 +121,15 @@ env_key = "CORP_LLM_KEY"
 The route only says who pays. Specivo still prices the usage by its model, at the model owner's list
 price ([AI model prices](ai-model-prices.md)).
 
-**2. Add the company account.** Under **Admin → AI billing accounts**, add an account of kind
-**Gateway**. Set **Who pays** to **Employer** and **Default cost type** to **API**. Under **Route
-patterns**, list every route from the table, here `corp` and `llm.corp.example.com`. Leave **Tools it
-covers** empty to cover every tool.
+**2. Add the company account** as described above, with **Route patterns** listing every route from
+the table, here `corp` and `llm.corp.example.com`. Leave **Tools it covers** empty to cover every
+tool.
 
 **3. Report the usage.** People need the [AI usage reporter](https://github.com/specivo/ai-usage-reporter)
 0.4.0 or later. For Claude Code, run `ai-usage hooks install --tool claude-code`. The hook records the
 gateway host of each session, which Claude Code does not log itself. Without the hook, the reporter
-reads `ANTHROPIC_BASE_URL` from the settings files, which is only today's value.
+sees the URL only when it is in a settings file, and then uses today's value for older sessions too.
+A URL set only in the shell is not seen.
 
 **4. Check it.** `ai-usage show-payload` prints the records the next push would send. Their `route`
 should read `corp` or `llm.corp.example.com`. After a push, the entry's edit form shows **Paid by**
@@ -140,8 +141,9 @@ People's own reporter rules can get in the way. A cost type the record names win
 account's default. So a rule that names only a tool, such as `tool = "codex"` with
 `cost_type = "subscription"`, also applies to the gateway usage. That usage still goes to the gateway
 account, but it is priced as if a plan covered it, so the gateway's spend shows as nothing. Such
-rules should name a route as well, or come after a rule for the gateway (see the reporter's
-documentation on cost rules).
+rules should name a route as well, or come after a rule for the gateway (see
+[cost rules](https://github.com/specivo/ai-usage-reporter/blob/main/docs/index.md#costs) in the
+reporter's documentation).
 
 ## Your own accounts
 
