@@ -41,7 +41,7 @@ class AgentSessionDetailOut(AgentSessionOut):
     """An agent session with the number of AI usage entries the caller may read for it, and its work activity."""
 
     usage_entry_count: int = 0
-    work_activity: WorkActivityOut | None = Field(
+    work_activity: SessionWorkActivityOut | None = Field(
         None,
         description=(
             "The ai-usage reporter's summary of the work on the agent's machine during this session, over its issues"
@@ -152,13 +152,13 @@ class WorkActivityIssueOut(BaseModel):
     """The part of a session's work activity whose anchor usage entries are on one issue."""
 
     issue_id: int | None = Field(description="Null for activity on no issue, or on an issue the caller cannot see")
-    issue_key: str | None = None
+    issue_key: str | None = Field(None, description="The issue's key, when the caller may see the issue")
     hidden: bool = Field(False, description="True for the caller's own activity on an issue they cannot see")
     totals: WorkActivityTotalsOut
 
 
 class WorkActivityOut(BaseModel):
-    """What the ai-usage reporter said the agent did on its own machine, for one block.
+    """What the ai-usage reporter said the agent did on its own machine, for one block or one session.
 
     A second source next to the audit steps, never merged with them: a
     summary a client reported, not events the server witnessed.
@@ -172,9 +172,13 @@ class WorkActivityOut(BaseModel):
         False, description="Rows of the page were left out by a bound (oldest days first): the numbers may be low"
     )
     segments_omitted: int = Field(0, description="Shortest timeline spans left out beyond the 500 kept")
+
+
+class SessionWorkActivityOut(WorkActivityOut):
+    """The work activity of one session, with its totals split by issue."""
+
     issues: list[WorkActivityIssueOut] = Field(
-        default_factory=list,
-        description="The totals per issue, the most time first; only on one session's detail, empty elsewhere",
+        default_factory=list, description="The totals per issue of the anchor usage entries, the most time first"
     )
 
 
@@ -239,29 +243,10 @@ def _work_totals_out(totals: ActivityTotals) -> WorkActivityTotalsOut:
     )
 
 
-def work_activity_out(
-    activity: BlockActivity | None, issue_keys: Mapping[int, str] | None = None
-) -> WorkActivityOut | None:
-    """Work activity as REST returns it: the numbers the Agents tab and the session page show.
-
-    *issue_keys* (``{issue id: display key}`` of the issues the caller may
-    see) fills ``issues`` from ``activity.issues``; a part on an issue missing
-    from it is returned without its id, marked ``hidden``.
-    """
+def work_activity_out(activity: BlockActivity | None) -> WorkActivityOut | None:
+    """A block's work activity as REST returns it: the numbers the Agents tab shows."""
     if activity is None:
         return None
-    keys = issue_keys or {}
-    issues = []
-    for part in activity.issues:
-        key = keys.get(part.issue_id) if part.issue_id is not None else None
-        issues.append(
-            WorkActivityIssueOut(
-                issue_id=part.issue_id if key is not None else None,
-                issue_key=key,
-                hidden=part.issue_id is not None and key is None,
-                totals=_work_totals_out(part.totals),
-            )
-        )
     return WorkActivityOut(
         totals=_work_totals_out(activity.totals),
         threads=[
@@ -277,5 +262,30 @@ def work_activity_out(
         timeline=[WorkActivitySegmentOut(start=s.start, end=s.end, category=s.category) for s in activity.timeline],
         truncated=activity.truncated,
         segments_omitted=activity.segments_omitted,
-        issues=issues,
     )
+
+
+def session_work_activity_out(
+    activity: BlockActivity | None, issue_keys: Mapping[int, str]
+) -> SessionWorkActivityOut | None:
+    """One session's work activity as REST returns it: the numbers of the session page, split by issue.
+
+    *issue_keys* (``{issue id: display key}`` of the issues the caller may
+    see) labels ``activity.issues``; a part on an issue missing from it is
+    returned without its id, marked ``hidden``.
+    """
+    base = work_activity_out(activity)
+    if activity is None or base is None:
+        return None
+    issues = []
+    for part in activity.issues:
+        key = issue_keys.get(part.issue_id) if part.issue_id is not None else None
+        issues.append(
+            WorkActivityIssueOut(
+                issue_id=part.issue_id if key is not None else None,
+                issue_key=key,
+                hidden=part.issue_id is not None and key is None,
+                totals=_work_totals_out(part.totals),
+            )
+        )
+    return SessionWorkActivityOut(**dict(base), issues=issues)

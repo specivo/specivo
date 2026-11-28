@@ -17,7 +17,7 @@ from specivo.core.security import get_current_user
 from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.schemas.agent_session import AgentSessionDetailOut, AgentSessionOut, work_activity_out
+from specivo.schemas.agent_session import AgentSessionDetailOut, AgentSessionOut, session_work_activity_out
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.security_audit import AuditLogOut
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
@@ -154,7 +154,7 @@ async def get_agent_session(
         agent_session,
         hidden,
         usage_entry_count=usage_total,
-        work_activity=work_activity_out(activity, issue_keys),
+        work_activity=session_work_activity_out(activity, issue_keys),
     )
 
 

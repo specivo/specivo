@@ -191,21 +191,21 @@
     <div class="sp-table-scroll">
     <table class="sp-table sp-agent-thread-days">
       <thead><tr>
-        <th>{% trans %}Issue{% endtrans %}</th>
-        <th class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
-        <th class="sp-as-num">{% trans %}Time{% endtrans %}</th>
-        <th class="sp-as-num">{% trans %}File edits{% endtrans %}</th>
-        <th class="sp-as-num">{% trans %}Lines{% endtrans %}</th>
-        <th class="sp-as-num">{% trans %}Test runs{% endtrans %}</th>
+        <th scope="col">{% trans %}Issue{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Time{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}File edits{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Lines{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Test runs{% endtrans %}</th>
       </tr></thead>
       <tbody>
         {% for part in a.by_issue %}
         <tr data-testid="activity-issue" data-kind="{{ part.kind }}">
-          <td>
+          <th scope="row" class="sp-agent-activity-issue">
             {%- if part.kind == "issue" %}<a class="issue-key" href="{{ base }}/issue/{{ part.key }}/" data-testid="activity-issue-link">{{ part.key }}</a> <span class="sp-agent-activity-subject">{{ part.subject }}</span>
             {%- elif part.kind == "hidden" %}<span class="sp-text-muted-xs">{% trans %}An issue you cannot see{% endtrans %}</span>
             {%- else %}<span class="sp-text-muted-xs">{% trans %}No issue{% endtrans %}</span>{% endif -%}
-          </td>
+          </th>
           <td class="sp-as-num">{{ part.totals.runs }}</td>
           <td class="sp-as-num">{{ part.totals.duration }}</td>
           <td class="sp-as-num">{{ part.totals.files_changed }}</td>

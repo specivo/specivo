@@ -243,7 +243,8 @@ usage**. It is the section of the issue's Agents tab (see
 and day it worked on in the project, with the same numbers as the session's block on the tab when the
 session has no subagent sessions of its own. When the session worked on more than one issue, a **By
 issue** table splits the numbers by the issue of the usage they were reported with, each issue linked;
-usage without an issue is listed as **No issue**. The same visibility rules apply: you see only the
+usage without an issue is listed as **No issue**, and your own usage on an issue you cannot see as
+**An issue you cannot see**, without its key or subject. The same visibility rules apply: you see only the
 activity of usage entries you may read, so a session without such activity shows no section.
 
 When a section has more than 20 items, **Newer** and **Older** links and a page size (20, 50 or 100)

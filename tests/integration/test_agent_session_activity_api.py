@@ -70,7 +70,7 @@ async def test_same_numbers_as_the_issue_list(
     block = resp.json()["items"][0]["work_activity"]
     for key in ("totals", "threads", "timeline", "truncated", "segments_omitted"):
         assert mine[key] == block[key], key
-    assert block["issues"] == []
+    assert "issues" not in block
     assert mine["issues"] == [
         {"issue_id": w.pub.id, "issue_key": w.pub.display_key, "hidden": False, "totals": mine["totals"]}
     ]

@@ -67,6 +67,7 @@
 .sp-agent-activity { padding-top: var(--sp-space-md); border-top: 1px dashed var(--sp-border-strong); }
 /* On the session page the section has a card of its own: no separator from the steps above it. */
 .sp-as-activity .sp-agent-activity { padding-top: 0; border-top: 0; }
+.sp-agent-activity-issue { font-weight: normal; text-align: start; }
 .sp-agent-activity-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); list-style: none; margin: 0; padding: 0; }
 .sp-agent-activity-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--sp-space-sm); border-radius: 999px; background: var(--sp-bg-page); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
 .sp-agent-activity-swatch { width: 8px; height: 8px; border-radius: 50%; flex: none; }

@@ -116,8 +116,10 @@ async def activity_context(
     activity: BlockActivity | None = await _timeline.activity_for_session(db, viewer, project, agent_session)
     if activity is None:
         return None
-    issue_ids = {part.issue_id for part in activity.issues if part.issue_id is not None}
-    issues = await _timeline.issue_labels(db, viewer, issue_ids) if len(activity.issues) > 1 else {}
+    issues: dict[int, tuple[str, str]] = {}
+    if len(activity.issues) > 1:
+        issue_ids = {part.issue_id for part in activity.issues if part.issue_id is not None}
+        issues = await _timeline.issue_labels(db, viewer, issue_ids)
     return activity_view(activity, get_locale(), issues)
 
 

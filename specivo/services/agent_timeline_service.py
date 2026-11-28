@@ -733,6 +733,8 @@ class AgentTimelineService:
         The session stands alone (its lineage is not added): every activity
         row whose anchor entry belongs to it by ``session_match``, across the
         project's issues and days. ``None`` without any the reader may read.
+        The bounds apply to this session alone, so where the Agents tab's page
+        was cut (``truncated``) the numbers here can be higher.
         """
         block = AgentBlock(root=SessionNode(key=node_key(agent_session), rows=[agent_session]))
         found = await self.activity_for(session, user, project, [block], split_by_issue=True)

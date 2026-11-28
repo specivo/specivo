@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from specivo.models.agent_work_activity import AgentWorkActivity
-from specivo.schemas.agent_session import work_activity_out
+from specivo.schemas.agent_session import session_work_activity_out
 from specivo.services.agent_work_summary import block_activity, issue_split
 from specivo.web.pages.agent_activity_view import activity_view
 
@@ -63,7 +63,7 @@ def test_each_row_counts_once() -> None:
 
 
 def test_rest_withholds_an_issue_without_a_key() -> None:
-    out = work_activity_out(_activity(), {22: "ACME-2"})
+    out = session_work_activity_out(_activity(), {22: "ACME-2"})
     assert out is not None
     assert [(i.issue_id, i.issue_key, i.hidden) for i in out.issues] == [
         (22, "ACME-2", False),
