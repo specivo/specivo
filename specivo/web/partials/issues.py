@@ -265,6 +265,8 @@ async def issue_attachments_partial(
             "issue": issue,
             "issue_attachments": issue_attachments,
             "user": user,
+            # The upload zone shows only to those the upload endpoint accepts.
+            "can_attach": await _attachment_svc.can_attach_to_container(db, user, "Issue", issue.id),
         },
     )
 

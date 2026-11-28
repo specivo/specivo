@@ -17,35 +17,39 @@
       {% trans %}Attachments{% endtrans %}
       <span class="attachments-count" x-text="attachments.length"></span>
     </div>
-    <button class="sp-btn sp-btn-ghost sp-btn-sm" @click="showUpload = !showUpload">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-      {% trans %}Upload{% endtrans %}
-    </button>
   </div>
 
-  {# Upload zone #}
-  <div x-show="showUpload" x-cloak>
-    <div class="upload-zone" :class="{ dragover: isDragging }"
-         @dragover.prevent="isDragging = true"
-         @dragleave="isDragging = false"
-         @drop.prevent="handleDrop($event)"
-         @click="$refs.fileInput.click()">
-      <svg class="upload-zone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+  {# Upload zone: always open on this tab, for those who may add files (the
+     check the upload endpoint makes). It stays after an upload, so files can
+     be added one after another. #}
+  {% if can_attach %}
+  <div class="upload-zone sp-upload-zone-compact" :class="{ dragover: isDragging }"
+       role="button" tabindex="0" aria-label="{{ _('Attach files') }}"
+       data-testid="attachments-upload-zone"
+       @dragover.prevent="isDragging = true"
+       @dragleave="isDragging = false"
+       @drop.prevent="handleDrop($event)"
+       @click="$refs.fileInput.click()"
+       @keydown.enter.prevent="$refs.fileInput.click()"
+       @keydown.space.prevent="$refs.fileInput.click()">
+    <svg class="upload-zone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+    <div>
       <div class="upload-zone-text"><strong>{% trans %}Drop files here{% endtrans %}</strong> {% trans %}or click to browse{% endtrans %}</div>
       <div class="upload-zone-hint">{% trans %}Images, PDFs, documents up to 50 MB{% endtrans %}</div>
-      <input type="file" x-ref="fileInput" multiple style="display:none" @change="handleFiles($event.target.files)">
     </div>
-    <template x-for="u in uploads" :key="u.name">
-      <div class="upload-progress">
-        <span class="upload-progress-name" x-text="u.name"></span>
-        <div class="upload-progress-bar"><div class="upload-progress-fill" :style="'width:' + u.progress + '%'"></div></div>
-        <span style="color:var(--sp-text-muted)" x-text="u.progress + '%'"></span>
-      </div>
-    </template>
-    <template x-if="uploadError">
-      <div style="color:var(--sp-danger);font-size:var(--sp-font-size-xs);margin-top:var(--sp-space-sm)" x-text="uploadError"></div>
-    </template>
   </div>
+  <input type="file" x-ref="fileInput" multiple hidden data-testid="attachments-file-input"
+         @change="handleFiles($event.target.files)">
+  <template x-for="u in uploads" :key="u.name">
+    <div class="upload-progress">
+      <span class="upload-progress-name" x-text="u.name"></span>
+      <div class="upload-progress-bar"><div class="upload-progress-fill" :style="'width:' + u.progress + '%'"></div></div>
+      <span style="color:var(--sp-text-muted)" x-text="u.progress + '%'"></span>
+    </div>
+  </template>
+  {% endif %}
+  <div class="form-error sp-attachments-error" role="alert" x-show="uploadError" x-cloak x-text="uploadError"
+       data-testid="attachments-error"></div>
 
   {# Image thumbnails #}
   <template x-if="images.length > 0">
@@ -114,11 +118,9 @@
     </div>
   </template>
 
-  {# Empty state #}
-  <template x-if="attachments.length === 0 && !showUpload">
-    <div style="text-align:center;padding:var(--sp-space-xl);color:var(--sp-text-muted);font-size:var(--sp-font-size-sm);">
-      {% trans %}No attachments yet.{% endtrans %}
-    </div>
+  {# Empty state: one quiet line under the zone. #}
+  <template x-if="attachments.length === 0">
+    <p class="sp-attachments-empty" data-testid="attachments-empty">{% trans %}No attachments yet.{% endtrans %}</p>
   </template>
 
   {# Lightbox #}
