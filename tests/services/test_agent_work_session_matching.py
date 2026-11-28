@@ -696,3 +696,87 @@ async def test_marks_for_splits_a_shared_window() -> None:
     one = marks_for(S1, marks, matches)
     assert one == [MarkSource(4, 1, 10, _at(0), _at(0)), MarkSource(5, 1, 12, _at(30), _at(40))]
     assert marks_for(S2, marks, matches) == [MarkSource(4, 1, 10, _at(900), _at(900))]
+
+
+# ---------------------------------------------------------------------------
+# Review cases
+# ---------------------------------------------------------------------------
+
+
+async def test_a_second_session_sharing_the_window_queues_the_first(db_session: AsyncSession, world: World) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _mark(db_session, window, world.issues[1], 1805)
+    await _entry(db_session, world, world.issues[0], session_id=S1, start=7, end=1700)
+    await _svc.rebuild(db_session, world.agent.id, S1)
+    first = await _main(db_session, world.agent, S1)
+    assert first is not None
+    # Alone on the window, S1 had every mark of it.
+    assert world.issues[1].id in await _links(db_session, first)
+
+    await _entry(db_session, world, world.issues[1], session_id=S2, start=1807, end=3000)
+    await _svc.rebuild(db_session, world.agent.id, S2)
+    assert (world.agent.id, S1) in pending_rebuilds(db_session)
+    await _svc.rebuild(db_session, world.agent.id, S1)
+
+    first = await _main(db_session, world.agent, S1)
+    assert first is not None
+    assert world.issues[1].id not in await _links(db_session, first)
+    # A shared window says nothing of either session's span: S1 ends with its own usage.
+    assert first.last_activity_at == _at(1700)
+
+
+async def test_declaring_an_id_drops_the_windows_match_by_marks(db_session: AsyncSession, world: World) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _entry(db_session, world, world.issues[0], session_id=S1, start=7)
+    await _svc.rebuild(db_session, world.agent.id, S1)
+    assert await _connections(db_session, window) == {(S1, "marks", 1)}
+
+    await _sessions.set_external(db_session, window.id, world.agent, "awm-declared-later", None)
+
+    assert await _connections(db_session, window) == {("awm-declared-later", "declared", 0)}
+    assert (world.agent.id, S1) in pending_rebuilds(db_session)
+    first = await _svc.rebuild(db_session, world.agent.id, S1)
+    assert first is not None
+    assert not (await _links(db_session, first))[world.issues[0].id].via_mark
+
+
+async def test_activity_on_an_issue_taken_from_an_overlapping_window_is_no_evidence(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 1000)
+    # S2's usage got the issue by time overlap at ingest: its activity must not explain the mark.
+    entry = await _entry(db_session, world, world.issues[0], session_id=S2, start=0, end=2000, method="mcp_session")
+    await _activity(db_session, entry, [(900, 1100)])
+
+    await _svc.rebuild(db_session, world.agent.id, S2)
+
+    assert await _connections(db_session, window) == {(None, "origin", 0)}
+
+
+async def test_a_mark_on_another_issue_than_the_active_subagents_stays_on_the_main_row(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _mark(db_session, window, world.issues[2], 1500)
+    await _entry(db_session, world, world.issues[0], start=7, end=1000)
+    later = await _entry(db_session, world, world.issues[1], start=1400, end=2000, model="lab-model-2")
+    await _activity(db_session, later, [(1490, 1900)], thread="sub-2", kind="subagent")
+
+    main = await _svc.rebuild(db_session, world.agent.id, S1)
+
+    assert main is not None
+    assert (await _links(db_session, main))[world.issues[2].id].via_mark
+
+
+async def test_a_hermes_window_never_matches_a_claude_code_session(db_session: AsyncSession, world: World) -> None:
+    window = await _window(db_session, world, client="hermes-agent")
+    await _mark(db_session, window, world.issues[0], 5)
+    await _entry(db_session, world, world.issues[0], start=7)
+
+    await _svc.rebuild(db_session, world.agent.id, S1)
+
+    assert await _connections(db_session, window) == {(None, "origin", 0)}

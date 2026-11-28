@@ -131,6 +131,9 @@ class WindowSource:
     client_name: str | None
     client_version: str | None
     parent_external_session_id: str | None
+    #: Matched by marks to several client sessions (one connection, several conversations): its own times
+    #: and client say nothing about this session, only the marks that matched it do.
+    shared: bool = False
 
 
 @dataclass(frozen=True)
@@ -261,17 +264,19 @@ def _main_row(
         [
             *(moment for e in entries for moment in (e.first, e.last)),
             *(moment for p in working if p.thread_key is None for moment in (p.first, p.last)),
-            *(moment for w in windows for moment in (w.started_at, w.last_activity_at)),
+            *(moment for w in windows if not w.shared for moment in (w.started_at, w.last_activity_at)),
             *(moment for m in marks for moment in (m.first_marked_at, m.last_marked_at)),
         ]
     )
     if span is None:  # pragma: no cover - the caller checked that entries or declaring windows exist
         raise ValueError("A client session without sources has no main row")
-    by_window = _newest_first(windows, lambda w: (w.last_activity_at, w.id))
+    own = [w for w in windows if not w.shared]
+    by_window = _newest_first(own, lambda w: (w.last_activity_at, w.id))
     by_entry = _newest_first(entries, lambda e: (e.last, e.id))
     client = next((w for w in by_window if w.client_name), None)
-    # Ended when every window ended (a session known only from the reporter has no end).
-    ended = [w.ended_at for w in windows]
+    # Ended when every window ended (a session known only from the reporter has no end). A shared window
+    # lives on for the next conversation: it says nothing about this one's end.
+    ended = [w.ended_at for w in own]
     ended_at = max(e for e in ended if e is not None) if ended and None not in ended else None
     tool_slug = by_entry[0].tool_slug if by_entry else (working[0].activity.tool_slug if working else None)
     # The newest declaration of a parent wins, then the newest entry naming one.
@@ -358,13 +363,11 @@ def _links(
 def _thread_at(subagents: Sequence[_Placed], issue_id: int, at: datetime) -> str | None:
     """The subagent thread active at *at* (its activity covers it, within the slack), else ``None`` (main).
 
-    Several threads active at once are told apart by the issue: the one
-    whose activity there is anchored on *issue_id*, when exactly one is.
-    Otherwise the mark stays on the main row.
+    Only a thread whose activity there is anchored on *issue_id* counts (a
+    background subagent on another issue did not make the main thread's
+    mark), and only when exactly one does. Otherwise the mark stays on the
+    main row. A row's span runs from its first to its last segment.
     """
-    active = {p.thread_key: p for p in subagents if p.first - MARK_MATCH_SLACK <= at <= p.last + MARK_MATCH_SLACK}
-    if len(active) == 1:
-        return next(iter(active))
     on_issue = {
         p.thread_key
         for p in subagents

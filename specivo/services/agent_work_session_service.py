@@ -22,11 +22,13 @@ back.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
+    Date,
     DateTime,
     Integer,
     and_,
@@ -46,6 +48,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -89,6 +92,8 @@ from specivo.services.agent_work_session_rebuilds import queue_rebuild
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+logger = logging.getLogger(__name__)
+
 #: Version of the code that builds the read model. Raise it when the rows it writes change shape or
 #: meaning: rows of an older version are rebuilt.
 PROJECTION_VERSION = 1
@@ -101,13 +106,16 @@ CLIENT_KIND_AGENT = "agent"
 #: The attribution of a usage entry the reporter took from the agent's own marking calls: the evidence
 #: a mark is matched against (``AI_USAGE_ATTRIBUTION_METHODS``).
 ATTRIBUTION_AGENT_LOG = "agent_log"
+#: The attribution the ingest takes from a connection window overlapping the usage in time.
+ATTRIBUTION_MCP_SESSION = "mcp_session"
 
 
 def _tool_prefixes() -> tuple[str, ...]:
     """The client name prefixes of the known AI tools (imported late: that module imports this one)."""
     from specivo.services.agent_session_service import TOOL_CLIENT_PREFIXES
 
-    return TOOL_CLIENT_PREFIXES
+    # Hermes is an agent of its own: its windows never match another tool's session.
+    return (*TOOL_CLIENT_PREFIXES, "hermes")
 
 
 def _span(instants: list[datetime | None]) -> tuple[datetime, datetime] | None:
@@ -280,21 +288,27 @@ class AgentWorkSessionService:
                 literal(at, AgentWorkSessionIssue.last_at.type),
             ),
         )
-        await session.execute(
-            link.on_conflict_do_update(
-                index_elements=[
-                    AgentWorkSessionIssue.work_session_id,
-                    AgentWorkSessionIssue.project_id,
-                    _LINK_KEY_ISSUE,
-                ],
-                set_={
-                    "role": ROLE_WORKED,
-                    "via_mark": True,
-                    "first_at": func.least(AgentWorkSessionIssue.first_at, link.excluded.first_at),
-                    "last_at": func.greatest(AgentWorkSessionIssue.last_at, link.excluded.last_at),
-                },
-            )
+        upsert = link.on_conflict_do_update(
+            index_elements=[
+                AgentWorkSessionIssue.work_session_id,
+                AgentWorkSessionIssue.project_id,
+                _LINK_KEY_ISSUE,
+            ],
+            set_={
+                "role": ROLE_WORKED,
+                "via_mark": True,
+                "first_at": func.least(AgentWorkSessionIssue.first_at, link.excluded.first_at),
+                "last_at": func.greatest(AgentWorkSessionIssue.last_at, link.excluded.last_at),
+            },
         )
+        # A client session's rebuild may be deleting the row the link points to (a matched window's
+        # "connection only" row, or a main row whose sources are gone): the link then fails its foreign key.
+        # The mark is the matching evidence and must stay; the next rebuild links it.
+        try:
+            async with session.begin_nested():
+                await session.execute(upsert)
+        except IntegrityError:
+            logger.info("The link of a mark of agent session %d is left to the next rebuild", agent_session_id)
 
     async def window_declared(self, session: AsyncSession, window: AgentSession) -> None:
         """Window *window* now carries a client session id: its "connection only" row stops standing for it.
@@ -311,6 +325,25 @@ class AgentWorkSessionService:
         # The rebuild's lock: a rebuild creating the same main row now would otherwise wait on this
         # transaction's row while this one waits on its lock.
         await lock_account_tree(session, window.user_id)
+        # A declared id wins over a match by marks: the sessions it was matched to drop it in their rebuild.
+        dropped = await session.execute(
+            delete(AgentWorkSessionConnection)
+            .where(
+                AgentWorkSessionConnection.agent_session_id == window.id,
+                AgentWorkSessionConnection.match == MATCH_MARKS,
+            )
+            .returning(AgentWorkSessionConnection.work_session_id)
+            .execution_options(synchronize_session=False)
+        )
+        dropped_rows = [row_id for (row_id,) in dropped.all()]
+        if dropped_rows:
+            externals = await session.scalars(
+                select(AgentWorkSession.external_session_id).where(
+                    AgentWorkSession.id.in_(dropped_rows), AgentWorkSession.external_session_id.is_not(None)
+                )
+            )
+            for external in externals.all():
+                queue_rebuild(session, window.user_id, external)
         row = (
             await session.execute(
                 select(AgentWorkSession)
@@ -666,7 +699,9 @@ class _ClientSessionRebuild:
         )
         matched = {wid: match for wid, match in matches.items() if self.external in match.sessions}
         self._queue_others(candidates, matches)
-        windows = declaring + [candidates[wid].source for wid in sorted(matched)]
+        windows = declaring + [
+            replace(candidates[wid].source, shared=len(matched[wid].sessions) > 1) for wid in sorted(matched)
+        ]
         declared = [w.id for w in declaring]
         rows = await self._rows(self._parent_refs(windows, entries), declared + sorted(matched))
         session_rows = [r for r in rows if r.external_session_id == self.external]
@@ -861,8 +896,20 @@ class _ClientSessionRebuild:
                 AgentSession.user_id == self.user_id,
                 AgentSession.client_kind == CLIENT_KIND_AGENT,
                 AgentSession.external_session_id.is_(None),
-                AgentSession.started_at <= hi,
-                AgentSession.last_activity_at >= lo,
+                or_(
+                    and_(AgentSession.started_at <= hi, AgentSession.last_activity_at >= lo),
+                    # A window stored as matched to this session is always looked at again.
+                    AgentSession.id.in_(
+                        select(AgentWorkSessionConnection.agent_session_id)
+                        .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionConnection.work_session_id)
+                        .where(
+                            AgentWorkSession.user_id == self.user_id,
+                            AgentWorkSession.external_session_id == self.external,
+                            AgentWorkSession.thread.is_(None),
+                            AgentWorkSessionConnection.match == MATCH_MARKS,
+                        )
+                    ),
+                ),
             )
             .cte("cand")
         )
@@ -876,6 +923,9 @@ class _ClientSessionRebuild:
             )
         ).cte("instants")
         at = instants.c.at
+        # Usage days are UTC days and spans stay within a day of theirs: bounds the indexes can use.
+        day_from = cast(at - timedelta(days=1), Date)
+        day_to = cast(at + timedelta(days=1), Date)
         entry = aliased(AiUsageEntry)
         by_usage = (
             select(instants.c.window_id, instants.c.issue_id, at, entry.external_session_id, entry.tool_slug)
@@ -887,6 +937,7 @@ class _ClientSessionRebuild:
                     entry.user_id == self.user_id,
                     entry.attribution_method == ATTRIBUTION_AGENT_LOG,
                     entry.external_session_id.is_not(None),
+                    entry.usage_date.between(day_from, day_to),
                     entry.started_at - MARK_MATCH_SLACK <= at,
                     func.coalesce(entry.ended_at, entry.started_at) + MARK_MATCH_SLACK >= at,
                 ),
@@ -907,13 +958,23 @@ class _ClientSessionRebuild:
         by_activity = (
             select(instants.c.window_id, instants.c.issue_id, at, activity.external_session_id, activity.tool_slug)
             .select_from(instants)
-            .join(anchor, and_(anchor.issue_id == instants.c.issue_id, anchor.user_id == self.user_id))
+            .join(
+                anchor,
+                and_(
+                    anchor.issue_id == instants.c.issue_id,
+                    anchor.user_id == self.user_id,
+                    anchor.usage_date.between(day_from, day_to),
+                    # An issue the ingest took from an overlapping window is time overlap: never evidence.
+                    anchor.attribution_method != ATTRIBUTION_MCP_SESSION,
+                ),
+            )
             .join(
                 activity,
                 and_(
                     activity.usage_entry_id == anchor.id,
                     activity.user_id == self.user_id,
                     activity.external_session_id.is_not(None),
+                    activity.usage_date.between(day_from, day_to),
                 ),
             )
             .where(near)
@@ -956,7 +1017,11 @@ class _ClientSessionRebuild:
         for window_id, candidate in candidates.items():
             match = matches.get(window_id)
             wanted = set(match.sessions) if match is not None else set()
-            for external in sorted((wanted ^ candidate.stored) - {self.external}):
+            if wanted == candidate.stored:
+                continue
+            # Every session's share of the window changes (a window shared by two keeps only the marks that
+            # matched each), not only the share of the sessions that were added or removed.
+            for external in sorted((wanted | candidate.stored) - {self.external}):
                 queue_rebuild(self.db, self.user_id, external)
 
     def _parent_refs(self, windows: list[WindowSource], entries: list[EntrySource]) -> set[str]:
