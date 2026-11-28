@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
@@ -19,10 +19,13 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.sprint_service import SprintService, count_done
+from specivo.web.boards import board_context, change_chips, live_config, live_query, sprint_board_empty
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
 
 if TYPE_CHECKING:
-    pass
+    from specivo.models.project import Project
+    from specivo.models.sprint import Sprint
+    from specivo.models.user import User
 
 router = APIRouter(tags=["web-sprints"], include_in_schema=False)
 
@@ -208,6 +211,46 @@ async def sprint_backlog(
     )
 
 
+async def load_sprint_board(
+    db: AsyncSession,
+    request: Request,
+    project: Project,
+    user: User,
+    sprint_id: int,
+    board_per_col: int,
+    changed_ids: list[int] | None = None,
+) -> tuple[Sprint, dict[str, Any]]:
+    """The sprint and the board context for the sprint board page and its fragment.
+
+    404 for a sprint that does not exist or belongs to another project. The
+    issues are the ones *user* may see (``SprintService.board_data``).
+    """
+    try:
+        sprint = await _sprint_svc.get_by_id(db, sprint_id)
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="Sprint not found")  # noqa: B904
+
+    if sprint.project_id != project.id:
+        raise HTTPException(status_code=404, detail="Sprint not found in this project")
+
+    statuses = list((await db.execute(select(IssueStatus).order_by(IssueStatus.position))).scalars().all())
+    grouped = await _sprint_svc.board_data(db, sprint, user)
+    issues = sorted((i for column in grouped.values() for i in column), key=lambda i: i.id)
+    chips = await change_chips(db, user, project.id, issues, changed_ids, statuses) if changed_ids else None
+    context = {
+        **board_context(
+            issues=issues,
+            statuses=statuses,
+            total=len(issues),
+            board_per_col=board_per_col,
+            query_params=request.query_params,
+            chips=chips,
+        ),
+        **sprint_board_empty(),
+    }
+    return sprint, context
+
+
 @router.get("/projects/{project_key}/sprints/{sprint_id}/board/", response_class=HTMLResponse)
 async def sprint_board(
     sprint_id: int,
@@ -218,37 +261,7 @@ async def sprint_board(
     board_per_col: int = Query(10, ge=1, le=50),
 ) -> Response:
     """Render the sprint board page."""
-
-    try:
-        sprint = await _sprint_svc.get_by_id(db, sprint_id)
-    except NotFoundError:
-        raise HTTPException(status_code=404, detail="Sprint not found")  # noqa: B904
-
-    if sprint.project_id != project.id:
-        raise HTTPException(status_code=404, detail="Sprint not found in this project")
-
-    # Load statuses for column ordering
-    statuses = (await db.execute(select(IssueStatus).order_by(IssueStatus.position))).scalars().all()
-
-    # Load board data grouped by status name
-    board = await _sprint_svc.board_data(db, sprint, user)
-
-    # Parse per-column offsets from query params (col_<status_id>_offset=N)
-    col_offsets: dict[int, int] = {}
-    for st in statuses:
-        param = request.query_params.get(f"col_{st.id}_offset")
-        if param is not None:
-            try:  # noqa: SIM105
-                col_offsets[st.id] = max(0, int(param))
-            except ValueError:
-                pass
-
-    # Build base params string for column pagination URLs
-    base_parts = [f"board_per_col={board_per_col}"]
-    board_base_params = "&".join(base_parts)
-
-    # Count total issues across all columns
-    total_issues = sum(len(v) for v in board.values())
+    sprint, board = await load_sprint_board(db, request, project, user, sprint_id, board_per_col)
 
     # Load other sprints for the "move to" option on complete
     all_sprints = await _sprint_svc.list_for_project(db, project.id)
@@ -264,18 +277,19 @@ async def sprint_board(
             "active_project": project,
             "project": project,
             "sprint": sprint,
-            "statuses": list(statuses),
-            "board": board,
-            "done_count": count_done(board),
             "other_sprints": other_sprints,
-            "board_per_col": board_per_col,
-            "col_offsets": col_offsets,
-            "board_base_params": board_base_params,
-            "total_issues": total_issues,
             "can_manage_sprint": (
                 user.is_admin or await check_permission(user, project.id, Permission.MANAGE_SPRINTS, db)
             ),
             "active_sprint_id": sprint.id if sprint.status == "active" else None,
+            **board,
+            "live": live_config(
+                user,
+                project_key=project.key,
+                fragment_path=f"/partials/projects/{project.key}/sprints/{sprint.id}/board/",
+                query=live_query(request.query_params),
+                sprint_id=sprint.id,
+            ),
         },
     )
 
