@@ -10,6 +10,7 @@ modules run in parallel.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -18,9 +19,12 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.exceptions import AppError
+from specivo.core.utils import utcnow
+from specivo.models.auth import PasswordResetToken
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services.auth_service import AuthService
+from specivo.services.auth_service import AuthService, _hash_token
 from specivo.services.email_change_service import can_receive_mail
 from specivo.services.repository_hooks import get_git_user
 from specivo.services.security_audit_service import AuditEvent
@@ -312,3 +316,19 @@ async def test_password_reset_is_not_sent_to_a_service_account(db_session: Async
     email.delay.assert_not_called()
     await db_session.refresh(agent)
     assert agent.password_hash is None
+
+
+async def test_an_old_reset_token_cannot_give_a_service_account_a_password(db_session: AsyncSession) -> None:
+    agent = await _agent(db_session, "emsaagent14", email="emsa-agent14@example.com")
+    agent.status = "locked"
+    raw = "emsa-stray-reset-token"
+    db_session.add(
+        PasswordResetToken(user_id=agent.id, token_hash=_hash_token(raw), expires_at=utcnow() + timedelta(hours=1))
+    )
+    await db_session.flush()
+    with pytest.raises(AppError) as exc:
+        await AuthService().reset_password_with_token(db_session, raw, "a-long-new-password-1234")
+    assert exc.value.code == "password_reset_invalid"
+    await db_session.refresh(agent)
+    assert agent.password_hash is None
+    assert agent.status == "locked"
