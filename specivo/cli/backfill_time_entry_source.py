@@ -13,7 +13,7 @@ counts only (examined, matched, ambiguous, details disagree, without audit
 row). ``--apply`` writes, one batch per transaction. Safe to re-run: marked
 entries are no longer ``manual`` and are not looked at again.
 
-Exit status: 0 on success, 1 when the run failed or another apply run holds the lock.
+Exit status: 0 on success, 1 when the run failed or another ``--apply`` run holds the lock.
 
 Usage:
     python -m specivo.cli.backfill_time_entry_source                  # dry run, all entries
@@ -33,7 +33,7 @@ from specivo.services.time_entry_backfill import DEFAULT_BATCH_SIZE, BackfillCou
 
 logger = logging.getLogger("specivo.cli.backfill_time_entry_source")
 
-#: Advisory lock namespace: one applying run per instance.
+#: Advisory lock namespace: one ``--apply`` run per instance (dry runs take no lock).
 BACKFILL_LOCK_NAMESPACE = 0x5E56
 
 
@@ -62,13 +62,19 @@ async def _main(*, apply: bool, since: date | None, until: date | None, batch_si
         logger.info("  %d entries examined, %d matched", counts.examined, counts.matched)
 
     logger.info("%s time entries...", "Marking" if apply else "Dry run over")
-    async with try_advisory_lock(get_engine(), BACKFILL_LOCK_NAMESPACE, 0) as acquired:
-        if not acquired:
-            logger.error("Another run of this command is in progress.")
-            return 1
+    factory = get_session_factory()
+    if not apply:
         counts = await backfill_time_entry_sources(
-            get_session_factory(), apply=apply, since=since, until=until, batch_size=batch_size, progress=progress
+            factory, since=since, until=until, batch_size=batch_size, progress=progress
         )
+    else:
+        async with try_advisory_lock(get_engine(), BACKFILL_LOCK_NAMESPACE, 0) as acquired:
+            if not acquired:
+                logger.error("Another --apply run of this command is in progress.")
+                return 1
+            counts = await backfill_time_entry_sources(
+                factory, apply=True, since=since, until=until, batch_size=batch_size, progress=progress
+            )
     for line in summary_lines(counts, apply=apply):
         logger.info(line)
     return 0
@@ -83,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--apply", action="store_true", help="Mark the matched entries.")
     parser.add_argument("--since", type=date.fromisoformat, help="First creation date to examine (UTC, YYYY-MM-DD).")
     parser.add_argument("--until", type=date.fromisoformat, help="Last creation date to examine (UTC, YYYY-MM-DD).")
-    parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="Entries per transaction.")
+    parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="Audit rows per transaction.")
     return parser
 
 
@@ -98,8 +104,10 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(2)
     try:
         sys.exit(asyncio.run(_main(apply=args.apply, since=args.since, until=args.until, batch_size=args.batch_size)))
-    except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
-        logger.error("The backfill failed: %s", exc)
+    except Exception as exc:  # pragma: no cover - CLI surface
+        # The error's type only: a database error's text can quote the statement and its ids.
+        logger.error("The backfill failed: %s", type(exc).__name__)
+        logger.debug("Details", exc_info=True)
         sys.exit(1)
 
 

@@ -54,12 +54,12 @@ def test_unique_pair_matches() -> None:
 
 
 def test_no_audit_row_near_the_entry() -> None:
-    decisions = match_entries([_entry(5)], [], [_log_time(1, at=T0 + timedelta(seconds=6))])
+    decisions = match_entries([_entry(5)], [], [_log_time(1, at=T0 + timedelta(seconds=2))])
     assert decisions[5].outcome is Outcome.WITHOUT_AUDIT_ROW
 
 
 def test_window_edge_is_inclusive() -> None:
-    decisions = match_entries([_entry(5)], [_entry(5)], [_log_time(1, at=T0 + timedelta(seconds=5))])
+    decisions = match_entries([_entry(5)], [_entry(5)], [_log_time(1, at=T0 + timedelta(seconds=1))])
     assert decisions[5].outcome is Outcome.MATCHED
 
 

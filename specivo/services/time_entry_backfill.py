@@ -31,23 +31,28 @@ Only ``manual`` entries without key and session, of accounts that are not
 service accounts, are examined: service accounts' entries already count as
 agent-logged, and imported, REST and MCP entries already say how they were
 written. The update writes the three marker columns only (``updated_at`` is
-kept), re-checks that the entry is still unmarked, and runs one batch per
-transaction, so a second run finds nothing to change. A dry run reads in a
-read-only transaction.
+kept), re-checks that the entry is still unmarked and unchanged, and runs one
+group of audit rows per transaction, so a second run finds nothing to change.
+A dry run reads in read-only transactions.
+
+The run is driven by the audit rows, which are few and indexed by time:
+``time_entries`` has no index on its creation time, so walking the entries
+and looking up neighbours per batch would re-read heavy users' entries again
+and again.
 """
 
 from __future__ import annotations
 
 import bisect
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import BigInteger, Integer, and_, cast, column, or_, select, text, update, values
+from sqlalchemy import DateTime, Integer, Numeric, and_, cast, column, func, or_, select, text, tuple_, update, values
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.models.agent_session import AgentSession
@@ -59,13 +64,14 @@ from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent
 
 #: How far apart an entry's and its audit row's creation times may be. Both are
-#: written in one transaction (``now()``), so real pairs are 0 s apart.
-MATCH_WINDOW = timedelta(seconds=5)
+#: written in one transaction (``now()``), so real pairs are 0 s apart; a wider
+#: window would only let unrelated rows pair.
+MATCH_WINDOW = timedelta(seconds=1)
 
 #: The MCP tools whose ``time_logged`` audit rows stand for a new time entry.
 TIME_LOGGING_TOOLS: tuple[str, ...] = ("log_time", "timer")
 
-#: Entries examined per batch (one transaction each).
+#: Audit rows per group (one transaction each).
 DEFAULT_BATCH_SIZE = 500
 
 
@@ -253,39 +259,74 @@ def _day_start(day: date) -> datetime:
     return datetime.combine(day, time.min, tzinfo=UTC)
 
 
-def _examined_clause(since: date | None, until: date | None) -> list[Any]:
-    """The entries a run looks at: unmarked ``manual`` entries of people, in the optional creation range (UTC)."""
+@dataclass(frozen=True, slots=True)
+class _Scope:
+    """Which entries a run examines: unmarked ``manual`` entries of people, created in ``[start, end)`` (UTC)."""
+
+    start: datetime | None = None
+    end: datetime | None = None
+
+    @classmethod
+    def of(cls, since: date | None, until: date | None) -> _Scope:
+        return cls(
+            _day_start(since) if since is not None else None,
+            _day_start(until + timedelta(days=1)) if until is not None else None,
+        )
+
+    def clause(self) -> list[Any]:
+        conditions: list[Any] = [
+            TimeEntry.source == TIME_ENTRY_SOURCE_MANUAL,
+            TimeEntry.api_key_id.is_(None),
+            TimeEntry.agent_session_id.is_(None),
+            TimeEntry.user_id.in_(select(User.id).where(User.is_service_account.is_(False))),
+        ]
+        if self.start is not None:
+            conditions.append(TimeEntry.created_at >= self.start)
+        if self.end is not None:
+            conditions.append(TimeEntry.created_at < self.end)
+        return conditions
+
+    def examines(self, row: Any) -> bool:
+        """The Python form of :meth:`clause`, for a row loaded with those columns."""
+        return (
+            row.source == TIME_ENTRY_SOURCE_MANUAL
+            and row.api_key_id is None
+            and row.agent_session_id is None
+            and not row.is_service_account
+            and (self.start is None or row.created_at >= self.start)
+            and (self.end is None or row.created_at < self.end)
+        )
+
+
+def _audit_from_row(r: Any) -> AuditFacts:
+    return AuditFacts(
+        id=r.id,
+        user_id=r.user_id,
+        created_at=r.created_at,
+        agent_session_id=r.agent_session_id,
+        details=r.details if isinstance(r.details, dict) else {},
+    )
+
+
+async def _audit_page(
+    session: AsyncSession, scope: _Scope, after: tuple[datetime, int] | None, limit: int
+) -> list[AuditFacts]:
+    """The next *limit* MCP time-logging audit rows by ``(created_at, id)``, near the scope's creation range.
+
+    Served by ``ix_security_audit_event_type_created``; the date bounds also
+    let PostgreSQL skip the monthly partitions outside the range.
+    """
     conditions: list[Any] = [
-        TimeEntry.source == TIME_ENTRY_SOURCE_MANUAL,
-        TimeEntry.api_key_id.is_(None),
-        TimeEntry.agent_session_id.is_(None),
-        TimeEntry.user_id.in_(select(User.id).where(User.is_service_account.is_(False))),
+        SecurityAuditLog.event_type == AuditEvent.TIME_LOGGED.value,
+        SecurityAuditLog.details["tool"].astext.in_(TIME_LOGGING_TOOLS),
+        SecurityAuditLog.user_id.is_not(None),
     ]
-    if since is not None:
-        conditions.append(TimeEntry.created_at >= _day_start(since))
-    if until is not None:
-        conditions.append(TimeEntry.created_at < _day_start(until + timedelta(days=1)))
-    return conditions
-
-
-def _ranges_per_user(rows: Iterable[tuple[int, datetime]], margin: timedelta) -> dict[int, tuple[datetime, datetime]]:
-    """Per user, the span from the earliest to the latest time, widened by *margin* on both sides."""
-    spans: dict[int, tuple[datetime, datetime]] = {}
-    for user_id, at in rows:
-        lo, hi = spans.get(user_id, (at, at))
-        spans[user_id] = (min(lo, at), max(hi, at))
-    return {uid: (lo - margin, hi + margin) for uid, (lo, hi) in spans.items()}
-
-
-def _per_user_window(created: Any, user: Any, spans: dict[int, tuple[datetime, datetime]]) -> Any:
-    return or_(*(and_(user == uid, created >= lo, created <= hi) for uid, (lo, hi) in spans.items()))
-
-
-async def _load_audits(session: AsyncSession, batch: Sequence[tuple[int, int, datetime]]) -> list[AuditFacts]:
-    """The MCP time-logging audit rows near the batch's entries (same user, within the window)."""
-    spans = _ranges_per_user(((uid, at) for _, uid, at in batch), MATCH_WINDOW)
-    if not spans:
-        return []
+    if scope.start is not None:
+        conditions.append(SecurityAuditLog.created_at >= scope.start - MATCH_WINDOW)
+    if scope.end is not None:
+        conditions.append(SecurityAuditLog.created_at <= scope.end + MATCH_WINDOW)
+    if after is not None:
+        conditions.append(tuple_(SecurityAuditLog.created_at, SecurityAuditLog.id) > tuple_(*after))
     rows = await session.execute(
         select(
             SecurityAuditLog.id,
@@ -293,27 +334,62 @@ async def _load_audits(session: AsyncSession, batch: Sequence[tuple[int, int, da
             SecurityAuditLog.created_at,
             SecurityAuditLog.agent_session_id,
             SecurityAuditLog.details,
-        ).where(
-            SecurityAuditLog.event_type == AuditEvent.TIME_LOGGED.value,
-            SecurityAuditLog.details["tool"].astext.in_(TIME_LOGGING_TOOLS),
-            _per_user_window(SecurityAuditLog.created_at, SecurityAuditLog.user_id, spans),
         )
+        .where(*conditions)
+        .order_by(SecurityAuditLog.created_at, SecurityAuditLog.id)
+        .limit(limit)
     )
-    return [
-        AuditFacts(
-            id=r.id,
-            user_id=r.user_id,
-            created_at=r.created_at,
-            agent_session_id=r.agent_session_id,
-            details=r.details if isinstance(r.details, dict) else {},
-        )
-        for r in rows.all()
-        if r.user_id is not None
-    ]
+    return [_audit_from_row(r) for r in rows.all()]
 
 
-async def _load_entry_facts(session: AsyncSession, conditions: Sequence[Any]) -> list[EntryFacts]:
-    """The entries matching *conditions*, with every key that names their issue and project."""
+def _windows(audits: Sequence[AuditFacts], window: timedelta = MATCH_WINDOW) -> list[tuple[int, datetime, datetime]]:
+    """Per user, the audit times widened by *window* and merged where they overlap: ``(user_id, lo, hi)``.
+
+    Every time inside a merged interval is within *window* of one of the
+    user's audit rows, so the entries loaded for these intervals are exactly
+    the entries some audit row could pair with.
+    """
+    by_user: dict[int, list[datetime]] = defaultdict(list)
+    for audit in audits:
+        by_user[audit.user_id].append(audit.created_at)
+    out: list[tuple[int, datetime, datetime]] = []
+    for user_id, times in by_user.items():
+        times.sort()
+        lo = hi = times[0]
+        for at in times[1:]:
+            if at - hi > 2 * window:
+                out.append((user_id, lo - window, hi + window))
+                lo = at
+            hi = at
+        out.append((user_id, lo - window, hi + window))
+    return out
+
+
+async def _neighbours(
+    session: AsyncSession, audits: Sequence[AuditFacts], scope: _Scope
+) -> tuple[list[EntryFacts], set[int]]:
+    """Every entry (any source, any date) an audit row of *audits* could pair with, and which are examined."""
+    win = values(
+        column("uid", Integer),
+        column("lo", DateTime(timezone=True)),
+        column("hi", DateTime(timezone=True)),
+        name="win",
+    ).data(_windows(audits))
+    near = (
+        select(TimeEntry.id)
+        .join(win, and_(TimeEntry.user_id == win.c.uid, TimeEntry.created_at.between(win.c.lo, win.c.hi)))
+        .scalar_subquery()
+    )
+    return await _load_entry_facts(session, [TimeEntry.id.in_(near)], scope)
+
+
+async def _load_entry_facts(
+    session: AsyncSession, conditions: Sequence[Any], scope: _Scope
+) -> tuple[list[EntryFacts], set[int]]:
+    """The entries matching *conditions*, with every key that names their issue and project.
+
+    Also returns the ids among them that the run examines (:meth:`_Scope.examines`).
+    """
     rows = (
         await session.execute(
             select(
@@ -326,14 +402,19 @@ async def _load_entry_facts(session: AsyncSession, conditions: Sequence[Any]) ->
                 Project.key.label("project_key"),
                 Issue.project_key.label("issue_project_key"),
                 Issue.sequence_number,
+                TimeEntry.source,
+                TimeEntry.api_key_id,
+                TimeEntry.agent_session_id,
+                User.is_service_account,
             )
             .join(Project, Project.id == TimeEntry.project_id)
+            .join(User, User.id == TimeEntry.user_id)
             .outerjoin(Issue, Issue.id == TimeEntry.issue_id)
             .where(*conditions)
         )
     ).all()
     if not rows:
-        return []
+        return [], set()
     project_ids = {r.project_id for r in rows}
     issue_ids = {r.issue_id for r in rows if r.issue_id is not None}
     issue_projects = {r.issue_project_key.upper() for r in rows if r.issue_project_key}
@@ -373,7 +454,7 @@ async def _load_entry_facts(session: AsyncSession, conditions: Sequence[Any]) ->
         for issue_id, old_key, old_seq in moved.all():
             issue_refs[issue_id].add(f"{old_key.upper()}-{old_seq}")
 
-    return [
+    facts = [
         EntryFacts(
             id=r.id,
             user_id=r.user_id,
@@ -385,45 +466,51 @@ async def _load_entry_facts(session: AsyncSession, conditions: Sequence[Any]) ->
         )
         for r in rows
     ]
+    return facts, {r.id for r in rows if scope.examines(r)}
 
 
-async def _sessions_and_keys(session: AsyncSession, session_ids: set[int]) -> dict[int, int | None]:
-    """The agent sessions among *session_ids* that still exist, with their API key."""
-    if not session_ids:
-        return {}
-    rows = await session.execute(
-        select(AgentSession.id, AgentSession.api_key_id).where(AgentSession.id.in_(session_ids))
-    )
-    return {sid: key_id for sid, key_id in rows.all()}
+async def _mark(session: AsyncSession, entries: Sequence[EntryFacts], matches: dict[int, AuditFacts]) -> int:
+    """Set the marker on the matched entries; returns how many were changed.
 
-
-async def _mark(session: AsyncSession, matches: dict[int, AuditFacts]) -> int:
-    """Set the marker on the matched entries still unmarked; returns how many were changed."""
+    The UPDATE re-checks that each entry is still unmarked and still has the
+    user, creation time and hours it was matched on, so an entry changed since
+    is skipped. The agent session and its API key are looked up in the same
+    statement: one deleted meanwhile is simply left out.
+    """
     if not matches:
         return 0
-    existing = await _sessions_and_keys(
-        session, {a.agent_session_id for a in matches.values() if a.agent_session_id is not None}
-    )
-    data = []
-    for entry_id, audit in sorted(matches.items()):
-        sid = audit.agent_session_id if audit.agent_session_id in existing else None
-        data.append((entry_id, sid, existing.get(sid) if sid is not None else None))
+    facts = {e.id: e for e in entries}
+    data = [
+        (entry_id, facts[entry_id].user_id, facts[entry_id].created_at, facts[entry_id].hours, audit.agent_session_id)
+        for entry_id, audit in sorted(matches.items())
+    ]
     marks = values(
-        column("entry_id", Integer), column("session_id", Integer), column("key_id", BigInteger), name="marks"
+        column("entry_id", Integer),
+        column("user_id", Integer),
+        column("created_at", DateTime(timezone=True)),
+        column("hours", Numeric(8, 2)),
+        column("session_id", Integer),
+        name="marks",
     ).data(data)
+    live_session = select(AgentSession.id).where(AgentSession.id == cast(marks.c.session_id, Integer)).scalar_subquery()
+    session_key = (
+        select(AgentSession.api_key_id).where(AgentSession.id == cast(marks.c.session_id, Integer)).scalar_subquery()
+    )
     result = await session.execute(
         update(TimeEntry)
         .where(
             TimeEntry.id == marks.c.entry_id,
+            TimeEntry.user_id == marks.c.user_id,
+            TimeEntry.created_at == marks.c.created_at,
+            TimeEntry.hours == marks.c.hours,
             TimeEntry.source == TIME_ENTRY_SOURCE_MANUAL,
             TimeEntry.api_key_id.is_(None),
             TimeEntry.agent_session_id.is_(None),
         )
         .values(
             source=TIME_ENTRY_SOURCE_MCP,
-            # Cast: a VALUES column of NULLs only has no type of its own.
-            agent_session_id=cast(marks.c.session_id, Integer),
-            api_key_id=cast(marks.c.key_id, BigInteger),
+            agent_session_id=live_session,
+            api_key_id=session_key,
             # Only the marker changes: the entry's own timestamps stay as they were.
             updated_at=TimeEntry.updated_at,
         )
@@ -433,31 +520,49 @@ async def _mark(session: AsyncSession, matches: dict[int, AuditFacts]) -> int:
     return len(result.all())
 
 
-async def process_batch(
-    session: AsyncSession, batch: Sequence[tuple[int, int, datetime]], *, apply: bool
+async def process_group(
+    session: AsyncSession, audits: Sequence[AuditFacts], scope: _Scope, *, apply: bool
 ) -> tuple[dict[int, Decision], int]:
-    """Match one batch of examined entries ``(id, user_id, created_at)`` and, with *apply*, mark the matches."""
-    audits = await _load_audits(session, batch)
-    batch_ids = [entry_id for entry_id, _, _ in batch]
-    if not audits:
-        return {entry_id: Decision(Outcome.WITHOUT_AUDIT_ROW) for entry_id in batch_ids}, 0
-    near_audits = _ranges_per_user(((a.user_id, a.created_at) for a in audits), MATCH_WINDOW)
-    neighbours = await _load_entry_facts(
-        session, [_per_user_window(TimeEntry.created_at, TimeEntry.user_id, near_audits)]
-    )
-    # An examined entry outside every audit row's window has no audit row near it.
-    by_id = {e.id: e for e in neighbours}
-    examined = [by_id[i] for i in batch_ids if i in by_id]
-    decisions = {i: Decision(Outcome.WITHOUT_AUDIT_ROW) for i in batch_ids if i not in by_id}
-    decisions.update(match_entries(examined, neighbours, audits))
+    """Match the examined entries near one group of audit rows and, with *apply*, mark the matches."""
+    neighbours, examined_ids = await _neighbours(session, audits, scope)
+    examined = [e for e in neighbours if e.id in examined_ids]
+    decisions = match_entries(examined, neighbours, audits)
     marked = 0
     if apply:
         matches = {eid: d.audit for eid, d in decisions.items() if d.outcome is Outcome.MATCHED and d.audit}
-        marked = await _mark(session, matches)
+        marked = await _mark(session, examined, matches)
     return decisions, marked
 
 
 Progress = Callable[[BackfillCounts], Awaitable[None]]
+
+
+async def _audit_groups(
+    factory: async_sessionmaker[AsyncSession], scope: _Scope, batch_size: int
+) -> AsyncIterator[list[AuditFacts]]:
+    """The audit rows in time order, cut into groups of about *batch_size* at gaps wider than two windows.
+
+    No entry lies within the window of audit rows from two groups, and no
+    audit row's candidate entries reach into another group, so each group is
+    decided on its own.
+    """
+    group: list[AuditFacts] = []
+    after: tuple[datetime, int] | None = None
+    while True:
+        async with factory() as session:
+            await session.execute(text("SET TRANSACTION READ ONLY"))
+            page = await _audit_page(session, scope, after, batch_size)
+            await session.rollback()
+        if not page:
+            break
+        for audit in page:
+            if len(group) >= batch_size and audit.created_at - group[-1].created_at > 2 * MATCH_WINDOW:
+                yield group
+                group = []
+            group.append(audit)
+        after = (page[-1].created_at, page[-1].id)
+    if group:
+        yield group
 
 
 async def backfill_time_entry_sources(
@@ -469,43 +574,40 @@ async def backfill_time_entry_sources(
     batch_size: int = DEFAULT_BATCH_SIZE,
     progress: Progress | None = None,
 ) -> BackfillCounts:
-    """Examine the unmarked ``manual`` entries in id order, one transaction per batch.
+    """Decide every examined entry; with *apply*, mark the matched ones.
 
-    Without *apply* every batch runs in a read-only transaction and nothing is
-    written. With it, each batch's matches are marked and committed before the
-    next batch, so an interrupted run keeps what it did and a re-run continues.
+    The run is driven by the audit rows (few, and indexed by time) rather than
+    by the entries: one count of the examined entries, then one group of audit
+    rows at a time, loading only the entries near them. Each group is its own
+    transaction, read-only without *apply*; with it, each group's marks are
+    committed before the next, so an interrupted run keeps what it did and a
+    re-run continues.
     """
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
+    scope = _Scope.of(since, until)
     counts = BackfillCounts()
-    conditions = _examined_clause(since, until)
-    last_id = 0
-    while True:
+    async with factory() as session:
+        await session.execute(text("SET TRANSACTION READ ONLY"))
+        total = await session.scalar(select(func.count()).select_from(TimeEntry).where(*scope.clause())) or 0
+        await session.rollback()
+    near = 0
+    async for group in _audit_groups(factory, scope, batch_size):
         async with factory() as session:
             if not apply:
                 await session.execute(text("SET TRANSACTION READ ONLY"))
-            batch = [
-                (r.id, r.user_id, r.created_at)
-                for r in (
-                    await session.execute(
-                        select(TimeEntry.id, TimeEntry.user_id, TimeEntry.created_at)
-                        .where(*conditions, TimeEntry.id > last_id)
-                        .order_by(TimeEntry.id)
-                        .limit(batch_size)
-                    )
-                ).all()
-            ]
-            if not batch:
-                break
-            decisions, marked = await process_batch(session, batch, apply=apply)
+            decisions, marked = await process_group(session, group, scope, apply=apply)
             if apply:
                 await session.commit()
             else:
                 await session.rollback()
-        last_id = batch[-1][0]
-        counts.add(decisions.values())
+        decided = [d for d in decisions.values() if d.outcome is not Outcome.WITHOUT_AUDIT_ROW]
+        near += len(decided)
+        counts.add(decided)
         counts.marked += marked
         counts.batches += 1
         if progress is not None:
             await progress(counts)
+    counts.examined = total
+    counts.without_audit_row = max(0, total - near)
     return counts

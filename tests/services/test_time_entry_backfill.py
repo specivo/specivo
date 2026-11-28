@@ -15,19 +15,21 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, inspect, select
+from sqlalchemy import delete, inspect, select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.cli.backfill_time_entry_source import build_parser, summary_lines
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
 from specivo.models.issue import Issue, IssueRefAlias
-from specivo.models.project import Project
+from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.time_entry import TimeEntry, TimeEntryActivity
 from specivo.models.user import User
+from specivo.services import time_entry_backfill as backfill_module
 from specivo.services.api_key_service import ApiKeyService
-from specivo.services.time_entry_backfill import BackfillCounts, backfill_time_entry_sources
+from specivo.services.time_entry_backfill import BackfillCounts, _Scope, backfill_time_entry_sources
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -182,12 +184,13 @@ async def test_unique_match_is_marked_and_nothing_else_changes(db_session: Async
     entry = await _entry(db_session, world, issue=world.issue)
     await _audit(db_session, world, issue_ref=world.issue.display_key)
     before = await _state(db_session, entry)
+    session_id, key_id = world.agent_session.id, world.key.id
 
     counts = await _run(db_session, apply=True)
 
     after = await _state(db_session, entry)
     assert (counts.examined, counts.matched, counts.marked) == (1, 1, 1)
-    assert after[:3] == ("mcp", world.agent_session.id, world.key.id)
+    assert after[:3] == ("mcp", session_id, key_id)
     assert after[3:] == before[3:]  # hours, date, comments, author, issue, created_at, updated_at
 
 
@@ -230,7 +233,7 @@ async def test_two_candidate_entries_are_skipped(db_session: AsyncSession, world
 async def test_two_audit_rows_for_one_entry_are_skipped(db_session: AsyncSession, world: World) -> None:
     entry = await _entry(db_session, world)
     await _audit(db_session, world)
-    await _audit(db_session, world, at=T0 + timedelta(seconds=2))
+    await _audit(db_session, world, at=T0 + timedelta(seconds=1))
 
     counts = await _run(db_session, apply=True)
 
@@ -285,7 +288,7 @@ async def test_other_tools_do_not_match(db_session: AsyncSession, world: World) 
 
 async def test_entry_outside_the_window_is_skipped(db_session: AsyncSession, world: World) -> None:
     entry = await _entry(db_session, world)
-    await _audit(db_session, world, at=T0 + timedelta(seconds=6))
+    await _audit(db_session, world, at=T0 + timedelta(seconds=2))
 
     counts = await _run(db_session, apply=True)
 
@@ -400,3 +403,94 @@ def test_the_command_defaults_to_a_dry_run() -> None:
     assert build_parser().parse_args(["--apply"]).apply is True
     with pytest.raises(SystemExit):
         build_parser().parse_args(["--apply", "--dry-run"])
+
+
+async def test_dry_run_transaction_refuses_writes(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = await _entry(db_session, world)
+    await _audit(db_session, world)
+    real = backfill_module.process_group
+    entry_id = entry.id
+
+    async def writing_group(session: AsyncSession, *args: Any, **kw: Any) -> Any:
+        result = await real(session, *args, **kw)
+        await session.execute(update(TimeEntry).where(TimeEntry.id == entry_id).values(comments="changed"))
+        return result
+
+    monkeypatch.setattr(backfill_module, "process_group", writing_group)
+    with pytest.raises(DBAPIError, match="read-only"):
+        await _run(db_session)
+
+
+async def test_dry_run_never_marks(db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _entry(db_session, world)
+    await _audit(db_session, world)
+
+    async def refuse(*_args: Any, **_kw: Any) -> int:
+        raise AssertionError("a dry run must not mark")
+
+    monkeypatch.setattr(backfill_module, "_mark", refuse)
+    counts = await _run(db_session)
+    assert counts.matched == 1
+
+
+async def test_neighbour_outside_the_date_range_still_makes_it_ambiguous(
+    db_session: AsyncSession, world: World
+) -> None:
+    midnight = datetime.combine(T0.date(), datetime.min.time(), tzinfo=UTC)
+    inside = await _entry(db_session, world, at=midnight)
+    await _entry(db_session, world, at=midnight - timedelta(milliseconds=500))  # the day before
+    await _audit(db_session, world, at=midnight)
+
+    counts = await _run(db_session, apply=True, since=T0.date(), until=T0.date())
+
+    assert (counts.examined, counts.ambiguous, counts.marked) == (1, 1, 0)
+    assert (await _state(db_session, inside))[0] == "manual"
+
+
+async def test_former_project_key_matches(db_session: AsyncSession, world: World) -> None:
+    entry = await _entry(db_session, world)
+    db_session.add(ProjectKeyAlias(old_key="TBFOLD", project_id=world.project.id, renamed_by_id=world.person.id))
+    await _audit(db_session, world, project_key="tbfold")
+
+    counts = await _run(db_session, apply=True)
+
+    assert counts.matched == 1
+    assert (await _state(db_session, entry))[0] == "mcp"
+
+
+async def test_timer_stop_row_matches_an_entry_on_an_issue(db_session: AsyncSession, world: World) -> None:
+    entry = await _entry(db_session, world, issue=world.issue, hours="0.75")
+    await _audit(db_session, world, tool="timer", op="stop", hours="0.75", omit=("issue_ref",))
+    session_id = world.agent_session.id
+
+    counts = await _run(db_session, apply=True)
+
+    assert counts.matched == 1
+    assert (await _state(db_session, entry))[:2] == ("mcp", session_id)
+
+
+async def test_groups_are_not_cut_between_rows_closer_than_two_windows(db_session: AsyncSession, world: World) -> None:
+    # Both rows fit the one entry. Cut into two groups of one, each group alone would see a unique match.
+    entry = await _entry(db_session, world)
+    await _audit(db_session, world)
+    await _audit(db_session, world, at=T0 + timedelta(seconds=1))
+
+    counts = await _run(db_session, apply=True, batch_size=1)
+
+    assert (counts.batches, counts.ambiguous, counts.marked) == (1, 1, 0)
+    assert (await _state(db_session, entry))[0] == "manual"
+
+
+async def test_entry_changed_after_matching_is_not_marked(db_session: AsyncSession, world: World) -> None:
+    entry = await _entry(db_session, world)
+    audit = await _audit(db_session, world)
+    await db_session.commit()
+    facts, _ = await backfill_module._neighbours(db_session, [backfill_module._audit_from_row(audit)], _Scope())
+    await db_session.execute(update(TimeEntry).where(TimeEntry.id == entry.id).values(hours=Decimal("3.00")))
+
+    marked = await backfill_module._mark(db_session, facts, {entry.id: backfill_module._audit_from_row(audit)})
+
+    assert marked == 0
+    assert (await _state(db_session, entry))[0] == "manual"

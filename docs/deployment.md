@@ -524,7 +524,7 @@ Time entries record how they were written (web, REST with an API key, MCP, impor
 written before an instance had that column are all marked as manual, also the ones agents logged
 through MCP under a person's account, so they still count as people's hours. A one-off command
 finds the MCP audit row each such entry was written with and, where exactly one fits (same user,
-created within 5 seconds, same hours, project and issue), marks the entry as logged through MCP.
+created in the same second, same hours, project and issue), marks the entry as logged through MCP.
 Hours, dates, comments and authors are never changed. Entries whose audit rows are past the audit
 retention, or that cannot be told apart, stay as they are.
 
