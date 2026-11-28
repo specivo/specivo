@@ -415,12 +415,14 @@ async def agent_session_list(
     active_value = _parse_active(active)
     api_kind = kind == CLIENT_KIND_API
     can_inspect = await _can_manage(db, user, project)
-    filters = await _sessions.filters_for(
-        db, project.id, user, account=account or None, issue_ref=issue or None, active=active_value
-    )
     sessions: list[AgentSession] = []
     api_rows: list[dict[str, Any]] = []
     total = 0
+    filters = None
+    if not api_kind or can_inspect:
+        filters = await _sessions.filters_for(
+            db, project.id, user, account=account or None, issue_ref=issue or None, active=active_value
+        )
     if filters is not None and not api_kind:
         sessions, total = await _sessions.list_for_project(
             db, project.id, user, filters, offset=paging.offset, limit=paging.limit
@@ -475,11 +477,11 @@ def _api_client_row(window: ApiClientWindow) -> dict[str, Any]:
         "service_account": window.is_service_account,
         "api_key_name": window.api_key_name or "",
         "client": _client_label(s),
-        "tool_calls": s.tool_call_count,
-        "started_at": s.started_at,
-        "last_activity_at": s.last_activity_at,
+        "tool_calls": window.calls,
+        "started_at": window.first_use,
+        "last_activity_at": window.last_use,
         "ended_at": s.ended_at,
-        "active": _sessions.is_active(s),
+        "active": window.active(),
     }
 
 

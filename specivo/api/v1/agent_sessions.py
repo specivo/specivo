@@ -97,7 +97,9 @@ async def list_agent_sessions(
         "agent",
         description=(
             "agent: agent sessions. api: windows of REST key use with no agent identity (curl, scripts, CI) that"
-            " have audit rows in the project, with account and API key name; needs manage_project, else empty."
+            " wrote in the project, with account and API key name; tool_call_count, started_at and"
+            " last_activity_at are then their audited calls in this project, first and last. Needs manage_project,"
+            " else empty."
         ),
     ),
     current_user: User = Depends(get_current_user),
@@ -178,7 +180,14 @@ async def _api_client_page(
         limit=limit,
         items=[
             AgentSessionOut.model_validate(w.session).model_copy(
-                update={"account_login": w.account_login, "api_key_name": w.api_key_name}
+                update={
+                    "account_login": w.account_login,
+                    "api_key_name": w.api_key_name,
+                    # The window's use in this project only, never elsewhere.
+                    "tool_call_count": w.calls,
+                    "started_at": w.first_use,
+                    "last_activity_at": w.last_use,
+                }
             )
             for w in windows
         ],

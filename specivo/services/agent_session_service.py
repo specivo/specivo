@@ -182,6 +182,17 @@ class ApiClientWindow:
     account_name: str
     is_service_account: bool
     api_key_name: str | None
+    #: The window's audit rows in the project, and the first and last of them.
+    calls: int
+    first_use: datetime
+    last_use: datetime
+
+    def active(self, now: datetime | None = None) -> bool:
+        """Whether the window was used in the project within the session timeout and has not ended."""
+        if self.session.ended_at is not None:
+            return False
+        last = self.last_use if self.last_use.tzinfo else self.last_use.replace(tzinfo=UTC)
+        return ((now or utcnow()) - last).total_seconds() < _get_session_timeout()
 
 
 class AgentSessionService:
@@ -231,8 +242,8 @@ class AgentSessionService:
         REST row, nor a REST call an MCP row.
 
         A new row's ``client_kind`` comes from ``classify_client_kind``. A REST
-        row of kind ``api`` that has no client yet is raised to ``agent`` when
-        the client a later call brings is a known AI tool; it is never lowered.
+        row of kind ``api`` is raised to ``agent`` when a later call on it
+        comes from a known AI tool; it is never lowered.
         """
         now = utcnow()
         client = client or parse_user_agent(user_agent)
@@ -264,8 +275,12 @@ class AgentSessionService:
                 if existing.client_name is None and client is not None:
                     existing.client_name = client.name
                     existing.client_version = client.version
-                    if classify_client_kind(kind_of_call, client) == CLIENT_KIND_AGENT:
-                        existing.client_kind = CLIENT_KIND_AGENT
+                if (
+                    existing.client_kind != CLIENT_KIND_AGENT
+                    and classify_client_kind(kind_of_call, client) == CLIENT_KIND_AGENT
+                ):
+                    # An AI tool calling on the key's REST window makes it agent work; never lowered.
+                    existing.client_kind = CLIENT_KIND_AGENT
                 await session.flush()
                 return existing
 
@@ -961,43 +976,65 @@ class AgentSessionService:
         offset: int = 0,
         limit: int = 25,
     ) -> tuple[list[ApiClientWindow], int]:
-        """List the project's API client windows (``client_kind = 'api'``), most recently active first.
+        """List the project's API client windows (``client_kind = 'api'``), most recently used first.
 
         A window is the project's when the security audit log has a row of it
-        in the project. Callers check ``manage_project`` first: the rows name
-        accounts and API keys. Of *filters*, the account and the active state
-        apply; API client windows name no issue and carry no client session id.
+        in the project: a write that named the project (reads are summed per
+        key without a project, so a client that only reads is not listed).
+        The calls, first and last use are those of its rows in the project,
+        never of its use elsewhere. Callers check ``manage_project`` first:
+        the rows name accounts and API keys. Of *filters*, the account and the
+        active state (used in the project within the session timeout) apply;
+        API client windows name no issue and carry no client session id.
         Returns ``(page, total)``.
         """
         from specivo.models.auth import ApiKey
         from specivo.models.security_audit import SecurityAuditLog
         from specivo.models.user import User as UserModel
 
-        in_project = (
-            select(SecurityAuditLog.id)
-            .where(SecurityAuditLog.agent_session_id == AgentSession.id, SecurityAuditLog.project_id == project_id)
-            .exists()
-        )
-        conditions: list[ColumnElement[bool]] = [AgentSession.client_kind == CLIENT_KIND_API, in_project]
         filters = filters or AgentSessionFilters()
-        if filters.user_id is not None:
-            conditions.append(AgentSession.user_id == filters.user_id)
         if filters.issue_id is not None or filters.external_session_id is not None:
             return [], 0
+        # Driven from the audit side: the project's rows that name a window.
+        in_project = (
+            select(
+                SecurityAuditLog.agent_session_id.label("session_id"),
+                func.count().label("calls"),
+                func.min(SecurityAuditLog.created_at).label("first_use"),
+                func.max(SecurityAuditLog.created_at).label("last_use"),
+            )
+            .where(SecurityAuditLog.project_id == project_id, SecurityAuditLog.agent_session_id.is_not(None))
+            .group_by(SecurityAuditLog.agent_session_id)
+            .subquery()
+        )
+        conditions: list[ColumnElement[bool]] = [AgentSession.client_kind == CLIENT_KIND_API]
+        if filters.user_id is not None:
+            conditions.append(AgentSession.user_id == filters.user_id)
         if filters.active is not None:
             since = utcnow() - timedelta(seconds=_get_session_timeout())
-            open_now = and_(AgentSession.ended_at.is_(None), AgentSession.last_activity_at >= since)
+            open_now = and_(AgentSession.ended_at.is_(None), in_project.c.last_use >= since)
             conditions.append(open_now if filters.active else not_(open_now))
 
-        total = await session.scalar(select(func.count()).select_from(AgentSession).where(*conditions)) or 0
+        base = select(AgentSession.id).join(in_project, in_project.c.session_id == AgentSession.id).where(*conditions)
+        total = await session.scalar(select(func.count()).select_from(base.subquery())) or 0
         if not total:
             return [], 0
         stmt = (
-            select(AgentSession, UserModel.login, UserModel.display_name, UserModel.is_service_account, ApiKey.name)
+            select(
+                AgentSession,
+                UserModel.login,
+                UserModel.display_name,
+                UserModel.is_service_account,
+                ApiKey.name,
+                in_project.c.calls,
+                in_project.c.first_use,
+                in_project.c.last_use,
+            )
+            .join(in_project, in_project.c.session_id == AgentSession.id)
             .join(UserModel, UserModel.id == AgentSession.user_id)
             .outerjoin(ApiKey, ApiKey.id == AgentSession.api_key_id)
             .where(*conditions)
-            .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
+            .order_by(in_project.c.last_use.desc(), AgentSession.id.desc())
             .offset(offset)
             .limit(limit)
         )
@@ -1009,8 +1046,11 @@ class AgentSessionService:
                 account_name=display_name or login,
                 is_service_account=bool(is_service_account),
                 api_key_name=key_name,
+                calls=int(calls),
+                first_use=first_use,
+                last_use=last_use,
             )
-            for row, login, display_name, is_service_account, key_name in rows
+            for row, login, display_name, is_service_account, key_name, calls, first_use, last_use in rows
         ], int(total)
 
     async def get_for_project(

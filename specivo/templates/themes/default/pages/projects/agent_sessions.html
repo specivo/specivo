@@ -77,7 +77,7 @@
 {{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
 {% elif api_kind %}
 <div class="card sp-as-empty" data-testid="as-empty">
-  {% trans %}No API client used a key in this project. Calls with an API key that carry no agent identity (curl, scripts, CI) are listed here.{% endtrans %}
+  {% trans %}No API client wrote in this project. Writes with an API key that carry no agent identity (curl, scripts, CI) are listed here.{% endtrans %}
 </div>
 {% elif rows %}
 <div class="card">

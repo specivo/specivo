@@ -389,7 +389,8 @@ for REST windows with an agent identity (`X-Agent-Session-Id`, or a client name 
 `hermes`, `classify_client_kind`), else `api` (curl, scripts, CI). It is set at creation and only raised to `agent`
 (a later client session id), never lowered. `api` windows are left out of the agent session lists (`_project_conditions`),
 the Agents tab, the dashboard and `issue_for`; `list_api_clients` lists them for `manage_project` (the list's
-`kind=api`), as a project's when they have an audit row there. Time entries and audit rows keep their `agent_session_id`.
+`kind=api`), as a project's when they have an audit row there (a write; reads are summed without a project), with the
+calls, first and last use of those rows only. Time entries and audit rows keep their `agent_session_id`.
 A session also records how it was opened (`client_type`: `mcp`, `rest`, or `webhook` for an event receiver, the
 only kind that may have no API key) and, set by the client through `specivo_agent_session(op="set")`, its own session
 id (`external_session_id`, opaque text, never parsed) and its parent's (`parent_external_session_id`, kept raw;

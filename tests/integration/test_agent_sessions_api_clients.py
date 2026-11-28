@@ -387,3 +387,48 @@ async def test_agents_tab_and_dashboard_leave_api_client_windows_out(
     scope = await dashboard_service.load_scope(db_session, w.manager)
     flags = await dashboard_service.issue_flags(db_session, scope, [issue], datetime.now(UTC).date())
     assert flags[issue.id]["agent"] is False
+
+
+async def test_kind_api_counts_only_the_calls_in_the_project(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    await _create_issue(client, w, w.p, CURL)
+    for _ in range(3):
+        await _create_issue(client, w, w.q, CURL)
+    [window] = await _windows(db_session, w)
+    assert window.tool_call_count == 4
+
+    jwt = await _jwt(client, w.manager)
+    p_body = (await client.get(f"/api/v1/projects/{w.p.key}/agent-sessions/?kind=api", headers=jwt)).json()
+    q_body = (await client.get(f"/api/v1/projects/{w.q.key}/agent-sessions/?kind=api", headers=jwt)).json()
+    [p_item], [q_item] = p_body["items"], q_body["items"]
+    assert (p_item["id"], p_item["tool_call_count"]) == (window.id, 1)
+    assert (q_item["id"], q_item["tool_call_count"]) == (window.id, 3)
+    # First and last use are those of the project's calls: P's one call is before Q's three.
+    assert p_item["started_at"] == p_item["last_activity_at"]
+    assert q_item["last_activity_at"] >= q_item["started_at"] >= p_item["last_activity_at"]
+
+    await _web_login(client, w.manager)
+    page = await client.get(f"/projects/{w.p.key}/agent-sessions/?kind=api")
+    assert f'data-session-id="{window.id}"' in page.text
+
+
+async def test_kind_api_pages(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
+    keys = ApiKeyService()
+    for n in range(3):
+        _key, raw = await keys.create_key(db_session, user_id=w.bot.id, name=f"apc-page-{n}")
+        await db_session.commit()
+        resp = await client.post(
+            f"/api/v1/projects/{w.p.key}/issues/",
+            json={"project_key": w.p.key, "subject": "Apc page", "tracker_id": w.tracker_id},
+            headers={"Authorization": f"Bearer {raw}", **CURL},
+        )
+        assert resp.status_code == 201, resp.text
+    jwt = await _jwt(client, w.manager)
+    url = f"/api/v1/projects/{w.p.key}/agent-sessions/?kind=api&limit=2"
+    first = (await client.get(url, headers=jwt)).json()
+    second = (await client.get(url + "&offset=2", headers=jwt)).json()
+    assert first["total_count"] == second["total_count"] == 3
+    assert len(first["items"]) == 2 and len(second["items"]) == 1
+    names = [i["api_key_name"] for i in first["items"] + second["items"]]
+    assert names == ["apc-page-2", "apc-page-1", "apc-page-0"]

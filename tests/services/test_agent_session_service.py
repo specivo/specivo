@@ -794,3 +794,24 @@ async def test_issue_for_skips_api_client_windows(db_session: AsyncSession, worl
     s.client_kind = CLIENT_KIND_AGENT
     await db_session.flush()
     assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20)) == world.issue.id
+
+
+async def test_an_api_window_is_raised_when_an_ai_tool_calls_on_it(db_session: AsyncSession, world: World) -> None:
+    row = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, user_agent="curl/8.5")
+    assert row.client_kind == CLIENT_KIND_API
+
+    again = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, user_agent="claude-code/2.1.0")
+    assert again.id == row.id
+    assert again.client_kind == CLIENT_KIND_AGENT
+    assert again.client_name == "curl"  # a window keeps the first client it sees
+
+    # Never lowered: curl calls on it later leave it an agent window.
+    later = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, user_agent="curl/8.5")
+    assert later.id == row.id
+    assert later.client_kind == CLIENT_KIND_AGENT
+
+
+async def test_set_external_without_an_id_never_lowers_the_kind(db_session: AsyncSession, world: World) -> None:
+    row = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, connection="conn-a")
+    await _svc.set_external(db_session, row.id, world.agent, None, None)
+    assert row.client_kind == CLIENT_KIND_AGENT

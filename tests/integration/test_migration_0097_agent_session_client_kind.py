@@ -63,6 +63,7 @@ async def test_existing_rows_are_classified_and_audit_rows_stay(db_session: Asyn
         "hermes": row(client_name="hermes-agent"),
         "declared": row(client_name="python-httpx", external_session_id="m97-run"),
         "mcp": row(client_type="mcp", connection_hash="a" * 64, client_name="claude-code"),
+        "mixed_declared": row(client_name="curl", external_session_id="m97-mixed"),
         "webhook": row(api_key_id=None, client_type="webhook", client_name="hermes"),
     }
     db_session.add_all(rows.values())
@@ -93,6 +94,12 @@ async def test_existing_rows_are_classified_and_audit_rows_stay(db_session: Asyn
             agent_session_id=rows["mcp"].id,
             details={"source": "mcp", "tool": "whoami"},
         ),
+        SecurityAuditLog(
+            event_type="mcp_tool_call",
+            user_id=bot.id,
+            agent_session_id=rows["mixed_declared"].id,
+            details={"source": "mcp", "tool": "agent_session"},
+        ),
     ]
     db_session.add_all(audit)
     await db_session.flush()
@@ -122,6 +129,7 @@ async def test_existing_rows_are_classified_and_audit_rows_stay(db_session: Asyn
         "hermes": ("rest", "agent", "hermes-agent", None),
         "declared": ("rest", "agent", "python-httpx", None),
         "mcp": ("mcp", "agent", "claude-code", None),
+        "mixed_declared": ("mcp", "agent", None, None),
         "webhook": ("webhook", "agent", "hermes", None),
     }
 
