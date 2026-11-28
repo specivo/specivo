@@ -129,6 +129,16 @@ def page_params(default: int = 25, maximum: int = 100, sizes: Sequence[int] = DE
     return dependency
 
 
+def _small_number(text: str) -> bool:
+    """Whether *text* is a short run of ASCII digits (``"²".isdigit()`` is true, ``int("²")`` fails)."""
+    return text.isascii() and text.isdecimal() and len(text) <= 7
+
+
+def clamp_to_last(paging: Paging, total: int) -> Paging:
+    """*paging* moved back to the last page when it lies past the end of *total* rows."""
+    return replace(paging, page=paging.last_page(total)) if paging.past_end(total) else paging
+
+
 def paging_from_text(
     page: str, per_page: str = "", *, default: int = 25, sizes: Sequence[int] = DEFAULT_SIZES
 ) -> Paging:
@@ -137,8 +147,8 @@ def paging_from_text(
     Anything that is not a page number in range is page 1; a size outside
     *sizes* is *default*.
     """
-    number = int(page) if page.isdigit() and 0 < int(page) <= MAX_PAGE else 1
-    size = int(per_page) if per_page.isdigit() and int(per_page) in sizes else default
+    number = int(page) if _small_number(page) and 0 < int(page) <= MAX_PAGE else 1
+    size = int(per_page) if _small_number(per_page) and int(per_page) in sizes else default
     return Paging(page=number, per_page=size, default_per_page=default, sizes=tuple(sizes))
 
 

@@ -130,7 +130,8 @@ def test_paging_through_the_list_keeps_the_filters(admin_page: Page, api_client:
         admin_page.locator("nav.sp-pagination .sp-pagination-pages a", has_text="3").click()
     assert parse_qs(urlsplit(admin_page.url).query)["page"] == ["3"]
     expect(admin_page.locator("nav.sp-pagination")).to_contain_text("11–12 of 12")
-    assert "offset" not in admin_page.content()
+    hrefs = admin_page.locator("nav.sp-pagination a.sp-page-link").evaluate_all("els => els.map(e => e.href)")
+    assert hrefs and not any("offset=" in h or "limit=" in h for h in hrefs)
 
     # A page past the end says so and links back to the last page.
     admin_page.goto(f"/projects/{key}/issues/?status=all&per_page=5&page=9")

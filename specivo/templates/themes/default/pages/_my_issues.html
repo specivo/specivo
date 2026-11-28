@@ -12,9 +12,9 @@
 <div class="sp-issues-toolbar">
   <div class="sp-issues-toolbar-info">{{ paging.first_row(total) }}&ndash;{{ paging.last_row(total) }} {% trans %}of{% endtrans %} {{ total }}</div>
   <div class="sp-issues-toolbar-size">
-    <label>{% trans %}Show{% endtrans %}</label>
-    <select data-my-issues-limit>
-      {% for size in [10, 25, 50] %}
+    <label for="sp-my-issues-per-page">{% trans %}Show{% endtrans %}</label>
+    <select id="sp-my-issues-per-page" data-my-issues-per-page>
+      {% for size in paging.sizes %}
       <option value="{{ size }}" {{ 'selected' if paging.per_page == size else '' }}>{{ size }}</option>
       {% endfor %}
     </select>
@@ -67,11 +67,11 @@
        hx-get="{{ paging.href(base ~ '/partials/dashboard/my-issues/', '', current_page - 1) | prefixed }}"
        hx-target="#my-issues-container"
        hx-swap="innerHTML"
-       class="sp-page-link">&laquo;</a>
+       class="sp-page-link" rel="prev" aria-label="{{ _('Previous page') }}">&laquo;</a>
   {% endif %}
   {% for page in range(1, total_pages + 1) %}
     {% if page == current_page %}
-      <span class="sp-page-link active">{{ page }}</span>
+      <span class="sp-page-link active" aria-current="page">{{ page }}</span>
     {% elif page <= 2 or page >= total_pages - 1 or (page >= current_page - 2 and page <= current_page + 2) %}
       <a href="#"
          hx-get="{{ paging.href(base ~ '/partials/dashboard/my-issues/', '', page) | prefixed }}"
@@ -79,7 +79,7 @@
          hx-swap="innerHTML"
          class="sp-page-link">{{ page }}</a>
     {% elif page == 3 or page == total_pages - 2 %}
-      <span class="sp-page-link dots">&hellip;</span>
+      <span class="sp-page-link dots" aria-hidden="true">&hellip;</span>
     {% endif %}
   {% endfor %}
   {% if current_page < total_pages %}
@@ -87,7 +87,7 @@
        hx-get="{{ paging.href(base ~ '/partials/dashboard/my-issues/', '', current_page + 1) | prefixed }}"
        hx-target="#my-issues-container"
        hx-swap="innerHTML"
-       class="sp-page-link">&raquo;</a>
+       class="sp-page-link" rel="next" aria-label="{{ _('Next page') }}">&raquo;</a>
   {% endif %}
 </div>
 {% endif %}

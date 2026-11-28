@@ -35,7 +35,7 @@ from specivo.services.agent_session_usage import SessionUsage, session_entries, 
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
-from specivo.web.pagination import Paging, paging_from_text
+from specivo.web.pagination import Paging, clamp_to_last, paging_from_text
 
 router = APIRouter(tags=["web-agent-sessions"], include_in_schema=False)
 
@@ -196,14 +196,22 @@ async def timeline_context(
     template.
     """
     paging = paging or section_paging()
-    items, total = await _audit.list_events(
-        db,
-        agent_session_id=agent_session.id,
-        project_id=project.id,
-        projectless_tools=PROJECT_FREE_TOOLS,
-        offset=paging.offset,
-        limit=paging.limit,
-    )
+
+    async def load(p: Paging) -> tuple[list[Any], int]:
+        return await _audit.list_events(
+            db,
+            agent_session_id=agent_session.id,
+            project_id=project.id,
+            projectless_tools=PROJECT_FREE_TOOLS,
+            offset=p.offset,
+            limit=p.limit,
+        )
+
+    items, total = await load(paging)
+    if paging.past_end(total):
+        # A page past the end (rows went away, or a hand-edited URL): show the last one.
+        paging = clamp_to_last(paging, total)
+        items, total = await load(paging)
     _logins, keys = await _audit.names_for(db, items)
     return {
         "rows": [
@@ -240,6 +248,9 @@ async def usage_context(
 
     paging = paging or section_paging()
     entries, total = await session_entries(db, user, agent_session, offset=paging.offset, limit=paging.limit)
+    if paging.past_end(total):
+        paging = clamp_to_last(paging, total)
+        entries, total = await session_entries(db, user, agent_session, offset=paging.offset, limit=paging.limit)
     refs = await AiUsageService().references(db, user, entries)
     page_url = f"{_base_url(project)}{agent_session.id}/"
     return {

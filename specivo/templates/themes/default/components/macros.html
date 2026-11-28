@@ -141,9 +141,9 @@
 {% macro pagination(total, paging, base_url, query="") %}
 {% set last_page = paging.last_page(total) %}
 {% if paging.past_end(total) %}
-<div class="sp-pagination sp-pagination-past-end" data-testid="pagination-past-end">
+<div class="sp-pagination sp-pagination-past-end" role="status" data-testid="pagination-past-end">
   <div class="sp-pagination-info">
-    {% trans page=paging.page, last=last_page %}Page %(page)s is past the end of the list.{% endtrans %}
+    {% trans page=paging.page %}Page %(page)s is past the end of the list.{% endtrans %}
     <a href="{{ paging.href(base_url, query, last_page) | prefixed }}" class="sp-page-link-text">{% trans last=last_page %}Go to the last page (%(last)s){% endtrans %}</a>
   </div>
 </div>
@@ -160,7 +160,7 @@
     {% endif %}
     {% for number in paging.page_numbers(total) %}
       {% if number is none %}
-        <span class="sp-page-link dots">&hellip;</span>
+        <span class="sp-page-link dots" aria-hidden="true">&hellip;</span>
       {% elif number == paging.page %}
         <span class="sp-page-link active" aria-current="page">{{ number }}</span>
       {% else %}
@@ -174,8 +174,9 @@
   {% endif %}
   {% if paging.sizes | length > 1 %}
   <div class="sp-pagination-size">
-    <label>{% trans %}Show{% endtrans %}</label>
-    <select data-pagination-per-page data-base-url="{{ paging.size_base(base_url, query) | prefixed }}" aria-label="{{ _('Rows per page') }}" style="accent-color:var(--sp-accent);">
+    <label for="sp-pagination-per-page">{% trans %}Show{% endtrans %}</label>
+    <select id="sp-pagination-per-page" data-pagination-per-page data-base-url="{{ paging.size_base(base_url, query) | prefixed }}" aria-label="{{ _('Rows per page') }}" style="accent-color:var(--sp-accent);">
+      {% if paging.per_page not in paging.sizes %}<option value="{{ paging.per_page }}" selected>{{ paging.per_page }}</option>{% endif %}
       {% for size in paging.sizes %}
       <option value="{{ size }}" {{ 'selected' if paging.per_page == size else '' }}>{{ size }}</option>
       {% endfor %}

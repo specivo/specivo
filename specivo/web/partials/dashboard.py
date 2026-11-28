@@ -20,7 +20,7 @@ from specivo.models.user import User
 from specivo.services import dashboard_service as dash
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
 from specivo.web.pages.dashboard import MY_ISSUES_PAGING, _label_projects, activity_context, spend_context
-from specivo.web.pagination import Paging
+from specivo.web.pagination import Paging, clamp_to_last
 
 router = APIRouter(prefix="/partials/dashboard", tags=["web-partials"], include_in_schema=False)
 
@@ -40,6 +40,9 @@ async def my_issues_partial(
     today = datetime.date.today()
     scope = await dash.load_scope(db, user)
     my_issues, total = await dash.my_open_issues(db, scope, offset=paging.offset, limit=paging.limit)
+    if paging.past_end(total):
+        paging = clamp_to_last(paging, total)
+        my_issues, total = await dash.my_open_issues(db, scope, offset=paging.offset, limit=paging.limit)
     _label_projects(scope, my_issues)
     return get_templates().TemplateResponse(
         request,

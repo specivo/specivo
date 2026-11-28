@@ -270,7 +270,7 @@ The `pagination(total, paging, base_url, query)` macro in `components/macros.htm
 three-part bar:
 
 ```
-1–25 of 43 · Page 2 of 2          « 1 [2] »          Show [25 ▾]
+26–43 of 43 · Page 2 of 2          « 1 [2] »          Show [25 ▾]
 (info)                            (page links)       (page size)
 ```
 

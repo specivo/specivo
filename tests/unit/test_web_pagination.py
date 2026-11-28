@@ -57,7 +57,15 @@ def test_bounded_clamps_size_and_depth() -> None:
 
 @pytest.mark.parametrize(
     ("page", "per_page", "expected"),
-    [("", "", (1, 20)), ("3", "50", (3, 50)), ("0", "7", (1, 20)), ("x", "50", (1, 50)), ("999999999", "", (1, 20))],
+    [
+        ("", "", (1, 20)),
+        ("3", "50", (3, 50)),
+        ("0", "7", (1, 20)),
+        ("x", "50", (1, 50)),
+        ("999999999", "", (1, 20)),
+        ("²", "²", (1, 20)),
+        ("9" * 5000, "9" * 5000, (1, 20)),
+    ],
 )
 def test_paging_from_text_never_refuses(page: str, per_page: str, expected: tuple[int, int]) -> None:
     paging = paging_from_text(page, per_page, default=20, sizes=(20, 50))

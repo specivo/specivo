@@ -28,7 +28,7 @@ export function initPageSize() {
     /* Dashboard My Issues page-size select — uses htmx to swap the container */
     (function () {
         document.addEventListener('change', function (e) {
-            var sel = e.target.closest('[data-my-issues-limit]');
+            var sel = e.target.closest('[data-my-issues-per-page]');
             if (!sel) return;
             var limit = pageSize(sel.value);
             if (limit === null) return;
