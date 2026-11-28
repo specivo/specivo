@@ -247,8 +247,9 @@ When the session's AI usage has [measured agent time](reporting-ai-usage.md#meas
 session's usage in this project, under the rules of the issue's Time tab (see
 [Which number is which](../projects/time-tracking.md#which-number-is-which)). For a session that
 worked on one issue they are the numbers of that issue's Time tab with **This issue only**. With work
-activity it also shows **In tool runs**, the time inside tool runs, and **Outside tool runs**, the rest
-of the agent time: mostly the model thinking and writing. Usage on an issue you cannot see is never
+activity it also shows **Tool time**, the time inside tool runs, and **Outside tool runs, roughly**, the
+rest of the agent time: mostly the model thinking and writing. That last figure is rough (tool runs in
+parallel each count their own time) and is left out when some usage has no measured time. Usage on an issue you cannot see is never
 counted, and without access to the session's AI usage entries you see no block.
 
 When the [AI usage reporter](reporting-ai-usage.md#work-activity) sent a summary of the session's

@@ -29,6 +29,7 @@ from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSess
 from specivo.services.agent_session_usage import session_entries
 from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import AgentTimelineService
+from specivo.services.agent_work_summary import VisibleActivity
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import SecurityAuditService
@@ -146,13 +147,9 @@ async def get_agent_session(
     _entries, usage_total = await session_entries(db, current_user, agent_session, limit=1)
     activity = await _timeline.activity_for_session(db, current_user, project, agent_session)
     agent_time = await _agent_time.for_session(db, current_user, project, agent_session)
-    ids = {issue_id for issue_id in agent_time.by_issue if issue_id is not None}
-    if activity is not None:
-        ids |= {part.issue_id for part in activity.issues if part.issue_id is not None}
-    issue_keys: dict[int, str] = {}
-    if ids:
-        labels = await _timeline.issue_labels(db, current_user, ids)
-        issue_keys = {iid: key for iid, (key, _subject) in labels.items()}
+    labels = await _timeline.session_issue_labels(db, current_user, activity, agent_time.by_issue)
+    issue_keys = {iid: key for iid, (key, _subject) in labels.items()}
+    visible = VisibleActivity.of(activity, labels)
     await _audit.log_resource_viewed(
         db,
         user_id=current_user.id,
@@ -169,7 +166,7 @@ async def get_agent_session(
         hidden,
         usage_entry_count=usage_total,
         agent_time=session_agent_time_out(
-            agent_time, issue_keys, activity.totals.seconds if activity is not None else None
+            agent_time, issue_keys, visible.tool_seconds if visible is not None and visible.runs else None
         ),
         work_activity=session_work_activity_out(activity, issue_keys),
     )

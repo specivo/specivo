@@ -26,7 +26,7 @@ from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.user import UserFactory
-from tests.integration.agent_activity_world import activity, entry_of
+from tests.integration.agent_activity_world import activity, entry_of, span
 from tests.integration.agent_session_world import _usage
 from tests.integration.agent_timeline_world import TimelineWorld, build_timeline_world
 from tests.integration.test_agent_session_activity_web import _cookie, _count, _url
@@ -273,3 +273,59 @@ async def test_query_count_does_not_grow_with_entries_or_issues(
     many, html_many = await _count(client, db_session, _url(world), _cookie(w.manager))
     assert html_many.count('data-testid="activity-issue"') == 3
     assert many == few, f"{few} vs {many}"
+
+
+async def test_own_activity_on_a_hidden_issue_stays_out_of_the_measured_figures(
+    client: AsyncClient, db_session: AsyncSession, world: TimelineWorld
+) -> None:
+    """The reader's own activity on an issue they cannot see is listed as such, but never mixed into time figures."""
+    from specivo.models.agent_session import AgentSession
+    from specivo.services.api_key_service import ApiKeyService
+
+    w, dev = world.w, world.dev
+    now = utcnow()
+    key, _raw = await ApiKeyService().create_key(session=db_session, user_id=dev.id, name="ast-dev")
+    own = AgentSession(
+        api_key_id=key.id,
+        user_id=dev.id,
+        issue_id=w.pub.id,
+        client_type="mcp",
+        client_name="claude-code",
+        connection_hash="d" * 64,
+        external_session_id="ast-dev",
+        started_at=now - timedelta(minutes=40),
+        last_activity_at=now - timedelta(minutes=5),
+    )
+    db_session.add(own)
+    on_pub = _usage(dev, w.p, w.pub, "0.10", external_session_id="ast-dev")
+    _measure(on_pub, (30, 20))
+    on_hidden = _usage(dev, w.p, world.child_issue, "0.10", external_session_id="ast-dev")
+    _measure(on_hidden, (35, 25))
+    db_session.add_all([on_pub, on_hidden])
+    await db_session.flush()
+    db_session.add_all(
+        [
+            activity(on_pub, categories={"edit": {"count": 1, "seconds": 60}}),
+            activity(
+                on_hidden,
+                thread="h",
+                categories={"edit": {"count": 9, "seconds": 600}},
+                timeline=[span(200, 190, "edit")],
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    url = f"/projects/{w.p.key}/agent-sessions/{own.id}/"
+    resp = await client.get(url, cookies=_cookie(dev))
+    assert resp.status_code == 200, resp.text
+    html = resp.text
+    assert 'data-kind="hidden"' in html
+    assert _text(html, "as-agent-time-sum") == "10 min"
+    assert _text(html, "as-agent-time-tool") == "1 min"
+    assert _text(html, "as-agent-time-outside") == "9 min"
+    # The hidden issue's timeline (hours before the connection) does not move the header's window.
+    assert 'data-testid="as-connection-beyond"' not in html
+    api = (await client.get(f"/api/v1{url}", cookies=_cookie(dev))).json()
+    assert api["agent_time"]["tool_seconds"] == 60
+    assert api["agent_time"]["active_seconds"] == 600

@@ -134,8 +134,8 @@ An agent session's page shows more figures; only one of them is the agent's work
 |---|---|
 | **Started**, **Last activity**, **Ended** | The window of the session's connection to Specivo, not the work |
 | **Agent time (measured)**: **Wall clock** and **Agent time** | The measured agent time of the session's usage, by the rules above |
-| **In tool runs**, the chips and **Tool time** under *On the agent's machine* | Time inside tool runs only, without the model's thinking and writing |
-| **Outside tool runs** | The rest of the agent time: mostly the model thinking and writing |
+| **Tool time**, and the chips and times under *On the agent's machine* | Time inside tool runs only, without the model's thinking and writing |
+| **Outside tool runs, roughly** | The rest of the agent time: mostly the model thinking and writing |
 | The timeline bar | The reported active spans, thinking included; it can start before **Started** when the client session used more than one connection |
 
 An agent cannot see a clock, so what it logs by hand is a guess. When the reporter measures an

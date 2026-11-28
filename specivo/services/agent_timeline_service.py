@@ -35,7 +35,7 @@ at a time.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -739,6 +739,22 @@ class AgentTimelineService:
         block = AgentBlock(root=SessionNode(key=node_key(agent_session), rows=[agent_session]))
         found = await self.activity_for(session, user, project, [block], split_by_issue=True)
         return found.get(block.root.key)
+
+    async def session_issue_labels(
+        self,
+        session: AsyncSession,
+        user: User,
+        activity: BlockActivity | None,
+        measured_issue_ids: Iterable[int | None] = (),
+    ) -> dict[int, tuple[str, str]]:
+        """:meth:`issue_labels` of the issues of a session's activity split and of *measured_issue_ids*.
+
+        One query, none when no issue is involved.
+        """
+        keys = {issue_id for issue_id in measured_issue_ids if issue_id is not None}
+        if activity is not None:
+            keys |= {part.issue_id for part in activity.issues if part.issue_id is not None}
+        return await self.issue_labels(session, user, keys) if keys else {}
 
     async def issue_labels(self, session: AsyncSession, user: User, issue_ids: set[int]) -> dict[int, tuple[str, str]]:
         """``{issue id: (display key, subject)}`` of the issues in *issue_ids* that *user* may see (one query)."""
