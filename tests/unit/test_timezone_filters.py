@@ -84,6 +84,13 @@ class TestLocaltime:
         # EDT is UTC-4 in April
         assert _localtime(dt, "America/New_York") == "2026-04-09 19:24"
 
+    def test_seconds_on_request_only(self):
+        from specivo.web.deps import _localtime
+
+        dt = datetime(2026, 4, 9, 23, 24, 7, 900000, tzinfo=UTC)
+        assert _localtime(dt, "Asia/Bangkok", seconds=True) == "2026-04-10 06:24:07"
+        assert _localtime(dt, "Asia/Bangkok") == "2026-04-10 06:24"
+
 
 @pytest.mark.unit
 class TestLocaldt:

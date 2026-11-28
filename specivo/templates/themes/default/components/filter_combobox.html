@@ -52,8 +52,13 @@
    input_id  id of the text field, for a visible <label for>
    text_value the text field's starting text (e.g. what was typed and matched nothing)
    described_by id of an element describing the field (e.g. that message)
+   scope_field  name of another field of the same form whose value is sent
+                with each search (suggestions follow it)
+   scope_param  the query parameter scope_field is sent as (default "project")
+   value_key    kind "user": the user field submitted (default "id"; "login"
+                keeps readable logins in the URL)
 #}
-{% macro filter_combobox(name, label, placeholder, endpoint, kind, chip=none, specials=[], project_key='', text_name='', input_id='', text_value='', described_by='') %}
+{% macro filter_combobox(name, label, placeholder, endpoint, kind, chip=none, specials=[], project_key='', text_name='', input_id='', text_value='', described_by='', scope_field='', scope_param='', value_key='') %}
 {% set list_id = "sp-filter-" ~ name ~ "-list" %}
 {% if chip %}
 <span class="sp-filter-chip" data-filter-chip="{{ name }}">
@@ -79,7 +84,10 @@
        listId: {{ list_id | tojson }},
        specials: {{ specials | tojson }},
        projectKey: {{ project_key | tojson }}{% if text_value %},
-       value: {{ text_value | tojson }}{% endif %}
+       value: {{ text_value | tojson }}{% endif %}{% if scope_field %},
+       scopeField: {{ scope_field | tojson }},
+       scopeParam: {{ (scope_param or 'project') | tojson }}{% endif %}{% if value_key %},
+       valueKey: {{ value_key | tojson }}{% endif %}
      })'>
   <input type="text"
          {% if text_name %}name="{{ text_name }}" {% endif %}{% if input_id %}id="{{ input_id }}" {% endif %}{% if text_value %}value="{{ text_value }}" {% endif %}{% if described_by %}aria-describedby="{{ described_by }}" aria-invalid="true" {% endif %}class="filter-select sp-filter-combo-input"
