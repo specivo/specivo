@@ -799,13 +799,22 @@ def _writes(statements: list[str]) -> list[str]:
     return [s for s in statements if s.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))]
 
 
-async def _settle(db: AsyncSession, w: World, order: list[str]) -> None:
-    """Rebuild the sessions in *order*, then as the queue would until nothing changes; a last round writes nothing."""
-    for _round in range(3):
-        for external in order:
-            await _svc.rebuild(db, w.agent.id, external)
+async def _settle(db: AsyncSession, w: World, order: list[str], everyone: list[str] | None = None) -> None:
+    """Rebuild the sessions in *order* (those whose data came in), then the ones those rebuilds queue,
+    until the queue is empty; then a rebuild of *everyone* (default *order*) writes nothing."""
+    seen = len(pending_rebuilds(db))
+    queue = list(order)
+    for _step in range(30):
+        if not queue:
+            break
+        external = queue.pop(0)
+        await _svc.rebuild(db, w.agent.id, external)
+        queued = pending_rebuilds(db)[seen:]
+        seen += len(queued)
+        queue += [e for user_id, e in queued if user_id == w.agent.id and e not in queue]
+    assert queue == []
     with _statements(db) as statements:
-        for external in order:
+        for external in everyone or order:
             await _svc.rebuild(db, w.agent.id, external)
     assert _writes(statements) == []
 
@@ -833,7 +842,9 @@ async def test_a_parent_and_its_child_on_one_connection_match_the_parent(
     assert child_link.via_usage and not child_link.via_mark
 
 
-async def test_a_child_built_before_its_parent_queues_the_parent(db_session: AsyncSession, world: World) -> None:
+async def test_a_child_built_before_its_parents_row_blocks_until_the_parent_is_built(
+    db_session: AsyncSession, world: World
+) -> None:
     window = await _window(db_session, world)
     await _mark(db_session, window, world.issues[0], 5)
     await _entry(db_session, world, world.issues[0], session_id=PARENT, start=0, end=900)
@@ -841,11 +852,88 @@ async def test_a_child_built_before_its_parent_queues_the_parent(db_session: Asy
 
     await _svc.rebuild(db_session, world.agent.id, CHILD)
 
-    # The mark is the parent's: the child does not take the window, and the parent is queued to.
+    # The parent has no row yet (its own data queued it): the child does not take the window meanwhile.
     assert await _connections(db_session, window) == {(None, "origin", 0)}
-    assert (world.agent.id, PARENT) in pending_rebuilds(db_session)
     await _svc.rebuild(db_session, world.agent.id, PARENT)
     assert await _connections(db_session, window) == {(PARENT, "marks", 1)}
+
+
+async def test_new_child_evidence_queues_the_ancestor_that_owns_the_window(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _entry(db_session, world, world.issues[0], session_id=PARENT, start=0, end=900)
+    await _entry(db_session, world, world.issues[0], session_id=CHILD, start=3, end=600, parent=PARENT)
+    await _settle(db_session, world, [PARENT, CHILD])
+    assert await _connections(db_session, window) == {(PARENT, "marks", 1)}
+
+    # A later mark only the child explains: the window's owner stays the parent, whose share grows.
+    await _mark(db_session, window, world.issues[1], 1500)
+    await _entry(db_session, world, world.issues[1], session_id=CHILD, start=1490, end=1800, parent=PARENT, model="m2")
+    await _settle(db_session, world, [CHILD], [PARENT, CHILD])
+
+    assert await _connections(db_session, window) == {(PARENT, "marks", 2)}
+    parent = await _main(db_session, world.agent, PARENT)
+    assert parent is not None and parent.last_activity_at >= _at(1500)
+    assert (await _links(db_session, parent))[world.issues[1].id].via_mark
+
+
+async def test_two_siblings_at_different_times_match_their_parent(db_session: AsyncSession, world: World) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _mark(db_session, window, world.issues[1], 1500)
+    await _entry(db_session, world, world.issues[2], session_id=PARENT, start=5000, end=5600)
+    await _entry(db_session, world, world.issues[0], session_id=CHILD, start=3, end=600, parent=PARENT)
+    await _entry(db_session, world, world.issues[1], session_id=SIBLING, start=1490, end=1800, parent=PARENT)
+
+    await _settle(db_session, world, [SIBLING, PARENT, CHILD])
+
+    assert await _connections(db_session, window) == {(PARENT, "marks", 2)}
+
+
+async def test_siblings_of_a_parent_without_data_stay_connection_only(db_session: AsyncSession, world: World) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _entry(db_session, world, world.issues[0], session_id=CHILD, start=3, end=600, parent=PARENT)
+    await _entry(db_session, world, world.issues[0], session_id=SIBLING, start=0, end=700, parent=PARENT)
+
+    await _settle(db_session, world, [CHILD, SIBLING], [CHILD, SIBLING, PARENT])
+
+    # The parent is only a name the children give: no row of its own, so no owner of the window.
+    assert await _connections(db_session, window) == {(None, "origin", 0)}
+    assert await _main(db_session, world.agent, PARENT) is None
+
+
+async def test_a_child_that_names_another_parent_later_unmatches_the_first(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _entry(db_session, world, world.issues[0], session_id=PARENT, start=0, end=900)
+    await _entry(db_session, world, world.issues[0], session_id=CHILD, start=3, end=600, parent=PARENT)
+    await _settle(db_session, world, [CHILD, PARENT])
+    assert await _connections(db_session, window) == {(PARENT, "marks", 1)}
+
+    # A newer entry of the child names another parent: parent and child are two trees now.
+    await _entry(db_session, world, world.issues[2], session_id=CHILD, start=2000, end=2100, parent=S2, model="m2")
+    await _settle(db_session, world, [CHILD], [CHILD, PARENT])
+
+    assert await _connections(db_session, window) == {(None, "origin", 0)}
+
+
+async def test_a_parent_of_another_tool_does_not_take_its_childrens_window(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _entry(db_session, world, world.issues[2], session_id=PARENT, start=5000, end=5600, tool="codex")
+    await _entry(db_session, world, world.issues[0], session_id=CHILD, start=3, end=600, parent=PARENT)
+    await _entry(db_session, world, world.issues[0], session_id=SIBLING, start=0, end=700, parent=PARENT)
+
+    await _settle(db_session, world, [PARENT, CHILD, SIBLING])
+
+    assert await _connections(db_session, window) == {(None, "origin", 0)}
 
 
 async def test_two_siblings_on_one_connection_match_their_parent(db_session: AsyncSession, world: World) -> None:
@@ -948,14 +1036,15 @@ async def test_session_tree_common_ancestor() -> None:
 
 async def test_match_windows_resolves_within_one_tree() -> None:
     prefixes = ("claude-code", "codex")
-    tree = SessionTree({"c1": "p", "c2": "p", "o": None}, {"p": "codex"})
+    names = {1: "claude-code", 2: "claude-code", 3: "claude-code"}
+    tree = SessionTree({"c1": "p", "c2": "p", "o": None}, {"p": "claude-code"})
     matches = match_windows(
         [
             # Window 1: parent and child at once, then the child alone: all to the parent.
             _ev(1, 10, 0, "p"),
             _ev(1, 10, 0, "c1"),
             _ev(1, 11, 600, "c1"),
-            # Window 2: two siblings at once; their parent's row is of another tool: blocked.
+            # Window 2: two siblings at once: their parent.
             _ev(2, 10, 0, "c1"),
             _ev(2, 10, 0, "c2"),
             # Window 3: a child and a session of another tree at once block the tree, also its own mark.
@@ -963,13 +1052,14 @@ async def test_match_windows_resolves_within_one_tree() -> None:
             _ev(3, 10, 0, "o"),
             _ev(3, 11, 600, "c2"),
         ],
-        {1: "claude-code", 2: "claude-code", 3: "claude-code"},
+        names,
         prefixes,
         tree,
     )
-    assert set(matches) == {1}
+    assert set(matches) == {1, 2}
     assert dict(matches[1].sessions) == {"p": frozenset({(10, _at(0)), (11, _at(600))})}
-    siblings = match_windows(
-        [_ev(2, 10, 0, "c1"), _ev(2, 10, 0, "c2")], {2: "claude-code"}, prefixes, SessionTree({"c1": "p", "c2": "p"})
-    )
-    assert dict(siblings[2].sessions) == {"p": frozenset({(10, _at(0))})}
+    assert dict(matches[2].sessions) == {"p": frozenset({(10, _at(0))})}
+    siblings = [_ev(2, 10, 0, "c1"), _ev(2, 10, 0, "c2")]
+    # A parent of another tool, or one without a row (no tool known), owns nothing it has no evidence for.
+    assert match_windows(siblings, names, prefixes, SessionTree({"c1": "p", "c2": "p"}, {"p": "codex"})) == {}
+    assert match_windows(siblings, names, prefixes, SessionTree({"c1": "p", "c2": "p"})) == {}

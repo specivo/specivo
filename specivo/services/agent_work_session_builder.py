@@ -457,7 +457,7 @@ class SessionTree:
         """*external_session_id* and its ancestors, nearest first; ``None`` when the chain loops or is too deep."""
         chain = [external_session_id]
         while (parent := self.parents.get(chain[-1])) is not None:
-            if parent in chain or len(chain) > MAX_TREE_DEPTH:
+            if parent in chain or len(chain) >= MAX_TREE_DEPTH:
                 return None
             chain.append(parent)
         return tuple(chain)
@@ -505,9 +505,11 @@ def match_windows(
     matched to sessions of one tree all go to their lowest common ancestor;
     a window whose marks match different trees at different times is matched
     to one session of each (several conversations over one connection).
-    Evidence of another AI tool than the window's client is ignored, and an
-    ancestor that only the tree names (no evidence of its own) of another
-    tool blocks the instant. Windows without a match are left out.
+    Evidence of another AI tool than the window's client is ignored. An
+    ancestor that only the tree names (no evidence of its own) must have a
+    main row whose tool is the window's client's: one without a row yet, or
+    of another tool, blocks its tree from the window like a mark of two
+    trees. Windows without a match are left out.
     """
     tree = tree or SessionTree()
     explained: dict[tuple[int, int, datetime], set[str]] = {}
@@ -518,12 +520,11 @@ def match_windows(
 
     def owner_of(window_id: int, sessions: set[str]) -> str | None:
         owner = tree.common_ancestor(sessions)
-        # An ancestor only the tree names has no evidence of its own: its row's tool must fit the window.
-        if (
-            owner is not None
-            and owner not in sessions
-            and other_tool(client_names.get(window_id), tree.tools.get(owner), tool_prefixes)
-        ):
+        if owner is None or owner in sessions:
+            return owner
+        # An ancestor only the tree names has no evidence of its own: it needs a row whose tool fits the window.
+        tool = tree.tools.get(owner)
+        if tool is None or other_tool(client_names.get(window_id), tool, tool_prefixes):
             return None
         return owner
 

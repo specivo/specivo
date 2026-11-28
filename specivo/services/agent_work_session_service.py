@@ -31,6 +31,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Integer,
+    String,
     and_,
     case,
     cast,
@@ -52,7 +53,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import set_committed_value
-from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
@@ -734,7 +734,7 @@ class _ClientSessionRebuild:
             evidence, {c.source.id: c.source.client_name for c in candidates.values()}, _tool_prefixes(), tree
         )
         matched = {wid: match for wid, match in matches.items() if self.external in match.sessions}
-        self._queue_others(candidates, matches)
+        self._queue_others(candidates, matches, evidence, tree)
         windows = declaring + [
             replace(candidates[wid].source, shared=len(matched[wid].sessions) > 1) for wid in sorted(matched)
         ]
@@ -916,27 +916,37 @@ class _ClientSessionRebuild:
         main_rows = and_(AgentWorkSession.user_id == self.user_id, AgentWorkSession.thread.is_(None))
         # The main rows below this session, at any depth, by the parent each names (``UNION`` ends a loop).
         below = (
-            select(AgentWorkSession.external_session_id.label("external"))
+            select(
+                AgentWorkSession.external_session_id.label("external"),
+                AgentWorkSession.started_at.label("started_at"),
+                AgentWorkSession.last_activity_at.label("last_activity_at"),
+            )
             .where(main_rows, AgentWorkSession.parent_external_session_id == self.external)
             .cte("below", recursive=True)
         )
         child = aliased(AgentWorkSession)
         below = below.union(
-            select(child.external_session_id).where(
+            select(child.external_session_id, child.started_at, child.last_activity_at).where(
                 child.user_id == self.user_id,
                 child.thread.is_(None),
                 child.parent_external_session_id == below.c.external,
             )
         )
-        descendant = aliased(AgentWorkSession)
-        near_descendant = exists(
-            select(literal_column("1")).where(
-                descendant.user_id == self.user_id,
-                descendant.thread.is_(None),
-                descendant.external_session_id.in_(select(below.c.external)),
-                descendant.started_at - MARK_MATCH_SLACK <= AgentSession.last_activity_at,
-                descendant.last_activity_at + MARK_MATCH_SLACK >= AgentSession.started_at,
-            )
+        # The envelope of the spans below (evaluated once; NULL, so false, when nothing is below) keeps the
+        # per-window probe of ``below`` to the windows that can be near one of them.
+        below_from = select(func.min(below.c.started_at) - MARK_MATCH_SLACK).scalar_subquery()
+        below_to = select(func.max(below.c.last_activity_at) + MARK_MATCH_SLACK).scalar_subquery()
+        near_descendant = and_(
+            AgentSession.started_at <= below_to,
+            AgentSession.last_activity_at >= below_from,
+            exists(
+                select(literal_column("1"))
+                .select_from(below)
+                .where(
+                    below.c.started_at - MARK_MATCH_SLACK <= AgentSession.last_activity_at,
+                    below.c.last_activity_at + MARK_MATCH_SLACK >= AgentSession.started_at,
+                )
+            ),
         )
         if span is not None:
             lo, hi = span[0] - MARK_MATCH_SLACK, span[1] + MARK_MATCH_SLACK
@@ -1055,18 +1065,17 @@ class _ClientSessionRebuild:
         found = union_all(by_usage, by_activity).cte("found")
         # The main rows of the sessions that explain a mark, and of the parent this session names, and
         # every main row above them by the parent each names (``UNION`` ends a loop).
-        starts: list[ColumnElement[bool]] = [
-            AgentWorkSession.external_session_id.in_(select(found.c.external_session_id))
-        ]
+        # One ``IN`` over a union (not an ``OR``), so the seed can use the identity index.
+        seeds: Any = select(found.c.external_session_id)
         if parent is not None:
-            starts.append(AgentWorkSession.external_session_id == parent)
+            seeds = union(seeds, select(literal(parent, String)))
         up = (
             select(
                 AgentWorkSession.external_session_id.label("external"),
                 AgentWorkSession.parent_external_session_id.label("parent"),
                 AgentWorkSession.tool_slug.label("tool"),
             )
-            .where(main_rows, or_(*starts))
+            .where(main_rows, AgentWorkSession.external_session_id.in_(seeds))
             .cte("up", recursive=True)
         )
         above = aliased(AgentWorkSession)
@@ -1119,14 +1128,30 @@ class _ClientSessionRebuild:
                 evidence.append(MarkEvidence(row.id, row.issue_id, row.at, row.external_session_id, row.tool_slug))
         return candidates, evidence, SessionTree(parents, tools)
 
-    def _queue_others(self, candidates: dict[int, _Candidate], matches: dict[int, WindowMatch]) -> None:
+    def _queue_others(
+        self,
+        candidates: dict[int, _Candidate],
+        matches: dict[int, WindowMatch],
+        evidence: list[MarkEvidence],
+        tree: SessionTree,
+    ) -> None:
         """Queue the rebuild of every other client session whose stored match to a candidate is no longer right.
 
         This rebuild writes only its own session's connections; another
         session gains or loses a window in its own rebuild, which reaches the
         same answer (the match is a function of the window's marks and the
-        account's data, not of which session asks).
+        account's data, not of which session asks). An ancestor that owns a
+        window this session's evidence explains is queued too: its share
+        (marks, span, evidence) may have changed although the window's set
+        of sessions did not.
         """
+        ancestors = set(tree.chain(self.external) or ()) - {self.external}
+        if ancestors:
+            mine = {item.window_id for item in evidence if item.external_session_id == self.external}
+            for window_id in sorted(mine):
+                match = matches.get(window_id)
+                for owner in sorted(set(match.sessions) & ancestors if match is not None else ()):
+                    queue_rebuild(self.db, self.user_id, owner)
         for window_id, candidate in candidates.items():
             match = matches.get(window_id)
             wanted = set(match.sessions) if match is not None else set()
