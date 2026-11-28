@@ -285,11 +285,49 @@ also works as a page of its own, `/issue/{key}/agents/`.
 
 The REST API has the same list: `GET /api/v1/issues/{key}/agent-sessions/` returns a paginated list
 (`offset`, `limit` up to 50, `sub=true` to include sub-issues) with each session's ids, account,
-client, state, counters, subagent ids and, for readers who may see AI usage, its `cost`.
+client, state, counters, subagent ids and, for readers who may see AI usage, its `cost`. Its
+`work_activity` holds the same numbers as the **On the agent's machine** section (`totals`, `threads`
+with their `days`, and the `timeline`), or is `null` when there is none you may read.
 
 The session's issue is a hint for attributing AI usage to an issue (`specivo_log_ai_usage` without
 an issue or project uses it, when the account may log usage there); it grants nothing. Nothing about
 the prompts or the conversation is stored.
+
+#### Work on the agent's machine
+
+The steps above come from Specivo's own audit log, so they are only the calls the agent made to
+Specivo. The work itself (reading and editing files, running commands and tests, committing) happens
+on the agent's machine. When the [AI usage reporter](reporting-ai-usage.md#work-activity) sends a
+summary of it, the block has two sections, kept apart because they come from different places:
+
+- **In Specivo**: the steps, unchanged, as Specivo recorded them;
+- **On the agent's machine**, *reported by the ai-usage reporter*: what the reporter summarised for
+  the session's usage.
+
+The second section shows:
+
+- **chips** per kind of tool run (Read, Search, Edit, Shell, Tests, Git, Web, Subagents, MCP,
+  Other) with the number of runs and their time;
+- **files changed** with lines added and removed, **test runs** with failures, and **subagents
+  spawned**. Over several days or threads, "files changed" becomes **file edits by day and thread**
+  (a file edited on two days counts twice), unless every record names all its files, in which case
+  distinct paths are counted;
+- a **timeline bar** from the start of the session to its last activity, coloured by the kind of
+  work in each span; **Timeline as a list** gives the same spans as text;
+- one entry per **thread**: the main thread and each subagent, with its numbers and, for a thread
+  reported over several days, one row per day;
+- with the `names` level: **Commands** (name, runs, failures; never arguments), **MCP servers** and
+  **Files** (repository-relative path, edits, lines). The first 20 files are listed, **Show all**
+  opens the rest; files outside the repository or with secret-looking names are only counted;
+- with the `commits` level: **Commits** with the short SHA (the full one on hover), branch, subject
+  and time. They are shown here only; nothing is added to the issue's `commits` metadata.
+
+Names, paths and subjects are shown as plain text and never as links. You see the activity of the
+usage entries you may read under the [AI usage](../projects/ai-usage.md) rules (your own entries,
+or others' with **View AI usage** and the right AI usage visibility, never entries of issues you
+cannot see), so two managers can see different numbers for the same block. A block whose session
+sent no summary shows the steps only. A session that the reporter saw but that never connected to
+Specivo has no block, so its activity is not shown on the tab.
 
 ## File uploads go through the REST API
 

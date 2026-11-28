@@ -59,6 +59,45 @@
 .sp-agent-child { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-md); font-size: var(--sp-font-size-sm); }
 .sp-agent-block-foot { font-size: var(--sp-font-size-sm); }
 
+/* Issue > Agents tab: the two sources of a block, the audit steps ("In Specivo") and the reporter's work
+   activity ("On the agent's machine"). Category colours come from the theme's chart and status palette. */
+.sp-agent-source { display: flex; flex-direction: column; gap: var(--sp-space-sm); min-width: 0; }
+.sp-agent-source-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-md); }
+.sp-agent-source-title { font-size: var(--sp-font-size-sm); font-weight: 600; margin: 0; text-transform: uppercase; letter-spacing: 0.04em; color: var(--sp-text-secondary); }
+.sp-agent-activity { padding-top: var(--sp-space-md); border-top: 1px dashed var(--sp-border-strong); }
+.sp-agent-activity-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); list-style: none; margin: 0; padding: 0; }
+.sp-agent-activity-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--sp-space-sm); border-radius: 999px; background: var(--sp-bg-page); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-agent-activity-swatch { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.sp-agent-activity-added { color: var(--sp-success); font-variant-numeric: tabular-nums; }
+.sp-agent-activity-removed { color: var(--sp-danger); font-variant-numeric: tabular-nums; }
+.sp-agent-activity-failed { color: var(--sp-danger); }
+.sp-agent-activity-bar { position: relative; height: 8px; border-radius: 4px; background: var(--sp-bg-page); border: 1px solid var(--sp-border); overflow: hidden; }
+.sp-agent-activity-seg { position: absolute; top: 0; bottom: 0; }
+.sp-agent-activity-more > summary { cursor: pointer; font-size: var(--sp-font-size-sm); color: var(--sp-text-link); }
+.sp-agent-activity-spans { margin: var(--sp-space-xs) 0 0; padding-left: var(--sp-space-xl); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); max-height: 16rem; overflow-y: auto; }
+.sp-agent-activity-list { min-width: 0; }
+.sp-agent-activity-list-title { font-size: var(--sp-font-size-xs); font-weight: 600; margin: 0 0 2px; color: var(--sp-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.sp-agent-activity-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--sp-font-size-sm); }
+.sp-agent-activity-name, .sp-agent-activity-path { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); overflow-wrap: anywhere; word-break: break-word; }
+.sp-agent-activity-branch { font-size: var(--sp-font-size-xs); padding: 0 6px; border-radius: 4px; background: var(--sp-bg-page); overflow-wrap: anywhere; }
+.sp-agent-activity-subject { overflow-wrap: anywhere; }
+.sp-agent-threads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-space-xs); }
+.sp-agent-thread { border: 1px solid var(--sp-border); border-radius: 6px; padding: var(--sp-space-xs) var(--sp-space-sm); }
+.sp-agent-thread > summary, .sp-agent-thread-line { font-size: var(--sp-font-size-sm); overflow-wrap: anywhere; }
+.sp-agent-thread > summary { cursor: pointer; }
+.sp-agent-thread-body { display: flex; flex-direction: column; gap: var(--sp-space-sm); padding: var(--sp-space-sm) 0 var(--sp-space-xs); }
+.sp-agent-thread-days td, .sp-agent-thread-days th { font-size: var(--sp-font-size-xs); }
+.sp-agent-cat--read { background: var(--sp-chart-2); }
+.sp-agent-cat--search { background: var(--sp-chart-6); }
+.sp-agent-cat--edit { background: var(--sp-chart-1); }
+.sp-agent-cat--shell { background: var(--sp-chart-4); }
+.sp-agent-cat--test { background: var(--sp-chart-3); }
+.sp-agent-cat--git { background: var(--sp-chart-5); }
+.sp-agent-cat--web { background: var(--sp-chart-7); }
+.sp-agent-cat--subagent { background: var(--sp-status-new); }
+.sp-agent-cat--mcp { background: var(--sp-notif-change); }
+.sp-agent-cat--other { background: var(--sp-chart-8); }
+
 /* ADR-0005: at 768px and below the block header stacks. */
 @media (max-width: 768px) {
   .sp-agent-block { padding: var(--sp-space-md); }

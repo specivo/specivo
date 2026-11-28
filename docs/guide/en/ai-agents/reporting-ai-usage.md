@@ -202,6 +202,36 @@ counts only the entries they may read, and never entries of issues they cannot s
 [AI spend reports](../projects/ai-spend-reports.md#agent-hours-and-wall-clock) show both numbers
 for every row and the totals.
 
+## Work activity
+
+Next to usage, the reporter can send a summary of what the agent did on its own machine: tool runs
+and their time by kind (read, search, edit, shell, tests, git, web, subagents, MCP, other), files
+and lines changed, test runs and failures, subagents started and a timeline of the active spans,
+one record per session, thread, UTC day and issue. Specivo shows it on the issue's
+[Agents tab](capabilities.md#work-on-the-agents-machine), in the block of the session, and nowhere
+else: not on the Time or AI usage tabs, not in spend reports. It is not part of measured agent
+time.
+
+Each record names its **privacy level**, which the reporter's configuration chooses per repository:
+
+| Level | Adds |
+|---|---|
+| `counts` (the reporter's default) | Counts, durations, line totals and the labelled timeline. No names. |
+| `names` | Command names without arguments, MCP server names, repository-relative file paths, the subagent type. |
+| `commits` | SHAs, branches and subject lines of the commits made in the record's time. |
+
+Prompts, model output, file contents, diffs, command arguments, environment variables, absolute
+paths and tool output are never sent at any level. Specivo rejects a record that carries anything
+above its level.
+
+The records go to `POST /api/v1/agent-activity/ingest` with the same key as the usage, after the
+usage: each one names, as `usage_key`, the `idempotency_key` of a usage record of the same session
+and day, and is deleted with that entry. Who may read a record follows that entry: the activity of
+an entry you may not read, or of an issue you cannot see, is never shown to you. Commit SHAs stay
+on the Agents tab; they are not written to the issue's `commits` metadata. The published contract,
+with schemas and examples, is in the repository under `docs/contracts/agent-activity/v1/`; a server
+that answers `GET /api/v1/agent-activity/ingest` with 404 takes no activity.
+
 ## Reporting for teammates
 
 One shared account can report for a whole team with `"on_behalf_of": "<login>"` on each

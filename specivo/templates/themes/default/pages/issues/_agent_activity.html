@@ -1,0 +1,178 @@
+{#
+  "On the agent's machine": the work activity a block's reporter sent (issue_agents.py, _activity_view).
+  A second source next to the steps, never merged with them. Every name (command, MCP server, file path,
+  branch, commit subject, subagent type) is printed as escaped text and is never a link or a link target.
+
+  Context: `a` (the block's activity view), `b` (the block), user.
+#}
+{% macro category_label(category) -%}
+{% if category == "read" %}{% trans %}Read{% endtrans %}
+{%- elif category == "search" %}{% trans %}Search{% endtrans %}
+{%- elif category == "edit" %}{% trans %}Edit{% endtrans %}
+{%- elif category == "shell" %}{% trans %}Shell{% endtrans %}
+{%- elif category == "test" %}{% trans %}Tests{% endtrans %}
+{%- elif category == "git" %}{% trans %}Git{% endtrans %}
+{%- elif category == "web" %}{% trans %}Web{% endtrans %}
+{%- elif category == "subagent" %}{% trans %}Subagents{% endtrans %}
+{%- elif category == "mcp" %}{% trans %}MCP{% endtrans %}
+{%- else %}{% trans %}Other{% endtrans %}{% endif %}
+{%- endmacro %}
+
+{% macro numbers(t, testid="") -%}
+<ul class="sp-agent-counters sp-agent-activity-numbers"{% if testid %} data-testid="{{ testid }}"{% endif %}>
+  <li data-testid="activity-files">
+    <span class="sp-agent-counter-value">{{ t.files_changed }}</span>
+    {% if t.files_distinct %}{% trans count=t.files_changed %}file changed{% pluralize %}files changed{% endtrans %}{% else %}{% trans %}file edits by day and thread{% endtrans %}{% endif %}
+    (<span class="sp-agent-activity-added">+{{ t.lines_added }}</span> <span class="sp-agent-activity-removed">−{{ t.lines_removed }}</span>)
+  </li>
+  <li data-testid="activity-tests">
+    <span class="sp-agent-counter-value">{{ t.test_runs }}</span> {% trans count=t.test_runs %}test run{% pluralize %}test runs{% endtrans %}
+    {%- if t.test_runs_failed %}, <span class="sp-agent-activity-failed">{% trans count=t.test_runs_failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %}</span>{% endif %}
+  </li>
+  <li data-testid="activity-subagents"><span class="sp-agent-counter-value">{{ t.subagents_spawned }}</span> {% trans count=t.subagents_spawned %}subagent spawned{% pluralize %}subagents spawned{% endtrans %}</li>
+</ul>
+{%- endmacro %}
+
+{% macro chips(t) -%}
+{% if t.categories %}
+<ul class="sp-agent-activity-chips" aria-label="{{ _('Tool runs by kind') }}" data-testid="activity-chips">
+  {% for c in t.categories %}
+  <li class="sp-agent-activity-chip" data-testid="activity-chip" data-category="{{ c.category }}">
+    <span class="sp-agent-activity-swatch sp-agent-cat--{{ c.category }}" aria-hidden="true"></span>
+    {{ category_label(c.category) }} <span class="sp-agent-counter-value">{{ c.count }}</span> · {{ c.duration }}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{%- endmacro %}
+
+{% macro names(t) -%}
+{% if t.commands %}
+<div class="sp-agent-activity-list" data-testid="activity-commands">
+  <h5 class="sp-agent-activity-list-title">{% trans %}Commands{% endtrans %}</h5>
+  <ul>
+    {% for c in t.commands %}<li><code class="sp-agent-activity-name">{{ c.name }}</code> {% trans count=c.count %}{{ count }} run{% pluralize %}{{ count }} runs{% endtrans %}{% if c.failed %}, <span class="sp-agent-activity-failed">{% trans count=c.failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %}</span>{% endif %}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% if t.mcp_servers %}
+<div class="sp-agent-activity-list" data-testid="activity-mcp">
+  <h5 class="sp-agent-activity-list-title">{% trans %}MCP servers{% endtrans %}</h5>
+  <ul>
+    {% for m in t.mcp_servers %}<li><code class="sp-agent-activity-name">{{ m.server }}</code> {% trans count=m.count %}{{ count }} call{% pluralize %}{{ count }} calls{% endtrans %} · {{ m.duration }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% if t.files_total or t.files_outside %}
+<div class="sp-agent-activity-list" data-testid="activity-file-list">
+  <h5 class="sp-agent-activity-list-title">{% trans %}Files{% endtrans %}</h5>
+  {% if t.files_total %}
+  <ul>
+    {% for f in t.files_shown %}<li data-testid="activity-file"><code class="sp-agent-activity-path">{{ f.path }}</code> <span class="sp-text-muted-xs">{% trans count=f.edits %}{{ count }} edit{% pluralize %}{{ count }} edits{% endtrans %}, <span class="sp-agent-activity-added">+{{ f.added }}</span> <span class="sp-agent-activity-removed">−{{ f.removed }}</span></span></li>{% endfor %}
+  </ul>
+  {% if t.files_more %}
+  <details class="sp-agent-activity-more" data-testid="activity-files-more">
+    <summary>{% trans total=t.files_total %}Show all {{ total }} files{% endtrans %}</summary>
+    <ul>
+      {% for f in t.files_more %}<li data-testid="activity-file"><code class="sp-agent-activity-path">{{ f.path }}</code> <span class="sp-text-muted-xs">{% trans count=f.edits %}{{ count }} edit{% pluralize %}{{ count }} edits{% endtrans %}, <span class="sp-agent-activity-added">+{{ f.added }}</span> <span class="sp-agent-activity-removed">−{{ f.removed }}</span></span></li>{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% endif %}
+  {% if t.files_outside %}<p class="sp-text-muted-xs">{% trans count=t.files_outside %}{{ count }} more file outside the repository or with a secret-looking name, not named{% pluralize %}{{ count }} more files outside the repository or with secret-looking names, not named{% endtrans %}</p>{% endif %}
+</div>
+{% endif %}
+{% if t.commits %}
+<div class="sp-agent-activity-list" data-testid="activity-commits">
+  <h5 class="sp-agent-activity-list-title">{% trans %}Commits{% endtrans %}</h5>
+  <ul>
+    {% for c in t.commits %}
+    <li data-testid="activity-commit">
+      <code class="sp-agent-activity-name" title="{{ c.sha }}">{{ c.short }}</code>
+      {% if c.branch %}<span class="sp-agent-activity-branch">{{ c.branch }}</span>{% endif %}
+      <span class="sp-agent-activity-subject">{{ c.subject or "–" }}</span>
+      {% if c.committed_at %}<span class="sp-text-muted-xs">{{ c.committed_at | localdt(user.timezone) }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{%- endmacro %}
+
+<section class="sp-agent-source sp-agent-activity" data-testid="agent-activity" aria-labelledby="agent-activity-{{ b.id }}">
+  <div class="sp-agent-source-head">
+    <h4 class="sp-agent-source-title" id="agent-activity-{{ b.id }}">{% trans %}On the agent's machine{% endtrans %}</h4>
+    <span class="sp-text-muted-xs">{% trans %}reported by the ai-usage reporter{% endtrans %}</span>
+  </div>
+
+  {{ chips(a.totals) }}
+  {{ numbers(a.totals, "activity-totals") }}
+
+  {% if a.segments %}
+  <div class="sp-agent-activity-bar" role="img" data-testid="activity-bar"
+       aria-label="{% trans start=a.axis_start | localdt(user.timezone), end=a.axis_end | localdt(user.timezone) %}Timeline of the work from {{ start }} to {{ end }}, coloured by kind; listed below{% endtrans %}">
+    {% for s in a.segments %}<span class="sp-agent-activity-seg sp-agent-cat--{{ s.category }}" style="{{ s.style }}"></span>{% endfor %}
+  </div>
+  <details class="sp-agent-activity-more" data-testid="activity-spans">
+    <summary>{% trans count=a.segments | length %}Timeline as a list ({{ count }} span){% pluralize %}Timeline as a list ({{ count }} spans){% endtrans %}</summary>
+    <ol class="sp-agent-activity-spans">
+      {% for s in a.spans_listed %}<li>{{ s.start | localdt(user.timezone) }} – {{ s.end | localdt(user.timezone) }} · {{ category_label(s.category) }}</li>{% endfor %}
+    </ol>
+    {% if a.segments | length > a.spans_listed | length %}<p class="sp-text-muted-xs">{% trans count=a.segments | length - a.spans_listed | length %}and {{ count }} more{% endtrans %}</p>{% endif %}
+  </details>
+  {% endif %}
+
+  {{ names(a.totals) }}
+
+  {# With one thread the block's numbers and names are the thread's: the entry then adds only its days. #}
+  {% set several = a.threads | length > 1 %}
+  <ul class="sp-agent-threads" aria-label="{{ _('Threads') }}">
+    {% for th in a.threads %}
+    {% set has_body = several or th.days | length > 1 %}
+    <li>
+      {% if has_body %}<details class="sp-agent-thread" data-testid="activity-thread" data-kind="{{ th.kind }}">{% else %}<div class="sp-agent-thread" data-testid="activity-thread" data-kind="{{ th.kind }}">{% endif %}
+        {% if has_body %}<summary>{% else %}<div class="sp-agent-thread-line">{% endif %}
+          {% if th.kind == "main" %}{% trans %}Main thread{% endtrans %}{% else %}{% trans %}Subagent{% endtrans %}{% if th.agent_type %} <span class="sp-agent-activity-name">{{ th.agent_type }}</span>{% endif %}{% endif %}
+          {% if th.thread %}<span class="sp-as-id">{{ th.thread }}</span>{% endif %}
+          <span class="sp-text-muted-xs">· {% trans count=th.totals.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %} · {{ th.totals.duration }}</span>
+        {% if has_body %}</summary>{% else %}</div>{% endif %}
+        {% if has_body %}
+        <div class="sp-agent-thread-body">
+          {% if several %}
+          {{ chips(th.totals) }}
+          {{ numbers(th.totals) }}
+          {% endif %}
+          {% if th.days | length > 1 %}
+          <div class="sp-table-scroll">
+          <table class="sp-table sp-agent-thread-days" data-testid="activity-days">
+            <thead><tr>
+              <th>{% trans %}Day{% endtrans %}</th>
+              <th class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
+              <th class="sp-as-num">{% trans %}Time{% endtrans %}</th>
+              <th class="sp-as-num">{% trans %}File edits{% endtrans %}</th>
+              <th class="sp-as-num">{% trans %}Lines{% endtrans %}</th>
+              <th class="sp-as-num">{% trans %}Test runs{% endtrans %}</th>
+            </tr></thead>
+            <tbody>
+              {% for d in th.days %}
+              <tr>
+                <td class="sp-as-nowrap">{{ d.date | localdate }}</td>
+                <td class="sp-as-num">{{ d.totals.runs }}</td>
+                <td class="sp-as-num">{{ d.totals.duration }}</td>
+                <td class="sp-as-num">{{ d.totals.files_changed }}</td>
+                <td class="sp-as-num">+{{ d.totals.lines_added }} −{{ d.totals.lines_removed }}</td>
+                <td class="sp-as-num">{{ d.totals.test_runs }}{% if d.totals.test_runs_failed %} ({% trans count=d.totals.test_runs_failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %}){% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          </div>
+          {% endif %}
+          {% if several %}{{ names(th.totals) }}{% endif %}
+        </div>
+        {% endif %}
+      {% if has_body %}</details>{% else %}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>

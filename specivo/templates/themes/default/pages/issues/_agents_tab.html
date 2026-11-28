@@ -1,6 +1,7 @@
 {#
   What agents did for an issue (issue_agents.py): one block per agent session, its subagents, its newest
-  steps from the audit log and the AI cost of the block. Loaded by htmx into the issue page's tab
+  steps from the audit log and the AI cost of the block; with work activity from the reporter, the steps
+  become the section "In Specivo" and the activity follows as "On the agent's machine" (_agent_activity.html). Loaded by htmx into the issue page's tab
   (#issue-agents-tab), and the body of the page /issue/{key}/agents/.
 
   Every link of the tab has an href (the page, works without JavaScript) and an hx-get (this partial),
@@ -105,7 +106,19 @@
     </ul>
     {% endif %}
 
+    {% if b.activity %}
+    {# Two sources, never merged: steps the server witnessed, and the summary a client reported. #}
+    <section class="sp-agent-source" data-testid="agent-steps" aria-labelledby="agent-steps-{{ b.id }}">
+      <div class="sp-agent-source-head">
+        <h4 class="sp-agent-source-title" id="agent-steps-{{ b.id }}">{% trans %}In Specivo{% endtrans %}</h4>
+        <span class="sp-text-muted-xs">{% trans %}calls the agent made to Specivo, from the audit log{% endtrans %}</span>
+      </div>
+      {% with timeline = b.timeline %}{% include "pages/agent_sessions/_timeline.html" %}{% endwith %}
+    </section>
+    {% with a = b.activity %}{% include "pages/issues/_agent_activity.html" %}{% endwith %}
+    {% else %}
     {% with timeline = b.timeline %}{% include "pages/agent_sessions/_timeline.html" %}{% endwith %}
+    {% endif %}
 
     <div class="sp-agent-block-foot">
       <a href="{{ base }}{{ b.detail_url }}" data-testid="agent-open">{% trans %}Open session{% endtrans %} &raquo;</a>
