@@ -41,6 +41,8 @@ sprint, wiki) that the rest of this guide uses.
 | If you want to… | Read |
 |---|---|
 | Understand what an issue is and create one | [Issues](issues/index.md) → [Creating an issue](issues/creating.md) |
+| Get told when something needs you, and see changes without a reload | [Notifications](notifications/index.md), [Live updates](notifications/live-updates.md) |
+| Move issues between statuses on a board | [Working with the board](issues/board.md) |
 | Link issues that block, duplicate, or relate to each other | [Relations](issues/relations.md) |
 | Add structured fields like story points or git branches | [Issue metadata](metadata/index.md) |
 | Plan releases and sprints | [Versions & roadmap](projects/versions.md), [Sprints](projects/sprints.md) |

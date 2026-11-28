@@ -40,12 +40,13 @@ not signed in can browse a public project's issues but get no assignee, tag or r
 
 ## The board
 
-The **board** view lays issues out as cards in columns by status category (backlog, active, done,
-closed). It's the quickest way to see *where everything stands* at a glance, and issues move across the
-columns as their [status](statuses-workflow.md) changes.
+The **board** view lays issues out as cards in lanes, one lane for each [status](statuses-workflow.md).
+It's the quickest way to see *where everything stands* at a glance, and issues move across the lanes
+as their status changes. You can change a status by dragging a card to another lane.
 
 The board uses the same filters as the list, so you can, for example, look at one release or one
-person's work as a board.
+person's work as a board. The board also updates by itself when others make changes. See
+[Working with the board](board.md).
 
 ## Search
 

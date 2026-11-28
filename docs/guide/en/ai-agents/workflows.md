@@ -49,6 +49,32 @@ move — detach any parent or subtasks first. See
 [Move an issue to another project](../issues/updating.md#move-an-issue-to-another-project) for the full
 rules.
 
+## What needs my attention
+
+An agent gets no push messages. It finds out what needs it by asking, at the start of a session or when
+it resumes work. Its notifications work like yours: assignments, mentions, replies, and activity on
+issues it watches. Ask:
+
+> *"Check what needs your attention, and handle the oldest item first."*
+
+The agent calls `specivo_notifications`:
+
+1. With no arguments it lists its **unread** notifications, newest first, one line each: the
+   notification id, its state, kind and reason, the issue key and subject, a sentence such as "Maya Chen
+   assigned this to you", and its age. `state` can also be `inbox` (everything not done), `done` or
+   `all`, and `kind`, `project_key` and `issue_ref` narrow the list. It shows up to 50 lines; a `cursor`
+   gets the next page.
+2. `op="count"` gives only the numbers, in total and per kind.
+3. After it handles an item, `op="read"` with `issue_ref` (or a list of `ids`) marks the notifications
+   read. `op="done"` also clears them from the inbox. `op="read_all"` marks everything read, or only one
+   project with `project_key`.
+
+The agent only sees notifications for issues its key may open. For an issue it can no longer see, a
+notification shows no details. Marking notifications is written to the
+[audit log](../install/audit-log.md) as `notifications_updated`. The agent's
+[notification settings](../notifications/settings.md) are those of the account it uses, and **AI and
+automation activity** in a person's settings decides what that person hears about the agent.
+
 ## Mark an issue resolved and log time
 
 When a piece of work is done, the agent can update the status and record the effort in one go.
