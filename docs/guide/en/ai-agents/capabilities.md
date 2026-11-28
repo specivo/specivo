@@ -308,6 +308,8 @@ the prompts or the conversation is stored.
 
 #### Work on the agent's machine
 
+![An agent session block on the Agents tab: In Specivo steps, then On the agent's machine with tool runs by kind, files, commands and commits](../../assets/img/issue-agents-activity.webp)
+
 The steps above come from Specivo's own audit log, so they are only the calls the agent made to
 Specivo. The work itself (reading and editing files, running commands and tests, committing) happens
 on the agent's machine. When the [AI usage reporter](reporting-ai-usage.md#work-activity) sends a

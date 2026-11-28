@@ -13,7 +13,7 @@ There are two reports:
 - the **project spend report**: open a project's **AI usage** and click **Spend report**;
 - the **AI spend** page for the whole instance: **Admin → AI spend**, for administrators.
 
-![The spend report of a project, per person and week](../../assets/img/ai-spend-project.webp)
+![The spend report of a project: spend, tokens, people and wall-clock tiles, the table grouped by person with Agent hours and Wall-clock hours columns, and the charts below](../../assets/img/ai-spend-project.webp)
 
 ## Drill down
 
@@ -139,7 +139,7 @@ private: a project report shows only the shares carried by that project's usage,
 
 ## Choose what to see
 
-![The AI spend page for the whole instance, per person and project](../../assets/img/ai-spend-admin.webp)
+![The AI spend page for the whole instance: the Wall clock tile, who paid, the project table with Agent hours and Wall-clock hours, spend by person and the charts](../../assets/img/ai-spend-admin.webp)
 
 The period buttons are always shown; the other settings are under **Dates, filters and options**.
 
