@@ -110,6 +110,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
+    TIMESTAMP,
     BigInteger,
     Date,
     and_,
@@ -902,13 +903,17 @@ class AiSpendReportService:
             if found is not None:
                 row.active_seconds, row.wall_seconds = found.active_seconds, found.wall_seconds
                 row.measured_entries = found.measured_entries
-        # The payer totals are shown only when something says who paid (as in the CSV and the pages).
+        # One payer total covers every entry (it is the total); several need their own unions.
         payer_totals = builder.payer_rows()
-        if any(r.key["payer"] != PAYER_UNKNOWN for r in payer_totals):
+        by_payer: dict[tuple[Any, ...], Any] = {}
+        if len(payer_totals) == 1:
+            by_payer = {(payer_totals[0].key["payer"],): total}
+        elif payer_totals:
             payer = func.coalesce(AiUsageEntry.payer, PAYER_UNKNOWN)
-            by_payer = await times.grouped(session, conditions, [payer], with_total=False)
+            by_payer = (await times.grouped(session, conditions, [payer], with_total=False)).groups
+        if by_payer:
             for row in payer_totals:
-                found = by_payer.groups.get((row.key["payer"],))
+                found = by_payer.get((row.key["payer"],))
                 if found is not None:
                     row.active_seconds, row.wall_seconds = found.active_seconds, found.wall_seconds
                     row.measured_entries = found.measured_entries
@@ -1880,7 +1885,8 @@ def _period_column(period: str) -> Any:
     """The first day of an entry's *period* bucket in SQL (as :func:`period_start`: ISO weeks start on Monday)."""
     if period == "day":
         return AiUsageEntry.usage_date
-    return cast(func.date_trunc(period, AiUsageEntry.usage_date), Date)
+    # A timestamp without zone, so the bucket never depends on the session time zone.
+    return cast(func.date_trunc(period, cast(AiUsageEntry.usage_date, TIMESTAMP())), Date)
 
 
 def _time_group_column(dim: str, column: Any, builder: _RowBuilder) -> Any:

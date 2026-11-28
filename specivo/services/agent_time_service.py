@@ -206,14 +206,23 @@ class AgentTimeService:
         groups = {key: replace(totals, wall_seconds=walls.get(key, 0)) for key, totals in counts.items()}
         return GroupedAgentTime(groups=groups, total=total)
 
-    async def totals(self, session: AsyncSession, conditions: Sequence[ColumnElement[bool]]) -> AgentTotals:
-        """Agent time of the entries matching *conditions* (visibility included by the caller), excluded left out."""
-        return await self._totals(session, [*conditions, AiUsageEntry.excluded_at.is_(None)])
+    async def totals(
+        self, session: AsyncSession, conditions: Sequence[ColumnElement[bool]], *, wall: bool = True
+    ) -> AgentTotals:
+        """Agent time of the entries matching *conditions* (visibility included by the caller), excluded left out.
 
-    async def _totals(self, session: AsyncSession, where: list[ColumnElement[bool]]) -> AgentTotals:
+        Without *wall* the wall clock is not computed (left 0), for a caller that shows only the sum.
+        """
+        return await self._totals(session, [*conditions, AiUsageEntry.excluded_at.is_(None)], wall=wall)
+
+    async def _totals(
+        self, session: AsyncSession, where: list[ColumnElement[bool]], *, wall: bool = True
+    ) -> AgentTotals:
         """One query: the counts and sum, and the wall clock as a scalar subquery."""
-        wall = self._wall_query(where, []).scalar_subquery()
-        row = (await session.execute(self._counts_query(where, []).add_columns(wall))).one()
+        if not wall:
+            return self._row_totals((await session.execute(self._counts_query(where, []))).one(), 0)
+        union = self._wall_query(where, []).scalar_subquery()
+        row = (await session.execute(self._counts_query(where, []).add_columns(union))).one()
         return self._row_totals(row, 0, wall_seconds=_seconds(row[-1]))
 
     @staticmethod

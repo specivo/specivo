@@ -102,8 +102,8 @@
 {%- endmacro %}
 
 {% macro time_cells(r) -%}
-<td class="sp-aiu-num" data-label="{{ _('Agent hours') }}" data-testid="spend-agent-hours"{% if r.partly_measured %} title="{{ _('%(measured)s of %(entries)s entries measured') % {'measured': r.measured_entries, 'entries': r.entries} }}"{% endif %}>{% if r.agent_hours %}{{ r.agent_hours }}{% else %}<span class="sp-text-muted" title="{{ _('Not measured') }}">–</span>{% endif %}</td>
-<td class="sp-aiu-num" data-label="{{ _('Wall-clock hours') }}" data-testid="spend-wall-hours">{% if r.wall_hours %}{{ r.wall_hours }}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+<td class="sp-aiu-num" data-label="{{ _('Agent hours') }}" data-testid="spend-agent-hours"{% if r.partly_measured %} title="{% trans count=r.entries, measured=r.measured_entries %}{{ measured }} of {{ count }} entry measured{% pluralize %}{{ measured }} of {{ count }} entries measured{% endtrans %}"{% endif %}>{% if r.agent_hours %}{{ r.agent_hours }}{% else %}<span class="sp-text-muted" title="{{ _('Not measured') }}">–</span>{% endif %}</td>
+<td class="sp-aiu-num" data-label="{{ _('Wall-clock hours') }}" data-testid="spend-wall-hours">{% if r.wall_hours %}{{ r.wall_hours }}{% elif r.agent_hours %}<span class="sp-text-muted" title="{{ _('Wall clock is not added up across groups') }}">–</span>{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
 {%- endmacro %}
 
 {% macro amount_cell(view) -%}

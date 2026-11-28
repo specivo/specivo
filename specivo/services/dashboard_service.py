@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select, true
@@ -557,7 +557,7 @@ async def agent_hours(
     usage = await AiSpendReportService().report_conditions(
         session, scope.user, project=None, projects=projects, date_from=first, date_to=last
     )
-    measured = await times.totals(session, usage)
+    measured = await times.totals(session, usage, wall=False)
     counted = Decimal(0)
     if project_ids:
         entries: list[Any] = [TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids)]
@@ -565,7 +565,7 @@ async def agent_hours(
         if visible is not None:
             entries.append(visible)
         _estimate, counted = await times.estimate_where_unmeasured(session, entries, usage)
-    hours = (Decimal(measured.active_seconds) / 3600 + counted).quantize(Decimal("0.01"))
+    hours = (Decimal(measured.active_seconds) / 3600 + counted).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return AgentHours(hours=hours, measured=measured.measured, estimated=counted > 0)
 
 

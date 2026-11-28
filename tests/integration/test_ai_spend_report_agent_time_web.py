@@ -114,6 +114,10 @@ async def test_rest_rows_and_totals(client: AsyncClient, w: World) -> None:
     # The union of 09:00-10:00 and 09:30-10:30, not the rows' two hours.
     assert (totals["agent_hours"], totals["wall_hours"], totals["measured_entries"]) == ("2.00", "1.50", 2)
     assert body["agent_time_versions"] == [1]
+    # One payer total (nobody says who paid): it is the whole set, with the same union.
+    [unknown] = body["payer_totals"]
+    assert unknown["key"]["payer"] == "unknown"
+    assert (unknown["agent_hours"], unknown["wall_hours"]) == ("2.00", "1.50")
 
 
 async def test_rest_instance_report_and_unmeasured_rows(
