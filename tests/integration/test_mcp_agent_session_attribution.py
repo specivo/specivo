@@ -345,6 +345,42 @@ async def test_set_writes_the_ids_on_the_calling_connection(
     assert "sess_abc" in text
 
 
+async def test_set_builds_the_client_sessions_rows_inline(
+    db_session: AsyncSession, world: World, on_connection
+) -> None:
+    """The window's "connection only" row becomes the declared client session's row, under its parent."""
+    from specivo.models.agent_work_session import AgentWorkSession, AgentWorkSessionConnection
+
+    on_connection("conn-root")
+    await server.specivo_agent_session(op="set", external_session_id="sess_root")
+    on_connection("conn-child")
+    await server.specivo_agent_session(op="set", external_session_id="sess_child", parent_session_id="sess_root")
+
+    rows = {
+        row.external_session_id: row
+        for row in (
+            await db_session.execute(
+                select(AgentWorkSession)
+                .where(AgentWorkSession.user_id == world.agent.id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    }
+    assert set(rows) == {"sess_root", "sess_child"}
+    root, child = rows["sess_root"], rows["sess_child"]
+    assert root.identity == child.identity == "declared"
+    assert child.parent_id == root.id and child.root_id == root.id and root.child_count == 1
+    window = await _connection_row(db_session, world, "conn-child")
+    connections = (
+        await db_session.execute(
+            select(AgentWorkSessionConnection.agent_session_id, AgentWorkSessionConnection.match).where(
+                AgentWorkSessionConnection.work_session_id == child.id
+            )
+        )
+    ).all()
+    assert connections == [(window.id, "declared")]
+
+
 async def test_get_returns_the_session(db_session: AsyncSession, world: World, on_connection) -> None:
     on_connection("conn-a")
     mcp_client_var.set(ClientInfo("hermes-agent", "0.4.0"))

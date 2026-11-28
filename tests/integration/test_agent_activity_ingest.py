@@ -772,3 +772,59 @@ async def test_a_push_opens_no_agent_session(client: AsyncClient, db_session: As
         select(func.count()).select_from(AgentSession).where(AgentSession.user_id == w.users["bot"].id)
     )
     assert count == 0
+
+
+# ---------------------------------------------------------------------------
+# Agent sessions read model
+# ---------------------------------------------------------------------------
+
+
+async def test_ingest_queues_the_rebuild_of_the_touched_client_session(
+    client: AsyncClient, db_session: AsyncSession, w: World, _no_agent_session_rebuild_queue: Any
+) -> None:
+    """Each committed batch queues one rebuild of its client sessions; the rows are right once it ran."""
+    from specivo.models.agent_work_session import AgentWorkSession
+    from specivo.services.agent_work_session_rebuilds import wait_for_hand_offs
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+
+    queued = _no_agent_session_rebuild_queue
+    bot = w.users["bot"].id
+    await push_usage(client, w, "bot", usage("u-main"))
+    wait_for_hand_offs()
+    assert [call.kwargs["args"] for call in queued.call_args_list] == [[bot, [SESSION]]]
+
+    # Within the window a second batch queues nothing more; after the task cleared the key it does.
+    await post(client, w, "bot", activity("a-main"))
+    wait_for_hand_offs()
+    assert queued.call_count == 1
+    await redis_delete(bot)
+    await post(client, w, "bot", activity("a-sub", thread="t-sub", thread_kind="subagent"))
+    wait_for_hand_offs()
+    assert queued.call_count == 2
+    # A resend that changes nothing queues nothing.
+    await redis_delete(bot)
+    await post(client, w, "bot", activity("a-sub", thread="t-sub", thread_kind="subagent"))
+    wait_for_hand_offs()
+    assert queued.call_count == 2
+
+    await AgentWorkSessionService().rebuild(db_session, bot, SESSION)  # what the queued task does
+    rows = (
+        await db_session.execute(
+            select(AgentWorkSession.thread, AgentWorkSession.thread_kind).where(
+                AgentWorkSession.user_id == bot, AgentWorkSession.external_session_id == SESSION
+            )
+        )
+    ).all()
+    assert sorted(rows, key=lambda r: r.thread or "") == [(None, "main"), ("t-sub", "subagent")]
+
+
+async def redis_delete(user_id: int) -> None:
+    import os
+
+    import redis.asyncio as aioredis
+
+    from specivo.services.agent_work_session_rebuilds import dedup_key
+
+    redis = aioredis.from_url(os.environ["REDIS_URL"])
+    await redis.delete(dedup_key(user_id, SESSION))
+    await redis.aclose()

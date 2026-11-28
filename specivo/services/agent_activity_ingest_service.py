@@ -64,6 +64,7 @@ from specivo.models.agent_work_activity import COUNTER_COLUMNS, AgentWorkActivit
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.agent_work_session_rebuilds import queue_rebuild
 from specivo.services.ai_usage_ingest_service import contract_error
 from specivo.services.ai_usage_service import ON_BEHALF_REFUSED, AiUsageService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -280,6 +281,9 @@ class AgentActivityIngestService:
             activity.revision = existing.revision + 1
             result.status = "updated"
         await session.flush()
+        if result.status != "unchanged":
+            # Its client session's agent session rows are rebuilt once the batch commits.
+            queue_rebuild(session, activity.user_id, activity.external_session_id)
         return activity
 
     async def _anchor(self, session: AsyncSession, actor: User, target: User, record: ActivityRecord) -> AiUsageEntry:

@@ -331,6 +331,24 @@ class AgentSessionService:
                 await savepoint.rollback()
             logger.warning("Writing the agent session row of window %d failed", window.id, exc_info=True)
 
+    async def _rebuild_client_session(self, session: AsyncSession, user_id: int, external_id: str) -> None:
+        """Rebuild client session *external_id*'s read model rows inline; a failure is logged, never raised.
+
+        In a savepoint of its own, so a failed rebuild leaves the caller's
+        transaction usable; the next rebuild (after ingest, or the periodic
+        refresh) catches up.
+        """
+        savepoint = await session.begin_nested()
+        try:
+            await _work_session_svc.rebuild(session, user_id, external_id)
+            await savepoint.commit()
+        except Exception:
+            if savepoint.is_active:
+                await savepoint.rollback()
+            logger.warning(
+                "Rebuilding the agent session rows of a client session of user %d failed", user_id, exc_info=True
+            )
+
     async def _rest_in_client_session(
         self, session: AsyncSession, api_key_id: int, user_id: int, client: ClientInfo | None, external_id: str
     ) -> AgentSession:
@@ -371,6 +389,8 @@ class AgentSessionService:
         )
         session.add(row)
         await session.flush()
+        # A new window of the client session: its main row and the declared connection, inline.
+        await self._rebuild_client_session(session, user_id, external_id)
         return row
 
     async def record_issue(self, session: AsyncSession, agent_session_id: int, user: User, issue: Issue) -> bool:
@@ -679,17 +699,7 @@ class AgentSessionService:
             changed = True
         await session.flush()
         if old_external is None and new_external is not None:
-            # Its "connection only" row no longer stands for it: it now belongs to the declared client session.
-            savepoint = await session.begin_nested()
-            try:
-                await _work_session_svc.window_declared(session, agent_session)
-                await savepoint.commit()
-            except Exception:
-                # The read model catches up at the client session's next rebuild; the declaration stands.
-                if savepoint.is_active:
-                    await savepoint.rollback()
-                logger.warning("Moving the agent session row of window %d failed", agent_session.id, exc_info=True)
-
+            await self._declared_on_read_model(session, agent_session)
         if old_external is not None and old_external != new_external:
             # Children linked through the old id go to the newest other row that still has it.
             replacement = await self._newest_id(session, user.id, old_external, exclude=agent_session.id)
@@ -718,7 +728,28 @@ class AgentSessionService:
                 .execution_options(synchronize_session="fetch")
             )
         await session.flush()
+        if changed:
+            # The windows of a client session are one of its rebuild's sources: both ids, inline.
+            # Sorted, so two rebuilds take their locks in one order.
+            for affected in sorted({value for value in (new_external, old_external) if value is not None}):
+                await self._rebuild_client_session(session, user.id, affected)
         return changed
+
+    async def _declared_on_read_model(self, session: AsyncSession, window: AgentSession) -> None:
+        """Window *window* declared its client session id: its "connection only" row no longer stands for it.
+
+        It becomes the declared client session's row, or joins it
+        (``window_declared``), in a savepoint: a failure is logged and the
+        declaration stands; the client session's rebuild catches up.
+        """
+        savepoint = await session.begin_nested()
+        try:
+            await _work_session_svc.window_declared(session, window)
+            await savepoint.commit()
+        except Exception:
+            if savepoint.is_active:
+                await savepoint.rollback()
+            logger.warning("Moving the agent session row of window %d failed", window.id, exc_info=True)
 
     async def _newest_id(
         self, session: AsyncSession, user_id: int, external_id: str, *, exclude: int | None = None

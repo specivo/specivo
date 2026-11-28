@@ -147,6 +147,7 @@ from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.role import AI_USAGE_VISIBILITY_ALL
 from specivo.models.user import User
+from specivo.services.agent_work_session_rebuilds import queue_rebuild
 from specivo.services.ai_billing_account_service import AiBillingAccountService
 from specivo.services.ai_billing_resolution import (
     BillingLookups,
@@ -1619,6 +1620,7 @@ class AiUsageService:
         await self.apply_costs(session, entry)
         session.add(entry)
         await session.flush()
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         if target.id != actor.id:
             details = await self._details(session, entry, target)
             details["reporter_api_key_id"] = api_key_id
@@ -1708,6 +1710,7 @@ class AiUsageService:
         await self.apply_costs(session, entry)
         entry.revision += 1
         await session.flush()
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         if actor.id != entry.user_id:
             details = await self._details(session, entry, target)
             details["reporter_api_key_id"] = entry.reporter_api_key_id
@@ -1757,6 +1760,8 @@ class AiUsageService:
         )
 
         before = self._editable_state(entry)
+        # The client session it leaves (when its id changes) and the one it is in are rebuilt after commit.
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         project_id = changes.get("project_id", entry.project_id)
         issue_id = changes.get("issue_id", entry.issue_id if project_id == entry.project_id else None)
         if "project_id" in changes or "issue_id" in changes:
@@ -1815,6 +1820,8 @@ class AiUsageService:
                 await self.apply_costs(session, entry)
 
         after = self._editable_state(entry)
+        if entry.external_session_id != before["external_session_id"]:
+            queue_rebuild(session, entry.user_id, entry.external_session_id)
         diff = {name: {"old": before[name], "new": after[name]} for name in before if before[name] != after[name]}
         if not diff:
             return entry
@@ -2029,6 +2036,7 @@ class AiUsageService:
         entry.excluded_at = utcnow() if excluded else None
         entry.excluded_by_id = actor.id if excluded else None
         await session.flush()
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         target = await session.get(User, entry.user_id)
         event = AuditEvent.AI_USAGE_EXCLUDED if excluded else AuditEvent.AI_USAGE_INCLUDED
         await self._audit(session, event, actor, entry, await self._details(session, entry, target), request)
@@ -2054,6 +2062,7 @@ class AiUsageService:
         details["cost_type"] = entry.cost_type
         await session.delete(entry)
         await session.flush()
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         await self._audit(session, AuditEvent.AI_USAGE_DELETED, actor, entry, details, request)
 
     # -- REST and MCP surfaces ------------------------------------------------------

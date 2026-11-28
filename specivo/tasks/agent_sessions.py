@@ -1,0 +1,138 @@
+"""Agent sessions read model tasks: rebuild client sessions after ingest, refresh the active windows' rows.
+
+``rebuild_agent_work_sessions`` is queued after a usage or work activity
+ingest, or a person's change to a usage entry with a session id, commits
+(``specivo.services.agent_work_session_rebuilds``). It rebuilds each named
+client session of the user in a transaction of its own, so one failure
+leaves the others built.
+
+``refresh_active_agent_work_sessions`` runs every five minutes from beat
+under a Redis lock. A window's last activity, end and client name are not
+written to the read model live, so it rebuilds the rows of the agent windows
+active in the last :data:`REFRESH_WINDOW_SECONDS`, newest first and at most
+:data:`REFRESH_LIMIT` per run: the client session of a window that declares
+one, else the window's own "connection only" row.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+from specivo.core.locks import beat_lock
+from specivo.tasks import celery_app
+from specivo.tasks._async import run_async
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
+
+#: How often beat runs the refresh (mirrored in ``specivo/tasks/__init__.py``).
+REFRESH_INTERVAL_SECONDS = 300
+#: Windows active this recently are refreshed (two intervals, so a late run misses none).
+REFRESH_WINDOW_SECONDS = 2 * REFRESH_INTERVAL_SECONDS
+#: At most this many windows per run.
+REFRESH_LIMIT = 200
+
+_REFRESH_LOCK_KEY = "specivo:refresh_active_agent_work_sessions"
+_REFRESH_LOCK_TIMEOUT = 240  # seconds, less than the interval
+
+
+@celery_app.task(ignore_result=True)
+def rebuild_agent_work_sessions(user_id: int, external_session_ids: Sequence[str]) -> None:
+    """Rebuild the read model rows of *user_id*'s client sessions *external_session_ids*."""
+    try:
+        run_async(rebuild_agent_work_sessions_async(user_id, list(external_session_ids)))
+    except Exception:
+        logger.exception("Rebuilding agent sessions of user %d failed", user_id)
+
+
+async def rebuild_agent_work_sessions_async(user_id: int, external_session_ids: list[str]) -> int:
+    """Rebuild each client session in a transaction of its own; returns how many were rebuilt."""
+    from specivo.core.redis import get_redis
+    from specivo.services.agent_work_session_rebuilds import dedup_key
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+    from specivo.tasks._async import task_session
+
+    unique = sorted(set(external_session_ids))
+    try:
+        # Before anything is read: a commit after this queues a new run, one before is read by this run.
+        redis = await get_redis()
+        await redis.delete(*(dedup_key(user_id, external) for external in unique))
+    except Exception as exc:  # noqa: BLE001 - the keys expire on their own
+        logger.warning("Could not clear queued agent session rebuilds in Redis (%s)", type(exc).__name__)
+    service = AgentWorkSessionService()
+    built = 0
+    async with task_session() as session:
+        for external in unique:
+            try:
+                await service.rebuild(session, user_id, external)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                logger.exception("Rebuilding agent session %r of user %d failed", external, user_id)
+                continue
+            built += 1
+    return built
+
+
+@celery_app.task(ignore_result=True)
+def refresh_active_agent_work_sessions() -> None:
+    """Rebuild the read model rows of the agent windows active lately."""
+    try:
+        run_async(refresh_active_agent_work_sessions_async())
+    except Exception:
+        logger.exception("Refreshing active agent sessions failed")
+
+
+async def refresh_active_agent_work_sessions_async() -> int:
+    """One run under the beat lock; returns how many rows were rebuilt (0 when another worker holds it)."""
+    from specivo.tasks._async import task_session
+
+    async with beat_lock(_REFRESH_LOCK_KEY, _REFRESH_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Agent sessions refresh skipped: another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            return await refresh_active(session)
+
+
+async def refresh_active(session: AsyncSession, *, limit: int = REFRESH_LIMIT) -> int:
+    """Rebuild the rows of the agent windows active in the last :data:`REFRESH_WINDOW_SECONDS`; commits each."""
+    from sqlalchemy import select
+
+    from specivo.core.utils import utcnow
+    from specivo.models.agent_session import AgentSession
+    from specivo.services.agent_work_session_service import CLIENT_KIND_AGENT, AgentWorkSessionService
+
+    service = AgentWorkSessionService()
+    since = utcnow() - timedelta(seconds=REFRESH_WINDOW_SECONDS)
+    windows = (
+        await session.execute(
+            select(AgentSession.id, AgentSession.user_id, AgentSession.external_session_id)
+            .where(AgentSession.client_kind == CLIENT_KIND_AGENT, AgentSession.last_activity_at >= since)
+            .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
+            .limit(limit)
+        )
+    ).all()
+    done: set[tuple[int, str]] = set()
+    built = 0
+    for window_id, user_id, external in windows:
+        if external is not None and (user_id, external) in done:
+            continue
+        try:
+            if external is not None:
+                done.add((user_id, external))
+                await service.rebuild(session, user_id, external)
+            else:
+                await service.rebuild_window(session, window_id)
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            logger.exception("Refreshing the agent session row of window %d failed", window_id)
+            continue
+        built += 1
+    return built

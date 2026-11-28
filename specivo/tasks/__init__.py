@@ -26,6 +26,8 @@ _RECURRING_BEAT_INTERVAL_SECONDS = int(os.environ.get("RECURRING_TASKS_BEAT_INTE
 _WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
 # How often due notification e-mail is sent (delayed mail, and mail whose hand-off at commit was lost).
 _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
+# Mirrors specivo.tasks.agent_sessions.REFRESH_INTERVAL_SECONDS; a literal for the same reason.
+_AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
 
@@ -75,6 +77,12 @@ celery_app.config_from_object(
             "check-ai-spend-budgets": {
                 "task": "specivo.tasks.ai_usage.check_ai_spend_budgets",
                 "schedule": 3600,  # hourly
+            },
+            # Agent sessions read model: rows of the windows active lately (their last activity, end and
+            # client are not written live). Bounded per run; reporter data is rebuilt after each ingest.
+            "refresh-active-agent-work-sessions": {
+                "task": "specivo.tasks.agent_sessions.refresh_active_agent_work_sessions",
+                "schedule": _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS,
             },
             "sweep-webhook-deliveries": {
                 "task": "specivo.tasks.webhooks.sweep_webhook_deliveries",
@@ -167,6 +175,7 @@ def _warn_about_app_url() -> None:
 # (no @celery_app.task) and is imported on demand by cleanup, so it
 # does not need a top-level import here.
 from specivo.tasks import (  # noqa: E402, F401
+    agent_sessions,
     ai_model_prices,
     ai_usage,
     cleanup,
