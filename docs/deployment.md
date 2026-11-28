@@ -518,6 +518,27 @@ docker compose exec api python -m specivo.cli.admin legacy-passwords
 docker compose exec api python -m specivo.cli.admin legacy-passwords expire --yes
 ```
 
+### Marking past agent-logged time entries
+
+Time entries record how they were written (web, REST with an API key, MCP, import). Entries
+written before an instance had that column are all marked as manual, also the ones agents logged
+through MCP under a person's account, so they still count as people's hours. A one-off command
+finds the MCP audit row each such entry was written with and, where exactly one fits (same user,
+created within 5 seconds, same hours, project and issue), marks the entry as logged through MCP.
+Hours, dates, comments and authors are never changed. Entries whose audit rows are past the audit
+retention, or that cannot be told apart, stay as they are.
+
+```bash
+# Dry run (the default): prints counts only and changes nothing
+docker compose exec api python -m specivo.cli.backfill_time_entry_source
+
+# Mark the matched entries; safe to run again
+docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply
+
+# Optionally limit the run to entries created in a date range (UTC)
+docker compose exec api python -m specivo.cli.backfill_time_entry_source --since 2026-11-01 --until 2026-11-27
+```
+
 ## Troubleshooting
 
 ### Database connection failed
