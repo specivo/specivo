@@ -175,3 +175,25 @@
 /* The sidebar's Move card: a project autocomplete, an optional note and the button. */
 .sp-move-form { display: flex; flex-direction: column; gap: var(--sp-space-sm); }
 .sp-move-hint { margin-top: var(--sp-space-xs); font-size: var(--sp-font-size-xs); line-height: 1.5; color: var(--sp-text-muted); }
+
+/* Live indicator (liveIssue, pages/issues/detail.html). The pill reuses the
+   board's .sp-live-pill (kanban.css); here it sits above the activity list
+   and stays in view while the reader scrolls through the activity. */
+/* No height of its own: showing the pill shifts nothing on the page; it
+   floats over the top of the activity list. */
+.sp-live-pill-inline {
+  position: sticky; top: calc(var(--sp-header-height) + var(--sp-space-sm)); z-index: 5;
+  display: flex; justify-content: center; height: 0; overflow: visible;
+}
+.sp-live-pill-inline .sp-live-pill { margin-top: var(--sp-space-sm); max-width: 100%; }
+.sp-live-pill-inline .sp-live-pill { white-space: normal; text-align: left; }
+#issue-activity:focus, .sp-live-banner-gone:focus { outline: none; }
+.sp-live-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm);
+  margin: 0 0 var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-md);
+  border: 1px solid var(--sp-info); border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-info-subtle); color: var(--sp-text-primary); font-size: var(--sp-font-size-sm);
+}
+.sp-live-banner-gone { border-color: var(--sp-warning); background: var(--sp-warning-subtle); }
+.sp-live-banner-icon { flex: none; width: 18px; height: 18px; }
+.sp-live-banner-text { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }

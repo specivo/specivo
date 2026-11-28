@@ -26,6 +26,8 @@
          is visible and live updates are not working (state "fallback",
          or "off" because the instance switched them off).
      onState(handler)        -> off()   handler(state) on every change.
+     isSubscribed(topic)     -> bool    the server confirmed the
+         subscription on the current connection.
      state                              "idle", "connecting", "online",
                                         "reconnecting", "fallback", "off".
 
@@ -400,6 +402,7 @@ export function createRealtime(env) {
         case 'subscribed':
         case 'unsubscribed':
             if (payload.reason) removed(payload.topic, payload.reason);
+            else if (message.type === 'subscribed') confirmed(payload.topic);
             break;
         case 'resync':
             resync(normaliseTopic(payload.topic) || null);
@@ -423,6 +426,7 @@ export function createRealtime(env) {
         setState('online');
         topics.forEach(function (entry, topic) {
             entry.active = true;
+            entry.confirmed = false;
             send('subscribe', {topic: topic});
         });
         if (reconnect) resync(null);
@@ -432,10 +436,16 @@ export function createRealtime(env) {
         resyncHandlers.forEach(function (fn) { callSafely(fn, [{topic: topic}], log); });
     }
 
+    function confirmed(topic) {
+        var entry = topics.get(normaliseTopic(topic));
+        if (entry && entry.active) entry.confirmed = true;
+    }
+
     function removed(topic, reason) {
         var entry = topics.get(normaliseTopic(topic));
         if (!entry) return;
         entry.active = false;
+        entry.confirmed = false;
         entry.removed.forEach(function (fn) { callSafely(fn, [reason], log); });
     }
 
@@ -536,7 +546,7 @@ export function createRealtime(env) {
             }
             var entry = topics.get(name);
             if (!entry) {
-                entry = {handlers: new Set(), removed: new Set(), active: false};
+                entry = {handlers: new Set(), removed: new Set(), active: false, confirmed: false};
                 topics.set(name, entry);
                 if (ready) {
                     entry.active = true;
@@ -572,6 +582,10 @@ export function createRealtime(env) {
 
         /** Topics with at least one handler (for tests and debugging). */
         topics: function () { return Array.from(topics.keys()); },
+        isSubscribed: function (topic) {
+            var entry = topics.get(normaliseTopic(topic));
+            return !!(ready && entry && entry.active && entry.confirmed);
+        },
     };
 }
 
