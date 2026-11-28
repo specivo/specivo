@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select, true
@@ -468,8 +468,19 @@ class SpendSummary:
     date_to: date
     by_project: SpendReport
     by_model: SpendReport
+    #: Measured agent time (summed) plus the agent-logged estimates that count (see :func:`agent_hours`).
     agent_hours: Decimal = Decimal(0)
     people_hours: Decimal = Decimal(0)
+    #: Whether some of ``agent_hours`` is measured, and whether some is estimated (hand-logged by agents).
+    agent_measured: bool = False
+    agent_estimated: bool = False
+
+    @property
+    def agent_basis(self) -> str:
+        """``measured``, ``partly_estimated``, ``estimated``, or ``""`` when there are no agent hours."""
+        if self.agent_measured:
+            return "partly_estimated" if self.agent_estimated else "measured"
+        return "estimated" if self.agent_estimated else ""
 
     @property
     def totals(self) -> Any:
@@ -488,20 +499,74 @@ async def spend_summary(
     """
     first, last = period_range(period, today)
     reports = AiSpendReportService()
-    common: dict[str, Any] = {"project": None, "projects": projects, "date_from": first, "date_to": last}
+    common: dict[str, Any] = {
+        "project": None,
+        "projects": projects,
+        "date_from": first,
+        "date_to": last,
+        "with_agent_time": False,
+    }
     by_project = await reports.report(session, scope.user, group_by=("project",), **common)
     by_model = await reports.report(session, scope.user, group_by=("model",), **common)
     hours_ids = scope.project_ids if projects is None else {p.id for p in projects}
-    agent_hours, people_hours = await logged_hours(session, scope, first, last, hours_ids)
+    _logged, people_hours = await logged_hours(session, scope, first, last, hours_ids)
+    agent = await agent_hours(session, scope, first, last, projects, hours_ids)
     return SpendSummary(
         period=period,
         date_from=first,
         date_to=last,
         by_project=by_project,
         by_model=by_model,
-        agent_hours=agent_hours,
+        agent_hours=agent.hours,
         people_hours=people_hours,
+        agent_measured=agent.measured,
+        agent_estimated=agent.estimated,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class AgentHours:
+    """The dashboard's agent hours: measured agent time plus the estimates that count."""
+
+    hours: Decimal = Decimal(0)
+    measured: bool = False
+    estimated: bool = False
+
+
+async def agent_hours(
+    session: AsyncSession,
+    scope: DashboardScope,
+    first: date,
+    last: date,
+    projects: list[Project] | None,
+    project_ids: set[int],
+) -> AgentHours:
+    """Agent hours from *first* to *last*: measured agent time, plus agent-logged time where nothing is measured.
+
+    Measured: the summed active time (``AgentTimeService``) of the AI usage
+    entries the spend block reports (*projects*, None for the instance, with
+    the report's visibility). Estimates: agent-logged time entries
+    (``agent_logged_clause``) in *project_ids* the viewer may read, counted
+    only on issues without measured time in the range, and those without an
+    issue only when their project has none in the range. Never both for one
+    issue, so nothing is counted twice.
+    """
+    from specivo.services.agent_time_service import AgentTimeService
+
+    times = AgentTimeService()
+    usage = await AiSpendReportService().report_conditions(
+        session, scope.user, project=None, projects=projects, date_from=first, date_to=last
+    )
+    measured = await times.totals(session, usage, wall=False)
+    counted = Decimal(0)
+    if project_ids:
+        entries: list[Any] = [TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids)]
+        visible = await TimeEntryService().visible_entries_clause_any(session, scope.user)
+        if visible is not None:
+            entries.append(visible)
+        _estimate, counted = await times.estimate_where_unmeasured(session, entries, usage)
+    hours = (Decimal(measured.active_seconds) / 3600 + counted).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return AgentHours(hours=hours, measured=measured.measured, estimated=counted > 0)
 
 
 async def logged_hours(
@@ -912,6 +977,7 @@ __all__ = [
     "attention_counts",
     "issue_flags",
     "load_scope",
+    "agent_hours",
     "logged_hours",
     "my_open_issues",
     "period_range",

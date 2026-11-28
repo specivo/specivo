@@ -39,7 +39,7 @@ from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import DateTime, Select, distinct, exists, extract, func, not_, select
+from sqlalchemy import DateTime, Select, and_, distinct, exists, extract, func, not_, or_, select, true
 from sqlalchemy.dialects.postgresql import TSTZMULTIRANGE, TSTZRANGE
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -156,6 +156,16 @@ def _seconds(value: Any) -> int:
     return int(round(float(value or 0)))
 
 
+def _from_entries(stmt: Select[Any], laterals: Sequence[Any]) -> Select[Any]:
+    """*stmt* selecting from ``ai_usage_entries``, with each of *laterals* left-joined on true."""
+    if not laterals:
+        return stmt
+    joined: Any = AiUsageEntry.__table__
+    for lateral in laterals:
+        joined = joined.outerjoin(lateral, true())
+    return stmt.select_from(joined)
+
+
 class AgentTimeService:
     """Sum and wall clock of measured agent time, per group and in total, and the issue views' form."""
 
@@ -169,6 +179,9 @@ class AgentTimeService:
         session: AsyncSession,
         conditions: Sequence[ColumnElement[bool]],
         group_by: Sequence[ColumnElement[Any]] = (),
+        *,
+        laterals: Sequence[Any] = (),
+        with_total: bool = True,
     ) -> GroupedAgentTime:
         """Agent time of the entries matching *conditions*, per value of *group_by* and for the whole set.
 
@@ -176,39 +189,57 @@ class AgentTimeService:
         the reader's visibility; excluded entries are left out here. Groups
         are keyed by the tuple of their *group_by* values. The total's wall
         clock is the union over the whole set, not the sum of the groups'.
+        *laterals* are left-joined (``LEFT JOIN LATERAL ... ON true``) for
+        group expressions that need them (a report's release or sprint).
+        Without *with_total* the total is not computed (left empty), for a
+        caller that already has it.
         """
         where = [*conditions, AiUsageEntry.excluded_at.is_(None)]
-        total = await self._totals(session, where)
+        total = await self._totals(session, where) if with_total or not group_by else AgentTotals()
         if not group_by:
             return GroupedAgentTime(
                 groups={(): total} if total.measured_entries or total.unmeasured_entries else {}, total=total
             )
         labelled = [col.label(f"g{i}") for i, col in enumerate(group_by)]
-        counts = await self._counts(session, where, labelled)
-        walls = await self._walls(session, where, labelled)
+        counts = await self._counts(session, where, labelled, laterals)
+        walls = await self._walls(session, where, labelled, laterals)
         groups = {key: replace(totals, wall_seconds=walls.get(key, 0)) for key, totals in counts.items()}
         return GroupedAgentTime(groups=groups, total=total)
 
-    async def totals(self, session: AsyncSession, conditions: Sequence[ColumnElement[bool]]) -> AgentTotals:
-        """Agent time of the entries matching *conditions* (visibility included by the caller), excluded left out."""
-        return await self._totals(session, [*conditions, AiUsageEntry.excluded_at.is_(None)])
+    async def totals(
+        self, session: AsyncSession, conditions: Sequence[ColumnElement[bool]], *, wall: bool = True
+    ) -> AgentTotals:
+        """Agent time of the entries matching *conditions* (visibility included by the caller), excluded left out.
 
-    async def _totals(self, session: AsyncSession, where: list[ColumnElement[bool]]) -> AgentTotals:
+        Without *wall* the wall clock is not computed (left 0), for a caller that shows only the sum.
+        """
+        return await self._totals(session, [*conditions, AiUsageEntry.excluded_at.is_(None)], wall=wall)
+
+    async def _totals(
+        self, session: AsyncSession, where: list[ColumnElement[bool]], *, wall: bool = True
+    ) -> AgentTotals:
         """One query: the counts and sum, and the wall clock as a scalar subquery."""
-        wall = self._wall_query(where, []).scalar_subquery()
-        row = (await session.execute(self._counts_query(where, []).add_columns(wall))).one()
+        if not wall:
+            return self._row_totals((await session.execute(self._counts_query(where, []))).one(), 0)
+        union = self._wall_query(where, []).scalar_subquery()
+        row = (await session.execute(self._counts_query(where, []).add_columns(union))).one()
         return self._row_totals(row, 0, wall_seconds=_seconds(row[-1]))
 
     @staticmethod
-    def _counts_query(where: list[ColumnElement[bool]], labelled: list[Any]) -> Select[Any]:
+    def _counts_query(
+        where: list[ColumnElement[bool]], labelled: list[Any], laterals: Sequence[Any] = ()
+    ) -> Select[Any]:
         measured = _measured()
-        stmt = select(
-            *labelled,
-            func.coalesce(func.sum(AiUsageEntry.active_seconds), 0),
-            func.count().filter(measured),
-            func.count().filter(not_(measured)),
-            func.count(distinct(AiUsageEntry.external_session_id)).filter(measured),
-            func.array_agg(distinct(AiUsageEntry.active_time_version)).filter(measured),
+        stmt = _from_entries(
+            select(
+                *labelled,
+                func.coalesce(func.sum(AiUsageEntry.active_seconds), 0),
+                func.count().filter(measured),
+                func.count().filter(not_(measured)),
+                func.count(distinct(AiUsageEntry.external_session_id)).filter(measured),
+                func.array_agg(distinct(AiUsageEntry.active_time_version)).filter(measured),
+            ),
+            laterals,
         ).where(*where)
         if labelled:
             stmt = stmt.group_by(*labelled)
@@ -227,14 +258,18 @@ class AgentTimeService:
         )
 
     async def _counts(
-        self, session: AsyncSession, where: list[ColumnElement[bool]], labelled: list[Any]
+        self,
+        session: AsyncSession,
+        where: list[ColumnElement[bool]],
+        labelled: list[Any],
+        laterals: Sequence[Any] = (),
     ) -> dict[tuple[Any, ...], AgentTotals]:
-        rows = (await session.execute(self._counts_query(where, labelled))).all()
+        rows = (await session.execute(self._counts_query(where, labelled, laterals))).all()
         n = len(labelled)
         return {tuple(row[:n]): self._row_totals(row, n) for row in rows}
 
     @staticmethod
-    def _wall_query(where: list[ColumnElement[bool]], labelled: list[Any]) -> Select[Any]:
+    def _wall_query(where: list[ColumnElement[bool]], labelled: list[Any], laterals: Sequence[Any] = ()) -> Select[Any]:
         """``SUM(upper - lower)`` over ``unnest(range_agg(span))``, per group of *labelled* (one row without).
 
         The spans of every measured entry are unnested, merged per group by
@@ -242,7 +277,9 @@ class AgentTimeService:
         merged ranges measured.
         """
         spans = (
-            select(*labelled, func.unnest(AiUsageEntry.active_spans, type_=TSTZRANGE).label("span"))
+            _from_entries(
+                select(*labelled, func.unnest(AiUsageEntry.active_spans, type_=TSTZRANGE).label("span")), laterals
+            )
             .where(*where, _measured())
             .subquery("agent_time_spans")
         )
@@ -263,9 +300,13 @@ class AgentTimeService:
         return stmt
 
     async def _walls(
-        self, session: AsyncSession, where: list[ColumnElement[bool]], labelled: list[Any]
+        self,
+        session: AsyncSession,
+        where: list[ColumnElement[bool]],
+        labelled: list[Any],
+        laterals: Sequence[Any] = (),
     ) -> dict[tuple[Any, ...], int]:
-        rows = (await session.execute(self._wall_query(where, labelled))).all()
+        rows = (await session.execute(self._wall_query(where, labelled, laterals))).all()
         n = len(labelled)
         return {tuple(row[:n]): _seconds(row[n]) for row in rows}
 
@@ -378,6 +419,38 @@ class AgentTimeService:
         ).where(*conditions)
         hours, counted = (await session.execute(stmt)).one()
         return Decimal(str(hours)), Decimal(str(counted))
+
+    async def estimate_where_unmeasured(
+        self,
+        session: AsyncSession,
+        time_conditions: Sequence[ColumnElement[bool]],
+        usage_conditions: Sequence[ColumnElement[bool]],
+    ) -> tuple[Decimal, Decimal]:
+        """``(hours, counted hours)`` of the agent-logged time entries matching *time_conditions*.
+
+        The form of :meth:`agent_logged_estimate` for a range of several
+        projects (the dashboard). *time_conditions* select ``time_entries``
+        rows and hold the reader's time-entry visibility; *usage_conditions*
+        select the ``ai_usage_entries`` that decide what is measured, with the
+        reader's AI usage visibility. An entry's hours count as agent time
+        when its issue has no measured entry among them, and an entry without
+        an issue when its project has none: measured time wins, never added to.
+        """
+        from specivo.services.time_entry_service import agent_logged_clause
+
+        measured = [*usage_conditions, AiUsageEntry.excluded_at.is_(None), _measured()]
+        measured_issues = select(AiUsageEntry.issue_id).where(*measured, AiUsageEntry.issue_id.is_not(None))
+        measured_projects = select(AiUsageEntry.project_id).where(*measured, AiUsageEntry.project_id.is_not(None))
+        counted = or_(
+            and_(TimeEntry.issue_id.is_not(None), TimeEntry.issue_id.not_in(measured_issues)),
+            and_(TimeEntry.issue_id.is_(None), TimeEntry.project_id.not_in(measured_projects)),
+        )
+        stmt = select(
+            func.coalesce(func.sum(TimeEntry.hours), 0),
+            func.coalesce(func.sum(TimeEntry.hours).filter(counted), 0),
+        ).where(agent_logged_clause(), *time_conditions)
+        hours, counted_hours = (await session.execute(stmt)).one()
+        return Decimal(str(hours)), Decimal(str(counted_hours))
 
     @staticmethod
     def _issue_scope(project: Project, issue_ids: IssueIds) -> list[ColumnElement[bool]]:

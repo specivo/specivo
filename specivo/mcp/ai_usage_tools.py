@@ -714,6 +714,21 @@ def _report_amount(summary: Any) -> str:
     return text + (f" (+ not converted: {', '.join(extra)})" if extra else "")
 
 
+def _report_time(row: Any) -> list[str]:
+    """``agent_time=1.20h wall=0.90h`` (and ``measured=3/5`` when some entries are not measured); none unmeasured.
+
+    A row summing other rows has no wall clock (a union does not add up).
+    """
+    if row.agent_hours is None:
+        return []
+    parts = [f"agent_time={format_decimal_plain(row.agent_hours)}h"]
+    if row.wall_hours is not None:
+        parts.append(f"wall={format_decimal_plain(row.wall_hours)}h")
+    if row.measured_entries < row.entries:
+        parts.append(f"measured={row.measured_entries}/{row.entries}")
+    return parts
+
+
 def _report_line(row: Any, report: Any) -> str:
     from specivo.services.ai_spend_report_service import HIDDEN_ISSUE
 
@@ -744,6 +759,8 @@ def _report_line(row: Any, report: Any) -> str:
             measures.insert(4, f"unallocated_seat={_report_amount(row.seat_unallocated)}")
         if row.leverage is not None:
             measures.append(f"leverage={format_decimal_plain(row.leverage)}x")
+    # Right after the token measures.
+    measures[2:2] = _report_time(row)
     if report.reimbursable_shown:
         measures.append(f"reimbursable={_report_amount(row.reimbursable)}")
     if row.unpriced_entries:
@@ -848,6 +865,12 @@ def _report_text(
         "spend = marginal spend + seat cost (subscription fees spread over the entries that used them); "
         "api_equivalent = the same tokens at pay-per-use prices, not a bill.",
     ]
+    if report.agent_time_shown:
+        lines.append(
+            "agent_time = measured active time summed over agent threads; wall = wall clock, the union of their "
+            "active spans (parallel work counts once), so rows' wall clocks do not add up to the total's; "
+            "measured=n/m = entries with measured time of the row's entries. Rows without measured time have neither."
+        )
     if report.seat_cost_hidden:
         lines.append("Seat cost is left out: you do not read every entry of this project in the period.")
     elif not report.include_seat_cost:

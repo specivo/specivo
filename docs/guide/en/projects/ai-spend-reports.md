@@ -74,6 +74,32 @@ what the usage would be worth on pay-as-you-go.
 Excluded entries never count. You see only the entries you may see on the AI usage list: everyone's
 with the *All AI usage* visibility, otherwise your own.
 
+## Agent hours and wall clock
+
+When agents send their usage with the [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time)
+(Claude Code and Codex), Specivo knows how long they worked, and the report shows it next to the
+money. The tiles gain a **Wall clock** tile, and the table two columns:
+
+| Measure | What it is |
+|---|---|
+| **Wall-clock hours** | How long the row's usage was worked on: the periods in which any agent was active, put together. Time when several agents worked at once counts once. The tile shows it as a duration. |
+| **Agent hours** | The time of every agent thread added up. Two agents working in parallel for an hour are two hours. |
+
+Both cover exactly the entries the row's money covers: the same filters, only the usage you may
+see. Time counts on the day of its entry, so a session that runs past midnight UTC stays on its day.
+
+**Wall clock does not add up across rows.** Two people working at the same time on two issues have
+one hour of wall clock each, but the total for both is still one hour. The **Total** line computes
+its wall clock over all the usage, so it is usually less than the rows' wall clocks added together.
+Agent hours do add up. An **Other** row sums agent hours but has no wall clock.
+
+Usage without measured time (from tools that do not measure it, or logged by hand) is never counted
+as zero: a row with none shows **–**, and *partly measured* means some of its entries have no
+measured time (hover the agent hours to see how many). The columns are hidden when nothing in the
+report is measured. Time entries agents logged are not part of these columns; on the
+[dashboard](../getting-started/first-10-minutes.md) they count as agent hours only on issues
+without measured time.
+
 ## How subscriptions are shown
 
 A subscription is a flat fee, not a price per token, so the report **spreads** it over the usage it
@@ -261,14 +287,19 @@ instance's entries, unassigned ones included. Rows on an issue you cannot see ha
 per row (all of them, also those under **Other**) and a total line, the amounts in the report's
 currency, and a column listing amounts that were not converted. When some usage has a known payer,
 one `total:employer`, `total:employee` and `total:unknown` line follows the total. The
-**reimbursable** column is there where the report shows it. At the **Sessions** level it lists
-the spend per model.
+**reimbursable** column is there where the report shows it. The `agent_hours` and `wall_hours`
+columns hold the [agent time](#agent-hours-and-wall-clock) in decimal hours, empty where nothing is
+measured; the total line's wall clock is the union over all usage, not the sum of the column. At the
+**Sessions** level it lists the spend per model.
 
 The same report is available over the REST API (`GET /api/v1/projects/{key}/ai-usage/report/` and,
 for administrators, `GET /api/v1/ai-usage/report/`, both with `format=csv`; `issue`, `branch`,
 `version`, `sprint` and, on the instance report, `project` narrow it like the path, `-` meaning none;
 `group_by=version,sprint` groups by release and sprint; `group_by=payer,billing_account,route`
 and the filters `payer`, `billing_account` (an id or slug), `route` and `scope=organization` cover
-who paid, and the answer lists `payer_totals`). AI agents get it through the
+who paid, and the answer lists `payer_totals`; every row and the totals carry `agent_hours`,
+`wall_hours` and `measured_entries`, and `agent_time_versions` lists the measurement versions
+present). AI agents get it through the
 `specivo_ai_usage_report` MCP tool, which takes `release` and `sprint` (a name or an id, `none` for
-none) and `payer`, `billing_account`, `route` and `scope`. Its answer ends with the totals per payer. The same rules about what each person may see apply everywhere.
+none) and `payer`, `billing_account`, `route` and `scope`. Rows with measured time add
+`agent_time=1.20h wall=0.90h`. Its answer ends with the totals per payer. The same rules about what each person may see apply everywhere.

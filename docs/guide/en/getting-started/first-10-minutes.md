@@ -24,8 +24,11 @@ From the top, the dashboard shows:
   and blocked and overdue issues. Select **My open issues** to jump to the list further down.
 - **AI spend & agent time** — shown to administrators and to people who can see everyone's AI usage in a
   project. Switch between **Today**, **7 days** and **This month** to see actual spend next to the
-  API-equivalent value, leverage, tokens, and the hours logged by agents and by people. **Full spend
-  report** opens the [spend report](../projects/ai-spend-reports.md). See [AI usage](../projects/ai-usage.md).
+  API-equivalent value, leverage, tokens, **agent hours** and people's hours. Agent hours are the
+  [measured agent time](../projects/ai-spend-reports.md#agent-hours-and-wall-clock), plus the time agents
+  logged on issues that have no measured time (*partly estimated*); people's hours leave out time that
+  agents logged. **Full spend report** opens the [spend report](../projects/ai-spend-reports.md). See
+  [AI usage](../projects/ai-usage.md).
 - **Agents working now** — the active sessions of your own API keys (administrators see every session):
   the account, the client, the issue it works on, when it started and its last activity. Agent accounts
   that are members of a project you can open are listed too, and a session's issue is shown only when you

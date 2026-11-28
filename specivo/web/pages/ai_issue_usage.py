@@ -381,6 +381,8 @@ async def _summary(
             group_by=("user", "tool", "model"),
             filters=filters,
             sort="spend",
+            # The tab shows agent time from its own summary (AgentTimeService.for_issue).
+            with_agent_time=False,
         )
         if not report.totals.entries:
             return None

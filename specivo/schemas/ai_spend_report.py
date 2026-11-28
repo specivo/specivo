@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -72,6 +73,25 @@ class ReportRowOut(BaseModel):
             "projects; null when not shown (administrators, or a report of your own usage, with seat cost)"
         ),
     )
+    agent_hours: Decimal | None = Field(
+        None,
+        description=(
+            "Measured agent time of the row's entries, summed over every agent thread, in hours (two decimals); "
+            "null when no entry of the row has measured time"
+        ),
+    )
+    wall_hours: Decimal | None = Field(
+        None,
+        description=(
+            "Wall clock of the row's entries in hours (two decimals): the length of the union of their active "
+            "spans, so parallel work counts once. Not additive: the totals' wall clock is computed over every "
+            "entry, not summed from the rows. Null when nothing in the row is measured"
+        ),
+    )
+    measured_entries: int = Field(
+        0,
+        description="Entries of the row with measured agent time; `entries` minus this have none (unknown, not zero)",
+    )
 
     @classmethod
     def from_row(cls, row: ReportRow) -> ReportRowOut:
@@ -92,6 +112,9 @@ class ReportRowOut(BaseModel):
             total_spend=ReportAmountOut.from_summary(row.total_spend),
             leverage=format_decimal_plain(row.leverage) if row.leverage is not None else None,
             reimbursable=ReportAmountOut.from_summary(row.reimbursable),
+            agent_hours=row.agent_hours,
+            wall_hours=row.wall_hours,
+            measured_entries=row.measured_entries,
         )
 
 
@@ -131,6 +154,10 @@ class SpendReportOut(BaseModel):
     )
     rate_dates: list[date]
     rates_used: list[RateUsedOut]
+    agent_time_versions: list[int] = Field(
+        default_factory=list,
+        description="The active-time definition versions of the measured entries counted (empty: none measured)",
+    )
 
     @classmethod
     def from_report(cls, report: SpendReport, *, offset: int = 0, limit: int | None = None) -> SpendReportOut:
@@ -159,6 +186,7 @@ class SpendReportOut(BaseModel):
             payer_totals=[ReportRowOut.from_row(r) for r in report.payer_totals],
             rate_dates=list(report.rate_dates),
             rates_used=[RateUsedOut.from_used(r) for r in report.rates_used],
+            agent_time_versions=list(report.agent_time_versions),
         )
 
 

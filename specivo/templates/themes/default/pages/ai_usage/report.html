@@ -101,6 +101,11 @@
 {%- else %}{% trans %}Unknown payer{% endtrans %}{% endif %}
 {%- endmacro %}
 
+{% macro time_cells(r) -%}
+<td class="sp-aiu-num" data-label="{{ _('Agent hours') }}" data-testid="spend-agent-hours"{% if r.partly_measured %} title="{% trans count=r.entries, measured=r.measured_entries %}{{ measured }} of {{ count }} entry measured{% pluralize %}{{ measured }} of {{ count }} entries measured{% endtrans %}"{% endif %}>{% if r.agent_hours %}{{ r.agent_hours }}{% else %}<span class="sp-text-muted" title="{{ _('Not measured') }}">–</span>{% endif %}</td>
+<td class="sp-aiu-num" data-label="{{ _('Wall-clock hours') }}" data-testid="spend-wall-hours">{% if r.wall_hours %}{{ r.wall_hours }}{% elif r.agent_hours %}<span class="sp-text-muted" title="{{ _('Wall clock is not added up across groups') }}">–</span>{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+{%- endmacro %}
+
 {% macro amount_cell(view) -%}
 {% if view %}{{ money_total(view) }}{% else %}–{% endif %}
 {%- endmacro %}
@@ -274,6 +279,7 @@
 {% if report and drill %}
 {% set seats = report.seat_cost_shown %}
 {% set reimb = report.reimbursable_shown %}
+{% set timed = report.agent_time_shown %}
 {% set detail = form.detail == "1" %}
 {% set label_cols = (1 if report.period else 0) + (report.group_by | length) %}
 <section class="sp-drill" aria-labelledby="sp-drill-title" data-testid="spend-drill">
@@ -313,6 +319,13 @@
       <span class="sp-drill-kpi-label">{% trans %}People{% endtrans %}</span>
       <span class="sp-drill-kpi-value" data-testid="spend-people-count">{{ drill.people }}</span>
     </div>
+    {% if timed %}
+    <div class="sp-drill-kpi" data-testid="spend-agent-time">
+      <span class="sp-drill-kpi-label">{% trans %}Wall clock{% endtrans %}</span>
+      <span class="sp-drill-kpi-value" data-testid="spend-wall-clock">{{ totals.wall_duration }}</span>
+      <span class="sp-text-muted-xs" data-testid="spend-agent-sum">{% trans duration=totals.agent_duration %}Agent time: {{ duration }}{% endtrans %}{% if totals.partly_measured %} · {% trans %}partly measured{% endtrans %}{% endif %}</span>
+    </div>
+    {% endif %}
   </div>
 
   <div class="sp-aiu-totals sp-spend-totals" data-testid="spend-totals">
@@ -462,6 +475,10 @@
             {% if not label_cols %}<th scope="col"></th>{% endif %}
             <th scope="col" class="sp-aiu-num">{% trans %}Entries{% endtrans %}</th>
             <th scope="col" class="sp-aiu-num">{% trans %}Tokens{% endtrans %}</th>
+            {% if timed %}
+            <th scope="col" class="sp-aiu-num" title="{{ _('Measured agent time, summed over agent threads') }}">{% trans %}Agent hours{% endtrans %}</th>
+            <th scope="col" class="sp-aiu-num" title="{{ _('Wall clock: parallel work counts once, so rows do not add up to the total') }}">{% trans %}Wall-clock hours{% endtrans %}</th>
+            {% endif %}
             {% if detail and seats %}
             <th scope="col" class="sp-aiu-num">{% trans %}Pay-per-use{% endtrans %}</th>
             <th scope="col" class="sp-aiu-num">{% trans %}Seat cost{% endtrans %}</th>
@@ -486,6 +503,7 @@
             </th>
             <td class="sp-aiu-num" data-label="{{ _('Entries') }}">{{ r.entries }}</td>
             <td class="sp-aiu-num" data-label="{{ _('Tokens') }}" title="{{ r.tokens }}">{{ r.tokens_short }}</td>
+            {% if timed %}{{ time_cells(r) }}{% endif %}
             {% if detail and seats %}
             <td class="sp-aiu-num" data-label="{{ _('Pay-per-use') }}">{{ amount_cell(r.marginal) }}</td>
             <td class="sp-aiu-num" data-label="{{ _('Seat cost') }}">{{ amount_cell(r.seat_allocated) }}</td>
@@ -518,6 +536,7 @@
             {% if not label_cols %}<th scope="row" class="sp-drill-namecell" data-label="">{% if r.seat_only %}{% trans %}Unallocated seat cost{% endtrans %}{% else %}{% trans %}All usage{% endtrans %}{% endif %}</th>{% endif %}
             <td class="sp-aiu-num" data-label="{{ _('Entries') }}">{{ r.entries }}{% if r.unpriced %} <span class="sp-text-muted-xs" title="{{ _('Entries without a price') }}">({{ r.unpriced }})</span>{% endif %}</td>
             <td class="sp-aiu-num" data-label="{{ _('Tokens') }}" title="{{ r.tokens }}: {{ _('%(input)s in, %(output)s out, %(cache)s cache read, %(reasoning)s reasoning') % {'input': r.token_detail.input, 'output': r.token_detail.output, 'cache': r.token_detail.cache_read, 'reasoning': r.token_detail.reasoning} }}">{{ r.tokens_short }}</td>
+            {% if timed %}{{ time_cells(r) }}{% endif %}
             {% if detail and seats %}
             <td class="sp-aiu-num" data-label="{{ _('Pay-per-use') }}">{{ amount_cell(r.marginal) }}</td>
             <td class="sp-aiu-num" data-label="{{ _('Seat cost') }}">{{ amount_cell(r.seat_allocated) }}{% if r.has_unallocated %}<div class="sp-text-muted-xs">{% trans %}unallocated:{% endtrans %} {{ money_total(r.seat_unallocated) }}</div>{% endif %}</td>
@@ -543,6 +562,7 @@
             </th>
             <td class="sp-aiu-num" data-label="{{ _('Entries') }}">{{ o.entries }}</td>
             <td class="sp-aiu-num" data-label="{{ _('Tokens') }}" title="{{ o.tokens }}">{{ o.tokens_short }}</td>
+            {% if timed %}{{ time_cells(o) }}{% endif %}
             {% if detail and seats %}
             <td class="sp-aiu-num" data-label="{{ _('Pay-per-use') }}">{{ amount_cell(o.marginal) }}</td>
             <td class="sp-aiu-num" data-label="{{ _('Seat cost') }}">{{ amount_cell(o.seat_allocated) }}</td>
@@ -563,6 +583,7 @@
             <th scope="row" colspan="{{ label_cols or 1 }}" data-label="">{% trans %}Total{% endtrans %}</th>
             <td class="sp-aiu-num" data-label="{{ _('Entries') }}">{{ totals.entries }}</td>
             <td class="sp-aiu-num" data-label="{{ _('Tokens') }}" title="{{ totals.tokens }}">{{ totals.tokens_short }}</td>
+            {% if timed %}{{ time_cells(totals) }}{% endif %}
             {% if detail and seats %}
             <td class="sp-aiu-num" data-label="{{ _('Pay-per-use') }}">{{ amount_cell(totals.marginal) }}</td>
             <td class="sp-aiu-num" data-label="{{ _('Seat cost') }}">{{ amount_cell(totals.seat_allocated) }}{% if totals.has_unallocated %}<div class="sp-text-muted-xs">{% trans %}unallocated:{% endtrans %} {{ money_total(totals.seat_unallocated) }}</div>{% endif %}</td>
