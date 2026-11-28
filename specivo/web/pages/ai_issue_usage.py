@@ -162,6 +162,18 @@ class TabState:
         }
 
 
+def _issue_version_stmt(project: Project) -> Any:
+    """The data version of an issue view's cache: the project's entries and plans, and its issues.
+
+    The issues' count and latest change are part of it, so a sub-issue made
+    private, moved or deleted is not shown from a cached summary.
+    """
+    return _version_stmt(project).add_columns(
+        select(func.count(Issue.id)).where(Issue.project_id == project.id).scalar_subquery(),
+        select(func.max(Issue.updated_at)).where(Issue.project_id == project.id).scalar_subquery(),
+    )
+
+
 class AgentTimeState(TabState):
     """The sub-issue switch of the Time tab's agent time block.
 
@@ -244,7 +256,7 @@ async def agent_time_block(db: AsyncSession, user: User, project: Project, issue
         "visibility": await ai_usage_visibility(db, user, project),
     }
     prefix = f"aiu:issue-agent-time:{project.id}:{issue.id}:{user.id}"
-    cached = await cached_chart_payload(db, prefix, parts, _version_stmt(project), build)
+    cached = await cached_chart_payload(db, prefix, parts, _issue_version_stmt(project), build)
     agent = AgentTime.from_cache(cached) if cached else AgentTime()
     ids = issue_subtree_ids(issue.id) if state.sub else [issue.id]
     hours, counted = await _agent_time.agent_logged_estimate(db, user, project, ids)
@@ -458,7 +470,7 @@ async def _summary(
         "filters": filters.cache_parts(),
     }
     prefix = f"aiu:issue-tab:{project.id}:{issue.id}:{user.id}"
-    return await cached_chart_payload(db, prefix, parts, _version_stmt(project), build)
+    return await cached_chart_payload(db, prefix, parts, _issue_version_stmt(project), build)
 
 
 async def _sessions(

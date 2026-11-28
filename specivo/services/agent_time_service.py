@@ -39,7 +39,7 @@ from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import DateTime, Select, and_, distinct, exists, extract, func, not_, select
+from sqlalchemy import DateTime, Select, distinct, exists, extract, func, not_, select
 from sqlalchemy.dialects.postgresql import TSTZMULTIRANGE, TSTZRANGE
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -298,17 +298,17 @@ class AgentTimeService:
 
         The AI usage rules decide which entries count, and entries of issues
         the viewer cannot see never do (also their own), so two readers may
-        see different totals. ``partial_view`` says the viewer does not see
-        every counted entry. With *estimate*, the agent-logged time entries
-        the viewer may read are added as the estimate
-        (:meth:`agent_logged_estimate`).
+        see different totals. ``partial_view`` says the AI usage rules hide
+        some entries of the issues the viewer can see (:meth:`_partial_view`).
+        With *estimate*, the agent-logged time entries the viewer may read
+        are added as the estimate (:meth:`agent_logged_estimate`).
         """
         scope = self._issue_scope(project, issue_ids)
-        readable = await self._readable(session, viewer, project)
-        totals = await self._totals(session, [*scope, *readable])
-        partial = False
-        if readable:
-            partial = bool(await session.scalar(select(exists().where(*scope, not_(and_(*readable))))))
+        rules = await self._usage.visible_entries_clause(session, viewer, project)
+        issues = await self._visible_issue_ids(session, viewer, project)
+        seen = [*scope, AiUsageEntry.issue_id.in_(issues)] if issues is not None else scope
+        totals = await self._totals(session, [*seen, *([rules] if rules is not None else [])])
+        partial = await self._partial_view(session, viewer, project, seen, rules)
         hours, counted = (Decimal(0), Decimal(0))
         if estimate:
             hours, counted = await self.agent_logged_estimate(session, viewer, project, issue_ids)
@@ -323,6 +323,27 @@ class AgentTimeService:
             estimate_hours=hours,
             estimate_counted_hours=counted,
         )
+
+    async def _partial_view(
+        self,
+        session: AsyncSession,
+        viewer: User,
+        project: Project,
+        seen: list[ColumnElement[bool]],
+        rules: ColumnElement[bool] | None,
+    ) -> bool:
+        """Whether the AI usage rules hide some counted entries of the issues *viewer* can see.
+
+        Only entries of visible issues are looked at, so the flag never tells
+        that a hidden (private) sub-issue has usage. False for a viewer
+        without ``view_ai_usage`` in *project* (they read their own entries
+        only and learn nothing about others').
+        """
+        from specivo.services.permission_service import ai_usage_visibility
+
+        if rules is None or await ai_usage_visibility(session, viewer, project) is None:
+            return False
+        return bool(await session.scalar(select(exists().where(*seen, not_(rules)))))
 
     async def agent_logged_estimate(
         self, session: AsyncSession, viewer: User, project: Project, issue_ids: IssueIds

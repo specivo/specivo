@@ -186,7 +186,8 @@ async def test_hidden_sub_issue_is_left_out_of_the_roll_up(db_session: AsyncSess
     assert (mgr.wall_seconds, mgr.measured_entries, mgr.partial_view) == (4 * 3600, 3, False)
     carol = await of(db, w, w.carol, w.public_issue)
     assert (carol.wall_seconds, carol.active_seconds, carol.measured_entries) == (3600, 3600, 1)
-    assert carol.partial_view
+    # Nothing tells her the hidden sub-issue has usage: the flag looks at issues she can see only.
+    assert not carol.partial_view
 
 
 async def test_own_visibility_counts_own_entries_only(db_session: AsyncSession, w: World) -> None:
@@ -200,7 +201,8 @@ async def test_own_visibility_counts_own_entries_only(db_session: AsyncSession, 
     # Not a member, no own entries: nothing.
     dave = await of(db, w, w.dave, w.public_issue)
     assert (dave.measured_entries, dave.unmeasured_entries, dave.wall_seconds) == (0, 0, 0)
-    assert dave.partial_view
+    # Without view_ai_usage nothing says that others' entries exist.
+    assert not dave.partial_view
     admin = await of(db, w, w.admin, w.public_issue)
     assert (admin.wall_seconds, admin.partial_view) == (int(2 * 3600), False)
 

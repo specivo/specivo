@@ -220,7 +220,8 @@ async def test_block_follows_the_sub_issue_switch(client: AsyncClient, db_sessio
     html = await _block(client, w.carol)
     assert _testid(html, "agent-time-wall") == "2 h"
     assert _testid(html, "agent-time-sum") == "2 h 30 min"
-    assert _testid(html, "agent-time-partial-view") == "Of the usage you can see."
+    # ... and nothing hints that the hidden sub-issue has usage.
+    assert 'data-testid="agent-time-partial-view"' not in html
 
 
 async def test_estimate_line(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
@@ -355,5 +356,20 @@ async def test_rest_read_permissions(client: AsyncClient, db_session: AsyncSessi
     # Eve may see the issue but not AI usage, and has no entries: zeros.
     eve = (await client.get(API.format(key="IATA-1"), headers=_bearer(w.eve))).json()
     assert (eve["wall_seconds"], eve["measured_entries"], eve["unmeasured_entries"]) == (0, 0, 0)
+    assert eve["partial_view"] is False  # does not tell that others' entries exist
     alice = (await client.get(API.format(key="IATA-1"), headers=_bearer(w.alice))).json()
     assert alice["wall_seconds"] == 3600
+
+
+async def test_rest_read_hides_a_private_sub_issue(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
+    db = db_session
+    hidden = await child(db, w.public_issue, 3, private=True)
+    await measured(db, w, w.alice, w.public_issue, [(9, 10)], session="p")
+    await measured(db, w, w.bob, hidden, [(12, 14)], session="h")
+    await db.commit()
+    carol = (await client.get(API.format(key="IATA-1"), headers=_bearer(w.carol))).json()
+    assert (carol["wall_seconds"], carol["active_seconds"], carol["measured_entries"]) == (3600, 3600, 1)
+    assert carol["sessions"] == 1
+    assert carol["partial_view"] is False
+    mgr = (await client.get(API.format(key="IATA-1"), headers=_bearer(w.mgr))).json()
+    assert (mgr["wall_seconds"], mgr["measured_entries"]) == (3 * 3600, 2)
