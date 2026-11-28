@@ -1,0 +1,187 @@
+{#- The issue board: toolbar, progress bar, status columns with cards and per-column pagers.
+
+    Used by the board view of the issue list (pages/issues/list.html), the
+    sprint board (pages/projects/sprint_board.html) and their fragment
+    endpoints (specivo/web/partials/boards.py), from the context that
+    specivo.web.boards.board_context builds:
+
+      statuses, board_columns (status id -> issues), board_total, board_done,
+      board_issue_ids, board_per_col, col_offsets, board_base_params,
+      board_chips (issue id -> ChangeChip, only for a live refresh)
+
+    plus board_empty_title / board_empty_text (or board_empty_card) for an
+    empty board, and `live` (topic, fragment_url, sprint_id, announce, i18n)
+    when the reader gets live updates. With board_fragment set only the
+    content is rendered: the part a live refresh swaps.
+-#}
+{% from "components/macros.html" import status_badge, priority_badge, tracker_badge, avatar, empty_state %}
+
+{% macro col_page_url(target_status_id, new_offset) %}
+  {%- set parts = [board_base_params] if board_base_params else [] -%}
+  {%- for sid, off in col_offsets.items() if sid != target_status_id and off > 0 -%}
+    {%- set _ = parts.append('col_' ~ sid ~ '_offset=' ~ off) -%}
+  {%- endfor -%}
+  {%- if new_offset > 0 -%}
+    {%- set _ = parts.append('col_' ~ target_status_id ~ '_offset=' ~ new_offset) -%}
+  {%- endif -%}
+  ?{{ parts | join('&') }}
+{%- endmacro %}
+
+{% macro board_content() %}
+<div class="sp-board-inner" data-board-ids="{{ board_issue_ids | join(',') }}">
+{% if board_total > 0 %}
+<div class="kanban-toolbar">
+  <label>{% trans %}Cards per column:{% endtrans %}</label>
+  <select data-board-per-col>
+    {% for n in [10, 25, 50] %}
+    <option value="{{ n }}" {{ 'selected' if board_per_col == n }}>{{ n }}</option>
+    {% endfor %}
+  </select>
+  <span class="kanban-footer-info" style="margin-left:auto;">{% trans count=board_total %}%(count)s issue total{% pluralize %}%(count)s issues total{% endtrans %}</span>
+</div>
+
+{# Segmented progress bar by status #}
+<div class="board-progress">
+  <div class="board-progress-stats">
+    {% for st in statuses %}
+    {% set st_count = board_columns.get(st.id, []) | length %}
+    {% if st_count > 0 %}
+    <div class="progress-stat">
+      <span class="progress-stat-dot" style="background:var(--sp-status-{{ st.name | lower | replace(' ', '-') }}, var(--sp-text-muted))"></span>
+      <span>{{ st.name }} <strong>{{ st_count }}</strong></span>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+  <div class="board-progress-bar">
+    <div class="board-progress-segments">
+      {% for st in statuses %}
+      {% set st_count = board_columns.get(st.id, []) | length %}
+      {% if st_count > 0 %}
+      {% set pct = (st_count * 100 / board_total) | round(1) %}
+      <div style="width:{{ pct }}%;background:var(--sp-status-{{ st.name | lower | replace(' ', '-') }}, var(--sp-text-muted)){% if loop.first %};border-radius:3px 0 0 3px{% endif %}{% if loop.last %};border-radius:0 3px 3px 0{% endif %}"></div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  <span class="board-progress-text">{% trans done=board_done, total=board_total %}%(done)s of %(total)s done{% endtrans %}</span>
+</div>
+
+<div class="kanban-wrap" x-data="kanbanScroll()">
+  <button type="button" class="kanban-scroll-btn kanban-scroll-left" :class="{ visible: canScrollLeft }" @click="scrollLeft()" aria-label="{% trans %}Scroll left{% endtrans %}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+
+  <div class="kanban-board" x-ref="board">
+    {% for st in statuses %}
+    {% set col_issues = board_columns.get(st.id, []) %}
+    {% set col_total = col_issues | length %}
+    {% set col_offset = col_offsets.get(st.id, 0) %}
+    {% set col_shown = col_issues[col_offset:col_offset + board_per_col] %}
+    {% set col_page = (col_offset // board_per_col) + 1 %}
+    {% set col_pages = ((col_total - 1) // board_per_col) + 1 if col_total > 0 else 1 %}
+    <div class="kanban-column" data-status-id="{{ st.id }}">
+      <div class="kanban-column-header">
+        <span>{{ status_badge(st.name) }}</span>
+        <span class="kanban-count">{{ col_total }}</span>
+      </div>
+      <div class="kanban-cards">
+        {% for issue in col_shown %}
+        {% set chip = board_chips.get(issue.id) %}
+        <a href="{{ base }}/issue/{{ issue.display_key }}/" class="kanban-card" data-issue-id="{{ issue.id }}"{% if chip %} data-live-announce="{{ chip.announce }}"{% endif %}>
+          <div class="kanban-card-key">
+            {{ issue.display_key }}
+            {{ tracker_badge(issue.tracker.name if issue.tracker else '') }}
+          </div>
+          <div class="kanban-card-title">{{ issue.subject }}</div>
+          {% if chip %}<div class="sp-live-chip">{{ chip.text }}</div>{% endif %}
+          <div class="kanban-card-footer">
+            {{ priority_badge(issue.priority.name if issue.priority else 'Normal') }}
+            {% if issue.assigned_to %}
+            {{ avatar(issue.assigned_to.login, size='xs', color=issue.assigned_to.preferences.avatar_color|default(''), avatar_url=issue.assigned_to.avatar_url|default('')) }}
+            {% endif %}
+          </div>
+        </a>
+        {% endfor %}
+        {% if col_total == 0 %}
+        <div style="padding:var(--sp-space-xl) var(--sp-space-md);text-align:center;color:var(--sp-text-muted);font-size:var(--sp-font-size-xs);">
+          {% trans %}No issues{% endtrans %}
+        </div>
+        {% endif %}
+      </div>
+      {% if col_total > 0 %}
+      <div class="kanban-footer">
+        {% if col_total > board_per_col %}
+        <div class="kanban-pager">
+          {% if col_page > 1 %}
+          <a href="{{ col_page_url(st.id, 0) }}" class="kanban-pager-btn" title="{{ _('First page') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg>
+          </a>
+          <a href="{{ col_page_url(st.id, [col_offset - board_per_col, 0] | max) }}" class="kanban-pager-btn" title="{{ _('Previous') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+          </a>
+          {% else %}
+          <span class="kanban-pager-btn disabled"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></span>
+          <span class="kanban-pager-btn disabled"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></span>
+          {% endif %}
+
+          <span class="kanban-footer-info">{% trans first=col_offset + 1, last=[col_offset + board_per_col, col_total] | min, total=col_total %}%(first)s–%(last)s of %(total)s{% endtrans %}</span>
+
+          {% if col_page < col_pages %}
+          <a href="{{ col_page_url(st.id, col_offset + board_per_col) }}" class="kanban-pager-btn" title="{{ _('Next') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+          </a>
+          <a href="{{ col_page_url(st.id, (col_pages - 1) * board_per_col) }}" class="kanban-pager-btn" title="{{ _('Last page') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg>
+          </a>
+          {% else %}
+          <span class="kanban-pager-btn disabled"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></span>
+          <span class="kanban-pager-btn disabled"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></span>
+          {% endif %}
+        </div>
+        {% else %}
+        <span class="kanban-footer-info">{% trans count=col_total %}%(count)s issue{% pluralize %}%(count)s issues{% endtrans %}</span>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+  <button type="button" class="kanban-scroll-btn kanban-scroll-right" :class="{ visible: canScrollRight }" @click="scrollRight()" aria-label="{% trans %}Scroll right{% endtrans %}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+  </button>
+</div>
+{% elif board_empty_card %}
+<div class="card" style="padding:var(--sp-space-xl);text-align:center;color:var(--sp-text-muted);">
+  {{ board_empty_card }}
+</div>
+{% else %}
+{{ empty_state(board_empty_title, board_empty_text or "") }}
+{% endif %}
+</div>
+{% endmacro %}
+
+{% if board_fragment %}
+{{ board_content() }}
+{% else %}
+<div class="sp-live-board"{% if live %} x-data="liveBoard"
+     data-topic="{{ live.topic }}"
+     data-fragment-url="{{ base }}{{ live.fragment_url }}"
+     data-user-id="{{ user.id }}"
+     data-announce="{{ 'true' if live.announce else 'false' }}"{% if live.sprint_id %}
+     data-sprint-id="{{ live.sprint_id }}"{% endif %}
+     data-i18n='{{ live.i18n | tojson }}'{% endif %}>
+  {% if live %}
+  {% include "components/_live_status.html" %}
+  <div class="sp-visually-hidden" aria-live="polite" x-text="announcement"></div>
+  <div class="sp-live-pill-row" x-cloak x-show="hasPending">
+    <button type="button" class="sp-live-pill" @click="applyPending" x-text="pillText"></button>
+  </div>
+  {% endif %}
+  <div class="sp-live-board-content"{% if live %} x-ref="content"
+       @mouseenter="hold" @mouseleave="release" @focusin="hold" @focusout="releaseOnBlur"{% endif %}>
+    {{ board_content() }}
+  </div>
+</div>
+{% endif %}

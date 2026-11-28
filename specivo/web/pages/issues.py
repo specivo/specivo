@@ -22,11 +22,6 @@ from specivo.services.issue_list_filters import (
     ME,
     NO_VALUE,
     list_query_string,
-    normalize_assignee_param,
-    normalize_version_param,
-    parse_assignee,
-    parse_id,
-    parse_version,
     saved_filter_params,
 )
 from specivo.services.issue_service import IssueService
@@ -41,6 +36,14 @@ from specivo.services.saved_filter_service import SavedFilterService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import order_versions
+from specivo.web.boards import (
+    PROJECT_BOARD_LIMIT,
+    IssueListQuery,
+    board_context,
+    live_config,
+    live_query,
+    project_board_empty,
+)
 from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import (
     IssueForReader,
@@ -206,7 +209,7 @@ async def _filter_chips(db: AsyncSession, project: Project, user: User, params: 
 
 
 @router.get("/projects/{project_key}/issues/", response_class=HTMLResponse)
-async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
+async def issues_list(  # noqa: PLR0913
     project_key: str,
     request: Request,
     reader: object | None = Depends(get_web_reader, scope="function"),
@@ -224,7 +227,6 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
     board_per_col: int = Query(10, ge=5, le=50),
 ) -> Response:
     """Render the issue list page for a project (list and board views)."""
-    from specivo.core.utils import safe_int
 
     if reader is None:
         return refuse_anonymous_web(request)
@@ -251,39 +253,23 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
         anon_can_view_wiki = await check_permission(user, project.id, Permission.VIEW_WIKI, db)
 
     view = view if view in ("list", "board") else "list"
-    # The filters as they are written back into links (chips, pagination,
-    # saved filter tabs): canonical spellings, unparseable values dropped.
-    # "me" stays "me" so a shared link means "the reader", whoever that is.
-    params: dict[str, str] = {
-        "status": status,
-        "tracker_id": str(safe_int(tracker_id) or ""),
-        "assigned_to_id": normalize_assignee_param(assigned_to_id),
-        "priority_id": str(safe_int(priority_id) or ""),
-        "tag_id": str(parse_id(tag_id) or ""),
-        "fixed_version_id": normalize_version_param(fixed_version_id),
-        "sort": sort,
-        "limit": str(limit),
-        "view": view,
-        "board_per_col": str(board_per_col) if view == "board" else "",
-    }
+    query = IssueListQuery(
+        status=status,
+        tracker_id=tracker_id,
+        assigned_to_id=assigned_to_id,
+        priority_id=priority_id,
+        tag_id=tag_id,
+        fixed_version_id=fixed_version_id,
+        sort=sort,
+        limit=limit,
+        view=view,
+        board_per_col=board_per_col,
+    )
+    params = query.params()
+    filters = query.filters(user)
 
-    filters: dict = {"status": status}
-    if safe_int(tracker_id) is not None:
-        filters["tracker_id"] = safe_int(tracker_id)
-    # "me" matches nothing for an anonymous visitor, who has no assignee filter.
-    assignee = parse_assignee(assigned_to_id, me_id=user.id)
-    if assignee is not None:
-        filters["assigned_to_id"] = assignee
-    if safe_int(priority_id) is not None:
-        filters["priority_id"] = safe_int(priority_id)
-    if parse_id(tag_id) is not None:
-        filters["tag_id"] = parse_id(tag_id)
-    version = parse_version(fixed_version_id)
-    if version is not None:
-        filters["version_id"] = version
-
-    # Board view loads more issues (up to 200) to fill columns
-    effective_limit = min(limit, 100) if view != "board" else 200
+    # Board view loads more issues to fill columns
+    effective_limit = min(limit, 100) if view != "board" else PROJECT_BOARD_LIMIT
     effective_offset = offset if view != "board" else 0
 
     issues, total = await _issue_svc.list_issues(
@@ -322,21 +308,24 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
             or "tag_id" in chips
         )
 
-    # Parse per-column offsets for board view: col_<status_id>_offset=N
-    col_offsets: dict[int, int] = {}
-    board_base_params = ""
+    board: dict[str, Any] = {}
     if view == "board":
-        non_col_parts = []
-        for k, v in request.query_params.items():
-            if not k.startswith("col_"):
-                non_col_parts.append(urlencode({k: v}))
-            elif k.endswith("_offset"):
-                try:
-                    sid = int(k[4:-7])
-                    col_offsets[sid] = max(0, int(v))
-                except ValueError, TypeError:
-                    pass
-        board_base_params = "&".join(non_col_parts)
+        board = {
+            **board_context(
+                issues=issues,
+                statuses=lookups["statuses"],
+                total=total,
+                board_per_col=board_per_col,
+                query_params=request.query_params,
+            ),
+            **project_board_empty(anonymous),
+            "live": live_config(
+                user,
+                project_key=project.key,
+                fragment_path=f"/partials/projects/{project.key}/issues/board/",
+                query=live_query(request.query_params),
+            ),
+        }
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -361,14 +350,13 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
             "limit": limit,
             "sort": sort,
             "view": view,
-            "col_offsets": col_offsets,
-            "board_base_params": board_base_params,
             "board_per_col": board_per_col,
             "filters": filters,
             # The sidebar turns this into a "Current Sprint" link, which is not
             # a page an anonymous visitor can open.
             "active_sprint_id": None if anonymous else await _get_active_sprint_id(db, project.id),
             **lookups,
+            **board,
         },
     )
 

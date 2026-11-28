@@ -73,6 +73,7 @@ import { assigneePicker } from './components/assignee-picker';
 import { backlogPage } from './components/backlog-page';
 import { sprintComplete } from './components/sprint-complete';
 import { kanbanScroll } from './components/kanban-scroll';
+import { liveBoard } from './components/live-board';
 import { wikiToc } from './components/wiki-toc';
 import { adminMetadataPresets } from './components/admin-metadata-presets';
 import { ftsReindex } from './components/fts-reindex';
@@ -159,6 +160,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('backlogPage', backlogPage);
   Alpine.data('sprintComplete', sprintComplete);
   Alpine.data('kanbanScroll', kanbanScroll);
+  Alpine.data('liveBoard', liveBoard);
   Alpine.data('wikiToc', wikiToc);
   Alpine.data('adminMetadataPresets', adminMetadataPresets);
   Alpine.data('ftsReindex', ftsReindex);

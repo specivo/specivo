@@ -47,3 +47,51 @@
 .kanban-card-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-link); font-weight: 500; margin-bottom: var(--sp-space-xs); display: flex; align-items: center; gap: var(--sp-space-sm); }
 .kanban-card-title { font-size: var(--sp-font-size-sm); line-height: 1.4; margin-bottom: var(--sp-space-sm); color: var(--sp-text-primary); }
 .kanban-card-footer { display: flex; align-items: center; justify-content: space-between; }
+
+/* ---- Live board (components/live-board.js) ----------------------------
+   The pill floats below the header so it never pushes the board under the
+   pointer; the ring on a changed card fades over 4 seconds and is static
+   for reduced motion; the chip names who made the change. */
+.sp-live-board { position: relative; min-width: 0; }
+.sp-live-pill-row {
+  position: fixed; top: calc(var(--sp-header-height) + var(--sp-space-md)); left: 50%;
+  transform: translateX(-50%); z-index: 1020; max-width: calc(100vw - 32px);
+}
+.sp-live-pill {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 8px 18px; border: none; border-radius: 999px;
+  background: var(--sp-bg-header); color: #fff;
+  box-shadow: var(--sp-shadow-lg);
+  font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); font-weight: 600;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sp-live-pill::before { content: ''; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--sp-accent); }
+.sp-live-pill:hover { filter: brightness(1.15); }
+.sp-live-pill:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }
+
+.kanban-card.sp-live-changed {
+  border-color: var(--sp-accent);
+  box-shadow: 0 0 0 2px var(--sp-accent);
+  animation: sp-live-ring 4s ease-out forwards;
+}
+.kanban-card.sp-live-changed.sp-live-static { animation: none; }
+@keyframes sp-live-ring {
+  0%, 40% { border-color: var(--sp-accent); box-shadow: 0 0 0 2px var(--sp-accent); }
+  100% { border-color: var(--sp-border); box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kanban-card.sp-live-changed { animation: none; }
+}
+.sp-live-chip {
+  margin: 0 0 var(--sp-space-sm);
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--sp-accent-subtle);
+  color: var(--sp-text-secondary);
+  font-size: var(--sp-font-size-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 768px) {
+  .sp-live-pill-row { top: calc(var(--sp-header-height) + var(--sp-space-sm)); }
+}

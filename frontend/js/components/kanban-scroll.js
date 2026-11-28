@@ -2,6 +2,7 @@ export function kanbanScroll() {
         return {
             canScrollLeft: false,
             canScrollRight: false,
+            _onResize: null,
 
             init() {
                 var board = this.$refs.board;
@@ -17,8 +18,15 @@ export function kanbanScroll() {
                 };
                 board.addEventListener('scroll', update);
                 window.addEventListener('resize', update);
+                // A live board swaps its content: drop the window listener with it.
+                this._onResize = update;
                 // Initial check after render
                 this.$nextTick(function () { update(); });
+            },
+
+            destroy() {
+                if (this._onResize) window.removeEventListener('resize', this._onResize);
+                this._onResize = null;
             },
 
             scrollLeft() {

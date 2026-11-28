@@ -51,14 +51,15 @@ export function initPageSize() {
         });
     })();
 
-    /* Board per-column selector — updates URL query param */
+    /* Board per-column selector — updates URL query param. Delegated, so it
+       also works after a live board swapped its content. */
     (function () {
-        document.querySelectorAll('[data-board-per-col]').forEach(function (sel) {
-            sel.addEventListener('change', function () {
-                var perCol = pageSize(sel.value);
-                if (perCol === null) return;
-                go(window.location.href, {board_per_col: perCol});
-            });
+        document.addEventListener('change', function (e) {
+            var sel = e.target.closest && e.target.closest('[data-board-per-col]');
+            if (!sel) return;
+            var perCol = pageSize(sel.value);
+            if (perCol === null) return;
+            go(window.location.href, {board_per_col: perCol});
         });
     })();
 
