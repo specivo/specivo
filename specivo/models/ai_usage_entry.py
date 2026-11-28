@@ -173,6 +173,13 @@ class AiUsageEntry(Base, TimestampMixin):
         Index("ix_ai_usage_entries_billing_account_id", "billing_account_id"),
         Index("ix_ai_usage_entries_price_id", "price_id"),
         Index("ix_ai_usage_entries_excluded_by_id", "excluded_by_id"),
+        # The agent sessions read model reads a client session's entries by it (built concurrently).
+        Index(
+            "ix_ai_usage_entries_user_session",
+            "user_id",
+            "external_session_id",
+            postgresql_where=text("external_session_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

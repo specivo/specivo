@@ -20,6 +20,7 @@ from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
+from specivo.services.agent_work_session_service import AgentWorkSessionService
 
 if TYPE_CHECKING:
     from specivo.models.issue import Issue
@@ -195,6 +196,9 @@ class ApiClientWindow:
         return ((now or utcnow()) - last).total_seconds() < _get_session_timeout()
 
 
+_work_session_svc = AgentWorkSessionService()
+
+
 class AgentSessionService:
     """Stateless service for agent session management."""
 
@@ -281,6 +285,8 @@ class AgentSessionService:
                 ):
                     # An AI tool calling on the key's REST window makes it agent work; never lowered.
                     existing.client_kind = CLIENT_KIND_AGENT
+                    await session.flush()
+                    await _work_session_svc.open_connection_row(session, existing)
                 await session.flush()
                 return existing
 
@@ -297,6 +303,8 @@ class AgentSessionService:
         )
         session.add(agent_session)
         await session.flush()
+        # An agent's new window is an agent session of its own until it is matched to a client session.
+        await _work_session_svc.open_connection_row(session, agent_session)
 
         logger.debug(
             "Created agent session %d for api_key_id=%d client=%s connection=%s",
@@ -359,6 +367,10 @@ class AgentSessionService:
         wins. Nothing is recorded (and ``False`` returned)
         when the session is not *user*'s or *user* may not see *issue*, so a
         session never names an issue its account cannot see.
+
+        Every such mark is also kept (``agent_session_marks``) and links the
+        window's agent session to *issue* (``AgentWorkSessionService.record_mark``):
+        two statements in the caller's transaction.
         """
         from specivo.services.issue_service import IssueService
 
@@ -370,6 +382,7 @@ class AgentSessionService:
         if agent_session.issue_id != issue.id:
             agent_session.issue_id = issue.id
             await session.flush()
+        await _work_session_svc.record_mark(session, agent_session.id, issue)
         return True
 
     async def clear_issue(self, session: AsyncSession, agent_session_id: int, user: User) -> int | None:
@@ -509,7 +522,7 @@ class AgentSessionService:
     async def _absorb(self, session: AsyncSession, into: AgentSession, source: AgentSession) -> None:
         """Fold session *source* into *into* (same account) and delete *source*.
 
-        Its audit rows and child sessions move to *into*; *into* keeps the
+        Its audit rows, issue marks and child sessions move to *into*; *into* keeps the
         earlier start, adds the tool calls and takes the receiver, the parent
         and the issue when it has none of its own.
         """
@@ -527,6 +540,7 @@ class AgentSessionService:
             .values(parent_session_id=into.id)
             .execution_options(synchronize_session="fetch")
         )
+        await _work_session_svc.move_marks(session, source.id, into.id)
         if source.started_at < into.started_at:
             into.started_at = source.started_at
         into.tool_call_count += source.tool_call_count

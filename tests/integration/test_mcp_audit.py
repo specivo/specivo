@@ -400,3 +400,64 @@ class TestToolCallAgentSession:
             _clear_mcp_key()
         events = [e for e in await _get_mcp_audit_events(db_session) if e.details.get("tool") == "whoami"]
         assert events and all(e.agent_session_id is None for e in events)
+
+    async def test_read_model_statements_of_a_marking_and_a_non_marking_tool_call(
+        self,
+        db_session: AsyncSession,
+        agent_user: User,
+        agent_api_key,
+        project: Project,
+        tracker: Tracker,
+        status: IssueStatus,
+        priority: IssuePriority,
+    ):
+        """A tool call that marks an issue adds at most two statements on the read model; any other adds none."""
+        from sqlalchemy import event
+
+        from specivo.mcp.client_context import agent_session_id_var
+        from specivo.mcp.tools import _create_issue, _update_issue, _whoami
+        from specivo.models.agent_session import AgentSession
+        from specivo.models.agent_work_session import AgentSessionMark, AgentWorkSessionIssue
+        from specivo.services.agent_work_session_service import AgentWorkSessionService
+
+        active = StatusFactory.build(name="Doing", position=2, category="active")
+        db_session.add(active)
+        agent_session = AgentSession(
+            api_key_id=agent_api_key[0].id, user_id=agent_user.id, client_type="mcp", connection_hash="c" * 64
+        )
+        db_session.add(agent_session)
+        await db_session.flush()
+        await AgentWorkSessionService().open_connection_row(db_session, agent_session)
+        await db_session.commit()
+
+        _set_mcp_key(agent_api_key[1])
+        token = agent_session_id_var.set(agent_session.id)
+        try:
+            await _create_issue(db_session, agent_user, "AUDIT", tracker.id, "Statement budget", "")
+            statements: list[str] = []
+
+            def _record(conn, cursor, statement, *args) -> None:
+                statements.append(statement)
+
+            async def read_model_statements(call) -> int:
+                statements.clear()
+                engine = db_session.bind.sync_engine  # type: ignore[union-attr]
+                event.listen(engine, "before_cursor_execute", _record)
+                try:
+                    await call
+                finally:
+                    event.remove(engine, "before_cursor_execute", _record)
+                return sum(1 for s in statements if "agent_session_marks" in s or "agent_work_session" in s)
+
+            assert await read_model_statements(_whoami(db_session, agent_user)) == 0
+            assert await read_model_statements(_update_issue(db_session, agent_user, "AUDIT-1", subject="Renamed")) == 0
+            marking = await read_model_statements(_update_issue(db_session, agent_user, "AUDIT-1", status_id=active.id))
+            assert 1 <= marking <= 2
+        finally:
+            agent_session_id_var.reset(token)
+            _clear_mcp_key()
+
+        marks = (await db_session.execute(select(AgentSessionMark))).scalars().all()
+        assert [m.agent_session_id for m in marks] == [agent_session.id]
+        links = (await db_session.execute(select(AgentWorkSessionIssue))).scalars().all()
+        assert [(link.role, link.via_mark) for link in links] == [("worked", True)]

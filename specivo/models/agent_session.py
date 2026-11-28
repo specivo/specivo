@@ -23,8 +23,12 @@ class AgentSession(Base, TimestampMixin):
 
     ``issue_id`` is the issue the account was last seen starting work on in
     this window through MCP (moving it to an ``active`` status, assigning it to
-    itself, starting a timer on it). It is an attribution hint for AI usage
-    ingest, not a permission.
+    itself, starting a timer on it): the window's *current* issue. It is only
+    an attribution hint for AI usage ingest, not a permission, and not the
+    list of issues the window worked on: every issue it marked is kept in
+    ``agent_session_marks``, and the agent sessions read model
+    (``agent_work_sessions``, ``agent_work_session_issues``) links the
+    session to each of them.
 
     ``tool_call_count`` counts the MCP tool calls and REST writes of the session's key written to the security
     audit log for this session (``security_audit_logs.agent_session_id``), so

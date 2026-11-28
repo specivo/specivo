@@ -80,6 +80,8 @@ class AgentWorkActivity(Base, TimestampMixin):
         Index("ix_agent_work_activities_reporter_user_id", "reporter_user_id"),
         Index("ix_agent_work_activities_reporter_api_key_id", "reporter_api_key_id"),
         Index("ix_agent_work_activities_tool_slug", "tool_slug"),
+        # The agent sessions read model reads a client session's threads by it (built concurrently).
+        Index("ix_agent_work_activities_user_session", "user_id", "external_session_id", "thread"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
