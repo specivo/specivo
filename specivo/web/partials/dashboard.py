@@ -81,7 +81,7 @@ async def activity_partial(
     request: Request,
     db: AsyncSession = DB_SESSION,
     who: str = Query("all"),
-    actor: str = Query("", max_length=100),
+    actor: str = Query(""),
 ) -> Response:
     """The grouped activity block for *who* (``all``, ``agents``, ``people``), of one login when *actor* is given."""
     user_obj = await get_current_user_optional(request, db)

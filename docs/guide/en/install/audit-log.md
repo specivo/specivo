@@ -108,8 +108,7 @@ project that had the key. A login or key that nothing in the log names is report
 
 On **Admin → Users → (an account)**, the time of the account's last sign-in (**Last login**, for a
 person) or last API call (**Last API call**, for a service account) is a link. It opens this log
-filtered to the account's login, to its sign-in events (a person) or its API requests (a service
-account), starting an hour before that time in your timezone, so the entry is in view without
+filtered to the account's login (and, for a service account, to its API requests), starting an hour before that time in your timezone, so the entry is in view without
 changing a filter. Hover over the time to see it with seconds, your timezone and the UTC time. An
 account that never signed in shows **Never**, with no link. Calls made before API requests were
 audited (see [REST API requests](#rest-api-requests)) have no rows to land on.

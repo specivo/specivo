@@ -82,7 +82,6 @@ async def test_last_login_links_to_the_sign_in_events_of_the_account(
     assert urlsplit(url).path == "/admin/audit-log/"
     # The viewer is in Bangkok (UTC+7): 07:05:09 UTC is 14:05:09 there, the link starts an hour earlier.
     assert _query(url) == {
-        "category": "sign_in",
         "login": "link_person",
         "date_from": "2026-11-28",
         "time_from": "13:05:09",
@@ -198,3 +197,26 @@ async def test_the_feed_can_be_narrowed_to_one_account(db_session: AsyncSession)
     only_dev = await activity_groups(db, scope, actor_id=dev.id)
     assert {g.actor for g in only_dev} == {"Nar Dev"}
     assert await activity_groups(db, scope, actor_id=-1) == []
+
+
+async def test_the_hour_is_taken_in_utc_across_a_clock_change(client: AsyncClient, db_session: AsyncSession) -> None:
+    await _user(db_session, AdminUserFactory, login="link_dst_admin", timezone="Europe/Prague")
+    admin = await _signed_in(client, "link_dst_admin")
+    # 01:30 UTC on 2026-03-29 is 03:30 in Prague, just after the clock moved forward.
+    at = datetime(2026, 3, 29, 1, 30, 0, tzinfo=UTC)
+    person = await _user(db_session, login="link_dst_person", last_login_at=at)
+    query = _query((await _target(admin, person.id))["last_login_url"])
+    # An hour before in UTC is 00:30 UTC, 01:30 in Prague.
+    assert (query["date_from"], query["time_from"]) == ("2026-03-29", "01:30:00")
+
+
+async def test_an_sso_or_key_login_of_a_person_still_lands_on_events(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    admin = await _admin(client, db_session, "link_admin5")
+    at = utcnow() - timedelta(minutes=2)
+    person = await _user(db_session, login="link_sso_person", last_login_at=at)
+    db_session.add(SecurityAuditLog(event_type=AuditEvent.SSO_LOGIN_SUCCESS.value, user_id=person.id, details={}))
+    await db_session.commit()
+    landed = await admin.get((await _target(admin, person.id))["last_login_url"])
+    assert "sso_login_success" in landed.text

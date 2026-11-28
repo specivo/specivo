@@ -94,7 +94,7 @@ async def dashboard(
     db: AsyncSession = DB_SESSION,
     period: str = Query("month"),
     who: str = Query("all"),
-    actor: str = Query("", max_length=100),
+    actor: str = Query(""),
 ) -> Response:
     """Render the main dashboard page.
 

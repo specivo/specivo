@@ -212,7 +212,8 @@ async def admin_user_detail(
                 target_user,
                 target_user.last_login_at,
                 user,
-                category=AuditCategory.API_REQUESTS if target_user.is_service_account else AuditCategory.SIGN_IN,
+                # A person's time can come from a password or SSO sign-in or from a key: no category.
+                category=AuditCategory.API_REQUESTS if target_user.is_service_account else None,
             )
             if target_user.last_login_at
             else None
@@ -1214,17 +1215,18 @@ def _audit_query(filters: dict[str, str], paging: Paging, *, without: str = "") 
     return urlencode(params)
 
 
-def user_audit_link(target: User, at: datetime, viewer: User, *, category: AuditCategory) -> str:
+def user_audit_link(target: User, at: datetime, viewer: User, *, category: AuditCategory | None) -> str:
     """The audit log link of an account's last sign-in or API call.
 
-    Filtered by the account's login and *category*, from an hour before *at* in the viewer's
-    timezone, so the entry is in view when the page opens. Built from ``_AUDIT_FILTER_KEYS``
+    Filtered by the account's login and *category* (none: every event of the account), from an
+    hour before *at* in the viewer's timezone, so the entry is in view when the page opens. Built from ``_AUDIT_FILTER_KEYS``
     like every link of the viewer.
     """
-    start = at.astimezone(_viewer_zone(viewer)) - timedelta(hours=1)
+    # Subtract in UTC, then show in the viewer's zone: a DST change must not shift the hour.
+    start = (at - timedelta(hours=1)).astimezone(_viewer_zone(viewer))
     filters = dict.fromkeys(_AUDIT_FILTER_KEYS, "") | {
         "login": target.login,
-        "category": category.value,
+        "category": category.value if category is not None else "",
         "date_from": start.date().isoformat(),
         "time_from": start.strftime("%H:%M:%S"),
     }
