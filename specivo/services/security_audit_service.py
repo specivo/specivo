@@ -303,6 +303,12 @@ class AuditEvent(StrEnum):
     AI_USAGE_INCLUDED = "ai_usage_included"
     AI_USAGE_DELETED = "ai_usage_deleted"
     AI_USAGE_COSTS_RECOMPUTED = "ai_usage_costs_recomputed"
+    # An agent work activity summary stored or changed through the activity
+    # ingest for someone else (``on_behalf_of``): ``resource_type``
+    # ``agent_work_activity``, the anchor entry's project, and in ``details``
+    # the activity and anchor entry ids, the target, tool, usage date, level,
+    # thread kind and revision. Never the summary's content.
+    AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER = "agent_activity_reported_for_other"
     # MCP tool calls on AI usage (every MCP call is audited): logging, and editing, excluding or including.
     AI_USAGE_LOGGED = "ai_usage_logged"
     AI_USAGE_CHANGED = "ai_usage_changed"
@@ -422,6 +428,7 @@ _AI_USAGE_EVENTS = frozenset(
         AuditEvent.AI_USAGE_INCLUDED,
         AuditEvent.AI_USAGE_DELETED,
         AuditEvent.AI_USAGE_COSTS_RECOMPUTED,
+        AuditEvent.AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER,
     }
 )
 
@@ -638,6 +645,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AI_USAGE_INCLUDED,
             AuditEvent.AI_USAGE_DELETED,
             AuditEvent.AI_USAGE_COSTS_RECOMPUTED,
+            AuditEvent.AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER,
             AuditEvent.AI_USAGE_LOGGED,
             AuditEvent.AI_USAGE_CHANGED,
             *_AI_REIMBURSEMENT_CLAIM_EVENTS,
@@ -1865,8 +1873,11 @@ class SecurityAuditService:
         resource_id: int | None = None,
         project_id: int | None = None,
         request: Request | None = None,
+        resource_type: str = "ai_usage_entry",
     ) -> SecurityAuditLog:
         """Log an AI usage entry written for someone else, changed, excluded or deleted, or a cost recompute.
+
+        Also an agent work activity reported for someone else (*resource_type* ``agent_work_activity``).
 
         Written in the caller's transaction, in a savepoint, like
         :meth:`log_exchange_rate_change`.
@@ -1879,7 +1890,7 @@ class SecurityAuditService:
             savepoint=True,
             event_type=event_type,
             user_id=user_id,
-            resource_type="ai_usage_entry",
+            resource_type=resource_type,
             resource_id=resource_id,
             project_id=project_id,
             ip_address=info["ip_address"],

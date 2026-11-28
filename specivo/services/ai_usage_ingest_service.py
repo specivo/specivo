@@ -285,6 +285,11 @@ class AiUsageIngestService:
         except RecordRejectedError as exc:
             result.error = exc.problem
             return result
+        except KeyError, IndexError, TypeError, ValueError:
+            # A shape the schema let through but the parser does not expect: refuse the record, not the batch.
+            logger.warning("AI usage ingest: record %d could not be parsed", index, exc_info=True)
+            result.error = Problem("invalid_record", "The record could not be read")
+            return result
 
         savepoint = await session.begin_nested()
         try:

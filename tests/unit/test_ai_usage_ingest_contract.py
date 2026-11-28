@@ -466,3 +466,14 @@ def test_total_span_length_against_active_seconds() -> None:
 )
 def test_repo_full_name(hint: str | None, name: str | None) -> None:
     assert repo_full_name(hint) == name
+
+
+def test_unknown_keys_with_dots_never_strip_real_data() -> None:
+    raw = _record(**{"tokens.input": 5, "attribution.repo": "x"}, attribution={"repo": "a/b"})
+    unknown, problem = check_schema(record_validator(), raw)
+    assert problem is None
+    assert unknown == ["attribution.repo", "tokens.input"]
+    cleaned = strip_unknown(raw, unknown)
+    assert cleaned["tokens"] == {"input": 1}
+    assert cleaned["attribution"] == {"repo": "a/b"}
+    assert "tokens.input" not in cleaned
