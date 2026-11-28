@@ -17,11 +17,17 @@ from specivo.core.security import get_current_user
 from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.schemas.agent_session import AgentSessionDetailOut, AgentSessionOut, session_work_activity_out
+from specivo.schemas.agent_session import (
+    AgentSessionDetailOut,
+    AgentSessionOut,
+    session_agent_time_out,
+    session_work_activity_out,
+)
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.security_audit import AuditLogOut
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
 from specivo.services.agent_session_usage import session_entries
+from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -32,6 +38,7 @@ _project_service = ProjectService()
 _session_service = AgentSessionService()
 _audit = SecurityAuditService()
 _timeline = AgentTimelineService()
+_agent_time = AgentTimeService()
 
 #: Tool calls per page of a session's events, by default.
 EVENTS_PAGE_LIMIT = 50
@@ -121,9 +128,13 @@ async def get_agent_session(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> AgentSessionDetailOut:
-    """One agent session of the project, with its tool call count, AI usage entry count and work activity.
+    """One agent session of the project, with its tool call count, AI usage entry count, agent time and work activity.
 
-    Needs manage_project. ``work_activity`` is what the ai-usage reporter said
+    Needs manage_project. ``started_at`` and ``last_activity_at`` are the
+    window of the connection to Specivo, not the agent's work. ``agent_time``
+    is the session's measured agent time in the project under the rules of
+    the issue agent time read (absent without measured time the caller may
+    read). ``work_activity`` is what the ai-usage reporter said
     the agent did on its own machine during the session, over its issues and
     days in this project (``issues`` splits it by issue), from activity
     anchored to usage entries the caller may read under the AI usage rules;
@@ -134,9 +145,12 @@ async def get_agent_session(
     project, agent_session = await _managed_session(db, project_key, session_id, current_user, request)
     _entries, usage_total = await session_entries(db, current_user, agent_session, limit=1)
     activity = await _timeline.activity_for_session(db, current_user, project, agent_session)
-    issue_keys: dict[int, str] = {}
+    agent_time = await _agent_time.for_session(db, current_user, project, agent_session)
+    ids = {issue_id for issue_id in agent_time.by_issue if issue_id is not None}
     if activity is not None:
-        ids = {part.issue_id for part in activity.issues if part.issue_id is not None}
+        ids |= {part.issue_id for part in activity.issues if part.issue_id is not None}
+    issue_keys: dict[int, str] = {}
+    if ids:
         labels = await _timeline.issue_labels(db, current_user, ids)
         issue_keys = {iid: key for iid, (key, _subject) in labels.items()}
     await _audit.log_resource_viewed(
@@ -154,6 +168,9 @@ async def get_agent_session(
         agent_session,
         hidden,
         usage_entry_count=usage_total,
+        agent_time=session_agent_time_out(
+            agent_time, issue_keys, activity.totals.seconds if activity is not None else None
+        ),
         work_activity=session_work_activity_out(activity, issue_keys),
     )
 

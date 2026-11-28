@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from specivo.schemas.money import MoneyOut
 
 if TYPE_CHECKING:
+    from specivo.services.agent_time_service import SessionAgentTime
     from specivo.services.agent_work_summary import ActivityTotals, BlockActivity
 
 
@@ -37,10 +38,55 @@ class AgentSessionOut(BaseModel):
     updated_at: datetime
 
 
+class SessionAgentTimeIssueOut(BaseModel):
+    """The measured agent time of a session's usage on one issue (or on no issue)."""
+
+    issue_id: int | None = Field(description="Null for usage without an issue")
+    issue_key: str | None = Field(None, description="The issue's key")
+    wall_seconds: int = Field(description="Length of the union of the measured active spans on the issue, in seconds")
+    active_seconds: int = Field(description="Summed measured active seconds on the issue")
+    measured_entries: int
+    unmeasured_entries: int
+
+
+class SessionAgentTimeOut(BaseModel):
+    """Measured agent time of a session's AI usage in the project, from the entries the caller may read.
+
+    The rules of ``GET /api/v1/issues/{ref}/agent-time/``: entries of issues
+    the caller cannot see never count; entries without an issue do. For a
+    session that worked on one issue only, the numbers equal that issue's
+    (without sub-issues). ``wall_seconds`` of the issues are never added up:
+    a union is not additive. ``tool_seconds`` is the time inside tool runs the
+    reporter sent (``work_activity.totals.seconds``), without the model's
+    thinking and writing.
+    """
+
+    wall_seconds: int = Field(description="Length of the union of the measured active spans, in seconds")
+    active_seconds: int = Field(description="Summed measured active seconds (parallel agents add up)")
+    tool_seconds: int | None = Field(None, description="Seconds inside tool runs, from work_activity; null without it")
+    measured_entries: int
+    unmeasured_entries: int
+    versions: list[int] = Field(description="Active-time definition versions present, ascending")
+    partial_view: bool = Field(description="True when the caller does not see every counted entry of the session")
+    first_active_at: datetime | None = Field(None, description="Start of the earliest measured span")
+    last_active_at: datetime | None = Field(None, description="End of the latest measured span")
+    issues: list[SessionAgentTimeIssueOut] = Field(
+        default_factory=list, description="The measured time per issue, the longest wall clock first, no issue last"
+    )
+
+
 class AgentSessionDetailOut(AgentSessionOut):
     """An agent session with the number of AI usage entries the caller may read for it, and its work activity."""
 
     usage_entry_count: int = 0
+    agent_time: SessionAgentTimeOut | None = Field(
+        None,
+        description=(
+            "Measured agent time of the session's AI usage in the project that the caller may read; absent when no"
+            " such entry has measured time. started_at and last_activity_at describe the connection to Specivo,"
+            " not this work"
+        ),
+    )
     work_activity: SessionWorkActivityOut | None = Field(
         None,
         description=(
@@ -289,3 +335,39 @@ def session_work_activity_out(
             )
         )
     return SessionWorkActivityOut(**dict(base), issues=issues)
+
+
+def session_agent_time_out(
+    agent_time: SessionAgentTime, issue_keys: Mapping[int, str], tool_seconds: int | None
+) -> SessionAgentTimeOut | None:
+    """One session's measured agent time as REST returns it; ``None`` when nothing measured is visible.
+
+    *issue_keys* (``{issue id: display key}``) labels the issues; every issue
+    in ``agent_time.by_issue`` is one the caller may see.
+    """
+    if not agent_time.measured:
+        return None
+    total = agent_time.total
+    parts = sorted(agent_time.by_issue.items(), key=lambda item: (item[0] is None, -item[1].wall_seconds, item[0] or 0))
+    return SessionAgentTimeOut(
+        wall_seconds=total.wall_seconds,
+        active_seconds=total.active_seconds,
+        tool_seconds=tool_seconds,
+        measured_entries=total.measured_entries,
+        unmeasured_entries=total.unmeasured_entries,
+        versions=list(total.versions),
+        partial_view=agent_time.partial_view,
+        first_active_at=agent_time.first_active_at,
+        last_active_at=agent_time.last_active_at,
+        issues=[
+            SessionAgentTimeIssueOut(
+                issue_id=issue_id,
+                issue_key=issue_keys.get(issue_id) if issue_id is not None else None,
+                wall_seconds=t.wall_seconds,
+                active_seconds=t.active_seconds,
+                measured_entries=t.measured_entries,
+                unmeasured_entries=t.unmeasured_entries,
+            )
+            for issue_id, t in parts
+        ],
+    )

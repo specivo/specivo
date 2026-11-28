@@ -352,3 +352,62 @@ def test_session_page_activity_fits_on_mobile(responsive_page: Page, viewport_na
         assert responsive_page.evaluate(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2"
         ), f"horizontal overflow at {width} px"
+
+
+def _measure(usage_key: str, start_minutes_ago: int, end_minutes_ago: int) -> None:
+    """Give the usage entry *usage_key* one measured span, as the reporter's active time would."""
+    _db_value(
+        "UPDATE ai_usage_entries SET active_seconds = $2 * 60,"
+        " active_spans = tstzmultirange(tstzrange(now() - make_interval(mins => $3), now() - make_interval(mins => $4),"
+        " '[)')), active_time_version = 1 WHERE idempotency_key = $1 RETURNING id",
+        usage_key,
+        start_minutes_ago - end_minutes_ago,
+        start_minutes_ago,
+        end_minutes_ago,
+    )
+
+
+@pytest.fixture
+def measured_issue(split_issue: dict) -> dict:
+    """The split session with measured agent time on both issues: 40..20 and 15..10 minutes ago."""
+    client_session = f"otter-{split_issue['session_id']}"
+    _measure(f"e2e-usage-{client_session}", 40, 20)
+    _measure(f"e2e-usage-2-{client_session}", 15, 10)
+    return split_issue
+
+
+def test_session_page_shows_the_measured_agent_time(admin_page: Page, measured_issue: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/projects/{measured_issue['key']}/agent-sessions/{measured_issue['session_id']}/")
+    block = admin_page.get_by_test_id("as-agent-time")
+    expect(block).to_be_visible()
+    expect(admin_page.get_by_role("heading", name="Agent time (measured)")).to_be_visible()
+    expect(block.get_by_test_id("as-agent-time-wall")).to_have_text("25 min")
+    expect(block.get_by_test_id("as-agent-time-sum")).to_have_text("25 min")
+    expect(block.get_by_test_id("as-agent-time-tool")).to_have_text("13 min")
+    expect(admin_page.get_by_test_id("as-connection-note")).to_contain_text("connection to Specivo")
+    expect(admin_page.get_by_test_id("activity-tool-time-note")).to_contain_text("time inside tool runs only")
+    split = admin_page.get_by_test_id("activity-by-issue")
+    expect(split.get_by_role("columnheader", name="Wall clock")).to_be_visible()
+    expect(split.get_by_test_id("activity-issue-wall")).to_have_text(["20 min", "5 min"])
+    tracker.assert_no_errors()
+
+    # The first issue's Time tab: the same measured numbers as its row.
+    admin_page.goto(f"/issue/{measured_issue['issue_key']}/#time")
+    tab = admin_page.get_by_test_id("agent-time-block")
+    expect(tab.get_by_test_id("agent-time-wall")).to_have_text("20 min")
+    expect(tab.get_by_test_id("agent-time-sum")).to_have_text("20 min")
+
+
+@pytest.mark.parametrize("viewport_name", ["mobile"], indirect=True)
+def test_session_page_agent_time_fits_on_mobile(
+    responsive_page: Page, viewport_name: str, measured_issue: dict
+) -> None:
+    responsive_page.goto(f"/projects/{measured_issue['key']}/agent-sessions/{measured_issue['session_id']}/")
+    expect(responsive_page.get_by_test_id("as-agent-time")).to_be_visible()
+    expect(responsive_page.get_by_test_id("activity-by-issue")).to_be_visible()
+    for width in (375, 390):
+        responsive_page.set_viewport_size({"width": width, "height": 844})
+        assert responsive_page.evaluate(
+            "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2"
+        ), f"horizontal overflow at {width} px"

@@ -20,6 +20,7 @@ anchor usage entries the reader may read count
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
@@ -31,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.constants import DEFAULT_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
-from specivo.core.i18n import get_locale
+from specivo.core.i18n import format_duration, get_locale
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.issue import Issue
@@ -39,12 +40,14 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
 from specivo.services.agent_session_usage import SessionUsage, session_entries, usage_by_session
+from specivo.services.agent_time_service import AgentTimeService, AgentTotals, SessionAgentTime
 from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.agent_work_summary import BlockActivity
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
 from specivo.web.pages.agent_activity_view import activity_view
+from specivo.web.pages.ai_issue_usage import AGENT_TIME_GUIDE_URL
 from specivo.web.pagination import Paging, clamp_to_last, paging_from_text
 
 router = APIRouter(tags=["web-agent-sessions"], include_in_schema=False)
@@ -52,6 +55,10 @@ router = APIRouter(tags=["web-agent-sessions"], include_in_schema=False)
 _sessions = AgentSessionService()
 _audit = SecurityAuditService()
 _timeline = AgentTimelineService()
+_agent_time = AgentTimeService()
+
+#: Reported work further than this outside a session row's window is called out in the header.
+CONNECTION_SLACK = timedelta(minutes=2)
 
 #: Page sizes of a session page's sections (tool calls, AI usage); the first is the default.
 SECTION_PAGE_SIZES = (20, 50, 100)
@@ -109,18 +116,108 @@ async def _issues(db: AsyncSession, issue_ids: set[int]) -> dict[int, tuple[str,
     return {iid: (f"{key}-{number}", subject) for iid, key, number, subject in rows.all()}
 
 
+def measured_cell(totals: AgentTotals | None) -> dict[str, Any] | None:
+    """Measured wall clock and agent time of *totals* as a table cell shows them; ``None`` when nothing is measured."""
+    if totals is None or not totals.measured:
+        return None
+    return {
+        "wall": format_duration(totals.wall_seconds),
+        "sum": format_duration(totals.active_seconds),
+        "wall_seconds": totals.wall_seconds,
+        "active_seconds": totals.active_seconds,
+        "partly": totals.partly_measured,
+    }
+
+
 async def activity_context(
-    db: AsyncSession, viewer: User, project: Project, agent_session: AgentSession
+    db: AsyncSession,
+    viewer: User,
+    project: Project,
+    activity: BlockActivity | None,
+    agent_time: SessionAgentTime | None = None,
 ) -> dict[str, Any] | None:
-    """The session's "On the agent's machine" view (``pages/issues/_agent_activity.html``); ``None`` without any."""
-    activity: BlockActivity | None = await _timeline.activity_for_session(db, viewer, project, agent_session)
+    """The session's "On the agent's machine" view (``pages/issues/_agent_activity.html``); ``None`` without any.
+
+    With *agent_time*, the "By issue" table also shows each issue's measured time.
+    """
     if activity is None:
         return None
+    measured: dict[int | None, dict[str, Any]] = {}
+    if agent_time is not None:
+        measured = {issue_id: cell for issue_id, t in agent_time.by_issue.items() if (cell := measured_cell(t))}
+    keys = {part.issue_id for part in activity.issues} | set(measured)
     issues: dict[int, tuple[str, str]] = {}
-    if len(activity.issues) > 1:
-        issue_ids = {part.issue_id for part in activity.issues if part.issue_id is not None}
-        issues = await _timeline.issue_labels(db, viewer, issue_ids)
-    return activity_view(activity, get_locale(), issues)
+    if len(keys) > 1:
+        issues = await _timeline.issue_labels(db, viewer, {k for k in keys if k is not None})
+    return activity_view(activity, get_locale(), issues, measured)
+
+
+def _work_window(
+    agent_time: SessionAgentTime, activity: BlockActivity | None
+) -> tuple[datetime | None, datetime | None]:
+    """The first and last instant of the session's reported work: measured spans and the activity timeline."""
+    starts = [t for t in (agent_time.first_active_at,) if t is not None]
+    ends = [t for t in (agent_time.last_active_at,) if t is not None]
+    if activity is not None and activity.timeline:
+        starts.append(activity.timeline[0].start)
+        ends.append(max(segment.end for segment in activity.timeline))
+    return (min(starts) if starts else None, max(ends) if ends else None)
+
+
+def connection_view(
+    agent_session: AgentSession, agent_time: SessionAgentTime, activity: BlockActivity | None
+) -> dict[str, Any]:
+    """What the header says about its times: they are the connection's, and whether the work ran beyond them.
+
+    The reported work (measured spans, activity timeline) belongs to the client
+    session, matched by its client session id, so a client that reconnected
+    (a new session row with the same id) reports work outside this row's
+    window. More than :data:`CONNECTION_SLACK` before ``started_at`` or after
+    the last activity (or the end) is called out.
+    """
+    first, last = _work_window(agent_time, activity)
+    window_end = agent_session.ended_at or agent_session.last_activity_at
+    beyond = bool(
+        (first is not None and first < agent_session.started_at - CONNECTION_SLACK)
+        or (last is not None and last > max(window_end, agent_session.last_activity_at) + CONNECTION_SLACK)
+    )
+    return {
+        "beyond": beyond,
+        "by_client_id": bool(agent_session.external_session_id),
+        "work_start": first,
+        "work_end": last,
+    }
+
+
+def agent_time_view(agent_time: SessionAgentTime, activity: BlockActivity | None) -> dict[str, Any] | None:
+    """The session's measured agent time as the page shows it; ``None`` when nothing measured is visible.
+
+    ``tool`` is the time in tool runs the reporter sent (the chips); ``outside``
+    the measured agent time not covered by tool runs (the model's thinking and
+    writing, roughly), shown only when the activity is complete and the
+    difference is not negative (parallel tool runs each count their own time).
+    """
+    if not agent_time.measured:
+        return None
+    total = agent_time.total
+    tool_seconds = activity.totals.seconds if activity is not None else 0
+    outside = total.active_seconds - tool_seconds
+    show_tool = activity is not None and activity.totals.runs > 0
+    complete = activity is not None and not activity.truncated
+    return {
+        "wall": format_duration(total.wall_seconds),
+        "sum": format_duration(total.active_seconds),
+        "wall_seconds": total.wall_seconds,
+        "active_seconds": total.active_seconds,
+        "tool": format_duration(tool_seconds) if show_tool else "",
+        "outside": format_duration(outside) if show_tool and complete and outside >= 0 else "",
+        "partly": total.partly_measured,
+        "unmeasured_entries": total.unmeasured_entries,
+        "versions": list(total.versions),
+        "several_versions": len(total.versions) > 1,
+        "partial_view": agent_time.partial_view,
+        "several_issues": len(agent_time.by_issue) > 1,
+    }
 
 
 async def _session_rows(
@@ -355,6 +452,8 @@ async def agent_session_detail(
     agent_session = await _managed_session(request, db, user, project, session_id)
     [row] = await _session_rows(db, user, project, [agent_session])
     lineage = await _sessions.visible_lineage(db, project.id, agent_session, user)
+    agent_time = await _agent_time.for_session(db, user, project, agent_session)
+    activity = await _timeline.activity_for_session(db, user, project, agent_session)
     await _audit.log_resource_viewed(
         db,
         user_id=user.id,
@@ -385,7 +484,10 @@ async def agent_session_detail(
             ],
             "timeline": await timeline_context(db, project, agent_session, section_paging(page, per_page)),
             "usage": await usage_context(db, user, project, agent_session, section_paging(usage_page, usage_per_page)),
-            "activity": await activity_context(db, user, project, agent_session),
+            "activity": await activity_context(db, user, project, activity, agent_time),
+            "agent_time": agent_time_view(agent_time, activity),
+            "connection": connection_view(agent_session, agent_time, activity),
+            "agent_time_guide_url": AGENT_TIME_GUIDE_URL,
         },
     )
 

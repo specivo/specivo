@@ -128,6 +128,16 @@ Three kinds of time are kept apart. People's hours are never mixed with agent ti
 | **Measured agent time** | The [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time) (0.6.0 or later) reads the agent's own logs and sends how long it worked | The **Agent time (measured)** block on the Time tab, *Agent time* on the AI usage tab, *agent hours* and *wall clock* in the spend reports |
 | **Agent-logged estimates** | Time entries an agent wrote itself with `specivo_log_time` or `specivo_timer`, through an API key, or under a service account | *Logged by agents (estimate)*, and *agents (logged)* beside people's hours |
 
+An agent session's page shows more figures; only one of them is the agent's working time:
+
+| On the session page | What it is |
+|---|---|
+| **Started**, **Last activity**, **Ended** | The window of the session's connection to Specivo, not the work |
+| **Agent time (measured)**: **Wall clock** and **Agent time** | The measured agent time of the session's usage, by the rules above |
+| **In tool runs**, the chips and **Tool time** under *On the agent's machine* | Time inside tool runs only, without the model's thinking and writing |
+| **Outside tool runs** | The rest of the agent time: mostly the model thinking and writing |
+| The timeline bar | The reported active spans, thinking included; it can start before **Started** when the client session used more than one connection |
+
 An agent cannot see a clock, so what it logs by hand is a guess. When the reporter measures an
 agent, the agent does not need to log its time at all. An agent without a reporter, such as a remote
 agent, can still log time: those hours stay visible as estimates and count as agent time only where

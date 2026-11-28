@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -44,6 +45,7 @@ from sqlalchemy.dialects.postgresql import TSTZMULTIRANGE, TSTZRANGE
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.models.agent_session import AgentSession
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
 from specivo.models.project import Project
@@ -88,6 +90,29 @@ class GroupedAgentTime:
 
     groups: dict[tuple[Any, ...], AgentTotals] = field(default_factory=dict)
     total: AgentTotals = field(default_factory=AgentTotals)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionAgentTime:
+    """Measured agent time of one agent session's usage in a project, as one reader may see it."""
+
+    total: AgentTotals = field(default_factory=AgentTotals)
+    #: Per issue of the entries (``None``: entries without an issue); each wall clock is its own union.
+    by_issue: dict[int | None, AgentTotals] = field(default_factory=dict)
+    #: The start of the first and the end of the last measured span (None without measured time).
+    first_active_at: datetime | None = None
+    last_active_at: datetime | None = None
+    #: Whether the reader does not see every counted entry of the session (as :attr:`AgentTime.partial_view`).
+    partial_view: bool = False
+
+    @property
+    def measured(self) -> bool:
+        return self.total.measured
+
+    @property
+    def empty(self) -> bool:
+        """No counted entry the reader may see: nothing to show."""
+        return not (self.total.measured_entries or self.total.unmeasured_entries)
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,6 +410,68 @@ class AgentTimeService:
         if rules is None or await ai_usage_visibility(session, viewer, project) is None:
             return False
         return bool(await session.scalar(select(exists().where(*seen, not_(rules)))))
+
+    async def for_session(
+        self, session: AsyncSession, viewer: User, project: Project, agent_session: AgentSession
+    ) -> SessionAgentTime:
+        """Agent time of the usage entries of *agent_session* in *project* that *viewer* may read.
+
+        An entry belongs to the session as on the session's page and the
+        Agents tab (``agent_session_usage.session_match``: by client session
+        id, else by time). The rules are those of :meth:`for_issues`: the AI
+        usage rules decide which entries count, entries of issues the viewer
+        cannot see never do (also their own); entries without an issue count.
+        So for a session that worked on one issue, and on nothing else of it,
+        the numbers equal that issue's Time tab (without sub-issues).
+
+        A fixed number of queries: the totals, then, only when something is
+        measured, the split by issue (counts and walls) and the span bounds,
+        and the ``partial_view`` check.
+        """
+        from specivo.services.agent_session_usage import session_match
+
+        belongs = select(AgentSession.id).where(AgentSession.id == agent_session.id, session_match()).exists()
+        seen: list[ColumnElement[bool]] = [
+            belongs,
+            AiUsageEntry.project_id == project.id,
+            AiUsageEntry.excluded_at.is_(None),
+        ]
+        issues = await self._visible_issue_ids(session, viewer, project)
+        if issues is not None:
+            seen.append(or_(AiUsageEntry.issue_id.is_(None), AiUsageEntry.issue_id.in_(issues)))
+        rules = await self._usage.visible_entries_clause(session, viewer, project)
+        where = [*seen, *([rules] if rules is not None else [])]
+        total = await self._totals(session, where)
+        partial = await self._partial_view(session, viewer, project, seen, rules)
+        if not total.measured:
+            return SessionAgentTime(total=total, partial_view=partial)
+        grouped = await self.grouped(session, where, [AiUsageEntry.issue_id.expression], with_total=False)
+        first, last = await self._span_bounds(session, where)
+        return SessionAgentTime(
+            total=total,
+            by_issue={key[0]: totals for key, totals in grouped.groups.items()},
+            first_active_at=first,
+            last_active_at=last,
+            partial_view=partial,
+        )
+
+    @staticmethod
+    async def _span_bounds(
+        session: AsyncSession, where: list[ColumnElement[bool]]
+    ) -> tuple[datetime | None, datetime | None]:
+        """The earliest span start and the latest span end of the measured entries matching *where*."""
+        spans = (
+            select(func.unnest(AiUsageEntry.active_spans, type_=TSTZRANGE).label("span"))
+            .where(*where, _measured())
+            .subquery("agent_time_bounds")
+        )
+        stamp = DateTime(timezone=True)
+        first, last = (
+            await session.execute(
+                select(func.min(func.lower(spans.c.span, type_=stamp)), func.max(func.upper(spans.c.span, type_=stamp)))
+            )
+        ).one()
+        return first, last
 
     async def agent_logged_estimate(
         self, session: AsyncSession, viewer: User, project: Project, issue_ids: IssueIds

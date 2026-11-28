@@ -236,6 +236,21 @@ usage linked to the session (the newest 20 entries): the entries reported with i
 the entries of the same account whose start and end fall in the session's time. Opening a session
 is recorded in the audit log.
 
+**Started**, **Last activity** and **Ended** describe the session's connection to Specivo (its calls
+over MCP or an API key), not the agent's work: an agent often works before its first call and after
+its last one. When the work reported for the session starts or ends well outside that window, the
+header says so. With a client session id this usually means the client session used more than one
+connection: the reported work belongs to the client session, whichever connection it came through.
+
+When the session's AI usage has [measured agent time](reporting-ai-usage.md#measured-agent-time), an
+**Agent time (measured)** block follows the header: the **Wall clock** and the **Agent time** of the
+session's usage in this project, under the rules of the issue's Time tab (see
+[Which number is which](../projects/time-tracking.md#which-number-is-which)). For a session that
+worked on one issue they are the numbers of that issue's Time tab with **This issue only**. With work
+activity it also shows **In tool runs**, the time inside tool runs, and **Outside tool runs**, the rest
+of the agent time: mostly the model thinking and writing. Usage on an issue you cannot see is never
+counted, and without access to the session's AI usage entries you see no block.
+
 When the [AI usage reporter](reporting-ai-usage.md#work-activity) sent a summary of the session's
 work, the page also has an **On the agent's machine** section, between **Tool calls** and **AI
 usage**. It is the section of the issue's Agents tab (see
@@ -244,7 +259,10 @@ and day it worked on in the project, with the same numbers as the session's bloc
 session has no subagent sessions of its own. When the session worked on more than one issue, a **By
 issue** table splits the numbers by the issue of the usage they were reported with, each issue linked;
 usage without an issue is listed as **No issue**, and your own usage on an issue you cannot see as
-**An issue you cannot see**, without its key or subject. The same visibility rules apply: you see only the
+**An issue you cannot see**, without its key or subject. With measured time the table also has each
+issue's **Wall clock** and **Agent time**, and lists an issue with measured time but no activity too.
+Every time in this section (the chips, the threads, **Tool time**) is time inside tool runs only; the
+model's thinking and writing between them is not in it. The same visibility rules apply: you see only the
 activity of usage entries you may read, so a session without such activity shows no section.
 
 When a section has more than 20 items, **Newer** and **Older** links and a page size (20, 50 or 100)
@@ -256,8 +274,9 @@ Tool calls made before this page existed are not linked to a session, so older s
 The same data is in the REST API: `GET /api/v1/projects/{key}/agent-sessions/` returns a paginated
 list (`offset`, `limit`, and the filters `account`, `issue`, `active` and `external_session_id`),
 and, for project managers, `GET .../agent-sessions/{id}/` returns one session with
-`tool_call_count`, `usage_entry_count` and `work_activity` (the numbers of **On the agent's machine**,
-with `issues` splitting them by issue, or `null`), and `GET .../agent-sessions/{id}/events/` its tool
+`tool_call_count`, `usage_entry_count`, `agent_time` (the measured `wall_seconds` and `active_seconds`,
+`tool_seconds`, the span bounds and `issues` splitting them by issue, or `null`) and `work_activity`
+(the numbers of **On the agent's machine**, with `issues` splitting them by issue, or `null`), and `GET .../agent-sessions/{id}/events/` its tool
 calls.
 
 ### The Agents tab on an issue
