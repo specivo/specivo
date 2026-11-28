@@ -284,7 +284,7 @@ def _subagent_rows(main: RowPlan, working: Sequence[_Placed]) -> dict[str, RowPl
             started_at=min(p.first for p in group),
             last_activity_at=max(p.last for p in group),
             ended_at=main.ended_at,
-            tool_slug=group[0].activity.tool_slug,
+            tool_slug=max(group, key=lambda p: (p.activity.usage_date, p.activity.updated_at)).activity.tool_slug,
             client_name=main.client_name,
             client_version=main.client_version,
             agent_type=newest.agent_type if newest is not None else None,

@@ -806,3 +806,45 @@ async def test_the_refresh_catches_up_with_the_windows_activity(db_session: Asyn
     assert lone_row.client_name == "codex"
     main = (await _rows(db_session, world.agent))[None]
     assert main.last_activity_at == main.tree_last_activity_at == later
+
+
+async def test_a_parent_below_the_row_is_refused_also_deep_in_a_tree(db_session: AsyncSession, world: World) -> None:
+    await _entry(db_session, world, world.issues[0], session_id="awb-g")
+    await _entry(db_session, world, world.issues[0], session_id="awb-m", parent="awb-g", start_min=0, end_min=10)
+    await _entry(db_session, world, world.issues[1], session_id="awb-p", parent="awb-m")
+    for session_id in ("awb-g", "awb-m", "awb-p"):
+        await _svc.rebuild(db_session, world.agent.id, session_id)
+    g = (await _rows(db_session, world.agent, "awb-g"))[None]
+    assert g.child_count == 2
+
+    # M's newest entry now names its own child P as its parent.
+    await _entry(db_session, world, world.issues[2], session_id="awb-m", parent="awb-p", start_min=20, end_min=30)
+    await _svc.rebuild(db_session, world.agent.id, "awb-m")
+
+    m = (await _rows(db_session, world.agent, "awb-m"))[None]
+    p = (await _rows(db_session, world.agent, "awb-p"))[None]
+    g = (await _rows(db_session, world.agent, "awb-g"))[None]
+    # The cycle is kept apart: M becomes a root with P under it, and the tree stays consistent.
+    assert m.parent_id is None and m.root_id == m.id and p.parent_id == m.id and p.root_id == m.id
+    assert m.child_count == 1 and g.child_count == 0
+
+
+async def test_a_resend_naming_another_session_queues_both(db_session: AsyncSession, world: World) -> None:
+    from specivo.services.ai_usage_service import AiUsageInput
+
+    usage = AiUsageService()
+    data = AiUsageInput(
+        tool="claude-code",
+        model="lab-model-1",
+        usage_date=DAY,
+        provider="testlab",
+        tokens={"input": 10, "output": 1},
+        external_session_id="awb-first",
+        idempotency_key="awb-resend-key",
+        project_id=world.project.id,
+    )
+    await usage.upsert(db_session, world.agent, data, source="reporter")
+    await db_session.commit()
+    data.external_session_id = "awb-second"
+    await usage.upsert(db_session, world.agent, data, source="reporter")
+    assert set(pending_rebuilds(db_session)) == {(world.agent.id, "awb-first"), (world.agent.id, "awb-second")}

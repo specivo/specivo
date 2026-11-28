@@ -1705,6 +1705,8 @@ class AiUsageService:
         changed = {name: value for name, value in incoming.items() if getattr(entry, name) != value}
         if not changed:
             return UpsertResult(entry, "unchanged", billing.slug_unknown)
+        # A resend may name another client session: the one the entry leaves is rebuilt too.
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         for name, value in changed.items():
             setattr(entry, name, value)
         await self.apply_costs(session, entry)

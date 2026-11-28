@@ -276,6 +276,8 @@ class AgentActivityIngestService:
             result.status = "unchanged"
         else:
             activity = existing
+            # A resend may move it to another anchor and client session: the one it leaves is rebuilt too.
+            queue_rebuild(session, existing.user_id, existing.external_session_id)
             for name, value in values.items():
                 setattr(activity, name, value)
             activity.revision = existing.revision + 1

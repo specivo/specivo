@@ -19,7 +19,7 @@ subagent threads) and matching windows to them come on top of this.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Integer, and_, case, delete, func, literal, literal_column, or_, select, true, update
@@ -74,6 +74,18 @@ CLIENT_KIND_AGENT = "agent"
 #: The issue part of the links' unique key, spelled as in the index. The ``0`` is written inline: a bound
 #: parameter would not match the index expression once PostgreSQL caches a generic plan.
 _LINK_KEY_ISSUE = func.coalesce(AgentWorkSessionIssue.issue_id, literal_column("0"))
+
+
+async def lock_account_tree(session: AsyncSession, user_id: int) -> None:
+    """Serialise the read model's tree writes of account *user_id* until the transaction ends.
+
+    Rebuilds of one client session also change rows of others in its tree
+    (a parent hangs its children under it, re-roots their subtrees, keeps the
+    root's counts), and trees never cross accounts: one transaction advisory
+    lock per account keeps those writes consistent and free of row lock
+    cycles. Re-entrant within a transaction.
+    """
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(literal(f"agent_work_sessions:{user_id}")))))
 
 
 def _gets_connection_row(window: AgentSession) -> bool:
@@ -244,6 +256,9 @@ class AgentWorkSessionService:
         """
         if window.external_session_id is None:
             return
+        # The rebuild's lock: a rebuild creating the same main row now would otherwise wait on this
+        # transaction's row while this one waits on its lock.
+        await lock_account_tree(session, window.user_id)
         row = (
             await session.execute(
                 select(AgentWorkSession)
@@ -528,7 +543,7 @@ class AgentWorkSessionService:
         *user_id*'s rows are read or written.
 
         Compares before writing: a rebuild that finds nothing to change
-        writes nothing. Two rebuilds of one client session are serialised
+        writes nothing. Rebuilds of one account are serialised
         with a transaction advisory lock. Returns the main row, or ``None``
         when the client session has none.
 
@@ -542,6 +557,9 @@ class AgentWorkSessionService:
 
 #: ``agent_work_activities`` columns the rebuild reads as numbers (the counters), for ``cleared``.
 _ACTIVITY_COUNTERS = tuple(getattr(AgentWorkActivity, name) for name in COUNTER_COLUMNS)
+
+#: A ``via_mark`` link marked this shortly before a rebuild began may come from a mark the rebuild did not read.
+_LIVE_MARK_MARGIN = timedelta(minutes=1)
 
 #: The identity index's thread part, spelled as in the index (an inline constant, see ``_LINK_KEY_ISSUE``).
 _IDENTITY_KEY_THREAD = func.coalesce(AgentWorkSession.thread, literal_column("''"))
@@ -559,11 +577,12 @@ class _ClientSessionRebuild:
         self.changed = False
         #: The rows loaded in the session, by id, so statements that change rows can update them in memory.
         self.loaded: dict[int, AgentWorkSession] = {}
+        self.started = utcnow()
 
     async def run(self) -> AgentWorkSession | None:
         db = self.db
-        lock_key = f"{self.user_id}:{self.external}"
-        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(literal(lock_key)))))
+        self.started = utcnow()
+        await lock_account_tree(db, self.user_id)
 
         windows = await self._windows()
         entries = await self._entries()
@@ -859,7 +878,7 @@ class _ClientSessionRebuild:
         values.pop("tree_last_activity_at")
         values["thread"] = None
         self._set(main, values)
-        if parent is not None and parent.root_id == main.id:
+        if parent is not None and parent.id != main.parent_id and await self._is_at_or_below(parent.id, main.id):
             parent = None  # the named parent is below this row: a cycle, kept apart
         parent_id = parent.id if parent is not None else None
         root_id = parent.root_id if parent is not None else main.id
@@ -870,12 +889,27 @@ class _ClientSessionRebuild:
 
     async def _hang_under(self, child: AgentWorkSession, main: AgentWorkSession) -> None:
         """Put the main row *child*, which names this client session as its parent, under *main*."""
-        if main.root_id == child.id:
+        if child.parent_id != main.id and await self._is_at_or_below(main.id, child.id):
             return  # *main* is below *child*: a cycle, kept apart
         if child.parent_id != main.id:
             child.parent_id = main.id
             self.changed = True
         await self._reroot(child, main.root_id)
+
+    async def _is_at_or_below(self, row_id: int, top_id: int) -> bool:
+        """Whether row *row_id* is *top_id* or below it: walks up from *row_id* along ``parent_id``.
+
+        One query, run only when a parent is about to change.
+        """
+        if row_id == top_id:
+            return True
+        await self.db.flush()
+        up = select(AgentWorkSession.id, AgentWorkSession.parent_id).where(AgentWorkSession.id == row_id)
+        chain = up.cte("chain", recursive=True)
+        above = aliased(AgentWorkSession)
+        chain = chain.union(select(above.id, above.parent_id).join(chain, above.id == chain.c.parent_id))
+        found = await self.db.scalar(select(func.count()).select_from(chain).where(chain.c.id == top_id))
+        return bool(found)
 
     async def _reroot(self, top: AgentWorkSession, root_id: int) -> None:
         """Give *top* and every row below it root *root_id* (rows and their links); nothing when it has it."""
@@ -971,10 +1005,18 @@ class _ClientSessionRebuild:
             # A link only steps still name stays, as ``touched`` (step attribution keeps its count).
             self._set_link(link, wanted or _TOUCHED, by_thread[thread].root_id)
         if stale:
+            # A live mark may have flagged one of them since the read (marks are not under the lock): a
+            # ``via_mark`` link marked lately stays, and the next rebuild reads its mark.
             await self.db.execute(
                 delete(AgentWorkSessionIssue)
-                .where(AgentWorkSessionIssue.id.in_(stale))
-                .execution_options(synchronize_session="evaluate")
+                .where(
+                    AgentWorkSessionIssue.id.in_(stale),
+                    ~and_(
+                        AgentWorkSessionIssue.via_mark,
+                        AgentWorkSessionIssue.last_at >= self.started - _LIVE_MARK_MARGIN,
+                    ),
+                )
+                .execution_options(synchronize_session=False)
             )
             self.changed = True
         missing = [(key, wanted) for key, wanted in plan.links.items() if key not in seen]
