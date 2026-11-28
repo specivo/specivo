@@ -18,6 +18,14 @@ permission is checked, so the 403 says nothing about hidden issues. The cost
 line needs ``view_ai_usage`` too and shows only the entries the reader may
 read there. Each request spends one AI report from the reader's budget, as
 the AI usage tab does.
+
+A block whose session's reporter sent work activity (``agent_work_activities``)
+has a second section, "On the agent's machine", beside the steps ("In
+Specivo"): category chips, file and test counts, the labelled timeline, one
+entry per thread and, at the levels that carry them, commands, MCP servers,
+files and commits. It shows only the rows whose anchor usage entries the
+reader may read (``AgentTimelineService.activity_for``); every name in it is
+rendered as escaped text, never as a link.
 """
 
 from __future__ import annotations
@@ -34,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.ai_report_limits import enforce_ai_report_rate_limit
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
-from specivo.core.i18n import get_locale
+from specivo.core.i18n import format_duration, get_locale
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.issue import Issue
@@ -49,6 +57,7 @@ from specivo.services.agent_timeline_service import (
     BlockCost,
     SessionNode,
 )
+from specivo.services.agent_work_summary import ActivityTotals, BlockActivity, ThreadActivity
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, ai_usage_visibility, check_permission
 from specivo.web.deps import PERMISSION_DENIED, get_templates, require_user
@@ -132,6 +141,96 @@ def _cost_view(cost: BlockCost | None, locale: str) -> dict[str, Any] | None:
     }
 
 
+#: Edited files listed before the rest are folded under "Show all".
+FILES_SHOWN = 20
+#: Timeline segments listed in the text alternative of the bar.
+SPANS_LISTED = 100
+#: The narrowest a timeline segment is drawn, in percent of the bar, so a short span stays visible.
+_MIN_SEGMENT_PCT = 0.4
+
+
+def _totals_view(totals: ActivityTotals, locale: str) -> dict[str, Any]:
+    files = [
+        {"path": f.path, "edits": f.edits, "added": _fmt_int(f.added, locale), "removed": _fmt_int(f.removed, locale)}
+        for f in totals.files
+    ]
+    return {
+        "runs": totals.runs,
+        "duration": format_duration(totals.seconds, locale),
+        "categories": [
+            {"category": c.category, "count": c.count, "duration": format_duration(c.seconds, locale)}
+            for c in totals.categories
+        ],
+        "files_changed": totals.files_changed,
+        "files_distinct": totals.files_distinct,
+        "lines_added": _fmt_int(totals.lines_added, locale),
+        "lines_removed": _fmt_int(totals.lines_removed, locale),
+        "test_runs": totals.test_runs,
+        "test_runs_failed": totals.test_runs_failed,
+        "subagents_spawned": totals.subagents_spawned,
+        "commands": [{"name": c.name, "count": c.count, "failed": c.failed} for c in totals.commands],
+        "mcp_servers": [
+            {"server": m.server, "count": m.count, "duration": format_duration(m.seconds, locale)}
+            for m in totals.mcp_servers
+        ],
+        "files_shown": files[:FILES_SHOWN],
+        "files_more": files[FILES_SHOWN:],
+        "files_total": len(files),
+        "files_outside": totals.files_outside,
+        "commits": [
+            {
+                "sha": c.sha,
+                "short": c.sha[:10],
+                "branch": c.branch or "",
+                "subject": c.subject or "",
+                "committed_at": c.committed_at,
+            }
+            for c in totals.commits
+        ],
+        "agent_types": totals.agent_types,
+    }
+
+
+def _thread_view(thread: ThreadActivity, locale: str) -> dict[str, Any]:
+    return {
+        "kind": thread.thread_kind,
+        "thread": (thread.thread or "")[:8],
+        "agent_type": thread.agent_type or "",
+        "totals": _totals_view(thread.totals, locale),
+        "days": [{"date": day.usage_date, "totals": _totals_view(day.totals, locale)} for day in thread.days],
+    }
+
+
+def _activity_view(activity: BlockActivity | None, locale: str) -> dict[str, Any] | None:
+    """A block's work activity as the template shows it; ``None`` without any."""
+    if activity is None:
+        return None
+    axis = max((activity.axis_end - activity.axis_start).total_seconds(), 1.0)
+    segments = []
+    for segment in activity.timeline:
+        left = (segment.start - activity.axis_start).total_seconds() / axis * 100
+        width = max(segment.seconds / axis * 100, _MIN_SEGMENT_PCT)
+        left = min(max(left, 0.0), 100.0 - _MIN_SEGMENT_PCT)
+        segments.append(
+            {
+                "category": segment.category,
+                "start": segment.start,
+                "end": segment.end,
+                "style": f"left:{left:.2f}%;width:{min(width, 100.0 - left):.2f}%",
+            }
+        )
+    return {
+        "totals": _totals_view(activity.totals, locale),
+        "threads": [_thread_view(thread, locale) for thread in activity.threads],
+        "segments": segments,
+        "spans_listed": segments[:SPANS_LISTED],
+        "axis_start": activity.axis_start,
+        "axis_end": activity.axis_end,
+        "truncated": activity.truncated,
+        "segments_omitted": activity.segments_omitted,
+    }
+
+
 async def _steps(db: AsyncSession, project: Project, block: AgentBlock, detail_url: str) -> dict[str, Any]:
     """The block's newest steps, in the shape ``pages/agent_sessions/_timeline.html`` renders."""
     items, total = await _timeline.steps_for(db, project, block)
@@ -185,6 +284,7 @@ async def _blocks(db: AsyncSession, project: Project, page: AgentPage, sees_all_
                 "cost_visible": page.costs is not None and (block.root.key in page.costs or sees_all_cost),
                 "cost": _cost_view((page.costs or {}).get(block.root.key), locale),
                 "timeline": await _steps(db, project, block, detail_url),
+                "activity": _activity_view(page.activities.get(block.root.key), locale),
             }
         )
     return out

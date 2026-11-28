@@ -5,7 +5,9 @@ A read-only composition of three existing sources, no storage of its own:
 - ``agent_sessions``: which sessions worked on the issue, grouped by lineage;
 - ``security_audit_logs``: their steps (MCP tool calls, Hermes tool calls,
   approvals, subagents, the end of the session);
-- ``ai_usage_entries``: what the work cost, from the usage the reporter sent.
+- ``ai_usage_entries``: what the work cost, from the usage the reporter sent;
+- ``agent_work_activities``: what the agent did on its own machine, as the
+  reporter summarised it, through the usage entries it is anchored to.
 
 Which sessions belong to an issue: the sessions on the issue (or on a
 sub-issue the reader can see, when sub-issues are included), and the sessions
@@ -21,10 +23,13 @@ Only sessions the reader may see in the project count
 session on an issue is kept only when that issue is visible. Steps are this
 project's audit rows of the block, the project-less rows of
 ``PROJECT_FREE_TOOLS`` and the project-less rows of event receivers, which
-hold metadata only. Cost follows the AI usage visibility rules of the project.
+hold metadata only. Cost and work activity follow the AI usage visibility
+rules of the project (work activity through its anchor entries,
+``AgentActivityService.visible_clause``).
 
 Bounded: at most :data:`MAX_SESSIONS` sessions are read for one issue, and
-the steps, counters and cost are read for one page of blocks at a time.
+the steps, counters, cost and work activity are read for one page of blocks
+at a time.
 """
 
 from __future__ import annotations
@@ -42,11 +47,14 @@ from sqlalchemy.orm import aliased
 from specivo.core.constants import MAX_HIERARCHY_DEPTH
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_activity import AgentWorkActivity
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.agent_activity_service import AgentActivityService
 from specivo.services.agent_session_service import LINEAGE_MAX_DEPTH, PROJECT_FREE_TOOLS, AgentSessionService
 from specivo.services.agent_session_usage import session_match
+from specivo.services.agent_work_summary import BlockActivity, block_activity
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService, project_rows_clause
 
 if TYPE_CHECKING:
@@ -64,6 +72,8 @@ BLOCKS_PER_PAGE = 20
 STEPS_SHOWN = 30
 #: Usage entries priced for one page of blocks.
 MAX_COST_ENTRIES = 5000
+#: Work activity rows read for one page of blocks (newest days first).
+MAX_ACTIVITY_ROWS = 2000
 #: Longest span of usage days one pricing covers (the spend report's own limit).
 _MAX_COST_DAYS = 1100
 #: Event sources whose project-less audit rows are metadata only, so a project's timeline may show them.
@@ -202,6 +212,8 @@ class AgentPage:
     costs: dict[NodeKey, BlockCost] | None
     #: The accounts of the page's sessions, by id.
     users: dict[int, User]
+    #: The work activity the reader may read, by root key; blocks without any are missing.
+    activities: dict[NodeKey, BlockActivity] = field(default_factory=dict)
 
 
 class _BlockBuilder:
@@ -456,6 +468,7 @@ class AgentTimelineService:
             counters=await self.counters_for(session, project, shown),
             costs=await self.cost_for(session, user, project, shown) if with_cost else None,
             users=users,
+            activities=await self.activity_for(session, user, project, shown),
         )
 
     # ------------------------------------------------------------------
@@ -634,9 +647,77 @@ class AgentTimelineService:
             )
         return out
 
+    # ------------------------------------------------------------------
+    # Work activity
+    # ------------------------------------------------------------------
+
+    async def activity_for(
+        self, session: AsyncSession, user: User, project: Project, blocks: Sequence[AgentBlock]
+    ) -> dict[NodeKey, BlockActivity]:
+        """The work activity of each block (by root key) that *user* may read in *project*, in two queries.
+
+        A row belongs to the block of its anchor usage entry, and the entry to
+        a session as for the cost (``session_match``); excluded entries and
+        entries the reader may not read under the AI usage rules
+        (``AgentActivityService.visible_clause``) are left out, so are rows of
+        a sub-issue the reader cannot see. The first query maps the page's
+        entries to blocks (each pair once, at most :data:`MAX_COST_ENTRIES`),
+        the second reads each activity row once, at most
+        :data:`MAX_ACTIVITY_ROWS`, the newest days first; a block that lost
+        rows to either bound is marked ``truncated``. Blocks without activity
+        are missing.
+        """
+        block_of = {sid: block.root.key for block in blocks for sid in block.session_ids}
+        if not block_of:
+            return {}
+        pairs_stmt = (
+            select(AgentSession.id, AiUsageEntry.id)
+            .join(AiUsageEntry, session_match())
+            .where(
+                AgentSession.id.in_(list(block_of)),
+                AiUsageEntry.project_id == project.id,
+                AiUsageEntry.excluded_at.is_(None),
+                AiUsageEntry.id.in_(select(AgentWorkActivity.usage_entry_id)),
+            )
+            .order_by(AiUsageEntry.usage_date.desc(), AiUsageEntry.id.desc())
+            .limit(MAX_COST_ENTRIES)
+        )
+        pairs = (await session.execute(pairs_stmt)).all()
+        if not pairs:
+            return {}
+        blocks_of_entry: dict[int, set[NodeKey]] = defaultdict(set)
+        for session_id, entry_id in pairs:
+            blocks_of_entry[entry_id].add(block_of[session_id])
+        cut = len(pairs) >= MAX_COST_ENTRIES
+        stmt = (
+            select(AgentWorkActivity)
+            .where(
+                AgentWorkActivity.usage_entry_id.in_(list(blocks_of_entry)),
+                await AgentActivityService().visible_clause(session, user, project),
+            )
+            .order_by(AgentWorkActivity.usage_date.desc(), AgentWorkActivity.id.desc())
+            .limit(MAX_ACTIVITY_ROWS)
+        )
+        found = list((await session.execute(stmt)).scalars().all())
+        cut = cut or len(found) >= MAX_ACTIVITY_ROWS
+        rows_of: dict[NodeKey, list[AgentWorkActivity]] = defaultdict(list)
+        for activity in found:
+            for key in blocks_of_entry[activity.usage_entry_id]:
+                rows_of[key].append(activity)
+        by_key = {block.root.key: block for block in blocks}
+        out: dict[NodeKey, BlockActivity] = {}
+        for key, rows in rows_of.items():
+            block = by_key[key]
+            start = min(node.started_at for node in block.nodes)
+            out[key] = block_activity(rows, start, block.last_activity_at)
+            # Which block lost rows to a bound is unknown: mark every block of the page.
+            out[key].truncated = out[key].truncated or cut
+        return out
+
 
 __all__ = [
     "BLOCKS_PER_PAGE",
+    "MAX_ACTIVITY_ROWS",
     "AgentPage",
     "STEPS_SHOWN",
     "AgentBlock",
