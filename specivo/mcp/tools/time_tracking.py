@@ -13,12 +13,30 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.core.utils import utcnow
-from specivo.mcp.client_context import record_working_issue
+from specivo.mcp.client_context import (
+    agent_session_id_var,
+    mcp_api_key_id_var,
+    mcp_client_var,
+    record_working_issue,
+)
 from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _time_entry_svc
 from specivo.models.project import Project
+from specivo.models.time_entry import TIME_ENTRY_SOURCE_MCP, TimeEntry
 from specivo.models.user import User
 from specivo.schemas.time_entry import TimeEntryCreate
 from specivo.services.security_audit_service import AuditEvent
+from specivo.services.time_entry_service import TimeEntryOrigin
+
+
+def _mcp_origin() -> TimeEntryOrigin:
+    """The origin of a time entry an MCP tool call writes: ``mcp``, the call's API key and agent session."""
+    return TimeEntryOrigin(TIME_ENTRY_SOURCE_MCP, mcp_api_key_id_var.get(), agent_session_id_var.get())
+
+
+def _source_line(entry: TimeEntry) -> str:
+    """``Source: mcp (claude-code)``: how the entry was written, with the calling client when known."""
+    client = mcp_client_var.get()
+    return f"Source: {entry.source}" + (f" ({client.name})" if client is not None and client.name else "")
 
 
 async def _log_time(
@@ -46,7 +64,7 @@ async def _log_time(
         comments=comments,
         spent_on=spent_on or date.today(),
     )
-    entry = await _time_entry_svc.create(session, project.id, data, user)
+    entry = await _time_entry_svc.create(session, project.id, data, user, origin=_mcp_origin())
     await session.flush()
     issue_label = f" on {issue_ref}" if issue_ref else ""
     await _log_tool(
@@ -57,7 +75,7 @@ async def _log_time(
         {"project_key": project_key, "hours": str(hours), "issue_ref": issue_ref},
         project_id=project.id,
     )
-    return f"Logged {entry.hours}h{issue_label} in {project.key}.\nEntry ID: {entry.id}"
+    return f"Logged {entry.hours}h{issue_label} in {project.key}.\nEntry ID: {entry.id}\n{_source_line(entry)}"
 
 
 _TIMER_OPS = ("get", "start", "stop", "discard")
@@ -131,7 +149,7 @@ async def _timer(
             raise ValidationError(message="op='start' needs issue_ref", field="issue_ref")
         issue = await _issue_svc.get_by_display_key(session, issue_ref, user=user)
         timer, replaced = await _time_entry_svc.start_timer_replacing(
-            session, user, issue.project_id, issue.id, comments
+            session, user, issue.project_id, issue.id, comments, origin=_mcp_origin()
         )
         await record_working_issue(session, user, issue)
         await _log_tool(
@@ -161,7 +179,7 @@ async def _timer(
         if await _time_entry_svc.get_current_timer(session, user) is None:
             raise NotFoundError("No active timer")
         activity_id = await _resolve_activity(session, activity)
-        entry = await _time_entry_svc.stop_timer(session, user, activity_id, comments)
+        entry = await _time_entry_svc.stop_timer(session, user, activity_id, comments, origin=_mcp_origin())
         issue_label = ""
         if entry.issue_id is not None:
             issue_label = f" on {(await _issue_svc.get_by_id(session, entry.issue_id)).display_key}"
@@ -175,7 +193,7 @@ async def _timer(
             {"op": op, "project_key": project_key, "hours": str(entry.hours)},
             project_id=entry.project_id,
         )
-        return f"Logged {entry.hours}h{issue_label} in {project_key}.\nEntry ID: {entry.id}"
+        return f"Logged {entry.hours}h{issue_label} in {project_key}.\nEntry ID: {entry.id}\n{_source_line(entry)}"
 
     timer = await _time_entry_svc.discard_timer(session, user)
     elapsed = int((utcnow() - timer.started_at).total_seconds())

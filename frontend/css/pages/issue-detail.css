@@ -171,6 +171,11 @@
 .sp-time-tab-hours { font-family: var(--sp-font-mono); font-weight: 600; }
 .sp-time-tab-comment { color: var(--sp-text-muted); }
 .sp-time-tab-total-label { font-weight: 600; }
+/* Agent-logged time entries: the badge on a row, and their hours shown apart from people's */
+.sp-time-agent-badge { margin-left: var(--sp-space-xs); }
+.sp-time-user-cell { white-space: nowrap; }
+.sp-time-split { margin-left: var(--sp-space-sm); color: var(--sp-text-secondary); }
+.sp-time-agent-hours { display: block; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); font-family: var(--sp-font-mono); }
 
 /* The sidebar's Move card: a project autocomplete, an optional note and the button. */
 .sp-move-form { display: flex; flex-direction: column; gap: var(--sp-space-sm); }

@@ -124,6 +124,12 @@
       <span class="vd-info-label">{% trans %}Time logged{% endtrans %}</span>
       <span class="vd-info-value"><span class="mono" data-testid="sprint-time-logged">{{ "%.1f"|format(sprint_time.logged | float) }}h</span></span>
     </div>
+    {% if sprint_time.agent_logged %}
+    <div class="vd-info-row">
+      <span class="vd-info-label">{% trans %}Agents (logged){% endtrans %}</span>
+      <span class="vd-info-value"><span class="mono" data-testid="sprint-agent-time-logged">{{ "%.1f"|format(sprint_time.agent_logged | float) }}h</span></span>
+    </div>
+    {% endif %}
     {% endif %}
     <div class="vd-info-row">
       <span class="vd-info-label">{% trans %}Estimated{% endtrans %}</span>

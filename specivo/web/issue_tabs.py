@@ -3,9 +3,10 @@
 The tabs' contents (Development, Time, AI usage, Agents, Attachments, ...)
 are loaded by their own htmx partials when a tab is opened, so the page only
 needs the number on each label, and for the Time tab the hours logged that
-the sidebar shows. Every count here is a scalar subquery of a single
-``SELECT``, filtered by the same visibility rules as the tab it labels, and
-each is left out when the reader does not get that tab.
+the sidebar shows (people's spent hours, and agent-logged hours beside
+them). Every count here is a scalar subquery of a single ``SELECT``,
+filtered by the same visibility rules as the tab it labels, and each is left
+out when the reader does not get that tab.
 """
 
 from __future__ import annotations
@@ -33,7 +34,9 @@ class IssueTabCounts:
 
     development: int = 0
     time_entries: int = 0
+    #: People's hours (the issue's spent hours); agent-logged hours are ``agent_time_logged``.
     time_logged: Decimal = Decimal(0)
+    agent_time_logged: Decimal = Decimal(0)
     ai_usage: int = 0
     agent_blocks: int = 0
     # Not a tab count: the project's active sprint, for the sprint board link
@@ -61,7 +64,8 @@ async def issue_tab_counts(
 
     - Development: linked pull requests plus linked commits (as
       the count the tab body shows).
-    - Time: the entries the reader may read and the hours they add up to.
+    - Time: the entries the reader may read and the hours they add up to,
+      people's and agent-logged apart (``agent_logged_clause``).
     - AI usage: the entries the tab lists by default (the issue and its
       sub-issues, excluded entries left out, as the reader may read them).
     - Agents: the blocks the tab lists. The sessions are counted here, and
@@ -87,15 +91,20 @@ async def issue_tab_counts(
             select(IssuePullRequestLink.pull_request_id).where(IssuePullRequestLink.issue_id == issue.id)
         )
     if time_entries:
-        from specivo.services.time_entry_service import TimeEntryService
+        from specivo.services.time_entry_service import TimeEntryService, agent_logged_clause
 
-        entries = select(TimeEntry.hours).where(TimeEntry.issue_id == issue.id)
+        entries = select(TimeEntry.hours, agent_logged_clause().label("agent")).where(TimeEntry.issue_id == issue.id)
         clause = await TimeEntryService().visible_entries_clause(db, user, project)
         if clause is not None:
             entries = entries.where(clause)
         sub = entries.subquery()
         columns["time_entries"] = select(func.count()).select_from(sub).scalar_subquery()
-        columns["time_logged"] = select(func.coalesce(func.sum(sub.c.hours), 0)).scalar_subquery()
+        columns["time_logged"] = select(
+            func.coalesce(func.sum(sub.c.hours).filter(sub.c.agent.is_(False)), 0)
+        ).scalar_subquery()
+        columns["agent_time_logged"] = select(
+            func.coalesce(func.sum(sub.c.hours).filter(sub.c.agent.is_(True)), 0)
+        ).scalar_subquery()
     if ai_usage:
         from specivo.models.ai_usage_entry import AiUsageEntry
         from specivo.services.ai_usage_service import AiUsageService
@@ -121,6 +130,7 @@ async def issue_tab_counts(
         development=int(row.get("commits") or 0) + int(row.get("pull_requests") or 0),
         time_entries=int(row.get("time_entries") or 0),
         time_logged=Decimal(row.get("time_logged") or 0),
+        agent_time_logged=Decimal(row.get("agent_time_logged") or 0),
         ai_usage=int(row.get("ai_usage") or 0),
         agent_blocks=agent_blocks,
         active_sprint_id=row.get("active_sprint_id"),

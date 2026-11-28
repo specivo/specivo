@@ -498,7 +498,9 @@ the security audit log. Notable cases:
 - Issue and wiki mutations require the matching `add_*` / `edit_*`
   permission and emit `ISSUE_*` / `WIKI_*` audit events.
 - `specivo_log_time` and `specivo_timer` (`start`, `stop`) require **`log_time`** on the project.
-  Reading logged time needs **`view_time_entries`**; the seeded Agent role has both.
+  Reading logged time needs **`view_time_entries`**; the seeded Agent role has both. Time logged
+  through MCP is marked `source = mcp` with your API key and agent session: it shows as agent time
+  and is not counted in people's spent hours.
 - `specivo_log_ai_usage` requires **`log_ai_usage`** on the project (nothing for unassigned usage in
   your own name); `on_behalf_of` requires **`log_ai_usage_for_others`** and an active member as the
   target, and gives the same refusal for every login otherwise. `specivo_ai_usage` changes entries

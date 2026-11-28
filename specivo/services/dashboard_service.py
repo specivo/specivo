@@ -31,7 +31,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, exists, func, or_, select, true
+from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select, true
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -46,7 +46,7 @@ from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
 from specivo.models.repository import IssueCommitLink, RepositoryCommit
-from specivo.models.time_entry import ActiveTimer, TimeEntry
+from specivo.models.time_entry import AGENT_TIME_ENTRY_SOURCES, ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
@@ -55,7 +55,7 @@ from specivo.services.api_key_scope import is_global_admin
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, entry_visibility_projects, projects_granting
 from specivo.services.project_service import ProjectService
-from specivo.services.time_entry_service import TimeEntryService
+from specivo.services.time_entry_service import TimeEntryService, agent_logged_clause, split_hours_columns
 
 #: Spend periods of the dashboard switch: today, the last seven days, the running month (UTC days).
 SPEND_PERIODS: tuple[str, ...] = ("today", "7d", "month")
@@ -507,25 +507,22 @@ async def spend_summary(
 async def logged_hours(
     session: AsyncSession, scope: DashboardScope, first: date, last: date, project_ids: set[int]
 ) -> tuple[Decimal, Decimal]:
-    """Hours logged in *project_ids* from *first* to *last* the viewer may see: ``(service accounts, people)``.
+    """Hours logged in *project_ids* from *first* to *last* the viewer may see: ``(agents, people)``.
 
-    Time entries do not record the API key they came through, so agent time
-    is the time of service accounts; time a person's agent logged under the
-    person's own account counts as the person's.
+    Agents' hours are the agent-logged entries (``agent_logged_clause``: over
+    MCP or REST with an API key, or by a service account); people's hours are
+    the rest, so time an agent logged under a person's account no longer
+    counts as the person's.
     """
     if not project_ids:
         return Decimal(0), Decimal(0)
-    stmt = (
-        select(User.is_service_account, func.coalesce(func.sum(TimeEntry.hours), 0))
-        .join(User, User.id == TimeEntry.user_id)
-        .where(TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids))
-        .group_by(User.is_service_account)
-    )
+    people, agents = split_hours_columns()
+    stmt = select(agents, people).where(TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids))
     visible = await TimeEntryService().visible_entries_clause_any(session, scope.user)
     if visible is not None:
         stmt = stmt.where(visible)
-    hours = {bool(sa): Decimal(total) for sa, total in (await session.execute(stmt)).all()}
-    return hours.get(True, Decimal(0)), hours.get(False, Decimal(0))
+    agent_hours, people_hours = (await session.execute(stmt)).one()
+    return Decimal(agent_hours), Decimal(people_hours)
 
 
 # ---------------------------------------------------------------------------
@@ -545,6 +542,8 @@ class ActivityEvent:
     text: str = ""
     hours: Decimal = Decimal(0)
     activity: str = ""
+    #: Written through an API key or MCP even when the key is gone (a time entry's ``source``).
+    via_agent: bool = False
 
 
 @dataclass
@@ -583,6 +582,15 @@ def _actor_filter(who: str, is_sa: Any, via_key: Any | None) -> list[ColumnEleme
         return [is_sa.is_(True) if via_key is None else or_(is_sa.is_(True), via_key.is_not(None))]
     if who == "people":
         return [is_sa.is_(False)] if via_key is None else [is_sa.is_(False), via_key.is_(None)]
+    return []
+
+
+def _time_actor_filter(who: str) -> list[ColumnElement[bool]]:
+    """``_actor_filter`` for time entries: an agent's entry is an agent-logged one (``agent_logged_clause``)."""
+    if who == "agents":
+        return [agent_logged_clause()]
+    if who == "people":
+        return [not_(agent_logged_clause())]
     return []
 
 
@@ -686,7 +694,7 @@ async def _time_events(
         .where(
             TimeEntry.project_id.in_(scope.project_ids),
             TimeEntry.issue_id.in_(visible_issues),
-            *_actor_filter(who, User.is_service_account, None),
+            *_time_actor_filter(who),
         )
         .order_by(TimeEntry.created_at.desc(), TimeEntry.id.desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
@@ -699,7 +707,8 @@ async def _time_events(
             ts=te.created_at,
             kind="time",
             user_id=te.user_id,
-            via_key=None,
+            via_key=te.api_key_id,
+            via_agent=te.source in AGENT_TIME_ENTRY_SOURCES,
             target=("issue", te.issue_id or 0),
             hours=Decimal(te.hours),
             activity=te.activity.name if te.activity else "",
@@ -819,7 +828,7 @@ def _runs(events: list[ActivityEvent], groups_limit: int) -> list[_Run]:
     """Consecutive events with one (user, keyed or not, target), at most *groups_limit* runs."""
     runs: list[_Run] = []
     for event in events:
-        key = (event.user_id, event.via_key is not None, event.target)
+        key = (event.user_id, event.via_key is not None or event.via_agent, event.target)
         if runs and runs[-1][0] == key:
             runs[-1][1].append(event)
         elif len(runs) < groups_limit:

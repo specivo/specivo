@@ -30,7 +30,7 @@ from specivo.importers.load.user_loader import ensure_import_account
 from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
 from specivo.schemas.time_entry import TimeEntryCreate
-from specivo.services.time_entry_service import TimeEntryService
+from specivo.services.time_entry_service import IMPORT_ORIGIN, TimeEntryService
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +105,7 @@ async def _create_entry(ctx: PhaseContext, project_id: int, ir: IRTimeEntry) -> 
                 spent_on=ir.spent_on,
             ),
             user,
+            origin=IMPORT_ORIGIN,
             # The source may have retired the activity since; the time was still logged.
             allow_inactive_activity=True,
         )

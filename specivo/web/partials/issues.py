@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import TYPE_CHECKING, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -310,7 +311,8 @@ async def issue_time_partial(
             "user": user,
             "issue": issue,
             "time_entries": time_entries,
-            "time_logged": sum((te.hours or 0) for te in time_entries),
+            "time_logged": sum((te.hours for te in time_entries if not te.is_agent_logged), Decimal(0)),
+            "agent_time_logged": sum((te.hours for te in time_entries if te.is_agent_logged), Decimal(0)),
         },
     )
 

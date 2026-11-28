@@ -87,6 +87,35 @@ the same line; zero is ignored, and more than 24 hours for one issue in one comm
 See
 [Commit commands](../integrations/repositories.md#commit-commands).
 
+## Time logged by agents
+
+Every time entry records how it was written, and that never changes when the entry is edited:
+
+| How | Marked as |
+|---|---|
+| In the web UI: the log-time form, a timer stopped there, a commit command | Logged by a person |
+| By an [importer](../install/importing.md) | Logged by a person (imported) |
+| Through the REST API with an API key | **API** |
+| Through an MCP tool (`specivo_log_time`, `specivo_timer`) | **Agent** |
+
+An entry is **logged by an agent** when it came through MCP or an API key, or when its user is a
+service account, even though agents usually work under a person's account. Such entries carry a
+badge in the time lists and on the issue's **Time** tab: **Agent**, or **API** for a person's own
+API key, followed by the client that sent it when Specivo knows it (for example *Agent ·
+claude-code*). A timer belongs to whoever stops it: started by an agent and stopped by you in the web
+UI, it is yours. Deleting an API key keeps the mark; only the client name goes.
+
+**Spent hours are people's hours.** The issue sidebar's *Time Logged*, the **Time** tab total and the
+totals of a version and a sprint leave out the hours agents logged and show them separately as
+*agents (logged)*: agents' own estimates of their time are often far off and must not inflate the
+work people did. Billable-time reports and billing rates are unchanged.
+
+The **Logged by** filter on the time lists shows everyone, only people or only agents. The total at
+the top shows people's and agents' hours separately when both are present.
+
+Over the REST API every time entry has `source` (`manual`, `api`, `mcp` or `import`), `agent_logged`
+and `client_name`, and a project's list takes the filters `source` and `agent_logged=true|false`.
+
 ## Estimate versus spent
 
 Issues carry an **estimate** — estimated hours, with an original and a remaining estimate — alongside the

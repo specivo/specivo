@@ -597,11 +597,14 @@ class SprintService:
 class SprintTime:
     """The time of a sprint's issues: hours logged on them and their estimates.
 
-    ``logged`` is None when the reader may not read time entries in the project.
+    ``logged`` is people's hours (agent-logged entries left out) and
+    ``agent_logged`` the hours agents logged; both are None when the reader
+    may not read time entries in the project.
     """
 
     estimated: Decimal
     logged: Decimal | None
+    agent_logged: Decimal | None = None
 
 
 async def sprint_time(session: AsyncSession, sprint: Sprint, reader: User, *, can_view_time: bool) -> SprintTime:
@@ -612,21 +615,24 @@ async def sprint_time(session: AsyncSession, sprint: Sprint, reader: User, *, ca
     of their own (the nearest ancestor with a sprint decides), each only when
     *reader* may see it. Estimates are summed per issue as stored (no
     roll-up), logged hours over the time entries *reader* may read
-    (``TimeEntryService.visible_entries_clause_any``). Two queries plus the
+    (``TimeEntryService.visible_entries_clause_any``), people's and
+    agent-logged apart. Two queries plus the
     visibility lookups.
     """
     from specivo.models.time_entry import TimeEntry
     from specivo.services.ai_spend_planning import sprint_issue_conditions
-    from specivo.services.time_entry_service import TimeEntryService
+    from specivo.services.time_entry_service import TimeEntryService, split_hours_columns
 
     in_sprint = await sprint_issue_conditions(session, reader, sprint.id)
     estimated = await session.scalar(select(func.coalesce(func.sum(Issue.estimated_hours), 0)).where(*in_sprint))
     issue_ids = select(Issue.id).where(*in_sprint)
     logged: Decimal | None = None
+    agent_logged: Decimal | None = None
     if can_view_time:
-        stmt = select(func.coalesce(func.sum(TimeEntry.hours), 0)).where(TimeEntry.issue_id.in_(issue_ids))
+        stmt = select(*split_hours_columns()).where(TimeEntry.issue_id.in_(issue_ids))
         visible = await TimeEntryService().visible_entries_clause_any(session, reader)
         if visible is not None:
             stmt = stmt.where(visible)
-        logged = Decimal(str(await session.scalar(stmt)))
-    return SprintTime(estimated=Decimal(str(estimated)), logged=logged)
+        people, agents = (await session.execute(stmt)).one()
+        logged, agent_logged = Decimal(str(people)), Decimal(str(agents))
+    return SprintTime(estimated=Decimal(str(estimated)), logged=logged, agent_logged=agent_logged)

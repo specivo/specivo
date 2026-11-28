@@ -481,6 +481,8 @@ async def try_silent_refresh(request: Request, db: AsyncSession) -> User | None:
 async def _track_agent_session(request: Request, db: AsyncSession, api_key_id: int, user_id: int) -> None:
     """Open or extend the agent session of an API key call; never blocks authentication.
 
+    The session's id is left in ``request.state.agent_session_id``.
+
     A client's own housekeeping (``X-Agent-Background: 1``, e.g. a sync poll) is no agent
     work: it opens or extends no session. ``X-Agent-Session-Id`` files the call under the
     client's session of that id.
@@ -488,13 +490,15 @@ async def _track_agent_session(request: Request, db: AsyncSession, api_key_id: i
     if _is_background(request):
         return
     try:
-        await _agent_session_service.get_or_create_session(
+        agent_session = await _agent_session_service.get_or_create_session(
             session=db,
             api_key_id=api_key_id,
             user_id=user_id,
             user_agent=request.headers.get("User-Agent"),
             external_id=_client_session_header(request),
         )
+        # Writers that record where a row came from (time entries) read it here.
+        request.state.agent_session_id = agent_session.id
     except Exception as exc:  # noqa: BLE001
         # Agent session tracking is non-critical — never block auth
         logger.warning("Agent session tracking failed: %s", exc)
