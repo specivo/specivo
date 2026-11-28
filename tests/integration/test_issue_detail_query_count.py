@@ -25,8 +25,10 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import event
+from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule
@@ -349,6 +351,7 @@ TAB_PARTIALS = (
     "development/",
     "development/timeline/",
     "time/",
+    "agent-time/",
     "ai-usage/",
     "agents/",
     "attachments/",
@@ -403,6 +406,58 @@ async def test_tab_partial_refuses_an_outsider(client: AsyncClient, db_session: 
         f"/partials/issues/{issue.display_key}/{partial}", cookies=cookies, headers={"HX-Request": "true"}
     )
     assert resp.status_code == 404, resp.text
+
+
+async def _usage(db: AsyncSession, w: World, issue, n: int) -> None:
+    """Give *issue* n AI usage entries of the member with measured time, overlapping, in n client sessions."""
+    start = datetime(2026, 3, 5, 9, tzinfo=UTC)
+    for i in range(n):
+        db.add(
+            AiUsageEntry(
+                project_id=w.project.id,
+                issue_id=issue.id,
+                user_id=w.member.id,
+                reporter_user_id=w.member.id,
+                source="manual",
+                attribution_method="explicit",
+                tool_slug="claude-code",
+                provider="testlab",
+                model="lab-model-1",
+                usage_date=start.date(),
+                input=100,
+                cost_type="api",
+                priced_at=start,
+                external_session_id=f"qcount-{issue.id}-{i}",
+                active_seconds=1800,
+                active_spans=[
+                    Range(start + timedelta(minutes=10 * i), start + timedelta(minutes=10 * i + 30), bounds="[)")
+                ],
+                active_time_version=1,
+            )
+        )
+    await db.commit()
+
+
+async def test_agent_time_partial_count_does_not_grow_with_usage_or_sub_issues(
+    client: AsyncClient, db_session: AsyncSession, world
+):
+    """The agent time block reads sums and the union in SQL: no query per entry, session or sub-issue."""
+    small, large = world.issues[0], world.issues[1]
+    for sub in world.issues[2:5]:
+        sub.parent_id = large.id
+    await db_session.commit()
+    await _usage(db_session, world, small, 1)
+    await _usage(db_session, world, large, 6)
+    for sub in world.issues[2:5]:
+        await _usage(db_session, world, sub, 2)
+    cookies = await _cookies(client, MEMBER_LOGIN)
+    headers = {"HX-Request": "true"}
+    few = await _counted_get(client, db_session, f"/partials/issues/{small.display_key}/agent-time/", cookies, headers)
+    many = await _counted_get(client, db_session, f"/partials/issues/{large.display_key}/agent-time/", cookies, headers)
+    assert few.status == many.status == 200
+    assert 'data-testid="agent-time-wall"' in many.text
+    assert many.count == few.count, f"few: {_explain(few)}\n\nmany: {_explain(many)}"
+    assert many.count <= TAB_QUERY_BUDGET, _explain(many)
 
 
 async def test_time_partial_needs_view_time_entries(client: AsyncClient, db_session: AsyncSession, world):

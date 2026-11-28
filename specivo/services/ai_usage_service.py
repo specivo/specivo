@@ -92,7 +92,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, exists, false, func, literal, or_, select
+from sqlalchemy import Select, and_, exists, false, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -247,14 +247,12 @@ def _invalid(message: str, field_name: str, code: str = "ai_usage_invalid") -> A
 ON_BEHALF_REFUSED = "You cannot log AI usage for this user here"
 
 
-def issue_subtree_clause(issue_id: int) -> ColumnElement[bool]:
-    """Entries on issue *issue_id* or on any issue below it (sub-issues, their sub-issues, ...).
+def issue_subtree_ids(issue_id: int) -> Select[tuple[int]]:
+    """The ids of issue *issue_id* and of every issue below it (sub-issues, their sub-issues, ...).
 
     One recursive CTE down ``parent_id`` (the nested-set columns are not
     trusted for this), stopped at ``MAX_HIERARCHY_DEPTH`` levels so a corrupted
-    cycle cannot run forever. Visibility is not part of it: callers add the
-    usual visibility conditions, so entries on sub-issues the reader cannot see
-    stay hidden.
+    cycle cannot run forever. Visibility is not part of it.
     """
     child = aliased(Issue)
     tree = (
@@ -265,7 +263,16 @@ def issue_subtree_clause(issue_id: int) -> ColumnElement[bool]:
     tree = tree.union_all(
         select(child.id, tree.c.level + 1).where(child.parent_id == tree.c.id, tree.c.level < MAX_HIERARCHY_DEPTH)
     )
-    return AiUsageEntry.issue_id.in_(select(tree.c.id))
+    return select(tree.c.id)
+
+
+def issue_subtree_clause(issue_id: int) -> ColumnElement[bool]:
+    """Entries on issue *issue_id* or on any issue below it (:func:`issue_subtree_ids`).
+
+    Visibility is not part of it: callers add the usual visibility
+    conditions, so entries on sub-issues the reader cannot see stay hidden.
+    """
+    return AiUsageEntry.issue_id.in_(issue_subtree_ids(issue_id))
 
 
 def on_behalf_refused() -> PermissionDeniedError:

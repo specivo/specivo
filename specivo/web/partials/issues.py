@@ -317,6 +317,48 @@ async def issue_time_partial(
     )
 
 
+@router.get("/issues/{issue_ref}/agent-time/", response_class=HTMLResponse)
+async def issue_agent_time_partial(
+    issue_ref: str,
+    request: Request,
+    response: Response,
+    db: AsyncSession = DB_SESSION,
+    sub: str = Query(""),
+) -> Response:
+    """The Time tab's "Agent time (measured)" block, loaded when the tab is first opened.
+
+    Measured agent time is a property of AI usage entries, so the AI usage
+    rules apply, not the time-entry ones: a signed-in reader who may see the
+    issue and is offered its AI usage tab (``view_ai_usage`` or
+    ``log_ai_usage``); anyone else gets 404. ``sub=0`` counts this issue
+    only. Spends one AI report from the reader's budget, like the AI usage tab.
+    """
+    from fastapi import HTTPException
+
+    from specivo.core.ai_report_limits import enforce_ai_report_rate_limit
+    from specivo.web.deps import readable_issue
+    from specivo.web.pages.ai_issue_usage import agent_time_block, can_open_ai_usage
+
+    user_obj = await get_current_user_optional(request, db)
+    if not user_obj:
+        return login_redirect(request)
+    user = cast("User", user_obj)
+    not_found = HTMLResponse("<p>Issue not found</p>", status_code=404)
+    if user.is_anonymous:
+        return not_found
+    try:
+        project, issue = await readable_issue(db, user, issue_ref)
+    except HTTPException:
+        return not_found
+    if not await can_open_ai_usage(db, user, project):
+        return not_found
+    await enforce_ai_report_rate_limit(request, response, user)
+    context = await agent_time_block(db, user, project, issue, sub)
+    return get_templates().TemplateResponse(
+        request, "pages/issues/_tab_time_agent.html", context={"user": user, **context}
+    )
+
+
 async def _development_reader(request: Request, db: AsyncSession, issue_ref: str) -> tuple[User, Issue] | Response:
     """The signed-in reader and the issue, or the response that refuses them.
 

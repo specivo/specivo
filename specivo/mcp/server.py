@@ -439,6 +439,11 @@ async def specivo_show_issue(
     hop or filters.
     A ``Development:`` line then sums up reviews, CI, deployments and releases
     when there are any; use specivo_issue_development for the details.
+    ``Agent time: 54 min wall clock, 1 h 12 min summed (measured)`` gives the
+    measured agent time of the issue and its sub-issues, from the AI usage
+    entries you may read: wall clock is the union of the active spans
+    (parallel agents count once), summed adds every agent; "partly measured"
+    when some entries have no measured time. Left out when nothing is measured.
     Use metadata_only=true to skip the description body and save tokens
     (tags, commits, pull requests and links are still included).
     Use search= to extract only the section containing specific text.

@@ -13,10 +13,13 @@
      have its script tag, so it is never loaded twice.
    - After a swap started by a tab link with data-aiu-focus="<id>", that
      heading takes the focus, so keyboard and screen reader users land on what
-     they opened (the sessions after a page change). */
+     they opened (the sessions after a page change). The Time tab's agent
+     time block (#issue-agent-time, pages/issues/_tab_time_agent.html) uses
+     the same focus rule for its sub-issue switch. */
 import { safeNextPath } from '../lib/safe-url';
 
 const TARGET_ID = 'issue-ai-usage-tab';
+const FOCUS_TARGETS = `#${TARGET_ID}, #issue-agent-time`;
 const CHART_BUNDLE = /^\/static\/dist\/js\/spend-chart\.min(\.[0-9a-f]{8})?\.js$/;
 
 function chartBundleLoaded() {
@@ -42,7 +45,7 @@ export function initIssueAiUsage() {
     let focusId = '';
     document.addEventListener('htmx:beforeRequest', (event) => {
         const elt = event.detail && event.detail.elt;
-        focusId = elt && elt.closest && elt.closest(`#${TARGET_ID}`) ? elt.getAttribute('data-aiu-focus') || '' : '';
+        focusId = elt && elt.closest && elt.closest(FOCUS_TARGETS) ? elt.getAttribute('data-aiu-focus') || '' : '';
     });
     document.addEventListener('htmx:load', (event) => {
         loadChartsIn(event.detail && event.detail.elt);
@@ -51,7 +54,7 @@ export function initIssueAiUsage() {
         if (!focusId) return;
         const heading = document.getElementById(focusId);
         focusId = '';
-        if (heading && heading.closest(`#${TARGET_ID}`)) {
+        if (heading && heading.closest(FOCUS_TARGETS)) {
             heading.focus();
             heading.scrollIntoView({ block: 'start' });
         }

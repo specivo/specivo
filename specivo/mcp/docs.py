@@ -179,6 +179,9 @@ Agents get no push: ask when you start or resume a session.
    and `specivo_search` finds it by that number: `RT #123`, `#123`, or a key such as `PROJ-7`)
    For builds, deployments and releases call `specivo_issue_development(issue_ref)` (filter with
    `kinds=["ci", "deployment"]`); `specivo_show_issue` only sums them up on its `Development:` line.
+   When agents' time was measured, `Agent time: 54 min wall clock, 1 h 12 min summed (measured)` gives
+   how long the issue (with its sub-issues) was worked on and the time of every agent added up;
+   `GET /api/v1/issues/{{ref}}/agent-time/` has the numbers.
 3. `specivo_list_comments(issue_ref)` -- page through comment history when `Comments: N` > 0
 4. `specivo_read_wiki(project_key, slug)` -- read knowledge base
 5. Follow the links: `specivo_show_issue` and `specivo_read_wiki` list `Links to:`, `Linked from:`

@@ -331,7 +331,7 @@
         {# Time entries name people and hours, and attachments are outside the
            anonymous scope, so neither tab exists for a visitor without an
            account. Relations stay: the list is visibility-filtered already. #}
-        {% if can_view_time_entries or can_log_time %}
+        {% if can_view_time_entries or can_log_time or show_ai_usage_tab %}
         <a class="activity-tab" data-tab="time" :class="{ active: tab === 'time' }" @click.prevent="show('time')" href="#time">{% trans %}Time{% endtrans %}{% if time_entry_count %} <span class="tab-count">{{ time_entry_count }}</span>{% endif %}</a>
         {% endif %}
         {% if show_ai_usage_tab %}
@@ -449,7 +449,7 @@
       {% endif %}
 
       {# Time entries tab #}
-      {% if can_view_time_entries or can_log_time %}
+      {% if can_view_time_entries or can_log_time or show_ai_usage_tab %}
       <div x-show="tab === 'time'">
         {% if can_log_time %}
         <div x-data='timeLogForm({ projectKey: "{{ project.key }}", issueId: {{ issue.id }}, i18n: {{ {
@@ -504,6 +504,19 @@
               </div>
             </div>
           </div>
+        </div>
+        {% endif %}
+
+        {# Measured agent time, above the entries: AI usage entries, so the AI
+           usage tab's gate decides, not view_time_entries. Loaded when the tab
+           is first opened. #}
+        {% if show_ai_usage_tab %}
+        <div id="issue-agent-time"
+             data-testid="time-tab-agent-time"
+             hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/agent-time/"
+             hx-trigger="sp-show-tab-time from:body once"
+             hx-swap="innerHTML">
+          <div class="sp-tab-loading">{% trans %}Loading agent time…{% endtrans %}</div>
         </div>
         {% endif %}
 

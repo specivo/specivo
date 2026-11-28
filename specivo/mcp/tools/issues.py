@@ -286,6 +286,7 @@ async def _show_issue(
     lines.append(f"Lock version: {issue.lock_version}")
     comments_count = await _journal_svc.count_comments(session, issue.id)
     lines.append(f"Comments: {comments_count}")
+    lines.extend(await _agent_time_lines(session, user, issue))
     lines.extend(await _commit_lines(session, issue.id))
     lines.extend(await _pull_request_lines(session, issue.id))
     lines.extend(await _link_lines(session, user, ("issue", issue.id)))
@@ -309,6 +310,29 @@ async def _show_issue(
 
     await _log_tool(session, user, AuditEvent.ISSUE_READ, "show_issue", {"issue_ref": issue_ref})
     return "\n".join(lines)
+
+
+async def _agent_time_lines(session: AsyncSession, user: User, issue: Issue) -> list[str]:
+    """``Agent time: 54 min wall clock, 1 h 12 min summed (measured)``, with the sub-issues *user* may see.
+
+    Counted from the AI usage entries *user* may read (the issue's AI usage
+    tab's rules); nothing when none of them has measured time. "partly
+    measured" when some counted entries have none.
+    """
+    from specivo.core.i18n import format_duration
+    from specivo.services.agent_time_service import AgentTimeService
+
+    project = await session.get(Project, issue.project_id) if issue.project_id is not None else None
+    if project is None:
+        return []
+    agent = await AgentTimeService().for_issue(session, user, project, issue, estimate=False)
+    if not agent.measured:
+        return []
+    how = "partly measured" if agent.partly_measured else "measured"
+    return [
+        f"Agent time: {format_duration(agent.wall_seconds)} wall clock, "
+        f"{format_duration(agent.active_seconds)} summed ({how})"
+    ]
 
 
 async def _hierarchy_lines(session: AsyncSession, user: User, issue: Issue) -> list[str]:

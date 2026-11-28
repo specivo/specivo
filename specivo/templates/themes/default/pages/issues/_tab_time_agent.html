@@ -1,0 +1,68 @@
+{#
+  The Time tab's "Agent time (measured)" block (ai_issue_usage.agent_time_block), loaded by htmx
+  into #issue-agent-time when the tab is first opened (/partials/issues/<key>/agent-time/). Only
+  for readers offered the issue's AI usage; time-entry permissions play no part.
+
+  Wall clock first (the union of the measured spans: how long the issue was worked on), agent
+  time second (the sum: parallel agents add up). The sub-issue switch links swap the block
+  (hx-get) and, without JavaScript, open the issue's AI usage page with the same switch;
+  data-aiu-focus moves the focus to the heading after a swap (frontend/js/modules/issue-ai-usage.js).
+
+  Context: issue, state (AgentTimeState), agent (agent_time_view), sub_links, guide_url.
+#}
+<section class="card sp-agent-time" aria-labelledby="agent-time-title" data-testid="agent-time-block"
+         hx-target="#issue-agent-time" hx-swap="innerHTML show:none">
+  <div class="sp-agent-time-head">
+    <h3 class="sp-agent-time-title" id="agent-time-title" tabindex="-1">{% trans %}Agent time (measured){% endtrans %}</h3>
+    {% if state.has_children %}
+    <nav class="sp-drill-tabs sp-agent-time-scope" aria-label="{{ _('Agent time to count') }}" data-testid="agent-time-scope">
+      <a class="sp-drill-tab{% if state.sub %} active{% endif %}" href="{{ sub_links.on.href | prefixed }}" hx-get="{{ sub_links.on.hx | prefixed }}" hx-push-url="false" data-aiu-focus="agent-time-title"{% if state.sub %} aria-current="true"{% endif %} data-testid="agent-time-sub-on">{% trans %}With sub-issues{% endtrans %}</a>
+      <a class="sp-drill-tab{% if not state.sub %} active{% endif %}" href="{{ sub_links.off.href | prefixed }}" hx-get="{{ sub_links.off.hx | prefixed }}" hx-push-url="false" data-aiu-focus="agent-time-title"{% if not state.sub %} aria-current="true"{% endif %} data-testid="agent-time-sub-off">{% trans %}This issue only{% endtrans %}</a>
+    </nav>
+    {% endif %}
+  </div>
+
+  {% if agent.measured %}
+  <dl class="sp-agent-time-figures" data-testid="agent-time-figures">
+    <div class="sp-agent-time-figure sp-agent-time-figure--main">
+      <dt>{% trans %}Wall clock{% endtrans %}</dt>
+      <dd data-testid="agent-time-wall">{{ agent.wall }}</dd>
+    </div>
+    <div class="sp-agent-time-figure">
+      <dt>{% trans %}Agent time{% endtrans %}</dt>
+      <dd data-testid="agent-time-sum">{{ agent.sum }}</dd>
+    </div>
+    <div class="sp-agent-time-figure">
+      <dt>{% trans %}Sessions{% endtrans %}</dt>
+      <dd data-testid="agent-time-sessions">{{ agent.sessions }}</dd>
+    </div>
+  </dl>
+  <p class="sp-text-muted-xs sp-agent-time-notes" data-testid="agent-time-notes">
+    {% trans %}Wall clock counts time when agents worked in parallel once; agent time adds up every agent.{% endtrans %}
+    {% if state.sub %}{% trans %}Includes the sub-issues you can see.{% endtrans %}{% endif %}
+    {% if agent.partly %}<span data-testid="agent-time-partly">{% trans count=agent.unmeasured_entries %}Partly measured: {{ count }} usage entry has no measured time.{% pluralize %}Partly measured: {{ count }} usage entries have no measured time.{% endtrans %}</span>{% endif %}
+    {% if agent.several_versions %}<span data-testid="agent-time-versions">{% trans versions=agent.versions | join(", ") %}Measured with more than one definition version ({{ versions }}).{% endtrans %}</span>{% endif %}
+    {% if agent.partial_view %}<span data-testid="agent-time-partial-view">{% trans %}Of the usage you can see.{% endtrans %}</span>{% endif %}
+  </p>
+  {% else %}
+  <p class="sp-agent-time-empty" data-testid="agent-time-empty">
+    {% if agent.unmeasured_entries %}{% trans count=agent.unmeasured_entries %}Not measured: {{ count }} usage entry has no measured time.{% pluralize %}Not measured: {{ count }} usage entries have no measured time.{% endtrans %}{% else %}{% trans %}No agent time measured yet.{% endtrans %}{% endif %}
+    {% if agent.partial_view %}<span data-testid="agent-time-partial-view">{% trans %}Of the usage you can see.{% endtrans %}</span>{% endif %}
+    <a href="{{ guide_url }}" target="_blank" rel="noopener" data-testid="agent-time-guide">{% trans %}How agent time is measured{% endtrans %}</a>
+  </p>
+  {% endif %}
+
+  {% if agent.estimate %}
+  <p class="sp-agent-time-estimate" data-testid="agent-time-estimate">
+    <span class="sp-agent-time-estimate-label">{% trans %}Logged by agents (estimate){% endtrans %}:</span>
+    <strong data-testid="agent-time-estimate-hours">{{ agent.estimate_hours }}</strong>
+    <span class="sp-text-muted-xs" data-testid="agent-time-estimate-state">
+      {%- if agent.estimate == "counted" %}{% trans %}counted, no measured time{% endtrans %}
+      {%- elif agent.estimate == "partly" %}{% trans hours=agent.estimate_counted_hours %}{{ hours }} counted, on issues without measured time{% endtrans %}
+      {%- else %}{% trans %}not counted, measured time exists{% endtrans %}{% endif -%}
+    </span>
+  </p>
+  {% endif %}
+
+  <a class="sp-agent-time-link" href="#ai-usage" data-testid="agent-time-usage-link">{% trans %}Open the AI usage tab{% endtrans %}</a>
+</section>

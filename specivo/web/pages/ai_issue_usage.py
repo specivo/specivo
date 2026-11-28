@@ -7,7 +7,8 @@
   JavaScript and can be shared.
 
 What it shows (:func:`_summary`): the headline numbers (spend, API-equivalent
-value, tokens, entries, people, first and last day), spend by person, by tool
+value, tokens, entries, people, first and last day, and the measured agent
+time: wall clock first, the summed agent time second), spend by person, by tool
 and by model (the largest few and one "other"), spend over time when the
 usage spans :data:`CHART_MIN_DAYS` days or more, and the sessions (the
 entries, newest first, :data:`PAGE_SIZES` per page). An issue with sub-issues
@@ -24,12 +25,17 @@ summary is cached per reader like the report charts
 the switch, the reader and what they may see, and the project's data version);
 each request spends one AI report from the reader's budget
 (:func:`~specivo.core.ai_report_limits.enforce_ai_report_rate_limit`).
+
+The Time tab's "Agent time (measured)" block (:func:`agent_time_block`, served
+by ``/partials/issues/{key}/agent-time/``) is built here too, with the same
+sub-issue switch (:class:`AgentTimeState`), the same visibility and the same
+kind of cache.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar
@@ -44,11 +50,12 @@ from specivo.core.ai_report_limits import enforce_ai_report_rate_limit
 from specivo.core.app_url import prefixed
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
-from specivo.core.i18n import format_date, get_locale
+from specivo.core.i18n import format_date, format_duration, get_locale
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.agent_time_service import AgentTime, AgentTimeService
 from specivo.services.ai_spend_report_service import (
     MAX_RANGE_DAYS,
     AiSpendReportService,
@@ -58,7 +65,7 @@ from specivo.services.ai_spend_report_service import (
     fold_rows,
 )
 from specivo.services.ai_usage_chart_service import NEUTRAL_SLOT, TOP_N, AiUsageChartService, color_slots
-from specivo.services.ai_usage_service import AiUsageService
+from specivo.services.ai_usage_service import AiUsageService, issue_subtree_ids
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, ai_usage_visibility, check_permission
 from specivo.web.deps import get_templates, require_user
@@ -74,6 +81,7 @@ router = APIRouter(tags=["web-ai-usage"], include_in_schema=False)
 _reports = AiSpendReportService()
 _usage = AiUsageService()
 _issues = IssueService()
+_agent_time = AgentTimeService()
 
 #: Page sizes of the sessions list; the first is the default.
 PAGE_SIZES = (10, 25, 50)
@@ -85,6 +93,8 @@ PEOPLE = TOP_N
 CHART_MIN_DAYS = 4
 #: Where the user guide explains how usage is attributed to an issue.
 ATTRIBUTION_GUIDE_URL = "https://specivo.io/docs/specivo/ai-agents/reporting-ai-usage/#which-issue-the-usage-counts-for"
+#: Where the user guide explains measured agent time.
+AGENT_TIME_GUIDE_URL = "https://specivo.io/docs/specivo/ai-agents/reporting-ai-usage/#measured-agent-time"
 
 
 @dataclass
@@ -150,6 +160,102 @@ class TabState:
             "href": f"/issue/{self.issue_key}/{self.segment}/{suffix}",
             "hx": f"/partials/issues/{self.issue_key}/{self.segment}/{suffix}",
         }
+
+
+class AgentTimeState(TabState):
+    """The sub-issue switch of the Time tab's agent time block.
+
+    The switch links swap the block (``hx``); without JavaScript they open the
+    issue's AI usage page with the same switch, which shows the same two numbers.
+    """
+
+    segment: ClassVar[str] = "agent-time"
+
+    def link(self, **override: Any) -> dict[str, str]:
+        query = self.query(**override, page=1, per_page=self.page_sizes[0])
+        suffix = f"?{query}" if query else ""
+        return {
+            "href": f"/issue/{self.issue_key}/{TabState.segment}/{suffix}",
+            "hx": f"/partials/issues/{self.issue_key}/{self.segment}/{suffix}",
+        }
+
+
+async def can_open_ai_usage(db: AsyncSession, user: User, project: Project) -> bool:
+    """Whether the issue page offers *user* the AI usage of *project*'s issues: ``view_ai_usage`` or ``log_ai_usage``.
+
+    The gate of the AI usage tab and of the Time tab's agent time block.
+    """
+    if user.is_anonymous:
+        return False
+    return await check_permission(user, project.id, Permission.VIEW_AI_USAGE, db) or await check_permission(
+        user, project.id, Permission.LOG_AI_USAGE, db
+    )
+
+
+def agent_time_view(agent: AgentTime) -> dict[str, Any]:
+    """What the views show of *agent*: the durations formatted for the active locale, the notes as flags."""
+    if not agent.estimate_hours:
+        estimate = ""
+    elif agent.estimate_counted_hours >= agent.estimate_hours:
+        estimate = "counted"
+    elif agent.estimate_counted_hours > 0:
+        estimate = "partly"
+    else:
+        estimate = "not_counted"
+    return {
+        "measured": agent.measured,
+        "wall": format_duration(agent.wall_seconds),
+        "sum": format_duration(agent.active_seconds),
+        "wall_seconds": agent.wall_seconds,
+        "active_seconds": agent.active_seconds,
+        "sessions": agent.sessions,
+        "measured_entries": agent.measured_entries,
+        "unmeasured_entries": agent.unmeasured_entries,
+        "partly": agent.partly_measured,
+        "versions": list(agent.versions),
+        "several_versions": len(agent.versions) > 1,
+        "partial_view": agent.partial_view,
+        "estimate": estimate,
+        "estimate_hours": format_duration(float(agent.estimate_hours) * 3600),
+        "estimate_counted_hours": format_duration(float(agent.estimate_counted_hours) * 3600),
+    }
+
+
+async def agent_time_block(db: AsyncSession, user: User, project: Project, issue: Issue, sub: str) -> dict[str, Any]:
+    """The context of the Time tab's agent time block (``pages/issues/_tab_time_agent.html``).
+
+    The measured numbers are cached like the AI usage tab's summary (per
+    issue, switch, reader and what they may see, and the project's data
+    version); the agent-logged estimate follows time entries, so it is read
+    each time (one query).
+    """
+    has_children = bool(await db.scalar(select(exists().where(Issue.parent_id == issue.id))))
+    state = AgentTimeState.read(issue.display_key, has_children, sub, "", "")
+
+    async def build() -> dict[str, Any] | None:
+        agent = await _agent_time.for_issue(db, user, project, issue, include_subissues=state.sub, estimate=False)
+        return agent.to_cache()
+
+    parts = {
+        "issue": issue.id,
+        "sub": state.sub,
+        "viewer": user.id,
+        "admin": bool(user.is_admin),
+        "visibility": await ai_usage_visibility(db, user, project),
+    }
+    prefix = f"aiu:issue-agent-time:{project.id}:{issue.id}:{user.id}"
+    cached = await cached_chart_payload(db, prefix, parts, _version_stmt(project), build)
+    agent = AgentTime.from_cache(cached) if cached else AgentTime()
+    ids = issue_subtree_ids(issue.id) if state.sub else [issue.id]
+    hours, counted = await _agent_time.agent_logged_estimate(db, user, project, ids)
+    agent = replace(agent, estimate_hours=hours, estimate_counted_hours=counted)
+    return {
+        "issue": issue,
+        "state": state,
+        "agent": agent_time_view(agent),
+        "sub_links": {"on": state.link(sub=True), "off": state.link(sub=False)},
+        "guide_url": AGENT_TIME_GUIDE_URL,
+    }
 
 
 def _filters(issue: Issue, sub: bool) -> ReportFilters:
@@ -287,6 +393,7 @@ async def _summary(
             view = _charts_view(charts)
             if view and not view.get("too_long"):
                 chart = {"time": view["time"], "bucket": view["bucket"], "unpriced": view["unpriced"]}
+        agent = await _agent_time.for_issue(db, user, project, issue, include_subissues=state.sub, estimate=False)
         totals = report.totals
         total_spend = _spend(totals)
         # Bars measure spend; when nothing in view has any (a seat the reader may not see), the value.
@@ -339,6 +446,7 @@ async def _summary(
             "tools": _bars(_grouped(report, "tool"), measure, _stack_slots(time, "tool"), report, locale, names),
             "models": _bars(_grouped(report, "model"), measure, _stack_slots(time, "model"), report, locale),
             "chart": chart,
+            "agent_time": agent_time_view(agent),
         }
 
     parts = {
@@ -477,6 +585,7 @@ async def _context(
         "report_url": report_url,
         "sub_links": {"on": state.link(sub=True, page=1), "off": state.link(sub=False, page=1)},
         "guide_url": ATTRIBUTION_GUIDE_URL,
+        "agent_time_guide_url": AGENT_TIME_GUIDE_URL,
     }
 
 
