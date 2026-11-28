@@ -43,7 +43,6 @@ from specivo.models.role import AI_USAGE_VISIBILITY_ALL
 from specivo.models.user import User
 from specivo.services.agent_timeline_service import (
     BLOCKS_PER_PAGE,
-    STEPS_SHOWN,
     AgentBlock,
     AgentPage,
     AgentTimelineService,
@@ -148,8 +147,6 @@ async def _steps(db: AsyncSession, project: Project, block: AgentBlock, detail_u
             for item in items
         ],
         "total": total,
-        "offset": 0,
-        "limit": STEPS_SHOWN,
         "more_url": detail_url,
     }
 
@@ -194,7 +191,7 @@ async def _blocks(db: AsyncSession, project: Project, page: AgentPage, sees_all_
 
 
 async def _context(
-    request: Request, response: Response, db: AsyncSession, user: User, issue_ref: str, sub: str, offset: str
+    request: Request, response: Response, db: AsyncSession, user: User, issue_ref: str, sub: str, page_number: str
 ) -> dict[str, Any]:
     """Everything the tab shows. ``NotFoundError`` for an issue the reader cannot see, 403 without the permission."""
     issue = await _issues.get_by_display_key(db, issue_ref, user=user)
@@ -203,7 +200,7 @@ async def _context(
         raise HTTPException(status_code=403, detail=PERMISSION_DENIED)
     await enforce_ai_report_rate_limit(request, response, user)
     has_children = bool(await db.scalar(select(exists().where(Issue.parent_id == issue.id))))
-    state = AgentsTabState.read(issue.display_key, has_children, sub, offset, "")
+    state = AgentsTabState.read(issue.display_key, has_children, sub, page_number, "")
     # ai_usage_visibility is None without view_ai_usage, else "own" or "all".
     visibility = await ai_usage_visibility(db, user, project)
     cost_visible = visibility is not None
@@ -217,8 +214,9 @@ async def _context(
         limit=state.limit,
         with_cost=cost_visible,
     )
-    state.offset = page.offset
-    current = state.offset // state.limit
+    # The service settles a page past the end on the last page.
+    state.page = page.offset // state.per_page + 1
+    current = state.page - 1
     last_page = (page.total - 1) // state.limit if page.total else 0
     return {
         "user": user,
@@ -229,9 +227,9 @@ async def _context(
         "total": page.total,
         "first": state.offset + 1 if page.total else 0,
         "last": min(state.offset + state.limit, page.total),
-        "prev": state.link(offset=state.offset - state.limit) if current > 0 else None,
-        "next": state.link(offset=state.offset + state.limit) if current < last_page else None,
-        "sub_links": {"on": state.link(sub=True, offset=0), "off": state.link(sub=False, offset=0)},
+        "prev": state.link(page=state.page - 1) if current > 0 else None,
+        "next": state.link(page=state.page + 1) if current < last_page else None,
+        "sub_links": {"on": state.link(sub=True, page=1), "off": state.link(sub=False, page=1)},
         "sessions_url": f"/projects/{project.key}/agent-sessions/?issue={issue.display_key}",
     }
 
@@ -244,11 +242,11 @@ async def issue_agents_partial(
     user: Annotated[User, Depends(require_user)],
     db: AsyncSession = DB_SESSION,
     sub: str = Query(""),
-    offset: str = Query(""),
+    page: str = Query(""),
 ) -> Response:
     """The issue's Agents tab (loaded when opened, and by the tab's own links)."""
     try:
-        context = await _context(request, response, db, user, issue_ref, sub, offset)
+        context = await _context(request, response, db, user, issue_ref, sub, page)
     except NotFoundError:
         return HTMLResponse("", status_code=404)
     return get_templates().TemplateResponse(request, "pages/issues/_agents_tab.html", context=context)
@@ -262,9 +260,9 @@ async def issue_agents_page(
     user: Annotated[User, Depends(require_user)],
     db: AsyncSession = DB_SESSION,
     sub: str = Query(""),
-    offset: str = Query(""),
+    page: str = Query(""),
 ) -> Response:
     """The issue's Agents tab as a page of its own: the tab's links without JavaScript."""
-    context = await _context(request, response, db, user, issue_ref, sub, offset)
+    context = await _context(request, response, db, user, issue_ref, sub, page)
     context["active_project"] = context["project"]
     return get_templates().TemplateResponse(request, "pages/issues/agents.html", context=context)

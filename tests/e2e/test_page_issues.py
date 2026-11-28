@@ -93,18 +93,52 @@ def test_created_issue_appears(admin_page: Page, api_client: httpx.Client, proje
 
 
 def test_page_size_select_navigates_on_this_site(admin_page: Page, project_with_issues: str) -> None:
-    """Changing the page size reloads the same list with ``limit`` set and ``offset`` reset.
+    """Changing the page size reloads the same list with ``per_page`` set and no ``page``.
 
     The list's links name the view on screen, so a saved Board choice does not
     turn the next page into the board.
     """
-    admin_page.goto(f"/projects/{project_with_issues}/issues/?offset=0&limit=10")
+    admin_page.goto(f"/projects/{project_with_issues}/issues/?page=1&per_page=10")
     admin_page.wait_for_load_state("networkidle")
     with admin_page.expect_navigation():
-        admin_page.locator("select[data-pagination-limit]").select_option("25")
+        admin_page.locator("select[data-pagination-per-page]").select_option("50")
     url = urlsplit(admin_page.url)
     assert url.path.rstrip("/") == f"/projects/{project_with_issues}/issues"
-    assert parse_qs(url.query) == {"view": ["list"], "offset": ["0"], "limit": ["25"]}
+    assert parse_qs(url.query) == {"view": ["list"], "per_page": ["50"]}
+
+
+def test_paging_through_the_list_keeps_the_filters(admin_page: Page, api_client: httpx.Client) -> None:
+    """Next and page-number links carry ``page``, the filters and the page size; never an offset."""
+    key = create_project(api_client, prefix="PG")["key"]
+    for n in range(12):
+        create_issue(api_client, key, f"Paged issue {n:02d}")
+
+    admin_page.goto(f"/projects/{key}/issues/?status=all&sort=subject:asc&per_page=5")
+    admin_page.wait_for_load_state("networkidle")
+    pager = admin_page.locator("nav.sp-pagination")
+    expect(pager).to_contain_text("1–5 of 12")
+    expect(pager).to_contain_text("Page 1 of 3")
+
+    with admin_page.expect_navigation():
+        pager.locator("a[rel=next]").click()
+    query = parse_qs(urlsplit(admin_page.url).query)
+    assert query == {"status": ["all"], "sort": ["subject:asc"], "view": ["list"], "page": ["2"], "per_page": ["5"]}
+    expect(admin_page.locator("nav.sp-pagination")).to_contain_text("6–10 of 12")
+    expect(admin_page.locator(".issue-table")).to_contain_text("Paged issue 05")
+
+    with admin_page.expect_navigation():
+        admin_page.locator("nav.sp-pagination .sp-pagination-pages a", has_text="3").click()
+    assert parse_qs(urlsplit(admin_page.url).query)["page"] == ["3"]
+    expect(admin_page.locator("nav.sp-pagination")).to_contain_text("11–12 of 12")
+    assert "offset" not in admin_page.content()
+
+    # A page past the end says so and links back to the last page.
+    admin_page.goto(f"/projects/{key}/issues/?status=all&per_page=5&page=9")
+    past = admin_page.locator('[data-testid="pagination-past-end"]')
+    expect(past).to_be_visible()
+    with admin_page.expect_navigation():
+        past.locator("a").click()
+    assert parse_qs(urlsplit(admin_page.url).query)["page"] == ["3"]
 
 
 def test_board_per_column_select_keeps_the_other_parameters(admin_page: Page, project_with_issues: str) -> None:

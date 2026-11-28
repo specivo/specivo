@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from specivo.services.project_service import ProjectService
 from specivo.services.sprint_service import SprintService, count_done
 from specivo.web.boards import board_context, change_chips, live_config, live_query, sprint_board_empty
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
+from specivo.web.pagination import LIST_PAGING, Paging
 
 if TYPE_CHECKING:
     from specivo.models.project import Project
@@ -109,8 +110,7 @@ async def sprint_backlog(
     user: WebUser,
     project: ProjectForReader,
     db: AsyncSession = DB_SESSION,
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """Render the sprint backlog page."""
 
@@ -162,7 +162,9 @@ async def sprint_backlog(
     members = await _project_svc.list_members(db, project)
 
     # Load backlog issues (sprint_id IS NULL) with pagination
-    backlog_issues, backlog_total = await _sprint_svc.backlog_issues(db, project.id, user, offset=offset, limit=limit)
+    backlog_issues, backlog_total = await _sprint_svc.backlog_issues(
+        db, project.id, user, offset=paging.offset, limit=paging.limit
+    )
 
     # Collect all sprints available for the sprint picker (active + planned)
     all_available_sprints = []
@@ -197,8 +199,7 @@ async def sprint_backlog(
             "sprint_issue_counts": sprint_issue_counts,
             "backlog_issues": backlog_issues,
             "backlog_total": backlog_total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "members": members,
             "completed_count": completed_count,
             "total_count": total_count,

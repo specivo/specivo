@@ -451,8 +451,8 @@ async def _sessions(
             billing=f.billing,
             excluded=False,
             unassigned=True if f.unassigned else None,
-            offset=form.offset,
-            limit=form.limit,
+            offset=form.paging.offset,
+            limit=form.paging.limit,
         )
     refs = await _usage.references(db, user, entries)
     return_to = request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -479,9 +479,8 @@ async def _sessions(
     return {
         "rows": rows,
         "total": total,
-        "offset": form.offset,
-        "limit": form.limit,
-        "query": form.query(offset="", limit=""),
+        "paging": form.paging,
+        "query": form.query(page="", per_page=""),
         "return_to": return_to,
         "show_user": "user" not in filtered,
         "show_project": project is None and "project" not in filtered,

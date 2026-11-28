@@ -27,7 +27,7 @@ NO_VALUE: Literal["none"] = "none"
 ME = "me"
 
 # Query parameters of the issue list page that describe *what* is listed, in
-# the order they are written back into links. ``offset`` is never kept: a link
+# the order they are written back into links. ``page`` is never kept: a link
 # built from these starts at the first page.
 LIST_FILTER_PARAMS: tuple[str, ...] = (
     "status",
@@ -37,7 +37,7 @@ LIST_FILTER_PARAMS: tuple[str, ...] = (
     "tag_id",
     "fixed_version_id",
     "sort",
-    "limit",
+    "per_page",
     "view",
     "board_per_col",
 )
@@ -46,7 +46,7 @@ LIST_FILTER_PARAMS: tuple[str, ...] = (
 _DEFAULTS: dict[str, str] = {
     "status": "open",
     "sort": "created_at:desc",
-    "limit": "25",
+    "per_page": "25",
     "board_per_col": "10",
 }
 # ``view`` is not among them: without it the page opens the reader's saved
@@ -73,8 +73,9 @@ def issue_list_view_for(user: User, requested: str | None = None) -> str:
     return ISSUE_LIST_VIEWS[0]
 
 
-# Saved filter definitions may spell the target version either way.
-_SAVED_FILTER_ALIASES: dict[str, str] = {"version_id": "fixed_version_id"}
+# Saved filter definitions may spell the target version either way, and older
+# ones name the page size ``limit``.
+_SAVED_FILTER_ALIASES: dict[str, str] = {"version_id": "fixed_version_id", "limit": "per_page"}
 
 
 def parse_id(raw: object) -> int | None:

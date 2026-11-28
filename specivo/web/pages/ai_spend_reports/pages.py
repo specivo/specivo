@@ -25,6 +25,7 @@ from specivo.web.pages.ai_spend_reports.view import _bucket_links, _charts, _con
 from specivo.web.pages.ai_usage._common import NONE_VALUE, _parse_date
 from specivo.web.pages.ai_usage.filters import _filters, _issue_filter, person_filter_chip, sees_everyone
 from specivo.web.pages.ai_usage.rows import _rows
+from specivo.web.pagination import LIST_PAGING, Paging
 
 router = APIRouter(tags=["web-ai-usage"], include_in_schema=False)
 
@@ -241,8 +242,7 @@ async def admin_spend_entries(  # noqa: PLR0913
     from_date: str = Query(""),
     to_date: str = Query(""),
     status: str = Query(""),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """The entries behind a cell of the admin report, across projects (``project=-``: unassigned)."""
     filters = _filters(
@@ -292,8 +292,8 @@ async def admin_spend_entries(  # noqa: PLR0913
         without_issue=filters.issue == NONE_VALUE,
         excluded=filters.excluded,
         unassigned=unassigned,
-        offset=offset,
-        limit=limit,
+        offset=paging.offset,
+        limit=paging.limit,
         **filters.extra(),
     )
     refs = await _usage.references(db, user, entries)
@@ -305,8 +305,7 @@ async def admin_spend_entries(  # noqa: PLR0913
             "active_page": "admin",
             "rows": await _rows(db, user, entries, refs),
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "filters": filters,
             "page_query": filters.query(),
             "return_to": request.url.path + (f"?{request.url.query}" if request.url.query else ""),

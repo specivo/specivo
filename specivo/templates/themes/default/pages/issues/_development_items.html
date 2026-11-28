@@ -1,6 +1,6 @@
 {# One page of Development timeline entries, then the "Show more" row that
    replaces itself with the next page. Rendered inside the timeline list and
-   on its own by /partials/issues/<key>/development/timeline/?offset=N.
+   on its own by /partials/issues/<key>/development/timeline/?page=N.
    Commits and pull requests get a menu to detach or move them for people
    who may edit the issue (``can_edit_development``); the issueDevelopment
    component in detail.html acts on it. #}
@@ -69,7 +69,7 @@
 {% set timeline_url = base ~ "/partials/issues/" ~ issue.display_key ~ "/development/timeline/" %}
 <li class="sp-dev-more-row">
   <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-dev-more" data-testid="development-more"
-          hx-get="{{ timeline_url }}?offset={{ shown }}{% for k in dev_kinds %}&amp;kinds={{ k }}{% endfor %}"
+          hx-get="{{ timeline_url }}?page={{ page.offset // dev_page_size + 2 }}{% for k in dev_kinds %}&amp;kinds={{ k }}{% endfor %}"
           hx-target="closest li" hx-swap="outerHTML">{% trans count=[dev_page_size, page.total_count - shown] | min %}Show %(count)s more{% endtrans %}</button>
 </li>
 {% elif not page.items %}

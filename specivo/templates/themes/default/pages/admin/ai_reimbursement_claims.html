@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "pages/auth/_ai_reimbursement_claim_macros.html" import status_badge, status_label with context %}
+{% from "components/macros.html" import pagination %}
 
 {% block title %}{% trans %}AI reimbursement claims{% endtrans %} - {% trans %}Admin{% endtrans %} - {{ brand_name }}{% endblock %}
 
@@ -56,11 +57,6 @@
       </tbody>
     </table>
   </div>
-  {% if total > limit %}
-  <p class="sp-text-muted-xs">
-    {% if offset > 0 %}<a href="{{ base }}/admin/ai-reimbursement-claims/?status={{ status }}&offset={{ [offset - limit, 0] | max }}">{% trans %}Previous{% endtrans %}</a>{% endif %}
-    {% if offset + limit < total %}<a href="{{ base }}/admin/ai-reimbursement-claims/?status={{ status }}&offset={{ offset + limit }}">{% trans %}Next{% endtrans %}</a>{% endif %}
-  </p>
-  {% endif %}
+  {{ pagination(total, paging, base ~ "/admin/ai-reimbursement-claims/", {"status": status} | urlencode) }}
 </div>
 {% endblock %}

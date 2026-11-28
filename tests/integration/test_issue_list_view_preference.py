@@ -72,7 +72,7 @@ async def test_a_switch_saves_the_choice_and_redirects_to_one_view(
     user = admin_client.state.user
 
     # What the filter form sends when Board is clicked on the list view.
-    resp = await admin_client.get(_url(project, "status=all&view=list&view_set=board&offset=25&col_3_offset=10"))
+    resp = await admin_client.get(_url(project, "status=all&view=list&view_set=board&page=3&col_3_offset=10"))
 
     assert resp.status_code == 303
     location = urlsplit(resp.headers["location"])

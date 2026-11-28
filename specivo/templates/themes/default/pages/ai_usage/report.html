@@ -147,7 +147,7 @@
 
 <nav class="sp-spend-presets" aria-label="{{ _('Period') }}" data-testid="spend-presets">
   {% for p in presets if p != "custom" %}
-  <a href="{{ base_url | prefixed }}?{{ form.query(preset=p, from_date='', to_date='', offset='') }}" class="sp-spend-preset{{ ' active' if form.preset == p else '' }}" {% if form.preset == p %}aria-current="true"{% endif %} data-preset="{{ p }}">{{ preset_label(p) }}</a>
+  <a href="{{ base_url | prefixed }}?{{ form.query(preset=p, from_date='', to_date='', page='') }}" class="sp-spend-preset{{ ' active' if form.preset == p else '' }}" {% if form.preset == p %}aria-current="true"{% endif %} data-preset="{{ p }}">{{ preset_label(p) }}</a>
   {% endfor %}
 </nav>
 
@@ -445,7 +445,7 @@
         </tbody>
       </table>
       </div>
-      <div class="sp-drill-pages" hx-boost="true" data-testid="spend-sessions-pages">{{ pagination(sessions.total, sessions.offset, sessions.limit, base_url | prefixed, sessions.query) }}</div>
+      <div class="sp-drill-pages" hx-boost="true" data-testid="spend-sessions-pages">{{ pagination(sessions.total, sessions.paging, base_url | prefixed, sessions.query) }}</div>
       {% else %}
       <div class="card sp-aiu-empty" data-testid="spend-empty">{% trans %}No AI usage in this period.{% endtrans %}</div>
       {% endif %}

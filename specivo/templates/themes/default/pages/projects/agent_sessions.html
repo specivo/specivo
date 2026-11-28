@@ -74,7 +74,9 @@
   </table>
   </div>
 </div>
-{{ pagination(total, offset, limit, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
+{{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
+{% elif paging.past_end(total) %}
+{{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
 {% else %}
 <div class="card sp-as-empty" data-testid="as-empty">
   {% if page_query %}{% trans %}No agent sessions match these filters.{% endtrans %}

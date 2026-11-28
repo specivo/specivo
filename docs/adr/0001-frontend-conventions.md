@@ -14,6 +14,7 @@ npm dependency, tree-shaken into a page-specific bundle (§1, §12).
 templates, `spUrl()` in JS, bundle-relative stylesheet URLs (§13).
 **Revised:** 2026-11-24 — the link graph view gets its own ECharts bundle (`link-graph.min.js`,
 graph series) and its own tree-shaken entry, `lib/echarts-graph.js` (§1, §12).
+**Revised:** 2026-11-28 — web pages page with `page`/`per_page`, never `offset`/`limit` (§8).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -258,17 +259,29 @@ rendered server-side:
 
 ### 8. Pagination
 
-The `pagination` Jinja2 macro in `components/macros.html` renders a three-part bar:
+Paginated pages take one 1-based `page` parameter and, where the reader can pick the page size,
+`per_page` (`?page=3&per_page=50`); never `offset`/`limit`, which stay in the REST API and the
+MCP tools only. `specivo/web/pagination.py` holds the dependency (`page_params()`, shared
+`LIST_PAGING` and `TABLE_PAGING`) that returns a `Paging` with `offset`/`limit` for the services,
+and `tests/integration/test_web_page_param.py` fails on a web route that declares `offset` or
+`limit` (the JSON suggestion endpoints of `filterCombobox` are allow-listed there).
+
+The `pagination(total, paging, base_url, query)` macro in `components/macros.html` renders a
+three-part bar:
 
 ```
-1–25 of 43          « 1 [2] »          Show [25 ▾]
-(info)              (page links)       (page size)
+1–25 of 43 · Page 2 of 2          « 1 [2] »          Show [25 ▾]
+(info)                            (page links)       (page size)
 ```
 
 - **`.sp-pagination`** / **`.sp-pagination-info`** / **`.sp-pagination-pages`** /
-  **`.sp-pagination-size`** — the bar's parts
-- The page-size `<select>` is driven by `data-pagination-limit` + a listener in
-  `frontend/js/modules/page-size.js` (no inline `onchange`)
+  **`.sp-pagination-size`** — the bar's parts. Links leave `page` out on page 1 and `per_page`
+  out at the default size, and keep the filters passed in `query`.
+- A page past the end of a non-empty list renders a notice with a link to the last page
+  (`data-testid="pagination-past-end"`) instead of the bar; list templates show it in place of
+  their empty state.
+- The page-size `<select>` is driven by `data-pagination-per-page` + a listener in
+  `frontend/js/modules/page-size.js` (no inline `onchange`); a new size starts at page one.
 
 ### 9. Static Asset Organization
 

@@ -336,14 +336,12 @@ async def test_without_values_the_fields_are_search_boxes(client: AsyncClient, w
 
 async def test_a_chip_clear_link_drops_only_its_own_filter(client: AsyncClient, world: World):
     w = world
-    html = await _page(
-        client, w, f"status=all&view=board&assigned_to_id={w.alice.id}&tag_id={w.tag_front.id}&offset=25"
-    )
+    html = await _page(client, w, f"status=all&view=board&assigned_to_id={w.alice.id}&tag_id={w.tag_front.id}&page=3")
     url = urlsplit(_chip_clear_url(html, "assigned_to_id"))
     assert url.path == f"/projects/{w.project.key}/issues/"
     params = parse_qs(url.query)
     assert "assigned_to_id" not in params
-    assert "offset" not in params
+    assert "page" not in params
     assert params["tag_id"] == [str(w.tag_front.id)]
     assert params["status"] == ["all"]
     assert params["view"] == ["board"]
@@ -385,10 +383,12 @@ async def test_pagination_keeps_the_filters(client: AsyncClient, world: World, d
             )
         )
     await db_session.commit()
-    html = await _page(client, w, "assigned_to_id=none&limit=2")
-    links = re.findall(r'href="([^"]*offset=2[^"]*)"', html)
+    html = await _page(client, w, "assigned_to_id=none&per_page=2")
+    links = re.findall(r'href="([^"]*[?&;]page=2[^"]*)" class="sp-page-link"', html)
     assert links, "no link to the second page"
     assert all("assigned_to_id=none" in unescape(link) for link in links)
+    assert all("per_page=2" in unescape(link) for link in links)
+    assert "offset=" not in html
 
 
 # ---------------------------------------------------------------------------

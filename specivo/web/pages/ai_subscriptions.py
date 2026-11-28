@@ -37,6 +37,7 @@ from specivo.services.api_key_scope import require_unlimited_key
 from specivo.services.currency_service import CurrencyService
 from specivo.web.deps import get_templates, redirect_to, require_user
 from specivo.web.pages.admin import require_admin
+from specivo.web.pagination import TABLE_PAGING, Paging, table_first_page
 
 router = APIRouter(tags=["web-ai-subscriptions"], include_in_schema=False)
 _service = AiSubscriptionService()
@@ -457,15 +458,14 @@ async def _people(db: AsyncSession, include_id: int | None = None) -> list[dict[
     ]
 
 
-async def _render_admin(  # noqa: PLR0913
+async def _render_admin(
     request: Request,
     db: AsyncSession,
     user: User,
     *,
     user_id: int | None,
     current: str,
-    offset: int,
-    limit: int,
+    paging: Paging,
     form: dict[str, Any],
     notice: str = "",
     error: dict[str, str] | None = None,
@@ -473,7 +473,7 @@ async def _render_admin(  # noqa: PLR0913
 ) -> Response:
     today = utcnow().date()
     rows, total = await _service.list_subscriptions(
-        db, user_id=user_id, active_on=today if current == "1" else None, offset=offset, limit=limit
+        db, user_id=user_id, active_on=today if current == "1" else None, offset=paging.offset, limit=paging.limit
     )
     owners = await _service.owners(db, (r.user_id for r in rows))
     names = await _tool_names(db)
@@ -488,8 +488,7 @@ async def _render_admin(  # noqa: PLR0913
             "active_page": "admin",
             "subscriptions": [subscription_row(r, owners.get(r.user_id or 0), names, today, accounts) for r in rows],
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "filters": filters,
             "page_query": urlencode({k: v for k, v in filters.items() if v}),
             "selected_user": selected_user,
@@ -513,8 +512,7 @@ async def admin_ai_subscriptions(
     user_id: int | None = Query(None),
     current: str = Query("0"),
     preset: str = Query(""),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=200),
+    paging: Paging = Depends(TABLE_PAGING),
     notice: str = Query(""),
 ) -> Response:
     """Everyone's subscriptions (or one user's), the add form and the self-service switch."""
@@ -526,8 +524,7 @@ async def admin_ai_subscriptions(
         user,
         user_id=user_id,
         current="1" if current == "1" else "0",
-        offset=offset,
-        limit=limit,
+        paging=paging,
         form=form,
         notice=notice,
     )
@@ -576,8 +573,7 @@ async def admin_ai_subscription_create(  # noqa: PLR0913
             user,
             user_id=owner_id,
             current="0",
-            offset=0,
-            limit=50,
+            paging=table_first_page(),
             form=form,
             error=_error(exc),
             status_code=422,

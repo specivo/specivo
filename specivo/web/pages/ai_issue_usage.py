@@ -67,6 +67,7 @@ from specivo.web.pages.ai_spend_reports.view import _short_int, _version_stmt
 from specivo.web.pages.ai_usage._common import _fmt_int, _project_for
 from specivo.web.pages.ai_usage.charts import _charts_view, cached_chart_payload
 from specivo.web.pages.ai_usage.rows import _money_view, _rows, _tool_names
+from specivo.web.pagination import paging_from_text
 
 router = APIRouter(tags=["web-ai-usage"], include_in_schema=False)
 
@@ -104,30 +105,40 @@ class TabState:
     has_children: bool
     #: Whether the numbers include the sub-issues' usage.
     sub: bool
-    offset: int = 0
-    limit: int = PAGE_SIZES[0]
+    #: The page shown (1-based) and its size.
+    page: int = 1
+    per_page: int = PAGE_SIZES[0]
 
     @classmethod
-    def read(cls, issue_key: str, has_children: bool, sub: str, offset: str, limit: str) -> TabState:
+    def read(cls, issue_key: str, has_children: bool, sub: str, page: str, per_page: str) -> TabState:
         """Clean the query: unknown values fall back to the defaults (sub-issues included when there are any)."""
         sizes = cls.page_sizes
-        size = int(limit) if limit.isdigit() and int(limit) in sizes else sizes[0]
-        start = int(offset) if offset.isdigit() and int(offset) < 10_000_000 else 0
+        paging = paging_from_text(page, per_page, default=sizes[0], sizes=sizes)
         return cls(
             issue_key=issue_key,
             has_children=has_children,
             sub=has_children and sub != "0",
-            offset=start - start % size,
-            limit=size,
+            page=paging.page,
+            per_page=paging.per_page,
         )
+
+    @property
+    def offset(self) -> int:
+        """Rows before this page."""
+        return (self.page - 1) * self.per_page
+
+    @property
+    def limit(self) -> int:
+        """Rows on this page."""
+        return self.per_page
 
     def query(self, **override: Any) -> str:
         """The query of this state with *override*, defaults left out."""
-        values: dict[str, Any] = {"sub": self.sub, "offset": self.offset, "limit": self.limit, **override}
+        values: dict[str, Any] = {"sub": self.sub, "page": self.page, "per_page": self.per_page, **override}
         params = {
             "sub": "0" if self.has_children and not values["sub"] else "",
-            "offset": str(values["offset"]) if values["offset"] else "",
-            "limit": str(values["limit"]) if values["limit"] != self.page_sizes[0] else "",
+            "page": str(values["page"]) if values["page"] > 1 else "",
+            "per_page": str(values["per_page"]) if values["per_page"] != self.page_sizes[0] else "",
         }
         return urlencode({k: v for k, v in params.items() if v})
 
@@ -366,7 +377,7 @@ async def _sessions(
     )
     if not entries and state.offset and total:
         # A page past the end (entries were deleted since): show the last page instead.
-        state.offset = (total - 1) // state.limit * state.limit
+        state.page = (total - 1) // state.per_page + 1
         entries, total = await _usage.list_entries(
             db,
             user,
@@ -400,7 +411,7 @@ async def _sessions(
     current = state.offset // state.limit
     for page in range(last_page + 1):
         if page in (0, last_page) or abs(page - current) <= 2:
-            pages.append({"number": page + 1, "current": page == current, **state.link(offset=page * state.limit)})
+            pages.append({"number": page + 1, "current": page == current, **state.link(page=page + 1)})
         elif not pages[-1].get("gap"):
             pages.append({"gap": True})
     return {
@@ -409,9 +420,9 @@ async def _sessions(
         "first": state.offset + 1 if total else 0,
         "last": min(state.offset + state.limit, total),
         "pages": pages if last_page else [],
-        "prev": state.link(offset=state.offset - state.limit) if current > 0 else None,
-        "next": state.link(offset=state.offset + state.limit) if current < last_page else None,
-        "sizes": [{"size": s, "current": s == state.limit, **state.link(offset=0, limit=s)} for s in PAGE_SIZES],
+        "prev": state.link(page=state.page - 1) if current > 0 else None,
+        "next": state.link(page=state.page + 1) if current < last_page else None,
+        "sizes": [{"size": s, "current": s == state.per_page, **state.link(page=1, per_page=s)} for s in PAGE_SIZES],
         "return_to": return_to,
         "show_issue": state.sub,
     }
@@ -424,15 +435,15 @@ async def _context(
     user: User,
     issue_ref: str,
     sub: str,
-    offset: str,
-    limit: str,
+    page: str,
+    per_page: str,
 ) -> dict[str, Any]:
     """Everything the tab shows; raises ``NotFoundError`` for an issue the reader cannot see."""
     issue = await _issues.get_by_display_key(db, issue_ref, user=user)
     project = await _project_for(db, user, issue.project_key)
     await enforce_ai_report_rate_limit(request, response, user)
     has_children = bool(await db.scalar(select(exists().where(Issue.parent_id == issue.id))))
-    state = TabState.read(issue.display_key, has_children, sub, offset, limit)
+    state = TabState.read(issue.display_key, has_children, sub, page, per_page)
     summary = await _summary(db, user, project, issue, state)
     # A next= value: the path the browser asks for, so the prefix is part of it.
     return_to = prefixed(f"/issue/{issue.display_key}/#ai-usage")
@@ -464,7 +475,7 @@ async def _context(
         "list_url": f"{base}?" + urlencode({"issue": issue.display_key}),
         "excluded_url": f"{base}?" + urlencode({"issue": issue.display_key, "status": "excluded"}),
         "report_url": report_url,
-        "sub_links": {"on": state.link(sub=True, offset=0), "off": state.link(sub=False, offset=0)},
+        "sub_links": {"on": state.link(sub=True, page=1), "off": state.link(sub=False, page=1)},
         "guide_url": ATTRIBUTION_GUIDE_URL,
     }
 
@@ -477,12 +488,12 @@ async def issue_ai_usage_partial(
     user: Annotated[User, Depends(require_user)],
     db: AsyncSession = DB_SESSION,
     sub: str = Query(""),
-    offset: str = Query(""),
-    limit: str = Query(""),
+    page: str = Query(""),
+    per_page: str = Query(""),
 ) -> Response:
     """The issue's AI usage tab (loaded when opened, and by the tab's own links)."""
     try:
-        context = await _context(request, response, db, user, issue_ref, sub, offset, limit)
+        context = await _context(request, response, db, user, issue_ref, sub, page, per_page)
     except NotFoundError:
         return HTMLResponse("", status_code=404)
     return get_templates().TemplateResponse(request, "pages/ai_usage/_issue_tab.html", context=context)
@@ -496,10 +507,10 @@ async def issue_ai_usage_page(
     user: Annotated[User, Depends(require_user)],
     db: AsyncSession = DB_SESSION,
     sub: str = Query(""),
-    offset: str = Query(""),
-    limit: str = Query(""),
+    page: str = Query(""),
+    per_page: str = Query(""),
 ) -> Response:
     """The issue's AI usage as a page of its own: the tab's links without JavaScript, and a shareable view."""
-    context = await _context(request, response, db, user, issue_ref, sub, offset, limit)
+    context = await _context(request, response, db, user, issue_ref, sub, page, per_page)
     context["active_project"] = context["project"]
     return get_templates().TemplateResponse(request, "pages/ai_usage/issue.html", context=context)

@@ -97,7 +97,7 @@ class IssueListQuery:
     tag_id: str = ""
     fixed_version_id: str = ""
     sort: str = "created_at:desc"
-    limit: int = 25
+    per_page: int = 25
     view: str = "list"
     board_per_col: int = 10
 
@@ -115,7 +115,7 @@ class IssueListQuery:
             "tag_id": str(parse_id(self.tag_id) or ""),
             "fixed_version_id": normalize_version_param(self.fixed_version_id),
             "sort": self.sort,
-            "limit": str(self.limit),
+            "per_page": str(self.per_page),
             "view": self.view,
             "board_per_col": str(self.board_per_col) if self.view == "board" else "",
         }

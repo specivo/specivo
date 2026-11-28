@@ -23,6 +23,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.web.deps import ProjectReader, WebUser, get_templates, require_user
+from specivo.web.pagination import LIST_PAGING, Paging
 
 router = APIRouter(tags=["web-time"], include_in_schema=False)
 
@@ -66,8 +67,7 @@ class _Filters:
     issue: str
     from_date: date | None
     to_date: date | None
-    offset: int
-    limit: int
+    paging: Paging
 
 
 def _person(u: User) -> dict[str, Any]:
@@ -97,7 +97,7 @@ async def _render_list(
     from specivo.web.pages.issues import person_chip
 
     project_filter, user_id, issue, from_date, to_date = f.project, f.user_id, f.issue, f.from_date, f.to_date
-    offset, limit = f.offset, f.limit
+    paging = f.paging
     chosen = project if project is not None else await _time_project(db, user, project_filter)
     unknown_project = project is None and bool(project_filter.strip()) and chosen is None
     person_id = safe_int(user_id)
@@ -113,8 +113,8 @@ async def _render_list(
             issue_id=issue_id,
             from_date=from_date,
             to_date=to_date,
-            offset=offset,
-            limit=limit,
+            offset=paging.offset,
+            limit=paging.limit,
         )
 
     base_url = f"/projects/{project.key}/time-entries/" if project is not None else ALL_URL
@@ -162,8 +162,7 @@ async def _render_list(
             "total_hours": total_hours,
             "can_log_time": can_log_time,
             "can_manage_time_entries": can_manage,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "base_url": base_url,
             "page_query": query(),
             "filters": params,
@@ -184,11 +183,10 @@ async def all_time_entries(
     issue: str = Query("", max_length=50),
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """The time entries of every project the viewer may read them in, with a project filter."""
-    filters = _Filters(project, user_id, issue, from_date, to_date, offset, limit)
+    filters = _Filters(project, user_id, issue, from_date, to_date, paging)
     return await _render_list(request, db, user, None, filters)
 
 
@@ -202,11 +200,10 @@ async def time_entries_list(
     issue: str = Query("", max_length=50),
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """The time entries of a project."""
-    filters = _Filters("", user_id, issue, from_date, to_date, offset, limit)
+    filters = _Filters("", user_id, issue, from_date, to_date, paging)
     return await _render_list(request, db, user, project, filters)
 
 

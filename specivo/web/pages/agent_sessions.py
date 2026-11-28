@@ -35,6 +35,7 @@ from specivo.services.agent_session_usage import SessionUsage, session_entries, 
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
+from specivo.web.pagination import Paging, paging_from_text
 
 router = APIRouter(tags=["web-agent-sessions"], include_in_schema=False)
 
@@ -166,17 +167,16 @@ def _detail_items(details: dict[str, Any]) -> list[tuple[str, str]]:
     return items
 
 
-def _section_limit(limit: int | None) -> int:
-    return limit if limit in SECTION_PAGE_SIZES else SECTION_PAGE_SIZES[0]
+def section_paging(page: str = "", per_page: str = "") -> Paging:
+    """A section's page from the query text: page 1 and the first of ``SECTION_PAGE_SIZES`` unless valid."""
+    return paging_from_text(page, per_page, default=SECTION_PAGE_SIZES[0], sizes=SECTION_PAGE_SIZES)
 
 
-def _pager(total: int, offset: int, limit: int, page_url: str, partial_url: str, prefix: str) -> dict[str, Any]:
+def _pager(total: int, paging: Paging, page_url: str, partial_url: str, prefix: str) -> dict[str, Any]:
     """What ``pages/agent_sessions/_pager.html`` renders for one section."""
     return {
         "total": total,
-        "offset": offset,
-        "limit": limit,
-        "sizes": SECTION_PAGE_SIZES,
+        "paging": paging,
         "page_url": page_url,
         "partial_url": partial_url,
         "prefix": prefix,
@@ -185,24 +185,24 @@ def _pager(total: int, offset: int, limit: int, page_url: str, partial_url: str,
 
 
 async def timeline_context(
-    db: AsyncSession, project: Project, agent_session: AgentSession, offset: int = 0, limit: int | None = None
+    db: AsyncSession, project: Project, agent_session: AgentSession, paging: Paging | None = None
 ) -> dict[str, Any]:
     """The context ``pages/agent_sessions/_timeline.html`` renders: one page of the session's tool calls.
 
     Rows of this project and the project-less rows of ``PROJECT_FREE_TOOLS``
     (the others can name other projects' issues); newest first, at most
-    *limit* (one of ``SECTION_PAGE_SIZES``, else ``TIMELINE_PAGE_SIZE``) per
-    page. Embedding pages pass the result as ``timeline`` and include the
+    *paging* (sizes ``SECTION_PAGE_SIZES``, default ``TIMELINE_PAGE_SIZE``)
+    per page. Embedding pages pass the result as ``timeline`` and include the
     template.
     """
-    limit = _section_limit(limit)
+    paging = paging or section_paging()
     items, total = await _audit.list_events(
         db,
         agent_session_id=agent_session.id,
         project_id=project.id,
         projectless_tools=PROJECT_FREE_TOOLS,
-        offset=offset,
-        limit=limit,
+        offset=paging.offset,
+        limit=paging.limit,
     )
     _logins, keys = await _audit.names_for(db, items)
     return {
@@ -217,12 +217,9 @@ async def timeline_context(
             for item in items
         ],
         "total": total,
-        "offset": offset,
-        "limit": limit,
         "pager": _pager(
             total,
-            offset,
-            limit,
+            paging,
             f"{_base_url(project)}{agent_session.id}/",
             f"{_base_url(project)}{agent_session.id}/timeline/",
             "",
@@ -235,21 +232,20 @@ async def usage_context(
     user: User,
     project: Project,
     agent_session: AgentSession,
-    offset: int = 0,
-    limit: int | None = None,
+    paging: Paging | None = None,
 ) -> dict[str, Any]:
     """The context ``pages/agent_sessions/_usage.html`` renders: one page of the session's AI usage entries."""
     from specivo.services.ai_usage_service import AiUsageService
     from specivo.web.pages.ai_usage.rows import _rows
 
-    limit = _section_limit(limit)
-    entries, total = await session_entries(db, user, agent_session, offset=offset, limit=limit)
+    paging = paging or section_paging()
+    entries, total = await session_entries(db, user, agent_session, offset=paging.offset, limit=paging.limit)
     refs = await AiUsageService().references(db, user, entries)
     page_url = f"{_base_url(project)}{agent_session.id}/"
     return {
         "rows": await _rows(db, user, entries, refs),
         "return_to": page_url,
-        "pager": _pager(total, offset, limit, page_url, f"{page_url}usage/", "usage_"),
+        "pager": _pager(total, paging, page_url, f"{page_url}usage/", "usage_"),
     }
 
 
@@ -261,13 +257,12 @@ async def agent_session_list(
     account: str = "",
     issue: str = "",
     active: str = "",
-    offset: int = 0,
-    limit: int = DEFAULT_PAGE_LIMIT,
+    page: str = "",
+    per_page: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """The project's agent sessions, most recently active first, with filters and pagination."""
-    offset = max(offset, 0)
-    limit = limit if limit in _PAGE_SIZES else DEFAULT_PAGE_LIMIT
+    paging = paging_from_text(page, per_page, default=DEFAULT_PAGE_LIMIT, sizes=_PAGE_SIZES)
     account, issue = account.strip()[:100], issue.strip()[:50]
     active_value = _parse_active(active)
     filters = await _sessions.filters_for(
@@ -276,7 +271,9 @@ async def agent_session_list(
     sessions: list[AgentSession] = []
     total = 0
     if filters is not None:
-        sessions, total = await _sessions.list_for_project(db, project.id, user, filters, offset=offset, limit=limit)
+        sessions, total = await _sessions.list_for_project(
+            db, project.id, user, filters, offset=paging.offset, limit=paging.limit
+        )
     query = {
         k: v
         for k, v in (("account", account), ("issue", issue), ("active", active if active_value is not None else ""))
@@ -292,8 +289,7 @@ async def agent_session_list(
             "project": project,
             "rows": await _session_rows(db, user, project, sessions),
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "filters": {"account": account, "issue": issue, "active": active if active_value is not None else ""},
             "page_query": urlencode(query),
             "can_inspect": await _can_manage(db, user, project),
@@ -307,15 +303,15 @@ async def agent_session_detail(
     session_id: int,
     user: WebUser,
     project: ProjectForReader,
-    offset: int = 0,
-    limit: int | None = None,
-    usage_offset: int = 0,
-    usage_limit: int | None = None,
+    page: str = "",
+    per_page: str = "",
+    usage_page: str = "",
+    usage_per_page: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """One session: who and what ran it, its tool calls from the audit log, and its AI usage. Needs manage_project.
 
-    ``offset``/``limit`` page the tool calls, ``usage_offset``/``usage_limit`` the AI usage; each
+    ``page``/``per_page`` page the tool calls, ``usage_page``/``usage_per_page`` the AI usage; each
     section also loads its pages in place (``.../timeline/``, ``.../usage/``).
     """
     agent_session = await _managed_session(request, db, user, project, session_id)
@@ -349,8 +345,8 @@ async def agent_session_detail(
                 }
                 for s in lineage
             ],
-            "timeline": await timeline_context(db, project, agent_session, max(offset, 0), limit),
-            "usage": await usage_context(db, user, project, agent_session, max(usage_offset, 0), usage_limit),
+            "timeline": await timeline_context(db, project, agent_session, section_paging(page, per_page)),
+            "usage": await usage_context(db, user, project, agent_session, section_paging(usage_page, usage_per_page)),
         },
     )
 
@@ -361,8 +357,8 @@ async def agent_session_timeline(
     session_id: int,
     user: WebUser,
     project: ProjectForReader,
-    offset: int = 0,
-    limit: int | None = None,
+    page: str = "",
+    per_page: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """The session's tool-call timeline alone, for pages that embed it (htmx). Needs manage_project."""
@@ -370,7 +366,10 @@ async def agent_session_timeline(
     return get_templates().TemplateResponse(
         request,
         "pages/agent_sessions/_timeline.html",
-        context={"user": user, "timeline": await timeline_context(db, project, agent_session, max(offset, 0), limit)},
+        context={
+            "user": user,
+            "timeline": await timeline_context(db, project, agent_session, section_paging(page, per_page)),
+        },
     )
 
 
@@ -380,8 +379,8 @@ async def agent_session_usage(
     session_id: int,
     user: WebUser,
     project: ProjectForReader,
-    offset: int = 0,
-    limit: int | None = None,
+    page: str = "",
+    per_page: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """One page of the session's AI usage alone, for the session page's in-place paging. Needs manage_project."""
@@ -389,5 +388,8 @@ async def agent_session_usage(
     return get_templates().TemplateResponse(
         request,
         "pages/agent_sessions/_usage.html",
-        context={"user": user, "usage": await usage_context(db, user, project, agent_session, max(offset, 0), limit)},
+        context={
+            "user": user,
+            "usage": await usage_context(db, user, project, agent_session, section_paging(page, per_page)),
+        },
     )

@@ -102,7 +102,9 @@
     </tbody>
   </table>
 </div>
-{{ pagination(total, offset, limit, base ~ base_url, page_query) }}
+{{ pagination(total, paging, base ~ base_url, page_query) }}
+{% elif paging.past_end(total) %}
+{{ pagination(total, paging, base ~ base_url, page_query) }}
 {% else %}
 <div class="card" style="padding:var(--sp-space-xl);text-align:center;color:var(--sp-text-muted);" data-testid="time-empty">
   {% if can_log_time %}{% trans %}No time entries yet. Log time to start tracking.{% endtrans %}{% else %}{% trans %}No time entries yet.{% endtrans %}{% endif %}

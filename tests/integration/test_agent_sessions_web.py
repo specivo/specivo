@@ -212,20 +212,21 @@ async def test_sections_page_in_place_above_twenty_items(
     assert html.count("data-entry-id=") == 20
     assert 'data-testid="as-usage-pager"' in html and "1–20 of 24" in html
     # In place: the links and the size selector ask for the section's partial.
-    assert f'hx-get="{url}timeline/?offset=20&limit=20"' in html
-    assert f'hx-get="{url}usage/?offset=20&limit=20"' in html
+    assert f'hx-get="{url}timeline/?page=2"' in html
+    assert f'hx-get="{url}usage/?page=2"' in html
+    assert f'href="{url}?usage_page=2"' in html
     assert f'hx-get="{url}usage/" hx-trigger="change"' in html
 
-    older = await client.get(f"{url}timeline/", params={"offset": 20, "limit": 20}, cookies=_cookie(w.manager))
+    older = await client.get(f"{url}timeline/", params={"page": 2}, cookies=_cookie(w.manager))
     assert older.text.count('data-testid="as-timeline-row"') == 7 and "21–27 of 27" in older.text
-    everything = await client.get(f"{url}usage/", params={"limit": 50}, cookies=_cookie(w.manager))
+    everything = await client.get(f"{url}usage/", params={"per_page": 50}, cookies=_cookie(w.manager))
     assert everything.status_code == 200, everything.text
     assert everything.text.lstrip().startswith('<div class="sp-as-usage"')
     assert everything.text.count("data-entry-id=") == 24 and "1–24 of 24" in everything.text
     # A size that is not offered falls back to 20; without JS the page takes each section's own parameters.
-    odd = await client.get(f"{url}usage/", params={"limit": 7}, cookies=_cookie(w.manager))
+    odd = await client.get(f"{url}usage/", params={"per_page": 7}, cookies=_cookie(w.manager))
     assert odd.text.count("data-entry-id=") == 20
-    page = await client.get(url, params={"usage_offset": 20, "limit": 50}, cookies=_cookie(w.manager))
+    page = await client.get(url, params={"usage_page": 2, "per_page": 50}, cookies=_cookie(w.manager))
     assert page.text.count('data-testid="as-timeline-row"') == 27 and page.text.count("data-entry-id=") == 4
 
     member = await client.get(f"{url}usage/", cookies=_cookie(w.member))

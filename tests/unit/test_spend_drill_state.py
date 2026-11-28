@@ -21,20 +21,21 @@ def test_next_group_follows_the_drill_order() -> None:
 
 
 def test_form_reads_the_drill_state_and_drops_junk() -> None:
-    form = ReportForm.read(group="sessions", group2="user", project="rda", issue="rda-1", offset="25", limit="7")
+    form = ReportForm.read(group="sessions", group2="user", project="rda", issue="rda-1", page="2", per_page="7")
     assert form.sessions and form.group2 == "" and form.group_by == ["model"]
     assert form.project == "RDA" and form.issue == "RDA-1"
-    assert form.offset == 25 and form.limit == 25  # 7 is not a page size
+    assert form.page == 2 and form.per_page == 25  # 7 is not a page size
+    assert form.paging.offset == 25
     assert ReportForm.read(group="salary").group == "user"
-    assert ReportForm.read(offset="-3").offset == 0
+    assert ReportForm.read(page="-3").page == 1
     # No grouping asked for: the scope decides.
     assert ReportForm.read(group=None).for_scope(instance=True).group == "project"
     assert ReportForm.read(group=None).for_scope(instance=False).group == "user"
     # A project report never takes a project filter.
     assert ReportForm.read(project="RDB").for_scope(instance=False).project == ""
     # The page only travels with the sessions level.
-    assert "offset" not in ReportForm.read(group="user", offset="25").query()
-    assert "offset=25" in ReportForm.read(group="sessions", offset="25").query()
+    assert "page" not in ReportForm.read(group="user", page="2").query()
+    assert "page=2" in ReportForm.read(group="sessions", page="2").query()
 
 
 def test_color_slots_rank_and_keep_grey_for_the_rest() -> None:

@@ -292,7 +292,9 @@
   {% endfor %}
 </div>
 
-{{ pagination(backlog_total, offset, limit, base ~ "/projects/" ~ project.key ~ "/backlog") }}
+{{ pagination(backlog_total, paging, base ~ "/projects/" ~ project.key ~ "/backlog/") }}
+{% elif paging.past_end(backlog_total) %}
+{{ pagination(backlog_total, paging, base ~ "/projects/" ~ project.key ~ "/backlog/") }}
 {% else %}
 {{ empty_state(_("Backlog is empty"), _("All issues are assigned to sprints, or no issues exist yet.")) }}
 {% endif %}

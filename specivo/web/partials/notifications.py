@@ -99,7 +99,7 @@ def list_query(
     kinds: list[str],
     project_key: str | None,
     issue_ref: str | None,
-    limit: int,
+    per_page: int,
     cursor: str | None = None,
 ) -> str:
     """The list's query string, so the "load more" control keeps the filters."""
@@ -109,8 +109,8 @@ def list_query(
         params.append(("project_key", project_key))
     if issue_ref:
         params.append(("issue_ref", issue_ref))
-    if limit != DEFAULT_LIMIT:
-        params.append(("limit", str(limit)))
+    if per_page != DEFAULT_LIMIT:
+        params.append(("per_page", str(per_page)))
     if cursor:
         params.append(("cursor", cursor))
     return urlencode(params)
@@ -145,7 +145,7 @@ async def notification_list(
     project_key: str | None = Query(None, max_length=50),
     issue_ref: str | None = Query(None, max_length=80),
     cursor: str | None = Query(None, max_length=200),
-    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    per_page: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
 ) -> Response:
     """One page of the inbox list, grouped by day, with the list's filters and a "load more" control.
 
@@ -159,7 +159,7 @@ async def notification_list(
     filters = await _notification_service.build_filter(
         db, user, state=state, kinds=kind, project_key=project_key, issue_ref=issue_ref
     )
-    page = await _notification_service.list_page(db, user, filters, cursor=cursor, limit=limit)
+    page = await _notification_service.list_page(db, user, filters, cursor=cursor, limit=per_page)
     next_query = None
     if page.next_cursor:
         next_query = list_query(
@@ -167,7 +167,7 @@ async def notification_list(
             kinds=list(filters.kinds),
             project_key=project_key,
             issue_ref=issue_ref,
-            limit=limit,
+            per_page=per_page,
             cursor=page.next_cursor,
         )
     return get_templates().TemplateResponse(

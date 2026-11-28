@@ -130,8 +130,11 @@
   </table>
 </div>
 
-{{ pagination(total, offset, limit, base ~ "/projects/" ~ project.key ~ "/issues/", query=list_query) }}
+{{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/issues/", query=list_query) }}
 
+{% elif paging.past_end(total) %}
+{# A page number past the end of the list: say so and link back to the last page. #}
+{{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/issues/", query=list_query) }}
 {% elif anonymous %}
 {{ empty_state(_("No issues found")) }}
 {% else %}

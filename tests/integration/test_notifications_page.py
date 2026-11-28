@@ -268,7 +268,7 @@ async def test_no_javascript_paths(
     await db_session.commit()
 
     # The project field's text, submitted without picking a suggestion, is a key (any case).
-    resp = await auth_client.get(PAGE, params={"project": "npga", "limit": 2})
+    resp = await auth_client.get(PAGE, params={"project": "npga", "per_page": 2})
     assert resp.status_code == 200, resp.text
     html = resp.text
     assert _ids(html) == [made[0].id, made[1].id]
@@ -277,7 +277,7 @@ async def test_no_javascript_paths(
 
     # "Load more" is a plain link to the next page of the same view.
     more = unescape(re.search(r'class="sp-btn sp-btn-ghost sp-notif-load-more" href="([^"]+)"', html).group(1))
-    assert more.startswith("/my/notifications/?state=inbox&project_key=NPGA&limit=2&cursor=")
+    assert more.startswith("/my/notifications/?state=inbox&project_key=NPGA&per_page=2&cursor=")
     rest = await auth_client.get(more)
     assert rest.status_code == 200 and _ids(rest.text) == [made[2].id]
     assert "Back to the newest" in rest.text and "sp-notif-load-more" not in rest.text
