@@ -50,11 +50,26 @@ request id and user agent of the call.
 
 ## Reading it
 
-**Admin → Audit log** (`/admin/audit-log/`) lists events newest first. Filter by category, event
-type, user login, project key, a date range and client address; the dates are days in your
-timezone and the page starts with the last 30 days. Times are shown in your timezone. **Show** on a
-row opens its details, the request id and the user agent. A user or project that has been deleted
-since shows as `#` and its id.
+**Admin → Audit log** (`/admin/audit-log/`) lists events newest first. Times are shown to the
+second in your timezone; hover over one to see it in UTC, for matching against server logs.
+**Show** on a row opens its details, the request id and the user agent. A user or project that has
+been deleted since shows as `#` and its id.
+
+Filter by **Category**, **Event type**, **User**, **Project**, **From**, **To** and **IP address**.
+Event type, User and Project are search fields: type a few letters and pick a suggestion (a chosen
+value shows as a chip with a clear button). Event type suggests only the chosen category's types,
+User searches login and display name across all accounts, and Project searches key and name across
+all projects, archived ones included. **From** and **To** take a date and an optional time with
+seconds, in your timezone: a date alone runs from 00:00:00 (From) to the end of the day (To), and a
+time is exact, with To including that whole second. Without a From date the page shows the last 30
+days; clear the field for no lower bound.
+
+The address keeps readable values (`login=alex`, `project=ACME`, `event_type=login_failure`,
+`date_from=2026-11-27&time_from=14:05:09`, or `date_from=2026-11-27T14:05:09`), so a link can be
+shared. A login no account has any more still works: the page shows the events that name it (an
+administrator's action on that account, a failed sign-in naming it) and what the account that had
+it did. So does the key of a project that was deleted or renamed: the page shows the events of the
+project that had the key. A login or key that nothing in the log names is reported under its field.
 
 The same data is at `GET /api/v1/admin/audit-logs/`, with the filters `event_type`, `event_types`
 (repeat it for several), `user_id`, `login`, `project_id`, `ip_address`, `after`, `before`,

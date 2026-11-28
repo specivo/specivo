@@ -41,7 +41,8 @@
     {% if user_chip %}<span class="filter-label">{% trans %}User{% endtrans %}</span>
     {% else %}<label class="filter-label" for="sp-audit-user">{% trans %}User{% endtrans %}</label>{% endif %}
     {{ filter_combobox("login", _("User"), _("All users"), base ~ "/api/v1/admin/users/", "user",
-         chip=user_chip, text_name="login", input_id="sp-audit-user", value_key="login") }}
+         chip=user_chip, text_name="login", input_id="sp-audit-user", value_key="login", text_value=unmatched_login,
+         described_by='sp-audit-login-nomatch' if unmatched_login else '') }}
   </div>
   <div class="sp-form-field">
     {% if project_chip %}<span class="filter-label">{% trans %}Project{% endtrans %}</span>
@@ -73,6 +74,7 @@
     <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Filter{% endtrans %}</button>
     <a href="{{ base }}/admin/audit-log/" class="sp-btn sp-btn-ghost">{% trans %}Reset{% endtrans %}</a>
   </div>
+  {% if unmatched_login %}<p class="form-error sp-audit-nomatch" id="sp-audit-login-nomatch">{% trans %}No user has this login.{% endtrans %}</p>{% endif %}
   {% if unmatched_project %}<p class="form-error sp-audit-nomatch" id="sp-audit-project-nomatch">{% trans %}No project has this key.{% endtrans %}</p>{% endif %}
 </form>
 
@@ -138,9 +140,9 @@
   </div>
 </div>
 {{ pagination(total, paging, base ~ "/admin/audit-log/", page_query) }}
-{% elif not errors and paging.past_end(total) %}
+{% elif not errors and not field_errors and paging.past_end(total) %}
 {{ pagination(total, paging, base ~ "/admin/audit-log/", page_query) }}
-{% elif not errors %}
+{% elif not errors and not field_errors %}
 <div class="card">
   {{ empty_state(_("No events match these filters"), _("Widen the dates or clear a filter.")) }}
 </div>

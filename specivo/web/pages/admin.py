@@ -1136,26 +1136,26 @@ def _viewer_zone(user: User) -> ZoneInfo:
 _TIME_OF_DAY = re.compile(r"\d{2}:\d{2}(:\d{2})?")
 
 
-def _parse_bound(day_text: str, time_text: str) -> tuple[date, time | None] | None:
-    """A From/To bound: a day and an optional time of day with seconds, or ``None`` if malformed.
+def _parse_day(value: str) -> date | None:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
 
-    The day may carry the time itself (``2026-11-27T14:05:09``), which is how
-    a shared link can hold the whole bound in one parameter.
+
+def _parse_time(value: str) -> tuple[time, timedelta] | None:
+    """A time of day (``HH:MM`` or ``HH:MM:SS``) and the span it names, or ``None`` if malformed.
+
+    The span is a minute without seconds and a second with them: To includes it whole.
     """
-    if "T" in day_text:
-        day_text, _, time_text = day_text.partition("T")
-    try:
-        day = date.fromisoformat(day_text)
-    except ValueError:
-        return None
-    if not time_text:
-        return day, None
-    if not _TIME_OF_DAY.fullmatch(time_text):
+    match = _TIME_OF_DAY.fullmatch(value)
+    if match is None:
         return None
     try:
-        return day, time.fromisoformat(time_text)
+        at = time.fromisoformat(value)
     except ValueError:
         return None
+    return at, timedelta(seconds=1) if match.group(1) else timedelta(minutes=1)
 
 
 def _split_bound(day_text: str, time_text: str) -> tuple[str, str]:
@@ -1244,7 +1244,12 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
     zone = _viewer_zone(user)
     labels = audit_category_labels()
     if date_from is None:
-        date_from = (datetime.now(zone).date() - timedelta(days=AUDIT_LOG_DEFAULT_DAYS)).isoformat()
+        # A From time needs its own date; it never applies to the default day.
+        date_from = (
+            ""
+            if time_from.strip()
+            else (datetime.now(zone).date() - timedelta(days=AUDIT_LOG_DEFAULT_DAYS)).isoformat()
+        )
     from_day, from_time = _split_bound(date_from.strip(), time_from.strip())
     to_day, to_time = _split_bound(date_to.strip(), time_to.strip())
     filters = {
@@ -1260,6 +1265,7 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
     }
 
     errors: list[str] = []
+    field_errors: list[str] = []
     notices: list[str] = []
     event_types: list[str] | None = None
     if filters["category"]:
@@ -1271,8 +1277,10 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
         errors.append(_("Unknown event type."))
 
     user_id: int | None = None
+    user_ids: list[int] | None = None
     names_login: str | None = None
     user_chip: dict[str, Any] | None = None
+    unmatched_login = ""
     if filters["login"]:
         person = await _audit_svc.user_for_login(db, filters["login"])
         if person is not None:
@@ -1285,11 +1293,17 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 "avatar_url": person.avatar_url,
                 "avatar_color": str((person.preferences or {}).get("avatar_color") or ""),
             }
-        else:
+        elif await _audit_svc.login_is_named(db, filters["login"]):
             names_login = filters["login"]
+            user_ids = await _audit_svc.former_user_ids(db, filters["login"])
             notices.append(_("No user has this login now. Showing the events that name it."))
             user_chip = {"value": filters["login"], "label": filters["login"]}
-        user_chip["clear_url"] = "/admin/audit-log/?" + _audit_query(filters, paging, without="login")
+        else:
+            # Shown under the field (unmatched_login), not as a flash message.
+            field_errors.append(_("No user has this login."))
+            unmatched_login = filters["login"]
+        if user_chip is not None:
+            user_chip["clear_url"] = "/admin/audit-log/?" + _audit_query(filters, paging, without="login")
 
     project_id: int | None = None
     project_ids: list[int] | None = None
@@ -1306,7 +1320,7 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 notices.append(_("No project has this key now. Showing the events of the project that had it."))
                 project_chip = {"value": filters["project"], "label": filters["project"].upper()}
             else:
-                errors.append(_("No project has this key."))
+                field_errors.append(_("No project has this key."))
                 unmatched_project = filters["project"]
         if project_chip is not None:
             project_chip["clear_url"] = "/admin/audit-log/?" + _audit_query(filters, paging, without="project")
@@ -1320,24 +1334,29 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
         }
 
     after = before = None
+    from_at = _parse_time(filters["time_from"]) if filters["time_from"] else None
+    to_at = _parse_time(filters["time_to"]) if filters["time_to"] else None
+    if filters["time_from"] and from_at is None:
+        errors.append(_("The from time is not a valid time."))
+    if filters["time_to"] and to_at is None:
+        errors.append(_("The to time is not a valid time."))
     if filters["date_from"]:
-        bound = _parse_bound(filters["date_from"], filters["time_from"])
-        if bound is None:
+        day = _parse_day(filters["date_from"])
+        if day is None:
             errors.append(_("The from date is not a valid date."))
         else:
-            day, at = bound
-            after = datetime.combine(day, at or time.min, tzinfo=zone)
+            after = datetime.combine(day, from_at[0] if from_at else time.min, tzinfo=zone)
     elif filters["time_from"]:
         errors.append(_("Enter a from date for the from time."))
     if filters["date_to"]:
-        bound = _parse_bound(filters["date_to"], filters["time_to"])
-        if bound is None:
+        day = _parse_day(filters["date_to"])
+        if day is None:
             errors.append(_("The to date is not a valid date."))
-        elif bound[1] is None:
-            before = datetime.combine(bound[0] + timedelta(days=1), time.min, tzinfo=zone)
+        elif to_at is None:
+            before = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
         else:
-            # Exclusive end one second later: the whole To second is included.
-            before = datetime.combine(bound[0], bound[1], tzinfo=zone) + timedelta(seconds=1)
+            # Exclusive end after the whole To second (or minute, without seconds).
+            before = datetime.combine(day, to_at[0], tzinfo=zone) + to_at[1]
     elif filters["time_to"]:
         errors.append(_("Enter a to date for the to time."))
     if len(filters["ip"]) > 45:
@@ -1345,12 +1364,13 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     rows: list[dict[str, Any]] = []
     total = 0
-    if not errors:
+    if not errors and not field_errors:
         items, total = await _audit_svc.list_events(
             db,
             event_type=filters["event_type"] or None,
             event_types=event_types,
             user_id=user_id,
+            user_ids=user_ids,
             project_id=project_id,
             project_ids=project_ids,
             names_login=names_login,
@@ -1393,12 +1413,14 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
             "active_page": "admin",
             "filters": filters,
             "errors": errors,
+            "field_errors": field_errors,
             "notices": notices,
             "categories": list(labels.items()),
             "event_chip": event_chip,
             "user_chip": user_chip,
             "project_chip": project_chip,
             "unmatched_project": unmatched_project,
+            "unmatched_login": unmatched_login,
             "rows": rows,
             "total": total,
             "paging": paging,

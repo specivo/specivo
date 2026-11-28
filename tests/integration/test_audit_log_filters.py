@@ -83,7 +83,7 @@ async def test_times_show_seconds_in_the_viewer_timezone_and_utc_on_hover(
     db_session.add(_row(AuditEvent.SSO_LOGOUT, at=at, details={"m": "m-seconds"}))
     await db_session.commit()
 
-    html = await _page(viewer, date_from="2026-11-19")
+    html = await _page(viewer, event_type="sso_logout", date_from="2026-11-19", date_to="2026-11-20")
     assert "m-seconds" in html
     # 03:04:05 UTC is 10:04:05 in Bangkok (UTC+7).
     assert ">2026-11-20 10:04:05</time>" in html
@@ -153,7 +153,13 @@ async def test_date_only_and_date_with_time_bounds_in_the_viewer_timezone(
     assert 'name="time_from" value="14:05:09"' in joined
     assert 'name="date_from" value="2026-11-27"' in joined
 
-    # Without seconds the time means the start of that minute.
+    # Without seconds a To time includes its whole minute.
+    to_minute = await _page(
+        viewer, category="provisioning", date_from="2026-11-27", date_to="2026-11-27", time_to="14:05"
+    )
+    assert marks(to_minute) == {"midnight", "before", "exact", "same-second", "next-second"}
+
+    # Without seconds a From time means the start of that minute.
     from_minute = await _page(
         viewer, category="provisioning", date_from="2026-11-27", time_from="14:05", date_to="2026-11-27"
     )
@@ -168,9 +174,15 @@ async def test_bad_bounds_are_reported(admin_client: AsyncClient) -> None:
     no_date = await _page(admin_client, date_from="", time_from="10:00:00")
     assert "Enter a from date for the from time." in no_date
     bad_time = await _page(admin_client, date_from="2026-11-27", time_from="25:61")
-    assert "The from date is not a valid date." in bad_time
+    assert "The from time is not a valid time." in bad_time
+    assert "The from date is not a valid date." not in bad_time
     with_zone = await _page(admin_client, date_to="2026-11-27T10:00:00+07:00")
-    assert "The to date is not a valid date." in with_zone
+    assert "The to time is not a valid time." in with_zone
+    bad_day = await _page(admin_client, date_from="2026-13-01")
+    assert "The from date is not a valid date." in bad_day
+    # A From time never applies silently to the default 30-day start.
+    time_only = await _page(admin_client, time_from="10:00:00")
+    assert "Enter a from date for the from time." in time_only
     no_to_date = await _page(admin_client, time_to="10:00")
     assert "Enter a to date for the to time." in no_to_date
 
@@ -188,6 +200,9 @@ async def test_event_type_search_matches_text_and_follows_the_category(admin_cli
     assert values == sorted(values)
     assert all("login_fail" in v for v in values)
     assert all(item["category"] for item in resp.json())
+
+    spaced = await admin_client.get("/admin/audit-log/event-types/", params={"q": "login fail"})
+    assert "login_failure" in [item["value"] for item in spaced.json()]
 
     sso_only = await admin_client.get("/admin/audit-log/event-types/", params={"q": "login_fail", "category": "sso"})
     assert [item["value"] for item in sso_only.json()] == ["sso_login_failure"]
@@ -236,7 +251,7 @@ async def test_project_search_returns_a_page_and_includes_archived_projects(
         ProjectFactory.build(key=f"AFLQ{i:02d}", name=f"Flt search {i}", identifier=f"aflq-{i}", is_public=False)
         for i in range(25)
     ]
-    projects[3].status = 9  # archived
+    projects[3].status = 9  # archived (Project.status: 1 active, 5 closed, 9 archived)
     db_session.add_all(projects)
     await db_session.commit()
 
@@ -308,14 +323,13 @@ async def test_filter_by_login_nobody_has_any_more(admin_client: AsyncClient, db
             _row(
                 AuditEvent.MEMBER_CHANGE,
                 at=now,
-                details={"action": "user_created", "target_user_id": 99001, "target_login": "Aflt_Gone"},
+                details={"m": "m-target", "target_user_id": 99001, "target_login": "Aflt_Gone"},
             ),
-            _row(
-                AuditEvent.LOGIN_FAILURE, at=now, details={"reason": "invalid_credentials", "login_hint": "aflt_gone"}
-            ),
-            _row(
-                AuditEvent.LOGIN_FAILURE, at=now, details={"reason": "invalid_credentials", "login_hint": "aflt_other"}
-            ),
+            _row(AuditEvent.LOGIN_FAILURE, at=now, details={"m": "m-hint", "login_hint": "aflt_gone"}),
+            _row(AuditEvent.LOGIN_FAILURE, at=now, details={"m": "m-other", "login_hint": "aflt_other"}),
+            # What the account did itself while it had the login (its id outlives a rename).
+            _row(AuditEvent.SSO_LOGOUT, at=now, user_id=99001, details={"m": "m-own"}),
+            _row(AuditEvent.SSO_LOGOUT, at=now, user_id=99002, details={"m": "m-someone-else"}),
         ]
     )
     await db_session.commit()
@@ -323,10 +337,17 @@ async def test_filter_by_login_nobody_has_any_more(admin_client: AsyncClient, db
     html = await _page(admin_client, login="aflt_gone")
     assert "No user has this login now" in html
     assert "No user has this login." not in html
-    assert html.count("aflt_gone") >= 1
-    assert "user_created" in html
-    assert "aflt_other" not in html
+    assert "m-target" in html and "m-hint" in html and "m-own" in html
+    assert "m-other" not in html and "m-someone-else" not in html
     assert 'data-filter-chip="login"' in html
+
+    # A login nothing names is a typo: an error under the field, the text kept, no rows.
+    typo = await _page(admin_client, login="aflt_nobody_ever")
+    assert "No user has this login." in typo
+    assert 'value="aflt_nobody_ever"' in typo
+    assert 'aria-describedby="sp-audit-login-nomatch"' in typo
+    assert 'data-filter-chip="login"' not in typo
+    assert "No events match these filters" not in typo
 
 
 async def test_filter_by_key_of_a_deleted_or_renamed_project(

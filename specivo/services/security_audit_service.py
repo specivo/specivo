@@ -660,7 +660,7 @@ def is_audit_event(value: str) -> bool:
 
 def matching_events(query: str = "", category: AuditCategory | None = None) -> list[AuditEvent]:
     """The event types containing *query* (case-insensitive), sorted, optionally of one *category* only."""
-    needle = query.strip().lower()
+    needle = query.strip().lower().replace(" ", "_")
     return sorted(
         (
             event
@@ -886,6 +886,22 @@ def project_rows_clause(
     if not extra:
         return in_project
     return or_(in_project, and_(SecurityAuditLog.project_id.is_(None), or_(*extra)))
+
+
+def _names_login_clause(login: str) -> ColumnElement[bool]:
+    """The rows whose details name *login* (case-insensitive): an admin action's target or a failed sign-in.
+
+    ``login_hint`` is only written on ``login_failure`` rows; naming the event
+    type lets PostgreSQL use the event type index for that half.
+    """
+    wanted = login.strip().lower()
+    return or_(
+        func.lower(SecurityAuditLog.details["target_login"].astext) == wanted,
+        and_(
+            SecurityAuditLog.event_type == AuditEvent.LOGIN_FAILURE.value,
+            func.lower(SecurityAuditLog.details["login_hint"].astext) == wanted,
+        ),
+    )
 
 
 class SecurityAuditService:
@@ -1926,6 +1942,7 @@ class SecurityAuditService:
         projectless_sources: Sequence[str] | None = None,
         project_ids: Sequence[int] | None = None,
         names_login: str | None = None,
+        user_ids: Sequence[int] | None = None,
     ) -> tuple[list[SecurityAuditLog], int]:
         """Query audit logs with optional filters, newest first. Returns (items, total_count).
 
@@ -1947,6 +1964,8 @@ class SecurityAuditService:
         ``names_login`` keeps the rows whose details name that login
         (case-insensitive) as the target of an admin action or as the account
         a failed sign-in named: how a login no user has any more is found.
+        ``user_ids`` widens ``names_login`` with the rows those users acted in
+        (the account that had the login before a rename).
         """
         conditions: list[ColumnElement[bool]] = []
         if event_type is not None:
@@ -1964,13 +1983,8 @@ class SecurityAuditService:
         if project_ids is not None:
             conditions.append(SecurityAuditLog.project_id.in_(list(project_ids)))
         if names_login is not None:
-            wanted = names_login.strip().lower()
-            conditions.append(
-                or_(
-                    func.lower(SecurityAuditLog.details["target_login"].astext) == wanted,
-                    func.lower(SecurityAuditLog.details["login_hint"].astext) == wanted,
-                )
-            )
+            named = _names_login_clause(names_login)
+            conditions.append(or_(named, SecurityAuditLog.user_id.in_(list(user_ids))) if user_ids else named)
         if ip_address is not None:
             conditions.append(SecurityAuditLog.ip_address == ip_address)
         if after is not None:
@@ -2011,6 +2025,24 @@ class SecurityAuditService:
         from specivo.models.project import Project
 
         return await session.scalar(select(Project).where(func.upper(Project.key) == key.strip().upper()))
+
+    @staticmethod
+    async def login_is_named(session: AsyncSession, login: str) -> bool:
+        """Whether any audit row names *login* in its details (see ``list_events``' ``names_login``)."""
+        stmt = select(SecurityAuditLog.id).where(_names_login_clause(login)).limit(1)
+        return (await session.scalar(stmt)) is not None
+
+    @staticmethod
+    async def former_user_ids(session: AsyncSession, login: str) -> list[int]:
+        """The ids of the accounts admin actions recorded under *login* (``target_user_id``), e.g. before a rename."""
+        wanted = login.strip().lower()
+        stmt = (
+            select(SecurityAuditLog.details["target_user_id"].astext)
+            .where(func.lower(SecurityAuditLog.details["target_login"].astext) == wanted)
+            .distinct()
+        )
+        ids = {int(v) for v in (await session.execute(stmt)).scalars().all() if v is not None and v.isdigit()}
+        return sorted(ids)
 
     @staticmethod
     async def former_project_ids(session: AsyncSession, key: str) -> list[int]:

@@ -5,6 +5,9 @@ with seconds, and see only the matching rows. The bar is measured at desktop and
 phone width: one control height per row, buttons level with the inputs, chips as
 tall as the inputs, and nothing wider than the screen. (ADR 0005 dropped pixel
 baselines; these structural checks stand in for a screenshot comparison.)
+
+The audit rows inserted here stay in the database like other E2E leftovers:
+reset the test database (``make test-db-reset``) before integration runs.
 """
 
 from __future__ import annotations
@@ -55,7 +58,7 @@ def _audit_row(event_type: str, at: datetime, user_id: int | None, project_id: i
 
 
 # Every visible control and button of the filter form with its box; rows are
-# grouped by the bottom edge (the grid aligns fields to the end).
+# grouped by the bottom edge (the bar aligns fields to the end).
 _MEASURE = r"""
 () => {
   const form = document.querySelector('[data-testid="audit-filters"]');
@@ -163,8 +166,9 @@ def test_pick_user_and_project_and_a_from_time(admin_page: Page, audit_world: di
     _assert_aligned(page)
 
     # From with seconds: one second after the first row.
-    page.get_by_test_id("audit-date-from").fill(base.date().isoformat())
-    page.get_by_test_id("audit-time-from").fill((base + timedelta(seconds=1)).strftime("%H:%M:%S"))
+    start = base + timedelta(seconds=1)
+    page.get_by_test_id("audit-date-from").fill(start.date().isoformat())
+    page.get_by_test_id("audit-time-from").fill(start.strftime("%H:%M:%S"))
     with page.expect_navigation():
         page.get_by_role("button", name="Filter").click()
     expect(table).to_contain_text("m-second")
