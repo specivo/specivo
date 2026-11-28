@@ -83,13 +83,16 @@
 
   <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Apply{% endtrans %}</button>
 
+  {# Apply keeps the view on screen; a List/Board button sends view_set
+     instead, which the page saves as the reader's choice and turns into a
+     single view parameter. #}
   <input type="hidden" name="view" value="{{ view }}">
   <div class="view-toggle">
-    <button type="submit" name="view" value="list" class="view-toggle-btn{{ ' active' if view == 'list' }}">
+    <button type="submit" name="view_set" value="list" class="view-toggle-btn{{ ' active' if view == 'list' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
       {% trans %}List{% endtrans %}
     </button>
-    <button type="submit" name="view" value="board" class="view-toggle-btn{{ ' active' if view == 'board' }}">
+    <button type="submit" name="view_set" value="board" class="view-toggle-btn{{ ' active' if view == 'board' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
       {% trans %}Board{% endtrans %}
     </button>

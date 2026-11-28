@@ -19,8 +19,11 @@ from specivo.services.activity_lookups import activity_lookup_maps, metadata_val
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
 from specivo.services.issue_list_filters import (
+    ISSUE_LIST_VIEW_PREFERENCE,
+    ISSUE_LIST_VIEWS,
     ME,
     NO_VALUE,
+    issue_list_view_for,
     list_query_string,
     saved_filter_params,
 )
@@ -208,6 +211,28 @@ async def _filter_chips(db: AsyncSession, project: Project, user: User, params: 
     return chips
 
 
+async def _switch_issue_list_view(request: Request, db: AsyncSession, user: User, view: str) -> Response:
+    """Save *view* as a signed-in reader's issue list view; redirect to the URL with just that ``view``.
+
+    The form that sends ``view_set`` also carries the current ``view``, so the
+    redirect drops every ``view`` and ``view_set`` and writes the chosen one
+    once. Column offsets of the board are dropped too: they belong to the
+    view being left.
+    """
+    # A link or image on another site may switch the view, never the saved choice.
+    cross_site = request.headers.get("sec-fetch-site") == "cross-site"
+    if not user.is_anonymous and not cross_site and (user.preferences or {}).get(ISSUE_LIST_VIEW_PREFERENCE) != view:
+        user.preferences = {**(user.preferences or {}), ISSUE_LIST_VIEW_PREFERENCE: view}
+        await db.flush()
+    pairs = [
+        (k, v)
+        for k, v in request.query_params.multi_items()
+        if k not in ("view", "view_set", "offset") and not (k.startswith("col_") and k.endswith("_offset"))
+    ]
+    pairs.append(("view", view))
+    return redirect_to(f"{request.url.path}?{urlencode(pairs)}", status_code=303)
+
+
 @router.get("/projects/{project_key}/issues/", response_class=HTMLResponse)
 async def issues_list(  # noqa: PLR0913
     project_key: str,
@@ -223,10 +248,17 @@ async def issues_list(  # noqa: PLR0913
     sort: str = Query("created_at:desc"),
     offset: int = Query(0, ge=0),
     limit: int = Query(25, ge=1, le=100),
-    view: str = Query("list"),
+    view: str | None = Query(None),
+    view_set: str | None = Query(None),
     board_per_col: int = Query(10, ge=5, le=50),
 ) -> Response:
-    """Render the issue list page for a project (list and board views)."""
+    """Render the issue list page for a project (list and board views).
+
+    The view is ``view`` from the URL, else the reader's saved choice, else
+    List. The List/Board buttons send ``view_set``: the choice is saved for a
+    signed-in reader and the browser is sent to the same URL with that one
+    ``view`` and no ``view_set``. Opening a link with ``view`` saves nothing.
+    """
 
     if reader is None:
         return refuse_anonymous_web(request)
@@ -252,7 +284,9 @@ async def issues_list(  # noqa: PLR0913
             return refuse_anonymous_web(request)
         anon_can_view_wiki = await check_permission(user, project.id, Permission.VIEW_WIKI, db)
 
-    view = view if view in ("list", "board") else "list"
+    if view_set in ISSUE_LIST_VIEWS:
+        return await _switch_issue_list_view(request, db, user, view_set)
+    view = issue_list_view_for(user, view)
     query = IssueListQuery(
         status=status,
         tracker_id=tracker_id,
@@ -293,10 +327,11 @@ async def issues_list(  # noqa: PLR0913
         chips: dict[str, dict] = {}
         has_tags = False
     else:
-        current_query = list_query_string(params)
         saved_filters = []
+        # A saved filter holds no view, so its tab is active in either view.
+        current_query = list_query_string(params, drop=("view", "board_per_col"))
         for sf in await _saved_filter_svc.list_for_project(db, user, project.id):
-            sf_query = list_query_string(saved_filter_params(sf.filter_definition))
+            sf_query = list_query_string(saved_filter_params(sf.filter_definition), drop=("view", "board_per_col"))
             saved_filters.append({"name": sf.name, "query_string": sf_query, "active": sf_query == current_query})
         chips = await _filter_chips(db, project, user, params)
         # Suggestions are fetched while typing; the page only needs to know
@@ -344,8 +379,8 @@ async def issues_list(  # noqa: PLR0913
             "saved_filters": saved_filters,
             "filter_chips": chips,
             "has_tags": has_tags,
-            # Pagination keeps the filters (never the offset).
-            "list_query": list_query_string(params, drop=("limit", "view", "board_per_col")),
+            # Pagination keeps the filters and the view (never the offset).
+            "list_query": list_query_string(params, drop=("limit", "board_per_col")),
             "offset": offset,
             "limit": limit,
             "sort": sort,
