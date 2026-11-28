@@ -116,12 +116,18 @@ period, bundled and yours, newest first. The period in use right now is marked *
 Tools report model names in different shapes. Before matching, Specivo:
 
 1. lowers the case and trims spaces;
-2. drops provider prefixes such as `anthropic/`, `openai/`, `google/` or `models/`
-   (`Anthropic/Claude-Sonnet-4-5` becomes `claude-sonnet-4-5`);
+2. drops provider prefixes such as `anthropic/`, `openai/`, `google/` or `models/`, and router
+   prefixes such as `openrouter/`, `litellm/`, `opencode/` (OpenCode Zen) or `opencode-go/`
+   (the OpenCode Go plan) (`Anthropic/Claude-Sonnet-4-5` becomes `claude-sonnet-4-5`);
 3. looks for a model of that name, then for a model that lists it as an **alias**.
 
 Among the prices valid at the usage's time, an exact model name beats an alias, and a price you
 entered beats a bundled one. If nothing is valid then, the usage is **unpriced**.
+
+Usage that went through a router (OpenRouter, LiteLLM, OpenCode Zen or Go) is valued at the model
+owner's list price, the API-price equivalent. When several providers list the same model name and
+the name starts with its maker's name, the maker's price wins: `deepseek-v4-pro` gets DeepSeek's
+price, not a reseller's.
 
 ## Change a price
 
