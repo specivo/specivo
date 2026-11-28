@@ -23,20 +23,44 @@ attribution) are :class:`specivo.services.ai_usage_ingest_service.AiUsageIngestS
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
-from functools import cache
-from pathlib import Path
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import ValidationError as SchemaError
-from referencing import Registry, Resource
+from referencing import Registry
 
 from specivo.core.ai_usage import utc_midnight
+from specivo.core.ingest_contract import (
+    CLOCK_SKEW,
+    CONTRACTS_DIR,
+    MAX_AGE_DAYS,
+    MAX_JSON_DEPTH,
+    ContractSchemas,
+    Problem,
+    RecordRejectedError,
+    check_schema,
+    check_usage_date,
+    parse_instant,
+    strip_unknown,
+    too_deep,
+    unknown_fields_warning,
+)
+
+#: The helpers shared with the agent activity contract, re-exported for the callers of this module.
+__all__ = [
+    "CLOCK_SKEW",
+    "MAX_AGE_DAYS",
+    "MAX_JSON_DEPTH",
+    "Problem",
+    "RecordRejectedError",
+    "check_schema",
+    "strip_unknown",
+    "too_deep",
+    "unknown_fields_warning",
+]
 
 SCHEMA_V1 = "specivo.ai-usage.v1"
 #: Versions accepted in a batch's ``schema``, newest first. The server keeps
@@ -45,14 +69,8 @@ SUPPORTED_SCHEMAS: tuple[str, ...] = (SCHEMA_V1,)
 
 MAX_RECORDS = 500
 MAX_BYTES = 1024 * 1024
-#: Oldest ``usage_date`` accepted, in days before today (UTC).
-MAX_AGE_DAYS = 400
-#: How far ahead of the server's clock an instant or a day may be.
-CLOCK_SKEW = timedelta(minutes=10)
-#: Deepest nesting of objects and arrays a body may have (a valid one has 4).
-MAX_JSON_DEPTH = 16
 
-SCHEMA_DIR = Path(__file__).resolve().parent.parent / "data" / "contracts" / "ai-usage" / "v1"
+SCHEMA_DIR = CONTRACTS_DIR / "ai-usage" / "v1"
 SCHEMA_ID_BASE = "https://specivo.io/schemas/ai-usage/v1/"
 
 #: ``attribution.issue_ref_source`` → ``attribution_method`` of the issue it names.
@@ -84,178 +102,25 @@ ACTIVE_SPAN_MARGIN = timedelta(hours=24)
 # ---------------------------------------------------------------------------
 
 
-@cache
+_SCHEMAS = ContractSchemas(SCHEMA_DIR)
+
+
 def schemas() -> dict[str, dict[str, Any]]:
     """The request schemas by file name."""
-    return {path.name: json.loads(path.read_text()) for path in sorted(SCHEMA_DIR.glob("*.schema.json"))}
+    return _SCHEMAS.by_name
 
 
-@cache
 def schema_registry() -> Registry[Any]:
     """A registry holding every schema under its ``$id``, for ``$ref`` resolution."""
-    resources = [(schema["$id"], Resource.from_contents(schema)) for schema in schemas().values()]
-    return Registry().with_resources(resources)
+    return _SCHEMAS.registry
 
 
-@cache
 def record_validator() -> Draft202012Validator:
-    return Draft202012Validator(schemas()["record.schema.json"], registry=schema_registry())
+    return _SCHEMAS.record
 
 
-@cache
 def batch_validator() -> Draft202012Validator:
-    return Draft202012Validator(schemas()["batch.schema.json"], registry=schema_registry())
-
-
-# ---------------------------------------------------------------------------
-# Problems
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class Problem:
-    """A warning or an error about one record (or the batch): a code, a message and a field path."""
-
-    code: str
-    message: str
-    field: str | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"code": self.code, "message": self.message, "field": self.field}
-
-
-class RecordRejectedError(Exception):
-    """A record the server refuses; carries the :class:`Problem`."""
-
-    def __init__(self, code: str, message: str, field: str | None = None) -> None:
-        super().__init__(message)
-        self.problem = Problem(code, message, field)
-
-
-def _path(parts: Any) -> str | None:
-    text = ".".join(str(part) for part in parts)
-    return text or None
-
-
-def _extra_properties(error: SchemaError) -> list[str]:
-    instance = error.instance if isinstance(error.instance, Mapping) else {}
-    declared = error.schema.get("properties", {}) if isinstance(error.schema, Mapping) else {}
-    return sorted(str(name) for name in instance if name not in declared)
-
-
-def _message(error: SchemaError) -> str:
-    """A schema error as a short sentence; the offending value is never echoed for long strings."""
-    where = _path(error.absolute_path) or "the record"
-    validator = error.validator
-    if validator == "required":
-        return error.message.replace("is a required property", "is required")
-    if validator == "pattern" or validator == "format":
-        return f"{where} does not have the expected format"
-    if validator in ("maxLength", "minLength"):
-        bound = "at most" if validator == "maxLength" else "at least"
-        return f"{where} must be {bound} {error.validator_value} characters long"
-    if validator in ("minimum", "maximum"):
-        return f"{where} must be {'at least' if validator == 'minimum' else 'at most'} {error.validator_value}"
-    if validator in ("maxItems", "minItems"):
-        return f"{where} must have {'at most' if validator == 'maxItems' else 'at least'} {error.validator_value} items"
-    if validator == "type":
-        return f"{where} must be of type {error.validator_value}"
-    if validator in ("enum", "const"):
-        return f"{where} must be one of the values the contract defines"
-    return f"{where} is not valid"
-
-
-def _matching_branch(error: SchemaError) -> list[SchemaError] | None:
-    """The errors of the one ``anyOf`` branch whose type the value has (the object, not the null).
-
-    ``None`` when no branch, or more than one, matches the value's type.
-    """
-    branches: dict[Any, list[SchemaError]] = {}
-    for sub in error.context or []:
-        branches.setdefault(sub.relative_schema_path[0], []).append(sub)
-    typed = [
-        errors
-        for errors in branches.values()
-        if not any(e.validator in ("type", "const", "enum") and not e.relative_path for e in errors)
-    ]
-    return typed[0] if len(typed) == 1 else None
-
-
-def _sorted(errors: Any) -> list[SchemaError]:
-    return sorted(errors, key=lambda e: [str(p) for p in e.absolute_path])
-
-
-def check_schema(
-    validator: Draft202012Validator, instance: Any, *, skip: Any = None
-) -> tuple[list[str], Problem | None]:
-    """Validate *instance*: the unknown properties found (dotted paths, sorted), and the first other error.
-
-    Unknown properties are collected inside nullable objects too (``anyOf``
-    with ``null``). *skip* is a predicate over an error's absolute path;
-    errors it accepts are ignored (the batch check leaves the records to the
-    per-record check).
-    """
-    unknown: list[str] = []
-    first: SchemaError | None = None
-    pending = _sorted(validator.iter_errors(instance))
-    while pending:
-        error = pending.pop(0)
-        if skip is not None and skip(list(error.absolute_path)):
-            continue
-        if error.validator == "additionalProperties":
-            prefix = _path(error.absolute_path)
-            unknown.extend(f"{prefix}.{name}" if prefix else name for name in _extra_properties(error))
-            continue
-        if error.validator in ("anyOf", "oneOf"):
-            branch = _matching_branch(error)
-            if branch is not None:
-                pending = _sorted([*branch, *pending])
-                continue
-        if first is None:
-            first = error
-    problem = None
-    if first is not None:
-        problem = Problem("invalid_record", _message(first), _path(first.absolute_path))
-    return sorted(unknown), problem
-
-
-def strip_unknown(value: Any, unknown: list[str]) -> Any:
-    """A copy of *value* without the properties at the dotted paths *unknown*."""
-    if not unknown:
-        return value
-    result = json.loads(json.dumps(value))
-    for dotted in unknown:
-        *parents, name = dotted.split(".")
-        node: Any = result
-        for part in parents:
-            node = node[int(part)] if isinstance(node, list) else node.get(part)
-            if node is None:
-                break
-        if isinstance(node, dict):
-            node.pop(name, None)
-    return result
-
-
-def unknown_fields_warning(unknown: list[str]) -> Problem:
-    names = ", ".join(unknown[:10]) + (" and more" if len(unknown) > 10 else "")
-    return Problem("unknown_fields", f"Ignored properties this server does not know: {names}", unknown[0])
-
-
-def too_deep(value: Any, limit: int = MAX_JSON_DEPTH) -> bool:
-    """Whether *value* nests objects and arrays deeper than *limit* (checked without recursion)."""
-    stack: list[tuple[Any, int]] = [(value, 1)]
-    while stack:
-        item, depth = stack.pop()
-        if isinstance(item, dict):
-            children: Any = item.values()
-        elif isinstance(item, list):
-            children = item
-        else:
-            continue
-        if depth > limit:
-            return True
-        stack.extend((child, depth + 1) for child in children)
-    return False
+    return _SCHEMAS.batch
 
 
 # ---------------------------------------------------------------------------
@@ -338,16 +203,6 @@ class IngestRecord:
     active_time: ActiveTime | None = None
 
 
-def _instant(value: str | None, name: str) -> datetime | None:
-    if value is None:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        raise RecordRejectedError("invalid_record", f"{name} is not a valid timestamp", name) from None
-    return parsed.astimezone(UTC)
-
-
 def _clean(value: Any) -> str | None:
     if value is None:
         return None
@@ -356,7 +211,7 @@ def _clean(value: Any) -> str | None:
 
 
 def _span_instant(value: Any) -> datetime:
-    parsed = _instant(value, "active_spans") if isinstance(value, str) else None
+    parsed = parse_instant(value, "active_spans") if isinstance(value, str) else None
     if parsed is None:
         raise RecordRejectedError("invalid_record", "active_spans must hold timestamps", "active_spans")
     return parsed
@@ -420,22 +275,12 @@ def parse_record(raw: Mapping[str, Any], now: datetime) -> IngestRecord:
 
     Raises :class:`RecordRejectedError` (``invalid_record``) on the first broken rule.
     """
-    try:
-        usage_date = date.fromisoformat(raw["usage_date"])
-    except ValueError:
-        raise RecordRejectedError("invalid_record", "usage_date is not a valid date", "usage_date") from None
-    today = now.astimezone(UTC).date()
-    if usage_date > (now + CLOCK_SKEW).astimezone(UTC).date():
-        raise RecordRejectedError("invalid_record", "usage_date must not be in the future (UTC)", "usage_date")
-    if usage_date < today - timedelta(days=MAX_AGE_DAYS):
-        raise RecordRejectedError(
-            "invalid_record", f"usage_date must not be more than {MAX_AGE_DAYS} days ago", "usage_date"
-        )
+    usage_date = check_usage_date(raw["usage_date"], now)
 
     day_start = utc_midnight(usage_date)
     day_end = day_start + timedelta(days=1)
-    started = _instant(raw.get("started_at"), "started_at")
-    ended = _instant(raw.get("ended_at"), "ended_at")
+    started = parse_instant(raw.get("started_at"), "started_at")
+    ended = parse_instant(raw.get("ended_at"), "ended_at")
     latest = now + CLOCK_SKEW
     if started is not None:
         if not day_start <= started < day_end:

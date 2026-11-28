@@ -14,12 +14,12 @@ without the trailing slash: reporters post to the contract's URL as written.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
 
+from specivo.api.v1.ingest_common import read_body, read_envelope
 from specivo.core.ai_usage_ingest import (
     ISSUE_REF_METHODS,
     MAX_AGE_DAYS,
@@ -28,13 +28,9 @@ from specivo.core.ai_usage_ingest import (
     OPTIONAL_FIELDS,
     SUPPORTED_SCHEMAS,
     batch_validator,
-    check_schema,
-    too_deep,
-    unknown_fields_warning,
 )
 from specivo.core.config import get_settings
 from specivo.core.database import DbSession
-from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import enforce_rate_limit
 from specivo.core.security import get_current_user
 from specivo.core.utils import utcnow
@@ -64,35 +60,9 @@ _BATCH_BODY: dict[str, Any] = {
 }
 
 
-def _too_large(message: str) -> AppError:
-    return AppError(code="batch_too_large", message=message, status_code=413)
-
-
-def _bad_batch(message: str, field: str | None = None, code: str = "invalid_batch") -> AppError:
-    return AppError(code=code, message=message, status_code=400, field=field)
-
-
 async def _rate_limit(request: Request, response: Response, user: User) -> None:
     limit = get_settings().ai_usage_ingest_rate_limit_per_minute
     await enforce_rate_limit(request, response, "ai_usage_ingest", limit, 60, identifier=f"user:{user.id}")
-
-
-async def _read_body(request: Request) -> bytes:
-    declared = request.headers.get("content-length")
-    if declared is not None:
-        try:
-            if int(declared) > MAX_BYTES:
-                raise _too_large(f"The body is larger than {MAX_BYTES} bytes")
-        except ValueError:
-            raise _bad_batch("Invalid Content-Length") from None
-    chunks: list[bytes] = []
-    size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > MAX_BYTES:
-            raise _too_large(f"The body is larger than {MAX_BYTES} bytes")
-        chunks.append(chunk)
-    return b"".join(chunks)
 
 
 @router.get("/ingest", response_model=AiUsageIngestInfoOut, include_in_schema=False)
@@ -144,45 +114,18 @@ async def ingest(
     Authorization, attribution and costs are per record; see the contract.
     """
     await _rate_limit(request, response, current_user)
-    raw = await _read_body(request)
-    try:
-        body = json.loads(raw)
-    except ValueError, UnicodeDecodeError, RecursionError:
-        raise _bad_batch("The body is not valid JSON", code="invalid_json") from None
-    if too_deep(body):
-        raise _bad_batch("The body is nested too deeply")
-    if not isinstance(body, dict):
-        raise _bad_batch("The body must be a JSON object")
-
-    schema = body.get("schema")
-    if not isinstance(schema, str):
-        raise _bad_batch("schema is required", "schema")
-    if schema not in SUPPORTED_SCHEMAS:
-        raise AppError(
-            code="unsupported_schema",
-            message=f"Unsupported schema {schema[:100]!r}; this server accepts {', '.join(SUPPORTED_SCHEMAS)}",
-            status_code=400,
-            field="schema",
-            details={"supported": list(SUPPORTED_SCHEMAS)},
-        )
-    sent = body.get("records")
-    if isinstance(sent, list) and len(sent) > MAX_RECORDS:
-        raise _too_large(f"A batch holds at most {MAX_RECORDS} records")
-
-    # The envelope against the batch schema; the records are checked one by one.
-    unknown, problem = check_schema(batch_validator(), body, skip=lambda path: len(path) >= 2 and path[0] == "records")
-    if problem is not None:
-        raise _bad_batch(problem.message.replace("the record", "the batch"), problem.field)
-    batch_warnings = [unknown_fields_warning(unknown)] if unknown else []
-
-    client = body["client"]
-    records: list[Any] = body["records"]  # an array: the batch schema checked it
+    envelope = read_envelope(
+        await read_body(request, MAX_BYTES),
+        supported=SUPPORTED_SCHEMAS,
+        max_records=MAX_RECORDS,
+        validator=batch_validator(),
+    )
     results = await _service.ingest(
         db,
         current_user,
-        records,
-        client_name=client["name"].strip() or None,
-        client_version=(client.get("version") or "").strip() or None,
+        envelope.records,
+        client_name=envelope.client_name,
+        client_version=envelope.client_version,
         api_key_id=getattr(request.state, "api_key_id", None),
         request=request,
     )
@@ -191,10 +134,10 @@ async def ingest(
         summary[result.status] += 1
     return AiUsageIngestOut.model_validate(
         {
-            "schema": schema,
+            "schema": envelope.schema,
             "server_time": utcnow(),
             "summary": summary,
             "results": [result.as_dict() for result in results],
-            "warnings": [w.as_dict() for w in batch_warnings],
+            "warnings": [w.as_dict() for w in envelope.warnings],
         }
     )
