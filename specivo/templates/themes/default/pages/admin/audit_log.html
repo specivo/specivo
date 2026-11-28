@@ -107,6 +107,7 @@
           <td>
             <code class="sp-audit-code">{{ row.event_type }}</code>
             {% if row.from_agent %}<span class="sp-badge-info">MCP</span>{% endif %}
+            {% if row.from_api %}<span class="sp-badge-info">API</span>{% endif %}
             {% if row.category %}<div class="sp-audit-sub">{{ row.category }}</div>{% endif %}
           </td>
           <td>
@@ -120,7 +121,8 @@
             {% else %}<span class="sp-audit-missing">&mdash;</span>{% endif %}
           </td>
           <td>
-            {% if row.resource_type %}{{ row.resource_type }}{% if row.resource_id is not none %} #{{ row.resource_id }}{% endif %}
+            {% if row.api_route %}<code class="sp-audit-code">{{ row.api_route }}</code>
+            {% elif row.resource_type %}{{ row.resource_type }}{% if row.resource_id is not none %} #{{ row.resource_id }}{% endif %}
             {% elif row.permission %}{{ row.permission }}
             {% else %}<span class="sp-audit-missing">&mdash;</span>{% endif %}
           </td>

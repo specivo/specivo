@@ -26,7 +26,7 @@ class AgentSession(Base, TimestampMixin):
     itself, starting a timer on it). It is an attribution hint for AI usage
     ingest, not a permission.
 
-    ``tool_call_count`` counts the MCP tool calls written to the security
+    ``tool_call_count`` counts the MCP tool calls and REST writes of the session's key written to the security
     audit log for this session (``security_audit_logs.agent_session_id``), so
     the session list needs no join to the partitioned audit table.
 

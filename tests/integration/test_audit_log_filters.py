@@ -395,3 +395,38 @@ async def test_filter_by_key_of_a_deleted_or_renamed_project(
     assert "No project has this key." in unknown
     assert 'value="AFLNEVER"' in unknown
     assert 'aria-describedby="sp-audit-project-nomatch"' in unknown
+
+
+async def test_api_request_rows_show_in_their_category_with_the_route(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    admin = await _bangkok_admin(client, db_session, "api_rows_admin")
+    now = datetime.now(UTC)
+    db_session.add_all(
+        [
+            _row(
+                AuditEvent.API_REQUEST,
+                at=now,
+                details={
+                    "source": "rest",
+                    "method": "PATCH",
+                    "route": "/api/v1/issues/{issue_ref}/",
+                    "status": 404,
+                    "params": {"issue_ref": "ACME-1"},
+                },
+            ),
+            _row(AuditEvent.API_KEY_USED, at=now, details={"source": "rest", "reads": 3, "routes": {}}),
+            _row(AuditEvent.LOGIN_SUCCESS, at=now, details={}),
+        ]
+    )
+    await db_session.commit()
+
+    page = await _page(admin, category="api_requests")
+    assert "PATCH /api/v1/issues/{issue_ref}/" in page
+    assert "api_key_used" in page
+    assert "login_success" not in page
+    assert ">API requests<" in page
+
+    only_writes = await _page(admin, event_type="api_request")
+    assert "PATCH /api/v1/issues/{issue_ref}/" in only_writes
+    assert "api_key_used" not in only_writes

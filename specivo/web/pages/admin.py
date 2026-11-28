@@ -1123,7 +1123,17 @@ def audit_category_labels() -> dict[AuditCategory, str]:
         AuditCategory.PROVISIONING: _("Provisioning"),
         AuditCategory.SESSIONS: _("Sessions"),
         AuditCategory.AI_USAGE: _("AI usage"),
+        AuditCategory.API_REQUESTS: _("API requests"),
     }
+
+
+def _api_route_label(details: dict) -> str | None:
+    """``METHOD /route/template`` of a REST request row, shown in the Resource column."""
+    route = details.get("route")
+    if not isinstance(route, str) or not route:
+        return None
+    method = details.get("method")
+    return f"{method} {route}" if isinstance(method, str) and method else route
 
 
 def _viewer_zone(user: User) -> ZoneInfo:
@@ -1399,6 +1409,10 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
                     "user_agent": item.user_agent,
                     "request_id": item.request_id,
                     "from_agent": (item.details or {}).get("source") == "mcp",
+                    "from_api": item.event_type in (AuditEvent.API_REQUEST, AuditEvent.API_KEY_USED),
+                    "api_route": _api_route_label(item.details or {})
+                    if item.event_type == AuditEvent.API_REQUEST
+                    else None,
                     # Rendered escaped in a <pre>, never as Markdown or HTML.
                     "details_json": json.dumps(item.details or {}, indent=2, ensure_ascii=False, sort_keys=True),
                 }

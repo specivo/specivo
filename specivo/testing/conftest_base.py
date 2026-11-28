@@ -188,6 +188,14 @@ async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) 
     except Exception:  # noqa: BLE001, S110
         pass
 
+    # Read windows of the REST request audit live in the process; drop them with the rows.
+    try:
+        from specivo.core.api_audit import _reset_for_tests as _reset_api_audit
+
+        _reset_api_audit()
+    except Exception:  # noqa: BLE001, S110
+        pass
+
     # Flush Redis state between tests
     try:
         import specivo.core.redis as _redis_module

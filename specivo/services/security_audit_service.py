@@ -335,6 +335,14 @@ class AuditEvent(StrEnum):
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
     # are written at most once a minute per client address.
     HERMES_EVENT_REJECTED = "hermes_event_rejected"
+    # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
+    # bearer token, refused ones included: ``method``, the route template (never the raw
+    # path or query), ``status``, the key's id and name. Written by
+    # :mod:`specivo.core.api_audit`.
+    API_REQUEST = "api_request"
+    # The reads (GET, HEAD) a key or token made in one five-minute window, as one row:
+    # ``reads`` and the ``routes`` it read, with how often.
+    API_KEY_USED = "api_key_used"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -445,6 +453,7 @@ class AuditCategory(StrEnum):
     PROVISIONING = "provisioning"
     SESSIONS = "sessions"
     AI_USAGE = "ai_usage"
+    API_REQUESTS = "api_requests"
 
 
 #: The category of each event. "Agents" holds the events only MCP tools and the
@@ -652,6 +661,13 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AI_SPEND_BUDGET_ALERT_SENT,
         ],
         AuditCategory.AI_USAGE,
+    ),
+    **dict.fromkeys(
+        [
+            AuditEvent.API_REQUEST,
+            AuditEvent.API_KEY_USED,
+        ],
+        AuditCategory.API_REQUESTS,
     ),
 }
 

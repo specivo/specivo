@@ -625,6 +625,13 @@ async def authenticate_request(
 
         await activate_api_key_scope(db, api_key)
         request.state.api_key_id = api_key.id
+        # Who made the call, for the REST request audit (specivo.core.api_audit).
+        request.state.api_audit_actor = {
+            "auth": "api_key",
+            "user_id": user.id,
+            "api_key_id": api_key.id,
+            "api_key_name": api_key.name,
+        }
 
         await _track_agent_session(request, db, api_key.id, user.id)
 
@@ -649,6 +656,10 @@ async def authenticate_request(
             raise
         await _log_auth_failure(db, "invalid_jwt", request)
         raise
+
+    if not from_cookie:
+        # A bearer token (not a browser session): audited like an API key.
+        request.state.api_audit_actor = {"auth": "token", "user_id": user.id}
 
     if enforce_password_change:
         _enforce_password_change(user, request)
