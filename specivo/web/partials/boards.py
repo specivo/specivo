@@ -37,6 +37,7 @@ from specivo.services.issue_service import IssueService
 from specivo.web.boards import (
     IssueListQuery,
     board_context,
+    board_moves,
     change_chips,
     live_query,
     parse_changed_ids,
@@ -141,6 +142,7 @@ async def project_board_fragment(  # noqa: PLR0913
             lane_path=project_lane_path(project.key),
             query=live_query(request.query_params),
             chips=chips,
+            moves=await board_moves(db, user, project.id, board_lanes),
         ),
         **project_board_empty(user.is_anonymous),
     }
@@ -188,6 +190,7 @@ async def project_board_lane(  # noqa: PLR0913
             board_per_col=board_per_col,
             lane_path=project_lane_path(project.key),
             query=board_query,
+            moves=await board_moves(db, user, project.id, board_lanes),
         ),
     }
     back_query = urlencode([(k, v) for k, v in parse_qsl(board_query, keep_blank_values=True) if k != "view"])
@@ -247,6 +250,7 @@ async def sprint_board_lane(
             board_per_col=board_per_col,
             lane_path=sprint_lane_path(project.key, sprint.id),
             query=board_query,
+            moves=await board_moves(db, user, project.id, board_lanes),
         ),
     }
     board_url = f"/projects/{project.key}/sprints/{sprint.id}/board/" + (f"?{board_query}" if board_query else "")

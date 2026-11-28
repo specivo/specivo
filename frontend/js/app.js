@@ -26,6 +26,7 @@ import { initSpendDrill } from './modules/spend-drill';
 import { initIssueAiUsage } from './modules/issue-ai-usage';
 import { initLinkGraphLoader } from './modules/link-graph-loader';
 import { initBoardLanes } from './modules/board-lanes';
+import { initBoardDnd } from './modules/board-dnd';
 
 document.addEventListener('DOMContentLoaded', function () {
     initCsrf();
@@ -47,4 +48,5 @@ document.addEventListener('DOMContentLoaded', function () {
     initIssueAiUsage();
     initLinkGraphLoader();
     initBoardLanes();
+    initBoardDnd();
 });

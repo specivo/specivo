@@ -153,6 +153,9 @@ export function liveBoard() {
         _inFlight: false,
         _again: false,
         _ids: null,           // ids of every issue on the board (all column pages)
+        _dragging: false,     // a card is being dragged, or its "Move to" menu is open (board-dnd.js)
+        _own: null,           // issue ids the reader is moving here: their echo is not a remote change
+        _stale: false,        // the reader moved a card: the next refresh must happen, whatever else
         _offs: [],
         _highlightTimer: null,
 
@@ -166,7 +169,9 @@ export function liveBoard() {
             this._sprintId = el.dataset.sprintId || null;
             this.announceEnabled = el.dataset.announce !== 'false';
             this._pending = new Map();
+            this._own = new Set();
             this.readIds();
+            this.watchMoves(el);
 
             var rt = window.spRealtime;
             if (!rt || !this._topic || !this._url) return;
@@ -190,6 +195,51 @@ export function liveBoard() {
             clearTimeout(this._highlightTimer);
             this._offs.forEach(function (off) { off(); });
             this._offs = [];
+        },
+
+        /** Drag and drop on this board (modules/board-dnd.js) talks to us through DOM events. */
+        watchMoves(el) {
+            var self = this;
+            var onDrag = function (e) {
+                self._dragging = !!(e.detail && e.detail.active);
+                if (self._dragging) {
+                    self.hold();
+                    return;
+                }
+                // A touch drag leaves no pointer over the board: release unless the reader is still in it.
+                var content = self.content();
+                var inside = content && (content.matches(':hover') || content.contains(document.activeElement));
+                if (!inside) self.becameIdle();
+                else if (self.pendingCount > 0 || self._quiet || self._stale) self.schedule();
+            };
+            var onMove = function (e) {
+                var d = e.detail || {};
+                var id = d.issueId === undefined ? null : String(d.issueId);
+                if (id === null) return;
+                if (d.phase === 'start') {
+                    self._own.add(id);
+                    return;
+                }
+                if (d.ok || d.refresh) {
+                    // The server's board: counts, pagers, the card's new lane page. Sticky, so a
+                    // refresh already in flight (older than the move) or a new drag cannot lose it.
+                    self._stale = true;
+                    if (self._inFlight) {
+                        // That response predates the move: drop it and fetch again.
+                        self._version++;
+                        self._inFlight = false;
+                        self._again = false;
+                    }
+                    self.refresh(true);
+                }
+                if (!d.ok) self._own.delete(id);
+            };
+            el.addEventListener('sp-board-drag', onDrag);
+            el.addEventListener('sp-board-move', onMove);
+            this._offs.push(function () {
+                el.removeEventListener('sp-board-drag', onDrag);
+                el.removeEventListener('sp-board-move', onMove);
+            });
         },
 
         get hasPending() { return this.pillShown && this.pendingCount > 0; },
@@ -227,6 +277,12 @@ export function liveBoard() {
             var self = this;
             if (!isRelevant(event, {sprintId: this._sprintId, hasCard: function (id) { return self.hasCard(id); }})) return;
             var p = event.payload || {};
+            if (event.type === 'issue.updated' && p.issue_id !== null && p.issue_id !== undefined &&
+                    this._own.has(String(p.issue_id)) && sameId(p.actor_id, this._userId)) {
+                // The echo of the reader's own move on this board: the refresh after it covers it.
+                this._own.delete(String(p.issue_id));
+                return;
+            }
             if (event.type === 'project.changed') {
                 this._bulk += Math.max(1, parseInt(p.count, 10) || 1);
             } else if (p.issue_id !== null && p.issue_id !== undefined) {
@@ -250,6 +306,11 @@ export function liveBoard() {
 
         decide() {
             this._debounce = null;
+            if (this._stale && !this._dragging) {
+                // The reader's own move: show the server's board now, even under the pointer.
+                this.refresh(true);
+                return;
+            }
             if (this.pendingCount === 0) {
                 // Only a resync: refetch quietly once the board is free.
                 if (this._quiet && !this._held) this.refresh();
@@ -295,7 +356,7 @@ export function liveBoard() {
                 if (self._held) return;
                 // A large batch waits for the click; a small one or a resync applies now.
                 if (self.pendingCount > PILL_THRESHOLD) return;
-                if (self.pendingCount > 0 || self._quiet) self.refresh();
+                if (self.pendingCount > 0 || self._quiet || self._stale) self.refresh();
             }, IDLE_MS);
         },
 
@@ -368,7 +429,7 @@ export function liveBoard() {
                 if (this.pendingCount > 0) this.pillShown = true;
                 return;
             }
-            if (this._held && !confirmed) {
+            if (this._dragging || (this._held && !confirmed)) {
                 // The pointer or focus came into the board while the request ran:
                 // nothing moves under it; the batch waits behind the pill.
                 this.requeue(pending, bulk, quiet);
@@ -404,6 +465,9 @@ export function liveBoard() {
             // htmx does not watch the DOM: wire the new lane pagers (hx-get) in.
             if (window.htmx) window.htmx.process(content);
             this.readIds();
+            this._stale = false;
+            this._own.clear();
+            this._root.dispatchEvent(new CustomEvent('sp-board-swapped'));
 
             var board = content.querySelector('.kanban-board');
             if (board && left) board.scrollTo({left: left, behavior: 'instant'});

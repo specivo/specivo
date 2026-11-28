@@ -42,6 +42,7 @@ from specivo.services.version_service import picker_order
 from specivo.web.boards import (
     IssueListQuery,
     board_context,
+    board_moves,
     live_config,
     live_query,
     parse_lane_pages,
@@ -361,6 +362,7 @@ async def issues_list(  # noqa: PLR0913
                 lane_path=project_lane_path(project.key),
                 query=live_query(request.query_params),
                 page_path=f"/projects/{project.key}/issues/" if anonymous else None,
+                moves=await board_moves(db, user, project.id, board_lanes),
             ),
             **project_board_empty(anonymous),
             "live": live_config(
@@ -790,8 +792,13 @@ async def issue_edit_form(
     user: WebUser,
     reader_issue: IssueForReader,
     db: AsyncSession = DB_SESSION,
+    status_id: int | None = Query(None),
 ) -> Response:
-    """Render the issue edit form."""
+    """Render the issue edit form.
+
+    ``status_id`` preselects a status: the board sends a card here when the
+    status it was dropped on needs fields the issue does not have yet.
+    """
     project, issue = reader_issue
     if redirect := _retired_ref_redirect(request, issue_ref, issue, "edit/"):
         return redirect
@@ -834,6 +841,11 @@ async def issue_edit_form(
             "metadata_schemas_data": metadata_schemas_data,
             "issue_metadata": issue.issue_metadata or {},
             "issue_tags": issue_tags,
+            "preselect_status_id": (
+                status_id
+                if status_id != issue.status_id and any(s.id == status_id for s in lookups["statuses"])
+                else None
+            ),
             **lookups,
         },
     )

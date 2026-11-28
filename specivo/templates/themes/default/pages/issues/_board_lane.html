@@ -51,7 +51,10 @@
   <div class="kanban-cards">
     {% for issue in col_issues %}
     {% set chip = board_chips.get(issue.id) %}
-    <a href="{{ base }}/issue/{{ issue.display_key }}/" class="kanban-card" data-issue-id="{{ issue.id }}"{% if chip %} data-live-announce="{{ chip.announce }}"{% endif %}>
+    {% set targets = board_moves.get(issue.id) if board_moves is defined and board_moves else none %}
+    <div class="kanban-item">
+    <a href="{{ base }}/issue/{{ issue.display_key }}/" class="kanban-card{% if targets %} kanban-card-movable{% endif %}" data-issue-id="{{ issue.id }}"{% if chip %} data-live-announce="{{ chip.announce }}"{% endif %}{% if targets %}
+       data-issue-key="{{ issue.display_key }}" data-lock-version="{{ issue.lock_version }}" data-allowed="{{ targets | join(',') }}"{% endif %}>
       <div class="kanban-card-key">
         {{ issue.display_key }}
         {{ tracker_badge(issue.tracker.name if issue.tracker else '') }}
@@ -65,6 +68,14 @@
         {% endif %}
       </div>
     </a>
+    {% if targets %}
+    {# The way to move a card without dragging (modules/board-dnd.js opens the menu of allowed lanes). #}
+    <button type="button" class="kanban-move-btn" data-move-for="{{ issue.id }}" aria-haspopup="menu" aria-expanded="false"
+            aria-label="{% trans key=issue.display_key %}Move %(key)s to…{% endtrans %}" title="{% trans %}Move to…{% endtrans %}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>
+    </button>
+    {% endif %}
+    </div>
     {% endfor %}
     {% if col_total == 0 %}
     <div class="kanban-empty">{% trans %}No issues{% endtrans %}</div>
