@@ -19,6 +19,31 @@
   {"label": issue.display_key}
 ]) }}
 
+{# Live indicator (liveIssue, signed-in readers only): someone else's change
+   to this issue shows a banner here or a pill above the activity list; the
+   page itself never changes under the reader. Without JavaScript or live
+   updates nothing below is shown and the page is exactly as before. #}
+<div class="sp-live-issue"{% if live %} x-data="liveIssue"
+     data-topic="{{ live.topic }}"
+     data-user-id="{{ user.id }}"
+     data-announce="{{ 'true' if live.announce else 'false' }}"
+     data-i18n='{{ live.i18n | tojson }}'{% endif %}>
+{% if live %}
+{% include "components/_live_status.html" %}
+<div class="sp-visually-hidden" aria-live="polite" x-text="liveAnnouncement"></div>
+<div class="sp-live-banner" data-testid="live-issue-changed" x-cloak x-show="liveChanged && !liveGone">
+  <svg class="sp-live-banner-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+  <span class="sp-live-banner-text">{% trans %}This issue was changed by someone else. Reload to see the latest version.{% endtrans %}</span>
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" @click="liveReload">{% trans %}Reload{% endtrans %}</button>
+</div>
+<div class="sp-live-banner sp-live-banner-gone" data-testid="live-issue-gone" x-cloak x-show="liveGone">
+  <svg class="sp-live-banner-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>
+  <span class="sp-live-banner-text">{% trans %}This issue is no longer available here.{% endtrans %}</span>
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" x-show="liveMoved" @click="liveReload">{% trans %}Reload{% endtrans %}</button>
+  <a class="sp-btn sp-btn-sm sp-btn-ghost" x-show="!liveMoved" href="{{ base }}{{ live.project_url }}">{% trans %}Go to the project{% endtrans %}</a>
+</div>
+{% endif %}
+
 <div class="issue-detail-layout">
   {# Main content #}
   <div>
@@ -329,7 +354,12 @@
         </div>
         {% endif %}
 
-        <div id="issue-activity"
+        {% if live %}
+        <div class="sp-live-pill-inline" x-cloak x-show="livePillShown">
+          <button type="button" class="sp-live-pill" data-testid="live-issue-pill" @click="liveShowPending" x-text="livePillText"></button>
+        </div>
+        {% endif %}
+        <div id="issue-activity"{% if live %} tabindex="-1"{% endif %}
              hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/activity/?activity_page={{ activity_page }}"
              hx-trigger="refresh-activity from:body"
              hx-swap="innerHTML">
@@ -672,5 +702,6 @@
   <div id="issue-sidebar">
     {% include "pages/issues/_sidebar.html" %}
   </div>
+</div>
 </div>
 {% endblock %}

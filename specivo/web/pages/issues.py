@@ -62,6 +62,7 @@ from specivo.web.deps import (
 )
 from specivo.web.deps import get_active_sprint_id as _get_active_sprint_id
 from specivo.web.issue_activity import activity_window
+from specivo.web.live_issue import live_issue_config
 from specivo.web.pages.issue_agents import can_view_agents
 from specivo.web.thread_tree import build_thread_tree
 
@@ -767,6 +768,8 @@ async def issue_detail(
             "active_sprint_id": counts.active_sprint_id,
             # What was typed into the Move card when it named no project (see move_issue_form).
             "move_error": move_error and not anonymous,
+            # The live indicator (pill, banner) for a signed-in reader; no query.
+            "live": live_issue_config(user, project, issue),
             **lookups,
         },
     )
