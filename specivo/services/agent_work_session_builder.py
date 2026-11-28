@@ -29,8 +29,11 @@ client session of the same account that worked on K around t: a usage entry
 of it on K that the reporter attributed from the agent's own marking calls
 (``agent_log``) whose span, widened by :data:`MARK_MATCH_SLACK_SECONDS`,
 contains t, or a work activity row of it anchored on K with a timeline
-segment within that slack of t. Matching is read side only: it decides what
-is shown together, never where usage is booked.
+segment within that slack of t. Sessions of one session tree (a parent and
+the children it spawned, :class:`SessionTree`) that explain one mark at once
+resolve to their lowest common ancestor; sessions of two trees block it.
+Matching is read side only: it decides what is shown together, never where
+usage is booked.
 
 A cleared activity record (no timeline, every count zero) names no work: a
 thread whose every record is cleared gets no row.
@@ -272,17 +275,14 @@ def _main_row(
         raise ValueError("A client session without sources has no main row")
     own = [w for w in windows if not w.shared]
     by_window = _newest_first(own, lambda w: (w.last_activity_at, w.id))
-    by_entry = _newest_first(entries, lambda e: (e.last, e.id))
     client = next((w for w in by_window if w.client_name), None)
     # Ended when every window ended (a session known only from the reporter has no end). A shared window
     # lives on for the next conversation: it says nothing about this one's end.
     ended = [w.ended_at for w in own]
     ended_at = max(e for e in ended if e is not None) if ended and None not in ended else None
-    tool_slug = by_entry[0].tool_slug if by_entry else (working[0].activity.tool_slug if working else None)
-    # The newest declaration of a parent wins, then the newest entry naming one.
-    parents = [w.parent_external_session_id for w in by_window if w.declared]
-    parents += [e.parent_session_id for e in by_entry]
-    parent = next((p for p in parents if p and p != external_session_id), None)
+    # Activity is placed only on entries, so a session without entries has no working activity either.
+    tool_slug = main_tool(entries)
+    parent = parent_ref(external_session_id, entries, windows)
     return RowPlan(
         thread=None,
         thread_kind=THREAD_MAIN,
@@ -297,6 +297,25 @@ def _main_row(
         agent_type=None,
         parent_external_session_id=parent,
     )
+
+
+def parent_ref(external_session_id: str, entries: Sequence[EntrySource], windows: Sequence[WindowSource]) -> str | None:
+    """The parent client session the sources of *external_session_id* name (the main row's).
+
+    The newest declaring window's declaration wins, then the newest entry
+    naming one. Matched windows declare nothing, so the answer is known
+    before matching.
+    """
+    declared = _newest_first((w for w in windows if w.declared), lambda w: (w.last_activity_at, w.id))
+    parents = [w.parent_external_session_id for w in declared]
+    parents += [e.parent_session_id for e in _newest_first(entries, lambda e: (e.last, e.id))]
+    return next((p for p in parents if p and p != external_session_id), None)
+
+
+def main_tool(entries: Sequence[EntrySource]) -> str | None:
+    """The AI tool of a client session's main row: the newest entry's."""
+    newest = _newest_first(entries, lambda e: (e.last, e.id))
+    return newest[0].tool_slug if newest else None
 
 
 def _subagent_rows(main: RowPlan, working: Sequence[_Placed]) -> dict[str, RowPlan]:
@@ -417,38 +436,117 @@ def other_tool(client_name: str | None, tool_slug: str | None, tool_prefixes: Se
     return window_tool is not None and not tool.startswith(window_tool)
 
 
+#: How many parents up a session tree is followed; deeper (or circular) chains are not trusted.
+MAX_TREE_DEPTH = 64
+
+
+@dataclass(frozen=True)
+class SessionTree:
+    """The parent each client session of one account names, and its AI tool, as far as they are known.
+
+    Read from the main rows (``parent_external_session_id``, ``tool_slug``),
+    with the rebuilding session's own values taken from its sources. A
+    session missing from *parents* has no known parent: the top of its own
+    tree until its row names one.
+    """
+
+    parents: Mapping[str, str | None] = field(default_factory=dict)
+    tools: Mapping[str, str | None] = field(default_factory=dict)
+
+    def chain(self, external_session_id: str) -> tuple[str, ...] | None:
+        """*external_session_id* and its ancestors, nearest first; ``None`` when the chain loops or is too deep."""
+        chain = [external_session_id]
+        while (parent := self.parents.get(chain[-1])) is not None:
+            if parent in chain or len(chain) >= MAX_TREE_DEPTH:
+                return None
+            chain.append(parent)
+        return tuple(chain)
+
+    def top(self, external_session_id: str) -> str:
+        """The tree *external_session_id* is in, named by its topmost known session (itself when untrusted)."""
+        chain = self.chain(external_session_id)
+        return chain[-1] if chain else external_session_id
+
+    def common_ancestor(self, sessions: Iterable[str]) -> str | None:
+        """The lowest session that is *sessions* or above each of them; ``None`` when they share no tree.
+
+        One session is its own answer. A parent and its child give the
+        parent, two siblings their parent. An untrusted chain, or chains
+        that do not agree on the answer, give ``None``.
+        """
+        unique = sorted(set(sessions))
+        if len(unique) == 1:
+            return unique[0]
+        chains = [self.chain(s) for s in unique]
+        if not chains or any(c is None for c in chains):
+            return None
+        sets = [set(c) for c in chains if c is not None]
+        common = set.intersection(*sets)
+        lowest = {next((s for s in c if s in common), None) for c in chains if c is not None}
+        return lowest.pop() if len(lowest) == 1 else None
+
+
 def match_windows(
     evidence: Iterable[MarkEvidence],
     client_names: Mapping[int, str | None],
     tool_prefixes: Sequence[str] = (),
+    tree: SessionTree | None = None,
 ) -> dict[int, WindowMatch]:
     """Which client sessions each window is matched to, from the evidence of its marks.
 
     A mark instant that exactly one client session explains matches that
-    session. One that two or more explain at once (two terminals on one
-    issue) matches none of them, and the window is not matched to any of
-    those sessions at all, whatever its other marks say: telling them apart
-    is not possible, and a wrong match is worse than none. A window whose
-    marks match different sessions at different times is matched to each
-    (several conversations over one connection). Evidence of another AI tool
-    than the window's client is ignored. Windows without a match are left out.
+    session. One that several sessions of one session *tree* explain at once
+    (a parent and the child it spawned, two siblings, sharing a connection)
+    matches their lowest common ancestor: the call came from that run, which
+    thread made it cannot be told. One that sessions of two or more trees
+    explain (two terminals on one issue) matches none of them, and the
+    window is not matched to any session of those trees at all, whatever its
+    other marks say: a wrong match is worse than none. The marks a window
+    matched to sessions of one tree all go to their lowest common ancestor;
+    a window whose marks match different trees at different times is matched
+    to one session of each (several conversations over one connection).
+    Evidence of another AI tool than the window's client is ignored. An
+    ancestor that only the tree names (no evidence of its own) must have a
+    main row whose tool is the window's client's: one without a row yet, or
+    of another tool, blocks its tree from the window like a mark of two
+    trees. Windows without a match are left out.
     """
+    tree = tree or SessionTree()
     explained: dict[tuple[int, int, datetime], set[str]] = {}
     for item in evidence:
         if other_tool(client_names.get(item.window_id), item.tool_slug, tool_prefixes):
             continue
         explained.setdefault((item.window_id, item.issue_id, item.at), set()).add(item.external_session_id)
-    unique: dict[int, dict[str, set[tuple[int, datetime]]]] = {}
-    ambiguous: dict[int, set[str]] = {}
+
+    def owner_of(window_id: int, sessions: set[str]) -> str | None:
+        owner = tree.common_ancestor(sessions)
+        if owner is None or owner in sessions:
+            return owner
+        # An ancestor only the tree names has no evidence of its own: it needs a row whose tool fits the window.
+        tool = tree.tools.get(owner)
+        if tool is None or other_tool(client_names.get(window_id), tool, tool_prefixes):
+            return None
+        return owner
+
+    resolved: dict[int, dict[str, dict[str, set[tuple[int, datetime]]]]] = {}
+    blocked: dict[int, set[str]] = {}
     for (window_id, issue_id, at), sessions in explained.items():
-        if len(sessions) == 1:
-            unique.setdefault(window_id, {}).setdefault(next(iter(sessions)), set()).add((issue_id, at))
-        else:
-            ambiguous.setdefault(window_id, set()).update(sessions)
+        tops = {tree.top(s) for s in sessions}
+        owner = owner_of(window_id, sessions) if len(tops) == 1 else None
+        if owner is None:
+            blocked.setdefault(window_id, set()).update(tops)
+            continue
+        by_owner = resolved.setdefault(window_id, {}).setdefault(tops.pop(), {})
+        by_owner.setdefault(owner, set()).add((issue_id, at))
     matches: dict[int, WindowMatch] = {}
-    for window_id, by_session in unique.items():
-        blocked = ambiguous.get(window_id, set())
-        kept = {s: frozenset(marks) for s, marks in by_session.items() if s not in blocked}
+    for window_id, by_tree in resolved.items():
+        kept: dict[str, frozenset[tuple[int, datetime]]] = {}
+        for top, by_owner in by_tree.items():
+            if top in blocked.get(window_id, set()):
+                continue
+            owner = owner_of(window_id, set(by_owner))
+            if owner is not None:
+                kept[owner] = frozenset(mark for marks in by_owner.values() for mark in marks)
         if kept:
             matches[window_id] = WindowMatch(kept)
     return matches
