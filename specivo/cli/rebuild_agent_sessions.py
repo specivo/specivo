@@ -19,8 +19,8 @@ batch and continues from there when started again (``--restart`` starts over);
 when it finishes it sets the version marker. Safe to re-run: a rebuild that
 finds nothing to change writes nothing.
 
-Exit status: 0 on success, 1 when some rebuilds failed, the run failed, or
-another writing run (this command or the task) holds the lock.
+Exit status: 0 on success, 1 when some rebuilds failed (twice) or the run
+failed, 75 when another writing run (this command or the task) holds the lock.
 
 Usage:
     python -m specivo.cli.rebuild_agent_sessions                       # dry run, counts only
@@ -42,6 +42,9 @@ from datetime import date
 from specivo.services.agent_work_session_backfill import DEFAULT_BATCH_SIZE, BackfillCounts
 
 logger = logging.getLogger("specivo.cli.rebuild_agent_sessions")
+
+#: Exit status when another writing run holds the lock (EX_TEMPFAIL: try again later).
+EXIT_BUSY = 75
 
 
 def summary_lines(counts: BackfillCounts, *, apply: bool) -> list[str]:
@@ -81,9 +84,9 @@ async def _resolve_user(login: str) -> int | None:
 
 async def _main(*, apply: bool, login: str | None, since: date | None, batch_size: int, restart: bool) -> int:
     from specivo.core.database import get_engine, get_session_factory
-    from specivo.core.locks import try_advisory_lock
-    from specivo.services.agent_work_session_backfill import BACKFILL_LOCK_NAMESPACE, backfill
+    from specivo.services.agent_work_session_backfill import backfill
     from specivo.services.agent_work_session_rebuilds import wait_for_hand_offs
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
 
     user_id: int | None = None
     if login:
@@ -106,25 +109,31 @@ async def _main(*, apply: bool, login: str | None, since: date | None, batch_siz
 
     factory = get_session_factory()
     if not apply:
+        if restart:
+            logger.warning("--restart only matters with --apply.")
         logger.info("Dry run over the agent sessions sources...")
         counts = await backfill(factory, user_id=user_id, since=since, batch_size=batch_size)
     else:
+        if restart and (user_id is not None or since is not None):
+            logger.warning("--restart is ignored: a run limited by --user or --since keeps no position.")
         logger.info("Building the agent sessions read model...")
-        async with try_advisory_lock(get_engine(), BACKFILL_LOCK_NAMESPACE, 0) as acquired:
-            if not acquired:
-                logger.error("Another backfill of the agent sessions (this command or the task) is in progress.")
-                return 1
-            counts = await backfill(
+        try:
+            result = await AgentWorkSessionService().backfill(
                 factory,
-                apply=True,
+                get_engine(),
+                batch=batch_size,
                 user_id=user_id,
                 since=since,
-                batch_size=batch_size,
                 restart=restart,
                 progress=progress,
             )
-        # Rebuilds of other client sessions a match change queued: hand them to the broker before exiting.
-        wait_for_hand_offs()
+        finally:
+            # Rebuilds of other client sessions a match change queued: hand them to the broker before exiting.
+            wait_for_hand_offs()
+        if result is None:
+            logger.error("Another backfill of the agent sessions (this command or the task) is in progress.")
+            return EXIT_BUSY
+        counts = result
     for line in summary_lines(counts, apply=apply):
         logger.info(line)
     return 1 if counts.failed else 0

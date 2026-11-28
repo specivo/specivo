@@ -10,6 +10,7 @@ resumes from its stored cursor after a crash, and a dry run writes nothing.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -538,6 +539,96 @@ async def test_rows_of_an_older_version_whose_sources_are_gone_are_removed(
     assert await _rows(db_session, world.agent, "awbf-gone") == {}
 
 
+async def test_webhook_windows_and_windows_with_marks_get_no_mark_from_their_issue(
+    db_session: AsyncSession, world: World
+) -> None:
+    webhook = await _old_window(db_session, world, issue=world.issues[0])
+    webhook.client_type = "webhook"
+    webhook.api_key_id = None
+    recent = await _old_window(db_session, world, issue=world.issues[1])
+    # Opened after the marks table existed: its issue is the current-issue hint, its marks are its own.
+    await AgentWorkSessionService().record_mark(db_session, recent.id, world.issues[2], at=T0)
+    await db_session.flush()
+
+    counts = await _apply(db_session)
+
+    assert counts.marks == 0
+    assert await db_session.get(AgentSessionMark, (webhook.id, world.issues[0].id)) is None
+    assert await db_session.get(AgentSessionMark, (recent.id, world.issues[1].id)) is None
+
+
+async def test_a_window_that_already_had_its_row_gets_the_link_of_its_new_mark(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _old_window(db_session, world, issue=world.issues[5])
+    await AgentWorkSessionService().open_connection_row(db_session, window)
+    row = await _origin(db_session, window)
+    assert row is not None and row.projection_version == PROJECTION_VERSION
+
+    counts = await _apply(db_session)
+
+    assert counts.marks == 1 and counts.windows == 1
+    assert await _linked_issues(db_session, [row.id]) == {world.issues[5].id}
+
+
+async def test_a_stale_connection_row_of_a_window_that_declared_an_id_since_goes_to_its_session(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _old_window(db_session, world, issue=None)
+    await AgentWorkSessionService().open_connection_row(db_session, window)
+    row = await _origin(db_session, window)
+    assert row is not None
+    row_id = row.id
+    await db_session.execute(update(AgentWorkSession).values(projection_version=0))
+    window.external_session_id = "awbf-late"
+    await db_session.flush()
+
+    counts = await _apply(db_session)
+
+    assert counts.failed == 0
+    rows = await _rows(db_session, world.agent, "awbf-late")
+    # The window's row became its declared session's main row, in place.
+    assert rows[None].id == row_id and rows[None].projection_version == PROJECTION_VERSION
+    assert await _count(db_session, AgentWorkSession) == 1
+
+
+async def test_a_failed_rebuild_is_retried_once_at_the_end(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _entry(db_session, world, world.issues[0], session_id="awbf-flaky")
+    await _entry(db_session, world, world.issues[1], session_id="awbf-broken")
+    real = AgentWorkSessionService.rebuild
+    calls: dict[str, int] = {}
+
+    async def flaky(self: Any, session: AsyncSession, user_id: int, external: str) -> Any:
+        calls[external] = calls.get(external, 0) + 1
+        if external == "awbf-broken" or calls[external] == 1:
+            raise RuntimeError("boom")
+        return await real(self, session, user_id, external)
+
+    monkeypatch.setattr(AgentWorkSessionService, "rebuild", flaky)
+    counts = await _apply(db_session)
+
+    assert calls == {"awbf-flaky": 2, "awbf-broken": 2}
+    assert counts.failed == 1 and counts.finished
+    assert set(await _rows(db_session, world.agent, "awbf-flaky")) == {None}
+    # The marker is set anyway: one bad session must not rerun the whole backfill on every start.
+    assert await stored_version(db_session) == PROJECTION_VERSION
+
+
+async def test_a_stored_cursor_of_the_wrong_shape_starts_its_step_over(db_session: AsyncSession, world: World) -> None:
+    await _entry(db_session, world, None, session_id="awbf-cursor")
+    db_session.add(
+        Setting(key=CURSOR_KEY, value=json.dumps({"version": PROJECTION_VERSION, "phase": "sessions", "after": ["x"]}))
+    )
+    await db_session.flush()
+    assert bf.Cursor.load("not json") == bf.Cursor()
+
+    counts = await _apply(db_session)
+
+    assert counts.finished and counts.sessions == 1
+
+
 # ---------------------------------------------------------------------------
 # Dry run, scope and marker
 # ---------------------------------------------------------------------------
@@ -637,15 +728,54 @@ async def test_a_failing_broker_never_fails_the_start(
 async def test_the_task_works_in_slices_until_the_marker_is_current(
     db_session: AsyncSession, db_engine: AsyncEngine, world: World
 ) -> None:
-    await _entry(db_session, world, world.issues[0])
+    await _entry(db_session, world, world.issues[0], session_id="awbf-slice-1")
+    await _entry(db_session, world, world.issues[1], session_id="awbf-slice-2")
     factory = _factory(db_session)
     await db_session.commit()
 
+    # Out of time at once: still one item per page, so every slice makes progress.
     assert await tasks.run_backfill_slice(db_engine, factory, 0) == "continue"
-    assert await _rows(db_session, world.agent) == {}
+    assert set(await _rows(db_session, world.agent, "awbf-slice-1")) == {None}
+    assert await _rows(db_session, world.agent, "awbf-slice-2") == {}
     assert await tasks.run_backfill_slice(db_engine, factory, 60) == "finished"
-    assert set(await _rows(db_session, world.agent)) == {None}
+    assert set(await _rows(db_session, world.agent, "awbf-slice-2")) == {None}
     assert await tasks.run_backfill_slice(db_engine, factory, 60) == "current"
+    from specivo.core.redis import get_redis
+
+    assert await (await get_redis()).ttl(bf.ENQUEUE_KEY) > 0  # each slice keeps the chain's key alive
+
+
+@pytest.mark.parametrize(
+    ("outcome", "errors", "expected"),
+    [
+        ("continue", 0, {"countdown": tasks.BACKFILL_NEXT_SLICE_SECONDS}),
+        ("busy", 0, {"countdown": tasks.BACKFILL_BUSY_RETRY_SECONDS}),
+        ("error", 1, {"countdown": 2 * tasks.BACKFILL_ERROR_RETRY_SECONDS, "kwargs": {"errors": 2}}),
+        ("error", tasks.BACKFILL_MAX_ERRORS - 1, None),
+        ("finished", 0, None),
+        ("current", 0, None),
+    ],
+)
+async def test_the_next_slice_is_queued_for_each_outcome(
+    monkeypatch: pytest.MonkeyPatch, outcome: str, errors: int, expected: dict[str, Any] | None
+) -> None:
+    queued: list[dict[str, Any]] = []
+
+    def record(**kw: Any) -> None:
+        kw.pop("retry")
+        queued.append(kw)
+
+    monkeypatch.setattr(tasks.backfill_agent_work_sessions, "apply_async", record)
+    tasks.queue_next_slice(outcome, errors)
+    assert queued == ([expected] if expected else [])
+
+
+async def test_a_failing_broker_never_breaks_the_slice(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(**_kw: Any) -> None:
+        raise ConnectionError("broker down")
+
+    monkeypatch.setattr(tasks.backfill_agent_work_sessions, "apply_async", broken)
+    tasks.queue_next_slice("continue", 0)
 
 
 async def test_the_task_waits_while_another_run_holds_the_lock(
@@ -689,6 +819,12 @@ async def test_the_command_line_dry_run_and_apply(
     assert "Client sessions rebuilt:          1" in caplog.text
     assert set(await _rows(db_session, world.agent)) == {None}
     assert await cli._main(apply=True, login="nobody-here", since=None, batch_size=500, restart=False) == 1
+    from specivo.core.locks import try_advisory_lock
+
+    async with try_advisory_lock(db_engine, bf.BACKFILL_LOCK_NAMESPACE, 0) as acquired:
+        assert acquired
+        busy = await cli._main(apply=True, login=None, since=None, batch_size=500, restart=False)
+    assert busy == cli.EXIT_BUSY
 
 
 async def test_the_parser_reads_every_option() -> None:

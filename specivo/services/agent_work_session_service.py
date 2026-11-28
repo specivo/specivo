@@ -90,7 +90,7 @@ from specivo.services.agent_work_session_builder import (
 from specivo.services.agent_work_session_rebuilds import queue_rebuild
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
     from specivo.services.agent_work_session_backfill import BackfillCounts
 
@@ -664,16 +664,27 @@ class AgentWorkSessionService:
     # ------------------------------------------------------------------
 
     async def backfill(
-        self, factory: async_sessionmaker[AsyncSession], *, batch: int = 500, **options: Any
-    ) -> BackfillCounts:
-        """Build the rows of the data stored before the read model existed, *batch* items per transaction.
+        self,
+        factory: async_sessionmaker[AsyncSession],
+        engine: AsyncEngine,
+        *,
+        batch: int = 500,
+        **options: Any,
+    ) -> BackfillCounts | None:
+        """Build the rows of the data stored before the read model existed, *batch* items per batch.
 
-        Safe to run again and resumable; see ``specivo.services.agent_work_session_backfill``
-        (``options``: ``user_id``, ``since``, ``restart``, ``deadline``, ``progress``).
+        Takes the backfill's advisory lock on *engine* first and returns ``None``
+        when another writing run holds it. Safe to run again and resumable; see
+        ``specivo.services.agent_work_session_backfill`` (``options``:
+        ``user_id``, ``since``, ``restart``, ``deadline``, ``progress``).
         """
-        from specivo.services.agent_work_session_backfill import backfill
+        from specivo.core.locks import try_advisory_lock
+        from specivo.services.agent_work_session_backfill import BACKFILL_LOCK_NAMESPACE, backfill
 
-        return await backfill(factory, apply=True, batch_size=batch, **options)
+        async with try_advisory_lock(engine, BACKFILL_LOCK_NAMESPACE, 0) as acquired:
+            if not acquired:
+                return None
+            return await backfill(factory, apply=True, batch_size=batch, **options)
 
 
 #: ``agent_work_activities`` columns the rebuild reads as numbers (the counters), for ``cleared``.

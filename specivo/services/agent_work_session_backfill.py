@@ -43,6 +43,7 @@ tells the list page to say that agent sessions are being rebuilt.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -54,6 +55,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Select, and_, delete, event, exists, func, literal, or_, select, text, true, tuple_, union
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import aliased
 
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_session import (
@@ -61,6 +64,7 @@ from specivo.models.agent_work_session import (
     AgentSessionMark,
     AgentWorkSession,
     AgentWorkSessionConnection,
+    AgentWorkSessionIssue,
 )
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
@@ -173,7 +177,18 @@ class Cursor:
         if not isinstance(data, dict) or data.get("version") != PROJECTION_VERSION or data.get("phase") not in PHASES:
             return cls()
         after = data.get("after")
-        return cls(data["phase"], after if isinstance(after, list) else None)
+        if after is not None and not _valid_after(data["phase"], after):
+            return cls(data["phase"])
+        return cls(data["phase"], after)
+
+
+def _valid_after(phase: str, after: Any) -> bool:
+    """Whether *after* has the shape *phase*'s keyset needs (a stored cursor is data, never trusted)."""
+    if not isinstance(after, list):
+        return False
+    if phase == "sessions":
+        return len(after) == 2 and isinstance(after[0], int) and isinstance(after[1], str)
+    return len(after) == 1 and isinstance(after[0], int)
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +211,7 @@ async def is_behind(session: AsyncSession) -> bool:
 
 
 async def read_model_rebuilding(session: AsyncSession) -> bool:
-    """Whether the list page should say "Agent sessions are being rebuilt" (the marker is behind).
+    """Whether the stored marker is behind: the flag the agent sessions list reads for its "being rebuilt" notice.
 
     One query until the marker is seen current, none after that in this process.
     """
@@ -217,7 +232,13 @@ def _forget_marker_cache() -> None:
 
 async def _set_setting(session: AsyncSession, key: str, value: str) -> None:
     stmt = pg_insert(Setting).values(key=key, value=value)
-    await session.execute(stmt.on_conflict_do_update(index_elements=["key"], set_={"value": value}))
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=["key"],
+            set_={"value": value},
+            where=Setting.value.is_distinct_from(stmt.excluded.value),
+        )
+    )
 
 
 async def _load_cursor(factory: async_sessionmaker[AsyncSession]) -> Cursor:
@@ -245,20 +266,33 @@ async def _finish(factory: async_sessionmaker[AsyncSession]) -> None:
 # Start-up hand-off
 # ---------------------------------------------------------------------------
 
-#: Redis key that makes the start-up hand-off happen once, whatever the number of web workers starting.
+#: Redis key that says a backfill chain is alive: set when one is queued, refreshed by every slice.
 ENQUEUE_KEY = "specivo:agent_work_sessions:backfill_enqueued"
-#: How long the start-up hand-off stays taken (restarts within it queue nothing).
+#: How long the key lives without a refresh: longer than a slice plus the busy retry, so a living chain
+#: always holds it, and a chain whose message was lost is queued again by the next check after it expires.
 ENQUEUE_KEY_SECONDS = 600
 
 
-async def enqueue_backfill_if_behind(session: AsyncSession) -> bool:
-    """Queue the backfill task once when the stored marker is behind; returns whether it was queued.
+async def keep_chain_alive() -> None:
+    """Refresh :data:`ENQUEUE_KEY` (a backfill slice is running or queued); never raises."""
+    try:
+        from specivo.core.redis import get_redis
 
-    Called on application start. Several web workers start at once, so the
-    hand-off is taken with a Redis ``SET NX`` first. Never raises: a start
-    must not fail because the broker or Redis is down (the next start tries
-    again).
+        await (await get_redis()).set(ENQUEUE_KEY, "1", ex=ENQUEUE_KEY_SECONDS)
+    except Exception as exc:  # noqa: BLE001 - the key only guards against a second chain
+        logger.warning("Could not refresh the agent sessions backfill key (%s)", type(exc).__name__)
+
+
+async def enqueue_backfill_if_behind(session: AsyncSession) -> bool:
+    """Queue the backfill task when the stored marker is behind and no chain is alive; returns whether it was.
+
+    Called on application start and by the five-minute refresh beat task,
+    which also restarts a chain whose message was lost (a killed worker).
+    Several web workers start at once, so the hand-off is taken with a Redis
+    ``SET NX`` first; each slice refreshes the key while the chain lives.
+    Never raises: a start must not fail because the broker or Redis is down.
     """
+    redis = None
     try:
         if not await is_behind(session):
             return False
@@ -272,6 +306,9 @@ async def enqueue_backfill_if_behind(session: AsyncSession) -> bool:
         await asyncio.to_thread(backfill_agent_work_sessions.apply_async, retry=False)
     except Exception as exc:  # noqa: BLE001 - never fail the start
         logger.warning("Could not queue the agent sessions backfill (%s)", type(exc).__name__)
+        if redis is not None:
+            with contextlib.suppress(Exception):  # the next check queues it again
+                await redis.delete(ENQUEUE_KEY)
         return False
     logger.info("Agent sessions read model is behind version %d: backfill queued", PROJECTION_VERSION)
     return True
@@ -283,7 +320,19 @@ async def enqueue_backfill_if_behind(session: AsyncSession) -> bool:
 
 
 def _marks_page(scope: BackfillScope, after: int | None, limit: int) -> Select[int, int]:
-    stmt = select(AgentSession.id, AgentSession.user_id).where(AgentSession.issue_id.is_not(None))
+    """Agent windows from before the marks table: an issue kept, no mark at all.
+
+    A window with any mark was opened after the marks table existed, and its
+    ``issue_id`` is then a hint. So is a webhook window's: the receiver sets
+    it from the event, without a mark.
+    """
+    any_mark = exists().where(AgentSessionMark.agent_session_id == AgentSession.id)
+    stmt = select(AgentSession.id, AgentSession.user_id).where(
+        AgentSession.issue_id.is_not(None),
+        AgentSession.client_kind == CLIENT_KIND_AGENT,
+        AgentSession.client_type.is_distinct_from("webhook"),
+        ~any_mark,
+    )
     if after is not None:
         stmt = stmt.where(AgentSession.id > after)
     if scope.user_id is not None:
@@ -329,11 +378,25 @@ def _client_sessions(scope: BackfillScope, after: tuple[int, str] | None, limit:
 
 
 def _windows_needing_row(scope: BackfillScope) -> list[Any]:
-    """Agent windows without a client session id, matched to nothing, without a row of this version."""
+    """Agent windows without a client session id, matched to nothing, whose row is missing or behind.
+
+    Behind: written by an older version, or missing the link of one of the
+    window's marks (a mark step 1 added to a window that already had its row).
+    """
+    origin = aliased(AgentWorkSession)
     current_row = exists().where(
         AgentWorkSession.origin_session_id == AgentSession.id,
         AgentWorkSession.projection_version == PROJECTION_VERSION,
     )
+    linked = (
+        exists()
+        .where(
+            AgentWorkSessionIssue.work_session_id == origin.id,
+            AgentWorkSessionIssue.issue_id == AgentSessionMark.issue_id,
+        )
+        .where(origin.origin_session_id == AgentSession.id)
+    )
+    unlinked_mark = exists().where(AgentSessionMark.agent_session_id == AgentSession.id, ~linked)
     matched = exists().where(
         AgentWorkSessionConnection.agent_session_id == AgentSession.id,
         AgentWorkSessionConnection.match != MATCH_ORIGIN,
@@ -341,7 +404,7 @@ def _windows_needing_row(scope: BackfillScope) -> list[Any]:
     clauses = [
         AgentSession.client_kind == CLIENT_KIND_AGENT,
         AgentSession.external_session_id.is_(None),
-        ~current_row,
+        or_(~current_row, unlinked_mark),
         ~matched,
     ]
     if scope.user_id is not None:
@@ -376,6 +439,12 @@ async def _visible_by_user(session: AsyncSession, user_ids: Sequence[int]) -> An
         clause = await issues.visible_issues_clause(session, user)
         parts.append(and_(AgentSession.user_id == user.id, clause if clause is not None else true()))
     return or_(*parts) if parts else literal(False)
+
+
+def _transient(exc: BaseException) -> bool:
+    """A deadlock, serialisation failure or lock timeout: worth one more try."""
+    code = getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(getattr(exc, "orig", None), "pgcode", None)
+    return isinstance(exc, DBAPIError) and code in {"40P01", "40001", "55P03"}
 
 
 def _missing_marks(window_ids: Sequence[int], visible: Any) -> Select[int, int | None, datetime, datetime, int]:
@@ -438,6 +507,8 @@ class _Run:
         self.progress = progress
         self.counts = BackfillCounts()
         self.cursor = Cursor()
+        #: Client sessions and windows whose rebuild failed in this run, retried once at the end.
+        self.failed_items: list[tuple[int, str] | int] = []
         self._bind: Engine | Connection | None = None
 
     # -- bookkeeping ---------------------------------------------------------------
@@ -481,6 +552,11 @@ class _Run:
                 handler = getattr(self, f"_phase_{phase}")
                 if not await handler(after):
                     return self.counts  # out of time; the cursor says where to go on
+            await self._retry_failed()
+            if self.counts.failed:
+                # The marker is set anyway: a session that always fails must not rerun the whole backfill on every
+                # start. The command line exits 1 and the log names the failures; a run by hand retries them.
+                logger.error("Agent sessions backfill: %d rebuilds failed twice and were skipped", self.counts.failed)
             if self.scope.full:
                 await _finish(self.factory)
             self.counts.finished = True
@@ -491,8 +567,6 @@ class _Run:
     async def _phase_marks(self, after: list[Any] | None) -> bool:
         last = int(after[0]) if after else None
         while True:
-            if self._out_of_time():
-                return False
             async with self.factory() as session:
                 await self._watch_writes(session)
                 page = (await session.execute(_marks_page(self.scope, last, self.batch_size))).all()
@@ -503,6 +577,8 @@ class _Run:
                 await session.commit()
             last = page[-1].id
             await self._batch_done("marks", [last])
+            if self._out_of_time():
+                return False
 
     async def _phase_sessions(self, after: list[Any] | None) -> bool:
         last: tuple[int, str] | None = (int(after[0]), str(after[1])) if after else None
@@ -513,8 +589,8 @@ class _Run:
                 await session.commit()  # ends the read (see _Run)
                 if not page:
                     return True
-                for user_id, external in page:
-                    if self._out_of_time():
+                for n, (user_id, external) in enumerate(page):
+                    if n and self._out_of_time():  # at least one item per page: a slow page read still progresses
                         await self._batch_done("sessions", list(last) if last else None)
                         return False
                     if await self._rebuild(session, user_id, external):
@@ -535,8 +611,8 @@ class _Run:
                 await session.commit()  # ends the read (see _Run)
                 if not page:
                     return True
-                for window_id in page:
-                    if self._out_of_time():
+                for n, window_id in enumerate(page):
+                    if n and self._out_of_time():
                         await self._batch_done("windows", [last] if last is not None else None)
                         return False
                     if await self._rebuild_window(session, window_id):
@@ -550,12 +626,17 @@ class _Run:
         while True:
             async with self.factory() as session:
                 await self._watch_writes(session)
-                stmt = select(
-                    AgentWorkSession.id,
-                    AgentWorkSession.user_id,
-                    AgentWorkSession.external_session_id,
-                    AgentWorkSession.origin_session_id,
-                ).where(*clauses)
+                stmt = (
+                    select(
+                        AgentWorkSession.id,
+                        AgentWorkSession.user_id,
+                        AgentWorkSession.external_session_id,
+                        AgentWorkSession.origin_session_id,
+                        AgentSession.external_session_id.label("declared"),
+                    )
+                    .outerjoin(AgentSession, AgentSession.id == AgentWorkSession.origin_session_id)
+                    .where(*clauses)
+                )
                 if last is not None:
                     stmt = stmt.where(AgentWorkSession.id > last)
                 page = (await session.execute(stmt.order_by(AgentWorkSession.id).limit(self.batch_size))).all()
@@ -563,14 +644,14 @@ class _Run:
                 if not page:
                     return True
                 done: set[tuple[int, str] | int] = set()
-                for row in page:
-                    if self._out_of_time():
+                for n, row in enumerate(page):
+                    if n and self._out_of_time():
                         await self._batch_done("stale", [last] if last is not None else None)
                         return False
+                    # A "connection only" row whose window has declared an id since: that client session owns it.
+                    external = row.external_session_id or row.declared
                     key: tuple[int, str] | int = (
-                        (row.user_id, row.external_session_id)
-                        if row.external_session_id is not None
-                        else row.origin_session_id
+                        (row.user_id, external) if external is not None else row.origin_session_id
                     )
                     if key not in done:
                         done.add(key)
@@ -586,27 +667,46 @@ class _Run:
     # -- one item ----------------------------------------------------------------------
 
     async def _rebuild(self, session: AsyncSession, user_id: int, external: str) -> bool:
-        """Rebuild one client session and commit it; a failure is rolled back, logged and counted."""
-        try:
-            await _service.rebuild(session, user_id, external)
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            self.counts.failed += 1
-            logger.exception("Backfill: rebuilding a client session of user %d failed", user_id)
-            return False
-        return True
+        """Rebuild one client session and commit it; a failure is rolled back, logged and kept for a retry."""
+        return await self._attempt(session, (user_id, external))
 
     async def _rebuild_window(self, session: AsyncSession, window_id: int) -> bool:
-        try:
-            await _service.rebuild_window(session, window_id)
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            self.counts.failed += 1
-            logger.exception("Backfill: rebuilding the row of window %d failed", window_id)
-            return False
-        return True
+        """Rebuild one window's "connection only" row and commit it, like :meth:`_rebuild`."""
+        return await self._attempt(session, window_id)
+
+    async def _attempt(self, session: AsyncSession, key: tuple[int, str] | int, *, retry: bool = False) -> bool:
+        for attempt in (1, 2):
+            try:
+                if isinstance(key, tuple):
+                    await _service.rebuild(session, *key)
+                else:
+                    await _service.rebuild_window(session, key)
+                await session.commit()
+            except Exception as exc:
+                await session.rollback()
+                if attempt == 1 and _transient(exc):
+                    continue  # a deadlock or lock conflict with live work: once more at once
+                what = f"client session of user {key[0]}" if isinstance(key, tuple) else f"row of window {key}"
+                # The type only: a database error's text quotes the statement and its values.
+                logger.error("Backfill: rebuilding a %s failed (%s)", what, type(exc).__name__)
+                logger.debug("Details", exc_info=True)
+                if not retry:
+                    self.counts.failed += 1
+                    self.failed_items.append(key)
+                return False
+            if retry:
+                self.counts.failed -= 1
+            return True
+        return False  # pragma: no cover - the loop always returns
+
+    async def _retry_failed(self) -> None:
+        """One more try for each item that failed, once every step has run (live work has moved on)."""
+        if not self.failed_items:
+            return
+        items, self.failed_items = self.failed_items, []
+        async with self.factory() as session:
+            for key in items:
+                await self._attempt(session, key, retry=True)
 
 
 async def _dry_run(factory: async_sessionmaker[AsyncSession], scope: BackfillScope, batch_size: int) -> BackfillCounts:
