@@ -93,6 +93,21 @@ class TestWebhookDeliveries:
         drop.assert_called_once_with({42})
 
 
+class TestRollbackFixture:
+    async def test_db_session_dispatches_after_a_released_service_savepoint(self, db_session: AsyncSession):
+        # A savepoint opened by service code must not leave the test session
+        # looking nested, or every later commit would dispatch nothing.
+        await db_session.execute(text("SELECT 1"))
+        with patch(_APPLY_ASYNC) as apply_async:
+            async with db_session.begin_nested():
+                _queue_deliveries(db_session, 1)
+            assert not db_session.in_nested_transaction()
+            await db_session.commit()
+            _queue_deliveries(db_session, 2)
+            await db_session.commit()
+        assert _queued(apply_async) == [1, 2]
+
+
 class TestAttachmentFiles:
     async def test_file_is_kept_until_the_outer_commit(self, real_session: AsyncSession, tmp_path: Path):
         doomed = tmp_path / "doomed.bin"
