@@ -38,7 +38,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from specivo.core.app_url import base_path
@@ -61,6 +61,12 @@ SUMMARY_WINDOW_SECONDS = 60
 MAX_ADDRESSES_PER_ROW = 50
 MAX_USER_AGENTS_PER_ROW = 50
 _USER_AGENT_KEPT = 200
+
+#: The longest the whole audit of one request may take after the response (Redis included).
+AUDIT_TIMEOUT_SECONDS = 2
+
+#: The longest the shutdown flush of all open windows may take.
+FLUSH_TIMEOUT_SECONDS = 10
 
 #: The longest time a row may take to write after the response.
 WRITE_TIMEOUT_SECONDS = 5
@@ -132,6 +138,9 @@ def route_template(scope: Scope) -> str | None:
         template = _templates.get(id(route))
     if template is None:
         template = getattr(route, "path_format", None) or getattr(route, "path", None)
+        if isinstance(template, str):
+            # Not an API route of the table: remember it, so a miss does not rebuild the table again.
+            _templates[id(route)] = template
     if not isinstance(template, str):
         return None
     prefix = base_path()
@@ -146,6 +155,8 @@ def named_params(scope: Scope) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name, value in params.items():
         if not _names_an_object(name):
+            continue
+        if name.endswith("_id") and not str(value).isdigit():
             continue
         result[name] = value if isinstance(value, int) else str(value)[:_PARAM_VALUE_MAX]
     return result
@@ -185,6 +196,7 @@ class _Window:
     base: dict[str, Any]
     app: object
     task: asyncio.Task[None] | None = None
+    flushing: bool = False
     # Counters kept here only when Redis is not available.
     in_redis: bool = False
     n: int = 0
@@ -235,7 +247,7 @@ async def _write_rows(app: object, rows: list[dict[str, Any]], *, count_session:
     """Insert *rows* in a short transaction of their own.
 
     Rows that carry ``_project_key`` get the project's id. *count_session* is the agent
-    session whose ``tool_call_count`` goes up by one, in the same transaction.
+    session whose ``tool_call_count`` goes up by one, in a second transaction that may fail.
     """
     from specivo.models.agent_session import AgentSession
     from specivo.models.project import Project
@@ -249,13 +261,20 @@ async def _write_rows(app: object, rows: list[dict[str, Any]], *, count_session:
                     select(Project.id).where(func.upper(Project.key) == project_key.upper())
                 )
             session.add(bounded_log(row))
-        if count_session is not None:
-            await session.execute(
-                update(AgentSession)
-                .where(AgentSession.id == count_session)
-                .values(tool_call_count=AgentSession.tool_call_count + 1)
-                .execution_options(synchronize_session=False)
-            )
+    if count_session is not None:
+        # Its own short transaction: a concurrent request of the same agent session holds the
+        # session row while it runs, and the audit row must not wait for it (or be lost with it).
+        try:
+            async with asynccontextmanager(_session_provider(app))() as session:
+                await session.execute(text("SET LOCAL lock_timeout = '200ms'"))
+                await session.execute(
+                    update(AgentSession)
+                    .where(AgentSession.id == count_session)
+                    .values(tool_call_count=AgentSession.tool_call_count + 1)
+                    .execution_options(synchronize_session=False)
+                )
+        except Exception:
+            logger.debug("API request audit: session call count skipped", exc_info=True)
 
 
 async def _write_safely(app: object, rows: list[dict[str, Any]], *, count_session: int | None = None) -> None:
@@ -324,7 +343,7 @@ class ApiRequestAuditMiddleware:
         finally:
             # Nothing below may fail or delay the request: the response is out.
             try:
-                await self._audit(scope, status)
+                await asyncio.wait_for(self._audit(scope, status), AUDIT_TIMEOUT_SECONDS)
             except Exception:
                 logger.warning("API request audit failed", exc_info=True)
 
@@ -393,10 +412,11 @@ class ApiRequestAuditMiddleware:
         row = {
             "event_type": str(AuditEvent.API_REQUEST),
             **base,
-            # A 404 can mean "a project the caller cannot reach": it is not tied to the project,
+            # A refused write is not tied to the project (a 404 can mean "a project the caller cannot reach", and
+            # a 422 or 403 is answered before the route checks access),
             # so the project's own timeline never shows an outsider's probe (the key stays in
             # ``params`` for administrators).
-            "_project_key": None if status == 404 else _project_key_of(params, template),
+            "_project_key": None if status >= 400 else _project_key_of(params, template),
             "details": details,
         }
         # A write counts as one call of its agent session, like an MCP tool call.
@@ -458,6 +478,7 @@ async def _flush_after(window: _Window) -> None:
         await asyncio.sleep(getattr(sys.modules[__name__], window.kind.seconds_attr))
     except asyncio.CancelledError:
         return
+    window.flushing = True
     await _flush_window(window)
 
 
@@ -537,17 +558,25 @@ async def _flush_window(window: _Window, *, force: bool = False) -> None:
     event = AuditEvent.API_KEY_USED if window.kind is _READS else AuditEvent.API_REQUEST
     row = {
         "event_type": str(event),
-        **{k: v for k, v in window.base.items() if not k.startswith("_")},
+        **{k: v for k, v in window.base.items() if not k.startswith("_") and k != "request_id"},
         "details": details,
     }
     await _write_safely(window.app, [row])
 
 
 async def flush_open_windows() -> None:
-    """Write every open window now (shutdown, and tests)."""
-    for window in list(_open_windows.values()):
-        if window.task is not None:
+    """Write every open window now (shutdown, and tests), within :data:`FLUSH_TIMEOUT_SECONDS` in all."""
+    windows = list(_open_windows.values())
+    for window in windows:
+        # A window already writing is left alone: its counters are taken.
+        if window.task is not None and not window.flushing:
             window.task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await window.task
-        await _flush_window(window, force=True)
+
+    async def one(window: _Window) -> None:
+        if not window.flushing:
+            await _flush_window(window, force=True)
+
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(
+            asyncio.gather(*(one(w) for w in windows), return_exceptions=True), FLUSH_TIMEOUT_SECONDS
+        )

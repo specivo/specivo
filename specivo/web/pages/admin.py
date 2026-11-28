@@ -1410,7 +1410,9 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
                     "request_id": item.request_id,
                     "from_agent": (item.details or {}).get("source") == "mcp",
                     "from_api": item.event_type in (AuditEvent.API_REQUEST, AuditEvent.API_KEY_USED),
-                    "api_route": _api_route_label(item.details or {}),
+                    "api_route": _api_route_label(item.details or {})
+                    if item.event_type == AuditEvent.API_REQUEST
+                    else None,
                     # Rendered escaped in a <pre>, never as Markdown or HTML.
                     "details_json": json.dumps(item.details or {}, indent=2, ensure_ascii=False, sort_keys=True),
                 }

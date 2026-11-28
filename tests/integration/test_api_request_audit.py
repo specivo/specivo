@@ -418,6 +418,31 @@ async def test_two_addresses_show_both_without_redis(
     assert len(details["ips"]) == 2
 
 
+async def test_a_refused_write_is_not_tied_to_the_project(client: AsyncClient, db_session: AsyncSession) -> None:
+    world = await _world(db_session, client)
+    invalid = await _patch(client, world, tracker_id="not-a-number")
+    assert invalid.status_code == 422
+    row = (await _rows(db_session, AuditEvent.API_REQUEST))[0]
+    assert row.project_id is None
+    assert row.details["params"] == {"issue_ref": world.issue_key}
+
+
+async def test_a_busy_agent_session_does_not_lose_the_row(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(db_session, client)
+    original = api_audit.update
+
+    def failing_update(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("session row is locked")
+
+    monkeypatch.setattr(api_audit, "update", failing_update)
+    assert (await _patch(client, world, subject="Busy")).status_code == 200
+    monkeypatch.setattr(api_audit, "update", original)
+    rows = await _rows(db_session, AuditEvent.API_REQUEST)
+    assert len(rows) == 1
+
+
 async def test_a_new_event_type_is_in_the_viewer_category(
     admin_client: AsyncClient, db_session: AsyncSession, client: AsyncClient
 ) -> None:

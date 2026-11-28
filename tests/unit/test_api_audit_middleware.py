@@ -42,6 +42,12 @@ def test_only_parameters_that_name_an_object_are_kept() -> None:
     assert params == {"thing_id": 12}
 
 
+def test_a_non_numeric_id_parameter_is_not_stored() -> None:
+    scope = _scope()
+    scope["path_params"] = {"thing_id": "abc-secret", "other_id": "17"}
+    assert api_audit.named_params(scope) == {"other_id": "17"}
+
+
 def test_the_template_has_no_values() -> None:
     assert api_audit.route_template(_scope()) == "/api/v1/things/{thing_id}/"
 
