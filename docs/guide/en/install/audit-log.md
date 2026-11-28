@@ -28,16 +28,46 @@ The viewer groups event types into categories:
 | Provisioning | SCIM user and group changes, refused SCIM requests, SCIM token changes. |
 | Sessions | Revoked sessions, single sign-on logouts (including back-channel), sessions the identity provider refused to renew. |
 | AI usage | AI usage logged in another person's name, entries changed by someone other than their owner, entries excluded from reports or included again, entries deleted, costs recomputed after a price change, and AI usage logged or changed by an agent over MCP. |
+| API requests | What an API key or bearer token does through the REST API: every write (`api_request`) and a summary of its reads (`api_key_used`). See [REST API requests](#rest-api-requests). |
 
 Every MCP tool call is recorded with `source: mcp` in its details, including the client address,
 request id and user agent of the call.
 
+### REST API requests
+
+Everything an agent does over MCP is recorded call by call. Requests made through the REST API with
+an API key or a bearer token (an access token sent in the `Authorization` header) are recorded too,
+by one mechanism for every route under `/api/v1/`:
+
+| Event | Written | Details |
+|---|---|---|
+| `api_request` | once per write: `POST`, `PUT`, `PATCH` and `DELETE`, also when the request was refused | `method`, `route` (the route template such as `/api/v1/issues/{issue_ref}/`), `status` (the HTTP status code), `auth` (`api_key` or `token`), `api_key_id` and `api_key_name` for a key, and `params`: the path parameters that name an object (issue key, project key, wiki slug, ids). A key that passes 600 writes in a minute gets one row marked `rate_capped` and no more until the minute ends |
+| `api_key_used` | once per key (or token) and five minutes, for its reads: `GET` and `HEAD` | `reads` (how many), `routes` (each route template read in the window with its count), `refused` (reads that were answered with an error status), `window_seconds` |
+
+An `api_request` row names the account, the client address, user agent and request id like any other
+row, and the agent session when the call belongs to one (it counts in the session's call total). It
+names the project when the route does, except for a `404`, which can mean the caller may not see the
+project; the project key then stays in `params`. In the viewer these rows carry an **API** badge and
+show `METHOD route` in the Resource column.
+
+A refused write is recorded with its status: a `403`, `404`, `409` or `422` shows a key probing. A
+caller that is rate limited (`429`) writes one row a minute. Bodies, the query string and the
+`Authorization` header are never stored, and neither is the raw path, only the template and the
+parameters listed above. The row is written after the response was sent, in a transaction of its
+own; if that fails, the request has already succeeded and the failure goes to the application log.
+Without Redis the read windows are kept per server process, and the write limit is not applied.
+
+Not recorded here: requests made with a browser session (they have the sign-in events), the
+endpoints that take batches from tools and record themselves once per batch (AI usage and agent
+activity ingest, Hermes events), and a request refused for its credentials (that is `auth_failure`).
+
 ## What is not recorded
 
-- **People's edits to issues and wiki pages.** Editing an issue, commenting or changing a wiki page
-  in the web interface or through the REST API is not an audit event. Those changes are in the
-  issue's history and the wiki page's versions, with who made them and when. The same edits made by
-  an agent over MCP are in both places.
+- **People's edits to issues and wiki pages in the web interface.** Editing an issue, commenting or
+  changing a wiki page in the browser is not an audit event. The same edit through the REST API with
+  an API key or token is recorded as `api_request`, without its content. Those changes are in the
+  issue's history and the wiki page's versions, with who made them and when; an edit made with a key
+  or by an agent over MCP is in both places.
 - **Successful permission checks.** Opening a page you are allowed to see writes nothing; a refused
   check does (`access_denied`).
 - **Requests without credentials.** A signed-out browser tab, a crawler or a port scanner calling

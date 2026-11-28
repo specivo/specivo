@@ -33,6 +33,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-11-24 — recorded AI spend budgets, the viewer-less budget report and the once-per-month alert rule (§4), and the budget audit events (§18).
 **Revised:** 2026-11-25 — recorded the lean MCP tool listing and MCP toolsets (§4).
 **Revised:** 2026-11-25 — recorded short MCP tool descriptions with the full help on demand (§4).
+**Revised:** 2026-11-28 — recorded the REST request audit for API keys and tokens, and its place in the middleware stack (§8, §18).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -717,6 +718,7 @@ All middleware uses **raw ASGI** (not `BaseHTTPMiddleware`) to avoid event loop 
 7. `LocaleMiddleware` -- detects language from cookie (`specivo_lang`) / `Accept-Language` header, activates per-request locale.
 8. `TrustedHostMiddleware` (Starlette) -- only added when `allowed_hosts != ["*"]`.
 9. `CORSMiddleware` -- standard FastAPI/Starlette CORS handling.
+10. `ApiRequestAuditMiddleware` -- registered first, so it is the innermost: it sees the status the application answered with, and after the response writes the audit rows of REST requests made with an API key or token (§18).
 
 ### 9. Rate Limiting
 
@@ -944,8 +946,8 @@ await audit.log_member_change(session=db, action="added", ...)
 - `log_event` fills `ip_address`, `request_id` and `user_agent` from `request`, or from the bound audit
   context, when not given.
 
-**Scope.** Security and administrative events, and everything agents do through MCP. People's ordinary
-edits to issues and wiki pages are not audit events: they live in issue and wiki history.
+**Scope.** Security and administrative events, and everything agents do through MCP or through the REST API with a key or token.
+People's ordinary edits to issues and wiki pages in the browser are not audit events: they live in issue and wiki history.
 
 **Agent sessions.** An MCP tool call's row names its agent session in the `agent_session_id` column
 (`_log_tool`, from `agent_session_id_var`; no foreign key, as for `user_id` and `project_id`, because audit
@@ -956,6 +958,21 @@ projectless_tools=PROJECT_FREE_TOOLS)`): other project-less rows can name issues
 see. It is for `manage_project` only, and its parent ids and related sessions pass the same visibility rule as
 the session list; opening it writes `RESOURCE_ACCESS` with `resource_type` `agent_session`. Other write
 paths leave the column empty.
+
+**REST requests with a key or token.** `ApiRequestAuditMiddleware` (`specivo/core/api_audit.py`, the innermost
+middleware) audits every request under `/api/v1/` whose caller authenticated with an API key or a bearer token
+(`request.state.api_audit_actor`, set by `get_current_user`; browser cookies are never covered), once, for all
+routes; an endpoint never writes these rows itself. It reads the route template of the matched route (never
+the raw path) and the path parameters that name an object (`project_key`, `key`, `issue_ref`, `slug`, `code`,
+`*_id`; never `token` or `session_id`), no body, no query string, no header. A write writes `API_REQUEST`
+(method, route, status, auth, `api_key_id`/`api_key_name`, `params`; `project_id` when the route names a
+project and the answer was not 404; `agent_session_id`, and the session's `tool_call_count` goes up in the
+same transaction), refused ones too; a 429 once a minute per key, a key past 600 write rows a minute one
+`rate_capped` row. Reads are summed per key and five minutes in Redis and written as one `API_KEY_USED` row
+by the process that opened the window (windows are flushed at shutdown; without Redis they live in the
+process). Rows are written after the response, in a session of their own with a timeout; a failure is
+logged and never fails the request. An endpoint that audits itself once per batch is listed in
+`SELF_AUDITED_ROUTES` so it is not logged twice. Category: API requests.
 
 **Noise rules.** Each of these was one row per routine request, so it is not written:
 - `access_granted` (the enum value stays so old rows read). `access_denied` is written, only where the

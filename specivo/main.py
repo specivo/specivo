@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from specivo.api.v1.router import api_router
+from specivo.core.api_audit import ApiRequestAuditMiddleware, flush_open_windows
 from specivo.core.app_url import base_path
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION, get_engine
@@ -144,6 +145,8 @@ async def lifespan(app: FastAPI):
         app.state.realtime = None
         if realtime is not None:
             await realtime.stop()
+        # Write the read windows that are still open, so a restart loses no row.
+        await flush_open_windows()
 
     await close_redis()
     await engine.dispose()
@@ -187,6 +190,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     _openapi_url = f"{sp}{settings.api_v1_prefix}/openapi.json"
     _docs_url = f"{sp}/docs"
     _redoc_url = f"{sp}/redoc"
+
+    # REST request audit — innermost, so it sees the status the application answered
+    # with; writes its rows after the response (specivo.core.api_audit).
+    application.add_middleware(ApiRequestAuditMiddleware)
 
     # CSRF — double-submit cookie pattern for state-changing requests.
     application.add_middleware(CSRFMiddleware)
