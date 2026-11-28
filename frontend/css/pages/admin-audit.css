@@ -2,12 +2,24 @@
 
 .sp-audit-intro { font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); max-width: 72ch; margin-bottom: var(--sp-space-lg); }
 
-.sp-audit-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); align-items: end; gap: var(--sp-space-md); padding: var(--sp-space-lg); margin-bottom: var(--sp-space-lg); text-align: left; }
-.sp-audit-field { display: flex; flex-direction: column; align-items: stretch; min-width: 0; margin: 0; }
-.sp-audit-field .form-label { margin-bottom: var(--sp-space-xs); }
-.sp-audit-field .filter-select,
-.sp-audit-field .filter-input { width: 100%; min-width: 0; }
-.sp-audit-actions { display: flex; gap: var(--sp-space-sm); }
+/* The filter bar: labelled fields (.sp-form-field) in a wrapping row,
+   bottom-aligned so every control and the Filter/Reset buttons share one line.
+   Fields grow to fill a line; From and To (a date and an optional time) are
+   wider. The buttons come last and wrap with the IP field, never alone.
+   flex-direction is spelled out: Bootstrap's .card is a column. */
+.sp-audit-filters { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-space-sm) var(--sp-space-md); padding: var(--sp-space-lg); margin-bottom: var(--sp-space-lg); text-align: left; }
+.sp-audit-filters > .sp-form-field { flex: 1 1 11rem; }
+.sp-audit-filters > .sp-audit-when { flex: 2 1 18rem; }
+.sp-audit-filters .filter-select,
+.sp-audit-filters .filter-input,
+.sp-audit-filters .sp-filter-combo,
+.sp-audit-filters .sp-filter-chip { flex: none; width: 100%; max-width: none; min-width: 0; }
+.sp-audit-when-inputs { display: flex; gap: var(--sp-space-sm); min-width: 0; }
+.sp-audit-when-inputs input[type="date"] { flex: 3 1 0; }
+.sp-audit-when-inputs input[type="time"] { flex: 2 1 0; }
+.sp-audit-actions { display: flex; flex: 0 0 auto; gap: var(--sp-space-sm); align-items: flex-end; }
+.sp-audit-actions .sp-btn { align-self: auto; }
+.sp-audit-nomatch { flex: 1 0 100%; margin: 0; }
 
 .sp-audit-card { padding: 0; overflow: hidden; margin-bottom: var(--sp-space-lg); }
 .sp-audit-table td { vertical-align: top; }
@@ -20,5 +32,8 @@
 .sp-audit-json { margin: var(--sp-space-xs) 0 0; padding: var(--sp-space-sm); max-width: 520px; max-height: 320px; overflow: auto; background: var(--sp-bg-input); border: 1px solid var(--sp-border); border-radius: 6px; font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
-  .sp-audit-filters { grid-template-columns: 1fr 1fr; padding: var(--sp-space-md); gap: var(--sp-space-sm); }
+  /* Two fields a line; From and To take a line each. */
+  .sp-audit-filters { padding: var(--sp-space-md); gap: var(--sp-space-sm); }
+  .sp-audit-filters > .sp-form-field { flex: 1 1 calc(50% - var(--sp-space-sm)); }
+  .sp-audit-filters > .sp-audit-when { flex: 1 1 100%; }
 }

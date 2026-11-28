@@ -129,15 +129,19 @@ def _to_user_tz(dt: datetime | None, tz_name: str = "UTC") -> datetime | None:
     return dt.astimezone(tz)
 
 
-def _localtime(dt: datetime | None, tz_name: str = "UTC") -> str:
+def _localtime(dt: datetime | None, tz_name: str = "UTC", seconds: bool = False) -> str:
     """Jinja2 filter: convert UTC datetime to user timezone, format as 'YYYY-MM-DD HH:MM'.
 
-    Usage in templates: ``{{ dt | localtime(user.timezone) }}``
+    With ``seconds=true`` the format is 'YYYY-MM-DD HH:MM:SS' (the audit log,
+    where several events often share a minute).
+
+    Usage in templates: ``{{ dt | localtime(user.timezone) }}``,
+    ``{{ dt | localtime(user.timezone, seconds=true) }}``
     """
     local_dt = _to_user_tz(dt, tz_name)
     if local_dt is None:
         return ""
-    return local_dt.strftime("%Y-%m-%d %H:%M")
+    return local_dt.strftime("%Y-%m-%d %H:%M:%S" if seconds else "%Y-%m-%d %H:%M")
 
 
 def _localdt(dt, tz_name: str = "UTC", style: str = "datetime") -> str:

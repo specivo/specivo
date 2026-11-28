@@ -27,7 +27,7 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 from sqlalchemy import ColumnElement, and_, func, or_, select
@@ -35,6 +35,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.client_ip import get_client_ip
 from specivo.models.security_audit import SecurityAuditLog
+
+if TYPE_CHECKING:
+    from specivo.models.project import Project
+    from specivo.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -652,6 +656,19 @@ def events_in(category: AuditCategory) -> list[str]:
 def is_audit_event(value: str) -> bool:
     """Whether *value* is an :class:`AuditEvent` value."""
     return value in _VALID_EVENTS
+
+
+def matching_events(query: str = "", category: AuditCategory | None = None) -> list[AuditEvent]:
+    """The event types containing *query* (case-insensitive), sorted, optionally of one *category* only."""
+    needle = query.strip().lower()
+    return sorted(
+        (
+            event
+            for event in AuditEvent
+            if needle in event.value and (category is None or EVENT_CATEGORIES.get(event) is category)
+        ),
+        key=lambda event: event.value,
+    )
 
 
 #: Widths of the ``security_audit_logs`` columns a client's headers end up in.
@@ -1907,6 +1924,8 @@ class SecurityAuditService:
         agent_session_ids: Sequence[int] | None = None,
         projectless_tools: Sequence[str] | None = None,
         projectless_sources: Sequence[str] | None = None,
+        project_ids: Sequence[int] | None = None,
+        names_login: str | None = None,
     ) -> tuple[list[SecurityAuditLog], int]:
         """Query audit logs with optional filters, newest first. Returns (items, total_count).
 
@@ -1923,6 +1942,11 @@ class SecurityAuditService:
         ``projectless_sources`` keeps the project-less rows whose
         ``details.source`` is listed too: event receivers (``hermes``) whose
         rows hold metadata only and never name an issue or page.
+        ``project_ids`` keeps the rows of any of several projects (an empty
+        list matches nothing): a key a deleted or renamed project had.
+        ``names_login`` keeps the rows whose details name that login
+        (case-insensitive) as the target of an admin action or as the account
+        a failed sign-in named: how a login no user has any more is found.
         """
         conditions: list[ColumnElement[bool]] = []
         if event_type is not None:
@@ -1937,6 +1961,16 @@ class SecurityAuditService:
             conditions.append(SecurityAuditLog.agent_session_id.in_(list(agent_session_ids)))
         if project_id is not None:
             conditions.append(project_rows_clause(project_id, projectless_tools, projectless_sources))
+        if project_ids is not None:
+            conditions.append(SecurityAuditLog.project_id.in_(list(project_ids)))
+        if names_login is not None:
+            wanted = names_login.strip().lower()
+            conditions.append(
+                or_(
+                    func.lower(SecurityAuditLog.details["target_login"].astext) == wanted,
+                    func.lower(SecurityAuditLog.details["login_hint"].astext) == wanted,
+                )
+            )
         if ip_address is not None:
             conditions.append(SecurityAuditLog.ip_address == ip_address)
         if after is not None:
@@ -1963,6 +1997,47 @@ class SecurityAuditService:
         from specivo.models.user import User
 
         return await session.scalar(select(User.id).where(func.lower(User.login) == login.strip().lower()))
+
+    @staticmethod
+    async def user_for_login(session: AsyncSession, login: str) -> User | None:
+        """The user with *login* (case-insensitive), or ``None``."""
+        from specivo.models.user import User
+
+        return await session.scalar(select(User).where(func.lower(User.login) == login.strip().lower()))
+
+    @staticmethod
+    async def project_for_key(session: AsyncSession, key: str) -> Project | None:
+        """The project with *key* (case-insensitive), archived ones included, or ``None``."""
+        from specivo.models.project import Project
+
+        return await session.scalar(select(Project).where(func.upper(Project.key) == key.strip().upper()))
+
+    @staticmethod
+    async def former_project_ids(session: AsyncSession, key: str) -> list[int]:
+        """The ids of the projects that had *key* (case-insensitive) before they were deleted or renamed.
+
+        Audit rows keep a project's id only, so a key no project has now is
+        looked up in the deletion and key change events that recorded it.
+        """
+        wanted = key.strip().upper()
+        stmt = (
+            select(SecurityAuditLog.project_id)
+            .where(
+                SecurityAuditLog.project_id.is_not(None),
+                or_(
+                    and_(
+                        SecurityAuditLog.event_type == AuditEvent.PROJECT_DELETED.value,
+                        func.upper(SecurityAuditLog.details["project_key"].astext) == wanted,
+                    ),
+                    and_(
+                        SecurityAuditLog.event_type == AuditEvent.PROJECT_KEY_RENAMED.value,
+                        func.upper(SecurityAuditLog.details["old_key"].astext) == wanted,
+                    ),
+                ),
+            )
+            .distinct()
+        )
+        return sorted(pid for pid in (await session.execute(stmt)).scalars().all() if pid is not None)
 
     @staticmethod
     async def names_for(
