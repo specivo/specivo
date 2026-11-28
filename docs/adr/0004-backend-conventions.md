@@ -967,10 +967,14 @@ the raw path) and the path parameters that name an object (`project_key`, `key`,
 `*_id`; never `token` or `session_id`), no body, no query string, no header. A write writes `API_REQUEST`
 (method, route, status, auth, `api_key_id`/`api_key_name`, `params`; `project_id` when the route names a
 project and the answer was not 404; `agent_session_id`, and the session's `tool_call_count` goes up in the
-same transaction), refused ones too; a 429 once a minute per key, a key past 600 write rows a minute one
-`rate_capped` row. Reads are summed per key and five minutes in Redis and written as one `API_KEY_USED` row
-by the process that opened the window (windows are flushed at shutdown; without Redis they live in the
-process). Rows are written after the response, in a session of their own with a timeout; a failure is
+same transaction), refused ones too. A write below 400 always gets its own row. Refused writes (400 and up) get
+their own rows up to `REFUSED_ROWS_PER_MINUTE` a key and minute (the counter holds refusals only, so junk
+requests cannot keep a real write out of the log); the rest are summed in Redis and written at the end of the
+minute as one `API_REQUEST` row with `summary: true` (count, `METHOD route` counts, status split). Reads are
+summed per key and five minutes the same way and written as one `API_KEY_USED` row by the process that opened
+the window. Both summary windows record every distinct client address and user agent with counts (bounded, the
+overflow counted), because the row's own address is the first request's. Windows are flushed at shutdown;
+without Redis they live in the process. Rows are written after the response, in a session of their own with a timeout; a failure is
 logged and never fails the request. An endpoint that audits itself once per batch is listed in
 `SELF_AUDITED_ROUTES` so it is not logged twice. Category: API requests.
 

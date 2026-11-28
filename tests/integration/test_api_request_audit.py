@@ -309,18 +309,113 @@ async def test_a_failing_audit_write_never_fails_the_request(
     assert await _rows(db_session, AuditEvent.API_REQUEST) == []
 
 
-async def test_a_write_flood_is_capped_with_one_marked_row(
+async def test_a_burst_of_refused_writes_never_hides_a_successful_one(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world = await _world(db_session, client)
-    # The world's seeding write took the first place of the minute.
-    monkeypatch.setattr(api_audit, "WRITE_ROWS_PER_MINUTE", 3)
-    for index in range(4):
-        await _patch(client, world, subject=f"Flood {index}")
+    monkeypatch.setattr(api_audit, "REFUSED_ROWS_PER_MINUTE", 2)
+    for _ in range(5):
+        missing = await client.patch(f"/api/v1/issues/{world.project_key}-9999/", json={"lock_version": 1})
+        assert missing.status_code in (404, 422)
+    # Well past the cap of refused writes, real writes are still logged one by one.
+    for index in range(3):
+        assert (await _patch(client, world, subject=f"Real {index}")).status_code == 200
+
     rows = await _rows(db_session, AuditEvent.API_REQUEST)
-    assert len(rows) == 2
-    assert "rate_capped" not in rows[0].details
-    assert rows[1].details["rate_capped"] == 3
+    own = [r for r in rows if not r.details.get("summary")]
+    assert [r.details["status"] for r in own if r.details["status"] < 400] == [200, 200, 200]
+    assert len([r for r in own if r.details["status"] >= 400]) == 2
+
+    # The refusals past the cap are summed, not dropped.
+    await api_audit.flush_open_windows()
+    summaries = [r for r in await _rows(db_session, AuditEvent.API_REQUEST) if r.details.get("summary")]
+    assert len(summaries) == 1
+    summary = summaries[0].details
+    assert summary["writes"] == 3
+    assert sum(summary["statuses"].values()) == 3
+    assert summary["routes"] == {"PATCH /api/v1/issues/{issue_ref}/": 3}
+    assert summary["api_key_id"] == world.key_id
+    assert summary["window_seconds"] == api_audit.SUMMARY_WINDOW_SECONDS
+
+
+async def test_refused_writes_do_not_use_up_the_room_of_successful_ones(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(db_session, client)
+    monkeypatch.setattr(api_audit, "REFUSED_ROWS_PER_MINUTE", 0)
+    for index in range(4):
+        assert (await _patch(client, world, subject=f"Kept {index}")).status_code == 200
+    own = [r for r in await _rows(db_session, AuditEvent.API_REQUEST) if not r.details.get("summary")]
+    assert len(own) == 4
+
+
+async def test_reads_from_two_addresses_in_one_window_show_both(client: AsyncClient, db_session: AsyncSession) -> None:
+    from httpx import ASGITransport
+
+    from specivo.testing.conftest_base import _test_app
+
+    world = await _world(db_session, client)
+    owner = {"User-Agent": "owner-laptop/1"}
+    thief = {"User-Agent": "curl/8"}
+    async with AsyncClient(
+        transport=ASGITransport(app=_test_app, client=("198.51.100.7", 4000)),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {world.raw_key}"},
+    ) as elsewhere:
+        await client.get("/api/v1/projects/", headers=owner)
+        await elsewhere.get("/api/v1/projects/", headers=thief)
+        await client.get("/api/v1/projects/", headers=owner)
+    await api_audit.flush_open_windows()
+
+    rows = await _rows(db_session, AuditEvent.API_KEY_USED)
+    assert len(rows) == 1
+    details = rows[0].details
+    assert details["reads"] == 3
+    assert len(details["ips"]) == 2
+    assert details["ips"]["198.51.100.7"] == 1
+    assert sorted(details["user_agents"]) == ["curl/8", "owner-laptop/1"]
+    assert details["user_agents"]["owner-laptop/1"] == 2
+
+
+async def test_the_addresses_kept_in_a_window_are_bounded(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(db_session, client)
+    monkeypatch.setattr(api_audit, "MAX_ADDRESSES_PER_ROW", 2)
+    monkeypatch.setattr(api_audit, "MAX_USER_AGENTS_PER_ROW", 2)
+    for index in range(4):
+        await client.get("/api/v1/projects/", headers={"User-Agent": f"agent-{index}"})
+    await api_audit.flush_open_windows()
+    details = (await _rows(db_session, AuditEvent.API_KEY_USED))[0].details
+    assert details["reads"] == 4
+    assert len(details["user_agents"]) == 2
+    assert details["user_agents_omitted"] == 2
+    assert world.user.id == (await _rows(db_session, AuditEvent.API_KEY_USED))[0].user_id
+
+
+async def test_two_addresses_show_both_without_redis(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from httpx import ASGITransport
+
+    from specivo.testing.conftest_base import _test_app
+
+    world = await _world(db_session, client)
+
+    async def no_redis() -> None:
+        return None
+
+    monkeypatch.setattr(api_audit, "_redis", no_redis)
+    async with AsyncClient(
+        transport=ASGITransport(app=_test_app, client=("198.51.100.8", 4000)),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {world.raw_key}"},
+    ) as elsewhere:
+        await client.get("/api/v1/projects/")
+        await elsewhere.get("/api/v1/projects/")
+    await api_audit.flush_open_windows()
+    details = (await _rows(db_session, AuditEvent.API_KEY_USED))[0].details
+    assert len(details["ips"]) == 2
 
 
 async def test_a_new_event_type_is_in_the_viewer_category(

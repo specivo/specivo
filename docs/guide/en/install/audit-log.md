@@ -41,8 +41,8 @@ by one mechanism for every route under `/api/v1/`:
 
 | Event | Written | Details |
 |---|---|---|
-| `api_request` | once per write: `POST`, `PUT`, `PATCH` and `DELETE`, also when the request was refused | `method`, `route` (the route template such as `/api/v1/issues/{issue_ref}/`), `status` (the HTTP status code), `auth` (`api_key` or `token`), `api_key_id` and `api_key_name` for a key, and `params`: the path parameters that name an object (issue key, project key, wiki slug, ids). A key that passes 600 writes in a minute gets one row marked `rate_capped` and no more until the minute ends |
-| `api_key_used` | once per key (or token) and five minutes, for its reads: `GET` and `HEAD` | `reads` (how many), `routes` (each route template read in the window with its count), `refused` (reads that were answered with an error status), `window_seconds` |
+| `api_request` | once per write: `POST`, `PUT`, `PATCH` and `DELETE`, also when the request was refused | `method`, `route` (the route template such as `/api/v1/issues/{issue_ref}/`), `status` (the HTTP status code), `auth` (`api_key` or `token`), `api_key_id` and `api_key_name` for a key, and `params`: the path parameters that name an object (issue key, project key, wiki slug, ids). A write that succeeded always has a row of its own. Past 60 refused writes in a minute, the rest are summed into one `api_request` summary row (below) |
+| `api_key_used` | once per key (or token) and five minutes, for its reads: `GET` and `HEAD` | `reads` (how many), `routes` (each route template read in the window with its count), `statuses` (reads per HTTP status), `refused` (reads answered with an error status), `ips` and `user_agents` (every client address and user agent seen in the window, with counts, so a key used from a second place shows up even inside the first place's window), `window_seconds` |
 
 An `api_request` row names the account, the client address, user agent and request id like any other
 row, and the agent session when the call belongs to one (it counts in the session's call total). It
@@ -50,12 +50,15 @@ names the project when the route does, except for a `404`, which can mean the ca
 project; the project key then stays in `params`. In the viewer these rows carry an **API** badge and
 show `METHOD route` in the Resource column.
 
-A refused write is recorded with its status: a `403`, `404`, `409` or `422` shows a key probing. A
-caller that is rate limited (`429`) writes one row a minute. Bodies, the query string and the
+A refused write is recorded with its status: a `403`, `404`, `409` or `422` shows a key probing. Only
+refusals count toward the limit of 60 rows a minute, so a burst of junk requests never keeps a real
+write out of the log. The refusals past the limit become one summary row at the end of the minute:
+`summary: true`, `writes` (how many), `routes` (`METHOD route` with counts), `statuses`, `ips` and
+`user_agents`. Bodies, the query string and the
 `Authorization` header are never stored, and neither is the raw path, only the template and the
 parameters listed above. The row is written after the response was sent, in a transaction of its
 own; if that fails, the request has already succeeded and the failure goes to the application log.
-Without Redis the read windows are kept per server process, and the write limit is not applied.
+Without Redis the read and summary windows are kept per server process and every refused write gets its own row. Each window lists at most 50 addresses, 50 user agents and 50 routes; the rest are counted in `ips_omitted`, `user_agents_omitted` and `routes_omitted`.
 
 Not recorded here: requests made with a browser session (they have the sign-in events), the
 endpoints that take batches from tools and record themselves once per batch (AI usage and agent

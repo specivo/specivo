@@ -8,10 +8,14 @@ response has been sent, so nothing it does adds database work to the request.
   *template* (``/api/v1/issues/{issue_ref}/``, never the raw path or the query string), the
   path parameters that name an object, the status code, the key's id and name, the agent
   session, the client address, user agent and request id. Refused writes count: a 403, 404,
-  409 or 422 shows probing. The project is set when the route names one.
+  409 or 422 shows probing. The project is set when the route names one. A write that
+  succeeded (status below 400) always gets its own row, whatever else the key did that
+  minute. Past :data:`REFUSED_ROWS_PER_MINUTE` refused writes in a minute, the rest are
+  summed into one summary row at the end of the minute (count, routes, status split).
 * A **read** (GET, HEAD) is counted, not logged one by one: each key or token gets one
-  ``api_key_used`` row per :data:`READ_WINDOW_SECONDS`, with the number of reads and the
-  route templates read in that window.
+  ``api_key_used`` row per :data:`READ_WINDOW_SECONDS`, with the number of reads, the route
+  templates read, the status split and the distinct client addresses and user agents seen
+  in that window (a key used from two places shows both).
 * Browser sessions (the ``access_token`` cookie) are not covered here: they have their own
   sign-in audit. Neither are the ingest endpoints in :data:`SELF_AUDITED_ROUTES`, which
   record themselves once per batch.
@@ -27,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sys
 import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
@@ -44,17 +49,23 @@ logger = logging.getLogger(__name__)
 #: Reads of one key or token are summed into one ``api_key_used`` row per window.
 READ_WINDOW_SECONDS = 300
 
-#: Write rows per key or token per minute. Past it one marked row is written and the rest
-#: of the minute is dropped, so a runaway client cannot flood the log.
-WRITE_ROWS_PER_MINUTE = 600
+#: Own rows for refused writes (status 400 and up) per key or token per minute. The rest of
+#: the minute's refusals are summed into one summary row. Successful writes are never
+#: counted here and are never summed or dropped.
+REFUSED_ROWS_PER_MINUTE = 60
 
-#: A key or token that is rate limited (429) writes one row a minute, not one per refusal.
-THROTTLED_ROW_WINDOW_SECONDS = 60
+#: Refused writes past the cap are summed per window of this length.
+SUMMARY_WINDOW_SECONDS = 60
+
+#: Most distinct client addresses, user agents and route templates kept in one window row.
+MAX_ADDRESSES_PER_ROW = 50
+MAX_USER_AGENTS_PER_ROW = 50
+_USER_AGENT_KEPT = 200
 
 #: The longest time a row may take to write after the response.
 WRITE_TIMEOUT_SECONDS = 5
 
-#: Most distinct route templates kept in one ``api_key_used`` row.
+#: Most distinct route templates kept in one window row.
 MAX_ROUTES_PER_ROW = 50
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -151,24 +162,51 @@ def _project_key_of(params: Mapping[str, Any], template: str) -> str | None:
     return key.strip() if isinstance(key, str) and key.strip() else None
 
 
+@dataclass(frozen=True, slots=True)
+class _Kind:
+    """A kind of summary window: how long it is and the row it ends in."""
+
+    name: str
+    seconds_attr: str
+    count_key: str
+
+
+_READS = _Kind("reads", "READ_WINDOW_SECONDS", "reads")
+_REFUSED = _Kind("refused", "SUMMARY_WINDOW_SECONDS", "writes")
+
+
 @dataclass(slots=True)
 class _Window:
-    """The reads of one key or token in the window this process opened for it."""
+    """A summary window of one key or token that this process opened and will write."""
 
+    wid: str
+    kind: _Kind
     identity: str
     base: dict[str, Any]
     app: object
-    opened_at: float = field(default_factory=time.monotonic)
     task: asyncio.Task[None] | None = None
     # Counters kept here only when Redis is not available.
-    reads: int = 0
-    refused: int = 0
-    routes: dict[str, int] = field(default_factory=dict)
     in_redis: bool = False
+    n: int = 0
+    routes: dict[str, int] = field(default_factory=dict)
+    statuses: dict[str, int] = field(default_factory=dict)
+    ips: dict[str, int] = field(default_factory=dict)
+    agents: dict[str, int] = field(default_factory=dict)
 
 
 #: The windows this process opened and has not written yet.
 _open_windows: dict[str, _Window] = {}
+
+#: Adds to a hash field, but only a new field while the hash holds fewer than ARGV[2] fields.
+_BOUNDED_INCR = """
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 or redis.call('HLEN', KEYS[1]) < tonumber(ARGV[2]) then
+  redis.call('HINCRBY', KEYS[1], ARGV[1], 1)
+else
+  redis.call('HINCRBY', KEYS[1], '_omitted', 1)
+end
+redis.call('EXPIRE', KEYS[1], ARGV[3])
+return 1
+"""
 
 
 def _reset_for_tests() -> None:
@@ -177,6 +215,13 @@ def _reset_for_tests() -> None:
         if window.task is not None:
             window.task.cancel()
     _open_windows.clear()
+
+
+def _bump(counts: dict[str, int], name: str, limit: int) -> None:
+    if name in counts or len(counts) < limit:
+        counts[name] = counts.get(name, 0) + 1
+    else:
+        counts["_omitted"] = counts.get("_omitted", 0) + 1
 
 
 def _session_provider(app: object) -> Any:
@@ -230,31 +275,29 @@ async def _redis() -> Any | None:
         return None
 
 
-async def _admit_write(identity: str, status: int) -> tuple[bool, bool]:
-    """Whether a write row is written, and whether it is the marked overflow row.
+async def _own_row_allowed(identity: str, status: int) -> bool:
+    """Whether a write answered with *status* gets a row of its own.
 
-    A rate-limited (429) answer writes one row a minute per key; a key past
-    :data:`WRITE_ROWS_PER_MINUTE` rows in a minute writes one marked row and then none.
-    Both are skipped (the row is written) when Redis cannot be asked.
+    A write that succeeded always does. A refused one does while the key has written fewer
+    than :data:`REFUSED_ROWS_PER_MINUTE` refusal rows this minute; the counter holds
+    refusals only, so a burst of junk requests can never keep a real write out of the log.
+    Without Redis every row is written.
     """
+    if status < 400:
+        return True
     redis = await _redis()
     if redis is None:
-        return True, False
+        return True
     try:
-        if status == 429:
-            fresh = await redis.set(f"audit:api_throttled:{identity}", "1", nx=True, ex=THROTTLED_ROW_WINDOW_SECONDS)
-            return bool(fresh), False
-        bucket = f"audit:api_writes:{identity}:{int(time.time() // 60)}"
+        bucket = f"audit:api_refused:{identity}:{int(time.time() // 60)}"
         pipe = redis.pipeline(transaction=False)
         pipe.incr(bucket)
         pipe.expire(bucket, 120)
         count = int((await pipe.execute())[0])
     except Exception:
-        logger.debug("API request audit: write guard unavailable", exc_info=True)
-        return True, False
-    if count > WRITE_ROWS_PER_MINUTE:
-        return False, False
-    return True, count == WRITE_ROWS_PER_MINUTE
+        logger.debug("API request audit: refusal counter unavailable", exc_info=True)
+        return True
+    return count <= REFUSED_ROWS_PER_MINUTE
 
 
 class ApiRequestAuditMiddleware:
@@ -320,7 +363,7 @@ class ApiRequestAuditMiddleware:
         if method in _WRITE_METHODS:
             await self._audit_write(app, identity, base, who, scope, template, status)
         else:
-            await note_read(app, identity, {**base, "_who": who}, template, status)
+            await note_window(app, _READS, identity, {**base, "_who": who}, template, status)
 
     @staticmethod
     async def _audit_write(
@@ -334,8 +377,9 @@ class ApiRequestAuditMiddleware:
     ) -> None:
         from specivo.services.security_audit_service import AuditEvent
 
-        admitted, overflow = await _admit_write(identity, status)
-        if not admitted:
+        if not await _own_row_allowed(identity, status):
+            # Past the cap of refused writes: summed into the minute's summary row.
+            await note_window(app, _REFUSED, identity, {**base, "_who": who}, f"{scope['method']} {template}", status)
             return
         params = named_params(scope)
         details: dict[str, Any] = {
@@ -346,8 +390,6 @@ class ApiRequestAuditMiddleware:
         }
         if params:
             details["params"] = params
-        if overflow:
-            details["rate_capped"] = WRITE_ROWS_PER_MINUTE
         row = {
             "event_type": str(AuditEvent.API_REQUEST),
             **base,
@@ -361,116 +403,148 @@ class ApiRequestAuditMiddleware:
         await _write_safely(app, [row], count_session=base.get("agent_session_id"))
 
 
-async def note_read(app: object, identity: str, base: dict[str, Any], template: str, status: int) -> None:
-    """Count one read in the identity's window; the process that opens a window writes its row.
+async def note_window(app: object, kind: _Kind, identity: str, base: dict[str, Any], label: str, status: int) -> None:
+    """Count one request in the identity's window; the process that opens a window writes its row.
 
-    Redis (one pipelined round trip) holds the counters, so reads served by any worker add
+    Redis (one pipelined round trip) holds the counters, so requests served by any worker add
     up; the worker that wins the window's gate sleeps until it ends and writes the row.
-    Without Redis the counters live in this process.
+    Without Redis the counters live in this process. Besides the totals the window records
+    the distinct client addresses and user agents it saw, so a key used from two places
+    shows both in one row.
     """
-    window = _open_windows.get(identity)
+    wid = f"{kind.name}:{identity}"
+    window = _open_windows.get(wid)
     redis = await _redis()
+    ip = str(base.get("ip_address") or "-")
+    agent = str(base.get("user_agent") or "-")[:_USER_AGENT_KEPT]
     opened = False
     if redis is not None:
-        counters = f"audit:api_reads:{identity}"
+        counters = f"audit:api_win:{wid}"
+        seconds = getattr(sys.modules[__name__], kind.seconds_attr)
+        ttl = seconds * 3
         try:
             pipe = redis.pipeline(transaction=False)
-            pipe.set(f"audit:api_reads_gate:{identity}", "1", nx=True, ex=READ_WINDOW_SECONDS)
+            pipe.set(f"audit:api_win_gate:{wid}", "1", nx=True, ex=seconds)
             pipe.hincrby(counters, "n", 1)
-            pipe.hincrby(counters, f"t:{template}", 1)
-            if status >= 400:
-                pipe.hincrby(counters, "x", 1)
-            pipe.expire(counters, READ_WINDOW_SECONDS * 3)
+            pipe.hincrby(counters, f"t:{label}", 1)
+            pipe.hincrby(counters, f"s:{status}", 1)
+            pipe.expire(counters, ttl)
+            pipe.eval(_BOUNDED_INCR, 1, f"{counters}:ips", ip, MAX_ADDRESSES_PER_ROW, ttl)
+            pipe.eval(_BOUNDED_INCR, 1, f"{counters}:uas", agent, MAX_USER_AGENTS_PER_ROW, ttl)
             results = await pipe.execute()
             opened = bool(results[0]) and window is None
             if opened:
-                window = _Window(identity=identity, base=base, app=app, in_redis=True)
+                window = _Window(wid=wid, kind=kind, identity=identity, base=base, app=app, in_redis=True)
         except Exception:
-            logger.debug("API request audit: read counters unavailable", exc_info=True)
+            logger.debug("API request audit: window counters unavailable", exc_info=True)
             redis = None
-            window = _open_windows.get(identity)
+            window = _open_windows.get(wid)
     if redis is None:
         if window is None:
-            window = _Window(identity=identity, base=base, app=app)
+            window = _Window(wid=wid, kind=kind, identity=identity, base=base, app=app)
             opened = True
-        window.reads += 1
-        window.refused += 1 if status >= 400 else 0
-        window.routes[template] = window.routes.get(template, 0) + 1
+        window.n += 1
+        window.routes[label] = window.routes.get(label, 0) + 1
+        window.statuses[str(status)] = window.statuses.get(str(status), 0) + 1
+        _bump(window.ips, ip, MAX_ADDRESSES_PER_ROW)
+        _bump(window.agents, agent, MAX_USER_AGENTS_PER_ROW)
     if opened and window is not None:
-        _open_windows[identity] = window
+        _open_windows[wid] = window
         window.task = asyncio.get_running_loop().create_task(_flush_after(window))
 
 
 async def _flush_after(window: _Window) -> None:
     try:
-        await asyncio.sleep(READ_WINDOW_SECONDS)
+        await asyncio.sleep(getattr(sys.modules[__name__], window.kind.seconds_attr))
     except asyncio.CancelledError:
         return
     await _flush_window(window)
 
 
-async def _flush_window(window: _Window, *, force: bool = False) -> None:
-    """Write the ``api_key_used`` row of a window and close it.
+async def _take_redis_window(wid: str, *, reopen: bool) -> _Window | None:
+    """Read and delete a window's counters as a detached :class:`_Window`; ``None`` if Redis fails."""
+    redis = await _redis()
+    if redis is None:
+        return None
+    counters = f"audit:api_win:{wid}"
+    try:
+        pipe = redis.pipeline(transaction=True)
+        pipe.hgetall(counters)
+        pipe.hgetall(f"{counters}:ips")
+        pipe.hgetall(f"{counters}:uas")
+        pipe.delete(counters, f"{counters}:ips", f"{counters}:uas")
+        if reopen:
+            pipe.delete(f"audit:api_win_gate:{wid}")
+        data, ips, agents, *_ = await pipe.execute()
+    except Exception:
+        logger.warning("API request audit: window counters lost", exc_info=True)
+        return None
+    taken = _Window(wid=wid, kind=_READS, identity="", base={}, app=None)
+    taken.n = int(data.get("n", 0))
+    taken.routes = {k[2:]: int(v) for k, v in data.items() if k.startswith("t:")}
+    taken.statuses = {k[2:]: int(v) for k, v in data.items() if k.startswith("s:")}
+    taken.ips = {k: int(v) for k, v in ips.items()}
+    taken.agents = {k: int(v) for k, v in agents.items()}
+    return taken
 
-    *force* closes a window before its time, so the next read opens a new one.
+
+def _ranked(counts: dict[str, int], limit: int) -> tuple[dict[str, int], int]:
+    """The *limit* most frequent entries of *counts*, and how many requests the rest account for."""
+    omitted = counts.get("_omitted", 0)
+    ordered = sorted(((k, v) for k, v in counts.items() if k != "_omitted"), key=lambda item: (-item[1], item[0]))
+    for _, v in ordered[limit:]:
+        omitted += v
+    return dict(ordered[:limit]), omitted
+
+
+async def _flush_window(window: _Window, *, force: bool = False) -> None:
+    """Write the summary row of a window and close it.
+
+    *force* closes a window before its time, so the next request opens a new one.
     """
-    if _open_windows.get(window.identity) is window:
-        del _open_windows[window.identity]
-    reads, refused, routes = window.reads, window.refused, dict(window.routes)
+    if _open_windows.get(window.wid) is window:
+        del _open_windows[window.wid]
+    data = window
     if window.in_redis:
-        counts = await _take_redis_counts(window.identity, reopen=force)
-        if counts is None:
+        data = await _take_redis_window(window.wid, reopen=force)  # type: ignore[assignment]
+        if data is None:
             return
-        reads, refused, routes = counts
-    if reads <= 0:
+    if data.n <= 0:
         return
     from specivo.services.security_audit_service import AuditEvent
 
-    who = dict(window.base.get("_who") or {})
-    ordered = sorted(routes.items(), key=lambda item: (-item[1], item[0]))
+    routes, routes_omitted = _ranked(data.routes, MAX_ROUTES_PER_ROW)
+    ips, ips_omitted = _ranked(data.ips, MAX_ADDRESSES_PER_ROW)
+    agents, agents_omitted = _ranked(data.agents, MAX_USER_AGENTS_PER_ROW)
+    seconds = getattr(sys.modules[__name__], window.kind.seconds_attr)
     details: dict[str, Any] = {
-        **who,
-        "reads": reads,
-        "window_seconds": READ_WINDOW_SECONDS,
-        "routes": dict(ordered[:MAX_ROUTES_PER_ROW]),
+        **dict(window.base.get("_who") or {}),
+        window.kind.count_key: data.n,
+        "window_seconds": seconds,
+        "routes": routes,
+        "statuses": dict(sorted(data.statuses.items())),
+        "ips": ips,
+        "user_agents": agents,
     }
-    if len(ordered) > MAX_ROUTES_PER_ROW:
-        details["routes_omitted"] = len(ordered) - MAX_ROUTES_PER_ROW
-    if refused:
+    refused = sum(v for k, v in data.statuses.items() if k.isdigit() and int(k) >= 400)
+    if window.kind is _READS and refused:
         details["refused"] = refused
+    if window.kind is _REFUSED:
+        details["summary"] = True
+    for name, count in (("routes", routes_omitted), ("ips", ips_omitted), ("user_agents", agents_omitted)):
+        if count:
+            details[f"{name}_omitted"] = count
+    event = AuditEvent.API_KEY_USED if window.kind is _READS else AuditEvent.API_REQUEST
     row = {
-        "event_type": str(AuditEvent.API_KEY_USED),
+        "event_type": str(event),
         **{k: v for k, v in window.base.items() if not k.startswith("_")},
         "details": details,
     }
     await _write_safely(window.app, [row])
 
 
-async def _take_redis_counts(identity: str, *, reopen: bool = False) -> tuple[int, int, dict[str, int]] | None:
-    """Read and delete the window's counters; ``None`` when Redis cannot be asked.
-
-    With *reopen* the window's gate goes too (a window closed early).
-    """
-    redis = await _redis()
-    if redis is None:
-        return None
-    try:
-        counters = f"audit:api_reads:{identity}"
-        pipe = redis.pipeline(transaction=True)
-        pipe.hgetall(counters)
-        pipe.delete(counters)
-        if reopen:
-            pipe.delete(f"audit:api_reads_gate:{identity}")
-        data = (await pipe.execute())[0]
-    except Exception:
-        logger.warning("API request audit: read counters lost", exc_info=True)
-        return None
-    routes = {k[2:]: int(v) for k, v in data.items() if k.startswith("t:")}
-    return int(data.get("n", 0)), int(data.get("x", 0)), routes
-
-
 async def flush_open_windows() -> None:
-    """Write every open read window now (shutdown, and tests)."""
+    """Write every open window now (shutdown, and tests)."""
     for window in list(_open_windows.values()):
         if window.task is not None:
             window.task.cancel()
