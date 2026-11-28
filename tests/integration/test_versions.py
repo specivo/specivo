@@ -807,13 +807,13 @@ async def test_search_versions_empty_query_returns_10_in_picker_order(
 
 
 @pytest.mark.asyncio
-async def test_search_versions_picker_order_open_first_closed_most_recent(
+async def test_search_versions_picker_order_open_first_closed_newest_version(
     client: AsyncClient,
     db_session: AsyncSession,
     admin_token: str,
     project: Project,
 ) -> None:
-    """The picker lists open/locked versions first, then closed ones most recent first."""
+    """The picker lists open/locked versions first, then closed ones newest version first (not by due date)."""
     await _make_version(db_session, project, name="0.2.0", status="closed", effective_date=datetime.date(2026, 2, 1))
     await _make_version(db_session, project, name="0.10.0", status="closed", effective_date=datetime.date(2026, 9, 1))
     await _make_version(db_session, project, name="0.9.0", status="closed")
@@ -825,7 +825,48 @@ async def test_search_versions_picker_order_open_first_closed_most_recent(
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert resp.status_code == 200, resp.text
-    assert [v["name"] for v in resp.json()] == ["0.11.0", "0.12.0", "0.10.0", "0.2.0", "0.9.0"]
+    assert [v["name"] for v in resp.json()] == ["0.11.0", "0.12.0", "0.10.0", "0.9.0", "0.2.0"]
+
+
+@pytest.mark.asyncio
+async def test_release_filter_search_orders_by_version_number_and_pages_across_groups(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_token: str,
+    project: Project,
+) -> None:
+    """The release filter (``include_shared``) lists the next release first and closed ones newest first.
+
+    Due dates are set so that ordering by them would give a different list;
+    paging with ``offset``/``limit`` walks the same order across the boundary
+    between open and closed versions.
+    """
+    rows = [
+        ("0.16.0", "open", None),
+        ("0.11.0", "open", None),
+        ("0.14.0", "locked", datetime.date(2026, 12, 1)),
+        ("0.9.0", "closed", datetime.date(2026, 11, 16)),
+        ("0.13.0", "closed", datetime.date(2026, 11, 8)),
+        ("0.1.9", "closed", datetime.date(2026, 4, 20)),
+        ("0.10.0", "closed", None),
+        ("0.1.10", "closed", None),
+    ]
+    for name, status, due in rows:
+        await _make_version(db_session, project, name=name, status=status, effective_date=due)
+    expected = ["0.11.0", "0.14.0", "0.16.0", "0.13.0", "0.10.0", "0.9.0", "0.1.10", "0.1.9"]
+    url = f"/api/v1/projects/{project.key}/versions/search/?include_shared=true"
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    resp = await client.get(url, headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert [v["name"] for v in resp.json()] == expected
+
+    paged: list[str] = []
+    for offset in range(0, 9, 3):
+        page = await client.get(f"{url}&limit=3&offset={offset}", headers=headers)
+        assert page.status_code == 200, page.text
+        paged.extend(v["name"] for v in page.json())
+    assert paged == expected
 
 
 @pytest.mark.asyncio
