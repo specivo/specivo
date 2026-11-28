@@ -61,12 +61,12 @@ from typing import Any
 from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from sqlalchemy import event as sa_event
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from specivo.core import notification_templates as tpl
+from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.app_url import public_url
 from specivo.core.i18n import LazyString, format_datetime_for, get_locale, recipient_locale
 from specivo.core.utils import utcnow
@@ -92,8 +92,6 @@ EMAIL_ONLY_KEY = "email_only"
 
 #: ``session.info`` key: ids of rows written in this transaction that are due now.
 _PENDING_KEY = "notification_email_due"
-#: ``session.info`` key: savepoint -> length of the queue when it began.
-_MARKS_KEY = "notification_email_savepoint_marks"
 #: Journal detail property of a file attached to an issue.
 _ATTACHMENT = "attachment"
 
@@ -809,7 +807,7 @@ def queue_due(session: AsyncSession | Session, notification_ids: Iterable[int]) 
     """
     ids = [int(i) for i in notification_ids]
     if ids:
-        session.info.setdefault(_PENDING_KEY, []).extend(ids)
+        _pending.extend(session, ids)
 
 
 def hand_off(notification_ids: Sequence[int]) -> None:
@@ -847,41 +845,9 @@ def wait_for_hand_offs(timeout: float = HAND_OFF_WAIT_SECONDS) -> None:
         wait(pending, timeout=timeout)
 
 
-@sa_event.listens_for(Session, "after_commit")
-def _after_commit(session: Session) -> None:
-    if session.in_nested_transaction():
-        # A savepoint release: nothing is committed yet.
-        return
-    pending: list[int] | None = session.info.pop(_PENDING_KEY, None)
-    if pending:
-        try:
-            _submit_hand_off(sorted(set(pending)))
-        except Exception:  # never fail a commit that already happened; the sweeper sends them
-            logger.warning("Could not start the hand-off of %d notification mail(s)", len(pending), exc_info=True)
+def _hand_off_committed(notification_ids: list[int]) -> None:
+    _submit_hand_off(sorted(set(notification_ids)))
 
 
-@sa_event.listens_for(Session, "after_transaction_create")
-def _after_transaction_create(session: Session, transaction: Any) -> None:
-    if transaction.nested:
-        pending = session.info.get(_PENDING_KEY)
-        session.info.setdefault(_MARKS_KEY, {})[transaction] = len(pending) if pending else 0
-
-
-@sa_event.listens_for(Session, "after_soft_rollback")
-def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
-    if previous_transaction.parent is None:
-        session.info.pop(_PENDING_KEY, None)
-        session.info.pop(_MARKS_KEY, None)
-        return
-    marks: dict[Any, int] | None = session.info.get(_MARKS_KEY)
-    mark = marks.pop(previous_transaction, None) if marks else None
-    if mark is not None:
-        pending = session.info.get(_PENDING_KEY)
-        if pending is not None:
-            del pending[mark:]
-
-
-@sa_event.listens_for(Session, "after_transaction_end")
-def _after_transaction_end(session: Session, transaction: Any) -> None:
-    if transaction.parent is None:
-        session.info.pop(_MARKS_KEY, None)
+#: Rows due now written by the transaction, handed off once the outermost transaction commits.
+_pending: AfterCommitQueue[int] = AfterCommitQueue(_PENDING_KEY, _hand_off_committed)

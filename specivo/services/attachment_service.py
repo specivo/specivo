@@ -9,14 +9,15 @@ import uuid
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from fastapi import Request, UploadFile
-from sqlalchemy import Select, and_, event, or_, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError
 from specivo.models.attachment import Attachment
@@ -1093,21 +1094,17 @@ def unlink_after_commit(session: AsyncSession, paths: Iterable[Path]) -> None:
     For the files of attachment rows the transaction deletes: removing them
     at once would leave the rows pointing at nothing if the commit failed.
     """
-    session.info.setdefault(_UNLINK_KEY, []).extend(paths)
+    _unlink_queue.extend(session, paths)
 
 
-@event.listens_for(Session, "after_commit")
-def _unlink_committed(session: Session) -> None:
-    paths: list[Path] | None = session.info.pop(_UNLINK_KEY, None)
-    for path in paths or ():
+def _unlink_committed(paths: list[Path]) -> None:
+    for path in paths:
         try:
             path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("Could not delete attachment file %s: %s", path, exc)
 
 
-@event.listens_for(Session, "after_soft_rollback")
-def _keep_rolled_back(session: Session, previous_transaction: Any) -> None:
-    # Only the outermost rollback undoes the deletes (as for webhook deliveries).
-    if previous_transaction.parent is None:
-        session.info.pop(_UNLINK_KEY, None)
+#: Files of attachment rows deleted by the transaction, removed once the outermost
+#: transaction commits; a rolled-back savepoint keeps the files of the rows it restored.
+_unlink_queue: AfterCommitQueue[Path] = AfterCommitQueue(_UNLINK_KEY, _unlink_committed)

@@ -12,13 +12,12 @@ Public surface (the only realtime entry points for code outside
 * :func:`drain`: await the sends still in flight. ``task_session`` calls it
   before a Celery task's event loop ends.
 
-How it works, following ``specivo.services.webhook_events``: events are
-collected in ``session.info``; an ``after_commit`` listener hands them to the
-current :class:`Publisher`; ``after_soft_rollback`` of the outermost
-transaction clears them. A rollback to a savepoint drops the events queued
-inside that savepoint and keeps the earlier ones. This differs from the
-webhook outbox on purpose: its rows roll back with the savepoint by
-themselves, while this queue lives outside the database.
+How it works: events are collected in an
+:class:`~specivo.core.after_commit.AfterCommitQueue` (as webhook deliveries
+and notification mail are), which hands them to the current
+:class:`Publisher` after the outermost commit and drops them on rollback. A
+rollback to a savepoint drops the events queued inside that savepoint and
+keeps the earlier ones.
 
 Bursts: when one transaction queues more than :data:`BURST_LIMIT` events on
 the same project topic (completing a sprint, a bulk edit), that topic gets a
@@ -43,12 +42,12 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from typing import Any, Protocol
+from typing import Protocol
 
-from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.redis import get_redis
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import TOPIC_PROJECT, LiveEvent, lacks_audience, split_topic
@@ -65,8 +64,6 @@ DRAIN_TIMEOUT_SECONDS = 5.0
 
 #: ``session.info`` key: live events queued by this transaction.
 _PENDING_KEY = "realtime_events_pending"
-#: ``session.info`` key: savepoint -> length of the queue when it began.
-_MARKS_KEY = "realtime_events_savepoint_marks"
 
 #: Process-wide counters (``publish_failed``: events lost because Redis refused
 #: them). The hub logs and resets them once a minute; a worker without a hub
@@ -215,7 +212,7 @@ def publish(session: AsyncSession | Session, event: LiveEvent) -> None:
         raise ValueError(f"live event {event.type!r} on a project or issue topic needs an audience")
     if session.info.get(SUPPRESS_KEY):
         return
-    session.info.setdefault(_PENDING_KEY, []).append(event)
+    _pending.append(session, event)
 
 
 async def publish_now(event: LiveEvent) -> None:
@@ -284,48 +281,16 @@ def collapse_bursts(events: Iterable[LiveEvent], limit: int = BURST_LIMIT) -> li
 
 
 # ---------------------------------------------------------------------------
-# Session listeners
+# After commit
 # ---------------------------------------------------------------------------
 
 
-@sa_event.listens_for(Session, "after_commit")
-def _after_commit(session: Session) -> None:
-    if session.in_nested_transaction():
-        # SQLAlchemy also fires after_commit when a savepoint is released;
-        # nothing is committed yet, so the queue waits for the outermost commit.
-        return
-    pending: list[LiveEvent] | None = session.info.pop(_PENDING_KEY, None)
-    if not pending:
-        return
+def _dispatch_committed(events: list[LiveEvent]) -> None:
     try:
-        _publisher.dispatch(collapse_bursts(pending))
+        _publisher.dispatch(collapse_bursts(events))
     except Exception:  # never fail a commit that already happened
-        logger.warning("Could not dispatch %d live event(s)", len(pending), exc_info=True)
+        logger.warning("Could not dispatch %d live event(s)", len(events), exc_info=True)
 
 
-@sa_event.listens_for(Session, "after_transaction_create")
-def _after_transaction_create(session: Session, transaction: Any) -> None:
-    if transaction.nested:
-        pending = session.info.get(_PENDING_KEY)
-        session.info.setdefault(_MARKS_KEY, {})[transaction] = len(pending) if pending else 0
-
-
-@sa_event.listens_for(Session, "after_soft_rollback")
-def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
-    if previous_transaction.parent is None:
-        session.info.pop(_PENDING_KEY, None)
-        session.info.pop(_MARKS_KEY, None)
-        return
-    marks: dict[Any, int] | None = session.info.get(_MARKS_KEY)
-    mark = marks.pop(previous_transaction, None) if marks else None
-    if mark is not None:
-        # Events queued inside the rolled-back savepoint describe writes that are gone.
-        pending = session.info.get(_PENDING_KEY)
-        if pending is not None:
-            del pending[mark:]
-
-
-@sa_event.listens_for(Session, "after_transaction_end")
-def _after_transaction_end(session: Session, transaction: Any) -> None:
-    if transaction.parent is None:
-        session.info.pop(_MARKS_KEY, None)
+#: Live events queued by the transaction, sent once the outermost transaction commits.
+_pending: AfterCommitQueue[LiveEvent] = AfterCommitQueue(_PENDING_KEY, _dispatch_committed)
