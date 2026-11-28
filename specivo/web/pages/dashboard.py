@@ -94,6 +94,7 @@ async def dashboard(
     db: AsyncSession = DB_SESSION,
     period: str = Query("month"),
     who: str = Query("all"),
+    actor: str = Query("", max_length=100),
 ) -> Response:
     """Render the main dashboard page.
 
@@ -103,7 +104,8 @@ async def dashboard(
 
     ``period`` picks the spend period (``today``, ``7d``, ``month``) and
     ``who`` the activity filter (``all``, ``agents``, ``people``); the
-    switches also reload just their block through the htmx partials.
+    switches also reload just their block through the htmx partials. ``actor`` is a login:
+    the activity block then shows that account's activity only (what the reader may see of it).
     """
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:
@@ -139,7 +141,7 @@ async def dashboard(
     context.update(await sessions_context(db, scope))
     # Spend is reported in UTC days, like the AI spend reports.
     context.update(await spend_context(db, scope, period, utcnow().date()))
-    context.update(await activity_context(db, scope, who))
+    context.update(await activity_context(db, scope, who, actor))
     return get_templates().TemplateResponse(request, "pages/dashboard.html", context=context)
 
 
@@ -312,10 +314,17 @@ def _group_summary(group: dash.ActivityGroup, locale: str) -> str:
     return ", ".join(parts)
 
 
-async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: str) -> dict[str, Any]:
+async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: str, actor: str = "") -> dict[str, Any]:
+    """The activity block's context; *actor* is a login to show one account's activity only."""
     who = who if who in dash.ACTIVITY_FILTERS else "all"
     locale = get_locale()
-    groups = await dash.activity_groups(db, scope, who)
+    actor = actor.strip()[:100]
+    actor_id: int | None = None
+    if actor:
+        # An unknown login shows nothing (-1 matches no account), like an account without activity.
+        found = await db.scalar(select(User.id).where(func.lower(User.login) == actor.lower()))
+        actor_id = found if found is not None else -1
+    groups = await dash.activity_groups(db, scope, who, actor_id=actor_id)
     views = []
     for group in groups:
         views.append(  # noqa: PERF401
@@ -327,7 +336,7 @@ async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: st
                 ],
             }
         )
-    return {"activity": {"who": who, "filters": dash.ACTIVITY_FILTERS, "groups": views}}
+    return {"activity": {"who": who, "actor": actor, "filters": dash.ACTIVITY_FILTERS, "groups": views}}
 
 
 async def _active_versions(db: AsyncSession, scope: dash.DashboardScope, today: datetime.date) -> list[dict]:

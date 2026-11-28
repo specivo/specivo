@@ -206,6 +206,19 @@ async def admin_user_detail(
         "status": target_user.status,
         "created_at": target_user.created_at.isoformat() if target_user.created_at else None,
         "last_login_at": target_user.last_login_at.isoformat() if target_user.last_login_at else None,
+        # A link only when there is a timestamp to land on.
+        "last_login_url": (
+            user_audit_link(
+                target_user,
+                target_user.last_login_at,
+                user,
+                category=AuditCategory.API_REQUESTS if target_user.is_service_account else AuditCategory.SIGN_IN,
+            )
+            if target_user.last_login_at
+            else None
+        ),
+        "last_login_title": _timestamp_title(target_user.last_login_at, user) if target_user.last_login_at else None,
+        "activity_url": user_activity_link(target_user),
         "avatar_color": target_user.preferences.get("avatar_color", "#c49a3c"),
     }
 
@@ -1199,6 +1212,37 @@ def _audit_query(filters: dict[str, str], paging: Paging, *, without: str = "") 
     if paging.per_page != paging.default_per_page:
         params["per_page"] = str(paging.per_page)
     return urlencode(params)
+
+
+def user_audit_link(target: User, at: datetime, viewer: User, *, category: AuditCategory) -> str:
+    """The audit log link of an account's last sign-in or API call.
+
+    Filtered by the account's login and *category*, from an hour before *at* in the viewer's
+    timezone, so the entry is in view when the page opens. Built from ``_AUDIT_FILTER_KEYS``
+    like every link of the viewer.
+    """
+    start = at.astimezone(_viewer_zone(viewer)) - timedelta(hours=1)
+    filters = dict.fromkeys(_AUDIT_FILTER_KEYS, "") | {
+        "login": target.login,
+        "category": category.value,
+        "date_from": start.date().isoformat(),
+        "time_from": start.strftime("%H:%M:%S"),
+    }
+    return prefixed("/admin/audit-log/?" + _audit_query(filters, Paging()))
+
+
+def user_activity_link(target: User) -> str:
+    """The dashboard's activity feed narrowed to one account (agents' feed for a service account)."""
+    who = "agents" if target.is_service_account else "all"
+    return prefixed("/?" + urlencode({"who": who, "actor": target.login}) + "#sp-dash-activity")
+
+
+def _timestamp_title(at: datetime, viewer: User) -> str:
+    """Full time of *at* in the viewer's timezone, with the zone name and the UTC time."""
+    zone = _viewer_zone(viewer)
+    local = at.astimezone(zone)
+    utc = at.astimezone(ZoneInfo("UTC"))
+    return f"{local:%Y-%m-%d %H:%M:%S} {zone.key} ({utc:%H:%M:%S} UTC)"
 
 
 @router.get("/admin/audit-log/event-types/")

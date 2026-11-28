@@ -169,6 +169,8 @@ ALPINE_URL_BINDINGS: dict[str, str] = {
     "lightbox.url": "attachments.js: spUrl(downloadPath(att))",
     "val.href": "issue-metadata-panel.js: metadataSearchUrl() returns spUrl(...)",
     "r.repo_url": "absolute: the repository on the forge",
+    "targetUser.last_login_url": "admin.py user_audit_link(): built with prefixed()",
+    "targetUser.activity_url": "admin.py user_activity_link(): built with prefixed()",
     "p.preview": "comment-form.js: a data: URL of a file picked for upload, not a server path",
     "'#journal-' + att.comment.journal_id": "fragment link to a comment on the same page",
 }

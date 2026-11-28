@@ -81,12 +81,13 @@ async def activity_partial(
     request: Request,
     db: AsyncSession = DB_SESSION,
     who: str = Query("all"),
+    actor: str = Query("", max_length=100),
 ) -> Response:
-    """The grouped activity block for *who* (``all``, ``agents``, ``people``)."""
+    """The grouped activity block for *who* (``all``, ``agents``, ``people``), of one login when *actor* is given."""
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:
         return login_redirect(request)
     user = cast("User", user_obj)
     scope = await dash.load_scope(db, user)
-    context = {"user": user, **await activity_context(db, scope, who)}
+    context = {"user": user, **await activity_context(db, scope, who, actor)}
     return get_templates().TemplateResponse(request, "pages/dashboard/_activity.html", context=context)
