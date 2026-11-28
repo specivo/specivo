@@ -665,6 +665,7 @@ async def activity_groups(
     who: str = "all",
     *,
     groups_limit: int = ACTIVITY_GROUPS_LIMIT,
+    actor_id: int | None = None,
 ) -> list[ActivityGroup]:
     """The newest activity the viewer may see, consecutive events by one actor on one target folded into a group.
 
@@ -673,23 +674,24 @@ async def activity_groups(
     agent's when its account is a service account or it came through an API
     key (journals record the key). Each source is read up to
     :data:`ACTIVITY_SOURCE_LIMIT` rows; the merged feed keeps the newest
-    :data:`ACTIVITY_EVENTS_LIMIT` events.
+    :data:`ACTIVITY_EVENTS_LIMIT` events. With *actor_id* only that account's events
+    are read (what the viewer may see of them).
     """
     if not scope.project_ids:
         return []
     who = who if who in ACTIVITY_FILTERS else "all"
     visible_issues = scope.visible_issue_ids()
-    events = await _journal_events(session, scope, who, visible_issues)
-    events += await _time_events(session, scope, who, visible_issues)
-    events += await _created_events(session, who, visible_issues)
-    events += await _commit_events(session, who, visible_issues)
+    events = await _journal_events(session, scope, who, visible_issues, actor_id)
+    events += await _time_events(session, scope, who, visible_issues, actor_id)
+    events += await _created_events(session, who, visible_issues, actor_id)
+    events += await _commit_events(session, who, visible_issues, actor_id)
     events.sort(key=lambda e: e.ts, reverse=True)
     events = events[:ACTIVITY_EVENTS_LIMIT]
     return await _fold(session, scope, events, groups_limit)
 
 
 async def _journal_events(
-    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any
+    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any, actor_id: int | None = None
 ) -> list[ActivityEvent]:
     """Issue changes and comments, and wiki edits."""
     journal_stmt = (
@@ -703,6 +705,7 @@ async def _journal_events(
                 and_(Journal.wiki_page_id.is_not(None), Journal.project_id.in_(scope.wiki_project_ids or {0})),
             ),
             *_actor_filter(who, User.is_service_account, Journal.api_key_id),
+            *([Journal.user_id == actor_id] if actor_id is not None else []),
         )
         .order_by(Journal.created_at.desc(), Journal.id.desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
@@ -749,7 +752,7 @@ def _journal_to_events(j: Journal, finished: dict[str, str], status_names: dict[
 
 
 async def _time_events(
-    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any
+    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any, actor_id: int | None = None
 ) -> list[ActivityEvent]:
     """Time logged on visible issues, as far as the viewer may see time entries."""
     te_stmt = (
@@ -760,6 +763,7 @@ async def _time_events(
             TimeEntry.project_id.in_(scope.project_ids),
             TimeEntry.issue_id.in_(visible_issues),
             *_time_actor_filter(who),
+            *([TimeEntry.user_id == actor_id] if actor_id is not None else []),
         )
         .order_by(TimeEntry.created_at.desc(), TimeEntry.id.desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
@@ -782,12 +786,18 @@ async def _time_events(
     ]
 
 
-async def _created_events(session: AsyncSession, who: str, visible_issues: Any) -> list[ActivityEvent]:
+async def _created_events(
+    session: AsyncSession, who: str, visible_issues: Any, actor_id: int | None = None
+) -> list[ActivityEvent]:
     """Issues created."""
     created_stmt = (
         select(Issue.id, Issue.author_id, Issue.created_at)
         .join(User, User.id == Issue.author_id)
-        .where(Issue.id.in_(visible_issues), *_actor_filter(who, User.is_service_account, None))
+        .where(
+            Issue.id.in_(visible_issues),
+            *_actor_filter(who, User.is_service_account, None),
+            *([Issue.author_id == actor_id] if actor_id is not None else []),
+        )
         .order_by(Issue.created_at.desc(), Issue.id.desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
     )
@@ -797,7 +807,9 @@ async def _created_events(session: AsyncSession, who: str, visible_issues: Any) 
     ]
 
 
-async def _commit_events(session: AsyncSession, who: str, visible_issues: Any) -> list[ActivityEvent]:
+async def _commit_events(
+    session: AsyncSession, who: str, visible_issues: Any, actor_id: int | None = None
+) -> list[ActivityEvent]:
     """Commits linked to issues, by the account their author was matched to."""
     commit_stmt = (
         select(
@@ -809,7 +821,11 @@ async def _commit_events(session: AsyncSession, who: str, visible_issues: Any) -
         )
         .join(RepositoryCommit, RepositoryCommit.id == IssueCommitLink.commit_id)
         .join(User, User.id == RepositoryCommit.matched_user_id)
-        .where(IssueCommitLink.issue_id.in_(visible_issues), *_actor_filter(who, User.is_service_account, None))
+        .where(
+            IssueCommitLink.issue_id.in_(visible_issues),
+            *_actor_filter(who, User.is_service_account, None),
+            *([RepositoryCommit.matched_user_id == actor_id] if actor_id is not None else []),
+        )
         .order_by(func.coalesce(RepositoryCommit.committed_at, RepositoryCommit.created_at).desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
     )

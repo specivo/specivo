@@ -37,7 +37,7 @@ From the top, the dashboard shows:
   agent accounts, most recently updated first, each linking to the issue's **Agents** tab.
 - **My open issues**, **Release tracking**, **Sprint**, **Projects** and **Recent wiki**.
 - **Recent activity** — consecutive events by the same person or agent on the same issue are grouped into
-  one row that you can expand. Filter the feed by **All**, **Agents** or **People**.
+  one row that you can expand. Filter the feed by **All**, **Agents** or **People**. An administrator can open the feed of one account from **Admin → Users**; **Show everyone** clears that.
 
 ![The Agents working now card with Assigned to agents](../../assets/img/dashboard-agents.webp)
 

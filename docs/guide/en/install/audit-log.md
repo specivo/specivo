@@ -104,6 +104,20 @@ administrator's action on that account, a failed sign-in naming it) and what the
 it did. So does the key of a project that was deleted or renamed: the page shows the events of the
 project that had the key. A login or key that nothing in the log names is reported under its field.
 
+### From an account's page
+
+On **Admin → Users → (an account)**, the time of the account's last sign-in (**Last login**, for a
+person) or last API call (**Last API call**, for a service account) is a link. It opens this log
+filtered to the account's login (and, for a service account, to its API requests), starting an hour before that time in your timezone, so the entry is in view without
+changing a filter. Hover over the time to see it with seconds, your timezone and the UTC time. An
+account that never signed in shows **Never**, with no link. Calls made before API requests were
+audited (see [REST API requests](#rest-api-requests)) have no rows to land on.
+
+The **Activity** link on the same page opens the dashboard's **Recent activity** feed for that
+account alone: its issue changes, comments, wiki edits, time entries and linked commits that you
+may see (the **Agents** feed for a service account). Together the two answer "what did this key
+do": the audit log shows each call, the activity feed shows the changes it made.
+
 The same data is at `GET /api/v1/admin/audit-logs/`, with the filters `event_type`, `event_types`
 (repeat it for several), `user_id`, `login`, `project_id`, `ip_address`, `after`, `before`,
 `offset` and `limit`. Each item carries `user_login` and `project_key`. An unknown event type or

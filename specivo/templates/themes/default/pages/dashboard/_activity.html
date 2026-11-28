@@ -10,12 +10,16 @@
     <h2 id="sp-dash-activity-title">{% trans %}Recent activity{% endtrans %}</h2>
     <div class="sp-dash-chips" role="group" aria-label="{{ _('Show activity of') }}">
       {% for f in activity.filters %}
-      <a class="sp-dash-chip" role="button" href="{{ base }}/?who={{ f }}#sp-dash-activity"
-         hx-get="{{ base }}/partials/dashboard/activity/?who={{ f }}" hx-target="#sp-dash-activity" hx-swap="outerHTML"
+      <a class="sp-dash-chip" role="button" href="{{ base }}/?who={{ f }}{% if activity.actor %}&amp;actor={{ activity.actor | urlencode }}{% endif %}#sp-dash-activity"
+         hx-get="{{ base }}/partials/dashboard/activity/?who={{ f }}{% if activity.actor %}&amp;actor={{ activity.actor | urlencode }}{% endif %}" hx-target="#sp-dash-activity" hx-swap="outerHTML"
          aria-pressed="{{ 'true' if f == activity.who else 'false' }}" data-testid="dash-activity-{{ f }}">{{ filter_label(f) }}</a>
       {% endfor %}
     </div>
   </div>
+  {% if activity.actor %}
+  <p class="sp-dash-muted" data-testid="dash-activity-actor">{% trans login=activity.actor %}Activity of {{ login }} only.{% endtrans %}
+    <a href="{{ base }}/?who={{ activity.who }}#sp-dash-activity">{% trans %}Show everyone{% endtrans %}</a></p>
+  {% endif %}
   {% if activity.groups %}
   <div class="sp-dash-groups">
     {% for v in activity.groups %}
