@@ -19,7 +19,7 @@ board. See [Finding issues](finding.md#the-board).
 Each lane has a header with the status name and the number of issues in it. The number is always the
 true total, however many issues the project has.
 
-A lane shows a limited number of cards. Use **Cards per column** above the board to show 10 or more.
+A lane shows a limited number of cards. Use **Cards per column** above the board to show 10, 25 or 50.
 When a lane has more cards than fit, a pager at the bottom of that lane shows where you are, for
 example **21–30 of 170**, with buttons for the first, previous, next and last page.
 
@@ -48,8 +48,8 @@ Press <kbd>Esc</kbd> to cancel a drag.
 
 ### The Move to menu
 
-Every card you can move has a button with a four-way arrow at its top right. It opens the
-**Move to…** menu with the statuses this issue may move to. Choose one with the mouse, or use the arrow
+Every card you can move has a button with a four-way arrow at its top right. It opens a
+menu headed **Move ACME-12 to** (with the card's own key) that lists the statuses this issue may move to. Choose one with the mouse, or use the arrow
 keys, <kbd>Home</kbd>, <kbd>End</kbd> and <kbd>Enter</kbd>. <kbd>Esc</kbd> closes the menu. Screen
 readers announce the move.
 
@@ -69,8 +69,6 @@ readers announce the move.
 
 ## Live changes
 
-<a id="live-changes"></a>
-
 The board updates by itself when someone else changes an issue on it, without a reload and without
 disturbing you. See [Live updates](../notifications/live-updates.md) for the general rules.
 
@@ -82,8 +80,8 @@ disturbing you. See [Live updates](../notifications/live-updates.md) for the gen
 - A changed card gets a ring that fades after a few seconds (it stays still if your system asks for
   reduced motion), and a short note under the title: **Maya Chen moved this to In Progress**, **Maya
   Chen updated this**, or **Maya Chen created this** for a new issue. A service account shows as
-  **(automation)**. A person you are not allowed to see is left out of the note. Your own changes get
-  the ring but no note.
+  **(automation)**. A person you are not allowed to see is left out of the note. Your own changes show
+  no note.
 - **While you are using the board**, with the pointer or the focus inside it, changes wait behind a
   button: **Board updated, 3 changes. Refresh**. They apply when you click it, or after the board has
   been idle for 2 seconds. When more than 10 changes arrive at once, they always wait for your click.

@@ -62,7 +62,7 @@ The agent calls `specivo_notifications`:
 1. With no arguments it lists its **unread** notifications, newest first, one line each: the
    notification id, its state, kind and reason, the issue key and subject, a sentence such as "Maya Chen
    assigned this to you", and its age. `state` can also be `inbox` (everything not done), `done` or
-   `all`, and `kind`, `project_key` and `issue_ref` narrow the list. It shows up to 50 lines; a `cursor`
+   `all`, and `kind`, `project_key` and `issue_ref` narrow the list. It shows 10 lines by default (`limit` up to 50); a `cursor`
    gets the next page.
 2. `op="count"` gives only the numbers, in total and per kind.
 3. After it handles an item, `op="read"` with `issue_ref` (or a list of `ids`) marks the notifications

@@ -23,7 +23,7 @@ or sorting never changes under you.
 
 ## How changes are shown
 
-Live updates follow a few rules, so they never get in your way:
+Live updates follow a few rules:
 
 - A change **never moves your keyboard focus** and never scrolls the page.
 - **Nothing moves under your pointer.** While you are working in an area, changes wait behind a button
@@ -41,7 +41,7 @@ Live updates follow a few rules, so they never get in your way:
 
 When someone else comments on the issue you have open, or adds a history entry:
 
-- A pill **N new updates. Show** appears above the tabs. Click it to open the **Activity** tab and
+- A pill **N new updates. Show** appears on the row of tabs. Click it to open the **Activity** tab and
   load the new entries. The page does not scroll, and your comment box keeps its text and files.
 - If you are typing a reply, or editing a comment in the activity, Specivo asks before it replaces it.
 - After a reconnect, the pill reads **There may be new updates. Show**.
@@ -58,8 +58,8 @@ Private notes do not show a pill to readers who may not read private notes.
 
 ## The "paused" indicator
 
-Live updates use a connection that stays open while a page is shown. On a page that has live
-content, such as a board or an issue, the line **Live updates paused. Reconnecting…** shows when that
+Live updates use a connection that Specivo keeps open while a page is shown. On a page that has live
+content (a board, an issue or the Notifications page), the line **Live updates paused. Reconnecting…** shows when that
 connection is down. It goes away when the connection is back.
 
 While live updates are paused:
@@ -72,13 +72,13 @@ While live updates are paused:
 
 The indicator does not mean that your own changes failed. Saving works as usual.
 
-If live updates stay paused, ask your administrator to check that the connection is allowed through
-the reverse proxy. Operators can find the steps in
+If live updates stay paused, ask your administrator to check the connection. Operators can find the
+steps, including the reverse proxy settings, in
 [Live updates (WebSockets)](../install/configuration.md#live-updates-websockets). Some older browsers
-(Safari before version 16) always use the one-minute check instead.
+use the one-minute check instead.
 
-Administrators can also switch live updates off for the whole instance. Pages then behave as if the
-connection were paused, without the message.
+An administrator can also switch live updates off for the whole instance. Pages then use the
+one-minute check, without the message.
 
 ## What's next
 

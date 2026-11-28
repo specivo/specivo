@@ -34,8 +34,7 @@ notifications arrive. You can turn the announcements off in the
 
 ## The Notifications page
 
-Click **View all notifications** in the popup, or choose the bell and then the link at the bottom, to
-open the **Notifications** page. It lists every notification, grouped by day (**Today**,
+Click **View all notifications** in the bell's popup to open the **Notifications** page. It lists every notification, grouped by day (**Today**,
 **Yesterday**, a weekday name, then the date), in your timezone and language.
 
 ![The Notifications page](../../assets/img/notifications-page.webp)
@@ -54,8 +53,7 @@ the bottom of the list to see older notifications.
 ### The kinds
 
 Every notification has a kind. You can tell them apart by a label, an icon and a colored stripe at
-the left edge, so you never need to rely on color alone. Mentions and assignments are filled in, because
-they are addressed to you directly.
+the left edge.
 
 | Kind | Label | When you get it |
 |---|---|---|
@@ -73,8 +71,6 @@ Notifications caused by an AI agent or an automation carry an **AI agent** or **
 You can limit them in the [notification settings](settings.md#ai-and-automation-activity).
 
 ### Read and done
-
-Two states help you keep the inbox short:
 
 - **Unread** notifications are tinted, have a dot and bold text. Opening the issue marks its
   notifications read, so you rarely need to do it by hand. Use **Mark read** and **Mark unread** to
@@ -106,10 +102,9 @@ You get a notification when something happens on an issue and one of these is tr
 
 | You are | You are told about |
 |---|---|
-| **Mentioned** | The description or comment that mentions you |
+| **Mentioned** | A comment that mentions you, or a description that newly mentions you |
 | **The assignee** | Being assigned, and later comments, status changes and other changes |
 | **A watcher** | Comments, status changes and other changes |
-| **The author** of the issue | Comments, status changes and other changes |
 | **The author of a comment** that someone replied to | The reply |
 
 Some rules always apply:
@@ -123,7 +118,7 @@ Some rules always apply:
 
 ### Watching an issue
 
-You **watch** an issue automatically when you create it or when it is assigned to you. To follow any
+You **watch** an issue automatically when you create it or when it is assigned to you, so you hear about its comments and changes until you click **Unwatch**. To follow any
 other issue, open it and click **+ Watch** in the **Watchers** card of the sidebar. The same place
 shows **Unwatch**. See [Updating & editing](../issues/updating.md).
 

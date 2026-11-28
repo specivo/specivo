@@ -47,8 +47,6 @@ sent at once.
 
 ## Announcements
 
-<a id="announcements"></a>
-
 **Announce live changes to screen readers** is on by default. It makes a screen reader say that new
 notifications arrived, that a board changed, or that an issue has new updates. Turn it off if the
 announcements get in your way. Nothing else changes: the pages still update.
@@ -72,11 +70,7 @@ A project whose rows all match your global settings is removed from the list whe
 Click **Save** at the bottom of the card. A message confirms **Notification settings saved.** A delay
 outside 0 to 60 is refused with a message next to the field.
 
-## For API clients
-
-The same settings are available at `GET` and `PUT /api/v1/notification-preferences/`. Keys you leave
-out of a `PUT` stay unchanged, and a project set to `null` loses its overrides. **In-app** for
-**Mentions and assignments** cannot be turned off; the request is refused.
+API clients can read and change the same settings at `/api/v1/notification-preferences/`.
 
 ## What's next
 
