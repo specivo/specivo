@@ -36,6 +36,7 @@ from sqlalchemy import (
     cast,
     delete,
     exists,
+    false,
     func,
     literal,
     literal_column,
@@ -51,6 +52,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
@@ -80,11 +82,14 @@ from specivo.services.agent_work_session_builder import (
     MarkSource,
     RowPlan,
     SessionPlan,
+    SessionTree,
     WindowMatch,
     WindowSource,
     activity_counters,
+    main_tool,
     marks_for,
     match_windows,
+    parent_ref,
     plan_client_session,
 )
 from specivo.services.agent_work_session_rebuilds import queue_rebuild
@@ -722,9 +727,11 @@ class _ClientSessionRebuild:
         declaring = await self._windows()
         entries = await self._entries()
         activities = await self._activities()
-        candidates, evidence = await self._candidates(entries, activities)
+        candidates, evidence, tree = await self._candidates(
+            entries, activities, parent_ref(self.external, entries, declaring), main_tool(entries)
+        )
         matches = match_windows(
-            evidence, {c.source.id: c.source.client_name for c in candidates.values()}, _tool_prefixes()
+            evidence, {c.source.id: c.source.client_name for c in candidates.values()}, _tool_prefixes(), tree
         )
         matched = {wid: match for wid, match in matches.items() if self.external in match.sessions}
         self._queue_others(candidates, matches)
@@ -767,9 +774,9 @@ class _ClientSessionRebuild:
             main = await self._insert_main(plan.main)
         await self._delete_rows([row.id for row in origin_rows])
 
-        parent_ref = plan.main.parent_external_session_id
+        named = plan.main.parent_external_session_id
         parent = next(
-            (r for r in rows if parent_ref is not None and r.thread is None and r.external_session_id == parent_ref),
+            (r for r in rows if named is not None and r.thread is None and r.external_session_id == named),
             None,
         )
         await self._place_main(main, plan, parent)
@@ -877,19 +884,28 @@ class _ClientSessionRebuild:
         ]
 
     async def _candidates(
-        self, entries: list[EntrySource], activities: list[ActivitySource]
-    ) -> tuple[dict[int, _Candidate], list[MarkEvidence]]:
-        """The windows that may be matched to this client session by marks, and the evidence of their marks.
+        self,
+        entries: list[EntrySource],
+        activities: list[ActivitySource],
+        parent: str | None,
+        tool: str | None,
+    ) -> tuple[dict[int, _Candidate], list[MarkEvidence], SessionTree]:
+        """The windows that may be matched to this client session by marks, the evidence of their marks,
+        and the session tree around the sessions that explain them.
 
         One query. Candidates are the account's agent windows without a
         client session id whose span, widened by the slack, overlaps the
-        client session's span (from its entries and activity). For each
-        instant one of their marks was made at (first and last of each
-        mark), every client session of the account that explains it (see
-        ``agent_work_session_builder``), whatever that session is: whether a
-        mark is ambiguous depends on the others. Each candidate also carries
-        the client sessions it is stored as matched to, so a rebuild can
-        tell which other sessions' matches changed.
+        client session's span (from its entries and activity) or the span of
+        a main row below it (a mark its children explain at once resolves to
+        it). For each instant one of their marks was made at (first and last
+        of each mark), every client session of the account that explains it
+        (see ``agent_work_session_builder``), whatever that session is:
+        whether a mark is ambiguous depends on the others. Each candidate
+        also carries the client sessions it is stored as matched to, so a
+        rebuild can tell which other sessions' matches changed. The tree is
+        the parent and tool of the main rows of those sessions and of every
+        session above them; this session's own come from its sources
+        (*parent*, *tool*), so the answer does not wait for its row.
         """
         span = _span(
             [
@@ -897,9 +913,36 @@ class _ClientSessionRebuild:
                 *(moment for a in activities for moment in (a.first, a.last)),
             ]
         )
-        if span is None:
-            return {}, []
-        lo, hi = span[0] - MARK_MATCH_SLACK, span[1] + MARK_MATCH_SLACK
+        main_rows = and_(AgentWorkSession.user_id == self.user_id, AgentWorkSession.thread.is_(None))
+        # The main rows below this session, at any depth, by the parent each names (``UNION`` ends a loop).
+        below = (
+            select(AgentWorkSession.external_session_id.label("external"))
+            .where(main_rows, AgentWorkSession.parent_external_session_id == self.external)
+            .cte("below", recursive=True)
+        )
+        child = aliased(AgentWorkSession)
+        below = below.union(
+            select(child.external_session_id).where(
+                child.user_id == self.user_id,
+                child.thread.is_(None),
+                child.parent_external_session_id == below.c.external,
+            )
+        )
+        descendant = aliased(AgentWorkSession)
+        near_descendant = exists(
+            select(literal_column("1")).where(
+                descendant.user_id == self.user_id,
+                descendant.thread.is_(None),
+                descendant.external_session_id.in_(select(below.c.external)),
+                descendant.started_at - MARK_MATCH_SLACK <= AgentSession.last_activity_at,
+                descendant.last_activity_at + MARK_MATCH_SLACK >= AgentSession.started_at,
+            )
+        )
+        if span is not None:
+            lo, hi = span[0] - MARK_MATCH_SLACK, span[1] + MARK_MATCH_SLACK
+            near_self = and_(AgentSession.started_at <= hi, AgentSession.last_activity_at >= lo)
+        else:
+            near_self = false()
         stored = (
             select(func.array_agg(AgentWorkSession.external_session_id))
             .select_from(AgentWorkSessionConnection)
@@ -926,7 +969,8 @@ class _ClientSessionRebuild:
                 AgentSession.client_kind == CLIENT_KIND_AGENT,
                 AgentSession.external_session_id.is_(None),
                 or_(
-                    and_(AgentSession.started_at <= hi, AgentSession.last_activity_at >= lo),
+                    near_self,
+                    near_descendant,
                     # A window stored as matched to this session is always looked at again.
                     AgentSession.id.in_(
                         select(AgentWorkSessionConnection.agent_session_id)
@@ -1008,15 +1052,55 @@ class _ClientSessionRebuild:
             )
             .where(near)
         )
-        found = union_all(by_usage, by_activity).subquery("found")
+        found = union_all(by_usage, by_activity).cte("found")
+        # The main rows of the sessions that explain a mark, and of the parent this session names, and
+        # every main row above them by the parent each names (``UNION`` ends a loop).
+        starts: list[ColumnElement[bool]] = [
+            AgentWorkSession.external_session_id.in_(select(found.c.external_session_id))
+        ]
+        if parent is not None:
+            starts.append(AgentWorkSession.external_session_id == parent)
+        up = (
+            select(
+                AgentWorkSession.external_session_id.label("external"),
+                AgentWorkSession.parent_external_session_id.label("parent"),
+                AgentWorkSession.tool_slug.label("tool"),
+            )
+            .where(main_rows, or_(*starts))
+            .cte("up", recursive=True)
+        )
+        above = aliased(AgentWorkSession)
+        up = up.union(
+            select(above.external_session_id, above.parent_external_session_id, above.tool_slug).where(
+                above.user_id == self.user_id, above.thread.is_(None), above.external_session_id == up.c.parent
+            )
+        )
+        tree_rows = (
+            select(func.jsonb_agg(func.jsonb_build_array(up.c.external, up.c.parent, up.c.tool)))
+            .select_from(up)
+            .scalar_subquery()
+        )
         result = await self.db.execute(
-            select(cand, found.c.issue_id, found.c.at, found.c.external_session_id, found.c.tool_slug)
+            select(
+                cand,
+                found.c.issue_id,
+                found.c.at,
+                found.c.external_session_id,
+                found.c.tool_slug,
+                tree_rows.label("tree"),
+            )
             .select_from(cand)
             .outerjoin(found, found.c.window_id == cand.c.id)
         )
         candidates: dict[int, _Candidate] = {}
         evidence: list[MarkEvidence] = []
-        for row in result.all():
+        parents: dict[str, str | None] = {}
+        tools: dict[str, str | None] = {}
+        rows = result.all()
+        for external, named, row_tool in (rows[0].tree or []) if rows else []:
+            parents[external], tools[external] = named, row_tool
+        parents[self.external], tools[self.external] = parent, tool
+        for row in rows:
             if row.id not in candidates:
                 candidates[row.id] = _Candidate(
                     source=WindowSource(
@@ -1033,7 +1117,7 @@ class _ClientSessionRebuild:
                 )
             if row.external_session_id is not None:
                 evidence.append(MarkEvidence(row.id, row.issue_id, row.at, row.external_session_id, row.tool_slug))
-        return candidates, evidence
+        return candidates, evidence, SessionTree(parents, tools)
 
     def _queue_others(self, candidates: dict[int, _Candidate], matches: dict[int, WindowMatch]) -> None:
         """Queue the rebuild of every other client session whose stored match to a candidate is no longer right.
