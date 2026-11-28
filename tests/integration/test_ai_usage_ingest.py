@@ -1520,6 +1520,18 @@ async def test_measured_with_nothing_active_round_trips(
     assert same["status"] == "unchanged"
 
 
+async def test_the_same_spans_in_another_offset_are_unchanged(client: AsyncClient, w: World) -> None:
+    utc = [["2026-11-05T08:00:04.250000Z", "2026-11-05T08:14:40Z"], ["2026-11-05T08:31:02Z", "2026-11-05T08:38:16.5Z"]]
+    local = [
+        ["2026-11-05T15:00:04.25+07:00", "2026-11-05T15:14:40+07:00"],
+        ["2026-11-05T15:31:02+07:00", "2026-11-05T15:38:16.500000+07:00"],
+    ]
+    [created] = await post(client, w, "bot", record("k-a-offset", **active(spans=utc)))
+    assert created["status"] == "created", created
+    [same] = await post(client, w, "bot", record("k-a-offset", **active(spans=local)))
+    assert (same["status"], same["revision"]) == ("unchanged", 1)
+
+
 async def test_old_clients_without_active_time_keep_working(
     client: AsyncClient, db_session: AsyncSession, w: World
 ) -> None:
