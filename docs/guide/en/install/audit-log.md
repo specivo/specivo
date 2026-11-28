@@ -88,6 +88,8 @@ second in your timezone; hover over one to see it in UTC, for matching against s
 **Show** on a row opens its details, the request id and the user agent. A user or project that has
 been deleted since shows as `#` and its id.
 
+![The audit log filter bar with Category, Event type, User, Project, From, To and IP address](../../assets/img/audit-log.webp)
+
 Filter by **Category**, **Event type**, **User**, **Project**, **From**, **To** and **IP address**.
 Event type, User and Project are search fields: type a few letters and pick a suggestion (a chosen
 value shows as a chip with a clear button). Event type suggests only the chosen category's types,
