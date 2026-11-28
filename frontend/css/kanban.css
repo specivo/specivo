@@ -97,3 +97,6 @@
 }
 /* Takes the focus back from the pill once it is applied; no ring on a whole board. */
 .sp-live-board-content:focus { outline: none; }
+.kanban-empty { padding: var(--sp-space-xl) var(--sp-space-md); text-align: center; color: var(--sp-text-muted); font-size: var(--sp-font-size-xs); }
+.kanban-column.htmx-request .kanban-cards { opacity: 0.6; transition: opacity 0.15s; }
+.kanban-board-single .kanban-column { flex: 1 1 auto; max-width: 420px; }

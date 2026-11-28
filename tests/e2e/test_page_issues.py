@@ -150,3 +150,60 @@ def test_board_per_column_select_keeps_the_other_parameters(admin_page: Page, pr
         admin_page.locator("select[data-board-per-col]").select_option("25")
     query = parse_qs(urlsplit(admin_page.url).query)
     assert query == {"view": ["board"], "board_per_col": ["25"]}
+
+
+def test_a_lane_pages_in_place_without_changing_the_url(admin_page: Page, api_client: httpx.Client) -> None:
+    """Paging one lane swaps that lane only: same URL, no navigation, the other lanes unchanged."""
+    key = create_project(api_client, prefix="LN")["key"]
+    for n in range(23):
+        create_issue(api_client, key, f"Lane card {n:02d}")
+    started = create_issue(api_client, key, "Other lane card")
+    new_id = started["status"]["id"]
+    allowed = api_client.get(f"/api/v1/issues/{started['key']}/allowed-statuses/").json()["allowed_status_ids"]
+    other_id = next(sid for sid in allowed if sid != new_id)
+    resp = api_client.patch(
+        f"/api/v1/issues/{started['key']}/", json={"status_id": other_id, "lock_version": started["lock_version"]}
+    )
+    assert resp.status_code == 200, resp.text
+    other = {"id": other_id}
+
+    url = f"/projects/{key}/issues/?view=board&status=all&board_per_col=10"
+    admin_page.goto(url)
+    admin_page.wait_for_load_state("networkidle")
+    admin_page.evaluate("window.__laneMarker = 'kept'")
+    before = admin_page.url
+    lane = admin_page.locator(f'.kanban-column[data-status-id="{new_id}"]')
+    other_lane = admin_page.locator(f'.kanban-column[data-status-id="{other["id"]}"]')
+    other_html = other_lane.inner_html()
+    expect(lane.locator(".kanban-footer-info")).to_have_text("1–10 of 23")
+
+    lane.locator('[data-lane-nav="next"]').focus()
+    admin_page.keyboard.press("Enter")
+    expect(lane.locator(".kanban-footer-info")).to_have_text("11–20 of 23")
+    lane.locator('[data-lane-nav="next"]').click()
+    expect(lane.locator(".kanban-footer-info")).to_have_text("21–23 of 23")
+    expect(lane.locator(".kanban-card")).to_have_count(3)
+    expect(admin_page.locator("[data-lane-announce]")).to_have_text("Showing 21–23 of 23")
+    # The focus stays on the lane's pager after the swap.
+    assert admin_page.evaluate("document.activeElement.getAttribute('data-lane-nav')") in ("prev", "first")
+
+    assert admin_page.url == before
+    assert admin_page.evaluate("window.__laneMarker") == "kept"
+    assert other_lane.inner_html() == other_html
+
+    # A live refresh of the board keeps the lane on its page.
+    admin_page.mouse.move(0, 0)
+    admin_page.evaluate("document.activeElement && document.activeElement.blur()")
+    expect(admin_page.locator("html")).to_have_attribute("data-sp-realtime", "online", timeout=15000)
+    current = api_client.get(f"/api/v1/issues/{started['key']}/").json()
+    resp = api_client.patch(
+        f"/api/v1/issues/{started['key']}/", json={"subject": "Renamed card", "lock_version": current["lock_version"]}
+    )
+    assert resp.status_code == 200, resp.text
+    expect(other_lane.locator(".kanban-card-title")).to_have_text("Renamed card", timeout=10000)
+    expect(lane.locator(".kanban-footer-info")).to_have_text("21–23 of 23")
+    # The lane pagers still page in place after that refresh.
+    lane.locator('[data-lane-nav="prev"]').click()
+    expect(lane.locator(".kanban-footer-info")).to_have_text("11–20 of 23")
+    assert admin_page.url == before
+    assert admin_page.evaluate("window.__laneMarker") == "kept"

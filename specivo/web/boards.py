@@ -5,6 +5,13 @@ render ``pages/issues/_board.html`` from the context built here, so a
 fragment fetched after a live event is exactly what a reload would show for
 the same reader and query string.
 
+Each status lane pages on its own: the board loads the first page of every
+lane (``IssueService.board_lanes``, a constant number of queries), and a
+lane's pager fetches another page of that lane alone from the lane endpoint
+(``.../board/lanes/<status id>/?page=N`` with the board's filters), which
+htmx swaps in place of the lane. The page URL never changes. A live refresh
+sends the lane pages on screen as ``lanes=<status id>:<page>,...``.
+
 The "changed" chip on a card names who made the latest change to the issue,
 read from its latest journal entry with field changes that the reader may
 read. The name appears only when the reader may list that person
@@ -15,9 +22,7 @@ they never get a chip either.
 
 from __future__ import annotations
 
-import contextlib
-from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
@@ -46,6 +51,7 @@ if TYPE_CHECKING:
 
     from specivo.models.issue import Issue
     from specivo.models.lookups import IssueStatus
+    from specivo.services.issue_service import BoardLanes
 
 #: Most issue ids one fragment request may ask a chip for; the rest are ignored.
 MAX_CHANGED_IDS = 50
@@ -138,68 +144,89 @@ class IssueListQuery:
         return filters
 
 
-#: How many issues the board view of the issue list loads to fill its columns.
-PROJECT_BOARD_LIMIT = 200
+#: Query parameters a board link never carries on: the live refresh's own and the lane pages.
+BOARD_STATE_PARAMS = LIVE_PARAMS | {"lanes", "page"}
+#: Most lanes one ``lanes=`` parameter may name; the rest are ignored.
+MAX_LANE_PAGES = 50
 
 
-def column_offsets(query_params: QueryParams) -> tuple[dict[int, int], str]:
-    """Per-column offsets (``col_<status_id>_offset=N``) and the other parameters as a query string.
+def parse_lane_pages(raw: str | None) -> dict[int, int]:
+    """Lane pages from ``lanes=3:2,5:4`` (status id ``:`` page), for a live refresh that keeps them.
 
-    The query string is what the column pagers keep; the live refresh's own
-    parameters (:data:`LIVE_PARAMS`) are dropped, so a pager link in a fetched
-    fragment is the same as on the page.
+    Pages are 1-based; anything malformed is skipped, never refused, because
+    the value only decides which page of a lane a refreshed board shows.
     """
-    offsets: dict[int, int] = {}
-    other: list[str] = []
-    for key, value in query_params.multi_items():
-        if key in LIVE_PARAMS:
+    pages: dict[int, int] = {}
+    if not raw:
+        return pages
+    for part in raw[: MAX_LANE_PAGES * 20].split(","):
+        sid, _, page = part.strip().partition(":")
+        if not (sid.isdigit() and page.isdigit()) or len(sid) > 10 or len(page) > 6:
             continue
-        if not key.startswith("col_"):
-            other.append(urlencode({key: value}))
-            continue
-        if key.endswith("_offset"):
-            with contextlib.suppress(ValueError, TypeError):
-                offsets[int(key[4:-7])] = max(0, int(value))
-    return offsets, "&".join(other)
+        if int(page) > 1:
+            pages[int(sid)] = int(page)
+        if len(pages) >= MAX_LANE_PAGES:
+            break
+    return pages
 
 
 def live_query(query_params: QueryParams) -> str:
-    """The page's query string without the live refresh's parameters, for the fragment URL."""
-    return urlencode([(k, v) for k, v in query_params.multi_items() if k not in LIVE_PARAMS])
+    """The board's filters as a query string: the page's parameters without the live refresh's or the lanes'.
 
-
-def group_by_status(issues: Iterable[Issue]) -> dict[int, list[Issue]]:
-    """Issues by status id, keeping their order (the board's columns)."""
-    columns: dict[int, list[Issue]] = defaultdict(list)
-    for issue in issues:
-        if issue.status_id is not None:
-            columns[issue.status_id].append(issue)
-    return dict(columns)
+    Kept on the fragment URL and on every lane link, so both apply the same filters as the page.
+    """
+    return urlencode([(k, v) for k, v in query_params.multi_items() if k not in BOARD_STATE_PARAMS])
 
 
 def board_context(
     *,
-    issues: Sequence[Issue],
+    lanes: BoardLanes,
     statuses: Sequence[IssueStatus],
-    total: int,
     board_per_col: int,
-    query_params: QueryParams,
+    lane_path: str,
+    query: str,
+    board_ids: Sequence[int] | None = None,
     chips: Mapping[int, ChangeChip] | None = None,
+    page_path: str | None = None,
 ) -> dict[str, Any]:
-    """The variables ``pages/issues/_board.html`` renders the columns from."""
-    offsets, base_params = column_offsets(query_params)
-    columns = group_by_status(issues)
+    """The variables ``pages/issues/_board.html`` and ``_board_lane.html`` render the lanes from.
+
+    *lane_path* is the application path of the lane endpoint, ending in
+    ``/lanes/`` (a status id and ``/`` follow); *query* the board's filters
+    (:func:`live_query`), kept on every lane link. *board_ids* are the ids
+    the live board treats as on the board (the sprint board passes every
+    issue of the sprint); by default the cards shown.
+
+    *page_path* (the board page's own path) makes the lane links reload that
+    page with the lane pages in ``lanes=`` instead of fetching a lane: for an
+    anonymous reader, who may open the board but no partial.
+    """
+    shown = [issue for cards in lanes.cards.values() for issue in cards]
+    done_ids = {s.id for s in statuses if s.is_done}
     return {
         "statuses": list(statuses),
-        "board_columns": columns,
-        "board_total": total,
-        "board_done": sum(1 for i in issues if i.status is not None and i.status.is_done),
-        "board_issue_ids": [i.id for i in issues],
+        "board_columns": lanes.cards,
+        "board_counts": lanes.counts,
+        "board_lane_pages": lanes.pages,
+        "board_total": lanes.total,
+        "board_done": sum(n for sid, n in lanes.counts.items() if sid in done_ids),
+        "board_issue_ids": list(board_ids) if board_ids is not None else [i.id for i in shown],
         "board_per_col": board_per_col,
-        "col_offsets": offsets,
-        "board_base_params": base_params,
+        "board_lane_path": lane_path,
+        "board_query": query,
         "board_chips": dict(chips or {}),
+        "board_page_path": page_path,
     }
+
+
+def project_lane_path(project_key: str) -> str:
+    """The application path the project board's lane URLs start with (a status id and ``/`` follow)."""
+    return f"/partials/projects/{project_key}/issues/board/lanes/"
+
+
+def sprint_lane_path(project_key: str, sprint_id: int) -> str:
+    """The application path the sprint board's lane URLs start with (a status id and ``/`` follow)."""
+    return f"/partials/projects/{project_key}/sprints/{sprint_id}/board/lanes/"
 
 
 def live_config(
@@ -209,7 +236,8 @@ def live_config(
 
     *fragment_path* is the application path of the fragment endpoint (the
     template adds the URL prefix); *query* is the page's query string without
-    the live parameters, so a refresh keeps the filters and column pages.
+    the live parameters, so a refresh keeps the filters. The component adds
+    the lane pages on screen (``lanes=``) to each refresh.
     """
     if reader.is_anonymous:
         return None

@@ -128,7 +128,7 @@ def test_a_status_change_moves_the_card_on_the_project_board(
     expect(page.locator(".board-progress-stats")).to_contain_text("In Progress 1")
     assert page.locator(".kanban-board").evaluate("el => el.scrollLeft") == left
     expect(page.locator(".filter-bar select[name='status']")).to_be_focused()
-    expect(page.locator(".sp-live-board [aria-live='polite']")).to_have_text(
+    expect(page.locator(".sp-live-board [aria-live='polite']:not([data-lane-announce])")).to_have_text(
         f"{issue['key']} moved to In Progress by E2E Admin.", timeout=3000
     )
     # The ring fades: the class goes after four seconds; the chip stays until the next refresh.
