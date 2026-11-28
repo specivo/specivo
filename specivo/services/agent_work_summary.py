@@ -23,7 +23,7 @@ rows only. Nothing here formats HTML; templates escape every value.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -136,6 +136,14 @@ class ThreadActivity:
 
 
 @dataclass
+class IssueActivity:
+    """The part of a block's activity whose anchor usage entries are on one issue (``None``: on no issue)."""
+
+    issue_id: int | None
+    totals: ActivityTotals
+
+
+@dataclass
 class BlockActivity:
     """What a block's reporter said about the work on the agent's machine."""
 
@@ -149,6 +157,8 @@ class BlockActivity:
     truncated: bool = False
     #: Timeline spans left out (the shortest ones) beyond :data:`MAX_SEGMENTS`.
     segments_omitted: int = 0
+    #: The totals per issue of the anchor entries, when asked for (``issue_split``); empty otherwise.
+    issues: list[IssueActivity] = field(default_factory=list)
 
 
 def _int(value: Any) -> int:
@@ -301,6 +311,15 @@ def block_activity(rows: Iterable[AgentWorkActivity], span_start: datetime, span
     )
 
 
+def issue_split(rows: Iterable[AgentWorkActivity], issue_of_entry: Mapping[int, int | None]) -> list[IssueActivity]:
+    """The totals of *rows* (each once) per issue of their anchor entry, the most time first, no issue last."""
+    by_issue: dict[int | None, list[AgentWorkActivity]] = defaultdict(list)
+    for row in {row.id: row for row in rows}.values():
+        by_issue[issue_of_entry.get(row.usage_entry_id)].append(row)
+    parts = [IssueActivity(issue_id, totals_of(issue_rows)) for issue_id, issue_rows in by_issue.items()]
+    return sorted(parts, key=lambda p: (p.issue_id is None, -p.totals.seconds, -p.totals.runs, p.issue_id or 0))
+
+
 __all__ = [
     "ActivityTotals",
     "BlockActivity",
@@ -309,9 +328,11 @@ __all__ = [
     "CommitInfo",
     "DayActivity",
     "FileTotal",
+    "IssueActivity",
     "McpServerTotal",
     "Segment",
     "ThreadActivity",
     "block_activity",
+    "issue_split",
     "totals_of",
 ]

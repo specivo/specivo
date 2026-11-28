@@ -9,6 +9,13 @@ and the ids and keys the audit row holds, never tool arguments or results.
 
 The timeline is its own template (``pages/agent_sessions/_timeline.html``) and
 its own route (``.../timeline/``), so other pages can embed it.
+
+A session whose reporter sent work activity (``agent_work_activities``) also
+shows "On the agent's machine", the section of the issue Agents tab
+(``pages/issues/_agent_activity.html``), over all of the session's activity in
+the project, with a split by issue when it spans several. Only the rows whose
+anchor usage entries the reader may read count
+(``AgentTimelineService.activity_for_session``).
 """
 
 from __future__ import annotations
@@ -32,15 +39,19 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
 from specivo.services.agent_session_usage import SessionUsage, session_entries, usage_by_session
+from specivo.services.agent_timeline_service import AgentTimelineService
+from specivo.services.agent_work_summary import BlockActivity
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
+from specivo.web.pages.agent_activity_view import activity_view
 from specivo.web.pagination import Paging, clamp_to_last, paging_from_text
 
 router = APIRouter(tags=["web-agent-sessions"], include_in_schema=False)
 
 _sessions = AgentSessionService()
 _audit = SecurityAuditService()
+_timeline = AgentTimelineService()
 
 #: Page sizes of a session page's sections (tool calls, AI usage); the first is the default.
 SECTION_PAGE_SIZES = (20, 50, 100)
@@ -96,6 +107,20 @@ async def _issues(db: AsyncSession, issue_ids: set[int]) -> dict[int, tuple[str,
         select(Issue.id, Issue.project_key, Issue.sequence_number, Issue.subject).where(Issue.id.in_(issue_ids))
     )
     return {iid: (f"{key}-{number}", subject) for iid, key, number, subject in rows.all()}
+
+
+async def activity_context(
+    db: AsyncSession, viewer: User, project: Project, agent_session: AgentSession
+) -> dict[str, Any] | None:
+    """The session's "On the agent's machine" view (``pages/issues/_agent_activity.html``); ``None`` without any."""
+    activity: BlockActivity | None = await _timeline.activity_for_session(db, viewer, project, agent_session)
+    if activity is None:
+        return None
+    issues: dict[int, tuple[str, str]] = {}
+    if len(activity.issues) > 1:
+        issue_ids = {part.issue_id for part in activity.issues if part.issue_id is not None}
+        issues = await _timeline.issue_labels(db, viewer, issue_ids)
+    return activity_view(activity, get_locale(), issues)
 
 
 async def _session_rows(
@@ -320,7 +345,9 @@ async def agent_session_detail(
     usage_per_page: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """One session: who and what ran it, its tool calls from the audit log, and its AI usage. Needs manage_project.
+    """One session: who and what ran it, its tool calls, its work on the agent's machine, its AI usage.
+
+    Needs manage_project.
 
     ``page``/``per_page`` page the tool calls, ``usage_page``/``usage_per_page`` the AI usage; each
     section also loads its pages in place (``.../timeline/``, ``.../usage/``).
@@ -358,6 +385,7 @@ async def agent_session_detail(
             ],
             "timeline": await timeline_context(db, project, agent_session, section_paging(page, per_page)),
             "usage": await usage_context(db, user, project, agent_session, section_paging(usage_page, usage_per_page)),
+            "activity": await activity_context(db, user, project, agent_session),
         },
     )
 

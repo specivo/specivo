@@ -62,6 +62,14 @@
 <p class="sp-text-muted-xs">{% trans %}From the security audit log: which tool ran and on what, never its arguments or results. Calls in other projects are not shown.{% endtrans %}</p>
 {% include "pages/agent_sessions/_timeline.html" %}
 
+{% if activity %}
+<h2 class="sp-as-section-title" id="agent-activity-{{ session.id }}">{% trans %}On the agent's machine{% endtrans %}</h2>
+<p class="sp-text-muted-xs">{% trans %}Reported by the ai-usage reporter: what the agent did on its own machine during this session, over all its issues and days in this project.{% endtrans %}</p>
+<div class="card sp-card-pad sp-as-activity" data-testid="as-activity">
+  {% with a = activity, b = {"id": session.id}, activity_hl = 2, activity_head = false %}{% include "pages/issues/_agent_activity.html" %}{% endwith %}
+</div>
+{% endif %}
+
 <h2 class="sp-as-section-title">{% trans %}AI usage{% endtrans %}</h2>
 {% include "pages/agent_sessions/_usage.html" %}
 {% endblock %}
