@@ -35,6 +35,7 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
+from specivo.models.workflow import WorkflowTransition
 from specivo.schemas.issue import IssueUpdate
 from specivo.services.auth_service import _make_access_token
 from specivo.services.issue_service import IssueService
@@ -157,6 +158,13 @@ async def world(db_session: AsyncSession) -> World:
     )
     db.add_all([sees_all, sees_own])
     await db.flush()
+    # Allow the move whatever workflow rows the database holds (an E2E run seeds some).
+    db.add_all(
+        [
+            WorkflowTransition(tracker_id=tracker.id, role_id=role.id, old_status_id=new.id, new_status_id=doing.id)
+            for role in (sees_all, sees_own)
+        ]
+    )
     await _join(db, alice, project, sees_all)
     await _join(db, bot, project, sees_all)
     await _join(db, bob, project, sees_own)
