@@ -18,6 +18,14 @@ step decided) and again when a billing account changes.
 work the usage happened: under which parent session, in a run nobody
 attended (cron, scheduled), for which agent profile.
 
+``active_seconds``, ``active_spans`` and ``active_time_version`` are the
+agent time a reporter measured for the bucket: the summed active seconds of
+its threads, the union of their active intervals (a ``TSTZMULTIRANGE`` of
+half-open ``[start, end)`` ranges) and the definition version used. All three
+are ``NULL`` (not measured) or all set; only reporter records set them, and a
+resend without them clears them (a record is the complete state of its
+bucket).
+
 Costs are a **snapshot at write time** (see ``AiUsageService``):
 ``price_id`` and ``priced_at`` record which price row was used and at which
 instant; editing or adding prices never changes an entry by itself. Only an
@@ -29,7 +37,7 @@ No prompt, code, file path or tool content is ever stored.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -43,12 +51,13 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSTZMULTIRANGE, Range
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from specivo.core.ai_billing import BILLING_METHOD_NONE, BILLING_METHODS, ENTRY_PAYERS, PAYER_UNKNOWN
@@ -84,6 +93,14 @@ AI_USAGE_COST_TYPES: tuple[str, ...] = ("subscription", "api", "local", "free", 
 
 #: How the costs were obtained.
 AI_USAGE_COST_BASES: tuple[str, ...] = ("calculated", "reported", "manual", "unpriced", "partial")
+
+
+#: The three measured active time columns are all NULL (not measured) or all set.
+ACTIVE_TIME_CHECK = (
+    "(active_seconds IS NULL AND active_spans IS NULL AND active_time_version IS NULL)"
+    " OR (active_seconds IS NOT NULL AND active_spans IS NOT NULL AND active_time_version IS NOT NULL"
+    " AND active_seconds >= 0)"
+)
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -126,6 +143,7 @@ class AiUsageEntry(Base, TimestampMixin):
             name="ck_ai_usage_entries_subscription_cost_type",
         ),
         CheckConstraint("revision >= 1", name="ck_ai_usage_entries_revision"),
+        CheckConstraint(ACTIVE_TIME_CHECK, name="ck_ai_usage_entries_active_time"),
         CheckConstraint(
             "(marginal_amount IS NULL OR marginal_amount >= 0)"
             " AND (api_equivalent_amount IS NULL OR api_equivalent_amount >= 0)"
@@ -180,6 +198,14 @@ class AiUsageEntry(Base, TimestampMixin):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    # -- measured active time (reporter records only; all NULL or all set) ----
+    #: Summed active seconds of the bucket's agent threads.
+    active_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The union of the bucket's active intervals, half-open ``[start, end)`` ranges.
+    active_spans: Mapped[list[Range[datetime]] | None] = mapped_column(TSTZMULTIRANGE, nullable=True)
+    #: The active time definition version the reporter used; stored, never interpreted.
+    active_time_version: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
     # -- tokens --------------------------------------------------------------
     input: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
@@ -274,6 +300,17 @@ class AiUsageEntry(Base, TimestampMixin):
     @property
     def is_excluded(self) -> bool:
         return self.excluded_at is not None
+
+    def active_span_pairs(self) -> list[tuple[datetime, datetime]] | None:
+        """The measured active spans as sorted ``(start, end)`` pairs in UTC; ``None`` when not measured."""
+        if self.active_spans is None:
+            return None
+        pairs = [
+            (span.lower.astimezone(UTC), span.upper.astimezone(UTC))
+            for span in self.active_spans
+            if span.lower is not None and span.upper is not None
+        ]
+        return sorted(pairs)
 
     def tokens(self) -> dict[str, int]:
         """The base bucket only (requests below the long-context threshold)."""

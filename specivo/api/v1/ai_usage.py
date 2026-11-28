@@ -32,6 +32,7 @@ from specivo.schemas.ai_usage import (
     AiUsageBillingAccountRef,
     AiUsageCostType,
     AiUsageCreate,
+    AiUsageEntryDetailOut,
     AiUsageEntryOut,
     AiUsageListResponse,
     AiUsageTokens,
@@ -121,6 +122,8 @@ def entry_out(entry: AiUsageEntry, refs: EntryReferences) -> AiUsageEntryOut:
         parent_session_id=entry.parent_session_id,
         unattended=entry.unattended,
         profile=entry.profile,
+        active_seconds=entry.active_seconds,
+        active_time_version=entry.active_time_version,
         git_branch=entry.git_branch,
         repo_hint=entry.repo_hint,
         client_name=entry.client_name,
@@ -134,6 +137,11 @@ def entry_out(entry: AiUsageEntry, refs: EntryReferences) -> AiUsageEntryOut:
         created_at=entry.created_at,
         updated_at=entry.updated_at,
     )
+
+
+def entry_detail_out(entry: AiUsageEntry, refs: EntryReferences) -> AiUsageEntryDetailOut:
+    """An entry with its measured active spans, for the single-entry read."""
+    return AiUsageEntryDetailOut(**entry_out(entry, refs).model_dump(), active_spans=entry.active_span_pairs())
 
 
 async def _one_out(db: DbSession, viewer: User, entry: AiUsageEntry) -> AiUsageEntryOut:
@@ -409,11 +417,13 @@ async def create_my_ai_usage(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/ai-usage/{entry_id}/", response_model=AiUsageEntryOut)
-async def get_ai_usage(entry_id: int, db: DbSession, current_user: User = Depends(get_current_user)) -> AiUsageEntryOut:
-    """One entry; 404 unless the caller may read it."""
+@router.get("/ai-usage/{entry_id}/", response_model=AiUsageEntryDetailOut)
+async def get_ai_usage(
+    entry_id: int, db: DbSession, current_user: User = Depends(get_current_user)
+) -> AiUsageEntryDetailOut:
+    """One entry, with its measured active spans; 404 unless the caller may read it."""
     entry = await _service.get_visible(db, entry_id, current_user)
-    return entry_out(entry, await _service.references(db, current_user, [entry]))
+    return entry_detail_out(entry, await _service.references(db, current_user, [entry]))
 
 
 @router.patch("/ai-usage/{entry_id}/", response_model=AiUsageEntryOut)

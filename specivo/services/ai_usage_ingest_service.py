@@ -67,6 +67,14 @@ its attribution. What a replay may change (see :func:`_replaces`):
   earlier ``agent_log`` one (the reporter may learn of a mark later);
 - otherwise an explicit hint naming something else rejects the record
   (``attribution_conflict``) and anything else gets ``attribution_dropped``.
+
+Measured active time
+--------------------
+``active_seconds``, ``active_spans`` and ``active_time_version`` are written
+with the totals and are part of the comparison that decides ``unchanged``. A
+record without them clears them on an entry that has them: a record is the
+complete state of its bucket. A moved or excluded entry stays moved or
+excluded.
 """
 
 from __future__ import annotations
@@ -372,6 +380,7 @@ class AiUsageIngestService:
             parent_session_id=record.parent_session_id,
             unattended=record.unattended,
             profile=record.profile,
+            active_time=record.active_time,
         )
 
     async def _upsert(

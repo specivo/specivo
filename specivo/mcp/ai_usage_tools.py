@@ -106,6 +106,33 @@ def _session(entry: AiUsageEntry, viewer: User) -> str | None:
     return entry.external_session_id if entry.user_id == viewer.id else None
 
 
+#: Active spans listed on one entry's details; the rest are counted.
+_MAX_LISTED_SPANS = 20
+
+
+def _active(entry: AiUsageEntry) -> str | None:
+    """The measured active time as ``1310s (v1)``; ``None`` when not measured."""
+    if entry.active_seconds is None:
+        return None
+    return f"{entry.active_seconds}s (v{entry.active_time_version})"
+
+
+def _active_lines(entry: AiUsageEntry) -> list[str]:
+    """The measured active time of one entry with its spans (UTC); nothing when not measured."""
+    active = _active(entry)
+    pairs = entry.active_span_pairs()
+    if active is None or pairs is None:
+        return []
+    lines = [f"Active time (measured): {active}, {len(pairs)} span(s)"]
+    lines.extend(
+        f"  {start.isoformat().replace('+00:00', 'Z')} to {end.isoformat().replace('+00:00', 'Z')}"
+        for start, end in pairs[:_MAX_LISTED_SPANS]
+    )
+    if len(pairs) > _MAX_LISTED_SPANS:
+        lines.append(f"  ... and {len(pairs) - _MAX_LISTED_SPANS} more")
+    return lines
+
+
 def _line(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
     flags = []
     if entry.is_excluded:
@@ -121,6 +148,7 @@ def _line(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
         f" payer={entry.payer}"
         + (f" session={session_id}" if (session_id := _session(entry, viewer)) else "")
         + (f" profile={entry.profile}" if entry.profile else "")
+        + (f" active={active}" if (active := _active(entry)) else "")
         + (f" [{', '.join(flags)}]" if flags else "")
     )
 
@@ -162,6 +190,7 @@ def _details(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
         lines.insert(3, f"Session: {session_id}" + (f" (parent {parent})" if parent else ""))
     run = "unattended (nobody in the loop)" if entry.unattended else "attended"
     lines.append(f"Run: {run}" + (f"  Profile: {entry.profile}" if entry.profile else ""))
+    lines.extend(_active_lines(entry))
     long = " ".join(f"{k}={v}" for k, v in entry.long_context_tokens().items() if v)
     if long:
         lines.append(f"Long-context tokens (included above): {long}")
