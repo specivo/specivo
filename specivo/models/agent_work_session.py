@@ -51,6 +51,8 @@ CONNECTION_MATCHES = ("declared", "marks", "origin")
 LINK_ROLES = ("worked", "touched")
 
 IDENTITY_CONNECTION = "connection"
+IDENTITY_DECLARED = "declared"
+MATCH_DECLARED = "declared"
 MATCH_ORIGIN = "origin"
 ROLE_WORKED = "worked"
 

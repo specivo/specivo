@@ -418,12 +418,16 @@ class TestToolCallAgentSession:
         from specivo.mcp.tools import _create_issue, _update_issue, _whoami
         from specivo.models.agent_session import AgentSession
         from specivo.models.agent_work_session import AgentSessionMark, AgentWorkSessionIssue
+        from specivo.services.agent_session_service import connection_hash
         from specivo.services.agent_work_session_service import AgentWorkSessionService
 
         active = StatusFactory.build(name="Doing", position=2, category="active")
         db_session.add(active)
         agent_session = AgentSession(
-            api_key_id=agent_api_key[0].id, user_id=agent_user.id, client_type="mcp", connection_hash="c" * 64
+            api_key_id=agent_api_key[0].id,
+            user_id=agent_user.id,
+            client_type="mcp",
+            connection_hash=connection_hash("audit-conn"),
         )
         db_session.add(agent_session)
         await db_session.flush()
@@ -452,7 +456,22 @@ class TestToolCallAgentSession:
             assert await read_model_statements(_whoami(db_session, agent_user)) == 0
             assert await read_model_statements(_update_issue(db_session, agent_user, "AUDIT-1", subject="Renamed")) == 0
             marking = await read_model_statements(_update_issue(db_session, agent_user, "AUDIT-1", status_id=active.id))
-            assert 1 <= marking <= 2
+            assert marking == 2
+            # Opening the tool call's session again on the existing window touches no read model table.
+            from specivo.services.agent_session_service import AgentSessionService
+
+            assert (
+                await read_model_statements(
+                    AgentSessionService().get_or_create_session(
+                        db_session,
+                        agent_api_key[0].id,
+                        agent_user.id,
+                        connection="audit-conn",
+                        client_type="mcp",
+                    )
+                )
+                == 0
+            )
         finally:
             agent_session_id_var.reset(token)
             _clear_mcp_key()

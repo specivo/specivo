@@ -425,7 +425,8 @@ async def test_deleting_a_root_removes_its_tree(db_session: AsyncSession, world:
     await db_session.execute(delete(AgentWorkSession).where(AgentWorkSession.id == parent.id))
 
     assert await db_session.scalar(select(func.count()).where(AgentWorkSession.id == child_id)) == 0
-    assert len(await _rows(db_session, window.id)) == 1 and root.id
+    # Another tree is untouched.
+    assert [r.id for r in await _rows(db_session, window.id)] == [root.id]
 
 
 # ---------------------------------------------------------------------------
@@ -492,9 +493,7 @@ async def test_rebuild_window_keeps_the_id_drops_stale_links_and_fixes_changed_o
     assert all(link.first_at == link.last_at == window.started_at for link in links)
 
 
-async def test_rebuild_window_writes_nothing_when_nothing_changed(
-    db_session: AsyncSession, db_engine: AsyncEngine, world: World
-) -> None:
+async def test_rebuild_window_writes_nothing_when_nothing_changed(db_session: AsyncSession, world: World) -> None:
     window = await _mcp_window(db_session, world)
     await _svc.record_mark(db_session, window.id, world.issues[0], at=window.started_at)
     await _svc.rebuild_window(db_session, window.id)
@@ -611,3 +610,90 @@ async def test_two_concurrent_marks_of_one_issue_make_one_mark_and_one_link(db_e
             await cleanup.execute(delete(IssuePriority).where(IssuePriority.id == priority.id))
             await cleanup.execute(delete(IssueStatus).where(IssueStatus.id == status.id))
             await cleanup.commit()
+
+
+async def test_marks_work_under_a_generic_plan(db_session: AsyncSession, world: World) -> None:
+    """The upserts' conflict targets match the index under a cached generic plan (no bound constants)."""
+    await db_session.execute(text("SET LOCAL plan_cache_mode = force_generic_plan"))
+    window = await _mcp_window(db_session, world)
+    for n in range(7):
+        await _svc.record_mark(db_session, window.id, world.issues[n % 3], at=T0 + timedelta(minutes=n))
+    await _svc.rebuild_window(db_session, window.id)
+
+    [row] = await _rows(db_session, window.id)
+    assert len(await _links(db_session, row.id)) == 3
+    assert sum(m.mark_count for m in await _marks(db_session, window.id)) == 7
+
+
+async def test_rebuild_after_an_issue_move_keeps_the_moved_link(db_session: AsyncSession, world: World) -> None:
+    window = await _mcp_window(db_session, world)
+    issue = world.issues[0]
+    await _sessions.record_issue(db_session, window.id, world.agent, issue)
+    [row] = await _rows(db_session, window.id)
+    [before] = await _links(db_session, row.id)
+    await IssueService().move(db_session, issue, world.other_project, world.agent)
+
+    await _svc.rebuild_window(db_session, window.id)
+
+    [after] = await _links(db_session, row.id)
+    assert (after.id, after.project_id) == (before.id, world.other_project.id)
+
+
+# ---------------------------------------------------------------------------
+# A window that declares its client session id
+# ---------------------------------------------------------------------------
+
+
+async def test_declaring_a_client_session_turns_the_row_into_its_declared_row(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _mcp_window(db_session, world)
+    await _sessions.record_issue(db_session, window.id, world.agent, world.issues[0])
+    [row] = await _rows(db_session, window.id)
+
+    assert await _sessions.set_external(db_session, window.id, world.agent, "aws-declared-run", None)
+
+    assert await _rows(db_session, window.id) == []
+    declared = await db_session.get(AgentWorkSession, row.id, populate_existing=True)
+    assert declared is not None
+    assert (declared.identity, declared.external_session_id, declared.origin_session_id) == (
+        "declared",
+        "aws-declared-run",
+        None,
+    )
+    assert [link.issue_id for link in await _links(db_session, row.id)] == [world.issues[0].id]
+    match = await db_session.scalar(
+        select(AgentWorkSessionConnection.match).where(AgentWorkSessionConnection.agent_session_id == window.id)
+    )
+    assert match == "declared"
+    # Later marks link the declared row.
+    await _sessions.record_issue(db_session, window.id, world.agent, world.issues[1])
+    assert len(await _links(db_session, row.id)) == 2
+
+
+async def test_declaring_a_client_session_that_has_a_row_joins_it(db_session: AsyncSession, world: World) -> None:
+    first = await _mcp_window(db_session, world, "aws-conn-first")
+    await _sessions.set_external(db_session, first.id, world.agent, "aws-shared-run", None)
+    [declared_id] = (
+        (
+            await db_session.execute(
+                select(AgentWorkSession.id).where(AgentWorkSession.external_session_id == "aws-shared-run")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    second = await _mcp_window(db_session, world, "aws-conn-second")
+    [own] = await _rows(db_session, second.id)
+
+    await _sessions.set_external(db_session, second.id, world.agent, "aws-shared-run", None)
+
+    assert await db_session.get(AgentWorkSession, own.id, populate_existing=True) is None
+    connections = (
+        await db_session.execute(
+            select(AgentWorkSessionConnection.agent_session_id, AgentWorkSessionConnection.match)
+            .where(AgentWorkSessionConnection.work_session_id == declared_id)
+            .order_by(AgentWorkSessionConnection.agent_session_id)
+        )
+    ).all()
+    assert [tuple(c) for c in connections] == [(first.id, "declared"), (second.id, "declared")]

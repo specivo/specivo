@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Integer, delete, func, literal, select, true, update
+from sqlalchemy import Integer, delete, func, literal, literal_column, select, true, update
 from sqlalchemy.dialects.postgresql import Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -30,6 +30,8 @@ from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_session import (
     IDENTITY_CONNECTION,
+    IDENTITY_DECLARED,
+    MATCH_DECLARED,
     MATCH_ORIGIN,
     ROLE_WORKED,
     AgentSessionMark,
@@ -50,6 +52,10 @@ PROJECTION_VERSION = 1
 _ID_SEQUENCE = "agent_work_sessions_id_seq"
 
 CLIENT_KIND_AGENT = "agent"
+
+#: The issue part of the links' unique key, spelled as in the index. The ``0`` is written inline: a bound
+#: parameter would not match the index expression once PostgreSQL caches a generic plan.
+_LINK_KEY_ISSUE = func.coalesce(AgentWorkSessionIssue.issue_id, literal_column("0"))
 
 
 def _gets_connection_row(window: AgentSession) -> bool:
@@ -87,7 +93,7 @@ class AgentWorkSessionService:
 
     def _insert_connection_row(self, window: AgentSession, started_at: datetime, last_activity_at: datetime) -> Insert:
         """One ``INSERT`` of *window*'s "connection only" row (its own root) and its ``origin`` connection."""
-        new_id = select(func.nextval(_ID_SEQUENCE).label("id")).cte("new_id")
+        new_id = select(func.nextval(literal_column(f"'{_ID_SEQUENCE}'::regclass")).label("id")).cte("new_id")
         row = (
             pg_insert(AgentWorkSession)
             .from_select(
@@ -197,7 +203,7 @@ class AgentWorkSessionService:
                 index_elements=[
                     AgentWorkSessionIssue.work_session_id,
                     AgentWorkSessionIssue.project_id,
-                    func.coalesce(AgentWorkSessionIssue.issue_id, 0),
+                    _LINK_KEY_ISSUE,
                 ],
                 set_={
                     "role": ROLE_WORKED,
@@ -205,6 +211,62 @@ class AgentWorkSessionService:
                     "first_at": func.least(AgentWorkSessionIssue.first_at, link.excluded.first_at),
                     "last_at": func.greatest(AgentWorkSessionIssue.last_at, link.excluded.last_at),
                 },
+            )
+        )
+
+    async def window_declared(self, session: AsyncSession, window: AgentSession) -> None:
+        """Window *window* now carries a client session id: its "connection only" row stops standing for it.
+
+        The row becomes the ``declared`` row of that client session, in place
+        (same id, links and connection, now ``declared``), when the account
+        has no row for the client session yet; otherwise it is deleted (its
+        links with it) and the window is connected to the existing row. The
+        next rebuild of the client session completes either. A no-op for a
+        window without such a row.
+        """
+        if window.external_session_id is None:
+            return
+        row = (
+            await session.execute(
+                select(AgentWorkSession)
+                .where(AgentWorkSession.origin_session_id == window.id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return
+        existing = await session.scalar(
+            select(AgentWorkSession.id).where(
+                AgentWorkSession.user_id == window.user_id,
+                AgentWorkSession.external_session_id == window.external_session_id,
+                AgentWorkSession.thread.is_(None),
+            )
+        )
+        if existing is None:
+            row.origin_session_id = None
+            row.external_session_id = window.external_session_id
+            row.identity = IDENTITY_DECLARED
+            await session.flush()
+            await session.execute(
+                update(AgentWorkSessionConnection)
+                .where(
+                    AgentWorkSessionConnection.work_session_id == row.id,
+                    AgentWorkSessionConnection.agent_session_id == window.id,
+                )
+                .values(match=MATCH_DECLARED)
+            )
+            return
+        await session.delete(row)
+        await session.flush()
+        await session.execute(
+            pg_insert(AgentWorkSessionConnection)
+            .values(work_session_id=existing, agent_session_id=window.id, match=MATCH_DECLARED, evidence=0)
+            .on_conflict_do_update(
+                index_elements=[
+                    AgentWorkSessionConnection.work_session_id,
+                    AgentWorkSessionConnection.agent_session_id,
+                ],
+                set_={"match": MATCH_DECLARED},
             )
         )
 
@@ -237,7 +299,6 @@ class AgentWorkSessionService:
             update(AgentWorkSessionIssue)
             .where(AgentWorkSessionIssue.issue_id == issue_id)
             .values(project_id=project_id)
-            .execution_options(synchronize_session=False)
         )
 
     # ------------------------------------------------------------------
@@ -256,13 +317,21 @@ class AgentWorkSessionService:
         names any more are removed. A rebuild that finds nothing to change
         writes nothing.
 
-        Two rebuilds of one window are serialised by a transaction-level
-        advisory lock.
+        The window's row is locked first (``FOR UPDATE``), which serialises
+        the rebuild with the window's tool calls and with other rebuilds.
         """
-        window = await session.get(AgentSession, agent_session_id)
+        # The window's row lock: every tool call on the window takes it too (its activity update), so a
+        # rebuild never runs between a live mark and its link, nor two rebuilds of one window at once.
+        window = (
+            await session.execute(
+                select(AgentSession)
+                .where(AgentSession.id == agent_session_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
         if window is None or not _gets_connection_row(window):
             return None
-        await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"agent-window:{window.id}"))))
         matched = await session.scalar(
             select(func.count())
             .select_from(AgentWorkSessionConnection)
@@ -385,7 +454,7 @@ class AgentWorkSessionService:
             await session.execute(
                 delete(AgentWorkSessionIssue)
                 .where(AgentWorkSessionIssue.id.in_(stale))
-                .execution_options(synchronize_session=False)
+                .execution_options(synchronize_session="evaluate")
             )
         missing = [link for key, link in wanted.items() if key not in seen]
         if missing:
@@ -412,7 +481,7 @@ class AgentWorkSessionService:
                     index_elements=[
                         AgentWorkSessionIssue.work_session_id,
                         AgentWorkSessionIssue.project_id,
-                        func.coalesce(AgentWorkSessionIssue.issue_id, 0),
+                        _LINK_KEY_ISSUE,
                     ],
                     set_={
                         "role": ROLE_WORKED,

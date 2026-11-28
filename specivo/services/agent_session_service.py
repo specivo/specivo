@@ -286,7 +286,7 @@ class AgentSessionService:
                     # An AI tool calling on the key's REST window makes it agent work; never lowered.
                     existing.client_kind = CLIENT_KIND_AGENT
                     await session.flush()
-                    await _work_session_svc.open_connection_row(session, existing)
+                    await self._open_connection_row(session, existing)
                 await session.flush()
                 return existing
 
@@ -304,7 +304,7 @@ class AgentSessionService:
         session.add(agent_session)
         await session.flush()
         # An agent's new window is an agent session of its own until it is matched to a client session.
-        await _work_session_svc.open_connection_row(session, agent_session)
+        await self._open_connection_row(session, agent_session)
 
         logger.debug(
             "Created agent session %d for api_key_id=%d client=%s connection=%s",
@@ -314,6 +314,22 @@ class AgentSessionService:
             "yes" if conn_hash else "no",
         )
         return agent_session
+
+    async def _open_connection_row(self, session: AsyncSession, window: AgentSession) -> None:
+        """Write *window*'s "connection only" row; a failure is logged and never fails the call.
+
+        In a savepoint of its own, so a failed insert cannot abort the
+        caller's transaction (the REST path has no savepoint around session
+        tracking). It runs only when a window is created or raised to agent.
+        """
+        savepoint = await session.begin_nested()
+        try:
+            await _work_session_svc.open_connection_row(session, window)
+            await savepoint.commit()
+        except Exception:
+            if savepoint.is_active:
+                await savepoint.rollback()
+            logger.warning("Writing the agent session row of window %d failed", window.id, exc_info=True)
 
     async def _rest_in_client_session(
         self, session: AsyncSession, api_key_id: int, user_id: int, client: ClientInfo | None, external_id: str
@@ -370,7 +386,9 @@ class AgentSessionService:
 
         Every such mark is also kept (``agent_session_marks``) and links the
         window's agent session to *issue* (``AgentWorkSessionService.record_mark``):
-        two statements in the caller's transaction.
+        two statements in the caller's transaction. The current issue, the
+        mark and the link are written or lost together (the caller's
+        savepoint), so the window's issue never runs ahead of its marks.
         """
         from specivo.services.issue_service import IssueService
 
@@ -660,6 +678,17 @@ class AgentSessionService:
             agent_session.parent_session_id = parent_row_id
             changed = True
         await session.flush()
+        if old_external is None and new_external is not None:
+            # Its "connection only" row no longer stands for it: it now belongs to the declared client session.
+            savepoint = await session.begin_nested()
+            try:
+                await _work_session_svc.window_declared(session, agent_session)
+                await savepoint.commit()
+            except Exception:
+                # The read model catches up at the client session's next rebuild; the declaration stands.
+                if savepoint.is_active:
+                    await savepoint.rollback()
+                logger.warning("Moving the agent session row of window %d failed", agent_session.id, exc_info=True)
 
         if old_external is not None and old_external != new_external:
             # Children linked through the old id go to the newest other row that still has it.

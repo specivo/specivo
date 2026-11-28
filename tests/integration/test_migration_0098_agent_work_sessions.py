@@ -4,7 +4,8 @@ Runs Alembic in a subprocess against the test database, on a database that
 holds an agent session and its "connection only" row, so it changes
 the schema every test shares and is marked ``serial``. The upgrade always ends
 at head, even when an assertion fails half-way, and the committed rows are
-removed afterwards.
+removed afterwards. Marking an index invalid writes ``pg_index``, which needs
+the superuser the test database runs as.
 """
 
 from __future__ import annotations
