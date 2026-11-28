@@ -202,6 +202,10 @@ counts only the entries they may read, and never entries of issues they cannot s
 [AI spend reports](../projects/ai-spend-reports.md#agent-hours-and-wall-clock) show both numbers
 for every row and the totals.
 
+Because the reporter (0.6.0 or later) measures this, an agent whose sessions are reported does not need to log its
+own time with `specivo_log_time`. Time an agent logs by hand is kept apart as an estimate; see
+[Which number is which](../projects/time-tracking.md#which-number-is-which).
+
 ## Work activity
 
 Next to usage, the reporter can send a summary of what the agent did on its own machine: tool runs

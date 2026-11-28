@@ -70,7 +70,7 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_list_relations": "List relations for an issue",
     "specivo_add_relation": "Create a relation between two issues",
     "specivo_remove_relation": "Remove a relation by ID",
-    "specivo_log_time": "Log time against a project or issue",
+    "specivo_log_time": "Log time against a project or issue (people, or agents without a reporter: an estimate)",
     "specivo_timer": "Your own timer: op='get', 'start' (issue_ref), 'stop' (activity, comments) or 'discard'",
     "specivo_agent_session": (
         "This connection's agent session: op='set' (your client's session id, which selects its own session on "
@@ -282,9 +282,20 @@ Tags are flat labels shared by a project's issues and wiki pages; agents and peo
 ### Update issue when done
 1. `specivo_list_lookups()` -- get status_id for resolved/closed
 2. `specivo_update_issue(issue_ref, status_id=N, done_ratio=100, notes="...")`
-3. `specivo_log_time(project_key, hours, activity_id, issue_ref)`
+3. Time: do **not** log your own working time when the ai-usage reporter measures your sessions
+   (see "Time work with the timer"); otherwise `specivo_log_time(project_key, hours, activity_id, issue_ref)`
 
 ### Time work with the timer
+Three kinds of time are kept apart: people's hours (time entries a person logs), **measured agent
+time** (the ai-usage reporter reads your client's logs and sends how long you really worked, shown
+on the issue's Time tab and in the reports) and **agent-logged time entries** (what an agent logs
+with these tools; shown as an estimate and never added to people's hours or to measured time).
+If the reporter measures your sessions, do not log or time your own work: your guess is worse
+than the measurement and only has to be kept out of the totals. You can check with
+`specivo_ai_usage(op="list")`: your entries from the reporter show `active=<seconds>s (v<N>)`.
+Use `specivo_log_time` and the timer for a person's own time, and from a client that has no
+reporter (a remote agent, for example); the entry then counts as agent time only on an issue that
+has no measured time. The tools stay available to everyone; nothing is blocked.
 1. `specivo_timer(op="start", issue_ref="ACME-12")` -- one timer per user; a running one is stopped
    and logged first (the reply gives its entry ID)
 2. `specivo_timer(op="get")` -- what runs and for how long
@@ -506,8 +517,8 @@ the security audit log. Notable cases:
   permission and emit `ISSUE_*` / `WIKI_*` audit events.
 - `specivo_log_time` and `specivo_timer` (`start`, `stop`) require **`log_time`** on the project.
   Reading logged time needs **`view_time_entries`**; the seeded Agent role has both. Time logged
-  through MCP is marked `source = mcp` with your API key and agent session: it shows as agent time
-  and is not counted in people's spent hours.
+  through MCP is marked `source = mcp` with your API key and agent session: it shows as an
+  agent-logged estimate and is not counted in people's spent hours.
 - `specivo_log_ai_usage` requires **`log_ai_usage`** on the project (nothing for unassigned usage in
   your own name); `on_behalf_of` requires **`log_ai_usage_for_others`** and an active member as the
   target, and gives the same refusal for every login otherwise. `specivo_ai_usage` changes entries
@@ -572,6 +583,8 @@ on them for approvals and retries:
 - Do NOT assume tracker/status/priority IDs -- call `specivo_list_lookups` first.
 - Do NOT replace full description via `update_issue` -- use `edit_description` for patches.
 - Do NOT call `log_time` without a valid `activity_id` from `list_lookups`.
+- Do NOT log or time your own working time when the ai-usage reporter measures your sessions: use
+  `specivo_log_time` only for a person's time or when your client has no reporter.
 - Do NOT invent or estimate token counts for `specivo_log_ai_usage` -- you cannot see them; use a
   hook, the reporter or `/cost` output.
 - Do NOT use `X-Api-Key` or `?key=` for REST API auth -- only `Authorization: Bearer spv_...` works.

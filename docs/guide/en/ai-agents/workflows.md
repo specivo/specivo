@@ -83,7 +83,10 @@ When a piece of work is done, the agent can update the status and record the eff
 > about the fix."*
 
 Setting the status to **Resolved** moves the issue into the done category; logging time records it
-against the issue with an activity (Development is the default).
+against the issue with an activity (Development is the default). The example above is for a person's own hours: ask for logged time when they are yours, or when the agent has no [AI usage reporter](reporting-ai-usage.md#measured-agent-time).
+When a reporter measures the agent, leave time out of the request: the issue's **Time** tab shows
+how long the agent worked, and hours an agent logs itself are only an
+[estimate](../projects/time-tracking.md#which-number-is-which).
 
 ## Append commit metadata after work
 
