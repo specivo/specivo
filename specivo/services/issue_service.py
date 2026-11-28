@@ -30,6 +30,7 @@ from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import IssueCreate, IssueUpdate
 from specivo.services import domain_events
+from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
 from specivo.services.issue_list_filters import NO_VALUE
@@ -1485,6 +1486,8 @@ class IssueService:
         await session.execute(
             update(AiUsageEntry).where(AiUsageEntry.issue_id == issue.id).values(project_id=target_project.id)
         )
+        # So do the agent sessions' links to it.
+        await AgentWorkSessionService().issue_moved(session, issue.id, target_project.id)
 
         # Record the move in the issue history (notes-only journal entry).
         snapshot = {attr: getattr(issue, attr) for attr, _label in _JOURNALIZED_ATTRS}
