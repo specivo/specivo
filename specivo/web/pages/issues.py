@@ -219,7 +219,9 @@ async def _switch_issue_list_view(request: Request, db: AsyncSession, user: User
     once. Column offsets of the board are dropped too: they belong to the
     view being left.
     """
-    if not user.is_anonymous and (user.preferences or {}).get(ISSUE_LIST_VIEW_PREFERENCE) != view:
+    # A link or image on another site may switch the view, never the saved choice.
+    cross_site = request.headers.get("sec-fetch-site") == "cross-site"
+    if not user.is_anonymous and not cross_site and (user.preferences or {}).get(ISSUE_LIST_VIEW_PREFERENCE) != view:
         user.preferences = {**(user.preferences or {}), ISSUE_LIST_VIEW_PREFERENCE: view}
         await db.flush()
     pairs = [
@@ -329,7 +331,7 @@ async def issues_list(  # noqa: PLR0913
         # A saved filter holds no view, so its tab is active in either view.
         current_query = list_query_string(params, drop=("view", "board_per_col"))
         for sf in await _saved_filter_svc.list_for_project(db, user, project.id):
-            sf_query = list_query_string(saved_filter_params(sf.filter_definition))
+            sf_query = list_query_string(saved_filter_params(sf.filter_definition), drop=("view", "board_per_col"))
             saved_filters.append({"name": sf.name, "query_string": sf_query, "active": sf_query == current_query})
         chips = await _filter_chips(db, project, user, params)
         # Suggestions are fetched while typing; the page only needs to know

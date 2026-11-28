@@ -72,7 +72,7 @@ async def test_a_switch_saves_the_choice_and_redirects_to_one_view(
     user = admin_client.state.user
 
     # What the filter form sends when Board is clicked on the list view.
-    resp = await admin_client.get(_url(project, "status=all&view=list&view_set=board&offset=25"))
+    resp = await admin_client.get(_url(project, "status=all&view=list&view_set=board&offset=25&col_3_offset=10"))
 
     assert resp.status_code == 303
     location = urlsplit(resp.headers["location"])
@@ -162,3 +162,16 @@ async def test_an_unknown_requested_value_uses_the_saved_choice(
     assert resp.status_code == 200
     assert BOARD_ACTIVE in resp.text
     assert await _saved(db_session, user) == "board"
+
+
+async def test_a_cross_site_switch_changes_the_view_but_saves_nothing(
+    admin_client: AsyncClient, db_session: AsyncSession, project: Project
+) -> None:
+    user = admin_client.state.user
+    await _set_pref(db_session, user, "list")
+
+    resp = await admin_client.get(_url(project, "view_set=board"), headers={"Sec-Fetch-Site": "cross-site"})
+
+    assert resp.status_code == 303
+    assert parse_qs(urlsplit(resp.headers["location"]).query) == {"view": ["board"]}
+    assert await _saved(db_session, user) == "list"
