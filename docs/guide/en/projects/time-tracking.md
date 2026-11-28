@@ -118,6 +118,31 @@ the top shows people's and agents' hours separately when both are present.
 Over the REST API every time entry has `source` (`manual`, `api`, `mcp` or `import`), `agent_logged`
 and `client_name`, and a project's list takes the filters `source` and `agent_logged=true|false`.
 
+### Measured agent time on the Time tab
+
+When agents report their usage with the [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time),
+Specivo also knows how long they actually worked, and the issue's **Time** tab shows it in an
+**Agent time (measured)** block above the entries:
+
+- **Wall clock**: how long the issue was worked on. Time when several agents worked at once counts
+  once.
+- **Agent time**: the time of every agent added up. Two agents working in parallel for an hour are
+  two hours.
+- **Sessions**: how many agent sessions the measured time comes from.
+
+An issue with sub-issues counts the sub-issues you can see too; **This issue only** switches that
+off. *Partly measured* means some of the usage has no measured time (for example from a tool that
+does not measure it yet); that usage is never counted as zero. *Of the usage you can see* means
+other people's usage is on the issue that your role does not show you.
+
+Below, **Logged by agents (estimate)** lists the hours agents logged as time entries on the issue.
+They count as agent time only on issues without any measured time (*counted, no measured time*);
+where measured time exists they are shown but *not counted*, so nothing is counted twice.
+
+Measured time is part of AI usage, so the block follows the AI usage permissions, not the time-entry
+ones: you see it when you may view or log AI usage in the project, and it counts only the AI usage
+entries you may read. The same two numbers are on the issue's **AI usage** tab.
+
 ## Estimate versus spent
 
 Issues carry an **estimate** — estimated hours, with an original and a remaining estimate — alongside the

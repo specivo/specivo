@@ -34,6 +34,7 @@ from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
 from specivo.schemas.agent_session import AgentSessionCostOut, IssueAgentSessionOut
+from specivo.schemas.ai_usage import IssueAgentTimeOut
 from specivo.schemas.attachment import AttachmentOut
 from specivo.schemas.bulk import BulkDeleteRequest, BulkResult, BulkUpdateRequest
 from specivo.schemas.common import IdName, PaginatedResponse
@@ -62,6 +63,7 @@ from specivo.schemas.saved_filter import SavedFilterDefinition
 from specivo.schemas.watcher import WatcherOut
 from specivo.schemas.workflow import AllowedStatusesOut
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, metadata_value_names
+from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import BLOCKS_PER_PAGE, AgentBlock, AgentPage, AgentTimelineService
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
@@ -97,6 +99,7 @@ _workflow_service = WorkflowService()
 _reaction_svc = ReactionService()
 _similar_service = SimilarIssueService()
 _agent_timeline = AgentTimelineService()
+_agent_time = AgentTimeService()
 
 # Per user: the new issue form asks at most once a second while someone types.
 _SIMILAR_ISSUES_RATE_LIMIT = ("similar_issues", 60, 60)
@@ -745,6 +748,49 @@ def _agent_session_out(page: AgentPage, block: AgentBlock) -> IssueAgentSessionO
         approvals_resolved=counters.approvals_resolved,
         children=[child.primary.id for child in block.child_nodes()],
         cost=cost_out,
+    )
+
+
+@router.get(
+    "/issues/{issue_ref}/agent-time/",
+    response_model=IssueAgentTimeOut,
+    tags=["ai-usage"],
+)
+async def get_issue_agent_time(
+    issue_ref: str,
+    include_subissues: bool = Query(True, description="Count the sub-issues the caller may see too."),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> IssueAgentTimeOut:
+    """Measured agent time of the issue: wall clock (union of the spans) and agent time (their sum).
+
+    Counted from the issue's AI usage entries the caller may read, with the
+    AI usage rules (``view_ai_usage`` and the role's AI usage visibility; the
+    caller's own entries always), never from entries of issues the caller
+    cannot see. Without ``view_ai_usage`` and without own entries the answer
+    is zeros. ``estimate_hours`` are the agent-logged time entries the caller
+    may read; they count as agent time only on issues without measured time.
+    An issue the caller cannot see is 404.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    if issue.project_id is None:
+        raise NotFoundError(f"Issue {issue_ref} not found")
+    project = await _project_service.get_by_key(db, issue.project_key)
+    await _project_service.require_project_access(db, project, current_user)
+    agent = await _agent_time.for_issue(db, current_user, project, issue, include_subissues=include_subissues)
+    return IssueAgentTimeOut(
+        issue=issue.display_key,
+        include_subissues=include_subissues,
+        wall_seconds=agent.wall_seconds,
+        active_seconds=agent.active_seconds,
+        measured_entries=agent.measured_entries,
+        unmeasured_entries=agent.unmeasured_entries,
+        versions=list(agent.versions),
+        sessions=agent.sessions,
+        partial_view=agent.partial_view,
+        estimate_hours=float(agent.estimate_hours),
+        estimate_counted_hours=float(agent.estimate_counted_hours),
+        estimate_counted=agent.estimate_counted,
     )
 
 

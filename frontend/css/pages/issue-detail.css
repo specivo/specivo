@@ -165,6 +165,44 @@
 .sp-tab-empty { padding: var(--sp-space-xl); text-align: center; color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); }
 
 /* The issue's Time tab (pages/issues/_tab_time.html). */
+/* The Time tab's measured agent time block (pages/issues/_tab_time_agent.html). */
+.sp-agent-time { margin-top: var(--sp-space-md); padding: var(--sp-space-md); }
+.sp-agent-time-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-space-sm) var(--sp-space-md);
+  margin-bottom: var(--sp-space-sm);
+}
+.sp-agent-time-title { font-size: var(--sp-font-size-md); margin: 0; }
+.sp-agent-time-title:focus { outline: none; }
+.sp-agent-time-title:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 4px; border-radius: 4px; }
+.sp-agent-time-scope { display: inline-flex; }
+.sp-agent-time-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-space-sm) var(--sp-space-xl);
+  margin: 0 0 var(--sp-space-sm);
+}
+.sp-agent-time-figure { display: flex; flex-direction: column; min-width: 0; }
+.sp-agent-time-figure dt { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+.sp-agent-time-figure dd { margin: 0; font-family: var(--sp-font-mono); font-weight: 600; font-size: var(--sp-font-size-md); }
+.sp-agent-time-figure--main dd { font-size: var(--sp-font-size-lg); }
+.sp-agent-time-notes { margin: 0 0 var(--sp-space-sm); }
+.sp-agent-time-notes > span { margin-left: 0.25em; }
+.sp-agent-time-empty { margin: 0 0 var(--sp-space-sm); color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); }
+.sp-agent-time-empty > a, .sp-agent-time-empty > span { margin-left: 0.25em; }
+.sp-agent-time-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sp-space-xs);
+  margin: 0 0 var(--sp-space-sm);
+  font-size: var(--sp-font-size-sm);
+}
+.sp-agent-time-link { font-size: var(--sp-font-size-sm); }
+
 .sp-time-tab-table { width: 100%; margin-top: var(--sp-space-md); }
 .sp-time-tab-table td { font-size: var(--sp-font-size-sm); }
 .sp-time-tab-user { display: flex; align-items: center; gap: var(--sp-space-xs); }

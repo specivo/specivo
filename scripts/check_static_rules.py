@@ -145,6 +145,8 @@ PREFIXED_URL_EXPRESSIONS: dict[str, str] = {
     "themes/default/base.html:canonical_url": "absolute: APP_URL + the request path",
     "themes/default/components/app_url_warning.html:notice.guide_url": "absolute: the online guide",
     "themes/default/pages/ai_usage/_issue_tab.html:guide_url": "absolute: the online guide",
+    "themes/default/pages/ai_usage/_issue_tab.html:agent_time_guide_url": "absolute: the online guide",
+    "themes/default/pages/issues/_tab_time_agent.html:guide_url": "absolute: the online guide",
     "themes/default/pages/issues/_development_items.html:extra.branch_url": "absolute: the forge's branch page",
     "themes/default/components/macros.html:href": "breadcrumbs(): callers pass base ~ '/...' URLs",
     "themes/default/components/macros.html:link": "tag_badge(): callers pass base ~ '/search/...'",

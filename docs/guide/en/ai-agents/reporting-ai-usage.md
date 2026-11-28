@@ -170,6 +170,35 @@ A send that names a different issue or project is rejected with `attribution_con
 entry in Specivo instead. An entry a person moved in Specivo shows the method `manual`, and later
 sends never change it.
 
+## Measured agent time
+
+A record can also say how long the agents of its bucket actually worked: `active_time_version`,
+`active_seconds` (the active time of every agent thread added up) and `active_spans` (the
+half-open `[start, end)` periods in which any of them was active). All three or none. The AI
+usage reporter sends them for Claude Code sessions; entries logged by hand, over REST or with
+`specivo_log_time` have none and are shown as *not measured*, never as zero.
+
+From these Specivo shows two numbers for an issue, on its **Time** tab (see
+[Time tracking](../projects/time-tracking.md#measured-agent-time-on-the-time-tab)) and its
+**AI usage** tab:
+
+| Number | What it is |
+|---|---|
+| **Wall clock** | The length of all spans put together: time when several agents worked at once counts once. |
+| **Agent time** | `active_seconds` added up: parallel agents add up. |
+
+Both include the sub-issues you can see unless you choose **This issue only**. A wall clock is
+never the sum of other wall clocks: the wall clock of a parent with two sub-issues worked on at
+the same time is less than the two added together. Excluded entries do not count; an entry moved to
+another issue takes its time with it. Who sees the numbers follows the AI usage rules: everyone
+counts only the entries they may read, and never entries of issues they cannot see.
+
+`GET /api/v1/issues/{issue_ref}/agent-time/` returns them (`include_subissues`, default `true`):
+`wall_seconds`, `active_seconds`, `measured_entries`, `unmeasured_entries`, `versions`,
+`sessions`, `partial_view`, and the agent-logged time entries as `estimate_hours`,
+`estimate_counted_hours` and `estimate_counted`. `specivo_show_issue` adds a line such as
+`Agent time: 54 min wall clock, 1 h 12 min summed (measured)`.
+
 ## Reporting for teammates
 
 One shared account can report for a whole team with `"on_behalf_of": "<login>"` on each

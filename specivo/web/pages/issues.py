@@ -65,6 +65,7 @@ from specivo.web.deps import (
 from specivo.web.deps import get_active_sprint_id as _get_active_sprint_id
 from specivo.web.issue_activity import activity_window
 from specivo.web.live_issue import live_issue_config
+from specivo.web.pages.ai_issue_usage import can_open_ai_usage
 from specivo.web.pages.issue_agents import can_view_agents
 from specivo.web.pagination import LIST_PAGING, Paging
 from specivo.web.thread_tree import build_thread_tree
@@ -518,10 +519,8 @@ async def _issue_page_permissions(db: AsyncSession, user: User, project: Project
     can_tag_issue = not anonymous and await check_permission(user, project.id, Permission.EDIT_ISSUES, db)
     # The AI usage tab is loaded when opened (/partials/issues/{key}/ai-usage/);
     # it is offered to those who may view or log AI usage in the project.
-    show_ai_usage_tab = not anonymous and (
-        await check_permission(user, project.id, Permission.VIEW_AI_USAGE, db)
-        or await check_permission(user, project.id, Permission.LOG_AI_USAGE, db)
-    )
+    # The Time tab's agent time block (/partials/issues/{key}/agent-time/) has the same gate.
+    show_ai_usage_tab = await can_open_ai_usage(db, user, project)
     # The Agents tab (/partials/issues/{key}/agents/) shows agent sessions'
     # audit rows, so it needs manage_project, as the agent session pages do.
     show_agents_tab = not anonymous and await can_view_agents(db, user, project)

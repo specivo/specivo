@@ -354,3 +354,36 @@ class AiUsageIngestOut(BaseModel):
     warnings: list[AiUsageIngestProblemOut]
 
     model_config = {"populate_by_name": True}
+
+
+# ---------------------------------------------------------------------------
+# Measured agent time of an issue
+# ---------------------------------------------------------------------------
+
+
+class IssueAgentTimeOut(BaseModel):
+    """Measured agent time of an issue (and its sub-issues), counted from the AI usage entries the caller may read.
+
+    ``wall_seconds`` is the length of the union of the measured spans (how
+    long the issue was worked on; parallel agents count once), ``active_seconds``
+    their sum (parallel agents add up). Never add ``wall_seconds`` of several
+    issues: a union is not additive. Entries without measured time are
+    counted in ``unmeasured_entries``, not as zero time.
+    """
+
+    issue: str = Field(description="The issue's display key")
+    include_subissues: bool = Field(description="Whether the sub-issues the caller may see are counted")
+    wall_seconds: int = Field(description="Length of the union of the measured active spans, in seconds")
+    active_seconds: int = Field(description="Summed measured active seconds")
+    measured_entries: int = Field(description="Counted usage entries with measured time")
+    unmeasured_entries: int = Field(description="Counted usage entries without measured time")
+    versions: list[int] = Field(description="Active-time definition versions present, ascending")
+    sessions: int = Field(description="Distinct client sessions of the measured entries")
+    partial_view: bool = Field(description="True when the caller does not see every counted entry of the issues")
+    estimate_hours: float = Field(
+        description="Hours of agent-logged time entries the caller may read (estimates, never added to measured time)"
+    )
+    estimate_counted_hours: float = Field(
+        description="The part of estimate_hours on issues without measured time; it counts as agent time"
+    )
+    estimate_counted: bool = Field(description="Whether any of the estimate counts as agent time")
