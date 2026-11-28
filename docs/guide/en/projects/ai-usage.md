@@ -114,7 +114,7 @@ opens the project's spend report at this issue. **Log AI usage** logs usage for 
 Each view of the tab also has its own address (`/issue/KEY/ai-usage/`), so the sub-issue switch
 and the pages work without JavaScript and can be shared.
 
-![The AI usage tab of an issue](../../assets/img/ai-usage-issue.webp)
+![The AI usage tab of an issue: spend, API-equivalent value, tokens, people, wall clock and agent time, then spend by person, tool and model](../../assets/img/ai-usage-issue.webp)
 
 If the tab says no usage is logged yet, usage has not been attributed to the issue. Usage counts
 for an issue when the reporter names it (for example with the `SPECIVO_ISSUE` environment

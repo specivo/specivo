@@ -16,7 +16,7 @@ Open your team's Specivo URL and sign in with the username (or email) and passwo
 After signing in you land on your **dashboard** — a personal overview of what needs you, what your
 agents are doing, and recent activity across your projects.
 
-![The dashboard after signing in](../../assets/img/dashboard.webp)
+![The dashboard after signing in: the attention tiles, agents working now, the AI spend and agent time card with the Agent hours tile and People hours, and the issues assigned to you](../../assets/img/dashboard.webp)
 
 From the top, the dashboard shows:
 

@@ -135,6 +135,8 @@ there is no measured time: on the issue, or in the project for an entry without 
 
 ### Measured agent time on the Time tab
 
+![The Time tab of an issue with the Agent time (measured) block, entries logged by an agent and the People and Agents (logged) totals](../../assets/img/issue-time-agent.webp)
+
 When agents report their usage with the [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time),
 Specivo also knows how long they actually worked, and the issue's **Time** tab shows it in an
 **Agent time (measured)** block above the entries:
@@ -180,7 +182,7 @@ button that opens this page for the project. The **Issue** column shows the issu
 links to it. The total at the top covers every entry that matches the filters, not only the page you
 are on, and long lists are paged.
 
-![The Time Entries page](../../assets/img/time-entries-all.webp)
+![The Time Entries page listing entries of all projects, with the project, user, issue, date and Logged by filters, split totals for people and agents, and an Agent badge on entries logged by an agent](../../assets/img/time-entries-all.webp)
 
 ## The project Time area
 
@@ -199,4 +201,4 @@ across the project.
     reveal work on hidden issues. Time logged on the project itself, without an issue, is not
     affected. Your own entries always stay visible to you, even on an issue you can no longer see.
 
-![The project time entries](../../assets/img/time-entries.webp)
+![The time entries of a project with the total split into people and agents (logged), the Logged by filter and an Agent badge on agent entries](../../assets/img/time-entries.webp)
