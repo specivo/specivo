@@ -146,3 +146,25 @@ def test_timeline_keeps_the_longest_segments() -> None:
     )
     assert len(act.timeline) == MAX_SEGMENTS
     assert act.timeline == sorted(act.timeline, key=lambda s: s.start)
+
+
+def test_rows_without_files_do_not_break_distinct_counting() -> None:
+    rows = [
+        _row("counts", files_changed=0),
+        _row("names", files_changed=1, thread="t", details={"files": _files("a.py")}),
+        _row("names", files_changed=1, thread="u", details={"files": _files("a.py")}),
+    ]
+    totals = totals_of(rows)
+    assert (totals.files_changed, totals.files_distinct) == (1, True)
+
+
+def test_omitted_segments_are_counted() -> None:
+    timeline = [
+        [f"2026-11-20T{h:02d}:{m:02d}:00Z", f"2026-11-20T{h:02d}:{m:02d}:30Z", "read"]
+        for h in range(10)
+        for m in range(60)
+    ]
+    act = block_activity(
+        [_row(timeline=timeline)], datetime(2026, 11, 20, tzinfo=UTC), datetime(2026, 11, 20, tzinfo=UTC)
+    )
+    assert act.segments_omitted == 600 - MAX_SEGMENTS

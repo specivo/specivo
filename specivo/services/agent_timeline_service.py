@@ -654,40 +654,64 @@ class AgentTimelineService:
     async def activity_for(
         self, session: AsyncSession, user: User, project: Project, blocks: Sequence[AgentBlock]
     ) -> dict[NodeKey, BlockActivity]:
-        """The work activity of each block (by root key) that *user* may read in *project*, in one query.
+        """The work activity of each block (by root key) that *user* may read in *project*, in two queries.
 
         A row belongs to the block of its anchor usage entry, and the entry to
         a session as for the cost (``session_match``); excluded entries and
         entries the reader may not read under the AI usage rules
         (``AgentActivityService.visible_clause``) are left out, so are rows of
-        a sub-issue the reader cannot see. At most :data:`MAX_ACTIVITY_ROWS`
-        rows, the newest days first. Blocks without activity are missing.
+        a sub-issue the reader cannot see. The first query maps the page's
+        entries to blocks (each pair once, at most :data:`MAX_COST_ENTRIES`),
+        the second reads each activity row once, at most
+        :data:`MAX_ACTIVITY_ROWS`, the newest days first; a block that lost
+        rows to either bound is marked ``truncated``. Blocks without activity
+        are missing.
         """
         block_of = {sid: block.root.key for block in blocks for sid in block.session_ids}
         if not block_of:
             return {}
-        stmt = (
-            select(AgentSession.id, AgentWorkActivity)
+        pairs_stmt = (
+            select(AgentSession.id, AiUsageEntry.id)
             .join(AiUsageEntry, session_match())
-            .join(AgentWorkActivity, AgentWorkActivity.usage_entry_id == AiUsageEntry.id)
             .where(
                 AgentSession.id.in_(list(block_of)),
                 AiUsageEntry.project_id == project.id,
                 AiUsageEntry.excluded_at.is_(None),
+                AiUsageEntry.id.in_(select(AgentWorkActivity.usage_entry_id)),
+            )
+            .order_by(AiUsageEntry.usage_date.desc(), AiUsageEntry.id.desc())
+            .limit(MAX_COST_ENTRIES)
+        )
+        pairs = (await session.execute(pairs_stmt)).all()
+        if not pairs:
+            return {}
+        blocks_of_entry: dict[int, set[NodeKey]] = defaultdict(set)
+        for session_id, entry_id in pairs:
+            blocks_of_entry[entry_id].add(block_of[session_id])
+        cut = len(pairs) >= MAX_COST_ENTRIES
+        stmt = (
+            select(AgentWorkActivity)
+            .where(
+                AgentWorkActivity.usage_entry_id.in_(list(blocks_of_entry)),
                 await AgentActivityService().visible_clause(session, user, project),
             )
             .order_by(AgentWorkActivity.usage_date.desc(), AgentWorkActivity.id.desc())
             .limit(MAX_ACTIVITY_ROWS)
         )
+        found = list((await session.execute(stmt)).scalars().all())
+        cut = cut or len(found) >= MAX_ACTIVITY_ROWS
         rows_of: dict[NodeKey, list[AgentWorkActivity]] = defaultdict(list)
-        for session_id, activity in (await session.execute(stmt)).all():
-            rows_of[block_of[session_id]].append(activity)
+        for activity in found:
+            for key in blocks_of_entry[activity.usage_entry_id]:
+                rows_of[key].append(activity)
         by_key = {block.root.key: block for block in blocks}
         out: dict[NodeKey, BlockActivity] = {}
         for key, rows in rows_of.items():
             block = by_key[key]
             start = min(node.started_at for node in block.nodes)
             out[key] = block_activity(rows, start, block.last_activity_at)
+            # Which block lost rows to a bound is unknown: mark every block of the page.
+            out[key].truncated = out[key].truncated or cut
         return out
 
 

@@ -147,6 +147,10 @@ class WorkActivityOut(BaseModel):
     totals: WorkActivityTotalsOut
     threads: list[WorkActivityThreadOut]
     timeline: list[WorkActivitySegmentOut]
+    truncated: bool = Field(
+        False, description="Rows of the page were left out by a bound (oldest days first): the numbers may be low"
+    )
+    segments_omitted: int = Field(0, description="Shortest timeline spans left out beyond the 500 kept")
 
 
 class IssueAgentSessionOut(BaseModel):

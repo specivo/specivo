@@ -105,6 +105,7 @@
     <span class="sp-text-muted-xs">{% trans %}reported by the ai-usage reporter{% endtrans %}</span>
   </div>
 
+  {% if a.truncated %}<p class="sp-text-muted-xs" data-testid="activity-truncated">{% trans %}Very much activity was reported for this page: the oldest days are left out, so these numbers may be low.{% endtrans %}</p>{% endif %}
   {{ chips(a.totals) }}
   {{ numbers(a.totals, "activity-totals") }}
 
@@ -118,6 +119,7 @@
     <ol class="sp-agent-activity-spans">
       {% for s in a.spans_listed %}<li>{{ s.start | localdt(user.timezone) }} – {{ s.end | localdt(user.timezone) }} · {{ category_label(s.category) }}</li>{% endfor %}
     </ol>
+    {% if a.segments_omitted %}<p class="sp-text-muted-xs">{% trans count=a.segments_omitted %}{{ count }} more short span is left out of the bar and the list{% pluralize %}{{ count }} more short spans are left out of the bar and the list{% endtrans %}</p>{% endif %}
     {% if a.segments | length > a.spans_listed | length %}<p class="sp-text-muted-xs">{% trans count=a.segments | length - a.spans_listed | length %}and {{ count }} more{% endtrans %}</p>{% endif %}
   </details>
   {% endif %}

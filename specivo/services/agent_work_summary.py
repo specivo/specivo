@@ -145,6 +145,10 @@ class BlockActivity:
     #: The axis the timeline is drawn on: the block's own span, widened to the segments.
     axis_start: datetime
     axis_end: datetime
+    #: True when rows or timeline spans were left out by a bound, so the numbers may be low.
+    truncated: bool = False
+    #: Timeline spans left out (the shortest ones) beyond :data:`MAX_SEGMENTS`.
+    segments_omitted: int = 0
 
 
 def _int(value: Any) -> int:
@@ -177,6 +181,8 @@ def _segments(row: AgentWorkActivity) -> list[Segment]:
 
 def _complete_files(row: AgentWorkActivity) -> bool:
     """Whether *row* names every file it counted, so its paths can be counted distinct across rows."""
+    if row.files_changed == 0:
+        return True
     if row.level not in _NAME_LEVELS:
         return False
     files = (row.details or {}).get("files")
@@ -279,7 +285,8 @@ def block_activity(rows: Iterable[AgentWorkActivity], span_start: datetime, span
             )
         )
     segments = [segment for row in unique for segment in _segments(row)]
-    if len(segments) > MAX_SEGMENTS:
+    omitted = max(len(segments) - MAX_SEGMENTS, 0)
+    if omitted:
         segments = sorted(segments, key=lambda s: -s.seconds)[:MAX_SEGMENTS]
     segments.sort(key=lambda s: (s.start, s.end))
     axis_start = min([span_start, *(s.start for s in segments)])
@@ -290,6 +297,7 @@ def block_activity(rows: Iterable[AgentWorkActivity], span_start: datetime, span
         timeline=segments,
         axis_start=axis_start,
         axis_end=axis_end,
+        segments_omitted=omitted,
     )
 
 

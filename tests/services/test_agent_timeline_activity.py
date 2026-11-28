@@ -170,3 +170,23 @@ async def test_rows_of_a_hidden_sub_issue_do_not_count(db_session: AsyncSession,
     assert manager_page.activities[manager_page.blocks[0].root.key].totals.lines_added == 101
     lead_page = await _page(db_session, lead, w, w.pub)
     assert lead_page.activities[lead_page.blocks[0].root.key].totals.lines_added == 1
+
+
+async def test_rows_past_the_bound_mark_the_block_truncated(
+    db_session: AsyncSession, world: TimelineWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import specivo.services.agent_timeline_service as timeline_module
+
+    w = world.w
+    live = await entry_of(db_session, "ata-live")
+    # The run has two session rows (MCP and webhook) with this client id: each row is still read once.
+    db_session.add_all([activity(live, lines_added=1), activity(live, thread="t2", lines_added=2)])
+    await db_session.commit()
+    page = await _page(db_session, w.manager, w, w.pub)
+    act = page.activities[page.blocks[0].root.key]
+    assert (act.totals.rows, act.truncated) == (2, False)
+
+    monkeypatch.setattr(timeline_module, "MAX_ACTIVITY_ROWS", 1)
+    page = await _page(db_session, w.manager, w, w.pub)
+    act = page.activities[page.blocks[0].root.key]
+    assert (act.totals.rows, act.truncated) == (1, True)

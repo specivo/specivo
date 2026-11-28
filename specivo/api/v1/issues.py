@@ -812,6 +812,8 @@ def _work_activity_out(activity: BlockActivity | None) -> WorkActivityOut | None
             for t in activity.threads
         ],
         timeline=[WorkActivitySegmentOut(start=s.start, end=s.end, category=s.category) for s in activity.timeline],
+        truncated=activity.truncated,
+        segments_omitted=activity.segments_omitted,
     )
 
 

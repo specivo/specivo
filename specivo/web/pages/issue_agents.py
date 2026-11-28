@@ -226,6 +226,8 @@ def _activity_view(activity: BlockActivity | None, locale: str) -> dict[str, Any
         "spans_listed": segments[:SPANS_LISTED],
         "axis_start": activity.axis_start,
         "axis_end": activity.axis_end,
+        "truncated": activity.truncated,
+        "segments_omitted": activity.segments_omitted,
     }
 
 
