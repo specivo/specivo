@@ -203,13 +203,13 @@ async def test_sessions_are_paginated(client: AsyncClient, db_session: AsyncSess
     for i in range(12):
         await entry(db_session, w.bob, project=w.p, day=date(2026, 3, 10) + timedelta(days=i), api="1")
     await db_session.commit()
-    first = await _page(client, w.mgr, PROJECT, **MARCH, group="sessions", user_id=str(w.bob.id), limit="10")
+    first = await _page(client, w.mgr, PROJECT, **MARCH, group="sessions", user_id=str(w.bob.id), per_page="10")
     assert first.count('data-testid="spend-session"') == 10
     pages = _section(first, "spend-sessions-pages")
     assert "1–10 of 13" in pages
-    assert "offset=10&limit=10" in pages and "group=sessions" in pages and f"user_id={w.bob.id}" in pages
+    assert "page=2&amp;per_page=10" in pages and "group=sessions" in pages and f"user_id={w.bob.id}" in pages
     second = await _page(
-        client, w.mgr, PROJECT, **MARCH, group="sessions", user_id=str(w.bob.id), limit="10", offset="10"
+        client, w.mgr, PROJECT, **MARCH, group="sessions", user_id=str(w.bob.id), per_page="10", page="2"
     )
     assert second.count('data-testid="spend-session"') == 3
     # Newest first, and the second page does not repeat the first.

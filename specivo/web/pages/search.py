@@ -20,6 +20,7 @@ from specivo.services.project_service import ProjectService
 from specivo.services.search_service import SearchService
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import get_templates, get_web_reader, refuse_anonymous_web
+from specivo.web.pagination import LIST_PAGING, Paging
 
 # Metadata filter slug charset and value length cap (defense against crafted input).
 _MF_SLUG_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
@@ -54,13 +55,12 @@ async def search_page(  # noqa: PLR0913
     mv: str = Query("", description="Metadata value to filter by"),
     ma: int = Query(0, description="1 if the metadata field is array-typed"),
     tag: list[str] = Query(default=[], description="Tag name(s) to filter by (AND logic)"),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """Render the search page with results."""
     # Deep paging is clamped rather than refused, as for anonymous visitors
     # below: a hand-edited URL gets the last page search serves, not an error.
-    offset = min(offset, MAX_SEARCH_OFFSET)
+    paging = paging.bounded(max_offset=MAX_SEARCH_OFFSET)
     if reader is None:
         return refuse_anonymous_web(request)
     user = cast("User", reader)
@@ -77,8 +77,8 @@ async def search_page(  # noqa: PLR0913
         # The same bounds the JSON API enforces, reached by narrowing the
         # request instead of refusing it: a browser arrives with whatever the
         # form put in the URL. The mode is left as asked, hybrid by default.
-        limit = min(limit, ANONYMOUS_SEARCH_MAX_LIMIT)
-        offset = min(offset, ANONYMOUS_SEARCH_MAX_OFFSET)
+        paging = paging.bounded(max_offset=ANONYMOUS_SEARCH_MAX_OFFSET, max_per_page=ANONYMOUS_SEARCH_MAX_LIMIT)
+    offset, limit = paging.offset, paging.limit
 
     # Resolve project_key to project_id if provided
     project_id = None
@@ -160,8 +160,7 @@ async def search_page(  # noqa: PLR0913
             "tags": [{"name": n} for n in tag_clean],
             "results": results,
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "type_counts": type_counts,
         },
     )

@@ -363,7 +363,7 @@ def test_load_more_appends_into_the_same_day(
     for n in range(3):
         _comment(api_client, user_api, project["key"], f"Paged item {n}", f"Comment {n}.")
     page = auth_page
-    _open(page, "?limit=2")
+    _open(page, "?per_page=2")
     expect(_items(page)).to_have_count(2)
     expect(page.locator(".sp-notif-day")).to_have_count(1)
 

@@ -133,46 +133,57 @@
 {% endmacro %}
 
 {# --- Pagination ---
-   Usage: {{ pagination(total=120, offset=20, limit=25, base_url="/issues") }}
+   Usage: {{ pagination(total, paging, base ~ "/projects/ACME/issues/", query=list_query) }}
+   paging: a specivo.web.pagination.Paging (page, per_page and how links are written).
+   query: an urlencoded query string (no "?") kept on every link, such as active filters;
+   it never holds page or per_page.
 #}
-{% macro pagination(total, offset, limit, base_url, query="") %}
-{# query: an urlencoded query string (no "?") kept on every link, such as active filters. #}
-{% set q = query ~ "&" if query else "" %}
-{% set current_page = (offset // limit) + 1 %}
-{% set total_pages = ((total - 1) // limit) + 1 if total > 0 else 1 %}
-{% if total > 0 %}
-<div class="sp-pagination">
+{% macro pagination(total, paging, base_url, query="") %}
+{% set last_page = paging.last_page(total) %}
+{% if paging.past_end(total) %}
+<div class="sp-pagination sp-pagination-past-end" role="status" data-testid="pagination-past-end">
   <div class="sp-pagination-info">
-    {% trans first=offset + 1, last=[offset + limit, total] | min, total=total %}%(first)s–%(last)s of %(total)s{% endtrans %}
+    {% trans page=paging.page %}Page %(page)s is past the end of the list.{% endtrans %}
+    <a href="{{ paging.href(base_url, query, last_page) | prefixed }}" class="sp-page-link-text">{% trans last=last_page %}Go to the last page (%(last)s){% endtrans %}</a>
   </div>
-  {% if total_pages > 1 %}
+</div>
+{% elif total > 0 %}
+<nav class="sp-pagination" aria-label="{{ _('Pagination') }}">
+  <div class="sp-pagination-info">
+    {% trans first=paging.first_row(total), last=paging.last_row(total), total=total %}%(first)s–%(last)s of %(total)s{% endtrans %}
+    {% if last_page > 1 %}<span class="sp-pagination-page-of">· {% trans page=paging.page, pages=last_page %}Page %(page)s of %(pages)s{% endtrans %}</span>{% endif %}
+  </div>
+  {% if last_page > 1 %}
   <div class="sp-pagination-pages">
-    {% if current_page > 1 %}
-      <a href="{{ base_url }}?{{ q }}offset={{ (current_page - 2) * limit }}&limit={{ limit }}" class="sp-page-link">&laquo;</a>
+    {% if paging.page > 1 %}
+      <a href="{{ paging.href(base_url, query, paging.page - 1) | prefixed }}" class="sp-page-link" rel="prev" aria-label="{{ _('Previous page') }}">&laquo;</a>
     {% endif %}
-    {% for page in range(1, total_pages + 1) %}
-      {% if page == current_page %}
-        <span class="sp-page-link active">{{ page }}</span>
-      {% elif page <= 2 or page >= total_pages - 1 or (page >= current_page - 2 and page <= current_page + 2) %}
-        <a href="{{ base_url }}?{{ q }}offset={{ (page - 1) * limit }}&limit={{ limit }}" class="sp-page-link">{{ page }}</a>
-      {% elif page == 3 or page == total_pages - 2 %}
-        <span class="sp-page-link dots">&hellip;</span>
+    {% for number in paging.page_numbers(total) %}
+      {% if number is none %}
+        <span class="sp-page-link dots" aria-hidden="true">&hellip;</span>
+      {% elif number == paging.page %}
+        <span class="sp-page-link active" aria-current="page">{{ number }}</span>
+      {% else %}
+        <a href="{{ paging.href(base_url, query, number) | prefixed }}" class="sp-page-link">{{ number }}</a>
       {% endif %}
     {% endfor %}
-    {% if current_page < total_pages %}
-      <a href="{{ base_url }}?{{ q }}offset={{ current_page * limit }}&limit={{ limit }}" class="sp-page-link">&raquo;</a>
+    {% if paging.page < last_page %}
+      <a href="{{ paging.href(base_url, query, paging.page + 1) | prefixed }}" class="sp-page-link" rel="next" aria-label="{{ _('Next page') }}">&raquo;</a>
     {% endif %}
   </div>
   {% endif %}
+  {% if paging.sizes | length > 1 %}
   <div class="sp-pagination-size">
-    <label>{% trans %}Show{% endtrans %}</label>
-    <select data-pagination-limit data-base-url="{{ base_url }}{{ "?" ~ query if query else "" }}" style="accent-color:var(--sp-accent);">
-      {% for size in [10, 25, 50] %}
-      <option value="{{ size }}" {{ 'selected' if limit == size else '' }}>{{ size }}</option>
+    <label for="sp-pagination-per-page">{% trans %}Show{% endtrans %}</label>
+    <select id="sp-pagination-per-page" data-pagination-per-page data-base-url="{{ paging.size_base(base_url, query) | prefixed }}" aria-label="{{ _('Rows per page') }}" style="accent-color:var(--sp-accent);">
+      {% if paging.per_page not in paging.sizes %}<option value="{{ paging.per_page }}" selected>{{ paging.per_page }}</option>{% endif %}
+      {% for size in paging.sizes %}
+      <option value="{{ size }}" {{ 'selected' if paging.per_page == size else '' }}>{{ size }}</option>
       {% endfor %}
     </select>
   </div>
-</div>
+  {% endif %}
+</nav>
 {% endif %}
 {% endmacro %}
 

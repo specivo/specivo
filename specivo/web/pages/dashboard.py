@@ -31,12 +31,17 @@ from specivo.services.ai_spend_report_service import ReportRow
 from specivo.services.project_service import ProjectService
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
 from specivo.web.pages.ai_usage.rows import _money_view
+from specivo.web.pagination import Paging, page_params
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["web-dashboard"], include_in_schema=False)
 
 _project_svc = ProjectService()
+
+#: Rows of "My open issues" on the dashboard; the partial pages them (``page``, ``per_page``).
+MY_ISSUES_PER_PAGE = 10
+MY_ISSUES_PAGING = page_params(default=MY_ISSUES_PER_PAGE, maximum=50)
 
 
 def _visible(clause: ColumnElement[bool] | None) -> ColumnElement[bool]:
@@ -107,8 +112,8 @@ async def dashboard(
 
     today = datetime.date.today()
     scope = await dash.load_scope(db, user)
-    my_issues_limit = 10
-    my_issues, my_issues_total = await dash.my_open_issues(db, scope, offset=0, limit=my_issues_limit)
+    my_issues_paging = Paging(per_page=MY_ISSUES_PER_PAGE, default_per_page=MY_ISSUES_PER_PAGE)
+    my_issues, my_issues_total = await dash.my_open_issues(db, scope, offset=0, limit=my_issues_paging.limit)
     _label_projects(scope, my_issues)
 
     context: dict[str, Any] = {
@@ -120,8 +125,7 @@ async def dashboard(
         "attention": await dash.attention_counts(db, scope, today),
         "my_issues": my_issues,
         "my_issues_total": my_issues_total,
-        "my_issues_offset": 0,
-        "my_issues_limit": my_issues_limit,
+        "my_issues_paging": my_issues_paging,
         "issue_flags": await dash.issue_flags(db, scope, my_issues, today),
         "active_versions": await _active_versions(db, scope, today),
         "active_sprints": await _active_sprints(db, scope, today),

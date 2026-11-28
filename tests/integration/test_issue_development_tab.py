@@ -293,9 +293,9 @@ class TestTimeline:
         panel = _panel(await _get(client, DEV_PARTIAL.format("DTAB-1"), "devtab_viewer"))
         assert len(re.findall(r'data-testid="development-item"', panel)) == 3
         more = re.search(r'data-testid="development-more"\s+hx-get="([^"]+)"', panel)
-        assert more and "offset=3" in more.group(1)
+        assert more and "page=2" in more.group(1)
         assert "Show 3 more" in panel
-        html = await _get(client, "/partials/issues/DTAB-1/development/timeline/", "devtab_viewer", offset=6)
+        html = await _get(client, "/partials/issues/DTAB-1/development/timeline/", "devtab_viewer", page=3)
         assert re.findall(r'data-kind="(\w+)"', html) == ["commit"]
         assert 'data-testid="development-more"' not in html
         assert 'id="issue-dev-timeline"' not in html

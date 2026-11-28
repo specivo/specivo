@@ -527,10 +527,17 @@ async def test_audit_log_page_paginates_and_keeps_the_filters(
     db_session.add_all(_row(AuditEvent.SCIM_USER_UPDATED, details={"n": i}) for i in range(12))
     await db_session.commit()
 
-    first = await admin_client.get("/admin/audit-log/", params={"category": "provisioning", "limit": "10"})
+    first = await admin_client.get("/admin/audit-log/", params={"category": "provisioning", "per_page": "10"})
     assert first.status_code == 200
     assert "sp-pagination" in first.text
-    assert "category=provisioning" in first.text and "offset=10" in first.text
+    assert "category=provisioning" in first.text and "page=2&amp;per_page=10" in first.text
+    assert "offset=" not in first.text
+    # The filter form keeps the page size it was shown with.
+    assert '<input type="hidden" name="per_page" value="10">' in first.text
+
+    past = await admin_client.get("/admin/audit-log/", params={"category": "provisioning", "page": "9"})
+    assert past.status_code == 200
+    assert 'data-testid="pagination-past-end"' in past.text
 
 
 # ---------------------------------------------------------------------------

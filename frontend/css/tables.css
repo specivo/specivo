@@ -78,6 +78,9 @@
 .sp-page-link:hover { background: var(--sp-bg-input); text-decoration: none; }
 .sp-page-link.active { background: var(--sp-accent); color: var(--sp-accent-text); font-weight: 600; pointer-events: none; }
 .sp-page-link.dots { pointer-events: none; color: var(--sp-text-muted); }
+.sp-pagination-page-of { margin-left: var(--sp-space-xs); }
+.sp-pagination-past-end .sp-pagination-info { white-space: normal; }
+.sp-page-link-text { margin-left: var(--sp-space-xs); color: var(--sp-accent); }
 .sp-pagination-size { display: flex; align-items: center; gap: var(--sp-space-xs); white-space: nowrap; }
 .sp-pagination-size label { color: var(--sp-text-muted); }
 .sp-pagination-size select { padding: 4px 8px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); color: var(--sp-text-primary); font-size: var(--sp-font-size-sm); font-family: var(--sp-font-body); cursor: pointer; }

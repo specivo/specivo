@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,7 @@ from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
 from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
+from specivo.web.pagination import LIST_PAGING, Paging
 from specivo.web.thread_tree import build_thread_tree
 
 if TYPE_CHECKING:
@@ -58,8 +59,7 @@ async def issue_table_partial(  # noqa: PLR0913
     tag_id: str = Query(""),
     fixed_version_id: str = Query(""),
     sort: str = Query("created_at:desc"),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """Return issue table rows as an HTML fragment for htmx swapping."""
     from specivo.core.utils import safe_int
@@ -94,8 +94,8 @@ async def issue_table_partial(  # noqa: PLR0913
         project_id=project.id,
         filters=filters,
         sort=sort,
-        offset=offset,
-        limit=limit,
+        offset=paging.offset,
+        limit=paging.limit,
         user=user,
     )
 
@@ -108,8 +108,7 @@ async def issue_table_partial(  # noqa: PLR0913
             "total": total,
             "project": project,
             "user": user,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
         },
     )
 
@@ -376,15 +375,16 @@ async def issue_development_timeline_partial(
     issue_ref: str,
     request: Request,
     kinds: list[str] = Query(default=[]),
-    offset: int = Query(0, ge=0, le=10_000),
+    page: int = Query(1, ge=1, le=500),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """The Development tab's timeline of *kinds* (all when none).
 
-    At offset 0 the whole timeline block with its filter (a filter change);
-    further on only the next entries and the next "Show more" (appended).
+    On page 1 the whole timeline block with its filter (a filter change);
+    further on only that page's entries and the next "Show more" (appended).
     """
     from specivo.web.issue_development import (
+        DEVELOPMENT_TAB_PAGE_SIZE,
         can_edit_development,
         development_context,
         load_development,
@@ -397,11 +397,11 @@ async def issue_development_timeline_partial(
     user, issue = resolved
     project = await _issue_project(db, issue)
     chosen = selected_kinds(kinds)
-    development = await load_development(db, issue, kinds=chosen, offset=offset)
+    development = await load_development(db, issue, kinds=chosen, offset=(page - 1) * DEVELOPMENT_TAB_PAGE_SIZE)
     templates = get_templates()
     return templates.TemplateResponse(
         request,
-        "pages/issues/_development_timeline.html" if offset == 0 else "pages/issues/_development_items.html",
+        "pages/issues/_development_timeline.html" if page == 1 else "pages/issues/_development_items.html",
         context={
             "user": user,
             "issue": issue,

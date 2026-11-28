@@ -494,7 +494,7 @@ async def test_list_fragment_pages_with_the_filters(
     await _row(db_session, reader, world.a_issues[0], kind="mention", minutes_ago=1)
     await db_session.commit()
 
-    resp = await auth_client.get("/partials/notifications/list/", params={"kind": "comment", "limit": 2})
+    resp = await auth_client.get("/partials/notifications/list/", params={"kind": "comment", "per_page": 2})
     assert resp.status_code == 200, resp.text
     html = resp.text
     _no_inline_code(html)
@@ -504,7 +504,7 @@ async def test_list_fragment_pages_with_the_filters(
     assert 'data-notif-action="unwatch"' in html  # the rows' reason is "watching"
     assert "sp-notif-load-more" in html
     fragment_url = html.split('data-fragment-url="', 1)[1].split('"', 1)[0].replace("&amp;", "&")
-    assert fragment_url.startswith("/partials/notifications/list/?state=inbox&kind=comment&limit=2&cursor=")
+    assert fragment_url.startswith("/partials/notifications/list/?state=inbox&kind=comment&per_page=2&cursor=")
 
     rest = await auth_client.get(fragment_url)
     assert f'data-notif-id="{rows[2].id}"' in rest.text and "sp-notif-load-more" not in rest.text
@@ -559,7 +559,7 @@ async def test_the_inbox_page_renders_the_rows_and_the_dashboard_the_count(
     await _row(db_session, reader, a3, kind="status_change", minutes_ago=3, actor=world.actor)
     await db_session.commit()
 
-    page = await auth_client.get("/my/notifications/", params={"limit": 2})
+    page = await auth_client.get("/my/notifications/", params={"per_page": 2})
     assert page.status_code == 200, page.text
     assert "Maya Chen commented" in page.text and "Alpha task 1" in page.text
     assert "cursor=" in page.text

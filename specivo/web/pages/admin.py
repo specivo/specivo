@@ -32,6 +32,7 @@ from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.services.workflow_service import WorkflowService
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
+from specivo.web.pagination import LIST_PAGING, Paging
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 
@@ -1149,8 +1150,7 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913
     date_from: str | None = None,
     date_to: str = "",
     ip: str = "",
-    offset: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """Render the security audit log with its filters (a plain GET form).
 
@@ -1222,8 +1222,8 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913
             ip_address=filters["ip"] or None,
             after=after,
             before=before,
-            offset=offset,
-            limit=limit,
+            offset=paging.offset,
+            limit=paging.limit,
         )
         logins, keys = await _audit_svc.names_for(db, items)
         for item in items:
@@ -1262,8 +1262,7 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913
             "event_types": sorted(e.value for e in AuditEvent),
             "rows": rows,
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "zone": zone.key,
             "page_query": urlencode({k: v for k, v in filters.items() if v or k == "date_from"}),
         },

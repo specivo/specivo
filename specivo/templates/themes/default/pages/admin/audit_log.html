@@ -58,7 +58,7 @@
     <span class="form-label">{% trans %}IP address{% endtrans %}</span>
     <input type="text" name="ip" value="{{ filters.ip }}" class="filter-input" maxlength="45" autocomplete="off">
   </label>
-  <input type="hidden" name="limit" value="{{ limit }}">
+  {% if paging.per_page != paging.default_per_page %}<input type="hidden" name="per_page" value="{{ paging.per_page }}">{% endif %}
   <div class="sp-audit-actions">
     <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Filter{% endtrans %}</button>
     <a href="{{ base }}/admin/audit-log/" class="sp-btn sp-btn-ghost">{% trans %}Reset{% endtrans %}</a>
@@ -123,7 +123,9 @@
     </table>
   </div>
 </div>
-{{ pagination(total, offset, limit, base ~ "/admin/audit-log/", page_query) }}
+{{ pagination(total, paging, base ~ "/admin/audit-log/", page_query) }}
+{% elif not errors and paging.past_end(total) %}
+{{ pagination(total, paging, base ~ "/admin/audit-log/", page_query) }}
 {% elif not errors %}
 <div class="card">
   {{ empty_state(_("No events match these filters"), _("Widen the dates or clear a filter.")) }}

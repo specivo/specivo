@@ -251,25 +251,25 @@ async def test_three_hundred_entries_are_totalled_and_paginated(
     assert _testid(html, "aiu-issue-range") == "1–10 of 300"
     assert 'data-testid="aiu-issue-chart"' in html  # sixty days of usage
     pages = _links(html, "aiu-issue-page")
-    assert [p["href"] for p in pages[:2]] == ["/issue/ITA-2/ai-usage/?offset=10", "/issue/ITA-2/ai-usage/?offset=20"]
-    assert pages[-1]["hx"] == "/partials/issues/ITA-2/ai-usage/?offset=290"
+    assert [p["href"] for p in pages[:2]] == ["/issue/ITA-2/ai-usage/?page=2", "/issue/ITA-2/ai-usage/?page=3"]
+    assert pages[-1]["hx"] == "/partials/issues/ITA-2/ai-usage/?page=30"
     assert 'data-testid="aiu-issue-prev"' not in html and _links(html, "aiu-issue-next")
-    sizes = {_query(s["href"]).get("limit", "10") for s in _links(html, "aiu-issue-size")}
+    sizes = {_query(s["href"]).get("per_page", "10") for s in _links(html, "aiu-issue-size")}
     assert sizes == {"25", "50"}
 
     # The last page; the totals do not change with the page.
-    html = await _tab(client, w.mgr, "ITA-2", offset="290")
+    html = await _tab(client, w.mgr, "ITA-2", page="30")
     assert html.count('data-testid="aiu-issue-session"') == 10 and _testid(html, "aiu-issue-range") == "291–300 of 300"
     assert _testid(html, "aiu-issue-api") == "$300.00" and 'data-testid="aiu-issue-next"' not in html
 
-    html = await _tab(client, w.mgr, "ITA-2", limit="50", offset="100")
+    html = await _tab(client, w.mgr, "ITA-2", per_page="50", page="3")
     assert html.count('data-testid="aiu-issue-session"') == 50 and _testid(html, "aiu-issue-range") == "101–150 of 300"
-    assert _links(html, "aiu-issue-next")[0]["href"] == "/issue/ITA-2/ai-usage/?offset=150&limit=50"
+    assert _links(html, "aiu-issue-next")[0]["href"] == "/issue/ITA-2/ai-usage/?page=4&per_page=50"
 
-    # A size that is not offered falls back to 10; an offset past the end shows the last page.
-    html = await _tab(client, w.mgr, "ITA-2", limit="1000")
+    # A size that is not offered falls back to 10; a page past the end shows the last page.
+    html = await _tab(client, w.mgr, "ITA-2", per_page="1000")
     assert html.count('data-testid="aiu-issue-session"') == 10
-    html = await _tab(client, w.mgr, "ITA-2", offset="5000")
+    html = await _tab(client, w.mgr, "ITA-2", page="500")
     assert _testid(html, "aiu-issue-range") == "291–300 of 300"
 
 

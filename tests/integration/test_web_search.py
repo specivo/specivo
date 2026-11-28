@@ -77,7 +77,7 @@ AWKWARD_QUERY = "R&D #42 a+b c%20d ข้อมูล"
 
 def _page_links(page: str) -> dict[str, str]:
     """``{link text: unescaped href}`` for the pagination links."""
-    links = re.findall(r'<a href="([^"]*)" class="sp-page-link">([^<]*)</a>', page)
+    links = re.findall(r'<a href="([^"]*)" class="sp-page-link"[^>]*>([^<]*)</a>', page)
     return {html.unescape(text).strip(): html.unescape(href) for href, text in links}
 
 
@@ -102,7 +102,7 @@ async def test_search_pagination_keeps_a_query_with_reserved_characters(
     cookies = {"access_token": auth_client.state.token}
 
     first = await auth_client.get(
-        "/search/", params={"q": AWKWARD_QUERY, "mode": "keyword", "scope": "issues", "limit": 2}, cookies=cookies
+        "/search/", params={"q": AWKWARD_QUERY, "mode": "keyword", "scope": "issues", "per_page": 2}, cookies=cookies
     )
     assert first.status_code == 200
     assert calls[-1]["q"] == AWKWARD_QUERY
@@ -115,8 +115,8 @@ async def test_search_pagination_keeps_a_query_with_reserved_characters(
         "q": [AWKWARD_QUERY],
         "mode": ["keyword"],
         "scope": ["issues"],
-        "offset": ["2"],
-        "limit": ["2"],
+        "page": ["2"],
+        "per_page": ["2"],
     }
 
     second = await auth_client.get(next_href, cookies=cookies)
@@ -124,7 +124,9 @@ async def test_search_pagination_keeps_a_query_with_reserved_characters(
     assert calls[-1]["q"] == AWKWARD_QUERY
     assert (calls[-1]["scope"], calls[-1]["offset"], calls[-1]["limit"]) == ("issues", 2, 2)
 
-    # The page-size select carries the same base URL.
-    match = re.search(r'data-search-limit="([^"]*)"', second.text)
+    # The page-size select carries the same base URL, without the page.
+    match = re.search(r'data-pagination-per-page data-base-url="([^"]*)"', second.text)
     assert match is not None
-    assert parse_qs(urlsplit(html.unescape(match.group(1))).query)["q"] == [AWKWARD_QUERY]
+    size_query = parse_qs(urlsplit(html.unescape(match.group(1))).query)
+    assert size_query["q"] == [AWKWARD_QUERY]
+    assert "page" not in size_query and "per_page" not in size_query

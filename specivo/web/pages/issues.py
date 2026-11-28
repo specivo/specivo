@@ -64,6 +64,7 @@ from specivo.web.deps import get_active_sprint_id as _get_active_sprint_id
 from specivo.web.issue_activity import activity_window
 from specivo.web.live_issue import live_issue_config
 from specivo.web.pages.issue_agents import can_view_agents
+from specivo.web.pagination import LIST_PAGING, Paging
 from specivo.web.thread_tree import build_thread_tree
 
 if TYPE_CHECKING:
@@ -217,8 +218,8 @@ async def _switch_issue_list_view(request: Request, db: AsyncSession, user: User
 
     The form that sends ``view_set`` also carries the current ``view``, so the
     redirect drops every ``view`` and ``view_set`` and writes the chosen one
-    once. Column offsets of the board are dropped too: they belong to the
-    view being left.
+    once. The page number and the board's column offsets are dropped too:
+    they belong to the view being left.
     """
     # A link or image on another site may switch the view, never the saved choice.
     cross_site = request.headers.get("sec-fetch-site") == "cross-site"
@@ -228,7 +229,7 @@ async def _switch_issue_list_view(request: Request, db: AsyncSession, user: User
     pairs = [
         (k, v)
         for k, v in request.query_params.multi_items()
-        if k not in ("view", "view_set", "offset") and not (k.startswith("col_") and k.endswith("_offset"))
+        if k not in ("view", "view_set", "page") and not (k.startswith("col_") and k.endswith("_offset"))
     ]
     pairs.append(("view", view))
     return redirect_to(f"{request.url.path}?{urlencode(pairs)}", status_code=303)
@@ -247,8 +248,7 @@ async def issues_list(  # noqa: PLR0913
     tag_id: str = Query(""),
     fixed_version_id: str = Query(""),
     sort: str = Query("created_at:desc"),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
     view: str | None = Query(None),
     view_set: str | None = Query(None),
     board_per_col: int = Query(10, ge=5, le=50),
@@ -296,7 +296,7 @@ async def issues_list(  # noqa: PLR0913
         tag_id=tag_id,
         fixed_version_id=fixed_version_id,
         sort=sort,
-        limit=limit,
+        per_page=paging.per_page,
         view=view,
         board_per_col=board_per_col,
     )
@@ -304,8 +304,8 @@ async def issues_list(  # noqa: PLR0913
     filters = query.filters(user)
 
     # Board view loads more issues to fill columns
-    effective_limit = min(limit, 100) if view != "board" else PROJECT_BOARD_LIMIT
-    effective_offset = offset if view != "board" else 0
+    effective_limit = paging.limit if view != "board" else PROJECT_BOARD_LIMIT
+    effective_offset = paging.offset if view != "board" else 0
 
     issues, total = await _issue_svc.list_issues(
         db,
@@ -380,10 +380,9 @@ async def issues_list(  # noqa: PLR0913
             "saved_filters": saved_filters,
             "filter_chips": chips,
             "has_tags": has_tags,
-            # Pagination keeps the filters and the view (never the offset).
-            "list_query": list_query_string(params, drop=("limit", "board_per_col")),
-            "offset": offset,
-            "limit": limit,
+            # Pagination keeps the filters and the view (never the page or its size).
+            "list_query": list_query_string(params, drop=("per_page", "board_per_col")),
+            "paging": paging,
             "sort": sort,
             "view": view,
             "board_per_col": board_per_col,

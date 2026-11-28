@@ -104,7 +104,7 @@ async def notifications_page(
     project: str | None = Query(None, max_length=200),
     issue_ref: str | None = Query(None, max_length=80),
     cursor: str | None = Query(None, max_length=200),
-    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    per_page: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
 ) -> Response:
     """Render the notifications page: heading, state tabs, filters and the first page of the list.
 
@@ -149,7 +149,7 @@ async def notifications_page(
         project_key = the_project.key
     state = filters.state
 
-    page = await _notif_svc.list_page(db, user, filters, cursor=cursor, limit=limit)
+    page = await _notif_svc.list_page(db, user, filters, cursor=cursor, limit=per_page)
     counts = await _notif_svc.counts(db, user, filters.project_ids)
 
     def url(**changes: Any) -> str:
@@ -183,7 +183,7 @@ async def notifications_page(
             kinds=kinds,
             project_key=project_key,
             issue_ref=issue_ref,
-            limit=limit,
+            per_page=per_page,
             cursor=page.next_cursor,
         )
     bulk_filter: dict[str, Any] = {"kind": kinds}
@@ -219,7 +219,7 @@ async def notifications_page(
             "filtered": bool(kinds or project_key or issue_ref or unmatched_project),
             "unmatched_project": unmatched_project,
             "filter_query": list_query(
-                state=state, kinds=kinds, project_key=project_key, issue_ref=issue_ref, limit=limit
+                state=state, kinds=kinds, project_key=project_key, issue_ref=issue_ref, per_page=per_page
             ),
             "counts_query": urlencode({"project_key": project_key}) if project_key else "",
             "bulk_filter": bulk_filter,

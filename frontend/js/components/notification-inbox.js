@@ -565,7 +565,7 @@ export function notificationInbox() {
             var version = this._version;
             var limit = Math.min(CHECK_LIMIT_MAX,
                 Math.max(CHECK_LIMIT_MIN, itemsIn(this.feed).length + this.pendingIds.length));
-            var url = this._root.dataset.fragmentUrl + '&limit=' + limit;
+            var url = this._root.dataset.fragmentUrl + '&per_page=' + limit;
             var page;
             try {
                 var res = await spFetch(url, { headers: { 'HX-Request': 'true' }, credentials: 'same-origin' });

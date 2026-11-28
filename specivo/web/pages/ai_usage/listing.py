@@ -46,6 +46,7 @@ from specivo.web.pages.ai_usage.filters import (
     sees_everyone,
 )
 from specivo.web.pages.ai_usage.rows import _rows, _totals
+from specivo.web.pagination import LIST_PAGING, Paging
 
 router = APIRouter(tags=["web-ai-usage"], include_in_schema=False)
 
@@ -77,8 +78,7 @@ async def project_ai_usage(  # noqa: PLR0913
     route: str = Query("", max_length=100),
     scope: str = Query(""),
     bucket: str = Query(""),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
     notice: str = Query(""),
     error: str = Query(""),
 ) -> Response:
@@ -133,7 +133,7 @@ async def project_ai_usage(  # noqa: PLR0913
         "issue_id": issue_id,
     }
     entries, total = await _service.list_entries(
-        db, user, excluded=filters.excluded, offset=offset, limit=limit, **common
+        db, user, excluded=filters.excluded, offset=paging.offset, limit=paging.limit, **common
     )
     refs = await _service.references(db, user, entries)
     currency = await CurrencyService().reporting_currency_for(db, project)
@@ -163,8 +163,7 @@ async def project_ai_usage(  # noqa: PLR0913
             "rows": await _rows(db, user, entries, refs),
             "totals": await _totals(db, summary, currency),
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "filters": filters,
             "page_query": page_query,
             "charts": charts_view,
@@ -200,8 +199,7 @@ async def my_ai_usage(  # noqa: PLR0913
     to_date: str = Query(""),
     status: str = Query(""),
     bucket: str = Query(""),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
     notice: str = Query(""),
     error: str = Query(""),
 ) -> Response:
@@ -242,7 +240,7 @@ async def my_ai_usage(  # noqa: PLR0913
         "unassigned": unassigned,
     }
     entries, total = await _service.list_entries(
-        db, user, excluded=filters.excluded, offset=offset, limit=limit, **common
+        db, user, excluded=filters.excluded, offset=paging.offset, limit=paging.limit, **common
     )
     refs = await _service.references(db, user, entries)
     currency = await CurrencyService().reporting_currency_for(db, selected_project)
@@ -264,8 +262,7 @@ async def my_ai_usage(  # noqa: PLR0913
             "chart_bucket": chosen,
             "bucket_links": _bucket_links(filters, chosen),
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "filters": filters,
             "page_query": page_query,
             "projects": [{"key": p.key, "name": p.name} for p in loggable],
