@@ -131,8 +131,9 @@ Back this directory up alongside a database dump. See [Backup & restore](backup-
 
 ## Email (SMTP)
 
-Specivo can send notifications (mentions, watcher updates, password resets) if you configure SMTP.
-It works fine without email — those notifications simply stay in-app.
+Specivo can send e-mail for [notifications](../notifications/index.md) (mentions, assignments,
+comments and, if a person turns them on, status and field changes) and for password resets if you
+configure SMTP. It works fine without email: notifications simply stay in the app.
 
 ```bash
 # .env
@@ -155,6 +156,15 @@ instance's default language if theirs is not available, and its time is shown in
 It ends with a link to the issue, or to the comment, built from [`APP_URL`](#public-address-app_url).
 If `APP_URL` is empty, the link is left out. If it still points at `localhost`, so does the link,
 and Specivo logs a warning at start-up.
+
+Notification mail follows the notification in the app. Mentions, assignments and replies are sent
+within seconds. Comments and other events wait for each person's delay (10 minutes by default, set in
+their [notification settings](../notifications/settings.md)) and go out as one combined mail per
+issue, and nothing is sent for a notification the person already read. A job that runs every minute
+sends the delayed mail. The bundled `celery-beat` and `celery-worker` containers run it without any
+change. If you run your own beat scheduler, or a worker that does not read the default `celery` queue,
+make sure the task `specivo.tasks.notifications.sweep_notification_emails` is scheduled every minute and consumed; otherwise only the
+immediate mail is sent.
 
 Mail goes only to people who can open the issue, so the subject of a private issue never reaches
 anyone else. Someone mentioned with `@username` gets a mail saying so; if they also watch the issue

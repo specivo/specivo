@@ -26,6 +26,7 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 | **Versions** | List and manage versions (milestones/releases) and see which issues belong to each. |
 | **Sprints** | List sprints, see sprint issues, and manage the plan/start/complete lifecycle. |
 | **Recurring tasks** | Create, list, update, and delete [recurring task patterns](../projects/recurring-tasks.md); skip a single scheduled occurrence; preview upcoming occurrences. The template subject and description support date macros (`{{month}}`, `{{weekday}}`, …) that expand per occurrence in the pattern's timezone. |
+| **Notifications** | `specivo_notifications` lists the agent's own [notifications](../notifications/index.md) (unread by default), counts them per kind, and marks them read or done. See [What needs my attention](workflows.md#what-needs-my-attention). It acts for the account the key belongs to and stays within the key's project limit. |
 | **Time** | Log time against an issue or project with an activity, or run your own timer: start it on an issue, check it, stop it to log the time, or discard it. |
 | **AI usage** | `specivo_log_ai_usage` logs the tokens an AI tool used on an issue or project, and `specivo_ai_usage` lists, reads, corrects, excludes and includes [AI usage entries](reporting-ai-usage.md#read-correct-and-exclude-entries). Each of the agent's own entries names the agent session it came from, and `session_id` lists one session's entries in every project, so an agent can check where its usage went. `specivo_ai_usage_report` totals spend like the [AI spend reports](../projects/ai-spend-reports.md); with `issue_ref` it covers one issue, and `include_sub_issues=true` adds the issues below it. Agents cannot see their own token counters, so the numbers must come from a hook, the [reporter](reporting-ai-usage.md) or the tool's own `/cost` output, never from an estimate. Without an issue or project, an entry goes to the issue the agent session works on (see [Agent sessions](#agent-sessions)), or stays unassigned. |
 | **AI subscriptions** | `specivo_ai_subscriptions` lists, adds, corrects, ends and deletes the [AI subscriptions](../install/ai-subscriptions.md#with-your-ai-agent) of the person whose key the agent uses, for example from their invoices, several plan periods in one call. It warns about overlaps and gaps between periods of one plan, and refuses a project-limited key and a service account. |
@@ -311,7 +312,10 @@ id. Adding a file takes the right to change what it is attached to:
 |---|---|
 | An issue | **Edit issues** or **Add comments**; or **Create issues** on an issue the account created |
 | A wiki page | **Manage wiki pages** |
-| A comment | **Edit any comments**, or **Edit own comments** on the account's own comment |
+| A comment | **Edit any comment**, or **Edit own comments** on the account's own comment |
+
+`specivo_list_comments` shows the files of each comment (name, size, type and download address) and marks
+comments that were edited. `specivo_add_comment` cannot attach files.
 
 A file on an issue is recorded in the issue's history ("File diagram.png added"). To record it with
 the edit or comment it belongs to, add `-F "journal_id=…"`: the `journal_id` returned by

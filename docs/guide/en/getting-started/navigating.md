@@ -28,8 +28,8 @@ Running across the top of the main area:
 - **Search box** — search issues, wiki, and projects. Press <kbd>⌘K</kbd> (<kbd>Ctrl+K</kbd> on
   Windows/Linux) from anywhere to jump straight into it. See [Finding issues](../issues/finding.md).
 - **Font size toggle** — switch between three text sizes for comfortable reading.
-- **Notifications** — a bell with an unread badge; open it for recent mentions and updates, or
-  **View all notifications**.
+- **Notifications** — a bell with an unread badge, on every page; open it for the newest
+  notifications, or **View all notifications**. See [Notifications](../notifications/index.md).
 - **Your account menu** — your avatar and name open a menu with **Profile**, **Preferences**,
   **API Keys** (for the [MCP server](../ai-agents/api-keys.md) and REST API), and **Sign out**.
   **Preferences** lists your active sessions and how each one signed in. When your administrator has

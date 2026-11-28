@@ -80,8 +80,8 @@ that ticks or unticks the whole group.
 | | **Manage issue relations** | Add and remove links between issues, such as blocks or relates to |
 | | **Manage subtasks** | Not used yet; changing an issue's parent is covered by *Edit issues* |
 | Comments | **Add comments** | Write comments on issues |
-| | **Edit own comments** | Add and remove attachments on your own comments |
-| | **Edit any comment** | Add and remove attachments on anyone's comments |
+| | **Edit own comments** | Edit your own comments, and add and remove their attachments |
+| | **Edit any comment** | Edit anyone's comments, and add and remove their attachments |
 | | **Delete own comments** | Not used yet: comments cannot be deleted |
 | | **Delete any comment** | Not used yet: comments cannot be deleted |
 | | **View private comments** | Read comments marked as private |
