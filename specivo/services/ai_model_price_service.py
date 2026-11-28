@@ -12,9 +12,11 @@
   digits, OpenRouter routing suffixes) against model names and aliases, and
   picks the active row valid at the instant (UTC): the reported spelling before
   an alias of it before a variant, then an ``admin`` row before a ``seed`` row.
-  A gateway provider (OpenRouter, LiteLLM, the Nous Portal) breaks ties instead
-  of restricting the match. No match is ``None`` (unpriced): never a zero,
-  never the latest price.
+  A gateway provider (OpenRouter, LiteLLM, the Nous Portal, OpenCode Zen and
+  Go) breaks ties instead of restricting the match; then a provider prefix in
+  the name, then the provider the name starts with (``deepseek-v4-pro`` is
+  DeepSeek's), so usage through a router is valued at the owner's list price.
+  No match is ``None`` (unpriced): never a zero, never the latest price.
 - **Seed** (:meth:`AiModelPriceService.load_seed`) loads the bundled LiteLLM
   snapshot, append-only; see :mod:`specivo.core.ai_pricing_seed`.
 - **References.** Rows that usage entries price with cannot be deleted, nor
@@ -45,6 +47,7 @@ from specivo.core.ai_pricing import (
     PRICE_MAX_INTEGER_DIGITS,
     PROVIDER_RE,
     model_name_variants,
+    model_owner,
     normalize_model_name,
     normalize_provider,
 )
@@ -251,7 +254,8 @@ class PriceLookup:
     provider: str | None
     #: Whether the provider restricts the match (an explicit provider that is not a gateway).
     restricts: bool
-    #: Providers that break ties, most wanted first (a gateway's own rows, then a name prefix's provider).
+    #: Providers that break ties, most wanted first (a gateway's own rows, a name prefix's provider,
+    #: then the provider the bare name starts with).
     preferred: tuple[str, ...]
     #: The spellings tried, the reported (normalised) one first.
     variants: tuple[str, ...]
@@ -268,7 +272,8 @@ def price_lookup(model: str, provider: str | None = None) -> PriceLookup:
     if provider_slug:
         name = model_name_for(model, provider_slug)
     gateway = provider_slug in GATEWAY_PROVIDERS
-    preferred = tuple(p for p in dict.fromkeys((provider_slug if gateway else None, hint)) if p)
+    owner = model_owner(name) if name else None
+    preferred = tuple(p for p in dict.fromkeys((provider_slug if gateway else None, hint, owner)) if p)
     return PriceLookup(
         provider=provider_slug,
         restricts=bool(provider_slug) and not gateway,
@@ -410,8 +415,10 @@ class AiModelPriceService:
         within that an ``admin`` row before a ``seed`` row, then the preferred
         providers. An explicit *provider* restricts the match unless it is a
         gateway (:data:`~specivo.core.ai_pricing.GATEWAY_PROVIDERS`), whose own
-        rows then only win ties; a prefix in the name only breaks ties. *at*
-        must carry a time zone; it is compared in UTC.
+        rows then only win ties; a prefix in the name only breaks ties, and
+        after it the provider the bare name starts with (``deepseek-v4-pro``
+        prefers the ``deepseek`` row). *at* must carry a time zone; it is
+        compared in UTC.
         """
         instant = as_utc(at)
         lookup = price_lookup(model, provider)

@@ -361,6 +361,55 @@ async def test_recompute_prices_dotted_entries_once_a_price_lands(db_session: As
     assert entry.api_equivalent == Money("1.3", "USD")  # 1M x 1 + 0.1M x 3
 
 
+async def test_opencode_go_entries_get_the_owners_price(db_session: AsyncSession, w: World) -> None:
+    await _prices.create(
+        db_session,
+        PriceInput(
+            provider="deepseek",
+            model="deepseek-v4-pro",
+            currency="USD",
+            effective_from=utc(2026, 1, 1),
+            prices={"input": "2", "output": "4"},
+        ),
+        actor=w.admin,
+    )
+    entry = await _svc.log(
+        db_session,
+        w.alice,
+        usage(project_id=w.p.id, tool="opencode", provider="opencode", model="opencode-go/deepseek-v4-pro"),
+    )
+    assert (entry.provider, entry.model) == ("opencode", "deepseek-v4-pro")
+    assert entry.cost_basis == "calculated"
+    assert entry.api_equivalent == Money("2.4", "USD")  # 1M x 2 + 0.1M x 4
+
+
+async def test_recompute_prices_an_opencode_go_entry_stored_before_the_fix(db_session: AsyncSession, w: World) -> None:
+    entry = await _svc.log(db_session, w.alice, usage(project_id=w.p.id, tool="opencode", provider="opencode"))
+    await _prices.create(
+        db_session,
+        PriceInput(
+            provider="deepseek",
+            model="deepseek-v4-pro",
+            currency="USD",
+            effective_from=utc(2026, 1, 1),
+            prices={"input": "2", "output": "4"},
+        ),
+        actor=w.admin,
+    )
+    # Stored as the old ingest left it: prefix kept, no price.
+    entry.model = "opencode-go/deepseek-v4-pro"
+    entry.price_id = None
+    entry.cost_basis = "unpriced"
+    entry.api_equivalent_amount = None
+    entry.api_equivalent_currency = None
+    await db_session.flush()
+    # A range recompute without a model filter (the stored name is not the priced one) prices it.
+    outcome = await _svc.recompute_range(db_session, actor_id=w.admin.id, start=utc(2026, 3, 1), end=utc(2026, 4, 1))
+    assert outcome.changed >= 1
+    assert entry.cost_basis == "calculated"
+    assert entry.api_equivalent == Money("2.4", "USD")
+
+
 async def test_partial_when_a_class_with_tokens_has_no_price(db_session: AsyncSession, w: World) -> None:
     entry = await _svc.log(
         db_session,
