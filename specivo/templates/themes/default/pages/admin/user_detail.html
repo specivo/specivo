@@ -85,7 +85,7 @@
       <span class="sp-info-label">{% trans %}Email{% endtrans %}</span>
       <span class="sp-info-value" x-text="targetUser.email"></span>
     </div>
-    {% if not target_user.is_service_account %}
+    {% if not target_user.is_system %}
     <form method="post" action="{{ base }}/admin/users/{{ target_user.id }}/email/" class="sp-admin-email-form" style="display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); align-items: flex-end; margin: var(--sp-space-sm) 0 var(--sp-space-md);">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div style="flex: 1; min-width: 220px;">
@@ -95,7 +95,11 @@
       <button type="submit" class="sp-btn">{% trans %}Change email{% endtrans %}</button>
     </form>
     <p style="font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-bottom: var(--sp-space-md); line-height: 1.5;">
+      {% if target_user.is_service_account %}
+      {% trans %}A service account has no inbox to confirm from, so the new address is used at once. The old and the new address both get a notice, unless one is a placeholder that cannot receive mail.{% endtrans %}
+      {% else %}
       {% trans %}The new address is used at once and marked verified, without a confirmation link. The old and the new address both get a notice.{% endtrans %}
+      {% endif %}
     </p>
     {% endif %}
     <div class="sp-info-row">

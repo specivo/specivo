@@ -202,6 +202,7 @@ async def admin_user_detail(
         "display_name": target_user.display_name,
         "is_admin": target_user.is_admin,
         "is_service_account": target_user.is_service_account,
+        "is_system": target_user.is_system_principal,
         "must_change_password": target_user.must_change_password,
         "status": target_user.status,
         "created_at": target_user.created_at.isoformat() if target_user.created_at else None,
@@ -259,6 +260,9 @@ def _account_messages() -> dict[str, str]:
             "activate them again or create new ones."
         ),
         "email_changed": _("Email address changed. A notice went to the old and the new address."),
+        "email_changed_new_only": _(
+            "Email address changed. A notice went to the new address; the old one cannot receive mail."
+        ),
         "works_for_set": _("Saved. The agent's AI usage is now billed through that person's accounts and plans."),
         "works_for_cleared": _("Saved. The agent's AI usage is billed through its own accounts again."),
     }
@@ -273,6 +277,7 @@ def _account_errors() -> dict[str, str]:
         "email_invalid": _("Enter a valid email address."),
         "email_same": _("This is already the user's email address."),
         "email_taken": _("A user with this email already exists"),
+        "email_system": _("This system account is reserved and cannot be changed."),
         "works_for_invalid": _("Choose an active person (not a service account) for the agent to work for."),
     }
 
@@ -337,18 +342,22 @@ async def admin_change_user_email(
     Session-only like the API route: the address receives password reset links.
     """
     from specivo.core.exceptions import AppError, ConflictError
-    from specivo.services.email_change_service import EmailChangeService
+    from specivo.services.anonymous_user_service import AnonymousUserProtectedError
+    from specivo.services.email_change_service import EmailChangeService, can_receive_mail
 
     target = await _target_or_404(db, user_id)
     try:
-        await EmailChangeService().admin_set_email(db, target, email, admin=user)
+        old_email, _new_email = await EmailChangeService().admin_set_email(db, target, email, admin=user)
     except ConflictError:
         return _user_page_redirect(user_id, "email_taken")
+    except AnonymousUserProtectedError:
+        return _user_page_redirect(user_id, "email_system")
     except AppError as exc:
         same = exc.code == "email_change_same_address"
         return _user_page_redirect(user_id, "email_same" if same else "email_invalid")
     await db.commit()
-    return _user_page_redirect(user_id, "email_changed")
+    # A service account often starts with a placeholder address that gets no notice.
+    return _user_page_redirect(user_id, "email_changed" if can_receive_mail(old_email) else "email_changed_new_only")
 
 
 @router.post("/admin/users/{user_id}/works-for/", response_model=None)

@@ -744,6 +744,10 @@ class AuthService:
         # user, which no one may take over — no enumeration
         if user is None or user.is_system_principal or user.status not in ("active", "locked"):
             return None
+        # A service account signs in with API keys only; a reset link to its
+        # address (which an admin may set directly) must not give it a password.
+        if user.is_service_account:
+            return None
         # An SSO-only account must not get a local password by email: it would
         # bypass every rule tied to signing in through the IdP. Same silent
         # answer as an unknown email; an admin can still set one deliberately.
