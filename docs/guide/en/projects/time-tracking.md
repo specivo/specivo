@@ -118,6 +118,21 @@ the top shows people's and agents' hours separately when both are present.
 Over the REST API every time entry has `source` (`manual`, `api`, `mcp` or `import`), `agent_logged`
 and `client_name`, and a project's list takes the filters `source` and `agent_logged=true|false`.
 
+### Which number is which
+
+Three kinds of time are kept apart and never added to each other:
+
+| Kind | Where it comes from | Shown as |
+|---|---|---|
+| **People's hours** | Time entries a person logs: the form, a timer, a commit command, an import | *Time Logged*, the Time tab total, version and sprint totals, the dashboard's people hours |
+| **Measured agent time** | The [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time) reads the agent's own logs and sends how long it worked | **Agent time (measured)** on the Time tab and the AI usage tab, *agent hours* and *wall clock* in the spend reports |
+| **Agent-logged estimates** | Time entries an agent wrote itself with `specivo_log_time` or `specivo_timer`, or through an API key | *Logged by agents (estimate)*, and *agents (logged)* beside people's hours |
+
+An agent cannot see a clock, so what it logs by hand is a guess. When the reporter measures an
+agent, the agent does not need to log its time at all. An agent without a reporter, such as a remote
+agent, can still log time: those hours stay visible as estimates and count as agent time only on
+issues that have no measured time.
+
 ### Measured agent time on the Time tab
 
 When agents report their usage with the [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time),

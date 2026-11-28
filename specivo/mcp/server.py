@@ -1671,6 +1671,12 @@ async def specivo_log_time(
     """Log time against a project and optionally a specific issue.
 
     Call specivo_list_lookups first to get a valid activity_id.
+
+    For a person's own time, and for an agent whose client has no ai-usage
+    reporter. When a reporter measures your sessions, do not log your own
+    working time: it is measured and shown on the issue's Time tab and in the
+    reports. An entry an agent logs is marked as agent-logged, shown as an
+    estimate, and never counted in people's hours or added to measured time.
     """
     from datetime import date
     from decimal import Decimal
@@ -1732,6 +1738,10 @@ async def specivo_timer(
     with activity and comments); discard (drops the timer, logs nothing).
     start and stop require ``log_time`` on the project; a timer that can no
     longer be logged is discarded when stopped. Calls are audited.
+
+    Like specivo_log_time, this is for a person's own time and for agents whose
+    client has no ai-usage reporter; when a reporter measures your sessions, do
+    not time your own work.
     """
     async with _get_session_and_user() as (session, user):
         return await _timer(session, user, op, issue_ref, activity, comments)
