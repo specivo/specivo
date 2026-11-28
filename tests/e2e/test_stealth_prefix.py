@@ -58,6 +58,9 @@ def _watch(page: Page) -> _Problems:
             problems.requests.append(f"{response.status} {response.url} (on {page.url})")
 
     def on_failed(request) -> None:
+        # Leaving a page cancels the live updates ticket it was still asking for; that is no fault.
+        if "/api/v1/realtime/ticket/" in request.url and request.failure == "net::ERR_ABORTED":
+            return
         if request.url.startswith(E2E_PREFIXED_ORIGIN):
             problems.requests.append(f"failed {request.url}: {request.failure} (on {page.url})")
 

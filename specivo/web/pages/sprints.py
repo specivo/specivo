@@ -21,6 +21,7 @@ from specivo.services.project_service import ProjectService
 from specivo.services.sprint_service import SprintService, count_done
 from specivo.web.boards import (
     board_context,
+    board_moves,
     change_chips,
     live_config,
     live_query,
@@ -274,6 +275,7 @@ async def load_sprint_board(
             query=live_query(request.query_params),
             board_ids=lanes.ids,
             chips=chips,
+            moves=await board_moves(db, user, project.id, lanes),
         ),
         **sprint_board_empty(),
     }

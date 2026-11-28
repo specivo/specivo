@@ -22,13 +22,16 @@
 {% endif %}
 
 <h1 class="page-title">{% if mode == 'edit' %}{% trans key=issue.display_key %}Edit %(key)s{% endtrans %}{% else %}{% trans %}New Issue{% endtrans %}{% endif %}</h1>
+{% if preselect_status_id %}
+<div class="flash flash-info" role="status" data-testid="issue-form-status-preselected">{% trans %}This status needs more fields. Fill them in and save to move the issue.{% endtrans %}</div>
+{% endif %}
 
 <div class="form-card"
      x-data='issueForm({
        subject: {{ (issue.subject if issue else "") | tojson }},
        tracker_id: {{ issue.tracker_id if issue else (trackers[0].id if trackers else 0) }},
        description: {{ (issue.description if issue and issue.description else "") | tojson }},
-       status_id: {{ issue.status_id if issue else (statuses[0].id if statuses else 0) }},
+       status_id: {{ preselect_status_id if preselect_status_id else (issue.status_id if issue else (statuses[0].id if statuses else 0)) }},
        priority_id: {{ issue.priority_id if issue else 0 }},
        assigned_to_id: {{ issue.assigned_to_id if issue and issue.assigned_to_id else "null" }},
        start_date: {{ (issue.start_date.isoformat() if issue and issue.start_date else "") | tojson }},

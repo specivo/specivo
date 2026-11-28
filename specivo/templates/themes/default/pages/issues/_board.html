@@ -89,7 +89,20 @@
 {% if board_fragment %}
 {{ board_content() }}
 {% else %}
-<div class="sp-live-board"{% if live %} x-data="liveBoard"
+<div class="sp-live-board"{% if board_moves is not none %} data-dnd="true"
+     data-dnd-i18n='{{ {
+       "moved": _("%(key)s moved to %(status)s."),
+       "denied": _("%(key)s cannot move to %(status)s: the workflow does not allow it."),
+       "forbidden": _("You may not change %(key)s."),
+       "conflict": _("%(key)s was changed by someone else. The board was refreshed."),
+       "gone": _("%(key)s is no longer on this board. The board was refreshed."),
+       "failed": _("%(key)s could not be moved. Try again."),
+       "required": _("%(status)s needs more fields. Opening the edit form."),
+       "menu": _("Move %(key)s to"),
+       "none": _("No other status is allowed for this issue."),
+       "picked": _("%(key)s picked up. Drop it on a highlighted lane."),
+       "cancelled": _("Move cancelled.")
+     } | tojson }}'{% endif %}{% if live %} x-data="liveBoard"
      data-topic="{{ live.topic }}"
      data-fragment-url="{{ base }}{{ live.fragment_url }}"
      data-user-id="{{ user.id }}"
@@ -97,6 +110,7 @@
      data-sprint-id="{{ live.sprint_id }}"{% endif %}
      data-i18n='{{ live.i18n | tojson }}'{% endif %}>
   {# Reads out the range a lane's pager moved to (modules/board-lanes.js). #}
+  {% if board_moves is not none %}<div class="sp-board-toast" role="alert" data-dnd-toast hidden></div>{% endif %}
   <div class="sp-visually-hidden" aria-live="polite" data-lane-announce data-lane-error="{{ _('This lane could not be loaded. Try again.') }}"></div>
   {% if live %}
   {% include "components/_live_status.html" %}

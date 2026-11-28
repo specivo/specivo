@@ -188,6 +188,7 @@ def board_context(
     board_ids: Sequence[int] | None = None,
     chips: Mapping[int, ChangeChip] | None = None,
     page_path: str | None = None,
+    moves: Mapping[int, Sequence[int]] | None = None,
 ) -> dict[str, Any]:
     """The variables ``pages/issues/_board.html`` and ``_board_lane.html`` render the lanes from.
 
@@ -199,7 +200,9 @@ def board_context(
 
     *page_path* (the board page's own path) makes the lane links reload that
     page with the lane pages in ``lanes=`` instead of fetching a lane: for an
-    anonymous reader, who may open the board but no partial.
+    anonymous reader, who may open the board but no partial. *moves*
+    (:func:`move_targets`) makes the cards draggable to those lanes; None
+    for a reader who may move nothing.
     """
     shown = [issue for cards in lanes.cards.values() for issue in cards]
     done_ids = {s.id for s in statuses if s.is_done}
@@ -216,7 +219,57 @@ def board_context(
         "board_query": query,
         "board_chips": dict(chips or {}),
         "board_page_path": page_path,
+        "board_moves": {k: list(v) for k, v in moves.items()} if moves is not None else None,
     }
+
+
+async def move_targets(
+    session: AsyncSession, reader: User, project_id: int, cards: Sequence[Issue], status_ids: Sequence[int]
+) -> dict[int, list[int]] | None:
+    """The lanes each card may be moved to by *reader*, or None when the reader may move no card.
+
+    Mirrors the checks the issue update makes (``WorkflowService``): edit_issues
+    in the project, then the workflow's allowed statuses for the card's tracker,
+    the reader's roles and its current status (every status for an admin, or
+    when no workflow is set up). The server checks the move again; this only
+    decides which lanes the board offers. Allowed statuses are cached per
+    tracker, role and status, so the cost grows with the distinct tracker and
+    status pairs on the page, not with the cards.
+    """
+    from specivo.services.permission_service import Permission, check_permission
+    from specivo.services.workflow_service import WorkflowService
+
+    if reader.is_anonymous or not await check_permission(reader, project_id, Permission.EDIT_ISSUES, session):
+        return None
+    workflow = WorkflowService()
+    open_to_all = reader.is_admin or not await workflow._has_any_transitions(session)
+    role_ids = [] if open_to_all else await workflow._get_user_role_ids(session, reader, project_id)
+    allowed: dict[tuple[int, int], list[int]] = {}
+    targets: dict[int, list[int]] = {}
+    for card in cards:
+        pair = (card.tracker_id, card.status_id)
+        if pair not in allowed:
+            if open_to_all:
+                allowed[pair] = list(status_ids)
+            elif role_ids:
+                allowed[pair] = await workflow.get_allowed_statuses(session, card.tracker_id, role_ids, card.status_id)
+            else:
+                allowed[pair] = []
+        targets[card.id] = [sid for sid in allowed[pair] if sid != card.status_id and sid in status_ids]
+    return targets
+
+
+async def board_moves(
+    session: AsyncSession, reader: User, project_id: int, lanes: BoardLanes
+) -> dict[int, list[int]] | None:
+    """:func:`move_targets` for the cards of *lanes*, against every status."""
+    from specivo.models.lookups import IssueStatus
+
+    if reader.is_anonymous:
+        return None
+    status_ids = list((await session.execute(select(IssueStatus.id))).scalars())
+    cards = [issue for issue_cards in lanes.cards.values() for issue in issue_cards]
+    return await move_targets(session, reader, project_id, cards, status_ids)
 
 
 def project_lane_path(project_key: str) -> str:
