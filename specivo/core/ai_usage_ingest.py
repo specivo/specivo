@@ -13,7 +13,9 @@ A record is checked in two passes:
    against this server; every other schema error refuses the record.
 2. the rules a schema cannot state (:func:`parse_record`): real calendar
    dates, the time window of ``usage_date``, ``ended_at`` after
-   ``started_at``, and the age of ``usage_date``.
+   ``started_at``, the age of ``usage_date``, and the measured active time
+   (all three properties or none, spans ordered and inside the window around
+   ``usage_date``, their length against ``active_seconds``).
 
 The database checks (currency codes, the target user, permissions,
 attribution) are :class:`specivo.services.ai_usage_ingest_service.AiUsageIngestService`'s.
@@ -61,7 +63,20 @@ EXPLICIT_ISSUE_METHODS: frozenset[str] = frozenset({"explicit", "env"})
 #: Record properties added within v1, listed in the ``info`` response as
 #: ``optional_fields``: a client sends one only to a server that lists it.
 #: Append a name here when its property joins ``record.schema.json``.
-OPTIONAL_FIELDS: tuple[str, ...] = ("route", "billing_account", "parent_session_id", "unattended", "profile")
+OPTIONAL_FIELDS: tuple[str, ...] = (
+    "route",
+    "billing_account",
+    "parent_session_id",
+    "unattended",
+    "profile",
+    "active_time_version",
+    "active_seconds",
+    "active_spans",
+)
+#: The measured active time properties, in the order the "first one missing" is named.
+ACTIVE_TIME_FIELDS: tuple[str, ...] = ("active_time_version", "active_seconds", "active_spans")
+#: How far before the start and after the end of ``usage_date`` an active span may reach.
+ACTIVE_SPAN_MARGIN = timedelta(hours=24)
 
 
 # ---------------------------------------------------------------------------
@@ -274,6 +289,21 @@ class Attribution:
         return self.explicit_issue_ref is not None or self.project_key is not None
 
 
+@dataclass(frozen=True, slots=True)
+class ActiveTime:
+    """The measured active time of a bucket, as a reporter computed it.
+
+    ``seconds`` is the summed active time of all threads; ``spans`` the union
+    of their active intervals as sorted, disjoint, non-touching half-open
+    ``[start, end)`` pairs in UTC; ``version`` the definition used (stored,
+    never interpreted).
+    """
+
+    seconds: int
+    spans: tuple[tuple[datetime, datetime], ...]
+    version: int
+
+
 @dataclass
 class IngestRecord:
     """One record after both passes, with typed values."""
@@ -304,6 +334,8 @@ class IngestRecord:
     unattended: bool = False
     #: The agent profile or home the usage came from, stored verbatim.
     profile: str | None = None
+    #: The measured active time; ``None`` when the record does not carry it (not measured).
+    active_time: ActiveTime | None = None
 
 
 def _instant(value: str | None, name: str) -> datetime | None:
@@ -321,6 +353,66 @@ def _clean(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _span_instant(value: Any) -> datetime:
+    parsed = _instant(value, "active_spans") if isinstance(value, str) else None
+    if parsed is None:
+        raise RecordRejectedError("invalid_record", "active_spans must hold timestamps", "active_spans")
+    return parsed
+
+
+def _active_time(raw: Mapping[str, Any], usage_date: date, now: datetime) -> ActiveTime | None:
+    """The record's measured active time, checked against the rules the schema cannot state."""
+    present = [name for name in ACTIVE_TIME_FIELDS if name in raw]
+    if not present:
+        return None
+    if len(present) < len(ACTIVE_TIME_FIELDS):
+        missing = next(name for name in ACTIVE_TIME_FIELDS if name not in raw)
+        raise RecordRejectedError(
+            "invalid_record",
+            f"{missing} is required when {present[0]} is sent: send all of "
+            f"{', '.join(ACTIVE_TIME_FIELDS)} or none of them",
+            missing,
+        )
+    seconds = int(raw["active_seconds"])
+    version = int(raw["active_time_version"])
+    earliest = utc_midnight(usage_date) - ACTIVE_SPAN_MARGIN
+    latest_end = utc_midnight(usage_date) + timedelta(days=1) + ACTIVE_SPAN_MARGIN
+    latest = now + CLOCK_SKEW
+    spans: list[tuple[datetime, datetime]] = []
+    for index, pair in enumerate(raw["active_spans"]):
+        start, end = _span_instant(pair[0]), _span_instant(pair[1])
+        if not start < end:
+            raise RecordRejectedError(
+                "invalid_record", f"active_spans[{index}] must end after it starts", "active_spans"
+            )
+        if spans and start <= spans[-1][1]:
+            raise RecordRejectedError(
+                "invalid_record",
+                f"active_spans[{index}] must start after the previous span ends "
+                "(spans are sorted, not overlapping and not touching)",
+                "active_spans",
+            )
+        if start < earliest or end > latest_end:
+            raise RecordRejectedError(
+                "invalid_record",
+                f"active_spans[{index}] must lie within 24 hours of usage_date (a UTC day)",
+                "active_spans",
+            )
+        if end > latest:
+            raise RecordRejectedError(
+                "invalid_record", f"active_spans[{index}] must not end in the future", "active_spans"
+            )
+        spans.append((start, end))
+    total = sum((end - start).total_seconds() for start, end in spans)
+    if total > seconds + 2 * len(spans) + 1:
+        raise RecordRejectedError(
+            "invalid_record",
+            "active_spans must not be longer in total than active_seconds (plus one second per span end)",
+            "active_spans",
+        )
+    return ActiveTime(seconds=seconds, spans=tuple(spans), version=version)
 
 
 def parse_record(raw: Mapping[str, Any], now: datetime) -> IngestRecord:
@@ -360,6 +452,8 @@ def parse_record(raw: Mapping[str, Any], now: datetime) -> IngestRecord:
         if started is not None and ended < started:
             raise RecordRejectedError("invalid_record", "ended_at must not be before started_at", "ended_at")
 
+    active_time = _active_time(raw, usage_date, now)
+
     tokens = {str(k): int(v) for k, v in (raw.get("tokens") or {}).items()}
     long_context_raw = raw.get("long_context_tokens")
     long_context = {str(k): int(v) for k, v in long_context_raw.items()} if long_context_raw else None
@@ -398,6 +492,7 @@ def parse_record(raw: Mapping[str, Any], now: datetime) -> IngestRecord:
         parent_session_id=_clean(raw.get("parent_session_id")),
         unattended=raw.get("unattended") is True,
         profile=_clean(raw.get("profile")),
+        active_time=active_time,
     )
 
 

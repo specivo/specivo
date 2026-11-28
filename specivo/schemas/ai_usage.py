@@ -226,6 +226,13 @@ class AiUsageEntryOut(BaseModel):
     parent_session_id: str | None
     unattended: bool = Field(description="A run with nobody in the loop (cron, scheduled)")
     profile: str | None = Field(description="The agent profile or home the usage came from")
+    active_seconds: int | None = Field(
+        description="Summed active seconds of the bucket's agent threads, as the reporter measured them; "
+        "null when not measured"
+    )
+    active_time_version: int | None = Field(
+        description="The active time definition version the reporter used; null when not measured"
+    )
     git_branch: str | None
     repo_hint: str | None
     client_name: str | None
@@ -238,6 +245,15 @@ class AiUsageEntryOut(BaseModel):
     excluded_by_id: int | None
     created_at: datetime
     updated_at: datetime
+
+
+class AiUsageEntryDetailOut(AiUsageEntryOut):
+    """One AI usage entry, with its measured active spans."""
+
+    active_spans: list[tuple[AwareDatetime, AwareDatetime]] | None = Field(
+        description="The union of the bucket's active intervals as [start, end) pairs in UTC, sorted; "
+        "null when not measured"
+    )
 
 
 class AiUsageListResponse(PaginatedResponse[AiUsageEntryOut]):

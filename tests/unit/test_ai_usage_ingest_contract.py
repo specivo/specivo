@@ -7,7 +7,7 @@ The examples are also replayed through the endpoint in
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from specivo.core.ai_usage_ingest import (
+    ACTIVE_TIME_FIELDS,
     OPTIONAL_FIELDS,
     SCHEMA_DIR,
     RecordRejectedError,
@@ -175,7 +176,16 @@ def test_attribution_is_normalised() -> None:
 
 def test_optional_fields_are_optional_record_properties() -> None:
     record = _published()["record.schema.json"]
-    assert OPTIONAL_FIELDS == ("route", "billing_account", "parent_session_id", "unattended", "profile")
+    assert OPTIONAL_FIELDS == (
+        "route",
+        "billing_account",
+        "parent_session_id",
+        "unattended",
+        "profile",
+        "active_time_version",
+        "active_seconds",
+        "active_spans",
+    )
     for name in OPTIONAL_FIELDS:
         assert name in record["properties"], name
         assert name not in record["required"], name
@@ -261,6 +271,182 @@ def test_session_context_fields_at_their_limits_are_valid() -> None:
         record_validator(), _record(parent_session_id="s" * 200, profile="p" * 100, unattended=True)
     )
     assert (unknown, problem) == ([], None)
+
+
+# ---------------------------------------------------------------------------
+# Measured active time
+# ---------------------------------------------------------------------------
+
+
+def _active(seconds: int = 1310, spans: list[list[str]] | None = None, version: int = 1, **kw: Any) -> dict[str, Any]:
+    if spans is None:
+        spans = [["2026-11-05T08:00:04Z", "2026-11-05T08:14:40Z"], ["2026-11-05T08:31:02Z", "2026-11-05T08:38:16Z"]]
+    return _record(active_time_version=version, active_seconds=seconds, active_spans=spans, **kw)
+
+
+def _reject(raw: dict[str, Any]) -> str | None:
+    """The field of the first problem: the schema's, else ``parse_record``'s."""
+    unknown, problem = check_schema(record_validator(), raw)
+    assert unknown == []
+    if problem is not None:
+        return problem.field
+    with pytest.raises(RecordRejectedError) as caught:
+        parse_record(raw, NOW)
+    assert caught.value.problem.code == "invalid_record"
+    return caught.value.problem.field
+
+
+def test_active_time_is_parsed_to_utc_pairs() -> None:
+    raw = _active(
+        spans=[
+            ["2026-11-05T08:00:04Z", "2026-11-05T08:14:40Z"],
+            ["2026-11-05T15:31:02+07:00", "2026-11-05T15:38:16+07:00"],
+        ]
+    )
+    assert check_schema(record_validator(), raw) == ([], None)
+    active = parse_record(raw, NOW).active_time
+    assert active is not None
+    assert (active.seconds, active.version) == (1310, 1)
+    assert active.spans == (
+        (datetime(2026, 11, 5, 8, 0, 4, tzinfo=UTC), datetime(2026, 11, 5, 8, 14, 40, tzinfo=UTC)),
+        (datetime(2026, 11, 5, 8, 31, 2, tzinfo=UTC), datetime(2026, 11, 5, 8, 38, 16, tzinfo=UTC)),
+    )
+
+
+def test_active_time_absent_is_not_measured() -> None:
+    assert parse_record(_record(), NOW).active_time is None
+
+
+def test_measured_with_nothing_active_is_valid() -> None:
+    raw = _active(seconds=0, spans=[])
+    assert check_schema(record_validator(), raw) == ([], None)
+    active = parse_record(raw, NOW).active_time
+    assert active is not None
+    assert (active.seconds, active.spans, active.version) == (0, (), 1)
+
+
+def test_an_unknown_higher_version_is_accepted_as_is() -> None:
+    active = parse_record(_active(version=32767), NOW).active_time
+    assert active is not None
+    assert active.version == 32767
+
+
+@pytest.mark.parametrize(
+    ("present", "field"),
+    [
+        (("active_seconds",), "active_time_version"),
+        (("active_spans",), "active_time_version"),
+        (("active_time_version",), "active_seconds"),
+        (("active_time_version", "active_seconds"), "active_spans"),
+        (("active_time_version", "active_spans"), "active_seconds"),
+        (("active_seconds", "active_spans"), "active_time_version"),
+    ],
+)
+def test_all_three_or_none(present: tuple[str, ...], field: str) -> None:
+    full = _active()
+    raw = {k: v for k, v in full.items() if k not in ACTIVE_TIME_FIELDS or k in present}
+    assert _reject(raw) == field
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"seconds": -1}, "active_seconds"),
+        ({"seconds": 10_000_001}, "active_seconds"),
+        ({"version": 0}, "active_time_version"),
+        ({"version": 32768}, "active_time_version"),
+        ({"spans": [["2026-11-05T08:00:00Z"]]}, "active_spans.0"),
+        ({"spans": [["2026-11-05T08:00:00Z", "2026-11-05T08:01:00Z", "2026-11-05T08:02:00Z"]]}, "active_spans.0"),
+        ({"spans": [["2026-11-05T08:00:00", "2026-11-05T08:01:00"]]}, "active_spans.0.0"),
+        ({"spans": [[1, 2]]}, "active_spans.0.0"),
+        ({"spans": "2026-11-05T08:00:00Z"}, "active_spans"),
+    ],
+)
+def test_active_time_schema_bounds(changes: dict[str, Any], field: str) -> None:
+    assert _reject(_active(**changes)) == field
+
+
+def test_active_seconds_must_be_an_integer() -> None:
+    assert _reject(_record(active_time_version=1, active_seconds=True, active_spans=[])) == "active_seconds"
+    assert _reject(_record(active_time_version=1, active_seconds=1.5, active_spans=[])) == "active_seconds"
+    assert _reject(_record(active_time_version=1, active_seconds=None, active_spans=[])) == "active_seconds"
+
+
+def test_at_most_1000_spans() -> None:
+    start = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+
+    def spans(n: int) -> list[list[str]]:
+        return [
+            [
+                (start + timedelta(seconds=60 * i)).isoformat().replace("+00:00", "Z"),
+                (start + timedelta(seconds=60 * i + 30)).isoformat().replace("+00:00", "Z"),
+            ]
+            for i in range(n)
+        ]
+
+    ok = _active(seconds=30_000, spans=spans(1000))
+    assert check_schema(record_validator(), ok) == ([], None)
+    active = parse_record(ok, NOW).active_time
+    assert active is not None
+    assert len(active.spans) == 1000
+    assert _reject(_active(seconds=30_030, spans=spans(1001))) == "active_spans"
+
+
+@pytest.mark.parametrize(
+    "spans",
+    [
+        # end not after start
+        [["2026-11-05T08:00:00Z", "2026-11-05T08:00:00Z"]],
+        [["2026-11-05T08:01:00Z", "2026-11-05T08:00:00Z"]],
+        # unsorted
+        [["2026-11-05T09:00:00Z", "2026-11-05T09:01:00Z"], ["2026-11-05T08:00:00Z", "2026-11-05T08:01:00Z"]],
+        # overlapping
+        [["2026-11-05T08:00:00Z", "2026-11-05T08:05:00Z"], ["2026-11-05T08:04:00Z", "2026-11-05T08:06:00Z"]],
+        # touching
+        [["2026-11-05T08:00:00Z", "2026-11-05T08:05:00Z"], ["2026-11-05T08:05:00Z", "2026-11-05T08:06:00Z"]],
+        # touching across offsets (the same instant)
+        [["2026-11-05T08:00:00Z", "2026-11-05T08:05:00Z"], ["2026-11-05T15:05:00+07:00", "2026-11-05T15:06:00+07:00"]],
+    ],
+)
+def test_spans_are_sorted_disjoint_and_not_touching(spans: list[list[str]]) -> None:
+    assert _reject(_active(seconds=600, spans=spans)) == "active_spans"
+
+
+@pytest.mark.parametrize(
+    ("spans", "valid"),
+    [
+        ([["2026-11-04T00:00:00Z", "2026-11-04T00:01:00Z"]], True),  # 24 h before the day starts
+        ([["2026-11-03T23:59:59Z", "2026-11-04T00:01:00Z"]], False),
+        ([["2026-11-06T11:59:00Z", "2026-11-06T12:00:00Z"]], True),  # ends at "now", after the day
+        ([["2026-11-06T12:09:00Z", "2026-11-06T12:10:00Z"]], True),  # within the clock allowance
+        ([["2026-11-06T12:09:01Z", "2026-11-06T12:10:01Z"]], False),  # ends in the future
+    ],
+)
+def test_span_window_around_usage_date(spans: list[list[str]], valid: bool) -> None:
+    raw = _active(seconds=60, spans=spans)
+    if valid:
+        assert parse_record(raw, NOW).active_time is not None
+    else:
+        assert _reject(raw) == "active_spans"
+
+
+def test_span_window_ends_24_hours_after_the_day() -> None:
+    later = datetime(2026, 11, 8, 0, 0, tzinfo=UTC)
+    edge = _active(seconds=60, spans=[["2026-11-06T23:59:00Z", "2026-11-07T00:00:00Z"]])
+    assert parse_record(edge, later).active_time is not None
+    beyond = _active(seconds=60, spans=[["2026-11-06T23:59:00Z", "2026-11-07T00:00:01Z"]])
+    with pytest.raises(RecordRejectedError) as caught:
+        parse_record(beyond, later)
+    assert caught.value.problem.field == "active_spans"
+
+
+def test_total_span_length_against_active_seconds() -> None:
+    two = [["2026-11-05T08:00:00Z", "2026-11-05T08:10:00Z"], ["2026-11-05T09:00:00Z", "2026-11-05T09:10:00Z"]]
+    # 1200 s of spans: allowed up to active_seconds + 2 * 2 + 1.
+    assert parse_record(_active(seconds=1195, spans=two), NOW).active_time is not None
+    assert _reject(_active(seconds=1194, spans=two)) == "active_spans"
+    # The sum may exceed the union (parallel threads).
+    assert parse_record(_active(seconds=5000, spans=two), NOW).active_time is not None
 
 
 @pytest.mark.parametrize(

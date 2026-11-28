@@ -70,6 +70,13 @@ re-resolution keep (only the cost type follows the account's default);
 clearing the override resolves the entry again by the other rules. Every
 change of an override is audited (``ai_usage_billing_overridden``).
 
+Measured active time
+--------------------
+Only reporter records carry it (``AiUsageInput.active_time``); other sources
+refuse it. An upsert writes the three columns with the totals, compares them
+when deciding ``unchanged``, and clears them when a record for the bucket
+comes without them.
+
 Audit: logging for another user, an edit by someone other than the entry's
 user, a billing override, excluding and including, deleting, and recomputing
 costs.
@@ -86,6 +93,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, exists, false, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -117,6 +125,7 @@ from specivo.core.ai_usage import (
     token_counts,
     utc_midnight,
 )
+from specivo.core.ai_usage_ingest import ActiveTime
 from specivo.core.constants import MAX_HIERARCHY_DEPTH
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.money import Money, MoneyError, format_decimal_plain
@@ -309,6 +318,8 @@ class AiUsageInput:
     unattended: bool = False
     #: The agent profile or home the usage came from.
     profile: str | None = None
+    #: The measured active time of the bucket; reporter records only (``None``: not measured).
+    active_time: ActiveTime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1153,7 +1164,29 @@ class AiUsageService:
         values |= self._validate_timing(data)
         values |= await self._validate_counts(session, data)
         values |= self._validate_meta(data)
+        values |= self._validate_active_time(data, source=source)
         return values
+
+    @staticmethod
+    def _validate_active_time(data: AiUsageInput, *, source: str) -> dict[str, Any]:
+        """The measured active time columns: all ``None`` without it; only reporter records may carry it.
+
+        The contract rules (span order and window, the length against the
+        seconds) are checked when the record is parsed
+        (:func:`specivo.core.ai_usage_ingest.parse_record`).
+        """
+        active = data.active_time
+        if active is None:
+            return {"active_seconds": None, "active_spans": None, "active_time_version": None}
+        if source != "reporter":
+            raise _invalid("Measured active time is only accepted from the reporter ingest", "active_seconds")
+        if isinstance(active.seconds, bool) or not isinstance(active.seconds, int) or active.seconds < 0:
+            raise _invalid("active_seconds must be a whole number of seconds, 0 or more", "active_seconds")
+        return {
+            "active_seconds": active.seconds,
+            "active_spans": [Range(start, end, bounds="[)") for start, end in active.spans],
+            "active_time_version": active.version,
+        }
 
     @staticmethod
     async def _validate_identity(session: AsyncSession, data: AiUsageInput, *, source: str) -> dict[str, Any]:
