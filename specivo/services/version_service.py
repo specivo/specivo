@@ -106,17 +106,27 @@ def order_versions[T](
     return _sorted_within(active, field, descending, get) + _sorted_within(closed, field, descending, get)
 
 
-def _picker_order(rows: Iterable[Version]) -> list[Version]:
-    """Order versions for a picker: open and locked first, then closed, most recent first."""
+def picker_order(rows: Iterable[Version]) -> list[Version]:
+    """Order versions for a picker by version number, never by due date.
+
+    Open and locked versions come first in ascending natural order, so the
+    next release leads (``0.11.0, 0.14.0, 0.15.0``); closed versions follow,
+    newest version first (``0.13.0, 0.12.0, 0.10.0, 0.9.0 … 0.1.10, 0.1.9``).
+    Names that are not version numbers sort with the same natural key. Due
+    dates are often missing or inconsistent, so they do not decide the order.
+    Ties (the same name in two projects) fall back to the id, which keeps
+    paging through the list stable.
+    """
     rows = list(rows)
-    active = order_versions((v for v in rows if v.status != "closed"), VERSION_SORT_DEFAULT)
+    active = sorted(
+        (v for v in rows if v.status != "closed"),
+        key=lambda v: (natural_sort_key(v.name), v.id),
+    )
     closed = sorted(
         (v for v in rows if v.status == "closed"),
-        key=lambda v: natural_sort_key(v.name),
+        key=lambda v: (natural_sort_key(v.name), v.id),
         reverse=True,
     )
-    # Undated closed versions map to date.min and so land last.
-    closed.sort(key=lambda v: v.effective_date or datetime.date.min, reverse=True)
     return active + closed
 
 
@@ -187,17 +197,17 @@ class VersionService:
 
         - Empty query returns up to 10 versions; non-empty query does a
           case-insensitive substring match on name, capped at ``limit`` rows.
-        - Open and locked versions come first in the default order (due date,
-          undated last, then natural name), so the versions you can still
-          assign to lead the list. Closed versions follow, most recent first
-          (latest due date, then highest version number).
+        - Picker order (:func:`picker_order`): open and locked versions
+          first in ascending version order, so the versions you can still
+          assign to lead the list; closed versions follow, newest version
+          first. Due dates do not affect the order.
         """
         stmt = select(Version).where(Version.project_id == project_id)
         q = (query or "").strip()
         if q:
             stmt = stmt.where(Version.name.ilike(f"%{q}%"))
         rows = list((await session.execute(stmt)).scalars().all())
-        return _picker_order(rows)[: limit if q else 10]
+        return picker_order(rows)[: limit if q else 10]
 
     async def search_visible(
         self,
@@ -213,14 +223,15 @@ class VersionService:
         For the issue list's release filter: the versions an issue of the
         project can target (:meth:`visible_versions`), matched
         case-insensitively on name when *query* is non-empty, in picker order
-        (open and locked first, see :meth:`search_for_project`). Returns
+        (open and locked first by version number, then closed newest first; see
+        :func:`picker_order`). Returns
         ``(version, owning project key)`` pairs.
         """
         rows = await self.visible_versions(session, project, reader)
         q = (query or "").strip().casefold()
         if q:
             rows = [v for v in rows if q in v.name.casefold()]
-        page = _picker_order(rows)[offset : offset + limit]
+        page = picker_order(rows)[offset : offset + limit]
         if not page:
             return []
         owner_ids = {v.project_id for v in page}

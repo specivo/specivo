@@ -122,11 +122,13 @@ async def search_versions(
 ) -> list[dict]:
     """Autocomplete search for versions.
 
-    Empty/missing ``q`` returns the 10 most recent versions. Non-empty ``q``
-    performs a case-insensitive substring match on name, capped at ``limit``.
-    With ``include_shared`` the shared versions visible in the project are
-    included and every query is paged by ``offset``/``limit`` (a page shorter
-    than ``limit`` is the last). Open and locked versions come first.
+    Empty/missing ``q`` returns the first 10 versions in picker order. Non-empty
+    ``q`` performs a case-insensitive substring match on name, capped at
+    ``limit``. With ``include_shared`` the shared versions visible in the
+    project are included and every query is paged by ``offset``/``limit`` (a
+    page shorter than ``limit`` is the last). Picker order is by version
+    number, not due date: open and locked versions first, ascending (the next
+    release leads), then closed versions, newest version first.
     Requires ``view_issues`` on the project.
     """
     project = await _get_project(project_key, current_user, db)

@@ -38,7 +38,7 @@ from specivo.services.relation_service import RelationService
 from specivo.services.saved_filter_service import SavedFilterService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
-from specivo.services.version_service import order_versions
+from specivo.services.version_service import picker_order
 from specivo.web.boards import (
     PROJECT_BOARD_LIMIT,
     IssueListQuery,
@@ -412,7 +412,8 @@ async def issue_create_form(
     lookups = await _get_lookups(db)
     members = await _project_svc.list_members(db, project)
     versions_result = await db.execute(select(Version).where(Version.project_id == project.id))
-    versions = order_versions(versions_result.scalars().all())
+    # The target version select lists versions as every picker does.
+    versions = picker_order(versions_result.scalars().all())
 
     # Load metadata schemas for this project
     from specivo.schemas.metadata_schema import MetadataSchemaOut
@@ -789,7 +790,8 @@ async def issue_edit_form(
     lookups = await _get_lookups(db)
     members = await _project_svc.list_members(db, project)
     versions_result = await db.execute(select(Version).where(Version.project_id == project.id))
-    versions = order_versions(versions_result.scalars().all())
+    # The target version select lists versions as every picker does.
+    versions = picker_order(versions_result.scalars().all())
 
     # Load metadata schemas for this project
     from specivo.schemas.metadata_schema import MetadataSchemaOut
