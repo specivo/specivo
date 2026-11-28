@@ -80,6 +80,13 @@ LiteLLM publishes **current** prices only, without their history. So the bundled
 
 The list is loaded when Specivo is installed, and again whenever a worker starts, so an upgrade that
 brings a newer list applies it by itself. **Load bundled prices now** does the same on demand.
+Loading the same list twice changes nothing.
+
+Prices come **only with a release**. The list is refreshed before every release, so it can be a few
+weeks old but carries the models current at that time. Specivo never downloads prices from the
+internet or from any Specivo service. For a model released after your version, or a price that
+changed since, [enter the price yourself](#change-a-price); a later upgrade never touches prices
+you entered.
 
 Instances that stored a model's first bundled period from the list's date under an earlier version
 get it moved back on the next load, and the entries from before the old start are priced again.
@@ -203,5 +210,6 @@ Every change is written to the [audit log](audit-log.md#ai-model-prices).
 
 ## Air-gapped installs
 
-The bundled list is part of the image; nothing is downloaded. Enter or correct prices by hand as
-needed.
+The bundled list is part of the image; nothing is downloaded, and an install without internet
+access has the same prices as any other install of that version. Enter or correct prices by hand
+as needed.
