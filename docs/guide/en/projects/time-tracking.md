@@ -99,7 +99,9 @@ Every time entry records how it was written, and that never changes when the ent
 | Through an MCP tool (`specivo_log_time`, `specivo_timer`) | **Agent** |
 
 An entry is **logged by an agent** when it came through MCP or an API key, or when its user is a
-service account, even though agents usually work under a person's account. Such entries carry a
+service account, even though agents usually work under a person's account. Imported entries are
+always people's time, also those the import attributes to its own account because the original
+author is unknown. Such entries carry a
 badge in the time lists and on the issue's **Time** tab: **Agent**, or **API** for a person's own
 API key, followed by the client that sent it when Specivo knows it (for example *Agent ·
 claude-code*). A timer belongs to whoever stops it: started by an agent and stopped by you in the web

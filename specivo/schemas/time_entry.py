@@ -56,7 +56,8 @@ class TimeEntryOut(BaseModel):
         )
     )
     agent_logged: bool = Field(
-        description="Whether an agent logged the entry (source api or mcp, or a service account's entry). "
+        description="Whether an agent logged the entry (source api or mcp, or a service account's entry that "
+        "was not imported). "
         "Agent-logged hours are not counted in people's spent hours."
     )
     client_name: str | None = Field(

@@ -142,7 +142,7 @@ async def list_time_entries(  # noqa: PLR0913
     source: TimeEntrySource | None = Query(default=None, description="Only entries written this way."),
     agent_logged: bool | None = Query(
         default=None,
-        description="true: only entries agents logged (source api or mcp, or a service account's); "
+        description="true: only entries agents logged (source api or mcp, or a service account's not imported); "
         "false: only people's entries.",
     ),
     offset: int = Query(default=0, ge=0),

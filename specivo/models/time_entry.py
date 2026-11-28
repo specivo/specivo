@@ -66,8 +66,8 @@ class TimeEntry(Base, TimestampMixin):
     key and the agent session it came through; both are cleared when those
     rows are deleted, so ``source`` is the durable marker.
 
-    An entry is **agent-logged** when its source is ``api`` or ``mcp`` or its
-    user is a service account (``is_agent_logged`` here, and
+    An entry is **agent-logged** when its source is ``api`` or ``mcp``, or its
+    user is a service account and it was not imported (``is_agent_logged`` here, and
     ``agent_logged_clause`` in ``specivo.services.time_entry_service`` for
     SQL). Agent-logged hours are kept out of people's spent hours.
     """
@@ -144,12 +144,17 @@ class TimeEntry(Base, TimestampMixin):
 
     @property
     def is_agent_logged(self) -> bool:
-        """Whether an agent logged this entry: source ``api``/``mcp``, or a service account's entry.
+        """Whether an agent logged this entry: source ``api``/``mcp``, or a service account's entry not imported.
+
+        Imported entries are the source tracker's history of people's work,
+        even when they belong to the import service account.
 
         Needs ``user`` loaded. The SQL form is
         ``specivo.services.time_entry_service.agent_logged_clause``.
         """
-        return self.source in AGENT_TIME_ENTRY_SOURCES or bool(self.user.is_service_account)
+        return self.source in AGENT_TIME_ENTRY_SOURCES or (
+            self.source != TIME_ENTRY_SOURCE_IMPORT and bool(self.user.is_service_account)
+        )
 
     def __repr__(self) -> str:
         return f"<TimeEntry id={self.id} hours={self.hours} user_id={self.user_id}>"
