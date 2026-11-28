@@ -3,7 +3,7 @@
 - The zone is visible as soon as the tab opens, without an Upload button.
 - Two files uploaded one after the other, with nothing clicked in between,
   both land in the list and the zone stays open.
-- The zone opens the file picker from the keyboard (Enter).
+- The zone opens the file picker from the keyboard (Enter and Space).
 - A member who may only read the issue sees the list, not the zone.
 - At 390 px the zone fits the screen and the page does not scroll sideways.
 """
@@ -82,7 +82,7 @@ def test_the_zone_is_open_and_takes_two_uploads_in_a_row(admin_page: Page, issue
     tracker.assert_no_errors()
 
 
-def test_enter_on_the_zone_opens_the_file_picker(admin_page: Page, issue_ref: str) -> None:
+def test_enter_and_space_on_the_zone_open_the_file_picker(admin_page: Page, issue_ref: str) -> None:
     panel = _open_tab(admin_page, issue_ref)
     zone = panel.get_by_test_id("attachments-upload-zone")
     zone.focus()
@@ -90,6 +90,12 @@ def test_enter_on_the_zone_opens_the_file_picker(admin_page: Page, issue_ref: st
         admin_page.keyboard.press("Enter")
     chooser.value.set_files([_pdf("keyboard.pdf")])
     expect(panel.locator(".attachment-file", has_text="keyboard.pdf")).to_be_visible()
+
+    zone.focus()
+    with admin_page.expect_file_chooser() as chooser:
+        admin_page.keyboard.press("Space")
+    chooser.value.set_files([_pdf("space.pdf")])
+    expect(panel.locator(".attachment-file", has_text="space.pdf")).to_be_visible()
 
 
 def test_a_reader_who_may_not_add_files_sees_no_zone(auth_page: Page, api_client: httpx.Client, issue_ref: str) -> None:

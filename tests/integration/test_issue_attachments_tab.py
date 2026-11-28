@@ -135,3 +135,17 @@ async def test_a_reader_who_may_not_add_files_sees_the_list_only(
     assert ZONE not in html
     assert 'data-testid="attachments-file-input"' not in html
     assert "showUpload" not in html
+
+
+async def test_add_issues_shows_the_zone_on_ones_own_issue_only(
+    client: AsyncClient, db_session: AsyncSession, issue: Issue
+) -> None:
+    reporter = await _member(db_session, issue, "attz-reporter", ["view_issues", "add_issues"])
+
+    assert ZONE not in await _tab(client, issue, reporter)
+
+    issue.author_id = reporter.id
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    assert ZONE in await _tab(client, issue, reporter)
