@@ -6,7 +6,11 @@
   Context: `a` (the block's activity view), `b` (the block, or anything with the session's `id`), user.
   Optional: `activity_hl`, the heading level of the section (4 on the Agents tab; its lists use the next level),
   and `activity_head` (false when the embedding page writes the heading itself, with id "agent-activity-{b.id}").
-  `a.by_issue`, when not empty, adds the split of the numbers by issue (the session page).
+  `a.by_issue`, when not empty, adds the split of the numbers by issue (the session page); with
+  `a.by_issue_measured` it also has the measured wall clock and agent time per issue (`part.time`), and a
+  row of an issue with measured time but no activity has no `part.totals`.
+  Every duration from the reporter's activity is time in tool runs, and is labelled so: the model's
+  thinking and writing between tool runs is not in it (the measured agent time is).
 #}
 {% set hl = activity_hl | default(4) %}
 {% set show_head = activity_head | default(true) %}
@@ -40,7 +44,7 @@
 
 {% macro chips(t) -%}
 {% if t.categories %}
-<ul class="sp-agent-activity-chips" aria-label="{{ _('Tool runs by kind') }}" data-testid="activity-chips">
+<ul class="sp-agent-activity-chips" aria-label="{{ _('Tool runs by kind, with their time in tool runs') }}" data-testid="activity-chips">
   {% for c in t.categories %}
   <li class="sp-agent-activity-chip" data-testid="activity-chip" data-category="{{ c.category }}">
     <span class="sp-agent-activity-swatch sp-agent-cat--{{ c.category }}" aria-hidden="true"></span>
@@ -114,6 +118,7 @@
 
   {% if a.truncated %}<p class="sp-text-muted-xs" data-testid="activity-truncated">{% trans %}Very much activity was reported for this page: the oldest days are left out, so these numbers may be low.{% endtrans %}</p>{% endif %}
   {{ chips(a.totals) }}
+  {% if a.totals.categories %}<p class="sp-text-muted-xs" data-testid="activity-tool-time-note">{% trans duration=a.totals.duration %}Tool time: {{ duration }}. The times here are time inside tool runs only; the model's thinking and writing between them is not included.{% endtrans %}</p>{% endif %}
   {{ numbers(a.totals, "activity-totals") }}
 
   {% if a.segments %}
@@ -143,7 +148,7 @@
         {% if has_body %}<summary>{% else %}<div class="sp-agent-thread-line">{% endif %}
           {% if th.kind == "main" %}{% trans %}Main thread{% endtrans %}{% else %}{% trans %}Subagent{% endtrans %}{% if th.agent_type %} <span class="sp-agent-activity-name">{{ th.agent_type }}</span>{% endif %}{% endif %}
           {% if th.thread %}<span class="sp-as-id">{{ th.thread }}</span>{% endif %}
-          <span class="sp-text-muted-xs">· {% trans count=th.totals.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %} · {{ th.totals.duration }}</span>
+          <span class="sp-text-muted-xs">· {% trans count=th.totals.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %} · {% trans duration=th.totals.duration %}{{ duration }} in tool runs{% endtrans %}</span>
         {% if has_body %}</summary>{% else %}</div>{% endif %}
         {% if has_body %}
         <div class="sp-agent-thread-body">
@@ -157,7 +162,7 @@
             <thead><tr>
               <th>{% trans %}Day{% endtrans %}</th>
               <th class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
-              <th class="sp-as-num">{% trans %}Time{% endtrans %}</th>
+              <th class="sp-as-num">{% trans %}Tool time{% endtrans %}</th>
               <th class="sp-as-num">{% trans %}File edits{% endtrans %}</th>
               <th class="sp-as-num">{% trans %}Lines{% endtrans %}</th>
               <th class="sp-as-num">{% trans %}Test runs{% endtrans %}</th>
@@ -188,12 +193,17 @@
   {% if a.by_issue %}
   <div class="sp-agent-activity-list" data-testid="activity-by-issue">
     <h{{ hl + 1 }} class="sp-agent-activity-list-title">{% trans %}By issue{% endtrans %}</h{{ hl + 1 }}>
+    {% if a.by_issue_measured %}<p class="sp-text-muted-xs" data-testid="activity-by-issue-note">{% trans %}Wall clock and agent time are the measured time on each issue; tool time is the time inside tool runs only.{% endtrans %}</p>{% endif %}
     <div class="sp-table-scroll">
     <table class="sp-table sp-agent-thread-days">
       <thead><tr>
         <th scope="col">{% trans %}Issue{% endtrans %}</th>
+        {% if a.by_issue_measured %}
+        <th scope="col" class="sp-as-num">{% trans %}Wall clock{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>
+        {% endif %}
+        <th scope="col" class="sp-as-num">{% trans %}Tool time{% endtrans %}</th>
         <th scope="col" class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
-        <th scope="col" class="sp-as-num">{% trans %}Time{% endtrans %}</th>
         <th scope="col" class="sp-as-num">{% trans %}File edits{% endtrans %}</th>
         <th scope="col" class="sp-as-num">{% trans %}Lines{% endtrans %}</th>
         <th scope="col" class="sp-as-num">{% trans %}Test runs{% endtrans %}</th>
@@ -206,11 +216,19 @@
             {%- elif part.kind == "hidden" %}<span class="sp-text-muted-xs">{% trans %}An issue you cannot see{% endtrans %}</span>
             {%- else %}<span class="sp-text-muted-xs">{% trans %}No issue{% endtrans %}</span>{% endif -%}
           </th>
+          {% if a.by_issue_measured %}
+          <td class="sp-as-num" data-testid="activity-issue-wall">{% if part.time %}{{ part.time.wall }}{% else %}–{% endif %}</td>
+          <td class="sp-as-num" data-testid="activity-issue-sum">{% if part.time %}{{ part.time.sum }}{% if part.time.partly %} <span class="sp-text-muted-xs">({% trans %}partly measured{% endtrans %})</span>{% endif %}{% else %}–{% endif %}</td>
+          {% endif %}
+          {% if part.totals %}
+          <td class="sp-as-num" data-testid="activity-issue-tool">{{ part.totals.duration }}</td>
           <td class="sp-as-num">{{ part.totals.runs }}</td>
-          <td class="sp-as-num">{{ part.totals.duration }}</td>
           <td class="sp-as-num">{{ part.totals.files_changed }}</td>
           <td class="sp-as-num">+{{ part.totals.lines_added }} −{{ part.totals.lines_removed }}</td>
           <td class="sp-as-num">{{ part.totals.test_runs }}{% if part.totals.test_runs_failed %} ({% trans count=part.totals.test_runs_failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %}){% endif %}</td>
+          {% else %}
+          <td class="sp-as-num" data-testid="activity-issue-tool">–</td><td class="sp-as-num">–</td><td class="sp-as-num">–</td><td class="sp-as-num">–</td><td class="sp-as-num">–</td>
+          {% endif %}
         </tr>
         {% endfor %}
       </tbody>

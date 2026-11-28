@@ -9,6 +9,7 @@ here produces markup: the template escapes every name.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from specivo.core.i18n import format_duration
@@ -79,13 +80,20 @@ def activity_view(
     activity: BlockActivity | None,
     locale: str,
     issues: dict[int, tuple[str, str]] | None = None,
+    measured: Mapping[int | None, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """A block's work activity as the template shows it; ``None`` without any.
 
     *issues* (``{issue id: (display key, subject)}``, the issues the reader
     may see) labels the per-issue split of ``activity.issues``; the split is
-    shown only when the activity spans more than one issue. A part on an issue
-    missing from *issues* is labelled without its key or subject.
+    shown only when it has more than one row. A part on an issue missing from
+    *issues* is labelled without its key or subject.
+
+    *measured* (the session page: ``{issue id or None: measured time cell}``,
+    see ``agent_sessions.measured_cell``) adds the measured wall clock and
+    agent time to each row (``time``), and a row for every issue with
+    measured time but no activity (``totals`` None). A part on an issue the
+    reader cannot see never gets measured time.
     """
     if activity is None:
         return None
@@ -103,19 +111,31 @@ def activity_view(
                 "style": f"left:{left:.2f}%;width:{min(width, 100.0 - left):.2f}%",
             }
         )
-    by_issue = []
-    if len(activity.issues) > 1:
-        known = issues or {}
-        for part in activity.issues:
-            key, subject = known.get(part.issue_id, ("", "")) if part.issue_id is not None else ("", "")
-            by_issue.append(
-                {
-                    "kind": "none" if part.issue_id is None else ("issue" if key else "hidden"),
-                    "key": key,
-                    "subject": subject,
-                    "totals": totals_view(part.totals, locale),
-                }
-            )
+    known = issues or {}
+    times = measured or {}
+
+    def row(issue_id: int | None, totals: dict[str, Any] | None) -> dict[str, Any]:
+        key, subject = known.get(issue_id, ("", "")) if issue_id is not None else ("", "")
+        kind = "none" if issue_id is None else ("issue" if key else "hidden")
+        return {
+            "kind": kind,
+            "key": key,
+            "subject": subject,
+            "totals": totals,
+            "time": times.get(issue_id) if kind != "hidden" else None,
+        }
+
+    listed = {part.issue_id for part in activity.issues}
+    # Issues with measured time but no activity follow the activity's parts, the longest first.
+    extra = sorted(
+        (row(issue_id, None) for issue_id in times if issue_id not in listed),
+        key=lambda r: -int(r["time"]["wall_seconds"]) if r["time"] else 0,
+    )
+    rows = [row(part.issue_id, totals_view(part.totals, locale)) for part in activity.issues] + extra
+    # "No issue" (at most one row) stays last.
+    by_issue = [r for r in rows if r["kind"] != "none"] + [r for r in rows if r["kind"] == "none"]
+    if len(by_issue) < 2:
+        by_issue = []
     return {
         "totals": totals_view(activity.totals, locale),
         "threads": [_thread_view(thread, locale) for thread in activity.threads],
@@ -126,6 +146,7 @@ def activity_view(
         "truncated": activity.truncated,
         "segments_omitted": activity.segments_omitted,
         "by_issue": by_issue,
+        "by_issue_measured": any(r["time"] for r in by_issue),
     }
 
 

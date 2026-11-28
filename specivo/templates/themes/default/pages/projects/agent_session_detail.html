@@ -34,6 +34,13 @@
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Started{% endtrans %}</span><span class="sp-info-value">{{ session.started_at | localdt(user.timezone) }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Last activity{% endtrans %}</span><span class="sp-info-value">{{ session.last_activity_at | localdt(user.timezone) }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Ended{% endtrans %}</span><span class="sp-info-value">{% if session.ended_at %}{{ session.ended_at | localdt(user.timezone) }}{% else %}–{% endif %}</span></div>
+      <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-connection-note">
+        {% trans %}Started, Last activity and Ended describe this connection to Specivo, not the agent's work.{% endtrans %}
+        {% if connection.beyond %}<span data-testid="as-connection-beyond">
+        {%- if connection.by_client_id %}{% trans start=connection.work_start | localdt(user.timezone), end=connection.work_end | localdt(user.timezone) %}The client session used more than one connection: its reported work runs from {{ start }} to {{ end }}.{% endtrans %}
+        {%- else %}{% trans start=connection.work_start | localdt(user.timezone), end=connection.work_end | localdt(user.timezone) %}The reported work runs from {{ start }} to {{ end }}, beyond this connection.{% endtrans %}{% endif -%}
+        </span>{% endif %}
+      </p>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Tool calls{% endtrans %}</span><span class="sp-info-value" data-testid="as-tool-calls">{{ session.tool_calls }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}AI usage{% endtrans %}</span><span class="sp-info-value">
         {% if session.usage_entries %}{% trans count=session.usage_entries %}{{ count }} entry{% pluralize %}{{ count }} entries{% endtrans %}{% if session.spend %} · {{ session.spend }}{% endif %}{% else %}–{% endif %}
@@ -41,6 +48,42 @@
     </div>
   </div>
 </div>
+
+{% if agent_time %}
+<h2 class="sp-as-section-title" id="as-agent-time-title">{% trans %}Agent time (measured){% endtrans %}</h2>
+<section class="card sp-card-pad sp-as-agent-time" aria-labelledby="as-agent-time-title" data-testid="as-agent-time">
+  <dl class="sp-agent-time-figures" data-testid="as-agent-time-figures">
+    <div class="sp-agent-time-figure sp-agent-time-figure--main">
+      <dt>{% trans %}Wall clock{% endtrans %}</dt>
+      <dd data-testid="as-agent-time-wall">{{ agent_time.wall }}</dd>
+    </div>
+    <div class="sp-agent-time-figure">
+      <dt>{% trans %}Agent time{% endtrans %}</dt>
+      <dd data-testid="as-agent-time-sum">{{ agent_time.sum }}</dd>
+    </div>
+    {% if agent_time.tool %}
+    <div class="sp-agent-time-figure">
+      <dt>{% trans %}Tool time{% endtrans %}</dt>
+      <dd data-testid="as-agent-time-tool">{{ agent_time.tool }}</dd>
+    </div>
+    {% if agent_time.outside %}
+    <div class="sp-agent-time-figure">
+      <dt>{% trans %}Outside tool runs, roughly{% endtrans %}</dt>
+      <dd data-testid="as-agent-time-outside">{{ agent_time.outside }}</dd>
+    </div>
+    {% endif %}
+    {% endif %}
+  </dl>
+  <p class="sp-text-muted-xs sp-agent-time-notes" data-testid="as-agent-time-notes">
+    {% trans %}Measured from the agent's own logs by the ai-usage reporter, over this session's AI usage in this project. Wall clock counts time when agents worked in parallel once; agent time adds up every agent.{% endtrans %}
+    {% if agent_time.tool %}{% trans %}Tool time is the time inside tool runs, as under "On the agent's machine". The rest of the agent time is mostly the model thinking and writing; it is rough, since tool runs in parallel each count their own time.{% endtrans %}{% endif %}
+    {% if agent_time.partly %}<span data-testid="as-agent-time-partly">{% trans count=agent_time.unmeasured_entries %}Partly measured: {{ count }} usage entry has no measured time.{% pluralize %}Partly measured: {{ count }} usage entries have no measured time.{% endtrans %}</span>{% endif %}
+    {% if agent_time.several_versions %}<span>{% trans versions=agent_time.versions | join(", ") %}Measured with more than one definition version ({{ versions }}).{% endtrans %}</span>{% endif %}
+    {% if agent_time.partial_view %}<span data-testid="as-agent-time-partial-view">{% trans %}Of the usage you can see.{% endtrans %}</span>{% endif %}
+    <a href="{{ agent_time_guide_url }}" target="_blank" rel="noopener">{% trans %}How agent time is measured{% endtrans %}</a>
+  </p>
+</section>
+{% endif %}
 
 {% if lineage %}
 <h2 class="sp-as-section-title">{% trans %}Related sessions{% endtrans %}</h2>

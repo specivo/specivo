@@ -320,6 +320,35 @@ def issue_split(rows: Iterable[AgentWorkActivity], issue_of_entry: Mapping[int, 
     return sorted(parts, key=lambda p: (p.issue_id is None, -p.totals.seconds, -p.totals.runs, p.issue_id or 0))
 
 
+@dataclass(frozen=True, slots=True)
+class VisibleActivity:
+    """The part of a session's activity on issues the reader can see (or on no issue), as measured time counts it.
+
+    The activity rules show a reader their own activity on an issue they
+    cannot see (the "An issue you cannot see" row), while measured time never
+    counts such an issue. Figures that combine the two (tool time against
+    agent time, the reported work's window) use only this part.
+    """
+
+    tool_seconds: int = 0
+    runs: int = 0
+    #: Some activity is on an issue the reader cannot see.
+    hidden: bool = False
+    truncated: bool = False
+
+    @classmethod
+    def of(cls, activity: BlockActivity | None, labels: Mapping[int, object]) -> VisibleActivity | None:
+        if activity is None:
+            return None
+        shown = [p for p in activity.issues if p.issue_id is None or p.issue_id in labels]
+        return cls(
+            tool_seconds=sum(p.totals.seconds for p in shown),
+            runs=sum(p.totals.runs for p in shown),
+            hidden=len(shown) < len(activity.issues),
+            truncated=activity.truncated,
+        )
+
+
 __all__ = [
     "ActivityTotals",
     "BlockActivity",
@@ -332,6 +361,7 @@ __all__ = [
     "McpServerTotal",
     "Segment",
     "ThreadActivity",
+    "VisibleActivity",
     "block_activity",
     "issue_split",
     "totals_of",

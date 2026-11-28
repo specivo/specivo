@@ -14,6 +14,11 @@
 .sp-as-header { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-space-2xl); }
 .sp-as-header .sp-info-row { align-items: flex-start; gap: var(--sp-space-md); }
 .sp-as-header .sp-info-value { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+/* The header's times are the connection's: a note under them says so, and when the work ran beyond them. */
+.sp-as-connection-note { margin: var(--sp-space-xs) 0 var(--sp-space-sm); }
+.sp-as-connection-note > span { display: block; margin-top: 2px; }
+.sp-as-agent-time .sp-agent-time-notes { margin: 0; }
+.sp-as-agent-time .sp-agent-time-notes > span, .sp-as-agent-time .sp-agent-time-notes > a { margin-left: 0.25em; }
 
 .sp-as-section-title { font-size: var(--sp-font-size-md); font-weight: 600; margin: var(--sp-space-2xl) 0 var(--sp-space-md); }
 .sp-as-lineage { list-style: none; margin: 0; padding: 0; }
