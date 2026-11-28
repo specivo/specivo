@@ -179,6 +179,11 @@ def _open(page: Page, query: str = "") -> None:
     expect(page.locator(".sp-notif-inbox.sp-notif-inbox-live")).to_be_attached()
 
 
+def _bulk_request(page: Page):  # type: ignore[no-untyped-def]
+    """Wait for the page's next bulk state change to be answered."""
+    return page.expect_response(lambda r: r.url.endswith("/api/v1/notifications/bulk/") and r.request.method == "POST")
+
+
 def _expect_online(page: Page) -> None:
     expect(page.locator("html")).to_have_attribute("data-sp-realtime", "online", timeout=15000)
 
@@ -292,14 +297,20 @@ def test_bulk_done_and_mark_read_on_the_selection(
     _item(page, f"Bulk item 1 {project['key']}").locator(".sp-notif-select").check()
     expect(toolbar).to_be_visible()
     expect(page.locator(".sp-notif-selected")).to_have_text("2 selected")
-    toolbar.locator("[data-notif-bulk='done']").click()
+    with _bulk_request(page) as done:
+        toolbar.locator("[data-notif-bulk='done']").click()
+    assert done.value.ok, done.value.status
     expect(_items(page)).to_have_count(1)
     expect(toolbar).to_be_hidden()
     expect(page.locator(".sp-notif-select-all input")).to_be_focused()
 
     page.locator(".sp-notif-select-all input").check()
     expect(page.locator(".sp-notif-selected")).to_have_text("1 selected")
-    toolbar.locator("[data-notif-bulk='read']").click()
+    # The row loses its unread class at once (optimistic); the server's count
+    # is only final once the bulk request has answered.
+    with _bulk_request(page) as read:
+        toolbar.locator("[data-notif-bulk='read']").click()
+    assert read.value.ok, read.value.status
     expect(_items(page).first).not_to_have_class(_UNREAD)
     assert user_api.get("/api/v1/notifications/counts/").json()["total"] == 0
 
