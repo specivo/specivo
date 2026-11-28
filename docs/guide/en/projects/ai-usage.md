@@ -51,6 +51,10 @@ see:
   whether the plans pay off.
 - **Entries**: how many entries are counted, and how many excluded entries are left out.
 
+So an entry of cost type *Subscription* shows no spend here, only its API-equivalent value. The
+[spend report](ai-spend-reports.md#how-subscriptions-are-shown) shares each plan's fee out over the
+usage it covered, as seat cost.
+
 Amounts are shown in the project's [reporting currency](../install/currencies.md#reporting-currency).
 Amounts in other currencies are converted with the [exchange rate](../install/exchange-rates.md) of
 the day of the usage. An amount with no usable rate is never dropped and never counted as zero: it

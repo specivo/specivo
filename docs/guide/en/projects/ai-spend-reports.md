@@ -68,6 +68,12 @@ seat**, never the plan; anyone else sees only the cost types of the entries (*Su
 | **Reimbursable** | What employees may have reimbursed for usage they paid for themselves (see [Who paid](#who-paid)). Shown only to administrators, and to you when the report is narrowed to your own usage. |
 | **Tokens**, **Entries** | Token totals (hover a row for input, output, cache and reasoning), long-context tokens included, and how many entries count. Entries that have no price are counted in brackets. |
 
+An entry of cost type *Subscription* has no pay-per-use cost: the plan's fee is paid whether it is
+used or not. Its spend is its share of that fee, the seat cost, if you may see seat cost (see
+[How subscriptions are shown](#how-subscriptions-are-shown)). An entry that no plan covers, for
+example gateway usage a reporter rule marked as subscription, has no seat cost, so its spend is
+zero. Its API-equivalent value is what the same tokens would have cost per use.
+
 Spend and API-equivalent value are always shown side by side, so you can see both what you pay and
 what the usage would be worth on pay-as-you-go.
 
@@ -77,8 +83,8 @@ with the *All AI usage* visibility, otherwise your own.
 ## Agent hours and wall clock
 
 When agents send their usage with the [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time)
-(Claude Code and Codex), Specivo knows how long they worked, and the report shows it next to the
-money. The tiles gain a **Wall clock** tile, and the table two columns:
+(Claude Code, Codex, OpenCode 2 and Gemini CLI), Specivo knows how long they worked, and the report
+shows it next to the money. The tiles gain a **Wall clock** tile, and the table two columns:
 
 | Measure | What it is |
 |---|---|

@@ -95,7 +95,9 @@ with yours and ties its access to your login. The cleaner pattern is a **dedicat
 3. Generate a key from that account and hand it to the client.
 
 This keeps the agent's audit trail and permissions distinct from any person's, and lets you adjust
-or revoke its access without touching real users' accounts.
+or revoke its access without touching real users' accounts. An administrator can change the account's
+email address on its page, for example to a team mailbox, and the account still gets no password
+(see [Administrators](../getting-started/your-profile.md#administrators)).
 
 An issue assigned to a service account is marked **Agent** in the issue sidebar and in the assignee
 pickers, and shows on the dashboard under **Assigned to agents**. To bill the agent's AI usage through
