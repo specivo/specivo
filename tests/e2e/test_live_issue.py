@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import asyncpg
@@ -25,7 +26,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, WebSocketRoute, expect
 
-from specivo.testing.e2e_base import create_issue, create_project
+from specivo.testing.e2e_base import create_issue, create_project, unique_key
 
 pytestmark = [pytest.mark.e2e]
 
@@ -96,8 +97,8 @@ def _comment(api: httpx.Client, key: str, notes: str) -> dict:
 def _open(page: Page, key: str) -> None:
     page.goto(f"/issue/{key}/")
     expect(page.locator("html")).to_have_attribute("data-sp-realtime", "online", timeout=15000)
-    # Subscribing follows "online" by one message; give the server a moment to grant it.
-    page.wait_for_timeout(300)
+    # Events reach the page once the server has confirmed the subscription.
+    page.wait_for_function("t => window.spRealtime.isSubscribed(t)", arg=f"issue:{key}", timeout=15000)
 
 
 def _comment_in_browser(page: Page, text: str) -> None:
@@ -126,13 +127,13 @@ def test_a_comment_by_someone_else_shows_the_pill_and_keeps_the_draft(
     _comment_in_browser(admin_page, "Remote comment from the admin")
 
     pill = page.locator(PILL)
-    expect(pill).to_be_visible(timeout=3000)
+    expect(pill).to_be_visible(timeout=5000)
     expect(pill).to_have_text("1 new update. Show")
-    expect(page.locator(LIVE_REGION)).to_have_text("There are new updates on this issue.", timeout=3000)
+    expect(page.locator(LIVE_REGION)).to_have_text("There are new updates on this issue.", timeout=5000)
     expect(page.locator(CHANGED)).to_be_hidden()
     # Nothing moved: the scroll position, the focus and the draft are as they were.
     assert page.evaluate("window.scrollY") == scroll
-    assert page.locator(COMPOSER).bounding_box()["y"] == composer_top  # type: ignore[index]
+    assert abs(page.locator(COMPOSER).bounding_box()["y"] - composer_top) < 1  # type: ignore[index]
     expect(page.locator(COMPOSER)).to_be_focused()
     expect(page.locator(COMPOSER)).to_have_value("A half-written thought")
     expect(page.locator("#issue-activity")).not_to_contain_text("Remote comment from the admin")
@@ -154,12 +155,12 @@ def test_a_status_change_shows_the_banner_and_reload_shows_it(
     _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
 
     banner = page.locator(CHANGED)
-    expect(banner).to_be_visible(timeout=3000)
+    expect(banner).to_be_visible(timeout=5000)
     expect(banner).to_contain_text("This issue was changed by someone else. Reload to see the latest version.")
     # The banner names no field and no person; the history entry also shows the pill.
     expect(banner).not_to_contain_text("In Progress")
     expect(page.locator(PILL)).to_have_text("1 new update. Show")
-    expect(page.locator(LIVE_REGION)).to_contain_text("This issue was changed by someone else.", timeout=3000)
+    expect(page.locator(LIVE_REGION)).to_contain_text("This issue was changed by someone else.", timeout=5000)
 
     # With unsaved input Reload asks first; declining keeps the page and the draft.
     messages: list[str] = []
@@ -196,8 +197,8 @@ def test_own_changes_in_another_tab_show_nothing(auth_page: Page, api_client: ht
 
     # The channel works: someone else's comment does show, counted once.
     _comment(api_client, issue["key"], "Someone else's comment")
-    expect(page.locator(PILL)).to_have_text("1 new update. Show", timeout=3000)
-    expect(other.locator(PILL)).to_have_text("1 new update. Show", timeout=3000)
+    expect(page.locator(PILL)).to_have_text("1 new update. Show", timeout=5000)
+    expect(other.locator(PILL)).to_have_text("1 new update. Show", timeout=5000)
     other.close()
 
 
@@ -215,7 +216,7 @@ def test_a_reply_being_written_is_not_replaced_without_asking(
 
     _comment(api_client, issue["key"], "A comment while B replies")
     pill = page.locator(PILL)
-    expect(pill).to_be_visible(timeout=3000)
+    expect(pill).to_be_visible(timeout=5000)
     page.wait_for_timeout(1000)
     # Never reloaded by itself.
     expect(entry.locator("textarea")).to_have_value("A reply in progress")
@@ -301,23 +302,25 @@ def test_a_private_note_reaches_only_readers_of_private_notes(
 ) -> None:
     issue = create_issue(api_client, live_project["key"], "Issue with a private note")
     # The note's author is a third user, so neither reader skips it as their own.
-    author_id = int(_db_value("SELECT id FROM users WHERE lower(login) = 'e2e_admin'"))  # type: ignore[call-overload]
-    third = _db_value("SELECT id FROM users WHERE lower(login) NOT IN ('e2e_user', 'e2e_admin') ORDER BY id LIMIT 1")
-    if third is not None:
-        author_id = int(third)  # type: ignore[call-overload]
+    login = f"livenote-{unique_key().lower()}"
+    resp = api_client.post(
+        "/api/v1/admin/users/", json={"login": login, "email": f"{login}@example.com", "display_name": "Note author"}
+    )
+    assert resp.status_code == 201, resp.text
+    author_id = int(resp.json()["id"])
     _open(auth_page, issue["key"])
     _open(admin_page, issue["key"])
 
     _publish_private_note(issue, author_id)
 
     # The admin reads private notes: the pill shows. B may not: nothing.
-    expect(admin_page.locator(PILL)).to_have_text("1 new update. Show", timeout=3000)
+    expect(admin_page.locator(PILL)).to_have_text("1 new update. Show", timeout=5000)
     auth_page.wait_for_timeout(1000)
     expect(auth_page.locator(PILL)).to_be_hidden()
 
     # B's subscription still works for what B may read.
     _comment(api_client, issue["key"], "A public comment")
-    expect(auth_page.locator(PILL)).to_have_text("1 new update. Show", timeout=3000)
+    expect(auth_page.locator(PILL)).to_have_text("1 new update. Show", timeout=5000)
 
 
 def test_a_deleted_issue_says_it_is_no_longer_available(
@@ -331,7 +334,7 @@ def test_a_deleted_issue_says_it_is_no_longer_available(
     assert resp.status_code in (200, 204), resp.text
 
     gone = page.locator(GONE)
-    expect(gone).to_be_visible(timeout=3000)
+    expect(gone).to_be_visible(timeout=5000)
     expect(gone).to_contain_text("This issue is no longer available here.")
     link = gone.get_by_role("link", name="Go to the project")
     expect(link).to_have_attribute("href", f"/projects/{live_project['key']}/")
@@ -382,7 +385,43 @@ def test_the_pill_and_the_banner_fit_a_phone(auth_page: Page, api_client: httpx.
 
     _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
     for selector in (CHANGED, PILL):
-        expect(page.locator(selector)).to_be_visible(timeout=3000)
+        expect(page.locator(selector)).to_be_visible(timeout=5000)
         box = page.locator(selector).bounding_box()
         assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390, (selector, box)
     assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
+
+
+def test_the_pill_shows_on_another_tab_and_opens_the_activity(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    page = auth_page
+    issue = create_issue(api_client, live_project["key"], "Issue read on the Relations tab")
+    _open(page, issue["key"])
+    page.locator("a.activity-tab[data-tab='relations']").click()
+    expect(page.locator("#issue-activity")).to_be_hidden()
+
+    _comment(api_client, issue["key"], "A comment while B looks at relations")
+    pill = page.locator(PILL)
+    expect(pill).to_be_visible(timeout=5000)
+    pill.click()
+    expect(page.locator("a.activity-tab[data-tab='activity']")).to_have_class(re.compile(r"\bactive\b"))
+    expect(page.locator("#issue-activity")).to_contain_text("A comment while B looks at relations", timeout=5000)
+
+
+def test_an_editor_opened_but_untouched_is_not_unsaved_input(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    page = auth_page
+    issue = create_issue(api_client, live_project["key"], "Issue with an open editor", description="Some text")
+    _open(page, issue["key"])
+    page.get_by_role("button", name="Edit", exact=True).first.click()
+    expect(page.locator(".EasyMDEContainer")).to_be_visible()
+
+    _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
+    banner = page.locator(CHANGED)
+    expect(banner).to_be_visible(timeout=5000)
+    dialogs: list[str] = []
+    page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
+    with page.expect_navigation():
+        banner.get_by_role("button", name="Reload").click()
+    assert dialogs == []

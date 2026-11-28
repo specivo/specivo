@@ -187,7 +187,7 @@
 }
 .sp-live-pill-inline .sp-live-pill { margin-top: var(--sp-space-sm); max-width: 100%; }
 .sp-live-pill-inline .sp-live-pill { white-space: normal; text-align: left; }
-#issue-activity:focus { outline: none; }
+#issue-activity:focus, .sp-live-banner-gone:focus { outline: none; }
 .sp-live-banner {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm);
   margin: 0 0 var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-md);

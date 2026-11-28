@@ -36,11 +36,11 @@
   <span class="sp-live-banner-text">{% trans %}This issue was changed by someone else. Reload to see the latest version.{% endtrans %}</span>
   <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" @click="liveReload">{% trans %}Reload{% endtrans %}</button>
 </div>
-<div class="sp-live-banner sp-live-banner-gone" data-testid="live-issue-gone" x-cloak x-show="liveGone">
+<div class="sp-live-banner sp-live-banner-gone" data-testid="live-issue-gone" tabindex="-1" x-cloak x-show="liveGone">
   <svg class="sp-live-banner-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>
   <span class="sp-live-banner-text">{% trans %}This issue is no longer available here.{% endtrans %}</span>
   <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" x-show="liveMoved" @click="liveReload">{% trans %}Reload{% endtrans %}</button>
-  <a class="sp-btn sp-btn-sm sp-btn-ghost" x-show="!liveMoved" href="{{ base }}{{ live.project_url }}">{% trans %}Go to the project{% endtrans %}</a>
+  <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}{{ live.project_url }}">{% trans %}Go to the project{% endtrans %}</a>
 </div>
 {% endif %}
 
@@ -316,6 +316,12 @@
        through its own partial when first opened. ``#<tab>`` (or
        ``?tab=<tab>``) in the address opens a tab, and loads it, straight
        away (issueTabs). #}
+    {% if live %}
+    {# Above the tabs, so it shows whichever tab is open; a click opens Activity. #}
+    <div class="sp-live-pill-inline" x-cloak x-show="livePillShown">
+      <button type="button" class="sp-live-pill" data-testid="live-issue-pill" @click="liveShowPending" x-text="livePillText"></button>
+    </div>
+    {% endif %}
     <div class="activity-tabs" x-data="issueTabs()">
       <div class="activity-tabs-header">
         <a class="activity-tab" data-tab="activity" :class="{ active: tab === 'activity' }" @click.prevent="show('activity')" href="#activity">{% trans %}Activity{% endtrans %} <span class="tab-count">{{ activity_total if activity_total is defined else (journals | length if journals is defined else 0) }}</span></a>
@@ -354,11 +360,6 @@
         </div>
         {% endif %}
 
-        {% if live %}
-        <div class="sp-live-pill-inline" x-cloak x-show="livePillShown">
-          <button type="button" class="sp-live-pill" data-testid="live-issue-pill" @click="liveShowPending" x-text="livePillText"></button>
-        </div>
-        {% endif %}
         <div id="issue-activity"{% if live %} tabindex="-1"{% endif %}
              hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/activity/?activity_page={{ activity_page }}"
              hx-trigger="refresh-activity from:body"

@@ -5,16 +5,20 @@
 // issue's topic and
 //
 // - counts new comments and history entries (issue.commented, issue.updated)
-//   and shows a pill above the activity list, "2 new updates. Show"; a click
-//   reloads the activity block (its hx-trigger listens for refresh-activity
-//   on body). The activity is never reloaded without that click, so the
-//   scroll position and anything typed stay put; if a reply or a comment
-//   edit inside the activity has unsaved text, the click asks first.
+//   and shows a pill above the activity tabs, "2 new updates. Show"; a click
+//   opens the Activity tab and reloads the activity block (its hx-trigger
+//   listens for refresh-activity on body). The activity is never reloaded
+//   without that click, so the scroll position and anything typed stay put;
+//   if a reply or a comment edit inside the activity holds unsaved text, the
+//   click asks first. The comment composer is outside the activity block and
+//   is never touched.
 // - shows a banner offering a reload when a field or the description changed
 //   (issue.updated with anything in `changed` but attachments and relations);
-//   the Reload button asks first when a form on the page has unsaved input.
-// - says the issue is no longer available when it is deleted, moved, or the
-//   server drops the subscription (the reader lost access).
+//   the Reload button asks first when a form on the page holds unsaved input.
+// - says the issue is no longer available here when it is deleted, moved, or
+//   the server drops the subscription (the reader lost access). A move seen
+//   from the project it went to (the event names the new key) also offers a
+//   reload, which the old key's redirect resolves.
 // - after a reconnect or a server resync, when events may have been missed,
 //   shows the pill without a count ("There may be new updates. Show").
 //
@@ -25,10 +29,17 @@
 // once each through a polite live region unless the reader switched
 // announcements off (data-announce).
 //
+// "Unsaved input" is what the reader typed or picked: a control that got a
+// trusted input or change event and still holds something, an edited
+// Markdown editor, or a file waiting in a comment composer. Values that
+// components fill in themselves (an editor loading the text it edits) do not
+// count.
+//
 // Configured through data attributes (data-topic, data-user-id,
 // data-announce, data-i18n) and driven by plain property and method names,
-// prefixed with "live" because the pill sits inside other components'
-// scopes; so it works with the Alpine CSP build.
+// all prefixed with "live" because the component wraps the whole page and
+// every other component's scope sees them; so it works with the Alpine CSP
+// build.
 
 import { readI18n } from './header-timer';
 import { normaliseTopic } from '../lib/realtime';
@@ -41,6 +52,8 @@ var HISTORY_ONLY = ['attachment', 'relation'];
 var SKIPPED_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
 /** Server refusals of the subscription that mean the reader may no longer see the issue. */
 var GONE_REASONS = ['not_found', 'forbidden'];
+var TEXT_TYPES = ['', 'text', 'search', 'email', 'url', 'tel', 'number', 'password', 'date', 'time',
+    'datetime-local', 'month', 'week'];
 
 function sameId(a, b) {
     return a !== null && a !== undefined && b !== null && b !== undefined && String(a) === String(b);
@@ -54,8 +67,10 @@ export function changesFields(payload) {
 
 /**
  * What an event means for this page, for a reader with id *userId*:
- * {activity: bool, changed: bool, gone: null | 'deleted' | 'moved'}, or
- * null when it means nothing (another type, or the reader's own change).
+ * {activity: bool, changed: bool, gone: null | 'deleted' | 'moved' | 'moved-here'},
+ * or null when it means nothing (another type, or the reader's own change).
+ * 'moved-here' is a move seen from the project the issue went to: its
+ * event carries the new key, so a reload finds the issue.
  */
 export function classify(event, userId) {
     if (!event || typeof event.type !== 'string') return null;
@@ -69,71 +84,54 @@ export function classify(event, userId) {
     case 'issue.deleted':
         return {activity: false, changed: false, gone: 'deleted'};
     case 'issue.moved':
-        return {activity: false, changed: false, gone: 'moved'};
+        return {activity: false, changed: false, gone: p.issue_ref ? 'moved-here' : 'moved'};
     default:
         return null;
     }
 }
 
-function controls(root) {
-    if (!root) return [];
-    return Array.prototype.filter.call(root.querySelectorAll('input, textarea, select'), function (el) {
-        if (el.disabled) return false;
-        if (el.tagName === 'INPUT' && SKIPPED_TYPES.indexOf((el.type || '').toLowerCase()) >= 0) return false;
-        // CodeMirror's own input buffer, not the text.
-        return !el.closest('.CodeMirror');
-    });
+/** The element a trusted input event marks as edited, or null for one that holds nothing typed. */
+export function editedElement(target) {
+    if (!target || !target.closest) return null;
+    // Typing in a Markdown editor goes to CodeMirror's input buffer: the editor counts.
+    var editor = target.closest('.EasyMDEContainer, .CodeMirror');
+    if (editor) return editor.closest('.EasyMDEContainer') || editor;
+    var tag = target.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return null;
+    if (tag === 'INPUT' && SKIPPED_TYPES.indexOf((target.type || '').toLowerCase()) >= 0) return null;
+    return target;
 }
 
-function currentValue(el) {
-    var type = (el.type || '').toLowerCase();
-    if (type === 'checkbox' || type === 'radio') return el.checked ? 'on' : '';
-    if (type === 'file') return el.files && el.files.length ? 'files:' + el.files.length : '';
-    if (el.tagName === 'SELECT') {
-        return Array.prototype.filter.call(el.options, function (o) { return o.selected; })
-            .map(function (o) { return o.value; }).join('\n');
+/** Whether an element the reader edited still holds something unsaved. */
+function holdsInput(el) {
+    if (!el.isConnected) return false;
+    if (el.tagName === 'INPUT' && el.type === 'file') return !!(el.files && el.files.length);
+    if (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_TYPES.indexOf((el.type || '').toLowerCase()) >= 0)) {
+        // A cancelled reply empties its text: nothing is left to lose.
+        return !el.disabled && String(el.value || '').trim() !== '';
     }
-    return el.value;
-}
-
-/** The value the server rendered (for a control the page did not have when it was snapshotted). */
-function defaultValue(el) {
-    var type = (el.type || '').toLowerCase();
-    if (type === 'checkbox' || type === 'radio') return el.defaultChecked ? 'on' : '';
-    if (type === 'file') return '';
-    if (el.tagName === 'SELECT') {
-        var chosen = Array.prototype.filter.call(el.options, function (o) { return o.defaultSelected; });
-        // A single select with no "selected" option shows its first one.
-        if (!chosen.length && !el.multiple && el.options.length) chosen = [el.options[0]];
-        return chosen.map(function (o) { return o.value; }).join('\n');
-    }
-    return el.defaultValue;
-}
-
-/** Each control's value under *root*, to compare against later. */
-export function snapshotControls(root) {
-    var snap = new WeakMap();
-    controls(root).forEach(function (el) { snap.set(el, currentValue(el)); });
-    return snap;
+    // A choice that was changed (select, checkbox, radio) or an edited Markdown editor.
+    return true;
 }
 
 /**
- * Whether anything under *root* holds input the reader has not saved: a
- * control whose value differs from the snapshot (or, for one added since,
- * from what the server rendered), or a file picked for a comment.
+ * Whether anything under *scope* holds input the reader has not saved:
+ * an element in *edited* that still holds something, or a file waiting in
+ * a comment composer.
  */
-export function hasUnsavedInput(root, snap) {
-    if (!root) return false;
-    if (root.querySelector('.sp-att-tile-pending')) return true;
-    return controls(root).some(function (el) {
-        var before = snap && snap.has(el) ? snap.get(el) : defaultValue(el);
-        return currentValue(el) !== before;
+export function hasUnsavedInput(scope, edited) {
+    if (!scope) return false;
+    if (scope.querySelector('.sp-att-tile-pending')) return true;
+    var found = false;
+    edited.forEach(function (el) {
+        if (!found && scope.contains(el) && holdsInput(el)) found = true;
     });
+    return found;
 }
 
 export function liveIssue() {
     return {
-        i18n: {},
+        liveI18n: {},
         liveAnnouncement: '',
         livePillShown: false,
         liveCount: 0,
@@ -146,29 +144,34 @@ export function liveIssue() {
         _topic: '',
         _userId: '',
         _journals: null,      // journal ids already counted
-        _snapshot: null,
+        _edited: null,        // elements the reader typed into or changed
         _offs: [],
-        _snapTimer: null,
         _sayTimer: null,
         _said: [],
 
         init() {
             var el = this.$el;
+            var self = this;
             this._root = el;
-            this.i18n = readI18n(el, {});
+            this.liveI18n = readI18n(el, {});
             this._topic = el.dataset.topic || '';
             this._userId = el.dataset.userId || '';
             this._announce = el.dataset.announce !== 'false';
             this._journals = new Set();
+            this._edited = new Set();
             this._said = [];
 
-            // What the controls hold once every component has set its initial
-            // values, so a value Alpine filled in does not count as typed.
-            var self = this;
-            this._snapTimer = setTimeout(function () {
-                self._snapTimer = null;
-                self._snapshot = snapshotControls(self._root);
-            }, 0);
+            var mark = function (event) {
+                if (!event.isTrusted) return;
+                var edited = editedElement(event.target);
+                if (edited) self._edited.add(edited);
+            };
+            el.addEventListener('input', mark, true);
+            el.addEventListener('change', mark, true);
+            this._offs.push(function () {
+                el.removeEventListener('input', mark, true);
+                el.removeEventListener('change', mark, true);
+            });
 
             var rt = window.spRealtime;
             if (!rt || !this._topic) return;
@@ -185,15 +188,14 @@ export function liveIssue() {
         },
 
         destroy() {
-            clearTimeout(this._snapTimer);
             clearTimeout(this._sayTimer);
             this._offs.forEach(function (off) { off(); });
             this._offs = [];
         },
 
         get livePillText() {
-            if (this.liveUncertain || this.liveCount < 1) return this.i18n.pillUnknown || '';
-            return plural(this.liveCount, this.i18n.pill, document.documentElement.lang);
+            if (this.liveUncertain || this.liveCount < 1) return this.liveI18n.pillUnknown || '';
+            return plural(this.liveCount, this.liveI18n.pill, document.documentElement.lang);
         },
 
         // -- events ----------------------------------------------------------
@@ -203,7 +205,7 @@ export function liveIssue() {
             var what = classify(event, this._userId);
             if (!what) return;
             if (what.gone) {
-                this.markGone(what.gone === 'moved');
+                this.markGone(what.gone === 'moved-here');
                 return;
             }
             if (what.changed && !this.liveChanged) {
@@ -232,44 +234,54 @@ export function liveIssue() {
             this.showPill();
         },
 
-        markGone(moved) {
+        markGone(canReload) {
             if (this.liveGone) return;
+            var focusInside = this.focusIn('[data-testid="live-issue-changed"]') || this.focusIn('.sp-live-pill-inline');
             this.liveGone = true;
-            this.liveMoved = !!moved;
+            this.liveMoved = !!canReload;
             this.livePillShown = false;
+            if (focusInside) {
+                // The control that had the focus hides: keep it on the notice that replaces it.
+                var gone = this._root.querySelector('[data-testid="live-issue-gone"]');
+                var self = this;
+                if (gone) this.$nextTick(function () { if (self.liveGone) gone.focus({preventScroll: true}); });
+            }
             this.say(this.bannerText('[data-testid="live-issue-gone"]'));
         },
 
         showPill() {
             if (this.livePillShown) return;
             this.livePillShown = true;
-            this.say(this.i18n.pillAnnounce || '');
+            this.say(this.liveI18n.pillAnnounce || '');
+        },
+
+        focusIn(selector) {
+            var box = this._root.querySelector(selector);
+            return !!(box && box.contains(document.activeElement));
         },
 
         // -- actions ---------------------------------------------------------
 
-        activity() {
-            return document.getElementById('issue-activity');
-        },
-
         liveShowPending() {
-            var activity = this.activity();
+            var activity = document.getElementById('issue-activity');
             if (!activity) return;
             // A reply or a comment edit inside the activity would be replaced.
-            if (hasUnsavedInput(activity, this._snapshot) && !askConfirm(this.i18n.confirmActivity || '')) return;
+            if (hasUnsavedInput(activity, this._edited) && !askConfirm(this.liveI18n.confirmActivity || '')) return;
+            var focusInside = this.focusIn('.sp-live-pill-inline');
             this.livePillShown = false;
             this.liveCount = 0;
             this.liveUncertain = false;
             this._journals = new Set();
+            // The new entries are on the Activity tab: open it if another one is showing.
+            var tab = this._root.querySelector('.activity-tab[data-tab="activity"]');
+            if (tab && !tab.classList.contains('active')) tab.click();
             // The pill hides: keep the keyboard focus nearby without scrolling.
-            if (this._root.contains(document.activeElement) && document.activeElement.closest('.sp-live-pill-inline')) {
-                activity.focus({preventScroll: true});
-            }
+            if (focusInside) activity.focus({preventScroll: true});
             document.body.dispatchEvent(new CustomEvent('refresh-activity'));
         },
 
         liveReload() {
-            if (hasUnsavedInput(this._root, this._snapshot) && !askConfirm(this.i18n.confirmReload || '')) return;
+            if (hasUnsavedInput(this._root, this._edited) && !askConfirm(this.liveI18n.confirmReload || '')) return;
             window.location.reload();
         },
 
