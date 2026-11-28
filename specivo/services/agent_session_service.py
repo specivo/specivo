@@ -72,9 +72,9 @@ _CLIENT_VERSION_MAX = 50
 #: AI tools recognised by the client name of their MCP connection: a client name that
 #: starts with the tool's slug belongs to that tool ("claude-code", "codex-mcp-client",
 #: "gemini-cli-mcp-client", "cursor-vscode", "opencode").
-_TOOL_CLIENT_PREFIXES = ("claude-code", "codex", "gemini-cli", "cursor", "copilot", "opencode")
+TOOL_CLIENT_PREFIXES = ("claude-code", "codex", "gemini-cli", "cursor", "copilot", "opencode")
 #: Client names of REST callers that are agents: the AI tools and the Hermes agent.
-_AGENT_CLIENT_PREFIXES = (*_TOOL_CLIENT_PREFIXES, "hermes")
+_AGENT_CLIENT_PREFIXES = (*TOOL_CLIENT_PREFIXES, "hermes")
 
 
 def classify_client_kind(client_type: str, client: ClientInfo | None, external_id: str | None = None) -> str:
@@ -95,7 +95,7 @@ def classify_client_kind(client_type: str, client: ClientInfo | None, external_i
 def _other_tool_client(tool: str) -> ColumnElement[bool]:
     """Whether a session's client is a recognised AI tool other than *tool*."""
     name = func.lower(AgentSession.client_name)
-    others = [name.startswith(prefix) for prefix in _TOOL_CLIENT_PREFIXES if not tool.lower().startswith(prefix)]
+    others = [name.startswith(prefix) for prefix in TOOL_CLIENT_PREFIXES if not tool.lower().startswith(prefix)]
     return and_(AgentSession.client_name.is_not(None), or_(*others)) if others else false()
 
 
@@ -610,8 +610,7 @@ class AgentSessionService:
 
         Time only links usage to a session that nothing else identifies, so
         two kinds of session never match: one that carries its client's own
-        session id (it is matched by that id, as in
-        ``agent_session_usage.session_match``), and, given the usage's *tool*,
+        session id (usage with that id is booked by the id), and, given the usage's *tool*,
         one whose client is a different AI tool (a Codex run in one repository
         is not the Claude Code session working on an issue in another).
         API client windows (``client_kind = 'api'``) never match either.

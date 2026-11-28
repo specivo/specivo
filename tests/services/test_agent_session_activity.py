@@ -72,7 +72,9 @@ async def test_same_numbers_as_the_issue_block(db_session: AsyncSession, world: 
     assert (part.issue_id, part.totals) == (w.pub.id, mine.totals)
 
 
-async def test_time_matched_session(db_session: AsyncSession, world: TimelineWorld) -> None:
+async def test_activity_of_usage_without_a_session_id_belongs_to_no_session(
+    db_session: AsyncSession, world: TimelineWorld
+) -> None:
     w = world.w
     entry = (
         await db_session.execute(
@@ -81,9 +83,8 @@ async def test_time_matched_session(db_session: AsyncSession, world: TimelineWor
     ).scalar_one()
     db_session.add(activity(entry, lines_added=9))
     await db_session.commit()
-    found = await _svc.activity_for_session(db_session, w.manager, w.p, w.hidden)
-    assert found is not None and found.totals.lines_added == 9
-    # The other session has no part of it.
+    # Not the session without a client session id whose time covers it (no time overlap), nor any other.
+    assert await _svc.activity_for_session(db_session, w.manager, w.p, w.hidden) is None
     assert await _svc.activity_for_session(db_session, w.manager, w.p, w.live) is None
 
 

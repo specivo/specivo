@@ -246,12 +246,24 @@ def _statements(db: AsyncSession) -> Iterator[list[str]]:
         event.remove(engine, "before_cursor_execute", record)
 
 
+def _is_write(statement: str) -> bool:
+    text_ = statement.lstrip().upper()
+    head = text_.split()[0]
+    if head == "WITH":  # a CTE statement writes when it inserts, updates or deletes
+        return any(word in text_ for word in ("INSERT INTO ", "UPDATE ", "DELETE FROM "))
+    return head in {"INSERT", "UPDATE", "DELETE"}
+
+
 def _reads(statements: list[str]) -> list[str]:
-    return [s for s in statements if s.lstrip().upper().startswith("SELECT") and "pg_advisory_xact_lock" not in s]
+    return [
+        s
+        for s in statements
+        if s.lstrip().upper().split()[0] in {"SELECT", "WITH"} and not _is_write(s) and "pg_advisory_xact_lock" not in s
+    ]
 
 
 def _writes(statements: list[str]) -> list[str]:
-    return [s for s in statements if s.lstrip().upper().split()[0] in {"INSERT", "UPDATE", "DELETE", "WITH"}]
+    return [s for s in statements if _is_write(s)]
 
 
 async def _subagent_session(db: AsyncSession, w: World) -> dict[str, Any]:

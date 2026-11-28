@@ -11,7 +11,8 @@ under a Redis lock. A window's last activity, end and client name are not
 written to the read model live, so it rebuilds the rows of the agent windows
 active in the last :data:`REFRESH_WINDOW_SECONDS`, newest first and at most
 :data:`REFRESH_LIMIT` per run: the client session of a window that declares
-one, else the window's own "connection only" row.
+one, the client sessions a window without one is matched to by its issue
+marks, else the window's own "connection only" row.
 """
 
 from __future__ import annotations
@@ -106,6 +107,7 @@ async def refresh_active(session: AsyncSession, *, limit: int = REFRESH_LIMIT) -
 
     from specivo.core.utils import utcnow
     from specivo.models.agent_session import AgentSession
+    from specivo.models.agent_work_session import MATCH_MARKS, AgentWorkSession, AgentWorkSessionConnection
     from specivo.services.agent_work_session_service import CLIENT_KIND_AGENT, AgentWorkSessionService
 
     service = AgentWorkSessionService()
@@ -118,16 +120,35 @@ async def refresh_active(session: AsyncSession, *, limit: int = REFRESH_LIMIT) -
             .limit(limit)
         )
     ).all()
+    unnamed = [window_id for window_id, _user_id, external in windows if external is None]
+    # A window matched by marks is refreshed through the client sessions it is matched to.
+    matched: dict[int, list[str]] = {}
+    if unnamed:
+        rows = await session.execute(
+            select(AgentWorkSessionConnection.agent_session_id, AgentWorkSession.external_session_id)
+            .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionConnection.work_session_id)
+            .where(
+                AgentWorkSessionConnection.agent_session_id.in_(unnamed),
+                AgentWorkSessionConnection.match == MATCH_MARKS,
+                AgentWorkSession.external_session_id.is_not(None),
+            )
+            .order_by(AgentWorkSessionConnection.agent_session_id, AgentWorkSession.external_session_id)
+        )
+        for window_id, external in rows.all():
+            if external is not None:
+                matched.setdefault(window_id, []).append(external)
     done: set[tuple[int, str]] = set()
     built = 0
     for window_id, user_id, external in windows:
-        if external is not None and (user_id, external) in done:
+        sessions = [external] if external is not None else matched.get(window_id, [])
+        todo = [s for s in sessions if (user_id, s) not in done]
+        if sessions and not todo:
             continue
         try:
-            if external is not None:
-                done.add((user_id, external))
-                await service.rebuild(session, user_id, external)
-            else:
+            for name in todo:
+                done.add((user_id, name))
+                await service.rebuild(session, user_id, name)
+            if not sessions:
                 await service.rebuild_window(session, window_id)
             await session.commit()
         except Exception:

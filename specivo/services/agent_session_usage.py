@@ -1,13 +1,11 @@
 """The AI usage entries that belong to an agent session, as a viewer may read them.
 
-An entry belongs to a session of its own user:
-
-- when the session carries the client's session id (``external_session_id``),
-  by that id: the reporter and ``specivo_log_ai_usage`` send it with the usage;
-- otherwise by time: an entry without a client session id whose
-  ``[started_at, ended_at]`` overlaps the session's window
-  ``[started_at, ended_at or last_activity_at]``. Entries without a start time
-  are whole-day buckets and are not placed in a session this way.
+An entry belongs to a session of its own user by the client's session id
+only (``external_session_id``): the reporter and ``specivo_log_ai_usage``
+send it with the usage. A session without a client session id has no
+entries, and an entry without one belongs to no session (it stays on the AI
+usage pages). Time overlap is not used: with parallel sessions and subagents
+it attached usage to whichever window was open.
 
 Several session rows can share a client session id (a client that reconnects
 opens a new row with the same id); each of them shows the entries of that id.
@@ -20,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -43,19 +41,11 @@ class SessionUsage:
 
 def session_match() -> ColumnElement[bool]:
     """The join condition between ``AiUsageEntry`` and the ``AgentSession`` it belongs to (see module docstring)."""
-    session_end = func.coalesce(AgentSession.ended_at, AgentSession.last_activity_at)
-    by_external = and_(
+    return and_(
+        AiUsageEntry.user_id == AgentSession.user_id,
         AgentSession.external_session_id.is_not(None),
         AiUsageEntry.external_session_id == AgentSession.external_session_id,
     )
-    by_time = and_(
-        AgentSession.external_session_id.is_(None),
-        AiUsageEntry.external_session_id.is_(None),
-        AiUsageEntry.started_at.is_not(None),
-        AiUsageEntry.started_at <= session_end,
-        func.coalesce(AiUsageEntry.ended_at, AiUsageEntry.started_at) >= AgentSession.started_at,
-    )
-    return and_(AiUsageEntry.user_id == AgentSession.user_id, or_(by_external, by_time))
 
 
 async def usage_by_session(

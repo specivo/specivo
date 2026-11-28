@@ -602,7 +602,7 @@ async def test_is_active_needs_recent_activity_and_no_end(sessions_world) -> Non
     assert not _svc.is_active(w.live)
 
 
-async def test_usage_by_session_matches_by_client_id_else_by_time(db_session: AsyncSession, sessions_world) -> None:
+async def test_usage_by_session_matches_by_client_id_only(db_session: AsyncSession, sessions_world) -> None:
     from decimal import Decimal
 
     from specivo.services.agent_session_usage import session_entries, usage_by_session
@@ -612,9 +612,11 @@ async def test_usage_by_session_matches_by_client_id_else_by_time(db_session: As
     # Excluded entries are left out of the totals.
     assert usage[w.live.id].entries == 1
     assert [(m.amount, m.currency) for m in usage[w.live.id].spend] == [(Decimal("1.50"), "USD")]
-    assert usage[w.hidden.id].entries == 1
-    assert [(m.amount, m.currency) for m in usage[w.hidden.id].spend] == [(Decimal("2.00"), "USD")]
+    # A session without a client session id has no usage: an entry without one that falls in its
+    # time belongs to no session (no time overlap).
+    assert w.hidden.id not in usage
     assert w.old.id not in usage
+    assert await session_entries(db_session, w.admin, w.hidden) == ([], 0)
 
     entries, total = await session_entries(db_session, w.admin, w.live)
     assert total == 2

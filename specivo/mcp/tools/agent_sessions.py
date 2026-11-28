@@ -2,7 +2,8 @@
 
 A client names its session with its own id (for example a Hermes
 ``session_id``) and its parent's, so AI usage and client events link to the
-session by id rather than by time overlap. The tool only ever touches the
+session by id. A connection without one is tied to its client session by
+the issues it marked (``get`` shows how it is matched). The tool only ever touches the
 agent sessions of the connection it is called on (``agent_session_id_var``),
 and parents are resolved among the same account's sessions only.
 
@@ -14,12 +15,20 @@ calls on the connection are attributed to.
 
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.mcp.client_context import agent_session_id_var, record_working_issue
 from specivo.mcp.tools._common import _issue_svc, _log_tool
 from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_session import (
+    MATCH_DECLARED,
+    MATCH_MARKS,
+    MATCH_ORIGIN,
+    AgentWorkSession,
+    AgentWorkSessionConnection,
+)
 from specivo.models.issue import Issue
 from specivo.models.user import User
 from specivo.services.agent_session_service import AgentSessionService, check_external_session_id
@@ -57,8 +66,46 @@ async def _describe(session: AsyncSession, agent_session: AgentSession) -> str:
         f"issue: {await _issue_key(session, agent_session.issue_id)}",
         f"started_at: {agent_session.started_at.isoformat()}",
         f"last_activity_at: {agent_session.last_activity_at.isoformat()}",
+        *await _matched(session, agent_session),
     ]
     return "\n".join(lines)
+
+
+_MATCH_LABELS = {
+    MATCH_DECLARED: "session id declared",
+    MATCH_MARKS: "matched by issue marks",
+    MATCH_ORIGIN: "connection only (no client session matched yet)",
+}
+
+
+async def _matched(session: AsyncSession, agent_session: AgentSession) -> list[str]:
+    """One ``matched:`` line per agent session row the connection is tied to, and how (one query)."""
+    rows = (
+        await session.execute(
+            select(
+                AgentWorkSession.id,
+                AgentWorkSession.external_session_id,
+                AgentWorkSessionConnection.match,
+                AgentWorkSessionConnection.evidence,
+            )
+            .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionConnection.work_session_id)
+            .where(
+                AgentWorkSessionConnection.agent_session_id == agent_session.id,
+                AgentWorkSession.user_id == agent_session.user_id,
+            )
+            .order_by(AgentWorkSession.id)
+        )
+    ).all()
+    if not rows:
+        return ["matched: (none yet)"]
+    lines = []
+    for row_id, external, match, evidence in rows:
+        label = _MATCH_LABELS.get(match, match)
+        if match == MATCH_MARKS:
+            label += f" ({evidence} {'mark' if evidence == 1 else 'marks'})"
+        target = f" -> client session {external}" if external else ""
+        lines.append(f"matched: {label}{target} (agent session row {row_id})")
+    return lines
 
 
 async def _agent_session(

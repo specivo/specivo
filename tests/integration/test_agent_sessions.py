@@ -399,7 +399,8 @@ class TestDetailAndEvents:
             f"/api/v1/projects/{w.p.key}/agent-sessions/{w.hidden.id}/", headers=await _bearer(client, w.admin.login)
         )
         assert resp.status_code == 200, resp.text
-        assert resp.json()["usage_entry_count"] == 1
+        # The session has no client session id: usage without one that falls in its time is not its own.
+        assert resp.json()["usage_entry_count"] == 0
 
 
 class TestNoCrossProjectLeaks:

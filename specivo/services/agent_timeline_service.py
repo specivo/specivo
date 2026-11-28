@@ -565,8 +565,8 @@ class AgentTimelineService:
         """The priced usage of each block (by root key) that *user* may read in *project*.
 
         An entry belongs to a session as on the session's page
-        (``agent_session_usage.session_match``: by client session id, else by
-        time). Excluded entries are left out. Marginal spend and the
+        (``agent_session_usage.session_match``: by client session id only).
+        Excluded entries are left out. Marginal spend and the
         API-equivalent value come from ``AiSpendReportService.entry_spend``
         in the project's reporting currency, without seat cost. Blocks
         without usage are missing from the map.
