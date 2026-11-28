@@ -232,9 +232,9 @@ shown, never what was sent to a tool or what it returned. Calls the session made
 are left out, and so are calls without a project from tools that work in projects; calls of
 `specivo_whoami`, `specivo_list_projects` and `specivo_list_lookups` are shown. **Parent session** and
 **Related sessions** show only sessions you could open on this page. Below them is the AI
-usage linked to the session (the newest 20 entries): the entries reported with its client session id, or, when it has none,
-the entries of the same account whose start and end fall in the session's time. Opening a session
-is recorded in the audit log.
+usage linked to the session (the newest 20 entries): the entries reported with its client session id.
+A session without a client session id shows no usage, and usage reported without one belongs to no
+session; it is still on the AI usage pages. Opening a session is recorded in the audit log.
 
 **Started**, **Last activity** and **Ended** describe the session's connection to Specivo (its calls
 over MCP or an API key), not the agent's work: an agent often works before its first call and after

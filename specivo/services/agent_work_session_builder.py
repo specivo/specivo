@@ -10,7 +10,8 @@ One client session is ``(user_id, external_session_id)``. Its sources:
 - work activity rows with that session id, one per thread, day and issue
   segment, each anchored to one of those entries;
 - the connection windows linked to it: those that declare the id, and those
-  matched to it by issue marks; and the marks of those windows.
+  matched to it by issue marks (:func:`match_windows`); and the marks of
+  those windows.
 
 The plan is one main row (``thread`` ``None``) and one row per subagent
 thread, and the links of each row:
@@ -19,7 +20,17 @@ thread, and the links of each row:
   (``via_activity``);
 - usage entries on an issue (or on a project without an issue) that no
   thread's activity covers link the main row (``via_usage``);
-- the windows' marks link the main row (``via_mark``).
+- the windows' marks link the subagent thread active at the mark, else the
+  main row (``via_mark``).
+
+A window without a client session id is matched to client sessions by its
+issue marks (:func:`match_windows`). A mark ``(issue K, time t)`` matches a
+client session of the same account that worked on K around t: a usage entry
+of it on K that the reporter attributed from the agent's own marking calls
+(``agent_log``) whose span, widened by :data:`MARK_MATCH_SLACK_SECONDS`,
+contains t, or a work activity row of it anchored on K with a timeline
+segment within that slack of t. Matching is read side only: it decides what
+is shown together, never where usage is booked.
 
 A cleared activity record (no timeline, every count zero) names no work: a
 thread whose every record is cleared gets no row.
@@ -29,7 +40,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from specivo.core.agent_activity_ingest import LEVEL_COMMITS, LEVEL_NAMES
@@ -42,6 +53,14 @@ from specivo.models.agent_work_session import (
 )
 
 _NAME_LEVELS = frozenset({LEVEL_NAMES, LEVEL_COMMITS})
+
+#: How far (seconds) a mark may lie outside the reporter's span of the same issue and still match it.
+#: The reporter builds its issue segments from the same marking calls, read from the agent's transcript,
+#: so a mark and its segment start within seconds of each other; the slack absorbs clock skew and the
+#: second precision of the reporter's times without reaching the next task of a busy agent. Also the
+#: margin within which a subagent thread counts as active at a mark.
+MARK_MATCH_SLACK_SECONDS = 120
+MARK_MATCH_SLACK = timedelta(seconds=MARK_MATCH_SLACK_SECONDS)
 
 
 @dataclass(frozen=True)
@@ -187,9 +206,15 @@ def plan_client_session(
     windows: Sequence[WindowSource],
     marks: Sequence[MarkSource],
 ) -> SessionPlan | None:
-    """The rows and links of one client session from its sources; ``None`` when no source names it."""
+    """The rows and links of one client session from its sources; ``None`` when no source names it.
+
+    *windows* are the windows that declare the id and those matched to it by
+    marks, *marks* theirs (for a window matched to several client sessions,
+    only the marks that matched this one: :func:`marks_for`). A session
+    known only from matched windows exists too.
+    """
     declared = [w for w in windows if w.declared]
-    if not entries and not declared:
+    if not entries and not windows:
         return None
     by_id = {entry.id: entry for entry in entries}
     # A cleared record names no work, and one whose anchor is not among the entries cannot be placed.
@@ -256,7 +281,8 @@ def _main_row(
     return RowPlan(
         thread=None,
         thread_kind=THREAD_MAIN,
-        identity=IDENTITY_REPORTER if entries else IDENTITY_DECLARED,
+        # A matched window is matched by reporter data: only declaring windows alone make a declared row.
+        identity=IDENTITY_DECLARED if not entries and all(w.declared for w in windows) else IDENTITY_REPORTER,
         started_at=span[0],
         last_activity_at=span[1],
         ended_at=ended_at,
@@ -311,11 +337,142 @@ def _links(
         link = links.setdefault((None, entry.project_id, entry.issue_id), LinkPlan())
         link.via_usage = True
         link.widen(entry.first, entry.last)
+    subagents = [p for p in working if p.thread_key is not None]
     for mark in marks:
-        link = links.setdefault((None, mark.project_id, mark.issue_id), LinkPlan())
-        link.via_mark = True
-        link.widen(mark.first_marked_at, mark.last_marked_at)
+        first = _thread_at(subagents, mark.issue_id, mark.first_marked_at)
+        last = _thread_at(subagents, mark.issue_id, mark.last_marked_at)
+        if first == last:
+            spans = [(first, mark.first_marked_at, mark.last_marked_at)]
+        else:
+            spans = [
+                (first, mark.first_marked_at, mark.first_marked_at),
+                (last, mark.last_marked_at, mark.last_marked_at),
+            ]
+        for thread, start, end in spans:
+            link = links.setdefault((thread, mark.project_id, mark.issue_id), LinkPlan())
+            link.via_mark = True
+            link.widen(start, end)
     return links
+
+
+def _thread_at(subagents: Sequence[_Placed], issue_id: int, at: datetime) -> str | None:
+    """The subagent thread active at *at* (its activity covers it, within the slack), else ``None`` (main).
+
+    Several threads active at once are told apart by the issue: the one
+    whose activity there is anchored on *issue_id*, when exactly one is.
+    Otherwise the mark stays on the main row.
+    """
+    active = {p.thread_key: p for p in subagents if p.first - MARK_MATCH_SLACK <= at <= p.last + MARK_MATCH_SLACK}
+    if len(active) == 1:
+        return next(iter(active))
+    on_issue = {
+        p.thread_key
+        for p in subagents
+        if p.anchor.issue_id == issue_id and p.first - MARK_MATCH_SLACK <= at <= p.last + MARK_MATCH_SLACK
+    }
+    return next(iter(on_issue)) if len(on_issue) == 1 else None
+
+
+# ---------------------------------------------------------------------------
+# Matching windows to client sessions by marks
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MarkEvidence:
+    """One instant a window marked an issue, and one client session that worked on the issue around then."""
+
+    window_id: int
+    issue_id: int
+    at: datetime
+    external_session_id: str
+    #: The AI tool of the evidence (the usage entry's or activity row's ``tool_slug``).
+    tool_slug: str | None
+
+
+@dataclass(frozen=True)
+class WindowMatch:
+    """The client sessions one window is matched to: per session, the ``(issue, instant)`` marks that matched it."""
+
+    sessions: Mapping[str, frozenset[tuple[int, datetime]]]
+
+    def evidence(self, external_session_id: str) -> int:
+        """The number of the window's marks (issues) that matched *external_session_id*."""
+        return len({issue for issue, _at in self.sessions.get(external_session_id, frozenset())})
+
+
+def other_tool(client_name: str | None, tool_slug: str | None, tool_prefixes: Sequence[str]) -> bool:
+    """Whether a window of client *client_name* is a recognised AI tool other than *tool_slug*'s.
+
+    A Codex connection never matches a Claude Code session, whatever it marked.
+    Unknown clients and tools are not told apart.
+    """
+    if not client_name or not tool_slug:
+        return False
+    name, tool = client_name.lower(), tool_slug.lower()
+    window_tool = next((prefix for prefix in tool_prefixes if name.startswith(prefix)), None)
+    return window_tool is not None and not tool.startswith(window_tool)
+
+
+def match_windows(
+    evidence: Iterable[MarkEvidence],
+    client_names: Mapping[int, str | None],
+    tool_prefixes: Sequence[str] = (),
+) -> dict[int, WindowMatch]:
+    """Which client sessions each window is matched to, from the evidence of its marks.
+
+    A mark instant that exactly one client session explains matches that
+    session. One that two or more explain at once (two terminals on one
+    issue) matches none of them, and the window is not matched to any of
+    those sessions at all, whatever its other marks say: telling them apart
+    is not possible, and a wrong match is worse than none. A window whose
+    marks match different sessions at different times is matched to each
+    (several conversations over one connection). Evidence of another AI tool
+    than the window's client is ignored. Windows without a match are left out.
+    """
+    explained: dict[tuple[int, int, datetime], set[str]] = {}
+    for item in evidence:
+        if other_tool(client_names.get(item.window_id), item.tool_slug, tool_prefixes):
+            continue
+        explained.setdefault((item.window_id, item.issue_id, item.at), set()).add(item.external_session_id)
+    unique: dict[int, dict[str, set[tuple[int, datetime]]]] = {}
+    ambiguous: dict[int, set[str]] = {}
+    for (window_id, issue_id, at), sessions in explained.items():
+        if len(sessions) == 1:
+            unique.setdefault(window_id, {}).setdefault(next(iter(sessions)), set()).add((issue_id, at))
+        else:
+            ambiguous.setdefault(window_id, set()).update(sessions)
+    matches: dict[int, WindowMatch] = {}
+    for window_id, by_session in unique.items():
+        blocked = ambiguous.get(window_id, set())
+        kept = {s: frozenset(marks) for s, marks in by_session.items() if s not in blocked}
+        if kept:
+            matches[window_id] = WindowMatch(kept)
+    return matches
+
+
+def marks_for(
+    external_session_id: str,
+    marks: Sequence[MarkSource],
+    matches: Mapping[int, WindowMatch],
+) -> list[MarkSource]:
+    """The marks that link client session *external_session_id*.
+
+    Every mark of a declaring window and of a window matched to this session
+    alone (the window is this session's connection). Of a window matched to
+    several client sessions, only the marks that matched this one, at the
+    instants that matched it.
+    """
+    kept: list[MarkSource] = []
+    for mark in marks:
+        match = matches.get(mark.agent_session_id)
+        if match is None or set(match.sessions) == {external_session_id}:
+            kept.append(mark)
+            continue
+        instants = sorted(at for issue, at in match.sessions.get(external_session_id, ()) if issue == mark.issue_id)
+        if instants:
+            kept.append(MarkSource(mark.agent_session_id, mark.project_id, mark.issue_id, instants[0], instants[-1]))
+    return kept
 
 
 def activity_counters(row: Mapping[str, Any] | Any) -> tuple[int, ...]:

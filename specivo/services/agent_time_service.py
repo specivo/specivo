@@ -418,7 +418,7 @@ class AgentTimeService:
 
         An entry belongs to the session as on the session's page and the
         Agents tab (``agent_session_usage.session_match``: by client session
-        id, else by time). The rules are those of :meth:`for_issues`: the AI
+        id only, so a session without one has none). The rules are those of :meth:`for_issues`: the AI
         usage rules decide which entries count, entries of issues the viewer
         cannot see never do (also their own); entries without an issue count.
         So for a session that worked on one issue, and on nothing else of it,

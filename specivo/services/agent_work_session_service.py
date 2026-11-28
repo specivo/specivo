@@ -12,8 +12,12 @@ causes them, each a single statement:
 - moving an issue to another project moves its links (``issue_moved``).
 
 ``rebuild_window`` rebuilds the row and links of one unmatched window from
-the window and its marks. Building rows from reporter data (client sessions,
-subagent threads) and matching windows to them come on top of this.
+the window and its marks. ``rebuild`` builds one client session's rows from
+reporter data and the windows linked to it: those that declare its id, and
+those matched to it by issue marks (``agent_work_session_builder.match_windows``).
+A matched window's "connection only" row becomes the session's main row
+when it has none, else it goes; a window that loses its match gets its row
+back.
 """
 
 from __future__ import annotations
@@ -22,7 +26,24 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Integer, and_, case, delete, func, literal, literal_column, or_, select, true, update
+from sqlalchemy import (
+    DateTime,
+    Integer,
+    and_,
+    case,
+    cast,
+    delete,
+    exists,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    true,
+    union,
+    union_all,
+    update,
+)
 from sqlalchemy.dialects.postgresql import Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import aliased
@@ -47,17 +68,23 @@ from specivo.models.agent_work_session import (
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
 from specivo.services.agent_work_session_builder import (
+    MARK_MATCH_SLACK,
     ActivitySource,
     EntrySource,
     LinkKey,
     LinkPlan,
+    MarkEvidence,
     MarkSource,
     RowPlan,
     SessionPlan,
+    WindowMatch,
     WindowSource,
     activity_counters,
+    marks_for,
+    match_windows,
     plan_client_session,
 )
+from specivo.services.agent_work_session_rebuilds import queue_rebuild
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,6 +97,23 @@ PROJECTION_VERSION = 1
 _ID_SEQUENCE = "agent_work_sessions_id_seq"
 
 CLIENT_KIND_AGENT = "agent"
+
+#: The attribution of a usage entry the reporter took from the agent's own marking calls: the evidence
+#: a mark is matched against (``AI_USAGE_ATTRIBUTION_METHODS``).
+ATTRIBUTION_AGENT_LOG = "agent_log"
+
+
+def _tool_prefixes() -> tuple[str, ...]:
+    """The client name prefixes of the known AI tools (imported late: that module imports this one)."""
+    from specivo.services.agent_session_service import TOOL_CLIENT_PREFIXES
+
+    return TOOL_CLIENT_PREFIXES
+
+
+def _span(instants: list[datetime | None]) -> tuple[datetime, datetime] | None:
+    found = [moment for moment in instants if moment is not None]
+    return (min(found), max(found)) if found else None
+
 
 #: The issue part of the links' unique key, spelled as in the index. The ``0`` is written inline: a bound
 #: parameter would not match the index expression once PostgreSQL caches a generic plan.
@@ -91,6 +135,14 @@ async def lock_account_tree(session: AsyncSession, user_id: int) -> None:
 def _gets_connection_row(window: AgentSession) -> bool:
     """Whether *window* stands for an agent session of its own until it is matched: agent, no client id."""
     return window.client_kind == CLIENT_KIND_AGENT and window.external_session_id is None
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """A window a rebuild may match by marks, and the client sessions it is stored as matched to."""
+
+    source: WindowSource
+    stored: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -350,20 +402,32 @@ class AgentWorkSessionService:
         names any more are removed. A rebuild that finds nothing to change
         writes nothing.
 
-        The window's row is locked first (``FOR UPDATE``), which serialises
-        the rebuild with the window's tool calls and with other rebuilds.
+        The window's row is locked first (``FOR NO KEY UPDATE``), which
+        serialises the rebuild with the window's tool calls, then the
+        account's tree lock (``lock_account_tree``), which serialises it with
+        the rebuilds of client sessions that match windows to themselves.
         """
         # The window's row lock: every tool call on the window takes it too (its activity update), so a
-        # rebuild never runs between a live mark and its link, nor two rebuilds of one window at once.
+        # rebuild never runs between a live mark and its link, nor two rebuilds of one window at once. Not
+        # ``FOR UPDATE``: a client session's rebuild, holding the account lock, references the window from
+        # the rows it writes (a foreign key takes ``KEY SHARE``), and must never wait for this lock.
         window = (
             await session.execute(
                 select(AgentSession)
                 .where(AgentSession.id == agent_session_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if window is None or not _gets_connection_row(window):
+            return None
+        # Window first, then account: the order ``window_declared`` takes them in, inside a tool call.
+        await lock_account_tree(session, window.user_id)
+        return await self._rebuild_unmatched(session, window)
+
+    async def _rebuild_unmatched(self, session: AsyncSession, window: AgentSession) -> AgentWorkSession | None:
+        """``rebuild_window`` after its locks: the row and links of *window* unless something matched it."""
+        if not _gets_connection_row(window):
             return None
         matched = await session.scalar(
             select(func.count())
@@ -535,12 +599,17 @@ class AgentWorkSessionService:
         A pure function of the stored sources (``agent_work_session_builder``
         says what the rows should be): one main row and one row per subagent
         thread, keyed by the natural key so ids survive rebuilds; their links;
-        the main row's ``declared`` connections; its parent and the rows
-        below it. Rows of threads no source names any more are deleted, and
-        the whole client session's rows when nothing names it. The "connection
-        only" row of a window that now declares the id becomes the main row
-        when there is none (it keeps its id), else it is deleted. Only
-        *user_id*'s rows are read or written.
+        the main row's connections (``declared`` for the windows that declare
+        the id, ``marks`` for the windows without one that its issue marks
+        match to this session, ``agent_work_session_builder.match_windows``);
+        its parent and the rows below it. Rows of threads no source names any
+        more are deleted, and the whole client session's rows when nothing
+        names it. The "connection only" row of a window that now declares the
+        id or is matched to it becomes the main row when there is none (it
+        keeps its id), else it is deleted; a window that lost its match and
+        is matched to nothing else gets its row back. Other client sessions
+        whose matches to the same windows changed are queued for a rebuild.
+        Only *user_id*'s rows are read or written.
 
         Compares before writing: a rebuild that finds nothing to change
         writes nothing. Rebuilds of one account are serialised
@@ -548,8 +617,9 @@ class AgentWorkSessionService:
         when the client session has none.
 
         At most 8 read queries, whatever the number of threads, days and
-        windows (one more to create the main row, and one to free the rows
-        below a main row that is deleted).
+        windows (one more to create the main row, one to free the rows below
+        a main row that is deleted, and a few per window that gets its
+        "connection only" row back).
         """
         rebuild = _ClientSessionRebuild(session, user_id, external_session_id)
         return await rebuild.run()
@@ -557,6 +627,9 @@ class AgentWorkSessionService:
 
 #: ``agent_work_activities`` columns the rebuild reads as numbers (the counters), for ``cleared``.
 _ACTIVITY_COUNTERS = tuple(getattr(AgentWorkActivity, name) for name in COUNTER_COLUMNS)
+
+#: ``agent_work_session_connections.evidence`` is a ``SMALLINT``.
+_MAX_EVIDENCE = 32767
 
 #: A ``via_mark`` link marked this shortly before a rebuild began may come from a mark the rebuild did not read.
 _LIVE_MARK_MARGIN = timedelta(minutes=1)
@@ -584,23 +657,36 @@ class _ClientSessionRebuild:
         self.started = utcnow()
         await lock_account_tree(db, self.user_id)
 
-        windows = await self._windows()
+        declaring = await self._windows()
         entries = await self._entries()
         activities = await self._activities()
-        declared = [w.id for w in windows if w.declared]
-        rows = await self._rows(self._parent_refs(windows, entries), declared)
+        candidates, evidence = await self._candidates(entries, activities)
+        matches = match_windows(
+            evidence, {c.source.id: c.source.client_name for c in candidates.values()}, _tool_prefixes()
+        )
+        matched = {wid: match for wid, match in matches.items() if self.external in match.sessions}
+        self._queue_others(candidates, matches)
+        windows = declaring + [candidates[wid].source for wid in sorted(matched)]
+        declared = [w.id for w in declaring]
+        rows = await self._rows(self._parent_refs(windows, entries), declared + sorted(matched))
         session_rows = [r for r in rows if r.external_session_id == self.external]
         origin_rows = [r for r in rows if r.origin_session_id is not None]
         links = await self._links([r.id for r in session_rows + origin_rows])
         main = next((r for r in session_rows if r.thread is None), None)
         connections = await self._connections([r.id for r in ([main] if main else []) + origin_rows])
         # Marks after links: a link a live mark wrote is only ever seen together with its mark.
-        marks = await self._marks([w.id for w in windows])
+        marks = marks_for(self.external, await self._marks([w.id for w in windows]), matched)
 
         plan = plan_client_session(self.external, entries, activities, windows, marks)
         if plan is None:
+            lost = [
+                c.agent_session_id
+                for c in connections
+                if main is not None and c.work_session_id == main.id and c.match == MATCH_MARKS
+            ]
             if session_rows or origin_rows:
                 await self._drop(main, session_rows, origin_rows)
+            await self._restore_windows(lost)
             await self._finish()
             return None
 
@@ -637,24 +723,15 @@ class _ClientSessionRebuild:
         by_thread = await self._sync_subagents(main, plan, [r for r in session_rows if r.thread is not None])
         by_thread[None] = main
         await self._sync_links(plan, by_thread, links)
-        await self._sync_connections(main, plan, connections)
+        lost = await self._sync_connections(main, plan, connections, matched)
+        await self._restore_windows(lost)
         await self._finish()
         return main
 
     # -- reads -----------------------------------------------------------------------
 
     async def _windows(self) -> list[WindowSource]:
-        """The windows that declare the client session id, and those matched to it by marks (same account)."""
-        matched = (
-            select(AgentWorkSessionConnection.agent_session_id)
-            .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionConnection.work_session_id)
-            .where(
-                AgentWorkSession.user_id == self.user_id,
-                AgentWorkSession.external_session_id == self.external,
-                AgentWorkSession.thread.is_(None),
-                AgentWorkSessionConnection.match == MATCH_MARKS,
-            )
-        )
+        """The windows of the account that declare the client session id (matched ones: ``_candidates``)."""
         result = await self.db.execute(
             select(
                 AgentSession.id,
@@ -665,15 +742,12 @@ class _ClientSessionRebuild:
                 AgentSession.client_name,
                 AgentSession.client_version,
                 AgentSession.parent_external_session_id,
-            ).where(
-                AgentSession.user_id == self.user_id,
-                or_(AgentSession.external_session_id == self.external, AgentSession.id.in_(matched)),
-            )
+            ).where(AgentSession.user_id == self.user_id, AgentSession.external_session_id == self.external)
         )
         return [
             WindowSource(
                 id=w.id,
-                declared=w.external_session_id == self.external,
+                declared=True,
                 started_at=w.started_at,
                 last_activity_at=w.last_activity_at,
                 ended_at=w.ended_at,
@@ -738,6 +812,153 @@ class _ClientSessionRebuild:
             for a in result.all()
         ]
 
+    async def _candidates(
+        self, entries: list[EntrySource], activities: list[ActivitySource]
+    ) -> tuple[dict[int, _Candidate], list[MarkEvidence]]:
+        """The windows that may be matched to this client session by marks, and the evidence of their marks.
+
+        One query. Candidates are the account's agent windows without a
+        client session id whose span, widened by the slack, overlaps the
+        client session's span (from its entries and activity). For each
+        instant one of their marks was made at (first and last of each
+        mark), every client session of the account that explains it (see
+        ``agent_work_session_builder``), whatever that session is: whether a
+        mark is ambiguous depends on the others. Each candidate also carries
+        the client sessions it is stored as matched to, so a rebuild can
+        tell which other sessions' matches changed.
+        """
+        span = _span(
+            [
+                *(moment for e in entries for moment in (e.first, e.last)),
+                *(moment for a in activities for moment in (a.first, a.last)),
+            ]
+        )
+        if span is None:
+            return {}, []
+        lo, hi = span[0] - MARK_MATCH_SLACK, span[1] + MARK_MATCH_SLACK
+        stored = (
+            select(func.array_agg(AgentWorkSession.external_session_id))
+            .select_from(AgentWorkSessionConnection)
+            .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionConnection.work_session_id)
+            .where(
+                AgentWorkSessionConnection.agent_session_id == AgentSession.id,
+                AgentWorkSessionConnection.match == MATCH_MARKS,
+            )
+            .correlate(AgentSession)
+            .scalar_subquery()
+        )
+        cand = (
+            select(
+                AgentSession.id,
+                AgentSession.started_at,
+                AgentSession.last_activity_at,
+                AgentSession.ended_at,
+                AgentSession.client_name,
+                AgentSession.client_version,
+                stored.label("stored"),
+            )
+            .where(
+                AgentSession.user_id == self.user_id,
+                AgentSession.client_kind == CLIENT_KIND_AGENT,
+                AgentSession.external_session_id.is_(None),
+                AgentSession.started_at <= hi,
+                AgentSession.last_activity_at >= lo,
+            )
+            .cte("cand")
+        )
+        mark = AgentSessionMark
+        instants = union(
+            *(
+                select(mark.agent_session_id.label("window_id"), mark.issue_id.label("issue_id"), at.label("at")).join(
+                    cand, cand.c.id == mark.agent_session_id
+                )
+                for at in (mark.first_marked_at, mark.last_marked_at)
+            )
+        ).cte("instants")
+        at = instants.c.at
+        entry = aliased(AiUsageEntry)
+        by_usage = (
+            select(instants.c.window_id, instants.c.issue_id, at, entry.external_session_id, entry.tool_slug)
+            .select_from(instants)
+            .join(
+                entry,
+                and_(
+                    entry.issue_id == instants.c.issue_id,
+                    entry.user_id == self.user_id,
+                    entry.attribution_method == ATTRIBUTION_AGENT_LOG,
+                    entry.external_session_id.is_not(None),
+                    entry.started_at - MARK_MATCH_SLACK <= at,
+                    func.coalesce(entry.ended_at, entry.started_at) + MARK_MATCH_SLACK >= at,
+                ),
+            )
+        )
+        anchor = aliased(AiUsageEntry)
+        activity = aliased(AgentWorkActivity)
+        segment = func.jsonb_array_elements(activity.timeline).table_valued("value").alias("segment")
+        stamp = DateTime(timezone=True)
+        near = exists(
+            select(literal_column("1"))
+            .select_from(segment)
+            .where(
+                cast(segment.c.value.op("->>")(literal_column("0")), stamp) - MARK_MATCH_SLACK <= at,
+                cast(segment.c.value.op("->>")(literal_column("1")), stamp) + MARK_MATCH_SLACK >= at,
+            )
+        )
+        by_activity = (
+            select(instants.c.window_id, instants.c.issue_id, at, activity.external_session_id, activity.tool_slug)
+            .select_from(instants)
+            .join(anchor, and_(anchor.issue_id == instants.c.issue_id, anchor.user_id == self.user_id))
+            .join(
+                activity,
+                and_(
+                    activity.usage_entry_id == anchor.id,
+                    activity.user_id == self.user_id,
+                    activity.external_session_id.is_not(None),
+                ),
+            )
+            .where(near)
+        )
+        found = union_all(by_usage, by_activity).subquery("found")
+        result = await self.db.execute(
+            select(cand, found.c.issue_id, found.c.at, found.c.external_session_id, found.c.tool_slug)
+            .select_from(cand)
+            .outerjoin(found, found.c.window_id == cand.c.id)
+        )
+        candidates: dict[int, _Candidate] = {}
+        evidence: list[MarkEvidence] = []
+        for row in result.all():
+            if row.id not in candidates:
+                candidates[row.id] = _Candidate(
+                    source=WindowSource(
+                        id=row.id,
+                        declared=False,
+                        started_at=row.started_at,
+                        last_activity_at=row.last_activity_at,
+                        ended_at=row.ended_at,
+                        client_name=row.client_name,
+                        client_version=row.client_version,
+                        parent_external_session_id=None,
+                    ),
+                    stored=frozenset(s for s in (row.stored or ()) if s is not None),
+                )
+            if row.external_session_id is not None:
+                evidence.append(MarkEvidence(row.id, row.issue_id, row.at, row.external_session_id, row.tool_slug))
+        return candidates, evidence
+
+    def _queue_others(self, candidates: dict[int, _Candidate], matches: dict[int, WindowMatch]) -> None:
+        """Queue the rebuild of every other client session whose stored match to a candidate is no longer right.
+
+        This rebuild writes only its own session's connections; another
+        session gains or loses a window in its own rebuild, which reaches the
+        same answer (the match is a function of the window's marks and the
+        account's data, not of which session asks).
+        """
+        for window_id, candidate in candidates.items():
+            match = matches.get(window_id)
+            wanted = set(match.sessions) if match is not None else set()
+            for external in sorted((wanted ^ candidate.stored) - {self.external}):
+                queue_rebuild(self.db, self.user_id, external)
+
     def _parent_refs(self, windows: list[WindowSource], entries: list[EntrySource]) -> set[str]:
         """Every parent client session id the sources name (the plan picks one of them)."""
         refs = {w.parent_external_session_id for w in windows if w.declared and w.parent_external_session_id}
@@ -745,9 +966,9 @@ class _ClientSessionRebuild:
         refs.discard(self.external)
         return refs
 
-    async def _rows(self, parent_refs: set[str], declared: list[int]) -> list[AgentWorkSession]:
+    async def _rows(self, parent_refs: set[str], windows: list[int]) -> list[AgentWorkSession]:
         """The client session's rows, the main rows of the parents it names, the main rows naming it as parent,
-        and the "connection only" rows of the windows that declare it."""
+        and the "connection only" rows of *windows* (those that declare it or are matched to it)."""
         wanted = [
             AgentWorkSession.external_session_id == self.external,
             and_(AgentWorkSession.thread.is_(None), AgentWorkSession.parent_external_session_id == self.external),
@@ -756,8 +977,8 @@ class _ClientSessionRebuild:
             wanted.append(
                 and_(AgentWorkSession.thread.is_(None), AgentWorkSession.external_session_id.in_(sorted(parent_refs)))
             )
-        if declared:
-            wanted.append(AgentWorkSession.origin_session_id.in_(declared))
+        if windows:
+            wanted.append(AgentWorkSession.origin_session_id.in_(windows))
         result = await self.db.execute(
             select(AgentWorkSession)
             .where(AgentWorkSession.user_id == self.user_id, or_(*wanted))
@@ -1077,28 +1298,47 @@ class _ClientSessionRebuild:
                 self.changed = True
 
     async def _sync_connections(
-        self, main: AgentWorkSession, plan: SessionPlan, existing: list[AgentWorkSessionConnection]
-    ) -> None:
-        """The main row's ``declared`` connections are the declaring windows; ``marks`` ones are left alone."""
+        self,
+        main: AgentWorkSession,
+        plan: SessionPlan,
+        existing: list[AgentWorkSessionConnection],
+        matched: dict[int, WindowMatch],
+    ) -> list[int]:
+        """Make the main row's connections the declaring windows (``declared``) and the matched ones (``marks``).
+
+        Returns the windows whose ``marks`` connection was removed: they may
+        need their "connection only" row back.
+        """
+        wanted: dict[int, tuple[str, int]] = {wid: (MATCH_DECLARED, 0) for wid in plan.declared_windows}
+        for wid, match in matched.items():
+            wanted.setdefault(wid, (MATCH_MARKS, min(match.evidence(self.external), _MAX_EVIDENCE)))
         have: set[int] = set()
+        lost: list[int] = []
         for connection in existing:
             if connection.work_session_id != main.id:
                 continue  # an origin row's connection, gone with the row
-            if connection.match == MATCH_MARKS:
+            target = wanted.get(connection.agent_session_id)
+            if target is None:
+                if connection.match == MATCH_MARKS:
+                    lost.append(connection.agent_session_id)
+                await self.db.delete(connection)
+                self.changed = True
                 continue
-            if connection.agent_session_id in plan.declared_windows:
-                have.add(connection.agent_session_id)
-                if connection.match != MATCH_DECLARED:
-                    connection.match = MATCH_DECLARED
-                    self.changed = True
-                continue
-            await self.db.delete(connection)
-            self.changed = True
-        missing = sorted(plan.declared_windows - have)
+            have.add(connection.agent_session_id)
+            # A converted "connection only" row's ``origin`` connection becomes the window's match here.
+            if (connection.match, connection.evidence) != target:
+                connection.match, connection.evidence = target
+                self.changed = True
+        missing = sorted(set(wanted) - have)
         if missing:
             stmt = pg_insert(AgentWorkSessionConnection).values(
                 [
-                    {"work_session_id": main.id, "agent_session_id": window, "match": MATCH_DECLARED, "evidence": 0}
+                    {
+                        "work_session_id": main.id,
+                        "agent_session_id": window,
+                        "match": wanted[window][0],
+                        "evidence": wanted[window][1],
+                    }
                     for window in missing
                 ]
             )
@@ -1108,10 +1348,28 @@ class _ClientSessionRebuild:
                         AgentWorkSessionConnection.work_session_id,
                         AgentWorkSessionConnection.agent_session_id,
                     ],
-                    set_={"match": MATCH_DECLARED},
+                    set_={"match": stmt.excluded.match, "evidence": stmt.excluded.evidence},
                 )
             )
             self.changed = True
+        return lost
+
+    async def _restore_windows(self, window_ids: list[int]) -> None:
+        """Give each window that lost its match, and is matched to nothing else, its "connection only" row back.
+
+        Runs under the account lock this rebuild holds, so no other rebuild
+        matches the window meanwhile; the window's row itself is not locked
+        (see ``rebuild_window``).
+        """
+        if not window_ids:
+            return
+        await self.db.flush()
+        service = AgentWorkSessionService()
+        for window_id in sorted(set(window_ids)):
+            window = await self.db.get(AgentSession, window_id, populate_existing=True)
+            if window is not None and window.user_id == self.user_id:
+                await service._rebuild_unmatched(self.db, window)
+        self.changed = True
 
     async def _drop(
         self,

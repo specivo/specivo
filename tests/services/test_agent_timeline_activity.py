@@ -98,7 +98,7 @@ async def test_rows_join_the_block_by_client_session_id(db_session: AsyncSession
     assert act.axis_end >= act.timeline[-1].end
 
 
-async def test_rows_join_the_block_by_time_overlap(db_session: AsyncSession, world: TimelineWorld) -> None:
+async def test_rows_of_usage_without_a_session_id_join_no_block(db_session: AsyncSession, world: TimelineWorld) -> None:
     w = world.w
     from sqlalchemy import select
 
@@ -112,9 +112,9 @@ async def test_rows_join_the_block_by_time_overlap(db_session: AsyncSession, wor
     db_session.add(activity(entry, lines_added=9))
     await db_session.commit()
     page = await _page(db_session, w.manager, w, w.priv)
-    [block] = page.blocks
-    assert block.root.ids == [w.hidden.id]
-    assert page.activities[block.root.key].totals.lines_added == 9
+    # No time overlap: the session whose time covers the entry gets neither its activity nor its cost.
+    assert all(block.root.key not in page.activities for block in page.blocks)
+    assert all(block.root.key not in (page.costs or {}) for block in page.blocks)
 
 
 async def test_excluded_entries_leave_their_activity_out(db_session: AsyncSession, world: TimelineWorld) -> None:
