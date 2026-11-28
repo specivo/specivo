@@ -254,14 +254,19 @@ PROVIDER_PREFIXES: dict[str, str | None] = {
     "vertexai": "gemini",
     "openrouter": None,
     "litellm": None,
+    # OpenCode's bundles: Zen ("opencode/<model>") and the Go plan
+    # ("opencode-go/<model>") serve other labs' models.
+    "opencode": None,
+    "opencode-go": None,
 }
 
 #: Providers that route to other providers' models. As an explicit provider
 #: they break ties instead of restricting the match: ``openrouter`` with
 #: ``claude-sonnet-4.6`` is priced by the ``anthropic`` row. The Nous Portal
 #: serves other labs' models too, so ``nous`` is one, although it also names
-#: the provider of the Nous models' own rows.
-GATEWAY_PROVIDERS: frozenset[str] = frozenset({"openrouter", "litellm", "nous"})
+#: the provider of the Nous models' own rows. OpenCode's Zen (``opencode``) and
+#: Go (``opencode-go``) bundles serve other labs' models as well.
+GATEWAY_PROVIDERS: frozenset[str] = frozenset({"openrouter", "litellm", "nous", "opencode", "opencode-go"})
 
 #: OpenRouter routing suffixes: the same model and price, routed differently.
 #: ``-fast`` and similar name suffixes are other models and are kept.
@@ -311,6 +316,17 @@ def normalize_model_name(name: str) -> tuple[str | None, str]:
         hint = PROVIDER_PREFIXES[head] or hint
         text = rest
     return hint, text
+
+
+def model_owner(name: str) -> str | None:
+    """The provider a bare model name starts with, if any (``deepseek-v4-pro`` -> ``deepseek``).
+
+    Only the first dash-separated word counts, and only when it names a provider
+    in :data:`PROVIDER_PREFIXES`; routers name none. It breaks ties between rows
+    of several providers that serve a model under its owner's name.
+    """
+    head, dash, _rest = name.strip().lower().partition("-")
+    return PROVIDER_PREFIXES.get(head) if head and dash else None
 
 
 def model_name_variants(name: str) -> tuple[str, ...]:
