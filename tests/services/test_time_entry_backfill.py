@@ -494,3 +494,21 @@ async def test_entry_changed_after_matching_is_not_marked(db_session: AsyncSessi
 
     assert marked == 0
     assert (await _state(db_session, entry))[0] == "manual"
+
+
+async def test_chunked_statements_give_the_same_result(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backfill_module, "_VALUES_CHUNK", 1)
+    entries = []
+    for n in range(3):
+        at = T0 - timedelta(minutes=n)
+        entries.append(await _entry(db_session, world, at=at))
+        await _audit(db_session, world, at=at)
+    await _entry(db_session, world, at=T0 - timedelta(minutes=5))
+    await _entry(db_session, world, at=T0 - timedelta(minutes=5))
+    await _audit(db_session, world, at=T0 - timedelta(minutes=5))
+
+    counts = await _run(db_session, apply=True)
+
+    assert (counts.matched, counts.ambiguous, counts.marked) == (3, 2, 3)

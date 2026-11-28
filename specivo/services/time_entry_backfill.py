@@ -74,6 +74,9 @@ TIME_LOGGING_TOOLS: tuple[str, ...] = ("log_time", "timer")
 #: Audit rows per group (one transaction each).
 DEFAULT_BATCH_SIZE = 500
 
+#: Rows per VALUES list in one statement (asyncpg allows 32767 bind parameters).
+_VALUES_CHUNK = 2000
+
 
 class Outcome(StrEnum):
     """What the matcher concluded for one examined entry."""
@@ -326,6 +329,8 @@ async def _audit_page(
     if scope.end is not None:
         conditions.append(SecurityAuditLog.created_at <= scope.end + MATCH_WINDOW)
     if after is not None:
+        # The plain bound lets the (event_type, created_at) index start at the cursor; the row compare trims ties.
+        conditions.append(SecurityAuditLog.created_at >= after[0])
         conditions.append(tuple_(SecurityAuditLog.created_at, SecurityAuditLog.id) > tuple_(*after))
     rows = await session.execute(
         select(
@@ -369,18 +374,24 @@ async def _neighbours(
     session: AsyncSession, audits: Sequence[AuditFacts], scope: _Scope
 ) -> tuple[list[EntryFacts], set[int]]:
     """Every entry (any source, any date) an audit row of *audits* could pair with, and which are examined."""
-    win = values(
-        column("uid", Integer),
-        column("lo", DateTime(timezone=True)),
-        column("hi", DateTime(timezone=True)),
-        name="win",
-    ).data(_windows(audits))
-    near = (
-        select(TimeEntry.id)
-        .join(win, and_(TimeEntry.user_id == win.c.uid, TimeEntry.created_at.between(win.c.lo, win.c.hi)))
-        .scalar_subquery()
-    )
-    return await _load_entry_facts(session, [TimeEntry.id.in_(near)], scope)
+    facts: dict[int, EntryFacts] = {}
+    examined: set[int] = set()
+    windows = _windows(audits)
+    # Chunked, so one statement stays far below the driver's bind parameter limit.
+    for start in range(0, len(windows), _VALUES_CHUNK):
+        win = values(
+            column("uid", Integer),
+            column("lo", DateTime(timezone=True)),
+            column("hi", DateTime(timezone=True)),
+            name="win",
+        ).data(windows[start : start + _VALUES_CHUNK])
+        near = select(TimeEntry.id).join(
+            win, and_(TimeEntry.user_id == win.c.uid, TimeEntry.created_at.between(win.c.lo, win.c.hi))
+        )
+        chunk, chunk_examined = await _load_entry_facts(session, [TimeEntry.id.in_(near)], scope)
+        facts.update((e.id, e) for e in chunk)
+        examined |= chunk_examined
+    return list(facts.values()), examined
 
 
 async def _load_entry_facts(
@@ -470,6 +481,15 @@ async def _load_entry_facts(
 
 
 async def _mark(session: AsyncSession, entries: Sequence[EntryFacts], matches: dict[int, AuditFacts]) -> int:
+    """Mark the matches, a chunk of rows per statement (see :func:`_mark_chunk`)."""
+    items = sorted(matches.items())
+    marked = 0
+    for start in range(0, len(items), _VALUES_CHUNK):
+        marked += await _mark_chunk(session, entries, dict(items[start : start + _VALUES_CHUNK]))
+    return marked
+
+
+async def _mark_chunk(session: AsyncSession, entries: Sequence[EntryFacts], matches: dict[int, AuditFacts]) -> int:
     """Set the marker on the matched entries; returns how many were changed.
 
     The UPDATE re-checks that each entry is still unmarked and still has the

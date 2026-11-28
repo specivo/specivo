@@ -539,6 +539,11 @@ docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply
 docker compose exec api python -m specivo.cli.backfill_time_entry_source --since 2026-11-01 --until 2026-11-27
 ```
 
+The run reads one group of audit rows at a time and only the time entries created near them. On an
+instance with millions of time entries, a temporary index makes it faster:
+`CREATE INDEX CONCURRENTLY tmp_time_entries_user_created ON time_entries (user_id, created_at);`
+before the run, and `DROP INDEX CONCURRENTLY tmp_time_entries_user_created;` after it.
+
 ## Troubleshooting
 
 ### Database connection failed
