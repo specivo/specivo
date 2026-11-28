@@ -61,7 +61,7 @@
 <div class="summary-box" data-testid="time-summary">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
   {% trans hours=total_hours, count=total %}Total: %(hours)sh (%(count)s entry){% pluralize count %}Total: %(hours)sh (%(count)s entries){% endtrans %}
-  {% if people_hours and agent_hours %}
+  {% if agent_hours %}
   <span class="sp-time-split" data-testid="time-summary-split">{% trans people=people_hours, agents=agent_hours %}people %(people)sh · agents (logged) %(agents)sh{% endtrans %}</span>
   {% endif %}
 </div>

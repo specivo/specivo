@@ -102,8 +102,8 @@
 
   <div class="sp-dash-card-foot sp-dash-card-foot--split">
     <span>
-      {% if spend.managed is none %}{% trans %}All AI usage on this instance, including subscription fees no usage carries. Agent time is time logged by service accounts.{% endtrans %}
-      {% else %}{% trans count=spend.managed %}AI usage and hours of the project where you see everyone's AI usage. Agent time is time logged by service accounts.{% pluralize %}AI usage and hours of the {{ count }} projects where you see everyone's AI usage. Agent time is time logged by service accounts.{% endtrans %}{% endif %}
+      {% if spend.managed is none %}{% trans %}All AI usage on this instance, including subscription fees no usage carries. Agent time is time logged by agents: through MCP or an API key, or by service accounts.{% endtrans %}
+      {% else %}{% trans count=spend.managed %}AI usage and hours of the project where you see everyone's AI usage. Agent time is time logged by agents: through MCP or an API key, or by service accounts.{% pluralize %}AI usage and hours of the {{ count }} projects where you see everyone's AI usage. Agent time is time logged by agents: through MCP or an API key, or by service accounts.{% endtrans %}{% endif %}
       {% if spend.seat_hidden %}<span data-testid="dash-spend-seat-hidden">{% trans %}Seat cost is left out: some entries of these projects are hidden from you.{% endtrans %}</span>{% endif %}
     </span>
     {% if spend.report_url %}<a href="{{ spend.report_url | prefixed }}" data-testid="dash-spend-report">{% trans %}Full spend report{% endtrans %} &rarr;</a>{% endif %}

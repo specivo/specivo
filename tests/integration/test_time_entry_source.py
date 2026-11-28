@@ -38,7 +38,7 @@ from specivo.models.user import User
 from specivo.schemas.time_entry import TimeEntryCreate, TimeEntryUpdate
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
-from specivo.services.dashboard_service import load_scope, logged_hours
+from specivo.services.dashboard_service import activity_groups, load_scope, logged_hours
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.time_entry_service import (
     IMPORT_ORIGIN,
@@ -485,3 +485,16 @@ async def test_the_filter_form_with_empty_dates_lists_entries(
         resp = await client.get(url, params=params, cookies=_cookies(w.viewer))
         assert resp.status_code == 200, resp.text[:300]
         assert "tsr-mcp" in resp.text and "tsr-person" not in resp.text
+
+
+async def test_dashboard_feed_shows_agent_logged_time_as_an_agent_s(db_session: AsyncSession, w: World) -> None:
+    """An MCP entry whose key is gone still reads as agent work in the activity feed, apart from the person's."""
+    _add(w, db_session, w.pat, "2", comments="tsr-person")
+    _add(w, db_session, w.pat, "1.5", "mcp", comments="tsr-mcp")
+    await db_session.commit()
+    scope = await load_scope(db_session, w.viewer)
+
+    agents = [g for g in await activity_groups(db_session, scope, "agents") if g.target_key == w.issue.display_key]
+    assert [(g.is_agent, g.hours) for g in agents] == [(True, Decimal("1.50"))]
+    people = [g for g in await activity_groups(db_session, scope, "people") if g.target_key == w.issue.display_key]
+    assert [(g.is_agent, g.hours) for g in people] == [(False, Decimal("2.00"))]

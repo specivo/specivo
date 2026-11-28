@@ -46,7 +46,7 @@ from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
 from specivo.models.repository import IssueCommitLink, RepositoryCommit
-from specivo.models.time_entry import ActiveTimer, TimeEntry
+from specivo.models.time_entry import AGENT_TIME_ENTRY_SOURCES, ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
@@ -542,6 +542,8 @@ class ActivityEvent:
     text: str = ""
     hours: Decimal = Decimal(0)
     activity: str = ""
+    #: Written through an API key or MCP even when the key is gone (a time entry's ``source``).
+    via_agent: bool = False
 
 
 @dataclass
@@ -706,6 +708,7 @@ async def _time_events(
             kind="time",
             user_id=te.user_id,
             via_key=te.api_key_id,
+            via_agent=te.source in AGENT_TIME_ENTRY_SOURCES,
             target=("issue", te.issue_id or 0),
             hours=Decimal(te.hours),
             activity=te.activity.name if te.activity else "",
@@ -825,7 +828,7 @@ def _runs(events: list[ActivityEvent], groups_limit: int) -> list[_Run]:
     """Consecutive events with one (user, keyed or not, target), at most *groups_limit* runs."""
     runs: list[_Run] = []
     for event in events:
-        key = (event.user_id, event.via_key is not None, event.target)
+        key = (event.user_id, event.via_key is not None or event.via_agent, event.target)
         if runs and runs[-1][0] == key:
             runs[-1][1].append(event)
         elif len(runs) < groups_limit:
