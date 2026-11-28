@@ -52,6 +52,11 @@ LINK_ROLES = ("worked", "touched")
 
 IDENTITY_CONNECTION = "connection"
 IDENTITY_DECLARED = "declared"
+IDENTITY_REPORTER = "reporter"
+THREAD_MAIN = "main"
+THREAD_SUBAGENT = "subagent"
+MATCH_MARKS = "marks"
+ROLE_TOUCHED = "touched"
 MATCH_DECLARED = "declared"
 MATCH_ORIGIN = "origin"
 ROLE_WORKED = "worked"
@@ -146,6 +151,13 @@ class AgentWorkSession(Base, TimestampMixin):
             postgresql_where=text("id = root_id"),
         ),
         Index("ix_agent_work_sessions_parent", "parent_id"),
+        # The rows naming a client session as their parent, found when that parent's row is built.
+        Index(
+            "ix_agent_work_sessions_parent_ref",
+            "user_id",
+            "parent_external_session_id",
+            postgresql_where=text("parent_external_session_id IS NOT NULL"),
+        ),
         Index("ix_agent_work_sessions_user_recent", "user_id", text("last_activity_at DESC")),
     )
 
@@ -160,6 +172,8 @@ class AgentWorkSession(Base, TimestampMixin):
     parent_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("agent_work_sessions.id", ondelete="SET NULL"), nullable=True
     )
+    #: On a client session's main row: the parent client session its sources name, resolved or not.
+    parent_external_session_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     root_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey(

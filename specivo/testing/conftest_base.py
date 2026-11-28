@@ -262,6 +262,28 @@ def _no_notification_mail_queue():
             wait_for_hand_offs()
 
 
+@pytest.fixture(autouse=True)
+def _no_agent_session_rebuild_queue():
+    """Keep agent session rebuilds off the Celery broker (autouse where imported).
+
+    Usage and activity writes queue ``rebuild_agent_work_sessions`` after
+    commit, and the rollback fixture's ``commit()`` triggers that. The task's
+    ``apply_async`` is a ``MagicMock`` for the test (yielded, so a test can
+    read its calls after ``wait_for_hand_offs()``); the hand-off runs on a
+    thread and is awaited before the patch ends.
+    """
+    from unittest.mock import MagicMock, patch
+
+    from specivo.services.agent_work_session_rebuilds import wait_for_hand_offs
+
+    mock = MagicMock()
+    with patch("specivo.tasks.agent_sessions.rebuild_agent_work_sessions.apply_async", mock):
+        try:
+            yield mock
+        finally:
+            wait_for_hand_offs()
+
+
 @pytest.fixture
 def realtime_recorder():
     """Record live events instead of publishing them to Redis.
