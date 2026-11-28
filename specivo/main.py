@@ -120,6 +120,12 @@ async def lifespan(app: FastAPI):
         if default_lang and default_lang in get_available_locales():
             set_default_language_override(default_lang)
 
+    # Agent sessions read model built by older code (or never): queue its backfill once.
+    from specivo.services.agent_work_session_backfill import enqueue_backfill_if_behind
+
+    async with AsyncSession(bind=engine, expire_on_commit=False) as session:
+        await enqueue_backfill_if_behind(session)
+
     # Start the MCP session manager (Streamable HTTP transport needs an
     # active task group).  Must be entered before ``yield`` so it is live
     # when requests arrive, and torn down after ``yield`` on shutdown.

@@ -90,7 +90,9 @@ from specivo.services.agent_work_session_builder import (
 from specivo.services.agent_work_session_rebuilds import queue_rebuild
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from specivo.services.agent_work_session_backfill import BackfillCounts
 
 logger = logging.getLogger(__name__)
 
@@ -656,6 +658,22 @@ class AgentWorkSessionService:
         """
         rebuild = _ClientSessionRebuild(session, user_id, external_session_id)
         return await rebuild.run()
+
+    # ------------------------------------------------------------------
+    # Backfill
+    # ------------------------------------------------------------------
+
+    async def backfill(
+        self, factory: async_sessionmaker[AsyncSession], *, batch: int = 500, **options: Any
+    ) -> BackfillCounts:
+        """Build the rows of the data stored before the read model existed, *batch* items per transaction.
+
+        Safe to run again and resumable; see ``specivo.services.agent_work_session_backfill``
+        (``options``: ``user_id``, ``since``, ``restart``, ``deadline``, ``progress``).
+        """
+        from specivo.services.agent_work_session_backfill import backfill
+
+        return await backfill(factory, apply=True, batch_size=batch, **options)
 
 
 #: ``agent_work_activities`` columns the rebuild reads as numbers (the counters), for ``cleared``.

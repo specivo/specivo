@@ -13,6 +13,13 @@ active in the last :data:`REFRESH_WINDOW_SECONDS`, newest first and at most
 :data:`REFRESH_LIMIT` per run: the client session of a window that declares
 one, the client sessions a window without one is matched to by its issue
 marks, else the window's own "connection only" row.
+
+``backfill_agent_work_sessions`` builds the rows of data stored before the
+read model existed (``specivo.services.agent_work_session_backfill``). The
+application start queues it when the stored version marker is behind. Each
+run works for :data:`BACKFILL_SLICE_SECONDS` under the backfill's advisory
+lock, stores its position and queues the next run, until a run finishes and
+sets the marker.
 """
 
 from __future__ import annotations
@@ -27,7 +34,9 @@ from specivo.tasks import celery_app
 from specivo.tasks._async import run_async
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+    from specivo.services.agent_work_session_backfill import BackfillCounts
 
 logger = logging.getLogger(__name__)
 
@@ -157,3 +166,88 @@ async def refresh_active(session: AsyncSession, *, limit: int = REFRESH_LIMIT) -
             continue
         built += 1
     return built
+
+
+#: One run of the backfill task works this long, then queues the next run (a worker is never held for long).
+BACKFILL_SLICE_SECONDS = 120
+#: When another writing run holds the backfill lock (the command line), look again this much later.
+BACKFILL_BUSY_RETRY_SECONDS = 300
+
+
+@celery_app.task(ignore_result=True)
+def backfill_agent_work_sessions() -> None:
+    """Build the read model rows of stored data until the version marker is current, a slice per run."""
+    try:
+        outcome = run_async(backfill_agent_work_sessions_async())
+    except Exception:
+        logger.exception("Agent sessions backfill failed")
+        return
+    if outcome == "continue":
+        backfill_agent_work_sessions.apply_async(retry=False)
+    elif outcome == "busy":
+        backfill_agent_work_sessions.apply_async(countdown=BACKFILL_BUSY_RETRY_SECONDS, retry=False)
+
+
+async def backfill_agent_work_sessions_async(slice_seconds: float = BACKFILL_SLICE_SECONDS) -> str:
+    """One slice of the backfill on an engine of its own (see ``specivo.tasks._async``).
+
+    Returns ``"current"`` (the marker is current, nothing to do),
+    ``"finished"``, ``"continue"`` (the slice ran out of time; the cursor is
+    stored) or ``"busy"`` (another writing run holds the lock).
+    """
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from specivo.core.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    try:
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        return await run_backfill_slice(engine, factory, slice_seconds)
+    finally:
+        from specivo.services.agent_work_session_rebuilds import wait_for_hand_offs
+
+        wait_for_hand_offs()
+        await engine.dispose()
+
+
+async def run_backfill_slice(
+    engine: AsyncEngine, factory: async_sessionmaker[AsyncSession], slice_seconds: float
+) -> str:
+    """The body of :func:`backfill_agent_work_sessions_async` for a given engine (tests pass their own)."""
+    import time
+
+    from specivo.core.locks import try_advisory_lock
+    from specivo.services.agent_work_session_backfill import BACKFILL_LOCK_NAMESPACE, backfill, is_behind
+
+    async with try_advisory_lock(engine, BACKFILL_LOCK_NAMESPACE, 0) as acquired:
+        if not acquired:
+            logger.info("Agent sessions backfill: another run holds the lock, trying again later")
+            return "busy"
+        async with factory() as session:
+            behind = await is_behind(session)
+            await session.commit()
+        if not behind:
+            return "current"
+
+        async def progress(phase: str, counts: BackfillCounts) -> None:
+            _log_progress(phase, counts)
+
+        counts = await backfill(factory, apply=True, deadline=time.monotonic() + slice_seconds, progress=progress)
+    _log_progress("done" if counts.finished else "paused", counts)
+    return "finished" if counts.finished else "continue"
+
+
+def _log_progress(phase: str, counts: BackfillCounts) -> None:
+    logger.info(
+        "Agent sessions backfill (%s): %d marks, %d client sessions, %d windows, %d stale rows, "
+        "%d failed, %d rows written, %.1fs",
+        phase,
+        counts.marks,
+        counts.sessions,
+        counts.windows,
+        counts.stale,
+        counts.failed,
+        counts.rows_written,
+        counts.seconds,
+    )
