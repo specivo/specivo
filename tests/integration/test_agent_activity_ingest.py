@@ -755,3 +755,20 @@ async def test_invalid_examples_get_the_documented_answers(client: AsyncClient, 
         assert resp.status_code == 200, (name, resp.text)
         got = [error(r) for r in resp.json()["results"]]
         assert got == [(r["code"], r["field"]) for r in outcome["records"]], name
+
+
+async def test_a_push_opens_no_agent_session(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
+    from specivo.models.agent_session import AgentSession
+
+    await push_usage(client, w, "bot", usage("u-main"))
+    assert (await client.get(URL, headers=w.auth("bot"))).status_code == 200
+    assert (await client.get(URL + "/", headers=w.auth("bot"))).status_code == 200
+    [result] = await post(client, w, "bot", activity("a-nosess"))
+    assert result["status"] == "created", result
+    resp = await client.post(URL + "/", json=batch(activity("a-nosess-2")), headers=w.auth("bot"))
+    assert resp.status_code == 200, resp.text
+
+    count = await db_session.scalar(
+        select(func.count()).select_from(AgentSession).where(AgentSession.user_id == w.users["bot"].id)
+    )
+    assert count == 0

@@ -27,6 +27,9 @@ class AgentSessionOut(BaseModel):
     client_name: str | None
     client_version: str | None
     client_type: str | None
+    client_kind: Literal["agent", "api"] = Field(
+        "agent", description="agent: agent work; api: REST key use with no agent identity (curl, a script, CI)"
+    )
     external_session_id: str | None
     parent_external_session_id: str | None
     parent_session_id: int | None
@@ -36,6 +39,8 @@ class AgentSessionOut(BaseModel):
     tool_call_count: int = 0
     created_at: datetime
     updated_at: datetime
+    account_login: str | None = Field(None, description="The account's login; only in the kind=api list")
+    api_key_name: str | None = Field(None, description="The API key's name; only in the kind=api list")
 
 
 class SessionAgentTimeIssueOut(BaseModel):

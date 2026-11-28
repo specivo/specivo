@@ -50,6 +50,7 @@ from specivo.models.time_entry import AGENT_TIME_ENTRY_SOURCES, ActiveTimer, Tim
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
+from specivo.services.agent_session_service import CLIENT_KIND_AGENT
 from specivo.services.ai_spend_report_service import AiSpendReportService, SpendReport
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.issue_service import IssueService
@@ -235,6 +236,7 @@ async def issue_flags(
                 select(AgentSession.issue_id)
                 .where(
                     AgentSession.issue_id.in_(ids),
+                    AgentSession.client_kind == CLIENT_KIND_AGENT,
                     AgentSession.ended_at.is_(None),
                     AgentSession.last_activity_at >= cutoff,
                 )
@@ -322,13 +324,19 @@ async def active_sessions(
 ) -> tuple[list[ActiveSessionView], int]:
     """The agent sessions active now that the viewer may see, and their count.
 
-    Active: not ended, and last active within the session timeout.
+    Active: not ended, and last active within the session timeout. API client
+    windows (``client_kind = 'api'``: curl, scripts, CI) are not agent sessions.
 
     Newest activity first. A session's running timer is its account's timer
     when it runs on the session's issue.
     """
     cutoff = utcnow() - timedelta(seconds=get_settings().agent_session_timeout)
-    conditions = [AgentSession.ended_at.is_(None), AgentSession.last_activity_at >= cutoff, *_sessions_visible(scope)]
+    conditions = [
+        AgentSession.client_kind == CLIENT_KIND_AGENT,
+        AgentSession.ended_at.is_(None),
+        AgentSession.last_activity_at >= cutoff,
+        *_sessions_visible(scope),
+    ]
     total = (await session.execute(select(func.count()).select_from(AgentSession).where(*conditions))).scalar_one()
     if not total:
         return [], 0

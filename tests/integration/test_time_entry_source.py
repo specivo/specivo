@@ -199,6 +199,8 @@ async def test_rest_with_an_api_key_is_api_with_the_key_and_the_session(
     assert entry.source == "api" and entry.api_key_id == w.api_key_id
     session_row = await db_session.get(AgentSession, entry.agent_session_id)
     assert session_row is not None and session_row.api_key_id == w.api_key_id
+    # A script is an API client, not an agent: its window is hidden from the agent lists, the entry keeps it.
+    assert session_row.client_kind == "api"
 
     # A background call opens no agent session; the entry still records the key.
     resp = await _create(client, {**_key(w), "X-Agent-Background": "1"}, w)

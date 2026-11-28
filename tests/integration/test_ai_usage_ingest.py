@@ -1776,3 +1776,41 @@ async def test_invalid_examples_get_the_documented_answers(client: AsyncClient, 
         assert [(r["error"]["code"], r["error"]["field"]) for r in results] == [
             (o["code"], o["field"]) for o in outcome["records"]
         ], name
+
+
+# ---------------------------------------------------------------------------
+# A push is no agent work: it opens no agent session
+# ---------------------------------------------------------------------------
+
+
+async def test_a_push_opens_no_agent_session_and_is_still_audited(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    for url in (URL, URL + "/"):
+        assert (await client.get(url, headers={**w.auth("bot"), "User-Agent": "ai-usage-reporter/0.9.0"})).status_code
+    resp = await client.post(
+        URL + "/",
+        json=batch(record("k-nosess", on_behalf_of="ingx-teammate", attribution={"issue_ref": "INGX-3"})),
+        headers={**w.auth("bot"), "User-Agent": "ai-usage-reporter/0.9.0"},
+    )
+    assert resp.status_code == 200, resp.text
+    [result] = resp.json()["results"]
+    assert result["status"] == "created"
+    [pushed] = await post(client, w, "bot", record("k-nosess-2", attribution={"issue_ref": "INGX-3"}))
+    assert pushed["status"] == "created"
+
+    rows = (await db_session.execute(select(AgentSession).where(AgentSession.user_id == w.users["bot"].id))).all()
+    assert rows == []
+    [event] = (
+        (
+            await db_session.execute(
+                select(SecurityAuditLog).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED_FOR_OTHER.value
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert event.agent_session_id is None
+    assert event.user_id == w.users["bot"].id

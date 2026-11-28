@@ -18,6 +18,8 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.services.agent_session_service import (
+    CLIENT_KIND_AGENT,
+    CLIENT_KIND_API,
     CLIENT_TYPE_MCP,
     CLIENT_TYPE_REST,
     CLIENT_TYPE_WEBHOOK,
@@ -25,6 +27,7 @@ from specivo.services.agent_session_service import (
     LINEAGE_MAX_DEPTH,
     AgentSessionService,
     ClientInfo,
+    classify_client_kind,
 )
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
@@ -674,3 +677,120 @@ async def test_clear_issue(db_session: AsyncSession, world: World) -> None:
 
     assert await _svc.clear_issue(db_session, s.id, world.agent) == world.issue.id
     assert s.issue_id is None
+
+
+# ---------------------------------------------------------------------------
+# MCP and REST never share a row; client kind (agent or API client)
+# ---------------------------------------------------------------------------
+
+
+async def test_mcp_call_without_a_connection_never_joins_the_keys_rest_row(
+    db_session: AsyncSession, world: World
+) -> None:
+    rest = await _svc.get_or_create_session(
+        db_session, world.key.id, world.agent.id, user_agent="ai-usage-reporter/0.9"
+    )
+    mcp = await _svc.get_or_create_session(
+        db_session, world.key.id, world.agent.id, client=ClientInfo("claude-code", "2.1.0"), client_type=CLIENT_TYPE_MCP
+    )
+    mcp_again = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, client_type=CLIENT_TYPE_MCP)
+    rest_again = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, user_agent="curl/8")
+
+    assert mcp.id != rest.id
+    assert mcp_again.id == mcp.id
+    assert rest_again.id == rest.id
+    assert (mcp.client_type, mcp.client_name, mcp.client_kind) == (CLIENT_TYPE_MCP, "claude-code", CLIENT_KIND_AGENT)
+    assert (rest.client_type, rest.client_name) == (CLIENT_TYPE_REST, "ai-usage-reporter")
+
+
+async def test_rest_call_never_joins_a_connectionless_mcp_row(db_session: AsyncSession, world: World) -> None:
+    mcp = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, client_type=CLIENT_TYPE_MCP)
+    rest = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, user_agent="curl/8")
+    assert rest.id != mcp.id
+    assert rest.client_type == CLIENT_TYPE_REST
+
+
+@pytest.mark.parametrize(
+    ("client_type", "client", "external_id", "expected"),
+    [
+        (CLIENT_TYPE_MCP, None, None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_MCP, ClientInfo("curl"), None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_WEBHOOK, None, None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("curl", "8.5"), "client-sess-1", CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("claude-code", "2.1.0"), None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("Codex-MCP-Client"), None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("gemini-cli-mcp-client"), None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("cursor-vscode"), None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("copilot"), None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("opencode"), None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("hermes-agent", "1.2"), None, CLIENT_KIND_AGENT),
+        (CLIENT_TYPE_REST, ClientInfo("curl", "8.5"), None, CLIENT_KIND_API),
+        (CLIENT_TYPE_REST, ClientInfo("python-httpx", "0.28.1"), None, CLIENT_KIND_API),
+        (CLIENT_TYPE_REST, ClientInfo("ai-usage-reporter", "0.9.0"), None, CLIENT_KIND_API),
+        (CLIENT_TYPE_REST, None, None, CLIENT_KIND_API),
+    ],
+)
+async def test_classify_client_kind(
+    client_type: str, client: ClientInfo | None, external_id: str | None, expected: str
+) -> None:
+    assert classify_client_kind(client_type, client, external_id) == expected
+
+
+async def test_rest_windows_are_classified_when_created(db_session: AsyncSession, world: World) -> None:
+    curl = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, user_agent="curl/8.5")
+    named = await _svc.get_or_create_session(
+        db_session, world.other_key.id, world.other.id, user_agent="python-httpx/0.28", external_id="client-sess-9"
+    )
+    mcp = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, connection="conn-a")
+
+    assert curl.client_kind == CLIENT_KIND_API
+    assert named.client_kind == CLIENT_KIND_AGENT
+    assert mcp.client_kind == CLIENT_KIND_AGENT
+
+
+async def test_an_api_window_is_raised_by_a_client_session_id_and_never_lowered(
+    db_session: AsyncSession, world: World
+) -> None:
+    row = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, user_agent="curl/8.5")
+    assert row.client_kind == CLIENT_KIND_API
+
+    assert await _svc.set_external(db_session, row.id, world.agent, "client-sess-2", None) is True
+    assert row.client_kind == CLIENT_KIND_AGENT
+
+    # Later calls of the same client session keep it an agent window.
+    again = await _svc.get_or_create_session(
+        db_session, world.key.id, world.agent.id, user_agent="curl/8.5", external_id="client-sess-2"
+    )
+    assert again.id == row.id
+    assert again.client_kind == CLIENT_KIND_AGENT
+
+
+async def test_a_nameless_api_window_is_raised_by_an_ai_tool_client(db_session: AsyncSession, world: World) -> None:
+    row = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id)
+    assert row.client_kind == CLIENT_KIND_API
+
+    again = await _svc.get_or_create_session(db_session, world.key.id, world.agent.id, user_agent="claude-code/2.1.0")
+    assert again.id == row.id
+    assert again.client_kind == CLIENT_KIND_AGENT
+
+
+async def test_client_kind_outside_the_known_values_is_refused_by_the_database(
+    db_session: AsyncSession, world: World
+) -> None:
+    row = AgentSession(api_key_id=world.key.id, user_id=world.agent.id, client_type="rest", client_kind="robot")
+    savepoint = await db_session.begin_nested()
+    db_session.add(row)
+    with pytest.raises(IntegrityError):
+        await db_session.flush()
+    await savepoint.rollback()
+
+
+async def test_issue_for_skips_api_client_windows(db_session: AsyncSession, world: World) -> None:
+    s = await _window(db_session, world, 0, 60, world.issue)
+    s.client_kind = CLIENT_KIND_API
+    await db_session.flush()
+    assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20)) is None
+
+    s.client_kind = CLIENT_KIND_AGENT
+    await db_session.flush()
+    assert await _svc.issue_for(db_session, world.agent.id, _at(10), _at(20)) == world.issue.id

@@ -77,17 +77,38 @@ MAX_ROUTES_PER_ROW = 50
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _READ_METHODS = frozenset({"GET", "HEAD"})
 
+#: Route templates of the batch ingest endpoints (with and without the trailing slash).
+INGEST_ROUTES: frozenset[str] = frozenset(
+    {
+        "/api/v1/ai-usage/ingest",
+        "/api/v1/ai-usage/ingest/",
+        "/api/v1/agent-activity/ingest",
+        "/api/v1/agent-activity/ingest/",
+    }
+)
+
 #: ``(method, route template)`` of the endpoints that audit themselves once per batch.
 SELF_AUDITED_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
-        ("POST", "/api/v1/ai-usage/ingest"),
-        ("POST", "/api/v1/ai-usage/ingest/"),
-        ("POST", "/api/v1/agent-activity/ingest"),
-        ("POST", "/api/v1/agent-activity/ingest/"),
+        *(("POST", template) for template in INGEST_ROUTES),
         ("POST", "/api/v1/hermes/events/{token}"),
         ("POST", "/api/v1/hermes/events/{token}/"),
     }
 )
+
+#: Methods of an ingest endpoint: the batch push and its discovery read.
+_INGEST_METHODS = frozenset({"POST", "GET", "HEAD"})
+
+
+def is_ingest_call(scope: Scope) -> bool:
+    """Whether a request is a batch push to an ingest endpoint, or its discovery ``GET``.
+
+    A reporter pushing usage or activity is no agent work: such a call opens or
+    extends no agent session (``specivo.core.security._track_agent_session``).
+    The pushes audit themselves per batch (:data:`SELF_AUDITED_ROUTES`).
+    """
+    return scope.get("method") in _INGEST_METHODS and route_template(scope) in INGEST_ROUTES
+
 
 #: Path parameters named like these hold a secret or a login handle; they are never stored.
 _NEVER_STORED_PARAMS = frozenset({"token", "session_id"})

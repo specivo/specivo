@@ -38,7 +38,12 @@ from specivo.models.agent_session import AgentSession
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
+from specivo.services.agent_session_service import (
+    CLIENT_KIND_API,
+    PROJECT_FREE_TOOLS,
+    AgentSessionService,
+    ApiClientWindow,
+)
 from specivo.services.agent_session_usage import SessionUsage, session_entries, usage_by_session
 from specivo.services.agent_time_service import AgentTimeService, AgentTotals, SessionAgentTime
 from specivo.services.agent_timeline_service import AgentTimelineService
@@ -394,26 +399,45 @@ async def agent_session_list(
     account: str = "",
     issue: str = "",
     active: str = "",
+    kind: str = "",
     page: str = "",
     per_page: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """The project's agent sessions, most recently active first, with filters and pagination."""
+    """The project's agent sessions, most recently active first, with filters and pagination.
+
+    ``kind=api`` lists the project's API client windows instead (REST key use
+    with no agent identity), for readers with ``manage_project``; others get
+    an empty list.
+    """
     paging = paging_from_text(page, per_page, default=DEFAULT_PAGE_LIMIT, sizes=_PAGE_SIZES)
     account, issue = account.strip()[:100], issue.strip()[:50]
     active_value = _parse_active(active)
+    api_kind = kind == CLIENT_KIND_API
+    can_inspect = await _can_manage(db, user, project)
     filters = await _sessions.filters_for(
         db, project.id, user, account=account or None, issue_ref=issue or None, active=active_value
     )
     sessions: list[AgentSession] = []
+    api_rows: list[dict[str, Any]] = []
     total = 0
-    if filters is not None:
+    if filters is not None and not api_kind:
         sessions, total = await _sessions.list_for_project(
             db, project.id, user, filters, offset=paging.offset, limit=paging.limit
         )
+    elif filters is not None and can_inspect:
+        windows, total = await _sessions.list_api_clients(
+            db, project.id, filters, offset=paging.offset, limit=paging.limit
+        )
+        api_rows = [_api_client_row(w) for w in windows]
     query = {
         k: v
-        for k, v in (("account", account), ("issue", issue), ("active", active if active_value is not None else ""))
+        for k, v in (
+            ("account", account),
+            ("issue", issue),
+            ("active", active if active_value is not None else ""),
+            ("kind", CLIENT_KIND_API if api_kind else ""),
+        )
         if v
     }
     return get_templates().TemplateResponse(
@@ -425,13 +449,38 @@ async def agent_session_list(
             "active_project": project,
             "project": project,
             "rows": await _session_rows(db, user, project, sessions),
+            "api_rows": api_rows,
+            "api_kind": api_kind,
             "total": total,
             "paging": paging,
-            "filters": {"account": account, "issue": issue, "active": active if active_value is not None else ""},
+            "filters": {
+                "account": account,
+                "issue": issue,
+                "active": active if active_value is not None else "",
+                "kind": CLIENT_KIND_API if api_kind else "",
+            },
             "page_query": urlencode(query),
-            "can_inspect": await _can_manage(db, user, project),
+            "can_inspect": can_inspect,
         },
     )
+
+
+def _api_client_row(window: ApiClientWindow) -> dict[str, Any]:
+    """An API client window as the list shows it: account, key, client, calls, first and last use."""
+    s = window.session
+    return {
+        "id": s.id,
+        "account_login": window.account_login,
+        "account_name": window.account_name,
+        "service_account": window.is_service_account,
+        "api_key_name": window.api_key_name or "",
+        "client": _client_label(s),
+        "tool_calls": s.tool_call_count,
+        "started_at": s.started_at,
+        "last_activity_at": s.last_activity_at,
+        "ended_at": s.ended_at,
+        "active": _sessions.is_active(s),
+    }
 
 
 @router.get("/projects/{project_key}/agent-sessions/{session_id}/", response_class=HTMLResponse)

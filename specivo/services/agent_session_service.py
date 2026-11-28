@@ -46,6 +46,11 @@ CLIENT_TYPE_REST = "rest"
 CLIENT_TYPE_WEBHOOK = "webhook"
 CLIENT_TYPES = (CLIENT_TYPE_MCP, CLIENT_TYPE_REST, CLIENT_TYPE_WEBHOOK)
 
+#: What a window is: agent work, or other use of an API key (curl, a script, CI).
+CLIENT_KIND_AGENT = "agent"
+CLIENT_KIND_API = "api"
+CLIENT_KINDS = (CLIENT_KIND_AGENT, CLIENT_KIND_API)
+
 #: A client's own session id: opaque, never parsed, only checked against this shape.
 EXTERNAL_SESSION_ID_MAX = 200
 _EXTERNAL_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
@@ -67,6 +72,23 @@ _CLIENT_VERSION_MAX = 50
 #: starts with the tool's slug belongs to that tool ("claude-code", "codex-mcp-client",
 #: "gemini-cli-mcp-client", "cursor-vscode", "opencode").
 _TOOL_CLIENT_PREFIXES = ("claude-code", "codex", "gemini-cli", "cursor", "copilot", "opencode")
+#: Client names of REST callers that are agents: the AI tools and the Hermes agent.
+_AGENT_CLIENT_PREFIXES = (*_TOOL_CLIENT_PREFIXES, "hermes")
+
+
+def classify_client_kind(client_type: str, client: ClientInfo | None, external_id: str | None = None) -> str:
+    """The ``client_kind`` of a new window: ``agent`` unless it is REST key use with no agent identity.
+
+    MCP and webhook windows are agents. A REST window is one when it names a
+    client session id (``X-Agent-Session-Id``) or its client name starts with
+    the slug of a known AI tool (or ``hermes``); any other REST window
+    (curl, ``python-httpx``, CI, a script) is ``api``.
+    """
+    if client_type != CLIENT_TYPE_REST or external_id:
+        return CLIENT_KIND_AGENT
+    if client is not None and client.name.lower().startswith(_AGENT_CLIENT_PREFIXES):
+        return CLIENT_KIND_AGENT
+    return CLIENT_KIND_API
 
 
 def _other_tool_client(tool: str) -> ColumnElement[bool]:
@@ -151,6 +173,17 @@ class AgentSessionFilters:
     external_session_id: str | None = None
 
 
+@dataclass(frozen=True)
+class ApiClientWindow:
+    """A window of REST key use without an agent identity (``client_kind = 'api'``), as a manager sees it."""
+
+    session: AgentSession
+    account_login: str
+    account_name: str
+    is_service_account: bool
+    api_key_name: str | None
+
+
 class AgentSessionService:
     """Stateless service for agent session management."""
 
@@ -192,19 +225,28 @@ class AgentSessionService:
 
         *client_type* is recorded on a new session (``mcp`` for an MCP tool
         call, ``rest`` for a plain REST call); without it a session with a
-        connection is ``mcp``, one without is ``rest``.
+        connection is ``mcp``, one without is ``rest``. The current row must
+        have the same client type, so an MCP call without a transport session
+        id gets an ``mcp`` row of its own (per key) and never joins the key's
+        REST row, nor a REST call an MCP row.
+
+        A new row's ``client_kind`` comes from ``classify_client_kind``. A REST
+        row of kind ``api`` that has no client yet is raised to ``agent`` when
+        the client a later call brings is a known AI tool; it is never lowered.
         """
         now = utcnow()
         client = client or parse_user_agent(user_agent)
         conn_hash = connection_hash(connection) if connection else None
         if external_id is not None and conn_hash is None:
             return await self._rest_in_client_session(session, api_key_id, user_id, client, external_id)
+        kind_of_call = client_type or (CLIENT_TYPE_MCP if conn_hash is not None else CLIENT_TYPE_REST)
 
-        # The most recent session of this connection, or of the key's plain REST calls.
+        # The most recent session of this connection, or of the key's plain calls of this client type.
         stmt = (
             select(AgentSession)
             .where(
                 AgentSession.api_key_id == api_key_id,
+                AgentSession.client_type == kind_of_call,
                 AgentSession.connection_hash == conn_hash
                 if conn_hash is not None
                 else and_(AgentSession.connection_hash.is_(None), AgentSession.external_session_id.is_(None)),
@@ -222,6 +264,8 @@ class AgentSessionService:
                 if existing.client_name is None and client is not None:
                     existing.client_name = client.name
                     existing.client_version = client.version
+                    if classify_client_kind(kind_of_call, client) == CLIENT_KIND_AGENT:
+                        existing.client_kind = CLIENT_KIND_AGENT
                 await session.flush()
                 return existing
 
@@ -229,7 +273,8 @@ class AgentSessionService:
             api_key_id=api_key_id,
             user_id=user_id,
             connection_hash=conn_hash,
-            client_type=client_type or (CLIENT_TYPE_MCP if conn_hash is not None else CLIENT_TYPE_REST),
+            client_type=kind_of_call,
+            client_kind=classify_client_kind(kind_of_call, client),
             client_name=client.name if client else None,
             client_version=client.version if client else None,
             started_at=now,
@@ -269,6 +314,8 @@ class AgentSessionService:
         ).scalar_one_or_none()
         if existing is not None:
             existing.last_activity_at = now
+            # It carries the client's session id: agent work, whatever opened it.
+            existing.client_kind = CLIENT_KIND_AGENT
             await session.flush()
             return existing
         row = AgentSession(
@@ -276,6 +323,7 @@ class AgentSessionService:
             user_id=user_id,
             connection_hash=None,
             client_type=CLIENT_TYPE_REST,
+            client_kind=CLIENT_KIND_AGENT,
             client_name=client.name if client else None,
             client_version=client.version if client else None,
             external_session_id=external_id,
@@ -404,6 +452,7 @@ class AgentSessionService:
             webhook.api_key_id = current.api_key_id
             webhook.connection_hash = current.connection_hash
             webhook.client_type = current.client_type
+            webhook.client_kind = CLIENT_KIND_AGENT
             webhook.client_name = current.client_name or webhook.client_name
             webhook.client_version = current.client_version or webhook.client_version
             webhook.last_activity_at = now
@@ -414,6 +463,7 @@ class AgentSessionService:
             user_id=user.id,
             connection_hash=current.connection_hash,
             client_type=current.client_type,
+            client_kind=CLIENT_KIND_AGENT,
             client_name=current.client_name,
             client_version=current.client_version,
             started_at=now,
@@ -497,6 +547,7 @@ class AgentSessionService:
         ``agent_session_usage.session_match``), and, given the usage's *tool*,
         one whose client is a different AI tool (a Codex run in one repository
         is not the Claude Code session working on an issue in another).
+        API client windows (``client_kind = 'api'``) never match either.
         """
         if ended_at < started_at:
             started_at, ended_at = ended_at, started_at
@@ -505,6 +556,7 @@ class AgentSessionService:
         )
         conditions: list[ColumnElement[bool]] = [
             AgentSession.user_id == user_id,
+            AgentSession.client_kind == CLIENT_KIND_AGENT,
             AgentSession.issue_id.is_not(None),
             AgentSession.external_session_id.is_(None),
             AgentSession.started_at <= ended_at,
@@ -563,6 +615,10 @@ class AgentSessionService:
         changed = False
         if new_external != old_external:
             agent_session.external_session_id = new_external
+            changed = True
+        if new_external is not None and agent_session.client_kind != CLIENT_KIND_AGENT:
+            # A client session id is an agent identity: the window is raised, never lowered.
+            agent_session.client_kind = CLIENT_KIND_AGENT
             changed = True
         if new_parent != agent_session.parent_external_session_id:
             agent_session.parent_external_session_id = new_parent
@@ -827,7 +883,8 @@ class AgentSessionService:
         project (directly or through a group). A session tied to an issue is
         the project's only when that issue is in the project and *user* may
         see it, as in the issue list, so nothing about other projects or
-        hidden issues is revealed.
+        hidden issues is revealed. API client windows (``client_kind = 'api'``)
+        are never agent sessions; ``list_api_clients`` lists them.
         """
         from specivo.models.issue import Issue
         from specivo.models.member import Member
@@ -848,6 +905,7 @@ class AgentSessionService:
         if visibility is not None:
             visible_issues = visible_issues.where(visibility)
         return [
+            AgentSession.client_kind == CLIENT_KIND_AGENT,
             account_is_member,
             or_(AgentSession.issue_id.is_(None), AgentSession.issue_id.in_(visible_issues)),
         ]
@@ -894,6 +952,66 @@ class AgentSessionService:
         )
         result = await session.execute(stmt)
         return list(result.scalars().all()), int(total)
+
+    async def list_api_clients(
+        self,
+        session: AsyncSession,
+        project_id: int,
+        filters: AgentSessionFilters | None = None,
+        offset: int = 0,
+        limit: int = 25,
+    ) -> tuple[list[ApiClientWindow], int]:
+        """List the project's API client windows (``client_kind = 'api'``), most recently active first.
+
+        A window is the project's when the security audit log has a row of it
+        in the project. Callers check ``manage_project`` first: the rows name
+        accounts and API keys. Of *filters*, the account and the active state
+        apply; API client windows name no issue and carry no client session id.
+        Returns ``(page, total)``.
+        """
+        from specivo.models.auth import ApiKey
+        from specivo.models.security_audit import SecurityAuditLog
+        from specivo.models.user import User as UserModel
+
+        in_project = (
+            select(SecurityAuditLog.id)
+            .where(SecurityAuditLog.agent_session_id == AgentSession.id, SecurityAuditLog.project_id == project_id)
+            .exists()
+        )
+        conditions: list[ColumnElement[bool]] = [AgentSession.client_kind == CLIENT_KIND_API, in_project]
+        filters = filters or AgentSessionFilters()
+        if filters.user_id is not None:
+            conditions.append(AgentSession.user_id == filters.user_id)
+        if filters.issue_id is not None or filters.external_session_id is not None:
+            return [], 0
+        if filters.active is not None:
+            since = utcnow() - timedelta(seconds=_get_session_timeout())
+            open_now = and_(AgentSession.ended_at.is_(None), AgentSession.last_activity_at >= since)
+            conditions.append(open_now if filters.active else not_(open_now))
+
+        total = await session.scalar(select(func.count()).select_from(AgentSession).where(*conditions)) or 0
+        if not total:
+            return [], 0
+        stmt = (
+            select(AgentSession, UserModel.login, UserModel.display_name, UserModel.is_service_account, ApiKey.name)
+            .join(UserModel, UserModel.id == AgentSession.user_id)
+            .outerjoin(ApiKey, ApiKey.id == AgentSession.api_key_id)
+            .where(*conditions)
+            .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = (await session.execute(stmt)).all()
+        return [
+            ApiClientWindow(
+                session=row,
+                account_login=login,
+                account_name=display_name or login,
+                is_service_account=bool(is_service_account),
+                api_key_name=key_name,
+            )
+            for row, login, display_name, is_service_account, key_name in rows
+        ], int(total)
 
     async def get_for_project(
         self, session: AsyncSession, project_id: int, agent_session_id: int, user: User
