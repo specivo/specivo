@@ -51,6 +51,11 @@ see:
   whether the plans pay off.
 - **Entries**: how many entries are counted, and how many excluded entries are left out.
 
+An entry of cost type *Subscription* has no cost of its own, because the plan's fee is paid anyway.
+Its spend here is zero, and its API-equivalent value shows what the same usage would have cost at
+API prices. The [spend report](ai-spend-reports.md#how-subscriptions-are-shown) shares each plan's
+fee out over the usage it covered, as seat cost.
+
 Amounts are shown in the project's [reporting currency](../install/currencies.md#reporting-currency).
 Amounts in other currencies are converted with the [exchange rate](../install/exchange-rates.md) of
 the day of the usage. An amount with no usable rate is never dropped and never counted as zero: it
@@ -177,7 +182,7 @@ usage. On My AI usage you choose the project, or leave it **unassigned**.
 | **Provider** | Optional. Leave it empty to use the tool's provider. |
 | **Day (UTC)** | The day of the usage. |
 | **Input tokens**, **Output tokens** | The token counts. Cache, reasoning and request counts are under **Cache, reasoning and requests**. |
-| **Cost type** | **Automatic** counts usage of a tool one of your [AI subscriptions](../install/ai-subscriptions.md) covers as *Subscription*, and anything else as *Unknown*. Or choose *Subscription*, *API (pay per use)*, *Local model* or *Free*. |
+| **Cost type** | **Automatic** takes the default cost type of the [billing account](../install/ai-billing-accounts.md) the usage is paid through, counts usage of a tool one of your [AI subscriptions](../install/ai-subscriptions.md) covers as *Subscription*, and anything else as *Unknown*. Or choose *Subscription*, *API (pay per use)*, *Local model* or *Free*. |
 | **Known cost** | Optional. What the provider billed, in any active currency. It becomes the spend of pay-per-use usage; without it the spend is computed from the price table. |
 | **Comments** | Optional. |
 
