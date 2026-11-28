@@ -1219,8 +1219,8 @@ def user_audit_link(target: User, at: datetime, viewer: User, *, category: Audit
     """The audit log link of an account's last sign-in or API call.
 
     Filtered by the account's login and *category* (none: every event of the account), from an
-    hour before *at* in the viewer's timezone, so the entry is in view when the page opens. Built from ``_AUDIT_FILTER_KEYS``
-    like every link of the viewer.
+    hour before *at* in the viewer's timezone, so the entry is in view when the page opens.
+    Built from ``_AUDIT_FILTER_KEYS`` like every link of the viewer.
     """
     # Subtract in UTC, then show in the viewer's zone: a DST change must not shift the hour.
     start = (at - timedelta(hours=1)).astimezone(_viewer_zone(viewer))
