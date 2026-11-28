@@ -1,4 +1,5 @@
-"""E2E: the Agents tab of an issue, opened from the issue page, and its block at the mobile viewport.
+"""E2E: the Agents tab of an issue, opened from the issue page, its block at the mobile viewport, and the
+work activity on the session page.
 
 The session is real: a service account calls the REST API with its key, which
 opens a session; the session is then put on the issue and given one tool-call
@@ -11,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import asyncpg
@@ -235,6 +237,115 @@ def test_work_activity_fits_on_mobile(responsive_page: Page, viewport_name: str,
     responsive_page.goto(f"/issue/{activity_issue['issue_key']}/agents/")
     work = responsive_page.get_by_test_id("agent-activity")
     expect(work).to_be_visible()
+    work.get_by_test_id("activity-spans").locator(":scope > summary").click()
+    for width in (375, 390):
+        responsive_page.set_viewport_size({"width": width, "height": 844})
+        assert responsive_page.evaluate(
+            "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2"
+        ), f"horizontal overflow at {width} px"
+
+
+@pytest.fixture
+def split_issue(activity_issue: dict, api_client: httpx.Client, e2e_server: str) -> dict:
+    """The same session with usage and work activity on a second issue too, as one run on two issues."""
+    from datetime import UTC, datetime
+
+    second = create_issue(api_client, activity_issue["key"], "Otter census follow-up")
+    client_session = f"otter-{activity_issue['session_id']}"
+    day = datetime.now(UTC).date().isoformat()
+    headers = {"Authorization": f"Bearer {activity_issue['raw_key']}"}
+    usage_key = f"e2e-usage-2-{client_session}"
+    resp = httpx.post(
+        f"{e2e_server}/api/v1/ai-usage/ingest",
+        headers=headers,
+        json={
+            "schema": "specivo.ai-usage.v1",
+            "client": {"name": "ai-usage-reporter"},
+            "records": [
+                {
+                    "idempotency_key": usage_key,
+                    "tool": "claude-code",
+                    "model": "claude-sonnet-4-5",
+                    "session_id": client_session,
+                    "usage_date": day,
+                    "tokens": {"input": 50, "output": 10},
+                    "project_key": activity_issue["key"],
+                    "issue_ref": second["key"],
+                }
+            ],
+        },
+        timeout=10,
+    )
+    assert resp.status_code == 200, resp.text
+    # The session is on the first issue, so the ingest puts the entry there; move it, as a person can.
+    _db_value(
+        "UPDATE ai_usage_entries SET issue_id = $2 WHERE idempotency_key = $1 RETURNING id", usage_key, second["id"]
+    )
+    resp = httpx.post(
+        f"{e2e_server}/api/v1/agent-activity/ingest",
+        headers=headers,
+        json={
+            "schema": "specivo.agent-activity.v1",
+            "client": {"name": "ai-usage-reporter"},
+            "records": [
+                {
+                    "idempotency_key": f"e2e-activity-2-{client_session}",
+                    "usage_key": usage_key,
+                    "tool": "claude-code",
+                    "session_id": client_session,
+                    "usage_date": day,
+                    "level": "counts",
+                    "activity_version": 1,
+                    "thread": None,
+                    "thread_kind": "main",
+                    "categories": {"read": {"count": 5, "seconds": 60}},
+                    "files_changed": 1,
+                    "lines_added": 4,
+                    "lines_removed": 0,
+                }
+            ],
+        },
+        timeout=10,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["results"][0]["status"] == "created", resp.text
+    return {**activity_issue, "second_key": second["key"]}
+
+
+def test_session_page_shows_the_work_activity(admin_page: Page, activity_issue: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/issue/{activity_issue['issue_key']}/agents/")
+    tab_totals = admin_page.get_by_test_id("agent-activity").get_by_test_id("activity-totals").inner_text()
+    admin_page.get_by_test_id("agent-open").click()
+    work = admin_page.get_by_test_id("as-activity")
+    expect(work).to_be_visible()
+    expect(admin_page.get_by_role("heading", name="On the agent's machine")).to_be_visible()
+    # The same numbers as the session's block on the issue's Agents tab.
+    assert work.get_by_test_id("activity-totals").inner_text() == tab_totals
+    expect(work.get_by_test_id("activity-bar")).to_be_visible()
+    expect(work.get_by_test_id("activity-commits")).to_contain_text("feat: count the <otters>")
+    # One issue: no split.
+    expect(work.get_by_test_id("activity-by-issue")).to_have_count(0)
+    tracker.assert_no_errors()
+
+
+def test_session_page_splits_the_work_by_issue(admin_page: Page, split_issue: dict) -> None:
+    admin_page.goto(f"/projects/{split_issue['key']}/agent-sessions/{split_issue['session_id']}/")
+    split = admin_page.get_by_test_id("activity-by-issue")
+    expect(split.get_by_test_id("activity-issue")).to_have_count(2)
+    expect(split.get_by_test_id("activity-issue-link")).to_have_text(
+        [split_issue["issue_key"], split_issue["second_key"]]
+    )
+    split.get_by_role("link", name=split_issue["second_key"]).click()
+    expect(admin_page).to_have_url(re.compile(rf"/issue/{split_issue['second_key']}/$"))
+
+
+@pytest.mark.parametrize("viewport_name", ["mobile"], indirect=True)
+def test_session_page_activity_fits_on_mobile(responsive_page: Page, viewport_name: str, split_issue: dict) -> None:
+    responsive_page.goto(f"/projects/{split_issue['key']}/agent-sessions/{split_issue['session_id']}/")
+    work = responsive_page.get_by_test_id("as-activity")
+    expect(work).to_be_visible()
+    expect(work.get_by_test_id("activity-by-issue")).to_be_visible()
     work.get_by_test_id("activity-spans").locator(":scope > summary").click()
     for width in (375, 390):
         responsive_page.set_viewport_size({"width": width, "height": 844})

@@ -236,6 +236,16 @@ usage linked to the session (the newest 20 entries): the entries reported with i
 the entries of the same account whose start and end fall in the session's time. Opening a session
 is recorded in the audit log.
 
+When the [AI usage reporter](reporting-ai-usage.md#work-activity) sent a summary of the session's
+work, the page also has an **On the agent's machine** section, between **Tool calls** and **AI
+usage**. It is the section of the issue's Agents tab (see
+[Work on the agent's machine](#work-on-the-agents-machine)) for this session alone, over every issue
+and day it worked on in the project, with the same numbers as the session's block on the tab when the
+session has no subagent sessions of its own. When the session worked on more than one issue, a **By
+issue** table splits the numbers by the issue of the usage they were reported with, each issue linked;
+usage without an issue is listed as **No issue**. The same visibility rules apply: you see only the
+activity of usage entries you may read, so a session without such activity shows no section.
+
 When a section has more than 20 items, **Newer** and **Older** links and a page size (20, 50 or 100)
 appear above it and load that section in place, without reloading the page. Without JavaScript the links
 reload the page. The paging applies to **Tool calls** and to **AI usage** separately.
@@ -245,7 +255,9 @@ Tool calls made before this page existed are not linked to a session, so older s
 The same data is in the REST API: `GET /api/v1/projects/{key}/agent-sessions/` returns a paginated
 list (`offset`, `limit`, and the filters `account`, `issue`, `active` and `external_session_id`),
 and, for project managers, `GET .../agent-sessions/{id}/` returns one session with
-`tool_call_count` and `usage_entry_count`, and `GET .../agent-sessions/{id}/events/` its tool calls.
+`tool_call_count`, `usage_entry_count` and `work_activity` (the numbers of **On the agent's machine**,
+with `issues` splitting them by issue, or `null`), and `GET .../agent-sessions/{id}/events/` its tool
+calls.
 
 ### The Agents tab on an issue
 
@@ -327,7 +339,8 @@ usage entries you may read under the [AI usage](../projects/ai-usage.md) rules (
 or others' with **View AI usage** and the right AI usage visibility, never entries of issues you
 cannot see), so two managers can see different numbers for the same block. A block whose session
 sent no summary shows the steps only. A session that the reporter saw but that never connected to
-Specivo has no block, so its activity is not shown on the tab.
+Specivo has no block, so its activity is not shown on the tab. **Open session** leads to the
+session's page, which shows the same section for that session alone, split by issue.
 
 ## File uploads go through the REST API
 

@@ -54,7 +54,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.agent_activity_service import AgentActivityService
 from specivo.services.agent_session_service import LINEAGE_MAX_DEPTH, PROJECT_FREE_TOOLS, AgentSessionService
 from specivo.services.agent_session_usage import session_match
-from specivo.services.agent_work_summary import BlockActivity, block_activity
+from specivo.services.agent_work_summary import BlockActivity, block_activity, issue_split
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService, project_rows_clause
 
 if TYPE_CHECKING:
@@ -652,7 +652,13 @@ class AgentTimelineService:
     # ------------------------------------------------------------------
 
     async def activity_for(
-        self, session: AsyncSession, user: User, project: Project, blocks: Sequence[AgentBlock]
+        self,
+        session: AsyncSession,
+        user: User,
+        project: Project,
+        blocks: Sequence[AgentBlock],
+        *,
+        split_by_issue: bool = False,
     ) -> dict[NodeKey, BlockActivity]:
         """The work activity of each block (by root key) that *user* may read in *project*, in two queries.
 
@@ -665,13 +671,14 @@ class AgentTimelineService:
         the second reads each activity row once, at most
         :data:`MAX_ACTIVITY_ROWS`, the newest days first; a block that lost
         rows to either bound is marked ``truncated``. Blocks without activity
-        are missing.
+        are missing. With *split_by_issue*, each block also carries its totals
+        per issue of the anchor entries (``BlockActivity.issues``).
         """
         block_of = {sid: block.root.key for block in blocks for sid in block.session_ids}
         if not block_of:
             return {}
         pairs_stmt = (
-            select(AgentSession.id, AiUsageEntry.id)
+            select(AgentSession.id, AiUsageEntry.id, AiUsageEntry.issue_id)
             .join(AiUsageEntry, session_match())
             .where(
                 AgentSession.id.in_(list(block_of)),
@@ -686,8 +693,10 @@ class AgentTimelineService:
         if not pairs:
             return {}
         blocks_of_entry: dict[int, set[NodeKey]] = defaultdict(set)
-        for session_id, entry_id in pairs:
+        issue_of_entry: dict[int, int | None] = {}
+        for session_id, entry_id, issue_id in pairs:
             blocks_of_entry[entry_id].add(block_of[session_id])
+            issue_of_entry[entry_id] = issue_id
         cut = len(pairs) >= MAX_COST_ENTRIES
         stmt = (
             select(AgentWorkActivity)
@@ -712,7 +721,33 @@ class AgentTimelineService:
             out[key] = block_activity(rows, start, block.last_activity_at)
             # Which block lost rows to a bound is unknown: mark every block of the page.
             out[key].truncated = out[key].truncated or cut
+            if split_by_issue:
+                out[key].issues = issue_split(rows, issue_of_entry)
         return out
+
+    async def activity_for_session(
+        self, session: AsyncSession, user: User, project: Project, agent_session: AgentSession
+    ) -> BlockActivity | None:
+        """The work activity of one session row, as :meth:`activity_for` reads it, split by issue.
+
+        The session stands alone (its lineage is not added): every activity
+        row whose anchor entry belongs to it by ``session_match``, across the
+        project's issues and days. ``None`` without any the reader may read.
+        """
+        block = AgentBlock(root=SessionNode(key=node_key(agent_session), rows=[agent_session]))
+        found = await self.activity_for(session, user, project, [block], split_by_issue=True)
+        return found.get(block.root.key)
+
+    async def issue_labels(self, session: AsyncSession, user: User, issue_ids: set[int]) -> dict[int, tuple[str, str]]:
+        """``{issue id: (display key, subject)}`` of the issues in *issue_ids* that *user* may see (one query)."""
+        if not issue_ids:
+            return {}
+        stmt = select(Issue.id, Issue.project_key, Issue.sequence_number, Issue.subject).where(Issue.id.in_(issue_ids))
+        visibility = await self._issue_visibility(session, user)
+        if visibility is not None:
+            stmt = stmt.where(visibility)
+        rows = await session.execute(stmt)
+        return {iid: (f"{key}-{number}", subject) for iid, key, number, subject in rows.all()}
 
 
 __all__ = [

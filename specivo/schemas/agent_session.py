@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
 from specivo.schemas.money import MoneyOut
+
+if TYPE_CHECKING:
+    from specivo.services.agent_work_summary import ActivityTotals, BlockActivity
 
 
 class AgentSessionOut(BaseModel):
@@ -34,9 +38,17 @@ class AgentSessionOut(BaseModel):
 
 
 class AgentSessionDetailOut(AgentSessionOut):
-    """An agent session with the number of AI usage entries the caller may read for it."""
+    """An agent session with the number of AI usage entries the caller may read for it, and its work activity."""
 
     usage_entry_count: int = 0
+    work_activity: WorkActivityOut | None = Field(
+        None,
+        description=(
+            "The ai-usage reporter's summary of the work on the agent's machine during this session, over its issues"
+            " and days in the project, from activity anchored to usage entries the caller may read; absent when"
+            " there is none"
+        ),
+    )
 
 
 class AgentSessionCostOut(BaseModel):
@@ -136,6 +148,15 @@ class WorkActivitySegmentOut(BaseModel):
     category: str
 
 
+class WorkActivityIssueOut(BaseModel):
+    """The part of a session's work activity whose anchor usage entries are on one issue."""
+
+    issue_id: int | None = Field(description="Null for activity on no issue, or on an issue the caller cannot see")
+    issue_key: str | None = None
+    hidden: bool = Field(False, description="True for the caller's own activity on an issue they cannot see")
+    totals: WorkActivityTotalsOut
+
+
 class WorkActivityOut(BaseModel):
     """What the ai-usage reporter said the agent did on its own machine, for one block.
 
@@ -151,6 +172,10 @@ class WorkActivityOut(BaseModel):
         False, description="Rows of the page were left out by a bound (oldest days first): the numbers may be low"
     )
     segments_omitted: int = Field(0, description="Shortest timeline spans left out beyond the 500 kept")
+    issues: list[WorkActivityIssueOut] = Field(
+        default_factory=list,
+        description="The totals per issue, the most time first; only on one session's detail, empty elsewhere",
+    )
 
 
 class IssueAgentSessionOut(BaseModel):
@@ -182,4 +207,75 @@ class IssueAgentSessionOut(BaseModel):
             "The reporter's summary of the work on the agent's machine, from the activity anchored to usage entries"
             " the caller may read; absent when there is none"
         ),
+    )
+
+
+def _work_totals_out(totals: ActivityTotals) -> WorkActivityTotalsOut:
+    return WorkActivityTotalsOut(
+        rows=totals.rows,
+        runs=totals.runs,
+        seconds=totals.seconds,
+        categories=[
+            WorkActivityCategoryOut(category=c.category, count=c.count, seconds=c.seconds) for c in totals.categories
+        ],
+        files_changed=totals.files_changed,
+        files_distinct=totals.files_distinct,
+        lines_added=totals.lines_added,
+        lines_removed=totals.lines_removed,
+        test_runs=totals.test_runs,
+        test_runs_failed=totals.test_runs_failed,
+        subagents_spawned=totals.subagents_spawned,
+        commands=[WorkActivityCommandOut(name=c.name, count=c.count, failed=c.failed) for c in totals.commands],
+        mcp_servers=[
+            WorkActivityMcpServerOut(server=m.server, count=m.count, seconds=m.seconds) for m in totals.mcp_servers
+        ],
+        files=[WorkActivityFileOut(path=f.path, edits=f.edits, added=f.added, removed=f.removed) for f in totals.files],
+        files_outside=totals.files_outside,
+        commits=[
+            WorkActivityCommitOut(sha=c.sha, branch=c.branch, subject=c.subject, committed_at=c.committed_at)
+            for c in totals.commits
+        ],
+        agent_types=totals.agent_types,
+    )
+
+
+def work_activity_out(
+    activity: BlockActivity | None, issue_keys: Mapping[int, str] | None = None
+) -> WorkActivityOut | None:
+    """Work activity as REST returns it: the numbers the Agents tab and the session page show.
+
+    *issue_keys* (``{issue id: display key}`` of the issues the caller may
+    see) fills ``issues`` from ``activity.issues``; a part on an issue missing
+    from it is returned without its id, marked ``hidden``.
+    """
+    if activity is None:
+        return None
+    keys = issue_keys or {}
+    issues = []
+    for part in activity.issues:
+        key = keys.get(part.issue_id) if part.issue_id is not None else None
+        issues.append(
+            WorkActivityIssueOut(
+                issue_id=part.issue_id if key is not None else None,
+                issue_key=key,
+                hidden=part.issue_id is not None and key is None,
+                totals=_work_totals_out(part.totals),
+            )
+        )
+    return WorkActivityOut(
+        totals=_work_totals_out(activity.totals),
+        threads=[
+            WorkActivityThreadOut(
+                thread=t.thread,
+                thread_kind=t.thread_kind,
+                agent_type=t.agent_type,
+                totals=_work_totals_out(t.totals),
+                days=[WorkActivityDayOut(usage_date=d.usage_date, totals=_work_totals_out(d.totals)) for d in t.days],
+            )
+            for t in activity.threads
+        ],
+        timeline=[WorkActivitySegmentOut(start=s.start, end=s.end, category=s.category) for s in activity.timeline],
+        truncated=activity.truncated,
+        segments_omitted=activity.segments_omitted,
+        issues=issues,
     )

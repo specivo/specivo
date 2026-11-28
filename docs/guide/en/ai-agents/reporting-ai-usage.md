@@ -212,9 +212,9 @@ Next to usage, the reporter can send a summary of what the agent did on its own 
 and their time by kind (read, search, edit, shell, tests, git, web, subagents, MCP, other), files
 and lines changed, test runs and failures, subagents started and a timeline of the active spans,
 one record per session, thread, UTC day and issue. Specivo shows it on the issue's
-[Agents tab](capabilities.md#work-on-the-agents-machine), in the block of the session, and nowhere
-else: not on the Time or AI usage tabs, not in spend reports. It is not part of measured agent
-time.
+[Agents tab](capabilities.md#work-on-the-agents-machine), in the block of the session, and on the
+[agent session's page](capabilities.md#the-agent-sessions-page), split by issue, and nowhere else: not on the
+Time or AI usage tabs, not in spend reports. It is not part of measured agent time.
 
 Each record names its **privacy level**, which the reporter's configuration chooses per repository:
 
@@ -232,7 +232,7 @@ The records go to `POST /api/v1/agent-activity/ingest` with the same key as the 
 usage: each one names, as `usage_key`, the `idempotency_key` of a usage record of the same session
 and day, and is deleted with that entry. Who may read a record follows that entry: the activity of
 an entry you may not read, or of an issue you cannot see, is never shown to you. Commit SHAs stay
-on the Agents tab; they are not written to the issue's `commits` metadata. The published contract,
+on the Agents tab and the session page; they are not written to the issue's `commits` metadata. The published contract,
 with schemas and examples, is in the repository under `docs/contracts/agent-activity/v1/`; a server
 that answers `GET /api/v1/agent-activity/ingest` with 404 takes no activity.
 

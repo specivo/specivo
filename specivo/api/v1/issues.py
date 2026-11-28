@@ -33,20 +33,7 @@ from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
-from specivo.schemas.agent_session import (
-    AgentSessionCostOut,
-    IssueAgentSessionOut,
-    WorkActivityCategoryOut,
-    WorkActivityCommandOut,
-    WorkActivityCommitOut,
-    WorkActivityDayOut,
-    WorkActivityFileOut,
-    WorkActivityMcpServerOut,
-    WorkActivityOut,
-    WorkActivitySegmentOut,
-    WorkActivityThreadOut,
-    WorkActivityTotalsOut,
-)
+from specivo.schemas.agent_session import AgentSessionCostOut, IssueAgentSessionOut, work_activity_out
 from specivo.schemas.ai_usage import IssueAgentTimeOut
 from specivo.schemas.attachment import AttachmentOut
 from specivo.schemas.bulk import BulkDeleteRequest, BulkResult, BulkUpdateRequest
@@ -78,7 +65,6 @@ from specivo.schemas.workflow import AllowedStatusesOut
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, metadata_value_names
 from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import BLOCKS_PER_PAGE, AgentBlock, AgentPage, AgentTimelineService
-from specivo.services.agent_work_summary import ActivityTotals, BlockActivity
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
 from specivo.services.comment_service import CommentService
@@ -762,58 +748,7 @@ def _agent_session_out(page: AgentPage, block: AgentBlock) -> IssueAgentSessionO
         approvals_resolved=counters.approvals_resolved,
         children=[child.primary.id for child in block.child_nodes()],
         cost=cost_out,
-        work_activity=_work_activity_out(page.activities.get(root.key)),
-    )
-
-
-def _work_totals_out(totals: ActivityTotals) -> WorkActivityTotalsOut:
-    return WorkActivityTotalsOut(
-        rows=totals.rows,
-        runs=totals.runs,
-        seconds=totals.seconds,
-        categories=[
-            WorkActivityCategoryOut(category=c.category, count=c.count, seconds=c.seconds) for c in totals.categories
-        ],
-        files_changed=totals.files_changed,
-        files_distinct=totals.files_distinct,
-        lines_added=totals.lines_added,
-        lines_removed=totals.lines_removed,
-        test_runs=totals.test_runs,
-        test_runs_failed=totals.test_runs_failed,
-        subagents_spawned=totals.subagents_spawned,
-        commands=[WorkActivityCommandOut(name=c.name, count=c.count, failed=c.failed) for c in totals.commands],
-        mcp_servers=[
-            WorkActivityMcpServerOut(server=m.server, count=m.count, seconds=m.seconds) for m in totals.mcp_servers
-        ],
-        files=[WorkActivityFileOut(path=f.path, edits=f.edits, added=f.added, removed=f.removed) for f in totals.files],
-        files_outside=totals.files_outside,
-        commits=[
-            WorkActivityCommitOut(sha=c.sha, branch=c.branch, subject=c.subject, committed_at=c.committed_at)
-            for c in totals.commits
-        ],
-        agent_types=totals.agent_types,
-    )
-
-
-def _work_activity_out(activity: BlockActivity | None) -> WorkActivityOut | None:
-    """A block's work activity as the REST list returns it: the numbers the Agents tab shows."""
-    if activity is None:
-        return None
-    return WorkActivityOut(
-        totals=_work_totals_out(activity.totals),
-        threads=[
-            WorkActivityThreadOut(
-                thread=t.thread,
-                thread_kind=t.thread_kind,
-                agent_type=t.agent_type,
-                totals=_work_totals_out(t.totals),
-                days=[WorkActivityDayOut(usage_date=d.usage_date, totals=_work_totals_out(d.totals)) for d in t.days],
-            )
-            for t in activity.threads
-        ],
-        timeline=[WorkActivitySegmentOut(start=s.start, end=s.end, category=s.category) for s in activity.timeline],
-        truncated=activity.truncated,
-        segments_omitted=activity.segments_omitted,
+        work_activity=work_activity_out(page.activities.get(root.key)),
     )
 
 
