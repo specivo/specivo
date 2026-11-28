@@ -119,14 +119,21 @@ IMPORT_ORIGIN = TimeEntryOrigin(TIME_ENTRY_SOURCE_IMPORT)
 
 
 def agent_logged_clause() -> ColumnElement[bool]:
-    """SQL for "an agent logged this entry": source ``api`` or ``mcp``, or a service account's entry.
+    """SQL for "an agent logged this entry": source ``api`` or ``mcp``, or a service account's entry not imported.
+
+    Imported entries stay people's hours even when they belong to the import
+    service account: they are the source tracker's history. The service
+    account part covers entries written before ``source`` existed.
 
     The single SQL definition (``TimeEntry.is_agent_logged`` is the Python
     one); every sum that separates people's hours from agents' uses it.
     """
     return or_(
         TimeEntry.source.in_(AGENT_TIME_ENTRY_SOURCES),
-        TimeEntry.user_id.in_(select(User.id).where(User.is_service_account.is_(True))),
+        and_(
+            TimeEntry.source != TIME_ENTRY_SOURCE_IMPORT,
+            TimeEntry.user_id.in_(select(User.id).where(User.is_service_account.is_(True))),
+        ),
     )
 
 

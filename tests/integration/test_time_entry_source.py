@@ -278,13 +278,14 @@ async def test_a_timer_replaced_by_a_new_start_takes_the_starting_call_as_its_wr
 # ---------------------------------------------------------------------------
 
 
-async def test_agent_logged_means_api_mcp_or_a_service_account(db_session: AsyncSession, w: World) -> None:
+async def test_agent_logged_means_api_mcp_or_a_service_account_not_imported(db_session: AsyncSession, w: World) -> None:
     rows = {
         "person-manual": _add(w, db_session, w.pat, "1"),
         "person-import": _add(w, db_session, w.pat, "1", "import"),
         "person-api": _add(w, db_session, w.pat, "1", "api"),
         "person-mcp": _add(w, db_session, w.pat, "1", "mcp"),
         "bot-manual": _add(w, db_session, w.bot, "1"),
+        "bot-import": _add(w, db_session, w.bot, "1", "import"),
     }
     await db_session.commit()
     agent_ids = set(
@@ -498,3 +499,29 @@ async def test_dashboard_feed_shows_agent_logged_time_as_an_agent_s(db_session: 
     assert [(g.is_agent, g.hours) for g in agents] == [(True, Decimal("1.50"))]
     people = [g for g in await activity_groups(db_session, scope, "people") if g.target_key == w.issue.display_key]
     assert [(g.is_agent, g.hours) for g in people] == [(False, Decimal("2.00"))]
+
+
+async def test_time_imported_for_the_import_account_is_people_s_hours(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    """The import attributes authorless entries to a service account; they are still history of people's work."""
+    importer = ServiceAccountFactory.build(login="tsr-import", status="active")
+    db_session.add(importer)
+    await db_session.flush()
+    _add(w, db_session, w.pat, "2")
+    _add(w, db_session, importer, "3", "import", comments="tsr-imported")
+    _add(w, db_session, w.pat, "1", "mcp")
+    await db_session.commit()
+
+    split = await _svc.sum_hours_for_issues(db_session, [w.issue.id], w.project, w.viewer)
+    assert (split.people, split.agents) == (Decimal("5.00"), Decimal("1.00"))
+    _e, total, _h = await _svc.list_entries(db_session, w.viewer, project=w.project, logged_by="people")
+    assert total == 2
+
+    tab = await client.get(f"/partials/issues/{w.issue.display_key}/time/", cookies=_cookies(w.viewer))
+    assert tab.status_code == 200, tab.text[:500]
+    text = " ".join(tab.text.split())
+    assert 'data-testid="time-tab-people-hours">5.00h' in text
+    # Only the MCP entry carries the badge; the imported one does not.
+    assert text.count('data-testid="time-agent-badge"') == 1
+    assert 'data-source="mcp"' in text and 'data-source="import"' not in text
