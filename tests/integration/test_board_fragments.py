@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -37,9 +38,10 @@ from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.models.workflow import WorkflowTransition
 from specivo.schemas.issue import IssueUpdate
+from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
 from specivo.services.auth_service import _make_access_token
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import clear_role_cache
+from specivo.services.permission_service import Permission, clear_role_cache
 from specivo.web.boards import MAX_CHANGED_IDS, parse_changed_ids
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -414,3 +416,82 @@ async def test_parse_changed_ids() -> None:
     assert parse_changed_ids("3, 1,3,x,-2,0,,99999999999,4") == [3, 1, 4]
     assert parse_changed_ids(",".join(str(i) for i in range(1, 80))) == list(range(1, MAX_CHANGED_IDS + 1))
     assert len(parse_changed_ids("1," * 100_000)) == 1
+
+
+async def test_a_service_account_the_reader_may_not_list_is_still_labelled_as_automation(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    hidden_bot = ServiceAccountFactory.build(login="lbf_hidden_bot", display_name="Hidden Bot", status="active")
+    db_session.add(hidden_bot)
+    await db_session.flush()
+    # A member of the other project only: Alice may not list it.
+    other_role = (await db_session.execute(select(Role).where(Role.name == "LBF All"))).scalar_one()
+    await _join(db_session, hidden_bot, w.other, other_role)
+    await db_session.commit()
+    clear_role_cache(db_session)
+    # A subject change: no workflow rule applies to an actor without a role in LBF.
+    await db_session.refresh(w.shared)
+    await _issue_svc.update_with_journal(
+        db_session, w.shared, IssueUpdate(subject="Renamed by a bot", lock_version=w.shared.lock_version), hidden_bot
+    )
+    await db_session.commit()
+    resp = await client.get(_board_url(w, f"view=board&changed={w.shared.id}"), cookies=_cookie(w.alice))
+    assert _chip(resp.text, w.shared) == "Automation updated this"
+    assert "Hidden Bot" not in resp.text and hidden_bot.login not in resp.text
+
+
+async def test_the_created_chip_leaves_out_an_author_the_reader_may_not_list(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    issue = await _issue(
+        db_session, await _lookups_of(db_session, w), w.project, w.admin, "Created by a hidden author", sprint=None
+    )
+    await db_session.commit()
+    resp = await client.get(_board_url(w, f"view=board&changed={issue.id}"), cookies=_cookie(w.alice))
+    assert _chip(resp.text, issue) == "Created"
+    assert "Hidden Admin" not in resp.text
+
+
+async def _lookups_of(db: AsyncSession, w: World) -> dict:
+    shared = await db.get(Issue, w.shared.id)
+    assert shared is not None
+    return {
+        "tracker": SimpleNamespace(id=shared.tracker_id),
+        "priority": SimpleNamespace(id=shared.priority_id),
+        "new": w.new,
+    }
+
+
+async def test_anonymous_visitors_get_the_board_without_live_updates(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    w.project.is_public = True
+    await db_session.flush()
+    await set_anonymous_permissions(db_session, w.project, [Permission.VIEW_ISSUES], w.admin)
+    await set_anonymous_access_enabled(db_session, True, w.admin, confirmed_projects=[w.project.key])
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    page = await client.get(f"/projects/{w.project.key}/issues/?view=board")
+    assert page.status_code == 200, page.text[:300]
+    assert f'data-issue-id="{w.shared.id}"' in page.text
+    assert 'x-data="liveBoard"' not in page.text
+    assert "data-fragment-url" not in page.text and "data-user-id" not in page.text
+    # The fragment needs a session.
+    resp = await client.get(_board_url(w, "view=board"))
+    assert resp.status_code == 302
+
+
+async def test_plural_forms_cover_every_category_of_the_language() -> None:
+    from specivo.core.i18n import activate, deactivate
+    from specivo.web.boards import plural_forms
+
+    assert plural_forms("%(num)s change", "%(num)s changes") == {"one": "%(num)s change", "other": "%(num)s changes"}
+    activate("ru")
+    try:
+        assert {"one", "few", "many", "other"} <= set(plural_forms("%(num)s change", "%(num)s changes"))
+    finally:
+        deactivate()

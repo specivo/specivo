@@ -179,8 +179,8 @@
     <button type="button" class="sp-live-pill" @click="applyPending" x-text="pillText"></button>
   </div>
   {% endif %}
-  <div class="sp-live-board-content"{% if live %} x-ref="content"
-       @mouseenter="hold" @mouseleave="release" @focusin="hold" @focusout="releaseOnBlur"{% endif %}>
+  <div class="sp-live-board-content"{% if live %} x-ref="content" tabindex="-1"
+       @pointerenter="hold" @pointerleave="release" @focusin="hold" @focusout="releaseOnBlur"{% endif %}>
     {{ board_content() }}
   </div>
 </div>

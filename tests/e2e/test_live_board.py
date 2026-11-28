@@ -250,3 +250,33 @@ def test_the_board_and_the_pill_fit_a_phone(auth_page: Page, api_client: httpx.C
     assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
     if os.environ.get("SP_SHOT"):
         page.screenshot(path=f"{os.environ['SP_SHOT']}-live-board-390.png")
+
+
+def test_a_burst_of_more_than_ten_changes_waits_behind_the_pill(
+    auth_page: Page, api_client: httpx.Client, board_project: dict
+) -> None:
+    page = auth_page
+    issues = [create_issue(api_client, board_project["key"], f"Burst card {n}") for n in range(11)]
+    new_id, doing_id = _status_id("New"), _status_id("In Progress")
+    page.goto(f"/projects/{board_project['key']}/issues/?view=board&board_per_col=25")
+    _expect_online(page)
+    _park_pointer(page)
+    locks = {i["key"]: api_client.get(f"/api/v1/issues/{i['key']}/").json()["lock_version"] for i in issues}
+
+    for issue in issues:
+        resp = api_client.patch(
+            f"/api/v1/issues/{issue['key']}/", json={"status_id": doing_id, "lock_version": locks[issue["key"]]}
+        )
+        assert resp.status_code == 200, resp.text
+
+    pill = page.locator(".sp-live-pill")
+    expect(pill).to_be_visible(timeout=5000)
+    expect(pill).to_have_text("Board updated, 11 changes. Refresh")
+    page.wait_for_timeout(2500)  # idle, pointer outside: a large batch still waits
+    expect(_column(page, new_id).locator(".kanban-card")).to_have_count(11)
+
+    pill.click()
+    expect(_column(page, doing_id).locator(".kanban-card")).to_have_count(11, timeout=5000)
+    expect(pill).to_be_hidden()
+    # The focus stays near the board, not lost to the page body.
+    assert page.evaluate("document.activeElement.classList.contains('sp-live-board-content')")

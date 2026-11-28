@@ -95,3 +95,5 @@
 @media (max-width: 768px) {
   .sp-live-pill-row { top: calc(var(--sp-header-height) + var(--sp-space-sm)); }
 }
+/* Takes the focus back from the pill once it is applied; no ring on a whole board. */
+.sp-live-board-content:focus { outline: none; }

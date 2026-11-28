@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -221,15 +221,41 @@ def live_config(
         "sprint_id": sprint_id,
         "announce": live_announcements(reader),
         "i18n": {
-            "pillOne": ngettext("Board updated, %(num)s change. Refresh", "Board updated, %(num)s changes. Refresh", 1),
-            "pillOther": ngettext(
-                "Board updated, %(num)s change. Refresh", "Board updated, %(num)s changes. Refresh", 2
-            ),
+            "pill": plural_forms("Board updated, %(num)s change. Refresh", "Board updated, %(num)s changes. Refresh"),
             "updated": _("The board was updated."),
-            "moreOne": ngettext("and %(num)s more change", "and %(num)s more changes", 1),
-            "moreOther": ngettext("and %(num)s more change", "and %(num)s more changes", 2),
+            "more": plural_forms("and %(num)s more change", "and %(num)s more changes"),
         },
     }
+
+
+#: Counts tried to find a sample number for each plural category of a language.
+_PLURAL_SAMPLES = range(201)
+
+
+def plural_forms(singular: str, plural: str) -> dict[str, str]:
+    """*singular*/*plural* translated for every CLDR plural category of the active language.
+
+    Keyed by category ("one", "few", "many", "other", ...), each rendered
+    through ``ngettext`` with a count of that category, so the browser picks
+    the right form with ``Intl.PluralRules`` for any count (a language with
+    more than two forms included). The text keeps its ``%(num)s``.
+    """
+    from babel import Locale, UnknownLocaleError
+
+    from specivo.core.i18n import get_locale
+
+    try:
+        locale = Locale.parse(get_locale().replace("-", "_"))
+    except ValueError, UnknownLocaleError:
+        locale = Locale.parse("en")
+    forms: dict[str, str] = {}
+    for count in _PLURAL_SAMPLES:
+        category = locale.plural_form(count)
+        if category not in forms:
+            forms[category] = ngettext(singular, plural, count)
+    # Whole counts never reach "other" in some languages; keep a fallback for the browser.
+    forms.setdefault("other", ngettext(singular, plural, 5))
+    return forms
 
 
 def project_board_empty(anonymous: bool) -> dict[str, str]:
@@ -245,12 +271,21 @@ def sprint_board_empty() -> dict[str, str]:
     return {"board_empty_card": _("No issues in this sprint. Assign issues from the backlog to get started.")}
 
 
-def _actor_name(user: User | None) -> str | None:
-    """The name a chip shows for *user*, labelled when it is an automated account; None when hidden."""
+def _is_automated(user: User) -> bool:
+    return bool(user.is_service_account) or str(user.login).startswith("$")
+
+
+def _actor_name(user: User | None, automated_hidden: bool = False) -> str | None:
+    """The name a chip shows for *user*, labelled when it is an automated account.
+
+    None for a person the reader may not list; an automated account the
+    reader may not list is just "Automation" (*automated_hidden*), which says
+    what made the change without naming the account.
+    """
     if user is None:
-        return None
+        return _("Automation") if automated_hidden else None
     name = user.display_name or user.login
-    if user.is_service_account or str(user.login).startswith("$"):
+    if _is_automated(user):
         return _("%(name)s (automation)") % {"name": name}
     return name
 
@@ -331,6 +366,15 @@ async def change_chips(
         if visible is not None:
             stmt = stmt.where(visible)
         actors = {u.id: u for u in (await session.execute(stmt)).scalars()}
+    automated_hidden: set[int] = set()
+    if actor_ids - actors.keys():
+        rows = await session.execute(
+            select(User.id).where(
+                User.id.in_(actor_ids - actors.keys()),
+                or_(User.is_service_account.is_(True), User.login.startswith("$")),
+            )
+        )
+        automated_hidden = {int(r[0]) for r in rows.all()}
 
     status_names = {str(s.id): s.name for s in statuses}
     chips: dict[int, ChangeChip] = {}
@@ -338,7 +382,7 @@ async def change_chips(
         actor_id = actor_of[iid]
         if actor_id == reader.id:
             continue
-        name = _actor_name(actors.get(actor_id)) if actor_id is not None else None
+        name = _actor_name(actors.get(actor_id), actor_id in automated_hidden) if actor_id is not None else None
         key = issue.display_key
         if iid not in latest:
             chips[iid] = _chip("created", key, name, None)

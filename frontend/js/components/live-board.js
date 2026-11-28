@@ -37,7 +37,13 @@ export var MAX_CHANGED = 50;
 var MAX_SENTENCES = 3;
 
 /** issue.updated fields a card or its lane shows. */
-export var CARD_FIELDS = ['status_id', 'subject', 'assigned_to_id', 'priority_id', 'tracker_id', 'sprint_id', 'is_private'];
+export var CARD_FIELDS = [
+    'status_id', 'subject', 'assigned_to_id', 'priority_id', 'tracker_id', 'sprint_id', 'is_private',
+    // Not shown on the card, but a filter of the project board can depend on it.
+    'fixed_version_id',
+];
+/** Changes that can make an issue already in the sprint (visible or not) appear on or leave the board. */
+var VISIBILITY_FIELDS = ['assigned_to_id', 'is_private'];
 var ISSUE_EVENTS = ['issue.created', 'issue.deleted', 'issue.moved', 'issue.updated'];
 
 function sameId(a, b) {
@@ -50,14 +56,18 @@ function changesCard(payload) {
     return changed.some(function (f) { return CARD_FIELDS.indexOf(f) >= 0; });
 }
 
-/** On a sprint board: whether the event's issue enters or leaves the sprint. */
+/**
+ * On a sprint board: whether the event's issue enters or leaves the sprint, or
+ * may have become visible or hidden to this reader (an issue of the sprint the
+ * board does not show yet carries no sprint in an issue.updated event).
+ */
 function touchesSprint(event, sprintId) {
     var p = event.payload || {};
     if (event.type === 'issue.created') return sameId(p.sprint_id, sprintId);
-    if (event.type === 'issue.updated' && p.sprint) {
-        return sameId(p.sprint.from, sprintId) || sameId(p.sprint.to, sprintId);
-    }
-    return false;
+    if (event.type !== 'issue.updated') return false;
+    if (p.sprint) return sameId(p.sprint.from, sprintId) || sameId(p.sprint.to, sprintId);
+    var changed = Array.isArray(p.changed) ? p.changed : [];
+    return changed.some(function (f) { return VISIBILITY_FIELDS.indexOf(f) >= 0; });
 }
 
 /**
@@ -75,18 +85,29 @@ export function isRelevant(event, ctx) {
     return ctx.hasCard(p.issue_id) || touchesSprint(event, ctx.sprintId);
 }
 
-/** "%(num)s" in the singular or plural pattern. */
-export function plural(count, one, other) {
-    return String((count === 1 ? one : other) || '').replace('%(num)s', String(count));
+/**
+ * The pattern for *count* from *forms* (CLDR plural category -> text with
+ * "%(num)s", rendered by the server in the page's language), filled in.
+ */
+export function plural(count, forms, lang) {
+    forms = forms || {};
+    var category;
+    try {
+        category = new Intl.PluralRules(lang || undefined).select(count);
+    } catch (_e) {
+        category = count === 1 ? 'one' : 'other';
+    }
+    var pattern = forms[category] || forms.other || '';
+    return String(pattern).replace('%(num)s', String(count));
 }
 
 /** The live region's text: up to three sentences, then "and N more". */
-export function announcementText(sentences, total, i18n) {
+export function announcementText(sentences, total, i18n, lang) {
     var shown = sentences.slice(0, MAX_SENTENCES);
     if (!shown.length) return total > 0 ? (i18n.updated || '') : '';
     var text = shown.join('. ');
     var more = total - shown.length;
-    if (more > 0) text += ', ' + plural(more, i18n.moreOne, i18n.moreOther);
+    if (more > 0) text += ', ' + plural(more, i18n.more, lang);
     return text + '.';
 }
 
@@ -163,7 +184,7 @@ export function liveBoard() {
         },
 
         get hasPending() { return this.pillShown && this.pendingCount > 0; },
-        get pillText() { return plural(this.pendingCount, this.i18n.pillOne, this.i18n.pillOther); },
+        get pillText() { return plural(this.pendingCount, this.i18n.pill, document.documentElement.lang); },
 
         content() {
             return this.$refs.content || this._root.querySelector('.sp-live-board-content');
@@ -222,13 +243,16 @@ export function liveBoard() {
 
         // -- holding the board while the user is in it ------------------------
 
-        hold() {
+        hold(event) {
+            // A tap leaves no pointer behind (touch devices may never send a leave).
+            if (event && event.pointerType === 'touch') return;
             this._held = true;
             clearTimeout(this._idle);
             this._idle = null;
         },
 
-        release() {
+        release(event) {
+            if (event && event.pointerType === 'touch') return;
             var content = this.content();
             if (content && content.contains(document.activeElement)) return;
             this.becameIdle();
@@ -255,12 +279,28 @@ export function liveBoard() {
         },
 
         applyPending() {
-            this.refresh();
+            // The pill hides once applied: keep the keyboard focus nearby, on the board.
+            var content = this.content();
+            if (content && this._root.contains(document.activeElement) && !content.contains(document.activeElement)) {
+                content.focus({preventScroll: true});
+            }
+            this.refresh(true);
+        },
+
+        /** Put a batch that could not be applied back in front of the next one. */
+        requeue(pending, bulk, quiet) {
+            var self = this;
+            pending.forEach(function (isForeign, id) {
+                self._pending.set(id, self._pending.get(id) || isForeign);
+            });
+            this._bulk += bulk;
+            this._quiet = this._quiet || quiet;
+            this.updateCount();
         },
 
         // -- refetch and swap --------------------------------------------------
 
-        async refresh() {
+        async refresh(confirmed) {
             if (this._inFlight) {
                 // The response in flight predates these changes: go again after it.
                 this._again = true;
@@ -300,11 +340,19 @@ export function liveBoard() {
             this._inFlight = false;
             if (version !== this._version) return;
             if (html === null) {
-                // The board stays as it is; the next event or resync tries again.
-                if (this._again) {
-                    this._again = false;
-                    this.schedule();
-                }
+                // The board stays as it is; the batch waits behind the pill, so a
+                // click (or the next event) tries again.
+                this.requeue(pending, bulk, quiet);
+                this._again = false;
+                if (this.pendingCount > 0) this.pillShown = true;
+                return;
+            }
+            if (this._held && !confirmed) {
+                // The pointer or focus came into the board while the request ran:
+                // nothing moves under it; the batch waits behind the pill.
+                this.requeue(pending, bulk, quiet);
+                this._again = false;
+                if (this.pendingCount > 0) this.pillShown = true;
                 return;
             }
             this.swap(html);
@@ -380,7 +428,7 @@ export function liveBoard() {
                 var text = card && card.getAttribute('data-live-announce');
                 if (text) sentences.push(text);
             });
-            this.say(announcementText(sentences, total, this.i18n));
+            this.say(announcementText(sentences, total, this.i18n, document.documentElement.lang));
         },
 
         say(text) {
