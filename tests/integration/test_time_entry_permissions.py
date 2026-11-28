@@ -328,14 +328,14 @@ async def test_issue_and_version_sums_and_billing_hide_everything_without_view(
     for name in ("logger", "reader"):
         user = world["users"][name]
         assert await _svc.list_for_issue(db_session, issue.id, project, user) == []
-        assert await _svc.sum_hours_for_issues(db_session, [issue.id], project, user) == Decimal(0)
+        assert (await _svc.sum_hours_for_issues(db_session, [issue.id], project, user)).total == Decimal(0)
         report = await BillingRateService().billable_report(
             db_session, project, user, date(2026, 1, 1), date(2026, 12, 31)
         )
         assert (report.entries, report.unrated) == ((), ())
     viewer = world["users"]["viewer"]
     assert len(await _svc.list_for_issue(db_session, issue.id, project, viewer)) == 5
-    assert await _svc.sum_hours_for_issues(db_session, [issue.id], project, viewer) == Decimal("5.00")
+    assert (await _svc.sum_hours_for_issues(db_session, [issue.id], project, viewer)).total == Decimal("5.00")
 
 
 async def test_cross_project_clause_needs_view_time_entries(db_session: AsyncSession, world: dict) -> None:

@@ -751,6 +751,7 @@ async def issue_detail(
             "imported_from": issue_imported_from,
             "time_entry_count": counts.time_entries,
             "time_logged": counts.time_logged,
+            "agent_time_logged": counts.agent_time_logged,
             "relation_count": len(relations),
             **development,
             "dev_count": counts.development,

@@ -79,6 +79,10 @@ class TestRetiredActivities:
             (date(2024, 1, 10), Decimal("1.00"), "Development", True),
         ]
         assert not [w for w in summary.warnings if w.message.startswith("Time entry was rejected")]
+        # Imported time is marked as such, with no API key or agent session.
+        marks_stmt = select(TimeEntry.source, TimeEntry.api_key_id, TimeEntry.agent_session_id)
+        marks = (await db_session.execute(marks_stmt)).all()
+        assert set(marks) == {("import", None, None)}
 
 
 class TestPlaceholderRewriteScope:

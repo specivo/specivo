@@ -187,7 +187,7 @@ async def test_service_list_sums_and_billing(db_session: AsyncSession, world: di
 
     issue_ids = [world["public"].id, world["private"].id]
     issue_hours = PUBLIC_HOURS + (PRIVATE_HOURS if sees else 0)
-    assert await _svc.sum_hours_for_issues(db_session, issue_ids, project, user) == issue_hours
+    assert (await _svc.sum_hours_for_issues(db_session, issue_ids, project, user)).total == issue_hours
     private_tab = await _svc.list_for_issue(db_session, world["private"].id, project, user)
     assert [e.comments for e in private_tab] == (["tiv-hidden-work"] if sees else [])
 
@@ -313,7 +313,8 @@ async def test_web_readers(client: AsyncClient, world: dict, login: str) -> None
 
     version = await client.get(f"/projects/TIV/versions/{world['version'].id}/", cookies=cookies)
     assert version.status_code == 200
-    assert ('<span class="mono">5.0h</span>' if sees else '<span class="mono">1.0h</span>') in version.text
+    logged = "5.0h" if sees else "1.0h"
+    assert f'<span class="mono" data-testid="version-time-logged">{logged}</span>' in version.text
 
     private_page = await client.get(f"/issue/{world['private'].display_key}/", cookies=cookies)
     assert private_page.status_code == (200 if sees else 404)

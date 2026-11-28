@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,12 +37,39 @@ class TimeEntryActivity(Base):
         return f"<TimeEntryActivity id={self.id} name={self.name!r}>"
 
 
+#: How a time entry was written. Same vocabulary as ``ai_usage_entries.source``.
+TIME_ENTRY_SOURCE_MANUAL = "manual"
+TIME_ENTRY_SOURCE_API = "api"
+TIME_ENTRY_SOURCE_MCP = "mcp"
+TIME_ENTRY_SOURCE_IMPORT = "import"
+TIME_ENTRY_SOURCES: tuple[str, ...] = (
+    TIME_ENTRY_SOURCE_MANUAL,
+    TIME_ENTRY_SOURCE_API,
+    TIME_ENTRY_SOURCE_MCP,
+    TIME_ENTRY_SOURCE_IMPORT,
+)
+#: The sources that mark an entry as agent-logged whoever its user is.
+AGENT_TIME_ENTRY_SOURCES: tuple[str, ...] = (TIME_ENTRY_SOURCE_API, TIME_ENTRY_SOURCE_MCP)
+
+
 class TimeEntry(Base, TimestampMixin):
     """Time logged against a project or issue.
 
     ``hours`` uses Numeric(8,2) — NOT Float — to avoid IEEE 754 rounding.
     ``spent_on`` is the date when the work was done (not when it was logged).
     ``issue_id`` is nullable: time can be logged at project level.
+
+    ``source`` records how the entry was written and never changes after the
+    insert: ``manual`` (the web UI, a cookie-session REST call, a timer stopped
+    there), ``api`` (REST with an API key), ``mcp`` (an MCP tool) or
+    ``import`` (an importer). ``api_key_id`` and ``agent_session_id`` name the
+    key and the agent session it came through; both are cleared when those
+    rows are deleted, so ``source`` is the durable marker.
+
+    An entry is **agent-logged** when its source is ``api`` or ``mcp`` or its
+    user is a service account (``is_agent_logged`` here, and
+    ``agent_logged_clause`` in ``specivo.services.time_entry_service`` for
+    SQL). Agent-logged hours are kept out of people's spent hours.
     """
 
     __tablename__ = "time_entries"
@@ -50,6 +79,16 @@ class TimeEntry(Base, TimestampMixin):
         Index("ix_time_entries_issue_id", "issue_id"),
         Index("ix_time_entries_user_id", "user_id"),
         Index("ix_time_entries_spent_on", "spent_on"),
+        Index("ix_time_entries_api_key_id", "api_key_id", postgresql_where=text("api_key_id IS NOT NULL")),
+        Index(
+            "ix_time_entries_agent_session_id",
+            "agent_session_id",
+            postgresql_where=text("agent_session_id IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "source IN (" + ", ".join(f"'{s}'" for s in TIME_ENTRY_SOURCES) + ")",
+            name="ck_time_entries_source",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -82,11 +121,35 @@ class TimeEntry(Base, TimestampMixin):
 
     is_billable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
+    source: Mapped[str] = mapped_column(
+        String(8), nullable=False, default=TIME_ENTRY_SOURCE_MANUAL, server_default=TIME_ENTRY_SOURCE_MANUAL
+    )
+
+    api_key_id: Mapped[int | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL", name="fk_time_entries_api_key_id"),
+        nullable=True,
+    )
+
+    agent_session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agent_sessions.id", ondelete="SET NULL", name="fk_time_entries_agent_session_id"),
+        nullable=True,
+    )
+
     # Relationships (lazy="raise" — always use selectinload explicitly)
     user = relationship("User", foreign_keys=[user_id], lazy="raise")
     activity = relationship("TimeEntryActivity", foreign_keys=[activity_id], lazy="raise")
     project = relationship("Project", foreign_keys=[project_id], lazy="raise")
     issue = relationship("Issue", foreign_keys=[issue_id], lazy="raise")
+    agent_session = relationship("AgentSession", foreign_keys=[agent_session_id], lazy="raise")
+
+    @property
+    def is_agent_logged(self) -> bool:
+        """Whether an agent logged this entry: source ``api``/``mcp``, or a service account's entry.
+
+        Needs ``user`` loaded. The SQL form is
+        ``specivo.services.time_entry_service.agent_logged_clause``.
+        """
+        return self.source in AGENT_TIME_ENTRY_SOURCES or bool(self.user.is_service_account)
 
     def __repr__(self) -> str:
         return f"<TimeEntry id={self.id} hours={self.hours} user_id={self.user_id}>"

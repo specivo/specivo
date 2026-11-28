@@ -162,8 +162,14 @@
       {% if can_view_time_entries %}
       <div class="vd-info-row">
         <span class="vd-info-label">{% trans %}Time logged{% endtrans %}</span>
-        <span class="vd-info-value"><span class="mono">{{ "%.1f"|format(time_logged) }}h</span></span>
+        <span class="vd-info-value"><span class="mono" data-testid="version-time-logged">{{ "%.1f"|format(time_logged) }}h</span></span>
       </div>
+      {% if agent_time_logged %}
+      <div class="vd-info-row">
+        <span class="vd-info-label">{% trans %}Agents (logged){% endtrans %}</span>
+        <span class="vd-info-value"><span class="mono" data-testid="version-agent-time-logged">{{ "%.1f"|format(agent_time_logged) }}h</span></span>
+      </div>
+      {% endif %}
       {% endif %}
       <div class="vd-info-row">
         <span class="vd-info-label">{% trans %}Estimated{% endtrans %}</span>

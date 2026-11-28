@@ -300,8 +300,8 @@ async def test_own_role_on_issue_tab_and_version_sum(
 
     entries = await _svc.list_for_issue(db_session, issue.id, project, viewer)
     assert [e.comments for e in entries] == ["issue-viewer"]
-    assert await _svc.sum_hours_for_issues(db_session, [issue.id], project, viewer) == Decimal("2.00")
-    assert await _svc.sum_hours_for_issues(db_session, [issue.id], project, colleague) == Decimal("5.00")
+    assert (await _svc.sum_hours_for_issues(db_session, [issue.id], project, viewer)).total == Decimal("2.00")
+    assert (await _svc.sum_hours_for_issues(db_session, [issue.id], project, colleague)).total == Decimal("5.00")
 
 
 async def test_own_role_on_billing_report(db_session: AsyncSession, setup: dict, activity: TimeEntryActivity) -> None:

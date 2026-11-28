@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "components/macros.html" import breadcrumbs, pagination %}
+{% from "components/macros.html" import breadcrumbs, pagination, time_logged_by_badge %}
 {% from "components/filter_combobox.html" import filter_combobox, issue_combobox %}
 
 {# The time entries of one project (project set) or of every project the reader
@@ -48,6 +48,12 @@
   <input type="date" name="from_date" value="{{ filters.from_date }}" class="filter-input">
   <span class="filter-label">{% trans %}To{% endtrans %}</span>
   <input type="date" name="to_date" value="{{ filters.to_date }}" class="filter-input">
+  <label class="filter-label" for="sp-time-logged-by">{% trans %}Logged by{% endtrans %}</label>
+  <select id="sp-time-logged-by" name="logged_by" class="filter-select" data-testid="time-filter-logged-by">
+    <option value="" {% if not filters.logged_by %}selected{% endif %}>{% trans %}Everyone{% endtrans %}</option>
+    <option value="people" {% if filters.logged_by == 'people' %}selected{% endif %}>{% trans %}People{% endtrans %}</option>
+    <option value="agents" {% if filters.logged_by == 'agents' %}selected{% endif %}>{% trans %}Agents{% endtrans %}</option>
+  </select>
   <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button>
 </form>
 
@@ -55,6 +61,9 @@
 <div class="summary-box" data-testid="time-summary">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
   {% trans hours=total_hours, count=total %}Total: %(hours)sh (%(count)s entry){% pluralize count %}Total: %(hours)sh (%(count)s entries){% endtrans %}
+  {% if people_hours and agent_hours %}
+  <span class="sp-time-split" data-testid="time-summary-split">{% trans people=people_hours, agents=agent_hours %}people %(people)sh · agents (logged) %(agents)sh{% endtrans %}</span>
+  {% endif %}
 </div>
 
 {% if entries %}
@@ -95,7 +104,7 @@
           -
           {% endif %}
         </td>
-        <td>{{ (entry.user.display_name or entry.user.login) if entry.user else '-' }}</td>
+        <td class="sp-time-user-cell">{{ (entry.user.display_name or entry.user.login) if entry.user else '-' }} {{ time_logged_by_badge(entry) }}</td>
         <td class="comment-cell">{{ entry.comments or '' }}</td>
       </tr>
       {% endfor %}
