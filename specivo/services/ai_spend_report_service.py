@@ -76,6 +76,19 @@ detail is part of a report. :meth:`AiSpendReportService.seat_breakdown` groups t
 by plan id too, for the charts (``ai_usage_chart_service``), which name plans
 on the instance report only.
 
+Agent time
+----------
+Each row also carries the measured agent time of its entries
+(:mod:`specivo.services.agent_time_service`): ``active_seconds`` (the sum of
+every agent thread's active time) and ``wall_seconds`` (the length of the
+union of their spans), and ``measured_entries`` (how many entries have
+measured time, against the row's ``entries``, so zero can be told from
+unknown). They cover exactly the entries the money covers (the same
+conditions and visibility), an entry's time counts on its ``usage_date``, and
+rows holding only seat cost have none. A union does not add up: the totals'
+wall clock is computed over the whole set, and a row summing other rows
+(:func:`fold_rows`) has no wall clock (``None``).
+
 Query count
 -----------
 Bounded whatever the data volume: one grouped query for the rows, one for the
@@ -96,7 +109,23 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, exists, false, func, or_, select, true
+from sqlalchemy import (
+    BigInteger,
+    Date,
+    and_,
+    any_,
+    bindparam,
+    case,
+    cast,
+    exists,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -499,12 +528,36 @@ class ReportRow:
     leverage: Decimal | None = None
     #: What employees may have reimbursed: share x (allocated seat cost + marginal); None when not shown.
     reimbursable: ConversionSummary | None = None
+    #: Measured agent time of the row's entries: summed active seconds, and the length of the union of their
+    #: spans (None for a row summing other rows, where a union cannot be added up), and the measured entries.
+    active_seconds: int = 0
+    wall_seconds: int | None = 0
+    measured_entries: int = 0
     # Conversion results gathered while the rows are built.
     _results: dict[str, list[ConversionResult]] = field(default_factory=lambda: defaultdict(list))
 
     @property
     def total_tokens(self) -> int:
         return sum(self.tokens.values())
+
+    @property
+    def measured(self) -> bool:
+        """Whether some entry of the row has measured agent time."""
+        return self.measured_entries > 0
+
+    @property
+    def agent_hours(self) -> Decimal | None:
+        """Summed agent time in decimal hours (two places); None when nothing in the row is measured."""
+        return _hours(self.active_seconds) if self.measured else None
+
+    @property
+    def wall_hours(self) -> Decimal | None:
+        """Wall-clock hours (two places); None when nothing is measured or the row sums other rows."""
+        return _hours(self.wall_seconds) if self.measured and self.wall_seconds is not None else None
+
+
+def _hours(seconds: int) -> Decimal:
+    return (Decimal(seconds) / 3600).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 @dataclass
@@ -557,6 +610,13 @@ class SpendReport:
     reimbursable_shown: bool = False
     #: The totals per payer (employer, employee, unknown; those with usage or seat cost), finished like a row.
     payer_totals: list[ReportRow] = field(default_factory=list)
+    #: The active-time definition versions of the measured entries counted, ascending.
+    agent_time_versions: tuple[int, ...] = ()
+
+    @property
+    def agent_time_shown(self) -> bool:
+        """Whether some row has measured agent time (views leave the two measures out otherwise)."""
+        return self.totals.measured
 
     @property
     def rate_dates(self) -> tuple[date, ...]:
@@ -602,6 +662,7 @@ class AiSpendReportService:
         filters: ReportFilters | None = None,
         sort: str = "key",
         projects: Sequence[Project] | None = None,
+        with_agent_time: bool = True,
     ) -> SpendReport:
         """The report of *project* (None: the whole instance, administrators only) from *date_from* to *date_to*.
 
@@ -618,6 +679,10 @@ class AiSpendReportService:
         cost is shown only when *viewer* reads every entry of every project in
         the set (:meth:`sees_every_entry`), otherwise it is left out for the
         whole report; unallocated seat cost never appears.
+
+        With *with_agent_time* (the default) rows and totals carry the
+        measured agent time of their entries (see the module docstring);
+        callers that do not show it pass False and save its queries.
         """
         return await self._report(
             session,
@@ -633,6 +698,7 @@ class AiSpendReportService:
             filters=filters,
             sort=sort,
             projects=projects,
+            with_agent_time=with_agent_time,
         )
 
     async def seat_breakdown(
@@ -688,6 +754,7 @@ class AiSpendReportService:
         sort: str,
         projects: Sequence[Project] | None = None,
         holder: bool = False,
+        with_agent_time: bool = False,
     ) -> SpendReport:
         from specivo.services.exchange_rate_service import ExchangeRateService
 
@@ -727,12 +794,9 @@ class AiSpendReportService:
             conditions = await self.conditions(session, viewer, project, date_from, date_to, filters)
             if project_set is not None:
                 conditions.append(await self._set_clause(session, viewer, project_set))
+        dim_columns, laterals = await self._dimension_columns(session, viewer, dims)
         raw = await self._grouped_rows(
-            session,
-            conditions,
-            dims,
-            *await self._dimension_columns(session, viewer, dims),
-            with_accounts=reimbursable_shown,
+            session, conditions, dims, dim_columns, laterals, with_accounts=reimbursable_shown
         )
         if reimbursable_shown:
             factors = await reimburse_factors(session, ((r["payer"], r["account"], r["project_ref"]) for r in raw))
@@ -756,6 +820,12 @@ class AiSpendReportService:
         rows = builder.rows()
         totals = _totals_row(rows)
         payer_totals = builder.payer_rows()
+        timed = with_agent_time and viewer is not None and not holder
+        versions = (
+            await self._agent_time(session, builder, conditions, dims, dim_columns, laterals, period, rows, totals)
+            if timed
+            else ()
+        )
         # Nothing to reimburse without employee-paid usage: the measure is left out rather than always 0.
         reimbursable_shown = reimbursable_shown and any(r.key["payer"] == PAYER_EMPLOYEE for r in payer_totals)
         for row in [*rows, totals, *payer_totals]:
@@ -785,7 +855,89 @@ class AiSpendReportService:
             requested_period=requested_period if requested_period != period else None,
             reimbursable_shown=reimbursable_shown,
             payer_totals=payer_totals,
+            agent_time_versions=versions,
         )
+
+    async def _agent_time(
+        self,
+        session: AsyncSession,
+        builder: _RowBuilder,
+        conditions: list[Any],
+        dims: tuple[str, ...],
+        dim_columns: dict[str, Any],
+        laterals: list[Any],
+        period: str | None,
+        rows: list[ReportRow],
+        totals: ReportRow,
+    ) -> tuple[int, ...]:
+        """Fill the measured agent time of *rows*, *totals* and the payer totals; the definition versions present.
+
+        The same *conditions* as the money, so the time covers exactly the
+        rows' entries. One query when nothing is measured; otherwise two more
+        for the rows (counts and the wall clock per group, through
+        :meth:`AgentTimeService.grouped`), and two for the payer totals when
+        they are shown. The totals' wall clock is the union over every entry.
+        Issues and billing accounts the viewer cannot see are folded into the
+        same hidden key as the money's (:meth:`_usage_rows`), inside the query,
+        so the hidden row's wall clock is the union of its entries too.
+        """
+        from specivo.services.agent_time_service import AgentTimeService
+
+        times = AgentTimeService()
+        total = await times.totals(session, conditions)
+        totals.active_seconds, totals.wall_seconds = total.active_seconds, total.wall_seconds
+        totals.measured_entries = total.measured_entries
+        if not total.measured:
+            return ()
+        exprs: list[Any] = [_period_column(period)] if period is not None else []
+        exprs += [_time_group_column(d, dim_columns[d], builder) for d in dims]
+        groups: dict[tuple[Any, ...], Any] = {(): total}
+        if exprs:
+            groups = (await times.grouped(session, conditions, exprs, laterals=laterals, with_total=False)).groups
+        for row in rows:
+            if row.seat_only:
+                continue
+            key = ((row.period,) if period is not None else ()) + tuple(row.key.get(d) for d in dims)
+            found = groups.get(key)
+            if found is not None:
+                row.active_seconds, row.wall_seconds = found.active_seconds, found.wall_seconds
+                row.measured_entries = found.measured_entries
+        # The payer totals are shown only when something says who paid (as in the CSV and the pages).
+        payer_totals = builder.payer_rows()
+        if any(r.key["payer"] != PAYER_UNKNOWN for r in payer_totals):
+            payer = func.coalesce(AiUsageEntry.payer, PAYER_UNKNOWN)
+            by_payer = await times.grouped(session, conditions, [payer], with_total=False)
+            for row in payer_totals:
+                found = by_payer.groups.get((row.key["payer"],))
+                if found is not None:
+                    row.active_seconds, row.wall_seconds = found.active_seconds, found.wall_seconds
+                    row.measured_entries = found.measured_entries
+        return total.versions
+
+    async def report_conditions(
+        self,
+        session: AsyncSession,
+        viewer: User,
+        *,
+        project: Project | None,
+        date_from: date,
+        date_to: date,
+        projects: Sequence[Project] | None = None,
+        filters: ReportFilters | None = None,
+    ) -> list[Any]:
+        """The WHERE conditions of the entries :meth:`report` counts for these arguments, visibility included.
+
+        Runs the report's access checks first (403 for an instance report by
+        anyone but an administrator), so a caller that needs other measures of
+        the same entries (the dashboard's agent time) reads exactly what the
+        report would.
+        """
+        filters = filters or ReportFilters()
+        project_set = await self._resolve_scope(session, viewer, project, projects)
+        conditions = await self.conditions(session, viewer, project, date_from, date_to, filters)
+        if project_set is not None:
+            conditions.append(await self._set_clause(session, viewer, project_set))
+        return conditions
 
     async def _resolve_scope(
         self,
@@ -872,6 +1024,8 @@ class AiSpendReportService:
         names: dict[int, str | None] = {}
         if "billing_account" in dims:
             names = await account_names(session, viewer, {r["billing_account"] for r in raw})
+        builder.visible_issues = visible_issues
+        builder.visible_accounts = {a for a, n in names.items() if a is not None and n is not None}
         for r in raw:
             if "issue" in dims and r["issue"] is not None and r["issue"] not in visible_issues:
                 r["issue"] = HIDDEN_ISSUE
@@ -1616,6 +1770,10 @@ class _RowBuilder:
         # Per row and measure: (currency, day) -> sum, so each day and currency is converted once.
         self._amounts: dict[tuple[Any, ...], dict[str, dict[tuple[str, date], Decimal]]] = {}
         self._seat_only = any(d not in _SEAT_DIMENSIONS for d in dims)
+        #: The issues and billing accounts the viewer may see (others fold into one hidden key each);
+        #: None without a viewer, where nothing is folded.
+        self.visible_issues: set[int] | None = None
+        self.visible_accounts: set[int] | None = None
 
     def _get(self, key_values: dict[str, Any], day: date, seat_only: bool = False) -> tuple[tuple[Any, ...], ReportRow]:
         start = period_start(day, self.period)
@@ -1718,10 +1876,36 @@ def fold_rows(rows: list[ReportRow], currency: str, seat_shown: bool, reimbursab
     return row
 
 
+def _period_column(period: str) -> Any:
+    """The first day of an entry's *period* bucket in SQL (as :func:`period_start`: ISO weeks start on Monday)."""
+    if period == "day":
+        return AiUsageEntry.usage_date
+    return cast(func.date_trunc(period, AiUsageEntry.usage_date), Date)
+
+
+def _time_group_column(dim: str, column: Any, builder: _RowBuilder) -> Any:
+    """*dim*'s group expression for the agent time, folding what the viewer cannot see as the rows do."""
+    folded = {
+        "issue": (builder.visible_issues, HIDDEN_ISSUE),
+        "billing_account": (builder.visible_accounts, HIDDEN_ACCOUNT),
+    }
+    if dim not in folded:
+        return column
+    visible, hidden = folded[dim]
+    if visible is None:
+        return column
+    # One array parameter, whatever the number of visible ids.
+    seen = any_(bindparam(None, sorted(visible), type_=ARRAY(BigInteger)))
+    return case((column == seen, column), (column.is_not(None), literal(hidden)), else_=None)
+
+
 def _totals_row(rows: list[ReportRow]) -> ReportRow:
-    total = ReportRow(key={}, period=None)
+    """Rows added up. Agent time: summed seconds and measured entries add; the wall clock does not (None)."""
+    total = ReportRow(key={}, period=None, wall_seconds=None)
     for row in rows:
         total.entries += row.entries
+        total.active_seconds += row.active_seconds
+        total.measured_entries += row.measured_entries
         total.unpriced_entries += row.unpriced_entries
         total.request_count += row.request_count
         for c, n in row.tokens.items():
@@ -1796,7 +1980,10 @@ def report_csv(report: SpendReport) -> str:
     (when some usage has a known payer).
 
     Amounts are in the reporting currency; ``reimbursable`` is a column only
-    where the report shows it.
+    where the report shows it. ``agent_hours`` (summed agent time) and
+    ``wall_hours`` (wall clock) are decimal hours with two places, empty when
+    nothing in the row is measured; the ``total`` line's wall clock is the
+    union over every entry, so it is not the sum of the column.
 
     Values a formula could start with are quoted with a leading apostrophe
     (labels come from people: branch and model names).
@@ -1810,7 +1997,7 @@ def report_csv(report: SpendReport) -> str:
         header += ["allocated_seat_cost", "unallocated_seat_cost", "total_spend", "leverage"]
     if report.reimbursable_shown:
         header += ["reimbursable"]
-    header += ["unpriced_entries", "not_converted"]
+    header += ["unpriced_entries", "not_converted", "agent_hours", "wall_hours"]
     writer.writerow(header)
 
     def line(row: ReportRow, label: str | None) -> list[str]:
@@ -1844,7 +2031,7 @@ def report_csv(report: SpendReport) -> str:
             )
             if n
         )
-        cells += [str(row.unpriced_entries), notes]
+        cells += [str(row.unpriced_entries), notes, _hours_cell(row.agent_hours), _hours_cell(row.wall_hours)]
         return cells
 
     for row in report.rows:
@@ -1859,6 +2046,10 @@ def report_csv(report: SpendReport) -> str:
             cells[1 + i] = ""
         writer.writerow(cells)
     return buf.getvalue()
+
+
+def _hours_cell(hours: Decimal | None) -> str:
+    return format_decimal_plain(hours) if hours is not None else ""
 
 
 def _safe(value: str) -> str:

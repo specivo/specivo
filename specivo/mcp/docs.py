@@ -316,6 +316,10 @@ and corrections.
    e.g. for the spend line of a closing note; `release="1.0"` or `sprint="Sprint 4"` totals one release or
    sprint (an issue counts towards its own, else its nearest parent's), and `group_by="version"` or
    `"sprint"` compares them
+   Rows with measured agent time (from the ai-usage reporter) add `agent_time=1.20h wall=0.90h`:
+   agent time is summed over agent threads, wall clock is the union of their active spans (parallel
+   work counts once), so the rows' wall clocks do not add up to the total's; `measured=3/5` says how
+   many of the row's entries are measured
 
 ### Link your client's sessions
 A client with its own session ids (Hermes, for example) names them, so AI usage the reporter sends with

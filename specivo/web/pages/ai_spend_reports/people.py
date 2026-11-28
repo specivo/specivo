@@ -102,6 +102,7 @@ async def _people_view(
                 include_seat_cost=report.include_seat_cost,
                 filters=scope.filters,
                 sort=form.sort,
+                with_agent_time=False,
             )
         rows = [r for r in by_user.rows if r.key.get("user") is not None]
         if not rows:

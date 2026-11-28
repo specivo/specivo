@@ -307,6 +307,11 @@ async def project_ai_spend_report(  # noqa: PLR0913
     Seat cost (subscription fees allocated to the entries that used them) is
     included only for administrators and for viewers who read every entry of
     the project in the period; otherwise ``seat_cost_hidden`` is true.
+
+    Each row and the totals carry measured agent time: ``agent_hours`` (summed
+    over agent threads), ``wall_hours`` (the union of their active spans; the
+    totals' is computed over every entry, never summed from the rows) and
+    ``measured_entries``. The CSV has ``agent_hours`` and ``wall_hours`` columns.
     """
     project = await _projects.get_by_key(db, project_key.upper())
     await _projects.require_project_access(db, project, current_user)
@@ -389,6 +394,7 @@ async def instance_ai_spend_report(  # noqa: PLR0913
 
     Includes unallocated seat cost: fees no entry carries, when no tool, model
     or provider filter (or a cost type other than subscription) is applied.
+    Agent time per row and in the totals as in the project report.
     """
     return await _report(
         request,

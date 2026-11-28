@@ -175,8 +175,9 @@ sends never change it.
 A record can also say how long the agents of its bucket actually worked: `active_time_version`,
 `active_seconds` (the active time of every agent thread added up) and `active_spans` (the
 half-open `[start, end)` periods in which any of them was active). All three or none. The AI
-usage reporter sends them for Claude Code sessions; entries logged by hand, over REST or with
-`specivo_log_time` have none and are shown as *not measured*, never as zero.
+usage reporter sends them for Claude Code and Codex sessions (Codex from reporter 0.6.0); other
+tools, and entries logged by hand, over REST or with `specivo_log_time`, have none and are shown
+as *not measured*, never as zero.
 
 From these Specivo shows two numbers for an issue, on its **Time** tab (see
 [Time tracking](../projects/time-tracking.md#measured-agent-time-on-the-time-tab)) and its
@@ -197,7 +198,9 @@ counts only the entries they may read, and never entries of issues they cannot s
 `wall_seconds`, `active_seconds`, `measured_entries`, `unmeasured_entries`, `versions`,
 `sessions`, `partial_view`, and the agent-logged time entries as `estimate_hours`,
 `estimate_counted_hours` and `estimate_counted`. `specivo_show_issue` adds a line such as
-`Agent time: 54 min wall clock, 1 h 12 min summed (measured)`.
+`Agent time: 54 min wall clock, 1 h 12 min summed (measured)`. The
+[AI spend reports](../projects/ai-spend-reports.md#agent-hours-and-wall-clock) show both numbers
+for every row and the totals.
 
 ## Reporting for teammates
 

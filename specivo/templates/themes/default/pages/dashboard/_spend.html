@@ -79,8 +79,15 @@
       <span class="sp-dash-metric-note">{% trans input=t.input, output=t.output, write=t.cache_write, read=t.cache_read, reasoning=t.reasoning %}{{ input }} in · {{ output }} out · {{ write }} cache write · {{ read }} cache read · {{ reasoning }} reasoning{% endtrans %}</span>
     </div>
     <div class="sp-dash-metric">
-      <span class="sp-dash-metric-label">{% trans %}Agent time logged{% endtrans %}</span>
+      <span class="sp-dash-metric-label">{% trans %}Agent hours{% endtrans %}</span>
       <span class="sp-dash-metric-value sp-aiu-amount" data-testid="dash-spend-agent-hours">{% trans hours=spend.agent_hours %}{{ hours }} h{% endtrans %}</span>
+      {% if spend.agent_basis %}
+      <span class="sp-dash-metric-note" data-testid="dash-spend-agent-basis" data-basis="{{ spend.agent_basis }}">
+        {%- if spend.agent_basis == "measured" %}{% trans %}Measured{% endtrans %}
+        {%- elif spend.agent_basis == "partly_estimated" %}{% trans %}Measured, partly estimated from time agents logged{% endtrans %}
+        {%- else %}{% trans %}Estimated from time agents logged{% endtrans %}{% endif -%}
+      </span>
+      {% endif %}
       <span class="sp-dash-metric-note" data-testid="dash-spend-people-hours">{% trans hours=spend.people_hours %}People: {{ hours }} h{% endtrans %}</span>
     </div>
   </div>

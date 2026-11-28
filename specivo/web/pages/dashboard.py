@@ -276,6 +276,7 @@ async def spend_context(
                 "reasoning": _compact(tokens["reasoning"], locale),
             },
             "agent_hours": _hours(summary.agent_hours, locale),
+            "agent_basis": summary.agent_basis,
             "people_hours": _hours(summary.people_hours, locale),
             "by_project": _breakdown(
                 summary.by_project.rows,
