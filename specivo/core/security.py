@@ -486,8 +486,15 @@ async def _track_agent_session(request: Request, db: AsyncSession, api_key_id: i
     A client's own housekeeping (``X-Agent-Background: 1``, e.g. a sync poll) is no agent
     work: it opens or extends no session. ``X-Agent-Session-Id`` files the call under the
     client's session of that id.
+
+    A push to an ingest endpoint, or its discovery ``GET``
+    (``specivo.core.api_audit.is_ingest_call``), is a reporter's housekeeping
+    too: it opens no session and leaves ``request.state.agent_session_id``
+    unset. The pushes audit themselves per batch.
     """
-    if _is_background(request):
+    from specivo.core.api_audit import is_ingest_call
+
+    if _is_background(request) or is_ingest_call(request.scope):
         return
     try:
         agent_session = await _agent_session_service.get_or_create_session(

@@ -2,10 +2,14 @@
 
 The list needs access to the project; a session's detail and its tool calls
 need ``manage_project`` there (or an administrator), because the audit rows can
-name issues and wiki pages across the account's work.
+name issues and wiki pages across the account's work. So does the list of API
+client windows (``kind=api``: REST key use with no agent identity), which
+names accounts and API keys; without the permission it is empty.
 """
 
 from __future__ import annotations
+
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -89,14 +93,35 @@ async def list_agent_sessions(
     external_session_id: str | None = Query(
         None, max_length=200, description="Only the sessions with this client session id."
     ),
+    kind: Literal["agent", "api"] = Query(
+        "agent",
+        description=(
+            "agent: agent sessions. api: windows of REST key use with no agent identity (curl, scripts, CI) that"
+            " wrote in the project, with account and API key name; tool_call_count, started_at and"
+            " last_activity_at are then their audited calls in this project, first and last. Needs manage_project,"
+            " else empty."
+        ),
+    ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[AgentSessionOut]:
-    """List a project's agent sessions, most recently active first.
+    """List a project's agent sessions (or, with ``kind=api``, its API client windows), most recently active first.
 
     Sessions tied to an issue the caller cannot see are left out.
     """
     project = await _readable_project(db, project_key, current_user)
+    if kind == "api":
+        return await _api_client_page(
+            db,
+            project,
+            current_user,
+            account=account,
+            issue=issue,
+            active=active,
+            external_session_id=external_session_id,
+            offset=offset,
+            limit=limit,
+        )
     filters = await _session_service.filters_for(
         db,
         project.id,
@@ -118,6 +143,54 @@ async def list_agent_sessions(
         offset=offset,
         limit=limit,
         items=[_out(AgentSessionOut, s, hidden) for s in sessions],
+    )
+
+
+async def _api_client_page(
+    db: AsyncSession,
+    project: Project,
+    user: User,
+    *,
+    account: str | None,
+    issue: str | None,
+    active: bool | None,
+    external_session_id: str | None,
+    offset: int,
+    limit: int,
+) -> PaginatedResponse[AgentSessionOut]:
+    """The project's API client windows for a caller with ``manage_project``; an empty page for anyone else."""
+    empty = PaginatedResponse[AgentSessionOut](total_count=0, offset=offset, limit=limit, items=[])
+    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
+        return empty
+    filters = await _session_service.filters_for(
+        db,
+        project.id,
+        user,
+        account=account,
+        issue_ref=issue,
+        active=active,
+        external_session_id=external_session_id,
+    )
+    if filters is None:
+        return empty
+    windows, total = await _session_service.list_api_clients(db, project.id, filters, offset=offset, limit=limit)
+    return PaginatedResponse[AgentSessionOut](
+        total_count=total,
+        offset=offset,
+        limit=limit,
+        items=[
+            AgentSessionOut.model_validate(w.session).model_copy(
+                update={
+                    "account_login": w.account_login,
+                    "api_key_name": w.api_key_name,
+                    # The window's use in this project only, never elsewhere.
+                    "tool_call_count": w.calls,
+                    "started_at": w.first_use,
+                    "last_activity_at": w.last_use,
+                }
+            )
+            for w in windows
+        ],
     )
 
 

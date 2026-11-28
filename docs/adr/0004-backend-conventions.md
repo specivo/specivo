@@ -34,6 +34,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-11-25 — recorded the lean MCP tool listing and MCP toolsets (§4).
 **Revised:** 2026-11-25 — recorded short MCP tool descriptions with the full help on demand (§4).
 **Revised:** 2026-11-28 — recorded the REST request audit for API keys and tokens, and its place in the middleware stack (§8, §18).
+**Revised:** 2026-11-28 — recorded that ingest pushes open no agent session, that MCP and REST calls never share a window, and the window's `client_kind` (§4).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -380,6 +381,16 @@ their signatures, and both writes run in a savepoint so a failure never fails th
 range longest (ties: most recently active); it is an attribution hint, so callers still check they may log there.
 The id of the API key that authenticated a tool call is published the same way (`mcp_api_key_id_var`), for tools
 that record their reporting key (`specivo_log_ai_usage`).
+The current window is looked up by API key, connection and `client_type`, so an MCP tool call without a transport
+session id (a client on the single-exchange protocol revision 2026-07-28 sends no `Mcp-Session-Id`) gets an `mcp` row
+of its own per key and never joins the key's REST row. The ingest endpoints (`api_audit.INGEST_ROUTES`, push and
+discovery `GET`) open no window at all. A window also has a `client_kind`: `agent` for MCP and webhook windows and
+for REST windows with an agent identity (`X-Agent-Session-Id`, or a client name starting with a known AI tool slug or
+`hermes`, `classify_client_kind`), else `api` (curl, scripts, CI). It is set at creation and only raised to `agent`
+(a later client session id), never lowered. `api` windows are left out of the agent session lists (`_project_conditions`),
+the Agents tab, the dashboard and `issue_for`; `list_api_clients` lists them for `manage_project` (the list's
+`kind=api`), as a project's when they have an audit row there (a write; reads are summed without a project), with the
+calls, first and last use of those rows only. Time entries and audit rows keep their `agent_session_id`.
 A session also records how it was opened (`client_type`: `mcp`, `rest`, or `webhook` for an event receiver, the
 only kind that may have no API key) and, set by the client through `specivo_agent_session(op="set")`, its own session
 id (`external_session_id`, opaque text, never parsed) and its parent's (`parent_external_session_id`, kept raw;
