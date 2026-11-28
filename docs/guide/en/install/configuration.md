@@ -406,6 +406,12 @@ The outer one writes the client's address and nginx appends the outer proxy's ad
 TRUSTED_PROXY_HOPS=2
 ```
 
+- **nginx on the host** (for example the one that holds your certificates and forwards to
+  `127.0.0.1:9933`): `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` appends the
+  client's address. The bundled nginx then appends the address Docker connects it from, the
+  gateway of the `proxy` network (`10.213.47.4` with the default subnet). Use `$remote_addr`
+  instead of `$proxy_add_x_forwarded_for` if you want the outer proxy to drop a header the client
+  sent.
 - **Caddy**: `reverse_proxy` sets `X-Forwarded-For` to the client's address and does not pass on
   a header the client sent, unless you configure Caddy's own `trusted_proxies`.
 - **Traefik**: appends the client's address. Leave `forwardedHeaders.insecure` off on the
@@ -414,9 +420,29 @@ TRUSTED_PROXY_HOPS=2
   Cloudflare (firewall the published port to Cloudflare's address ranges), because a request that
   goes around Cloudflare can put anything in the extra entry.
 
-With `TRUSTED_PROXY_HOPS=1` and an outer proxy, every client appears as the outer proxy's address:
-safe, but everyone shares one rate limit bucket. With a hop count higher than the real number of
-proxies, clients can choose their address. Count exactly.
+With `TRUSTED_PROXY_HOPS=1` and an outer proxy, every client appears as the outer proxy's
+address. When the outer proxy runs on the same host, that is the gateway of the `proxy` network,
+`10.213.47.4` with the default subnet. **If the audit log, the sessions list or the "Last login"
+addresses show only that one address, you need `TRUSTED_PROXY_HOPS=2`.** It is safe, but everyone
+shares one rate limit bucket, API key IP allowlists can't tell clients apart, and the audit log
+can't show where a request came from. With a hop count higher than the real number of proxies,
+clients can choose their address. Count exactly.
+
+When the outer proxy is the only way in, publish the bundled nginx on the loopback address only.
+Otherwise a client that connects to the published port directly skips the outer proxy and can put
+any address in the entry the outer proxy would have written:
+
+```bash
+# .env
+SPECIVO_PORT=127.0.0.1:9933
+```
+
+The outer proxy then forwards to `127.0.0.1:9933`. A firewall rule that allows the port only from
+the outer proxy works too.
+
+To check the setting, sign in from another device or send a request with a wrong API key, then
+open **Admin → Audit log**: the newest row must show that device's address, not
+`10.213.47.4`.
 
 ### Without the bundled nginx
 
