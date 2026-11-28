@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.ai_pricing_seed import FIRST_PERIOD_START, Snapshot, load_history
@@ -460,6 +460,53 @@ async def test_a_seed_that_moves_a_first_period_back_prices_earlier_entries(db_s
     assert march.price_id == row.id and march.cost_basis != "unpriced"
     assert march.api_equivalent == Money(Decimal("2"), "USD")  # 1M in at 1 + 100k out at 10
     assert march.revision == 2
+
+
+async def test_an_upgrade_to_the_bundled_prices_prices_new_models_and_keeps_admin_prices(
+    db_session: AsyncSession, w: World
+) -> None:
+    """Two worker starts after an upgrade, with the bundled files as shipped."""
+    # As on an install of a release whose bundle had no price for the model yet.
+    await db_session.execute(
+        delete(AiModelPrice).where(AiModelPrice.provider == "anthropic", AiModelPrice.model == "claude-fable-5-2")
+    )
+    entry = await _svc.log(
+        db_session,
+        w.alice,
+        usage(project_id=w.p.id, provider="anthropic", model="claude-fable-5-2", cost_type="api", usage_date=MARCH),
+    )
+    assert entry.cost_basis == "unpriced" and entry.price_id is None
+    mine = await _prices.create(
+        db_session,
+        PriceInput(
+            provider="anthropic",
+            model="claude-opus-5-5",
+            currency="USD",
+            effective_from=utc(2026, 10, 1),
+            prices={"input": "3", "output": "15"},
+        ),
+        actor=w.admin,
+    )
+    await db_session.commit()
+
+    first = await _prices.load_seed(db_session, actor=w.admin)
+    assert first.changed
+    await db_session.refresh(entry)
+    assert entry.cost_basis != "unpriced" and entry.price_id is not None
+    assert entry.api_equivalent == Money(Decimal("12"), "USD")  # 1M in at 8 + 100k out at 40
+
+    second = await _prices.load_seed(db_session, actor=w.admin)
+    assert not second.changed
+    assert (second.inserted, second.closed, second.rebased) == (0, 0, 0)
+
+    await db_session.refresh(mine.price)
+    assert (mine.price.source, mine.price.effective_from, mine.price.effective_to, mine.price.input) == (
+        "admin",
+        utc(2026, 10, 1),
+        None,
+        Decimal("3"),
+    )
+    assert mine.price.is_active
 
 
 async def test_recompute_prices_each_entry_at_its_own_instant(db_session: AsyncSession, w: World) -> None:
