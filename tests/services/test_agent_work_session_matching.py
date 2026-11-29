@@ -658,12 +658,12 @@ async def test_the_mcp_tool_says_how_the_connection_is_matched(db_session: Async
     from specivo.mcp.tools.agent_sessions import _describe
 
     window = await _window(db_session, world)
-    assert "matched: connection only" in await _describe(db_session, window)
+    assert "matched: connection only" in await _describe(db_session, world.agent, window)
     await _mark(db_session, window, world.issues[0], 5)
     await _entry(db_session, world, world.issues[0], start=7)
     await _svc.rebuild(db_session, world.agent.id, S1)
 
-    text = await _describe(db_session, window)
+    text = await _describe(db_session, world.agent, window)
     assert f"matched: matched by issue marks (1 mark) -> client session {S1}" in text
 
 
