@@ -893,11 +893,16 @@ def own_fields(row: AgentWorkSession, *, stub: bool, main_stub: bool = False) ->
 
 @dataclass(frozen=True)
 class ParentView:
-    """The parent of a session as a reader may see it: ``own`` is blank when it is a stub."""
+    """The parent of a session as a reader may see it: ``own`` is blank when it is a stub.
+
+    ``main_stub``: the parent is a subagent whose main row is a stub, so ``own`` leaves out what it shares
+    with that row (client, tool, client session id).
+    """
 
     id: int
     own: OwnFields
     stub: bool
+    main_stub: bool = False
 
 
 async def parent_view(
@@ -909,10 +914,16 @@ async def parent_view(
     parent = await session.get(AgentWorkSession, row.parent_id)
     if parent is None:
         return None
-    # A parent seen only as a stub keeps its client and client session id to itself.
+    # A parent seen only as a stub keeps its client and client session id to itself; so does a subagent parent
+    # whose main row is a stub (those fields are the main row's). Both rows' links in one query.
     link_visible = await visible_link_clause(session, viewer, project)
-    stub = not await links_of(session, link_visible, [parent.id])
-    return ParentView(id=parent.id, own=own_fields(parent, stub=stub), stub=stub)
+    main_id = main_id_of(parent)
+    links = await links_of(session, link_visible, [parent.id, main_id])
+    stub = not links.get(parent.id)
+    main_stub = parent.thread_kind == THREAD_SUBAGENT and not links.get(main_id)
+    return ParentView(
+        id=parent.id, own=own_fields(parent, stub=stub, main_stub=main_stub), stub=stub, main_stub=main_stub
+    )
 
 
 async def main_row_of(session: AsyncSession, row: AgentWorkSession) -> AgentWorkSession:

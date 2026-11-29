@@ -857,11 +857,13 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         tw,
         "asx-outline-parent",
         main_issues=[tw.secret],
-        subagents=[(thread_id(91), tw.issues[1]), (thread_id(92), tw.issues[1])],
+        subagents=[(thread_id(91), tw.issues[1]), (thread_id(92), tw.issues[1]), (thread_id(93), tw.issues[1])],
         agent_type="outline-reviewer",
         thread_fields={
             thread_id(91): {"active_seconds": 4242, "thread_usage": [usage_item(input=771, output=6)]},
             thread_id(92): {"parent_thread": thread_id(91), "thread_usage": [usage_item(input=11, output=1)]},
+            # A subagent under a subagent under the stub main: its parent's page and label share nothing either.
+            thread_id(93): {"parent_thread": thread_id(92)},
         },
     )
     child = await client_session(
@@ -873,6 +875,7 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         row.started_at = now - timedelta(days=40)
     await db_session.commit()
     sub = parent.subagents[thread_id(91)]
+    mid, leaf = parent.subagents[thread_id(92)], parent.subagents[thread_id(93)]
     hidden_values = [
         "asx-outline-parent",
         "outline-client",
@@ -902,6 +905,9 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         f"{base}{parent.main.id}/timeline/",
         f"{base}{sub.id}/",
         f"{base}{sub.id}/timeline/",
+        f"{base}{mid.id}/",
+        f"{base}{leaf.id}/",
+        f"{base}{leaf.id}/timeline/",
         f"{base}{parent.main.id}/timeline/?thread=main",
         f"{base}{parent.main.id}/timeline/?thread=unassigned",
         f"{base}{parent.main.id}/timeline/?thread={sub.id}",
@@ -914,6 +920,9 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         f"/api/v1{base}{parent.main.id}/events/",
         f"/api/v1{base}{sub.id}/",
         f"/api/v1{base}{sub.id}/events/",
+        f"/api/v1{base}{mid.id}/",
+        f"/api/v1{base}{leaf.id}/",
+        f"/api/v1{base}{leaf.id}/events/",
         f"/api/v1{base}{parent.main.id}/events/?thread={sub.id}",
         f"/api/v1{base}{child.main.id}/",
         f"/api/v1{base}{child.main.id}/events/",
@@ -951,6 +960,12 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     nested_api = (await client.get(f"/api/v1{base}{nested.id}/", cookies=cookies)).json()
     assert nested_api["usage"] is None and nested_api["external_session_id"] is None
     assert nested_api["connections"] == [] and nested_api["identity"] is None
+    # Its parent is a subagent of the stub: opened by id, named by nothing it shares with the stub.
+    assert nested_api["parent"] == {"id": sub.id, "label": None}
+    leaf_api = (await client.get(f"/api/v1{base}{leaf.id}/", cookies=cookies)).json()
+    assert leaf_api["parent"] == {"id": mid.id, "label": None}
+    assert leaf_api["external_session_id"] is None and leaf_api["tool"] is None and leaf_api["usage"] is None
+    assert leaf_api["parent_external_session_id"] is None
     assert sub_api["connections"] == [] and sub_api["client_type"] is None and sub_api["tool_call_count"] == 0
     # Its identity and end are its main row's (the stub's): not shown either.
     assert sub_api["identity"] is None and sub_api["ended_at"] is None and sub_api["steps_basis"] is None
@@ -961,6 +976,8 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     nested_items = [c for item in listed["items"] for c in item["children"] if c["id"] == nested.id]
     assert nested_items and all(c["usage"] is None and c["depth"] == 2 for c in nested_items)
     assert all(c["external_session_id"] is None for c in nested_items)
+    leaf_item = next(c for item in listed["items"] for c in item["children"] if c["id"] == leaf.id)
+    assert leaf_item["depth"] == 3 and leaf_item["parent_id"] == mid.id and leaf_item["tool"] is None
     # The subagent's usage is filed under the stub's client session: the stub shows none of it, nor its time.
     [stub_item] = [item for item in listed["items"] if item["id"] == parent.main.id]
     assert stub_item["usage"] is None and stub_item["agent_time"] is None and stub_item["work"] is None

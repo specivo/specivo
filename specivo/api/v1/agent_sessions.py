@@ -301,7 +301,7 @@ async def get_agent_session(
         member,
         figures,
         parent_shown=parent is not None,
-        parent_named=parent is not None and not parent.stub,
+        parent_named=parent is not None and not parent.stub and not parent.main_stub,
         times=scope.times,
         match=match_of(c.match for c in connections),
         sources=sources,

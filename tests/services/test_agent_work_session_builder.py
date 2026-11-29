@@ -1139,9 +1139,7 @@ async def test_a_changed_parent_thread_moves_the_row_and_an_unchanged_one_writes
         await _svc.rebuild(db_session, world.agent.id, SESSION)
     assert _writes(seen) == []
 
-    record = (
-        await db_session.execute(select(AgentWorkActivity).where(AgentWorkActivity.thread == "s3"))
-    ).scalar_one()
+    record = (await db_session.execute(select(AgentWorkActivity).where(AgentWorkActivity.thread == "s3"))).scalar_one()
     record.parent_thread = "s2"
     await db_session.flush()
     await _svc.rebuild(db_session, world.agent.id, SESSION)
