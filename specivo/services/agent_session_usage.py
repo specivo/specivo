@@ -17,18 +17,37 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Protocol
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, false, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.money import Money
 from specivo.models.agent_session import AgentSession
 from specivo.models.ai_usage_entry import AiUsageEntry
+from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.ai_usage_service import AiUsageService
 
 _usage = AiUsageService()
+
+
+class ClientSession(Protocol):
+    """What names a client session: a connection window (``AgentSession``) or a read model row."""
+
+    @property
+    def user_id(self) -> int: ...
+
+    @property
+    def external_session_id(self) -> str | None: ...
+
+    @property
+    def started_at(self) -> datetime: ...
+
+    @property
+    def last_activity_at(self) -> datetime: ...
 
 
 @dataclass
@@ -49,50 +68,75 @@ def session_match() -> ColumnElement[bool]:
 
 
 async def usage_by_session(
-    session: AsyncSession, viewer: User, agent_session_ids: Sequence[int]
-) -> dict[int, SessionUsage]:
-    """The counted entries and marginal spend of each session, as *viewer* may read them.
+    session: AsyncSession, viewer: User, keys: Sequence[tuple[int, str]], project: Project | None = None
+) -> dict[tuple[int, str], SessionUsage]:
+    """The counted entries and marginal spend of each client session ``(user id, client session id)`` in *keys*.
 
-    Two grouped queries for the whole page of sessions. Excluded entries are
-    left out, as in every total. Sessions without usage are missing from the map.
+    As *viewer* may read them; one grouped query for the whole page of
+    sessions. With *project*, only the entries of that project, under its
+    AI usage rules (the project's session list: the same entries its agent
+    time counts, never one of an issue the reader cannot see). Excluded
+    entries are left out, as in every total. Sessions without usage are
+    missing from the map.
     """
-    if not agent_session_ids:
+    wanted = list(dict.fromkeys(keys))
+    if not wanted:
         return {}
     conditions: list[ColumnElement[bool]] = [
-        AgentSession.id.in_(list(agent_session_ids)),
+        tuple_(AiUsageEntry.user_id, AiUsageEntry.external_session_id).in_(wanted),
         AiUsageEntry.excluded_at.is_(None),
     ]
-    visible = await _usage.visible_entries_clause_any(session, viewer)
+    if project is not None:
+        from specivo.services.agent_work_session_reads import visible_issue_ids
+
+        conditions.append(AiUsageEntry.project_id == project.id)
+        issues = await visible_issue_ids(session, viewer, project)
+        if issues is not None:
+            conditions.append(or_(AiUsageEntry.issue_id.is_(None), AiUsageEntry.issue_id.in_(issues)))
+        visible = await _usage.visible_entries_clause(session, viewer, project)
+    else:
+        visible = await _usage.visible_entries_clause_any(session, viewer)
     if visible is not None:
         conditions.append(visible)
-    joined = select(AgentSession.id).join(AiUsageEntry, session_match())
-
-    usage: dict[int, SessionUsage] = {}
-    counts = await session.execute(
-        joined.add_columns(func.count(AiUsageEntry.id)).where(*conditions).group_by(AgentSession.id)
+    rows = await session.execute(
+        select(
+            AiUsageEntry.user_id,
+            AiUsageEntry.external_session_id,
+            AiUsageEntry.marginal_currency,
+            func.count(AiUsageEntry.id),
+            func.sum(AiUsageEntry.marginal_amount),
+        )
+        .where(*conditions)
+        .group_by(AiUsageEntry.user_id, AiUsageEntry.external_session_id, AiUsageEntry.marginal_currency)
+        .order_by(AiUsageEntry.user_id, AiUsageEntry.external_session_id, AiUsageEntry.marginal_currency)
     )
-    for session_id, count in counts.all():
-        usage[session_id] = SessionUsage(entries=int(count))
-    spend = await session.execute(
-        joined.add_columns(AiUsageEntry.marginal_currency, func.sum(AiUsageEntry.marginal_amount))
-        .where(*conditions, AiUsageEntry.marginal_amount.is_not(None), AiUsageEntry.marginal_currency.is_not(None))
-        .group_by(AgentSession.id, AiUsageEntry.marginal_currency)
-        .order_by(AgentSession.id, AiUsageEntry.marginal_currency)
-    )
-    for session_id, currency, total in spend.all():
-        usage.setdefault(session_id, SessionUsage()).spend.append(Money(total, currency))
+    usage: dict[tuple[int, str], SessionUsage] = {}
+    for user_id, external_id, currency, count, total in rows.all():
+        found = usage.setdefault((user_id, str(external_id)), SessionUsage())
+        found.entries += int(count)
+        if currency is not None and total is not None:
+            found.spend.append(Money(total, currency))
     return usage
 
 
-async def session_entries(
-    session: AsyncSession, viewer: User, agent_session: AgentSession, offset: int = 0, limit: int = 50
-) -> tuple[list[AiUsageEntry], int]:
-    """The entries of *agent_session* that *viewer* may read, newest day first. Returns ``(page, total)``.
+def belongs_to(key: ClientSession) -> ColumnElement[bool]:
+    """The entries of *key*'s client session: same user and client session id; none without an id."""
+    if key.external_session_id is None:
+        return false()
+    return and_(AiUsageEntry.user_id == key.user_id, AiUsageEntry.external_session_id == key.external_session_id)
 
-    Excluded entries are listed too (the table marks them), as on the AI usage pages.
+
+async def session_entries(
+    session: AsyncSession, viewer: User, agent_session: ClientSession, offset: int = 0, limit: int = 50
+) -> tuple[list[AiUsageEntry], int]:
+    """The entries of *agent_session*'s client session that *viewer* may read, newest day first.
+
+    *agent_session* is a connection window or an agent sessions read model
+    row: both name the client session by user and client session id.
+    Returns ``(page, total)``. Excluded entries are listed too (the table
+    marks them), as on the AI usage pages.
     """
-    belongs = select(AgentSession.id).where(AgentSession.id == agent_session.id, session_match()).exists()
-    conditions: list[ColumnElement[bool]] = [belongs]
+    conditions: list[ColumnElement[bool]] = [belongs_to(agent_session)]
     visible = await _usage.visible_entries_clause_any(session, viewer)
     if visible is not None:
         conditions.append(visible)

@@ -35,7 +35,9 @@ def _auth(user: User) -> dict[str, str]:
 
 async def _detail(client: AsyncClient, world: TimelineWorld, user: User | None = None) -> dict:
     w = world.w
-    resp = await client.get(f"/api/v1/projects/{w.p.key}/agent-sessions/{w.live.id}/", headers=_auth(user or w.manager))
+    resp = await client.get(
+        f"/api/v1/projects/{w.p.key}/agent-sessions/{w.ws_live.id}/", headers=_auth(user or w.manager)
+    )
     assert resp.status_code == 200, resp.text
     return resp.json()
 

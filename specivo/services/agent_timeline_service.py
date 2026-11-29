@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from specivo.core.exchange import ConversionSummary
     from specivo.models.project import Project
     from specivo.models.user import User
+    from specivo.services.agent_session_usage import ClientSession
 
 #: Sessions read for one issue (most recently active first); older ones are not shown.
 MAX_SESSIONS = 500
@@ -726,19 +727,52 @@ class AgentTimelineService:
         return out
 
     async def activity_for_session(
-        self, session: AsyncSession, user: User, project: Project, agent_session: AgentSession
+        self,
+        session: AsyncSession,
+        user: User,
+        project: Project,
+        agent_session: ClientSession,
+        *,
+        thread: str | None = None,
     ) -> BlockActivity | None:
-        """The work activity of one session row, as :meth:`activity_for` reads it, split by issue.
+        """The work activity of one client session, as :meth:`activity_for` reads it, split by issue.
 
-        The session stands alone (its lineage is not added): every activity
-        row whose anchor entry belongs to it by ``session_match``, across the
-        project's issues and days. ``None`` without any the reader may read.
-        The bounds apply to this session alone, so where the Agents tab's page
-        was cut (``truncated``) the numbers here can be higher.
+        *agent_session* is a connection window or an agent sessions read model
+        row (``started_at`` and ``last_activity_at`` give the timeline's
+        axis). Every activity row whose anchor entry belongs to its client
+        session (``belongs_to``: same user and client session id), across the
+        project's issues and days, in one query; with *thread*, only that
+        subagent thread's rows. ``None`` without any the reader may read. At
+        most :data:`MAX_ACTIVITY_ROWS` rows, the newest days first
+        (``truncated`` when cut).
         """
-        block = AgentBlock(root=SessionNode(key=node_key(agent_session), rows=[agent_session]))
-        found = await self.activity_for(session, user, project, [block], split_by_issue=True)
-        return found.get(block.root.key)
+        from specivo.services.agent_session_usage import belongs_to
+
+        conditions = [
+            belongs_to(agent_session),
+            AiUsageEntry.project_id == project.id,
+            AiUsageEntry.excluded_at.is_(None),
+            await AgentActivityService().visible_clause(session, user, project),
+        ]
+        if thread is not None:
+            conditions += [AgentWorkActivity.thread_kind == "subagent", AgentWorkActivity.thread == thread]
+        rows = (
+            await session.execute(
+                select(AgentWorkActivity, AiUsageEntry.issue_id)
+                .join(AiUsageEntry, AiUsageEntry.id == AgentWorkActivity.usage_entry_id)
+                .where(*conditions)
+                .order_by(AgentWorkActivity.usage_date.desc(), AgentWorkActivity.id.desc())
+                .limit(MAX_ACTIVITY_ROWS)
+            )
+        ).all()
+        if not rows:
+            return None
+        found = [activity for activity, _issue in rows]
+        issue_of_entry = {activity.usage_entry_id: issue_id for activity, issue_id in rows}
+        activity = block_activity(found, agent_session.started_at, agent_session.last_activity_at)
+        activity.truncated = activity.truncated or len(rows) >= MAX_ACTIVITY_ROWS
+        activity.issues = issue_split(found, issue_of_entry)
+        return activity
 
     async def session_issue_labels(
         self,

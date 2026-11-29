@@ -47,7 +47,7 @@ def _cookie(user: User) -> dict[str, str]:
 
 
 def _url(world: TimelineWorld, session_id: int | None = None) -> str:
-    return f"/projects/{world.w.p.key}/agent-sessions/{session_id or world.w.live.id}/"
+    return f"/projects/{world.w.p.key}/agent-sessions/{session_id or world.w.ws_live.id}/"
 
 
 async def _page(client: AsyncClient, world: TimelineWorld, user: User | None = None) -> str:
@@ -94,7 +94,7 @@ async def test_same_numbers_as_the_issue_agents_tab(
     await db_session.commit()
     html = await _page(client, world)
     assert 'data-testid="as-activity"' in html
-    assert f'id="agent-activity-{w.live.id}"' in html
+    assert f'id="agent-activity-{w.ws_live.id}"' in html
     assert "reported by the ai-usage reporter" in html.lower()
     assert html.count('class="sp-agent-activity-seg') == 2
     assert html.count('data-testid="activity-thread"') == 2

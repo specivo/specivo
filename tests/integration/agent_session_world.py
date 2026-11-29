@@ -13,11 +13,18 @@ key prefix, so modules running on different workers never share unique keys.
 - Audit rows of ``live``: ``whoami`` (no project), ``create_issue`` in P,
   ``search`` in Q and a project-less ``show_issue`` naming Q's issue.
 - AI usage of the agent: on ``live`` by client id (counted, 1.50 USD) and an
-  excluded one; on ``hidden`` by time overlap (on ``priv``, 2.00 USD).
+  excluded one; one on ``priv`` without a client id (2.00 USD), which belongs
+  to no session.
+- ``hidden`` marked ``priv`` (an issue mark).
+- The agent sessions read model built from all of it (``ws_live``,
+  ``ws_root``, ``ws_hidden``): ``ws_root`` (declared, no link) is the root of
+  ``ws_live`` (reporter, linked to ``pub``); ``ws_hidden`` is the "connection
+  only" row of ``hidden``, linked to ``priv`` by the mark.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -28,12 +35,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_session import AgentSessionMark, AgentWorkSession
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.user import User
+from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import bounded_log
@@ -59,6 +68,9 @@ class SessionWorld:
     live: AgentSession
     hidden: AgentSession
     agent_raw_key: str
+    ws_live: AgentWorkSession
+    ws_root: AgentWorkSession
+    ws_hidden: AgentWorkSession
 
 
 async def _project(db: AsyncSession, key: str) -> Project:
@@ -270,6 +282,16 @@ async def build_session_world(db: AsyncSession, prefix: str) -> SessionWorld:
             ),
         ]
     )
+    db.add(
+        AgentSessionMark(
+            agent_session_id=hidden.id,
+            issue_id=priv.id,
+            first_marked_at=now - timedelta(hours=4, minutes=30),
+            last_marked_at=now - timedelta(hours=4, minutes=10),
+        )
+    )
+    await db.flush()
+    built = await rebuild_read_model(db, agent, [f"{low}-live", f"{low}-root"], [hidden.id])
     await db.commit()
     clear_role_cache(db)
     return SessionWorld(
@@ -287,4 +309,36 @@ async def build_session_world(db: AsyncSession, prefix: str) -> SessionWorld:
         live=live,
         hidden=hidden,
         agent_raw_key=raw,
+        ws_live=built[f"{low}-live"],
+        ws_root=built[f"{low}-root"],
+        ws_hidden=built[hidden.id],
     )
+
+
+async def rebuild_read_model(
+    db: AsyncSession, user: User, client_session_ids: list[str], window_ids: Sequence[int] = ()
+) -> dict[Any, AgentWorkSession]:
+    """Build the read model rows of *user*'s client sessions and unmatched windows, as the rebuild tasks would.
+
+    Returns the main row of each client session id and the row of each window id, fresh from the database.
+    """
+    svc = AgentWorkSessionService()
+    for external in client_session_ids:
+        await svc.rebuild(db, user.id, external)
+    for window_id in window_ids:
+        await svc.rebuild_window(db, window_id)
+    await db.flush()
+    out: dict[Any, AgentWorkSession] = {}
+    rows = (
+        await db.execute(
+            select(AgentWorkSession)
+            .where(AgentWorkSession.user_id == user.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars()
+    for row in rows:
+        if row.external_session_id in client_session_ids and row.thread is None:
+            out[row.external_session_id] = row
+        if row.origin_session_id in window_ids:
+            out[row.origin_session_id] = row
+    return out

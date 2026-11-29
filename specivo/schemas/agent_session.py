@@ -15,32 +15,75 @@ if TYPE_CHECKING:
     from specivo.services.agent_work_summary import ActivityTotals, BlockActivity
 
 
-class AgentSessionOut(BaseModel):
-    """One agent session: an activity window of an MCP connection, or of a key's plain REST calls."""
+class AgentSessionIssueOut(BaseModel):
+    """One visible issue (or the project, without an issue) a session is linked to."""
 
-    model_config = {"from_attributes": True}
+    issue_id: int | None = Field(description="Null for work in the project without an issue")
+    issue_ref: str | None = Field(None, description="The issue's key")
+    subject: str | None = None
+    role: Literal["worked", "touched"] = Field(
+        description="worked: reporter usage, work activity or an issue mark; touched: only Specivo steps name it"
+    )
+    step_count: int = Field(0, description="Specivo steps of the session on the issue")
+
+
+class AgentSessionOut(BaseModel):
+    """An agent session: a client session's main thread, one of its subagents, or a "connection only" one.
+
+    With ``kind=api`` in the list: an API client window (REST key use with no
+    agent identity), ``id`` being the window's id.
+    """
 
     id: int
-    api_key_id: int | None
+    kind: Literal["main", "subagent", "api"] = Field(
+        "main", description="main: a client session (or a connection only); subagent: one of its subagents; api"
+    )
+    identity: Literal["reporter", "declared", "connection"] | None = Field(
+        None,
+        description=(
+            "How the session is known: reporter data; only a connection that declared its id; only a connection"
+            " (connection only). Null for kind=api"
+        ),
+    )
     user_id: int
-    issue_id: int | None
+    account_login: str | None = None
+    tool: str | None = Field(None, description="The AI tool (tool slug) from the reporter data")
+    client_name: str | None = None
+    client_version: str | None = None
+    client_type: str | None = Field(None, description="mcp, rest or webhook: the newest connection's")
+    client_kind: Literal["agent", "api"] = "agent"
+    external_session_id: str | None = None
+    thread: str | None = Field(None, description="A subagent's thread id")
+    agent_type: str | None = None
+    parent_id: int | None = Field(None, description="The parent session's id; null when hidden from the caller")
+    parent_external_session_id: str | None = None
+    state: Literal["running", "completed", "idle"] | None = None
+    started_at: datetime
+    last_activity_at: datetime
+    ended_at: datetime | None = None
+    tool_call_count: int = Field(0, description="Calls over the session's connections, as counted live")
+    step_count: int = Field(0, description="Specivo steps over the issues the caller can see")
+    issue_id: int | None = Field(None, description="The most recently worked visible issue; use issues")
+    issues: list[AgentSessionIssueOut] = Field(default_factory=list)
+    child_count: int = Field(0, description="Visible subagents (all rows below a parent)")
+    children: list[AgentSessionOut] = Field(default_factory=list, description="At most 50 per parent")
+    children_truncated: bool = False
+    api_key_id: int | None = Field(None, description="Only in the kind=api list")
+    api_key_name: str | None = Field(None, description="The API key's name; only in the kind=api list")
+
+
+class AgentSessionConnectionOut(BaseModel):
+    """A connection window a session ran over."""
+
+    id: int
+    client_type: str | None
     client_name: str | None
     client_version: str | None
-    client_type: str | None
-    client_kind: Literal["agent", "api"] = Field(
-        "agent", description="agent: agent work; api: REST key use with no agent identity (curl, a script, CI)"
-    )
-    external_session_id: str | None
-    parent_external_session_id: str | None
-    parent_session_id: int | None
+    match: Literal["declared", "marks", "origin"]
     started_at: datetime
     last_activity_at: datetime
     ended_at: datetime | None
-    tool_call_count: int = 0
-    created_at: datetime
-    updated_at: datetime
-    account_login: str | None = Field(None, description="The account's login; only in the kind=api list")
-    api_key_name: str | None = Field(None, description="The API key's name; only in the kind=api list")
+    tool_call_count: int
 
 
 class SessionAgentTimeIssueOut(BaseModel):
@@ -81,23 +124,26 @@ class SessionAgentTimeOut(BaseModel):
 
 
 class AgentSessionDetailOut(AgentSessionOut):
-    """An agent session with the number of AI usage entries the caller may read for it, and its work activity."""
+    """An agent session with its connections, AI usage entry count, agent time and work activity.
 
+    For a subagent, ``connections`` and the usage are its parent session's.
+    """
+
+    connections: list[AgentSessionConnectionOut] = Field(default_factory=list)
     usage_entry_count: int = 0
     agent_time: SessionAgentTimeOut | None = Field(
         None,
         description=(
             "Measured agent time of the session's AI usage in the project that the caller may read; absent when no"
-            " such entry has measured time. started_at and last_activity_at describe the connection to Specivo,"
-            " not this work"
+            " such entry has measured time; absent for a subagent (usage is reported per session)"
         ),
     )
     work_activity: SessionWorkActivityOut | None = Field(
         None,
         description=(
-            "The ai-usage reporter's summary of the work on the agent's machine during this session, over its issues"
-            " and days in the project, from activity anchored to usage entries the caller may read; absent when"
-            " there is none"
+            "The ai-usage reporter's summary of the work on the agent's machine during this session (for a subagent,"
+            " its thread only), over its issues and days in the project, from activity anchored to usage entries the"
+            " caller may read; absent when there is none"
         ),
     )
 

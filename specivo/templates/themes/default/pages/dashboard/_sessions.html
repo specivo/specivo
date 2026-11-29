@@ -20,6 +20,7 @@
         <span class="sp-dash-strong">{{ s.account }}</span>
         {% if s.is_service_account %}<span class="sp-dash-tag">{% trans %}Service account{% endtrans %}</span>{% endif %}
         <div class="sp-dash-mono-muted">{% if s.client_name %}{{ s.client_name }}{% if s.client_version %} {{ s.client_version }}{% endif %}{% else %}{% trans %}Unknown client{% endtrans %}{% endif %}</div>
+        {% if s.subagents %}<div class="sp-dash-muted" data-testid="dash-session-subagents">{% trans count=s.subagents %}with {{ count }} subagent{% pluralize %}with {{ count }} subagents{% endtrans %}</div>{% endif %}
       </div>
       <div class="sp-dash-session-issue">
         {% if s.issue_key %}

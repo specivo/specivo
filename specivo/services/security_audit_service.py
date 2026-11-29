@@ -1398,10 +1398,12 @@ class SecurityAuditService:
         resource_id: int | None = None,
         project_id: int | None = None,
         request: Request | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> SecurityAuditLog:
-        """Log a resource view (issue, wiki page)."""
+        """Log a resource view (issue, wiki page); *extra* adds details (ids, never content)."""
         info = self.request_info(request)
         details: dict[str, Any] = {
+            **(extra or {}),
             "resource": resource,
             "resource_key": resource_key,
         }
@@ -1970,8 +1972,11 @@ class SecurityAuditService:
         project_ids: Sequence[int] | None = None,
         names_login: str | None = None,
         user_ids: Sequence[int] | None = None,
+        extra_conditions: Sequence[ColumnElement[bool]] = (),
     ) -> tuple[list[SecurityAuditLog], int]:
         """Query audit logs with optional filters, newest first. Returns (items, total_count).
+
+        *extra_conditions* are added as they are (a caller's visibility rule).
 
         ``event_type`` and ``event_types`` both narrow the event type (a row
         must match each one given); an empty ``event_types`` matches nothing.
@@ -1994,7 +1999,7 @@ class SecurityAuditService:
         ``user_ids`` widens ``names_login`` with the rows those users acted in
         (the account that had the login before a rename).
         """
-        conditions: list[ColumnElement[bool]] = []
+        conditions: list[ColumnElement[bool]] = list(extra_conditions)
         if event_type is not None:
             conditions.append(SecurityAuditLog.event_type == event_type)
         if event_types is not None:

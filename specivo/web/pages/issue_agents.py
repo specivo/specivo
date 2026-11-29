@@ -172,12 +172,12 @@ async def _blocks(db: AsyncSession, project: Project, page: AgentPage, sees_all_
     out = []
     for block in page.blocks:
         counters = page.counters[block.root.key]
-        detail_url = f"/projects/{project.key}/agent-sessions/{block.root.primary.id}/"
+        detail_url = f"/projects/{project.key}/agent-sessions/by-connection/{block.root.primary.id}/"
         root = _node_view(block.root, page, _timeline.state_of(block.root, counters, now))
         children = [
             {
                 **_node_view(child, page, _timeline.state_of(child, counters, now)),
-                "detail_url": f"/projects/{project.key}/agent-sessions/{child.primary.id}/",
+                "detail_url": f"/projects/{project.key}/agent-sessions/by-connection/{child.primary.id}/",
             }
             for child in block.child_nodes()
         ]

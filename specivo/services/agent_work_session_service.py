@@ -96,8 +96,12 @@ from specivo.services.agent_work_session_rebuilds import queue_rebuild
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+    from sqlalchemy.sql.elements import ColumnElement
 
+    from specivo.models.project import Project
+    from specivo.models.user import User
     from specivo.services.agent_work_session_backfill import BackfillCounts
+    from specivo.services.agent_work_session_reads import TreePage, WorkSessionFilters
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +175,44 @@ class _Link:
 
 
 class AgentWorkSessionService:
-    """Stateless service for the agent sessions read model."""
+    """Stateless service for the agent sessions read model.
+
+    The writes live here; the reads (the project list, one session, who may
+    see them) are in ``agent_work_session_reads``, reached through the
+    methods below.
+    """
+
+    # ------------------------------------------------------------------
+    # Reads (see agent_work_session_reads)
+    # ------------------------------------------------------------------
+
+    async def visible_conditions(self, session: AsyncSession, project: Project, user: User) -> ColumnElement[bool]:
+        """The predicate on ``agent_work_session_issues`` keeping *project*'s links *user* may see."""
+        from specivo.services.agent_work_session_reads import visible_link_clause
+
+        return await visible_link_clause(session, user, project)
+
+    async def list_for_project(
+        self,
+        session: AsyncSession,
+        project: Project,
+        user: User,
+        filters: WorkSessionFilters | None = None,
+        offset: int = 0,
+        limit: int = 25,
+    ) -> TreePage:
+        """One page of *project*'s session trees *user* may see (``agent_work_session_reads.list_for_project``)."""
+        from specivo.services.agent_work_session_reads import list_for_project
+
+        return await list_for_project(session, project, user, filters, offset=offset, limit=limit)
+
+    async def get_for_project(
+        self, session: AsyncSession, project: Project, work_session_id: int, user: User
+    ) -> AgentWorkSession:
+        """Row *work_session_id* if *user* may see it in *project*, else ``NotFoundError``."""
+        from specivo.services.agent_work_session_reads import get_for_project
+
+        return await get_for_project(session, project, work_session_id, user)
 
     # ------------------------------------------------------------------
     # Live writes
