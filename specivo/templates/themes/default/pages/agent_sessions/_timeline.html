@@ -1,17 +1,51 @@
 {# The tool calls of one agent session, from the security audit log: metadata only (tool, event type,
    the ids and keys the row holds). Context: `timeline` from specivo.web.pages.agent_sessions.timeline_context.
-   Embeddable: the pager (shown above 20 calls) swaps only this block through htmx, with a page-size
-   selector; without JS its links reload the whole page.
+   Embeddable: the pager (shown above 20 calls) and the thread filter swap only this block through htmx;
+   without JS their links reload the whole page.
+   Each step is labelled with the thread it was assigned to (Main, a subagent, Unassigned) when the
+   reporter sent the threads' timelines; a subagent's page lists its own steps only.
    With `timeline.more_url` (the issue's Agents tab) it shows the newest rows only and links to all of them. #}
 {% from "pages/agent_sessions/_pager.html" import section_pager %}
+{% from "pages/agent_sessions/_macros.html" import member_name with context %}
 {% set t = timeline %}
 <div class="card sp-as-timeline" data-testid="as-timeline">
+  {% if t.filters %}
+  <nav class="sp-as-thread-filter" aria-label="{{ _('Steps by thread') }}" data-testid="as-thread-filter">
+    <span class="sp-as-thread-filter-label">{% trans %}Thread{% endtrans %}</span>
+    {% for o in t.filters %}
+    <a class="sp-as-thread-option{% if o.selected %} sp-as-thread-option--on{% endif %}"
+       href="{{ base }}{{ t.pager.page_url }}{% if o.value %}?thread={{ o.value | urlencode }}{% endif %}#as-steps"
+       hx-get="{{ base }}{{ o.partial_url }}{% if o.value %}?thread={{ o.value | urlencode }}{% endif %}"
+       hx-target="closest .sp-as-timeline" hx-swap="outerHTML"
+       {% if o.selected %}aria-current="true"{% endif %}
+       data-testid="as-thread-option" data-thread="{{ o.value or 'all' }}">
+      {%- if o.kind == "all" %}{% trans %}All{% endtrans %}
+      {%- elif o.kind == "main" %}{% trans %}Main{% endtrans %}
+      {%- elif o.kind == "unassigned" %}{% trans %}Unassigned{% endtrans %}
+      {%- else %}{{ member_name(o) }}{% if o.agent_type and o.thread %} <span class="sp-as-id">{{ o.thread }}</span>{% endif %}{% endif -%}
+    </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% if t.subagent %}
+  <p class="sp-text-muted-xs sp-as-steps-note" data-testid="as-steps-subagent-note">{% trans %}Subagents share their parent's connection. Steps are assigned to the thread that was active at that moment. Steps during parallel work that could not be told apart are listed on the parent.{% endtrans %}</p>
+  {% endif %}
+  {% if t.contested %}
+  <p class="sp-text-muted-xs sp-as-steps-note" data-testid="as-steps-contested">{% trans count=t.contested %}{{ count }} step could not be assigned to a subagent.{% pluralize %}{{ count }} steps could not be assigned to a subagent.{% endtrans %}</p>
+  {% endif %}
+  {% if t.no_timeline %}
+  <p class="sp-text-muted-xs sp-as-steps-note" data-testid="as-steps-no-timeline">{% if t.no_timeline_subagents %}{% trans %}All steps of the connection are shown here. The reporter sent no timeline, so steps cannot be assigned to subagents.{% endtrans %}{% else %}{% trans %}All steps of the connection are shown here. Subagents were not reported.{% endtrans %}{% endif %}</p>
+  {% endif %}
+  {% if t.truncated and (t.filters or t.subagent) %}
+  <p class="sp-text-muted-xs sp-as-steps-note" data-testid="as-steps-truncated">{% trans count=t.read_limit %}Threads are assigned over the newest {{ count }} steps only.{% endtrans %}</p>
+  {% endif %}
   {% if t.rows %}
   <div class="sp-table-scroll">
   <table class="sp-table">
     <thead>
       <tr>
         <th>{% trans %}Time{% endtrans %}</th>
+        {% if t.show_threads %}<th>{% trans %}Thread{% endtrans %}</th>{% endif %}
         <th>{% trans %}Tool{% endtrans %}</th>
         <th class="sp-as-hide-md">{% trans %}Event{% endtrans %}</th>
         <th>{% trans %}Targets{% endtrans %}</th>
@@ -22,6 +56,13 @@
       {% for r in t.rows %}
       <tr data-testid="as-timeline-row">
         <td class="sp-as-nowrap">{{ r.created_at | localdt(user.timezone) }}</td>
+        {% if t.show_threads %}
+        <td data-testid="as-step-thread" data-thread-kind="{{ r.thread.kind }}">
+          {%- if r.thread.kind == "unassigned" %}<span class="sp-text-muted" title="{{ _('Not assigned to a thread you can see') }}">{% trans %}Unassigned{% endtrans %}</span>
+          {%- elif r.thread.kind == "main" %}{% trans %}Main{% endtrans %}
+          {%- else %}<a href="{{ base }}{{ r.thread.url }}">{{ member_name(r.thread) }}</a>{% endif -%}
+        </td>
+        {% endif %}
         <td><span class="sp-as-tool">{{ r.tool or "–" }}</span></td>
         <td class="sp-as-hide-md"><span class="sp-as-event">{{ r.event_type }}</span></td>
         <td>
@@ -43,6 +84,6 @@
   {{ section_pager(t.pager, ".sp-as-timeline", "as-timeline-pager") }}
   {% endif %}
   {% else %}
-  <div class="sp-as-empty" data-testid="as-timeline-empty">{% trans %}No tool calls recorded for this session in this project.{% endtrans %}</div>
+  <div class="sp-as-empty" data-testid="as-timeline-empty">{% if t.subagent %}{% trans %}No steps were assigned to this subagent in this project.{% endtrans %}{% else %}{% trans %}No tool calls recorded for this session in this project.{% endtrans %}{% endif %}</div>
   {% endif %}
 </div>

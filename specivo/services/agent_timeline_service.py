@@ -153,7 +153,9 @@ class IssueMember:
 
     @property
     def step_count(self) -> int:
-        """Specivo steps on the tab's issues (the read model's per-link count)."""
+        """Specivo steps on the tab's issues (the read model's per-link count); none of a stub main row's."""
+        if self.main_stub:
+            return 0
         return sum(link.step_count for link in self.issue_links)
 
     @property

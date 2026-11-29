@@ -34,22 +34,24 @@ from specivo.models.user import User
 from specivo.schemas.agent_session import (
     AgentSessionConnectionOut,
     AgentSessionDetailOut,
+    AgentSessionEventOut,
     AgentSessionIssueOut,
     AgentSessionOut,
     session_agent_time_out,
     session_work_activity_out,
 )
 from specivo.schemas.common import PaginatedResponse
-from specivo.schemas.security_audit import AuditLogOut
 from specivo.services import agent_work_session_reads as reads
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
+from specivo.services.agent_session_steps import session_step_source, steps_page
 from specivo.services.agent_session_usage import session_entries
+from specivo.services.agent_step_attribution import BASIS_CONNECTION, BASIS_THREAD_TIME
 from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.agent_work_summary import VisibleActivity
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
-from specivo.services.security_audit_service import SecurityAuditService
+from specivo.services.security_audit_service import SecurityAuditService, project_rows_clause
 
 router = APIRouter(prefix="/projects/{project_key}/agent-sessions", tags=["agent-sessions"])
 _project_service = ProjectService()
@@ -117,7 +119,8 @@ def _issues_out(member: reads.Member) -> list[AgentSessionIssueOut]:
             issue_ref=link.issue_key or None,
             subject=link.subject or None,
             role="worked" if link.role == "worked" else "touched",
-            step_count=link.step_count,
+            # A subagent of a stub main row shows none of the steps of that row's connections.
+            step_count=0 if member.main_stub else link.step_count,
         )
         for link in sorted(member.links, key=lambda link: (link.issue_id is None, -link.last_at.timestamp()))
     ]
@@ -143,7 +146,9 @@ def _member_out(
     row = member.row
     stub = not member.links
     # A subagent shares its client session id with its main row (its parent): hidden when that is a stub.
-    own = reads.own_fields(row, stub=stub, main_stub=member.is_subagent and not parent_named)
+    if member.is_subagent and not parent_named:
+        member.main_stub = True
+    own = reads.own_fields(row, stub=stub, main_stub=member.main_stub)
     worked = [link for link in member.issue_links() if link.role == "worked"]
     # A stub never falls back to its own times: its visible descendants', or none.
     started, last = (times or (None, None)) if stub else (member.started_at, member.last_activity_at)
@@ -166,6 +171,7 @@ def _member_out(
         last_activity_at=last,
         ended_at=None if stub else row.ended_at,
         step_count=member.step_count,
+        steps_truncated=row.steps_truncated and not member.main_stub,
         issue_id=worked[0].issue_id if worked else None,
         issues=_issues_out(member),
     )
@@ -363,50 +369,68 @@ async def get_agent_session(
     )
 
 
-@router.get("/{session_id}/events/", response_model=PaginatedResponse[AuditLogOut])
+@router.get("/{session_id}/events/", response_model=PaginatedResponse[AgentSessionEventOut])
 async def list_agent_session_events(
     project_key: str,
     session_id: int,
     request: Request,
     offset: int = Query(0, ge=0),
     limit: int = Query(EVENTS_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    thread: str | None = Query(
+        None,
+        max_length=32,
+        description=(
+            "Only the steps of one thread: 'main', 'unassigned', or a subagent's session id. A subagent's"
+            " events are always its own."
+        ),
+    ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> PaginatedResponse[AuditLogOut]:
+) -> PaginatedResponse[AgentSessionEventOut]:
     """The session's MCP tool calls from the security audit log, over all its connections, newest first.
 
-    Needs manage_project. A subagent's are its parent session's (one
-    connection carries every thread). Rows naming an issue the caller cannot
-    see are left out. Rows in this project are listed, and the project-less rows of tools that
-    act in no project (``whoami``, ``list_projects``, ``list_lookups``); the
-    session's calls in other projects are not.
+    Needs manage_project. Subagents share their parent's connection: each
+    step is assigned to the thread whose reported timeline covers its time
+    (``assigned_by: thread_time``), else it stays on the parent
+    (``assigned_by: connection``); ``assigned_to`` is the session it is
+    assigned to. A subagent's events are the steps assigned to it. Rows
+    naming an issue the caller cannot see are left out. Rows in this project
+    are listed, and the project-less rows of tools that act in no project
+    (``whoami``, ``list_projects``, ``list_lookups``); the session's calls in
+    other projects are not.
     """
     project, row = await _managed_session(db, project_key, session_id, current_user, request)
-    scope = await reads.session_scope(db, project, current_user, row)
-    # A stub's own steps (and those of a subagent's stub main row) are not shown.
-    windows = [c.id for c in scope.connections] if scope.shows_own_work else []
+    # A stub's own steps (and those of a subagent's stub main row) are not shown: its windows are empty.
+    source = await session_step_source(db, project, current_user, row)
     hidden = await reads.hidden_steps_clause(db, current_user)
-    items, total = await _audit.list_events(
+    conditions = [project_rows_clause(project.id, PROJECT_FREE_TOOLS, None)]
+    if hidden is not None:
+        conditions.append(hidden)
+    page = await steps_page(
         db,
-        agent_session_ids=windows,
-        project_id=project.id,
-        projectless_tools=PROJECT_FREE_TOOLS,
+        source.windows,
+        source.client,
+        conditions,
+        visible=set(source.threads),
+        thread_filter=source.filter_of(thread),
         offset=offset,
         limit=limit,
-        extra_conditions=[hidden] if hidden is not None else (),
     )
+    items = [step.row for step in page.steps]
     logins, keys = await _audit.names_for(db, items)
-    return PaginatedResponse[AuditLogOut](
-        total_count=total,
+    return PaginatedResponse[AgentSessionEventOut](
+        total_count=page.total,
         offset=offset,
         limit=limit,
         items=[
-            AuditLogOut.model_validate(item).model_copy(
+            AgentSessionEventOut.model_validate(step.row).model_copy(
                 update={
-                    "user_login": logins.get(item.user_id) if item.user_id is not None else None,
-                    "project_key": keys.get(item.project_id) if item.project_id is not None else None,
+                    "user_login": logins.get(step.row.user_id) if step.row.user_id is not None else None,
+                    "project_key": keys.get(step.row.project_id) if step.row.project_id is not None else None,
+                    "assigned_to": source.row_of(step.thread).id,
+                    "assigned_by": BASIS_THREAD_TIME if step.assigned else BASIS_CONNECTION,
                 }
             )
-            for item in items
+            for step in page.steps
         ],
     )

@@ -72,6 +72,15 @@ from specivo.models.agent_work_session import (
 )
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
+from specivo.services.agent_session_steps import read_step_rows, step_windows
+from specivo.services.agent_step_attribution import (
+    BASIS_CONNECTION,
+    BASIS_NONE,
+    UNASSIGNED,
+    StepRow,
+    StepTally,
+    count_steps,
+)
 from specivo.services.agent_work_session_builder import (
     MARK_MATCH_SLACK,
     ActivitySource,
@@ -86,6 +95,7 @@ from specivo.services.agent_work_session_builder import (
     WindowMatch,
     WindowSource,
     activity_counters,
+    apply_steps,
     main_tool,
     marks_for,
     match_windows,
@@ -107,7 +117,7 @@ logger = logging.getLogger(__name__)
 
 #: Version of the code that builds the read model. Raise it when the rows it writes change shape or
 #: meaning: rows of an older version are rebuilt.
-PROJECTION_VERSION = 1
+PROJECTION_VERSION = 2
 
 #: The sequence behind ``agent_work_sessions.id`` (a ``BIGSERIAL``).
 _ID_SEQUENCE = "agent_work_sessions_id_seq"
@@ -537,6 +547,10 @@ class AgentWorkSessionService:
             (m.project_id, m.issue_id): _Link(m.project_id, m.issue_id, m.first_marked_at, m.last_marked_at)
             for m in marks
         }
+        # Every step of the window is this row's: without reporter data no thread can be told apart.
+        rows, total = await read_step_rows(session, step_windows([(window.id, False)], None, None))
+        counts = count_steps(rows, {row.id: UNASSIGNED for row in rows})
+        steps = {(project_id, issue_id): tally for (_t, project_id, issue_id), tally in counts.by_link.items()}
         started_at = min([window.started_at, *(link.first_at for link in wanted.values())])
         last_activity_at = max([window.last_activity_at, *(link.last_at for link in wanted.values())])
 
@@ -547,7 +561,6 @@ class AgentWorkSessionService:
             if row is None:  # pragma: no cover - the insert above or a concurrent one made it
                 raise RuntimeError(f"No connection only row for agent session {window.id}")
         else:
-            self._refresh_row(row, window, started_at, last_activity_at)
             origin = await session.get(AgentWorkSessionConnection, (row.id, window.id))
             if origin is None:
                 session.add(
@@ -555,8 +568,9 @@ class AgentWorkSessionService:
                         work_session_id=row.id, agent_session_id=window.id, match=MATCH_ORIGIN, evidence=0
                     )
                 )
+        self._refresh_row(row, window, started_at, last_activity_at, counts.by_thread.get(None, 0), total > len(rows))
 
-        await self._replace_mark_links(session, row, wanted)
+        await self._replace_window_links(session, row, wanted, steps)
         await session.flush()
         return row
 
@@ -570,7 +584,13 @@ class AgentWorkSessionService:
         ).scalar_one_or_none()
 
     def _refresh_row(
-        self, row: AgentWorkSession, window: AgentSession, started_at: datetime, last_activity_at: datetime
+        self,
+        row: AgentWorkSession,
+        window: AgentSession,
+        started_at: datetime,
+        last_activity_at: datetime,
+        step_count: int,
+        steps_truncated: bool,
     ) -> None:
         """Set the fields of *row* that come from *window*, touching only those that changed."""
         wanted = {
@@ -585,16 +605,35 @@ class AgentWorkSessionService:
             "tree_last_activity_at": last_activity_at,
             "ended_at": window.ended_at,
             "child_count": 0,
+            "step_count": step_count,
+            "steps_basis": BASIS_CONNECTION,
+            "steps_truncated": steps_truncated,
             "projection_version": PROJECTION_VERSION,
         }
         for name, value in wanted.items():
             if getattr(row, name) != value:
                 setattr(row, name, value)
 
-    async def _replace_mark_links(
-        self, session: AsyncSession, row: AgentWorkSession, wanted: dict[tuple[int, int], _Link]
+    async def _replace_window_links(
+        self,
+        session: AsyncSession,
+        row: AgentWorkSession,
+        marks: dict[tuple[int, int], _Link],
+        steps: dict[tuple[int, int | None], StepTally],
     ) -> None:
-        """Make *row*'s links exactly one ``via_mark`` link per entry of *wanted*; write only the differences."""
+        """Make *row*'s links one per marked issue (``via_mark``) and one per link its steps count on.
+
+        A link only steps name is ``touched``. Writes only the differences.
+        """
+        wanted: dict[tuple[int, int | None], LinkPlan] = {}
+        for (project_id, issue_id), mark in marks.items():
+            wanted[(project_id, issue_id)] = LinkPlan(via_mark=True, first_at=mark.first_at, last_at=mark.last_at)
+        for key, tally in steps.items():
+            if tally.first_at is None or tally.last_at is None:  # pragma: no cover - a tally has steps
+                continue
+            plan = wanted.setdefault(key, LinkPlan())
+            plan.step_count = tally.count
+            plan.widen(tally.first_at, tally.last_at)
         existing = (
             (
                 await session.execute(
@@ -607,21 +646,21 @@ class AgentWorkSessionService:
             .all()
         )
         stale: list[int] = []
-        seen: set[tuple[int, int]] = set()
+        seen: set[tuple[int, int | None]] = set()
         for link in existing:
-            key = (link.project_id, link.issue_id) if link.issue_id is not None else None
-            target = wanted.get(key) if key is not None else None
+            link_key = (link.project_id, link.issue_id)
+            target = wanted.get(link_key)
             if target is None:
                 stale.append(link.id)
                 continue
-            seen.add(key)  # type: ignore[arg-type]
+            seen.add(link_key)
             values = {
                 "root_id": row.root_id,
-                "role": ROLE_WORKED,
+                "role": ROLE_WORKED if target.worked else ROLE_TOUCHED,
                 "via_usage": False,
                 "via_activity": False,
-                "via_mark": True,
-                "step_count": 0,
+                "via_mark": target.via_mark,
+                "step_count": target.step_count,
                 "first_at": target.first_at,
                 "last_at": target.last_at,
             }
@@ -634,41 +673,28 @@ class AgentWorkSessionService:
                 .where(AgentWorkSessionIssue.id.in_(stale))
                 .execution_options(synchronize_session="evaluate")
             )
-        missing = [link for key, link in wanted.items() if key not in seen]
+        missing = [(key, plan) for key, plan in wanted.items() if key not in seen]
         if missing:
             stmt = pg_insert(AgentWorkSessionIssue).values(
                 [
                     {
                         "work_session_id": row.id,
                         "root_id": row.root_id,
-                        "project_id": link.project_id,
-                        "issue_id": link.issue_id,
-                        "role": ROLE_WORKED,
-                        "via_mark": True,
+                        "project_id": project_id,
+                        "issue_id": issue_id,
+                        "role": ROLE_WORKED if plan.worked else ROLE_TOUCHED,
+                        "via_mark": plan.via_mark,
                         "via_usage": False,
                         "via_activity": False,
-                        "first_at": link.first_at,
-                        "last_at": link.last_at,
+                        "step_count": plan.step_count,
+                        "first_at": plan.first_at,
+                        "last_at": plan.last_at,
                     }
-                    for link in missing
+                    for (project_id, issue_id), plan in missing
                 ]
             )
             # A live mark of the same issue may have linked it since the read above.
-            await session.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=[
-                        AgentWorkSessionIssue.work_session_id,
-                        AgentWorkSessionIssue.project_id,
-                        _LINK_KEY_ISSUE,
-                    ],
-                    set_={
-                        "role": ROLE_WORKED,
-                        "via_mark": True,
-                        "first_at": func.least(AgentWorkSessionIssue.first_at, stmt.excluded.first_at),
-                        "last_at": func.greatest(AgentWorkSessionIssue.last_at, stmt.excluded.last_at),
-                    },
-                )
-            )
+            await session.execute(stmt.on_conflict_do_update(index_elements=_LINK_KEY, set_=_merged_link(stmt)))
 
     # ------------------------------------------------------------------
     # Rebuild of one client session
@@ -697,7 +723,13 @@ class AgentWorkSessionService:
         with a transaction advisory lock. Returns the main row, or ``None``
         when the client session has none.
 
-        At most 8 read queries, whatever the number of threads, days and
+        Specivo steps: the newest ``STEP_READ_LIMIT`` audit rows of the
+        session's windows are assigned to its threads
+        (``agent_work_session_builder.apply_steps``) and counted on the rows
+        and links; ``steps_basis`` says whether a timeline assigned them.
+
+        At most 9 read queries (8 without a window: the steps are the ninth),
+        whatever the number of threads, days and
         windows (one more to create the main row, one to free the rows below
         a main row that is deleted, and a few per window that gets its
         "connection only" row back).
@@ -802,6 +834,16 @@ class _ClientSessionRebuild:
             await self._finish()
             return None
 
+        if windows:
+            rows_read, total = await self._steps(plan, windows)
+            apply_steps(plan, rows_read)
+            for planned in (plan.main, *plan.subagents.values()):
+                planned.steps_truncated = total > len(rows_read)
+        else:
+            # No connection: Specivo saw no step of this session, and cannot say it made none.
+            for planned in (plan.main, *plan.subagents.values()):
+                planned.steps_basis = BASIS_NONE
+
         if main is None and origin_rows:
             # The oldest "connection only" row of a declaring window becomes the main row, in place.
             main = min(origin_rows, key=lambda r: r.id)
@@ -902,6 +944,7 @@ class _ClientSessionRebuild:
                 func.jsonb_array_length(timeline).label("segments"),
                 AgentWorkActivity.categories,
                 AgentWorkActivity.details.op("->>")(literal_column("'agent_type'")).label("agent_type"),
+                AgentWorkActivity.timeline,
                 *_ACTIVITY_COUNTERS,
             ).where(AgentWorkActivity.user_id == self.user_id, AgentWorkActivity.external_session_id == self.external)
         )
@@ -920,6 +963,7 @@ class _ClientSessionRebuild:
                 counters=activity_counters(a._mapping),
                 categories=a.categories or {},
                 agent_type=a.agent_type,
+                timeline=a.timeline or (),
             )
             for a in result.all()
         ]
@@ -1269,6 +1313,14 @@ class _ClientSessionRebuild:
         )
         return [MarkSource(*row) for row in result.all()]
 
+    async def _steps(self, plan: SessionPlan, windows: list[WindowSource]) -> tuple[list[StepRow], int]:
+        """The newest audit rows of the session's windows and how many there are (one read).
+
+        A window shared with other client sessions gives only its rows within this session's own span.
+        """
+        scope = step_windows([(w.id, w.shared) for w in windows], plan.main.started_at, plan.main.last_activity_at)
+        return await read_step_rows(self.db, scope)
+
     # -- writes ----------------------------------------------------------------------
 
     async def _insert_main(self, wanted: RowPlan) -> AgentWorkSession:
@@ -1325,6 +1377,9 @@ class _ClientSessionRebuild:
             "tree_last_activity_at": wanted.last_activity_at,
             "ended_at": wanted.ended_at,
             "parent_external_session_id": wanted.parent_external_session_id,
+            "step_count": wanted.step_count,
+            "steps_basis": wanted.steps_basis,
+            "steps_truncated": wanted.steps_truncated,
             "projection_version": PROJECTION_VERSION,
         }
 
@@ -1464,11 +1519,10 @@ class _ClientSessionRebuild:
             key: LinkKey = (thread, link.project_id, link.issue_id)
             seen.add(key)
             wanted = plan.links.get(key)
-            if wanted is None and not link.step_count:
+            if wanted is None:
                 stale.append(link.id)
                 continue
-            # A link only steps still name stays, as ``touched`` (step attribution keeps its count).
-            self._set_link(link, wanted or _TOUCHED, by_thread[thread].root_id)
+            self._set_link(link, wanted, by_thread[thread].root_id)
         if stale:
             # A live mark may have flagged one of them since the read (marks are not under the lock): a
             # ``via_mark`` link marked lately stays, and the next rebuild reads its mark.
@@ -1494,11 +1548,11 @@ class _ClientSessionRebuild:
                     "root_id": by_thread[thread].root_id,
                     "project_id": project_id,
                     "issue_id": issue_id,
-                    "role": ROLE_WORKED,
+                    "role": ROLE_WORKED if wanted.worked else ROLE_TOUCHED,
                     "via_usage": wanted.via_usage,
                     "via_activity": wanted.via_activity,
                     "via_mark": wanted.via_mark,
-                    "step_count": 0,
+                    "step_count": wanted.step_count,
                     "first_at": wanted.first_at,
                     "last_at": wanted.last_at,
                 }
@@ -1506,33 +1560,17 @@ class _ClientSessionRebuild:
             ]
         )
         # A live mark may have linked the main row to the same issue since the read: keep both flags.
-        await self.db.execute(
-            stmt.on_conflict_do_update(
-                index_elements=[
-                    AgentWorkSessionIssue.work_session_id,
-                    AgentWorkSessionIssue.project_id,
-                    _LINK_KEY_ISSUE,
-                ],
-                set_={
-                    "role": ROLE_WORKED,
-                    "via_usage": AgentWorkSessionIssue.via_usage | stmt.excluded.via_usage,
-                    "via_activity": AgentWorkSessionIssue.via_activity | stmt.excluded.via_activity,
-                    "via_mark": AgentWorkSessionIssue.via_mark | stmt.excluded.via_mark,
-                    "first_at": func.least(AgentWorkSessionIssue.first_at, stmt.excluded.first_at),
-                    "last_at": func.greatest(AgentWorkSessionIssue.last_at, stmt.excluded.last_at),
-                },
-            )
-        )
+        await self.db.execute(stmt.on_conflict_do_update(index_elements=_LINK_KEY, set_=_merged_link(stmt)))
         self.changed = True
 
     def _set_link(self, link: AgentWorkSessionIssue, wanted: LinkPlan, root_id: int) -> None:
-        worked = wanted.via_usage or wanted.via_activity or wanted.via_mark
         values: dict[str, Any] = {
             "root_id": root_id,
-            "role": ROLE_WORKED if worked else ROLE_TOUCHED,
+            "role": ROLE_WORKED if wanted.worked else ROLE_TOUCHED,
             "via_usage": wanted.via_usage,
             "via_activity": wanted.via_activity,
             "via_mark": wanted.via_mark,
+            "step_count": wanted.step_count,
         }
         if wanted.first_at is not None and wanted.last_at is not None:
             values.update(first_at=wanted.first_at, last_at=wanted.last_at)
@@ -1553,9 +1591,10 @@ class _ClientSessionRebuild:
         Returns the windows whose ``marks`` connection was removed: they may
         need their "connection only" row back.
         """
-        wanted: dict[int, tuple[str, int]] = {wid: (MATCH_DECLARED, 0) for wid in plan.declared_windows}
+        wanted: dict[int, tuple[str, int, bool]] = {wid: (MATCH_DECLARED, 0, False) for wid in plan.declared_windows}
         for wid, match in matched.items():
-            wanted.setdefault(wid, (MATCH_MARKS, min(match.evidence(self.external), _MAX_EVIDENCE)))
+            evidence = min(match.evidence(self.external), _MAX_EVIDENCE)
+            wanted.setdefault(wid, (MATCH_MARKS, evidence, len(match.sessions) > 1))
         have: set[int] = set()
         lost: list[int] = []
         for connection in existing:
@@ -1570,8 +1609,8 @@ class _ClientSessionRebuild:
                 continue
             have.add(connection.agent_session_id)
             # A converted "connection only" row's ``origin`` connection becomes the window's match here.
-            if (connection.match, connection.evidence) != target:
-                connection.match, connection.evidence = target
+            if (connection.match, connection.evidence, connection.shared) != target:
+                connection.match, connection.evidence, connection.shared = target
                 self.changed = True
         missing = sorted(set(wanted) - have)
         if missing:
@@ -1582,6 +1621,7 @@ class _ClientSessionRebuild:
                         "agent_session_id": window,
                         "match": wanted[window][0],
                         "evidence": wanted[window][1],
+                        "shared": wanted[window][2],
                     }
                     for window in missing
                 ]
@@ -1592,7 +1632,11 @@ class _ClientSessionRebuild:
                         AgentWorkSessionConnection.work_session_id,
                         AgentWorkSessionConnection.agent_session_id,
                     ],
-                    set_={"match": stmt.excluded.match, "evidence": stmt.excluded.evidence},
+                    set_={
+                        "match": stmt.excluded.match,
+                        "evidence": stmt.excluded.evidence,
+                        "shared": stmt.excluded.shared,
+                    },
                 )
             )
             self.changed = True
@@ -1710,8 +1754,28 @@ class _NoRow:
 
 
 _NO_ROW: Any = _NoRow()
-#: A link that only steps keep: no flag.
-_TOUCHED = LinkPlan()
+
+#: The links' unique key, as the conflict target of their upserts.
+_LINK_KEY: list[Any] = [AgentWorkSessionIssue.work_session_id, AgentWorkSessionIssue.project_id, _LINK_KEY_ISSUE]
+
+
+def _merged_link(stmt: Insert) -> dict[str, Any]:
+    """The ``ON CONFLICT DO UPDATE`` values of a link upsert: the flags of both ORed, the role from them.
+
+    A live mark may have written the link since the rebuild read it: its ``via_mark`` stays.
+    """
+    via_usage = AgentWorkSessionIssue.via_usage | stmt.excluded.via_usage
+    via_activity = AgentWorkSessionIssue.via_activity | stmt.excluded.via_activity
+    via_mark = AgentWorkSessionIssue.via_mark | stmt.excluded.via_mark
+    return {
+        "role": case((or_(via_usage, via_activity, via_mark), literal(ROLE_WORKED)), else_=literal(ROLE_TOUCHED)),
+        "via_usage": via_usage,
+        "via_activity": via_activity,
+        "via_mark": via_mark,
+        "step_count": stmt.excluded.step_count,
+        "first_at": func.least(AgentWorkSessionIssue.first_at, stmt.excluded.first_at),
+        "last_at": func.greatest(AgentWorkSessionIssue.last_at, stmt.excluded.last_at),
+    }
 
 
 def _instant(value: str | None) -> datetime | None:

@@ -1,6 +1,7 @@
 {# Paging for a section of a page that loads in place (htmx): "1–20 of 57", newer/older links and
    a page-size selector, shown only when the section has more than SECTION_PAGER_MIN items.
-   p: {total, paging (specivo.web.pagination.Paging), page_url, partial_url, prefix, min}. Without JS
+   p: {total, paging (specivo.web.pagination.Paging), page_url, partial_url, prefix, query, min};
+   query (urlencoded, optional) holds the section's other parameters (the steps' thread filter). Without JS
    the links load the whole page with the section's own parameters (prefix ~ "page", prefix ~ "per_page");
    the partial takes plain page and per_page. #}
 {% macro section_pager(p, target, testid) -%}
@@ -8,21 +9,23 @@
 {% set g = p.paging %}
 {% macro page_href(number) -%}
   {%- set pairs = [] -%}
+  {%- set q = p.query or "" -%}
   {%- if number > 1 %}{% set _ = pairs.append((p.prefix ~ "page", number)) %}{% endif -%}
   {%- if g.per_page != g.default_per_page %}{% set _ = pairs.append((p.prefix ~ "per_page", g.per_page)) %}{% endif -%}
-  {{ p.page_url }}{{ "?" ~ (pairs | urlencode) if pairs else "" }}
+  {%- set encoded = [q, pairs | urlencode] | select | join("&") -%}
+  {{ p.page_url }}{{ "?" ~ encoded if encoded else "" }}
 {%- endmacro %}
 <div class="sp-as-pager" data-testid="{{ testid }}">
   <span>{% trans first=g.first_row(p.total), last=g.last_row(p.total), total=p.total %}%(first)s–%(last)s of %(total)s{% endtrans %}</span>
   <span class="sp-as-pager-links">
     {% if g.page > 1 %}
-    <a class="sp-page-link" href="{{ base }}{{ page_href(g.page - 1) }}" hx-get="{{ base }}{{ g.href(p.partial_url, '', g.page - 1) }}" hx-target="closest {{ target }}" hx-swap="outerHTML" data-testid="{{ testid }}-newer">&laquo; {% trans %}Newer{% endtrans %}</a>
+    <a class="sp-page-link" href="{{ base }}{{ page_href(g.page - 1) }}" hx-get="{{ base }}{{ g.href(p.partial_url, p.query or '', g.page - 1) }}" hx-target="closest {{ target }}" hx-swap="outerHTML" data-testid="{{ testid }}-newer">&laquo; {% trans %}Newer{% endtrans %}</a>
     {% endif %}
     {% if g.page < g.last_page(p.total) %}
-    <a class="sp-page-link" href="{{ base }}{{ page_href(g.page + 1) }}" hx-get="{{ base }}{{ g.href(p.partial_url, '', g.page + 1) }}" hx-target="closest {{ target }}" hx-swap="outerHTML" data-testid="{{ testid }}-older">{% trans %}Older{% endtrans %} &raquo;</a>
+    <a class="sp-page-link" href="{{ base }}{{ page_href(g.page + 1) }}" hx-get="{{ base }}{{ g.href(p.partial_url, p.query or '', g.page + 1) }}" hx-target="closest {{ target }}" hx-swap="outerHTML" data-testid="{{ testid }}-older">{% trans %}Older{% endtrans %} &raquo;</a>
     {% endif %}
     <label class="sp-as-pager-size">{% trans %}Show{% endtrans %}
-      <select name="per_page" hx-get="{{ base }}{{ p.partial_url }}" hx-trigger="change" hx-target="closest {{ target }}" hx-swap="outerHTML" data-testid="{{ testid }}-size">
+      <select name="per_page" hx-get="{{ base }}{{ g.size_base(p.partial_url, p.query or '') }}" hx-trigger="change" hx-target="closest {{ target }}" hx-swap="outerHTML" data-testid="{{ testid }}-size">
         {% for size in g.sizes %}<option value="{{ size }}" {{ 'selected' if size == g.per_page else '' }}>{{ size }}</option>{% endfor %}
       </select>
     </label>

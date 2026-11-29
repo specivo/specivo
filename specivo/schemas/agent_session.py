@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field
 
 from specivo.schemas.money import MoneyOut
+from specivo.schemas.security_audit import AuditLogOut
 
 if TYPE_CHECKING:
     from specivo.services.agent_time_service import SessionAgentTime
@@ -71,6 +72,9 @@ class AgentSessionOut(BaseModel):
         ),
     )
     step_count: int = Field(0, description="Specivo steps over the issues the caller can see")
+    steps_truncated: bool = Field(
+        False, description="The connections hold more steps than are counted: the count is of the newest 5,000"
+    )
     issue_id: int | None = Field(None, description="The most recently worked visible issue; use issues")
     issues: list[AgentSessionIssueOut] = Field(default_factory=list)
     child_count: int = Field(0, description="Visible subagents (all rows below a parent)")
@@ -473,4 +477,21 @@ def session_agent_time_out(
             )
             for issue_id, t in parts
         ],
+    )
+
+
+class AgentSessionEventOut(AuditLogOut):
+    """One Specivo step of an agent session (an audit row of its connections), with the thread it went to.
+
+    Subagents share their parent's connection, so the row does not say which
+    thread made the call. ``assigned_by`` ``thread_time``: exactly one thread's
+    reported timeline covered its time (or one of several worked on the issue
+    it names), and ``assigned_to`` is that thread's session. ``connection``:
+    no thread could be told, and it stays on the parent (``assigned_to`` the
+    main session).
+    """
+
+    assigned_to: int | None = Field(None, description="Agent session id the step is assigned to")
+    assigned_by: Literal["thread_time", "connection"] = Field(
+        "connection", description="thread_time: by the thread's timeline; connection: left on the parent"
     )

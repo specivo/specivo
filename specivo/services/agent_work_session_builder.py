@@ -37,6 +37,11 @@ usage is booked.
 
 A cleared activity record (no timeline, every count zero) names no work: a
 thread whose every record is cleared gets no row.
+
+Specivo steps (the audit rows of the session's windows) are assigned to its
+threads by :func:`apply_steps` (``agent_step_attribution``): each row's and
+link's ``step_count``, a link only steps name (role ``touched``), and the
+rows' ``steps_basis``.
 """
 
 from __future__ import annotations
@@ -53,6 +58,17 @@ from specivo.models.agent_work_session import (
     IDENTITY_REPORTER,
     THREAD_MAIN,
     THREAD_SUBAGENT,
+)
+from specivo.services.agent_step_attribution import (
+    BASIS_CONNECTION,
+    BASIS_THREAD_TIME,
+    StepCounts,
+    StepRow,
+    ThreadTimeline,
+    assign_steps,
+    count_steps,
+    has_timeline,
+    threads_of,
 )
 
 _NAME_LEVELS = frozenset({LEVEL_NAMES, LEVEL_COMMITS})
@@ -105,6 +121,8 @@ class ActivitySource:
     counters: tuple[int, ...]
     categories: Mapping[str, Any]
     agent_type: str | None
+    #: The row's timeline segments as stored (JSON), for assigning steps; empty when not read.
+    timeline: Sequence[Any] = ()
 
     @property
     def thread_key(self) -> str | None:
@@ -163,6 +181,9 @@ class RowPlan:
     client_version: str | None
     agent_type: str | None
     parent_external_session_id: str | None = None
+    step_count: int = 0
+    steps_basis: str = BASIS_CONNECTION
+    steps_truncated: bool = False
 
 
 @dataclass
@@ -172,6 +193,11 @@ class LinkPlan:
     via_mark: bool = False
     first_at: datetime | None = None
     last_at: datetime | None = None
+    step_count: int = 0
+
+    @property
+    def worked(self) -> bool:
+        return self.via_usage or self.via_activity or self.via_mark
 
     def widen(self, first: datetime, last: datetime) -> None:
         self.first_at = first if self.first_at is None else min(self.first_at, first)
@@ -189,6 +215,8 @@ class SessionPlan:
     links: dict[LinkKey, LinkPlan] = field(default_factory=dict)
     #: The windows that declare the client session id (``declared`` connections of the main row).
     declared_windows: frozenset[int] = frozenset()
+    #: Each thread's timeline and worked issues, which assign the steps (``apply_steps``).
+    threads: list[ThreadTimeline] = field(default_factory=list)
 
 
 def _int(value: Any) -> int:
@@ -229,7 +257,38 @@ def plan_client_session(
     plan = SessionPlan(main=main, declared_windows=frozenset(w.id for w in declared))
     plan.subagents = _subagent_rows(main, working)
     plan.links = _links(entries, working, marks)
+    worked: dict[str | None, set[int]] = {}
+    for (thread, _project, issue_id), link in plan.links.items():
+        if issue_id is not None and link.worked:
+            worked.setdefault(thread, set()).add(issue_id)
+    plan.threads = threads_of(
+        [(p.thread_key, p.activity.timeline) for p in working], worked, threads=[None, *plan.subagents]
+    )
+    basis = BASIS_THREAD_TIME if has_timeline(plan.threads) else BASIS_CONNECTION
+    for row in (main, *plan.subagents.values()):
+        row.steps_basis = basis
     return plan
+
+
+def apply_steps(plan: SessionPlan, rows: Sequence[StepRow]) -> StepCounts:
+    """Assign the steps *rows* to the plan's threads and count them on its rows and links.
+
+    Each row's ``step_count`` is the steps assigned to it; each link's the
+    steps of that row that count on it (``StepRow.link``), widening the link's
+    first and last time. A link only steps name is added without a flag (role
+    ``touched``). Returns the counts.
+    """
+    counts = count_steps(rows, assign_steps(rows, plan.threads))
+    plan.main.step_count = counts.by_thread.get(None, 0)
+    for thread, row in plan.subagents.items():
+        row.step_count = counts.by_thread.get(thread, 0)
+    for key, tally in counts.by_link.items():
+        if tally.first_at is None or tally.last_at is None:  # pragma: no cover - a tally has steps
+            continue
+        link = plan.links.setdefault(key, LinkPlan())
+        link.step_count = tally.count
+        link.widen(tally.first_at, tally.last_at)
+    return counts
 
 
 @dataclass(frozen=True)

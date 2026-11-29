@@ -134,7 +134,7 @@
         <td class="sp-as-hide-md sp-as-nowrap">{% if s.last_activity_at %}{{ s.last_activity_at | timeago(user.timezone) }}{% else %}–{% endif %}</td>
         <td class="sp-as-num">{{ measured(s.measured) }}</td>
         <td class="sp-as-hide-md">{{ work_cell(s.work) }}</td>
-        <td class="sp-as-num sp-as-hide-md" data-testid="as-steps">{% if s.steps_counted %}{% if s.url %}<a href="{{ base }}{{ s.url }}#as-steps">{{ s.steps }}</a>{% else %}{{ s.steps }}{% endif %}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+        <td class="sp-as-num sp-as-hide-md" data-testid="as-steps">{% if s.steps_counted %}{% if s.url %}<a href="{{ base }}{{ s.url }}#as-steps">{{ s.steps }}{% if s.steps_truncated %}+{% endif %}</a>{% else %}{{ s.steps }}{% if s.steps_truncated %}+{% endif %}{% endif %}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
         <td class="sp-as-num sp-as-hide-md" data-testid="as-cost">
           {% if s.usage_entries %}{% trans count=s.usage_entries %}{{ count }} entry{% pluralize %}{{ count }} entries{% endtrans %}{% if s.spend %}<div class="sp-text-muted-xs">{{ s.spend }}</div>{% endif %}
           {% else %}<span class="sp-text-muted">–</span>{% endif %}
@@ -161,7 +161,7 @@
         <td class="sp-as-hide-md sp-as-nowrap">{{ c.last_activity_at | timeago(user.timezone) }}</td>
         <td class="sp-as-num">{% if c.kind == "subagent" %}{{ about(c.about) }}{% else %}{{ measured(c.measured) }}{% endif %}</td>
         <td class="sp-as-hide-md">{{ work_cell(c.work) }}</td>
-        <td class="sp-as-num sp-as-hide-md">{% if s.steps_counted %}{{ c.steps }}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+        <td class="sp-as-num sp-as-hide-md" data-testid="as-child-steps">{% if c.steps_counted %}{{ c.steps }}{% if c.steps_truncated %}+{% endif %}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
         <td class="sp-as-num sp-as-hide-md">{% if c.kind == "subagent" %}<span class="sp-text-muted-xs" title="{{ _('Usage is reported per session, not per subagent') }}">{% trans %}in parent{% endtrans %}</span>{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
         <td class="sp-asl-mobile-line">
           {% if c.work %}<span>{% trans count=c.work.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}</span>{% endif %}

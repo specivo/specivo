@@ -58,13 +58,24 @@ from specivo.services.agent_session_service import (
     AgentSessionService,
     ApiClientWindow,
 )
+from specivo.services.agent_session_steps import (
+    FILTER_ALL,
+    FILTER_MAIN,
+    FILTER_UNASSIGNED,
+    StepSource,
+    StepsPage,
+    session_step_source,
+    step_source,
+    steps_page,
+)
 from specivo.services.agent_session_usage import SessionUsage, session_entries, usage_by_session
+from specivo.services.agent_step_attribution import STEP_READ_LIMIT
 from specivo.services.agent_time_service import AgentTimeService, AgentTotals, SessionAgentTime
 from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.agent_work_session_backfill import read_model_rebuilding
 from specivo.services.agent_work_summary import BlockActivity, VisibleActivity
 from specivo.services.permission_service import Permission, check_permission
-from specivo.services.security_audit_service import SecurityAuditService
+from specivo.services.security_audit_service import SecurityAuditService, project_rows_clause
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
 from specivo.web.pages.agent_activity_view import activity_view
 from specivo.web.pages.ai_issue_usage import AGENT_TIME_GUIDE_URL
@@ -251,6 +262,8 @@ async def _tree_rows(
                         else None
                     ),
                     "steps": member.step_count,
+                    "steps_counted": member.steps_shown,
+                    "steps_truncated": member.row.steps_truncated,
                     "matched": member.matched,
                 }
             )
@@ -276,6 +289,7 @@ async def _tree_rows(
                 "work": _work_cell(by_session.get(key) if key else None),
                 "steps": tree.step_count,
                 "steps_counted": root.steps_basis != "none",
+                "steps_truncated": root.steps_truncated,
                 "usage_entries": session_usage.entries if session_usage else 0,
                 "spend": _spend_label(session_usage),
                 "children": children,
@@ -460,22 +474,17 @@ def section_paging(page: str = "", per_page: str = "") -> Paging:
     return paging_from_text(page, per_page, default=SECTION_PAGE_SIZES[0], sizes=SECTION_PAGE_SIZES)
 
 
-def _pager(total: int, paging: Paging, page_url: str, partial_url: str, prefix: str) -> dict[str, Any]:
-    """What ``pages/agent_sessions/_pager.html`` renders for one section."""
+def _pager(total: int, paging: Paging, page_url: str, partial_url: str, prefix: str, query: str = "") -> dict[str, Any]:
+    """What ``pages/agent_sessions/_pager.html`` renders for one section; *query*: other parameters kept."""
     return {
         "total": total,
         "paging": paging,
         "page_url": page_url,
         "partial_url": partial_url,
         "prefix": prefix,
+        "query": query,
         "min": SECTION_PAGER_MIN,
     }
-
-
-async def window_ids_of(db: AsyncSession, user: User, project: Project, row: AgentWorkSession) -> list[int]:
-    """The connection windows whose steps a session's timeline shows (:func:`reads.session_scope`)."""
-    scope = await reads.session_scope(db, project, user, row)
-    return [c.id for c in scope.connections] if scope.shows_own_work else []
 
 
 async def timeline_context(
@@ -483,52 +492,102 @@ async def timeline_context(
     user: User,
     project: Project,
     page_id: int,
-    window_ids: list[int],
+    source: StepSource,
     paging: Paging | None = None,
+    thread: str = "",
 ) -> dict[str, Any]:
-    """The context ``pages/agent_sessions/_timeline.html`` renders: one page of the steps of *window_ids*.
+    """The context ``pages/agent_sessions/_timeline.html`` renders: one page of a session's steps.
 
     Rows of this project and the project-less rows of ``PROJECT_FREE_TOOLS``
     (the others can name other projects' issues), without the rows that name
     an issue *user* cannot see; newest first, at most *paging* (sizes
-    ``SECTION_PAGE_SIZES``, default ``TIMELINE_PAGE_SIZE``) per page.
+    ``SECTION_PAGE_SIZES``, default ``TIMELINE_PAGE_SIZE``) per page. Each
+    step is labelled with the thread it is assigned to; *thread* filters by
+    it (``all``, ``main``, ``unassigned`` or a subagent's row id).
     *page_id* is the session whose page the pager links to.
     """
     paging = paging or section_paging()
     hidden = await reads.hidden_steps_clause(db, user)
+    conditions = [project_rows_clause(project.id, PROJECT_FREE_TOOLS, None)]
+    if hidden is not None:
+        conditions.append(hidden)
+    # A filter applies only where the reader can see it: with a subagent to tell apart (or a subagent's page).
+    chosen = source.filter_of(thread) if len(source.threads) > 1 or source.fixed is not None else FILTER_ALL
+    names: dict[str | None, dict[str, Any]] = {
+        key: {"id": row.id, **_member_label(row)} for key, row in source.threads.items() if key is not None
+    }
 
-    async def load(p: Paging) -> tuple[list[Any], int]:
-        return await _audit.list_events(
+    async def load(p: Paging) -> StepsPage:
+        return await steps_page(
             db,
-            agent_session_ids=window_ids,
-            project_id=project.id,
-            projectless_tools=PROJECT_FREE_TOOLS,
+            source.windows,
+            source.client,
+            conditions,
+            visible=set(source.threads),
+            thread_filter=chosen,
             offset=p.offset,
             limit=p.limit,
-            extra_conditions=[hidden] if hidden is not None else (),
         )
 
-    items, total = await load(paging)
-    if paging.past_end(total):
+    page = await load(paging)
+    if paging.past_end(page.total):
         # A page past the end (rows went away, or a hand-edited URL): show the last one.
-        paging = clamp_to_last(paging, total)
-        items, total = await load(paging)
-    _logins, keys = await _audit.names_for(db, items)
+        paging = clamp_to_last(paging, page.total)
+        page = await load(paging)
+    _logins, keys = await _audit.names_for(db, [step.row for step in page.steps])
     page_url = f"{_base_url(project)}{page_id}/"
+    filter_value = "" if chosen == FILTER_ALL or source.fixed is not None else thread
+    query = urlencode({"thread": filter_value}) if filter_value else ""
+    # Threads are named only when the reader sees a subagent: otherwise every step is the parent's, unlabelled.
+    show_threads = page.timeline and source.fixed is None and len(source.threads) > 1
     return {
         "rows": [
             {
-                "created_at": item.created_at,
-                "event_type": item.event_type,
-                "tool": str(item.details.get("tool") or ""),
-                "details": _detail_items(item.details),
-                "project_key": keys.get(item.project_id, "") if item.project_id is not None else "",
+                "created_at": step.row.created_at,
+                "event_type": step.row.event_type,
+                "tool": str(step.row.details.get("tool") or ""),
+                "details": _detail_items(step.row.details),
+                "project_key": keys.get(step.row.project_id, "") if step.row.project_id is not None else "",
+                "thread": _thread_label(names, step.thread, step.assigned, _base_url(project)),
             }
-            for item in items
+            for step in page.steps
         ],
-        "total": total,
-        "pager": _pager(total, paging, page_url, f"{page_url}timeline/", ""),
+        "total": page.total,
+        "pager": _pager(page.total, paging, page_url, f"{page_url}timeline/", "", query),
+        "show_threads": show_threads,
+        "filters": _thread_filters(names, chosen, f"{page_url}timeline/") if show_threads else [],
+        "subagent": source.fixed is not None,
+        "contested": page.contested if show_threads else 0,
+        "no_timeline": not page.timeline and source.fixed is None and page.all_total > 0,
+        # Subagents exist but sent no timeline: their steps cannot be told apart from the parent's.
+        "no_timeline_subagents": len(source.threads) > 1,
+        "truncated": page.truncated,
+        "read_limit": STEP_READ_LIMIT,
     }
+
+
+def _thread_label(
+    names: dict[str | None, dict[str, Any]], thread: str | None, assigned: bool, base: str
+) -> dict[str, Any]:
+    """How a step's thread is named: ``main``, a subagent (its name and page) or ``unassigned``."""
+    if not assigned:
+        return {"kind": "unassigned"}
+    item = names.get(thread)
+    if thread is None or item is None:
+        return {"kind": "main"}
+    return {**item, "url": f"{base}{item['id']}/"}
+
+
+def _thread_filters(names: dict[str | None, dict[str, Any]], chosen: str, partial_url: str) -> list[dict[str, Any]]:
+    """The thread filter's choices: All, Main, each visible subagent, Unassigned."""
+    options: list[dict[str, Any]] = [
+        {"value": "", "kind": "all", "selected": chosen == FILTER_ALL},
+        {"value": FILTER_MAIN, "kind": "main", "selected": chosen == FILTER_MAIN},
+    ]
+    for thread, item in names.items():
+        options.append({"value": str(item["id"]), **item, "selected": chosen == thread})
+    options.append({"value": FILTER_UNASSIGNED, "kind": "unassigned", "selected": chosen == FILTER_UNASSIGNED})
+    return [{**option, "partial_url": partial_url} for option in options]
 
 
 async def usage_context(
@@ -725,11 +784,13 @@ async def agent_session_detail(
     per_page: str = "",
     usage_page: str = "",
     usage_per_page: str = "",
+    thread: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """One session (a parent, a subagent or a "connection only" one): its issues, subagents, time, steps and usage.
 
-    Needs manage_project. ``page``/``per_page`` page the steps, ``usage_page``/``usage_per_page`` the AI usage;
+    Needs manage_project. ``page``/``per_page`` page the steps (``thread`` filters them by thread),
+    ``usage_page``/``usage_per_page`` the AI usage;
     each section also loads its pages in place (``.../timeline/``, ``.../usage/``).
     """
     row = await _managed_row(request, db, user, project, session_id)
@@ -763,7 +824,10 @@ async def agent_session_detail(
     base = _base_url(project)
     child_rows = []
     for child in children:
-        member = reads.Member(row=child, links=links.get(child.id, []))
+        # A subagent of a stub (this row) shares nothing with it, not even the steps assigned to it.
+        member = reads.Member(
+            row=child, links=links.get(child.id, []), main_stub=stub and child.thread_kind == THREAD_SUBAGENT
+        )
         child_stub = not member.links
         thread_key = reads.thread_key_of(child)
         child_key = reads.client_key(child)
@@ -781,9 +845,10 @@ async def agent_session_detail(
                 "about": None if is_session else _about(work),
                 "work": _work_cell(work),
                 "steps": member.step_count,
+                "steps_counted": member.steps_shown,
             }
         )
-    own = reads.Member(row=row, links=links.get(row.id, []))
+    own = reads.Member(row=row, links=links.get(row.id, []), main_stub=scope.main_stub)
     own_fields = scope.own
     own_thread = reads.thread_key_of(row)
     issues_members = [(row, own.links)] + ([] if is_subagent else [(c, links.get(c.id, [])) for c in children])
@@ -799,8 +864,11 @@ async def agent_session_detail(
         extra={"agent_session_ids": window_ids},
     )
     timeline = None
-    if not is_subagent and scope.shows_own_work:
-        timeline = await timeline_context(db, user, project, row.id, window_ids, section_paging(page, per_page))
+    if scope.shows_own_work:
+        child_stubs = [(c, not links.get(c.id)) for c in children]
+        timeline = await timeline_context(
+            db, user, project, row.id, step_source(scope, child_stubs), section_paging(page, per_page), thread
+        )
     return get_templates().TemplateResponse(
         request,
         "pages/projects/agent_session_detail.html",
@@ -827,7 +895,9 @@ async def agent_session_detail(
                 "last_activity_at": (stub_times[1] if stub_times else None) if stub else own.last_activity_at,
                 "ended_at": None if stub else row.ended_at,
                 "steps": own.step_count,
-                "steps_counted": row.steps_basis != "none",
+                "steps_counted": own.steps_shown and not stub,
+                "steps_truncated": row.steps_truncated,
+                "step_read_limit": STEP_READ_LIMIT,
                 "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread else None,
                 "work": _work_cell(by_thread.get(own_thread)) if is_subagent and own_thread else None,
             },
@@ -857,17 +927,22 @@ async def agent_session_timeline(
     project: ProjectForReader,
     page: str = "",
     per_page: str = "",
+    thread: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """The session's steps alone, for pages that embed them (htmx). Needs manage_project."""
+    """The session's steps alone, for pages that embed them (htmx). Needs manage_project.
+
+    ``thread`` filters them: ``main``, ``unassigned`` or a subagent's session id.
+    """
     row = await _managed_row(request, db, user, project, session_id)
+    source = await session_step_source(db, project, user, row)
     return get_templates().TemplateResponse(
         request,
         "pages/agent_sessions/_timeline.html",
         context={
             "user": user,
             "timeline": await timeline_context(
-                db, user, project, row.id, await window_ids_of(db, user, project, row), section_paging(page, per_page)
+                db, user, project, row.id, source, section_paging(page, per_page), thread
             ),
         },
     )

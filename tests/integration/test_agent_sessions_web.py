@@ -282,7 +282,9 @@ async def test_subagent_page_shows_its_thread_only(
     assert thread_id(4)[:8] in html
     assert html.count('data-testid="as-issue-row"') == 1 and tw.issues[4].display_key in html
     assert "about 5 min" in html
-    assert 'data-testid="as-steps-on-parent"' in html and "Steps are listed on the parent session." in html
+    # Its own steps (none here: no connection), with the note on how steps reach a subagent.
+    assert 'data-testid="as-steps-subagent-note"' in html and 'data-testid="as-thread-filter"' not in html
+    assert "No steps were assigned to this subagent in this project." in html
     assert 'data-testid="as-usage-in-parent"' in html
     assert "Usage is reported per session, not per subagent." in html
     assert f'/agent-sessions/{built.main.id}/#as-usage"' in html
@@ -822,6 +824,20 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
             }
         )
     )
+    # A step on the subagent's visible issue while only the subagent runs: assigned to it, but made over the
+    # stub's connection, so neither the step nor its count is shown.
+    db_session.add(
+        bounded_log(
+            {
+                "event_type": "issue_updated",
+                "user_id": tw.agent.id,
+                "project_id": tw.p.id,
+                "agent_session_id": window.id,
+                "details": {"tool": "outline_sub_step", "source": "mcp", "issue_ref": tw.issues[1].display_key},
+                "created_at": now - timedelta(minutes=5, seconds=30),
+            }
+        )
+    )
     # The main thread worked on the private issue only; one subagent and a child session on visible ones.
     parent = await client_session(
         db_session,
@@ -844,6 +860,10 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         "asx-outline-parent",
         "outline-client",
         "outline_secret_step",
+        "outline_sub_step",
+        'data-thread-kind="',
+        'data-testid="as-thread-filter"',
+        "could not be assigned to a subagent",
         f'data-window-id="{window.id}"',
         tw.secret.display_key,
         tw.secret.subject,
@@ -857,6 +877,10 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         f"{base}{parent.main.id}/timeline/",
         f"{base}{sub.id}/",
         f"{base}{sub.id}/timeline/",
+        f"{base}{parent.main.id}/timeline/?thread=main",
+        f"{base}{parent.main.id}/timeline/?thread=unassigned",
+        f"{base}{parent.main.id}/timeline/?thread={sub.id}",
+        f"{base}{parent.main.id}/?thread={sub.id}",
         f"{base}{child.main.id}/",
         f"{base}{child.main.id}/timeline/",
         f"{base}{child.main.id}/usage/",
@@ -865,6 +889,7 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         f"/api/v1{base}{parent.main.id}/events/",
         f"/api/v1{base}{sub.id}/",
         f"/api/v1{base}{sub.id}/events/",
+        f"/api/v1{base}{parent.main.id}/events/?thread={sub.id}",
         f"/api/v1{base}{child.main.id}/",
         f"/api/v1{base}{child.main.id}/events/",
         # The issue Agents tab of the subagent's and the child session's issues, web and REST.
@@ -888,6 +913,15 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     sub_api = (await client.get(f"/api/v1{base}{sub.id}/", cookies=cookies)).json()
     assert sub_api["agent_type"] == "outline-reviewer"
     assert sub_api["connections"] == [] and sub_api["client_type"] is None and sub_api["tool_call_count"] == 0
+    # Its steps are its stub main row's connection's: not counted for this reader, anywhere.
+    assert sub_api["step_count"] == 0 and all(i["step_count"] == 0 for i in sub_api["issues"])
+    listed = (await client.get(f"/api/v1{base}", cookies=cookies)).json()
+    assert all(c["step_count"] == 0 for item in listed["items"] for c in item["children"] if c["id"] == sub.id)
+    tab = (await client.get(f"/api/v1/issues/{tw.issues[1].display_key}/agent-sessions/", cookies=cookies)).json()
+    assert all(m["step_count"] == 0 for b in tab["items"] for m in b["members"] if m["id"] == sub.id)
+    # The manager sees the step on the subagent's page.
+    manager_sub = await client.get(f"{base}{sub.id}/", cookies=_cookie(tw.manager))
+    assert "outline_sub_step" in manager_sub.text
     # The manager, who sees the private issue, gets the parent's own work back.
     manager = await client.get(f"{base}{parent.main.id}/", cookies=_cookie(tw.manager))
     assert "asx-outline-parent" in manager.text and "outline_secret_step" in manager.text
