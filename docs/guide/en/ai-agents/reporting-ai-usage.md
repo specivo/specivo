@@ -242,16 +242,16 @@ that answers `GET /api/v1/agent-activity/ingest` with 404 takes no activity.
 Work activity is also where Specivo's [agent sessions](capabilities.md#agent-sessions) get their
 subagents from. Each record names its thread (the main thread or one subagent), so every subagent
 thread becomes a session of its own under its parent, linked to the issues of its activity. At the
-`names` level the subagent is named by its agent type; at `counts` it is **Subagent** with a short
-thread id. Without work activity a session has no subagents, and the list says *Subagents and measured
-time come from the ai-usage reporter*.
+`names` or `commits` level the subagent is named by its agent type; at `counts` it is **Subagent** with a short
+thread id. Without work activity a session has no subagents. While no session of the project has any
+reporter data, the list says *Subagents and measured time come from the ai-usage reporter*.
 
 From [reporter 0.10.0](https://github.com/specivo/ai-usage-reporter/releases/tag/v0.10.0), each
 record can carry three optional fields, all allowed at the `counts` level:
 
 | Field | What Specivo does with it |
 |---|---|
-| `active_seconds` | The thread's own active seconds. When every record of a subagent has it, the subagent shows its measured time instead of "about", the length of its spans. |
+| `active_seconds` | The thread's own active seconds. When every record of a subagent has it (and none was left out), the subagent shows its measured time instead of "about", the length of its spans. |
 | `models` | The thread's requests and tokens per model (at most 20). The subagent shows its tokens and cost as a breakdown of its session's usage, never more than the session's totals. |
 | `parent_thread` | The thread that started this one. A subagent started by another subagent is listed under it. An unknown parent, or a loop, hangs it under the main thread. |
 

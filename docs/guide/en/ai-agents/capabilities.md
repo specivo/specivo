@@ -195,7 +195,7 @@ Specivo learns about a session from two places, and puts them together:
 **Subagents come only from the reporter.** All the subagents of a Claude Code session call Specivo
 through their parent's MCP connection, and MCP says nothing about which of them made a call. So
 Specivo shows a subagent when the reporter's work activity names its thread, minutes after the work.
-It is named by its agent type when the reporter runs at the `names` level (for example
+It is named by its agent type when the reporter runs at the `names` or `commits` level (for example
 `code-reviewer`), and otherwise **Subagent** with a short thread id.
 
 A connection to Specivo counts as an agent when it is an MCP connection, a REST call that sends
@@ -221,8 +221,10 @@ and the session page shows which one (column **Match** under **Connections**):
 1. **Declared**: the client named its session id, with `specivo_agent_session(op="set",
    external_session_id=...)` or with the header `X-Agent-Session-Id` on a REST call. A declared id
    always wins.
-2. **Issue marks** (shown as **Issue marks (N)**): a connection *marks* an issue when the agent moves
-   it into an active status, takes it, or starts a timer on it over MCP. When the reporter's data shows
+2. **Issue marks** (shown as **Issue marks (N)**): a connection *marks* an issue when the agent, over
+   MCP, creates it assigned to itself or in an active status, moves it into an active status, takes it,
+   updates it while it is active and its own, starts a timer on it, or names it with
+   `specivo_agent_session(op="set", issue_ref=...)`. When the reporter's data shows
    one session working on that issue within 2 minutes of the mark, the connection belongs to that
    session. The evidence is the usage the reporter read from the agent's own marking calls, or its work
    activity on that issue.
@@ -248,7 +250,7 @@ Specivo no longer links usage to a session because it happened while a connectio
 
 An agent client that has session ids of its own (a Hermes session, for example) can report them with
 `specivo_agent_session(op="set", external_session_id=..., parent_session_id=...)`, and can name its
-working issue in the same call with `issue_ref`. The ids are 1 to 200 letters, digits and `. _ : -`.
+working issue in the same call with `issue_ref`. The ids are 1 to 200 letters, digits and `. _ : -`, starting with a letter or digit.
 The call changes only the connection it is made on, and a parent is linked only to a session of the
 same account, so another account's ids never attach to yours. `specivo_agent_session(op="get")` shows
 the connection's ids, its working issue, how it is matched (`matched:` lines, for example `matched by
@@ -283,16 +285,17 @@ sees the list. The columns:
 
 | Column | What it shows |
 |---|---|
-| **Session** | The account (with a **Service account** badge for agent accounts), the client or tool, the state, a badge for how the session is known (see below), and a link **Session #N** to its page. |
-| **Issues** | Every issue the session worked on, as up to three chips, then **+N**. |
+| **Session** | The account (with a **Service account** badge for agent accounts), the client or tool, the state, a badge for how the session is known (see below), and **Session #N**, a link to its page for project managers. |
+| **Issues** | Every issue the session worked on or touched (worked ones first), as up to three chips, then **+N**. |
 | **Started**, **Last activity** | The first and last work of the session on the issues you can see. |
 | **Agent time** | The [measured](reporting-ai-usage.md#measured-agent-time) wall clock, with the summed agent time under it. For a subagent, see [Time, tokens and cost of a subagent](#time-tokens-and-cost-of-a-subagent). |
 | **Work** | Tool runs and files changed, from the reporter's work activity (**newest days only** when very much was reported). |
 | **Specivo steps** | The calls the session made to Specivo on the issues you can see (see [Steps of subagents](#steps-of-subagents)). |
 | **Cost** | The session's usage entries and spend in this project. A subagent shows its tokens and cost when the reporter sent them, else **in parent**. |
 
-The state is **Running** (work within the last 30 minutes), **Completed** (its connections ended) or
-**Idle**. The badges:
+The state is **Completed** when all its connections ended (a session known only from the reporter
+never is), **Running** with visible work within the session timeout (30 minutes by default), and
+otherwise **Idle**. The badges:
 
 | Badge | Meaning |
 |---|---|
@@ -301,20 +304,21 @@ The state is **Running** (work within the last 30 minutes), **Completed** (its c
 | **Waiting for the reporter** | The agent declared its session id, and no reporter data has arrived yet. |
 
 **Subagents.** Up to five subagents show under their parent (three on a phone), then a **Show N more
-subagents** button. With more than 50, a link **All N on the session page** leads there. A subagent that
+subagents** button. With more than 50, project managers get a link **All N on the session page**; others see "and N more
+subagents". A subagent that
 another subagent started is indented under it, up to three levels (with reporter 0.10.0; see below).
 The arrow button on a parent folds its subagents away; the folded rows are kept in the page address, so
 a reload keeps them folded. Without JavaScript every row is shown. Below 768 px the rows become cards.
 
-**Filters.** **Account** (a login), **Issue** (a key such as `ACME-12`) and **Show** (all, active only,
-inactive only). With **Issue**, the list keeps the sessions with a part that worked on the issue, marks
+**Filters.** **Account** (a login), **Issue** (a key such as `ACME-12`) and **Show** (**All sessions**,
+**Active only**, **Inactive only**). With **Issue**, the list keeps the sessions with a part that worked on the issue, marks
 those subagents **On this issue**, and folds the others into an **N other subagents** button. A link
 with `?session=<client session id>` shows one client session.
 
 **Notices.**
 
 - *Subagents and measured time come from the ai-usage reporter* shows while no session of the project
-  has reporter data, with a link to set it up. You can dismiss it.
+  has reporter data and no filter is set, with a link to set it up. You can dismiss it.
 - *Agent sessions are being rebuilt; the list may be incomplete* shows after an upgrade, while Specivo
   builds the sessions from the data it already has (see
   [Rebuilding agent sessions](#rebuilding-agent-sessions-operators)).
@@ -324,7 +328,7 @@ with `?session=<client session id>` shows one client session.
 - A session is listed when it is linked, in this project, to an issue you can see. Issues you cannot
   see are left out of the chips, counts, times, steps and costs, with nothing that says they exist.
 - A parent that worked only on issues you cannot see, while one of its subagents worked on one you
-  can, shows as **Parent session**, with nothing of its own.
+  can, shows as **Parent session**, with nothing of its own but the account.
 - A session linked to no issue (it only ran `whoami` or searches, for example) is listed in no project.
 - Time, cost and work follow the [AI usage](../projects/ai-usage.md) rules: without **View AI usage**
   you see them only for your own usage.
@@ -355,9 +359,11 @@ A parent session's page has these sections:
 - **Issues**: each issue with its **Role** (**Worked**: usage, work activity or a mark on it;
   **Touched**: only Specivo steps name it, for example a comment or a read), the **Threads** that
   worked on it, its **Agent time** and **Specivo steps**. Work without an issue is **No issue**.
-  Touched issues are shown only here; the list, its issue filter and the Agents tab use worked issues.
-- **Subagents (N)**: each subagent with its **Issues**, **Agent time**, **Tokens and cost**, **Tool
-  runs**, **Files**, **Tests** and **Specivo steps**, linking to its own page.
+  The list's issue filter, the Agents tab and the dashboard use worked issues only; the list's
+  **Issues** column shows touched issues after the worked ones.
+- **Subagents (N)**: each subagent the session started directly, with its **Issues**, **Agent time**,
+  **Tokens and cost**, **Tool runs**, **Files**, **Tests** and **Specivo steps**, linking to its own page.
+  A subagent started by another subagent is listed on that subagent's page.
 - **Agent time (measured)**: the **Wall clock** and **Agent time** of the session's usage in this
   project, under the rules of the issue's Time tab (see
   [Which number is which](../projects/time-tracking.md#which-number-is-which)). With work activity it
@@ -388,13 +394,13 @@ named (project keys, issue keys, page slugs). They come from the security audit 
 metadata is shown, never what was sent to a tool or what it returned. Calls in other projects are left
 out, and so are calls that name an issue you cannot see; calls of `specivo_whoami`,
 `specivo_list_projects` and `specivo_list_lookups` are shown. When a section has more than 20 items,
-**Newer** and **Older** links and a page size (20, 50 or 100) appear above it and load that section in
+**Newer** and **Older** links and a page size (20, 50 or 100) appear below it and load that section in
 place. The paging applies to **In Specivo** and to **AI usage** separately.
 
-A session you see only as the parent of visible work shows nothing of its own: no client, client
-session id, connections, steps, time or usage. A session with no link you can see answers "not found".
+A session you see only as the parent of visible work shows nothing of its own but the account: no
+client, client session id, connections, steps, time or usage. A session with no link you can see answers "not found".
 Old links that hold a connection id
-(`/projects/{key}/agent-sessions/by-connection/{connection id}/`) still lead to the right session.
+(`/projects/{key}/agent-sessions/by-connection/{connection id}/`) still lead to the newest session of that connection.
 
 #### Steps of subagents
 
@@ -411,7 +417,7 @@ assigns each step to the thread whose reported timeline covers it, within 5 seco
 
 On a parent's page, **In Specivo** has a **Thread** filter (**All**, **Main**, each subagent and
 **Unassigned**), and each step shows its thread. Both appear only when you can see at least one
-subagent; a step of a thread you cannot see shows as **Unassigned**. Notes explain the rest:
+subagent and the reporter sent the threads' timelines; a step of a thread you cannot see shows as **Unassigned**. Notes explain the rest:
 
 | Note | When |
 |---|---|
@@ -541,7 +547,7 @@ slash.
 | `GET .../agent-sessions/{id}/` | One session, parent or subagent (**Manage project**). |
 | `GET .../agent-sessions/{id}/events/` | Its steps, newest first (**Manage project**). `thread` = `main`, `unassigned` or a subagent's session id; a subagent's events are its own. |
 | `GET .../agent-sessions/by-connection/{connection id}/` | `session_id` and `session_ids`: the sessions a connection belongs to (**Manage project**). |
-| `GET /api/v1/issues/{ref}/agent-sessions/` | The Agents tab's blocks (`offset`, `limit` up to 50, `sub=true` to include sub-issues). |
+| `GET /api/v1/issues/{ref}/agent-sessions/` | The Agents tab's blocks (**Manage project**; `offset`, `limit` up to 50, `sub=true` to include sub-issues). |
 
 Each session in the list has:
 
@@ -574,8 +580,8 @@ On the issue endpoint, `id` and `session_id` are the session's id, `stub` is `tr
 only for its subagents, `members[]` lists the parts that worked on the issue (`id`, `kind`,
 `agent_type`, `thread`, `state`, `first_at`, `last_at`, `step_count`, `wall_seconds`,
 `active_seconds`, `about_seconds`, `thread_seconds`, `tool_runs`, `files_changed`, `test_runs`,
-`test_runs_failed`), with `members_total` and `other_members`, and `cost` (with `cost_scope:
-"issue"` and `truncated`) is the cost on this issue for readers who may see AI usage. Its
+`test_runs_failed`), with `members_total` and `other_members`, and `cost` (with `truncated`) is the cost on this issue for
+readers who may see AI usage; `cost_scope` is always `"issue"`. Its
 `work_activity` holds the numbers of **On the agent's machine**, or is `null` when there is none you
 may read.
 
@@ -619,9 +625,10 @@ docker compose exec api python -m specivo.cli.rebuild_agent_sessions --apply   #
 | `--user LOGIN` | Only one account's sessions. |
 | `--since YYYY-MM-DD` | Only recent data. |
 | `--restart` | Ignores the stored position and starts over. |
+| `--batch-size N` | How many sessions to read per batch. |
 
 A run with `--user` or `--since` stores no position and does not mark the rebuild as finished. Running
-it again writes nothing new. The exit status is 0 on success, 1 when some sessions failed twice (they
+it again writes nothing new. The exit status is 0 on success, 1 when the run failed or some sessions failed twice (they
 are logged; run the command again to retry them), and 75 when another run (the command or the
 background task) is in progress.
 
