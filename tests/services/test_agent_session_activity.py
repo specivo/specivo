@@ -60,8 +60,13 @@ async def test_same_numbers_as_the_issue_block(db_session: AsyncSession, world: 
         ]
     )
     await db_session.commit()
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+
+    # The ingest rebuilds the read model: the new subagent thread becomes a member on the issue.
+    await AgentWorkSessionService().rebuild(db_session, w.agent.id, "asa-live")
+    await db_session.commit()
     page = await _svc.page(db_session, w.manager, w.p, w.pub, with_cost=False)
-    block = page.activities[page.blocks[0].root.key]
+    block = page.activities[page.blocks[0].id]
     mine = await _svc.activity_for_session(db_session, w.manager, w.p, w.live)
     assert mine is not None
     assert mine.totals == block.totals

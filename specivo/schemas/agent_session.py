@@ -171,6 +171,7 @@ class AgentSessionCostOut(BaseModel):
     api_equivalent: MoneyOut | None = None
     profiles: list[str] = Field(default_factory=list)
     unattended: bool = False
+    truncated: bool = Field(False, description="Some entries were left out by a bound: the sums are low")
 
 
 class WorkActivityCategoryOut(BaseModel):
@@ -287,11 +288,41 @@ class SessionWorkActivityOut(WorkActivityOut):
     )
 
 
-class IssueAgentSessionOut(BaseModel):
-    """One agent session that worked on an issue: a lineage root with its subagents, counters and cost."""
+class IssueAgentMemberOut(BaseModel):
+    """A member of an issue's agent session block that worked on the issue (role ``worked``)."""
 
-    id: int = Field(description="The root session's id (its first row when several share a client session id)")
-    session_ids: list[int] = Field(description="Every session row of the root (MCP and webhook rows of one run)")
+    id: int = Field(description="The member's agent session id (its page: /projects/{key}/agent-sessions/{id}/)")
+    kind: Literal["main", "subagent", "session"] = Field(
+        description="main: the block's root; subagent: a subagent thread; session: a child client session"
+    )
+    agent_type: str | None = None
+    thread: str | None = None
+    state: Literal["running", "completed", "idle"]
+    first_at: datetime = Field(description="First evidence of its work on the issue")
+    last_at: datetime = Field(description="Last evidence of its work on the issue")
+    step_count: int = Field(description="Specivo steps assigned to it on the issue")
+    wall_seconds: int | None = Field(
+        None, description="Measured wall clock of its client session on the issue (main and session members)"
+    )
+    active_seconds: int | None = Field(None, description="Measured agent time of its client session on the issue")
+    about_seconds: int | None = Field(
+        None, description="A subagent's reported active spans on the issue, in seconds (its time 'about')"
+    )
+    tool_runs: int | None = Field(None, description="Tool runs on the issue, from the reporter's work activity")
+    files_changed: int | None = None
+
+
+class IssueAgentSessionOut(BaseModel):
+    """One agent session tree that worked on an issue: its root, its members on the issue, counters and cost.
+
+    The visibility rules are those of the session page: a root the caller sees only for its members
+    (``stub``) returns none of its own fields.
+    """
+
+    id: int = Field(description="The block's session id: the tree's root (same as session_id)")
+    session_id: int = Field(description="The tree's root session id (its page: /projects/{key}/agent-sessions/{id}/)")
+    stub: bool = Field(False, description="The root is shown only for its members: none of its own fields are set")
+    session_ids: list[int] = Field(description="The connection windows whose steps the block counts")
     user_id: int
     user_login: str
     service_account: bool
@@ -299,21 +330,34 @@ class IssueAgentSessionOut(BaseModel):
     client_version: str | None
     client_types: list[str]
     external_session_id: str | None
-    started_at: datetime
-    last_activity_at: datetime
+    started_at: datetime = Field(description="First work of the members on the issue")
+    last_activity_at: datetime = Field(description="Last work of the members on the issue")
     ended_at: datetime | None
     state: Literal["running", "completed", "interrupted", "idle"]
-    tool_calls: int = Field(description="Tool calls in the block's audit rows of this project, subagents included")
+    tool_calls: int = Field(
+        description="Tool calls in the block's steps of this project that name the issue (or a visible sub-issue)"
+        " or no issue"
+    )
     approvals_requested: int
     approvals_resolved: dict[str, int] = Field(description="Resolved approvals per choice")
-    children: list[int] = Field(description="The subagent sessions' ids, flattened to one level")
+    children: list[int] = Field(description="The ids of the members other than the root (subagents, child sessions)")
+    members: list[IssueAgentMemberOut] = Field(
+        default_factory=list, description="The members that worked on the issue (at most 50), the root first"
+    )
+    members_total: int = Field(0, description="Members that worked on the issue, also those beyond the listed ones")
+    other_members: int = Field(
+        0, description="Other members of the tree the caller may see on the session page (not on this issue)"
+    )
+    cost_scope: Literal["issue"] = Field(
+        "issue", description="cost is the usage on this issue (and visible sub-issues with sub), not the session's"
+    )
     cost: AgentSessionCostOut | None = Field(
         None, description="Absent without view_ai_usage in the project, or when no usage was reported yet"
     )
     work_activity: WorkActivityOut | None = Field(
         None,
         description=(
-            "The reporter's summary of the work on the agent's machine, from the activity anchored to usage entries"
+            "The reporter's summary of the members' work on the issue, from the activity anchored to usage entries"
             " the caller may read; absent when there is none"
         ),
     )

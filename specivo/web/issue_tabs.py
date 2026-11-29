@@ -68,9 +68,9 @@ async def issue_tab_counts(
       people's and agent-logged apart (``agent_logged_clause``).
     - AI usage: the entries the tab lists by default (the issue and its
       sub-issues, excluded entries left out, as the reader may read them).
-    - Agents: the blocks the tab lists. The sessions are counted here, and
-      only when there are any are they grouped into blocks, which takes a
-      few more reads.
+    - Agents: the blocks the tab lists by default (the session trees with a
+      visible ``worked`` link to the issue or a visible sub-issue), one
+      scalar subquery in the same query.
 
     With *active_sprint*, the project's active sprint id rides along.
     """
@@ -116,16 +116,13 @@ async def issue_tab_counts(
     if agents:
         from specivo.services.agent_timeline_service import AgentTimelineService
 
-        columns["agent_sessions"] = await AgentTimelineService().seed_count(db, user, project, issue)
+        columns["agent_sessions"] = await AgentTimelineService().block_count(db, user, project, issue)
     if not columns:
         return IssueTabCounts()
 
     row = (await db.execute(select(*(value.label(name) for name, value in columns.items())))).one()._mapping
-    agent_blocks = 0
-    if row.get("agent_sessions"):
-        from specivo.services.agent_timeline_service import AgentTimelineService
-
-        agent_blocks = await AgentTimelineService().count_for_issue(db, user, project, issue, include_subtree=True)
+    # One block per session tree that worked on the issue or a visible sub-issue (the tab's default view).
+    agent_blocks = int(row.get("agent_sessions") or 0)
     return IssueTabCounts(
         development=int(row.get("commits") or 0) + int(row.get("pull_requests") or 0),
         time_entries=int(row.get("time_entries") or 0),

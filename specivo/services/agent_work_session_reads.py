@@ -130,6 +130,10 @@ def _row_visible(row: Any, link_visible: ColumnElement[bool]) -> ColumnElement[b
     return exists().where(AgentWorkSessionIssue.work_session_id == row.id, link_visible)
 
 
+#: Public name of :func:`_row_visible`, for the other readers of the read model.
+row_visible = _row_visible
+
+
 def _visible_or_below(row: Any, link_visible: ColumnElement[bool]) -> ColumnElement[bool]:
     """*row* has a visible link, or a row up to two levels below it has (it is then shown as a stub).
 
@@ -991,6 +995,11 @@ def _work_of(rows: list[AgentWorkActivity], *, truncated: bool = False) -> Threa
     )
 
 
+#: Public names of :func:`_activity_where` and :func:`_work_of`, for the other readers of the read model.
+activity_where = _activity_where
+work_of = _work_of
+
+
 def thread_key_of(row: AgentWorkSession) -> ThreadKey | None:
     """The key :func:`work_by_thread` files *row*'s thread under; none for a "connection only" row."""
     if row.external_session_id is None:
@@ -999,13 +1008,18 @@ def thread_key_of(row: AgentWorkSession) -> ThreadKey | None:
 
 
 async def measured_by_session(
-    session: AsyncSession, viewer: User, project: Project, keys: Iterable[ClientKey]
+    session: AsyncSession,
+    viewer: User,
+    project: Project,
+    keys: Iterable[ClientKey],
+    issue_ids: Sequence[int] | None = None,
 ) -> dict[ClientKey, AgentTotals]:
     """Measured agent time of each client session of *keys* in *project*, as *viewer* may read it.
 
     The rules of ``AgentTimeService.for_session``: the AI usage rules, never
     an entry of an issue the reader cannot see, entries without an issue
-    count. Two grouped queries for the whole page (sums and wall clocks).
+    count. With *issue_ids*, only the entries on those issues. Two grouped
+    queries for the whole page (sums and wall clocks).
     """
     from specivo.services.agent_time_service import AgentTimeService
     from specivo.services.ai_usage_service import AiUsageService
@@ -1017,6 +1031,8 @@ async def measured_by_session(
         AiUsageEntry.project_id == project.id,
         tuple_(AiUsageEntry.user_id, AiUsageEntry.external_session_id).in_(wanted),
     ]
+    if issue_ids is not None:
+        where.append(AiUsageEntry.issue_id.in_(list(issue_ids)))
     issues = await visible_issue_ids(session, viewer, project)
     if issues is not None:
         where.append(or_(AiUsageEntry.issue_id.is_(None), AiUsageEntry.issue_id.in_(issues)))
@@ -1061,18 +1077,28 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     project count (a row of this project can name another project's issue).
     ``None`` when the reader sees every issue.
     """
-    from sqlalchemy import Integer, Numeric, Text, cast
-    from sqlalchemy.dialects.postgresql import ARRAY, JSONPATH
-
-    from specivo.models.issue import IssueRefAlias
-    from specivo.models.security_audit import SecurityAuditLog
     from specivo.services.issue_service import IssueService
 
     clause = await IssueService().visible_issues_clause(session, viewer)
     if clause is None:
         return None
     # COALESCE: the visibility clause is NULL, not false, for a row with NULL columns (no assignee).
-    hidden_issue = not_(func.coalesce(clause, false()))
+    return not_(names_issue_clause(not_(func.coalesce(clause, false()))))
+
+
+def names_issue_clause(issue_matches: ColumnElement[bool]) -> ColumnElement[bool]:
+    """A predicate on ``security_audit_logs``: the row names an existing issue for which *issue_matches* holds.
+
+    *issue_matches* is a predicate on ``issues``. The shapes are those of
+    :func:`hidden_steps_clause`: issue-key strings anywhere in the details
+    (directly or through ``issue_ref_aliases``), ids under the issue id keys,
+    and the row's own issue resource.
+    """
+    from sqlalchemy import Integer, Numeric, Text, cast
+    from sqlalchemy.dialects.postgresql import ARRAY, JSONPATH
+
+    from specivo.models.issue import IssueRefAlias
+    from specivo.models.security_audit import SecurityAuditLog
 
     strings = (
         func.jsonb_path_query(SecurityAuditLog.details, cast(literal(_DETAIL_STRINGS), JSONPATH))
@@ -1089,13 +1115,13 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
         .subquery("detail_keys")
     )
     by_key = exists().where(
-        Issue.project_key == keys.c.project_key, Issue.sequence_number == keys.c.number, hidden_issue
+        Issue.project_key == keys.c.project_key, Issue.sequence_number == keys.c.number, issue_matches
     )
     by_alias = exists().where(
         IssueRefAlias.old_project_key == keys.c.project_key,
         IssueRefAlias.old_sequence_number == keys.c.number,
         Issue.id == IssueRefAlias.issue_id,
-        hidden_issue,
+        issue_matches,
     )
     named_by_key = exists(select(literal(1)).select_from(keys).where(or_(by_key, by_alias)))
 
@@ -1110,11 +1136,23 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
         .select_from(numbers)
         .subquery("detail_issue_ids")
     )
-    named_by_id = exists(select(literal(1)).select_from(ids).where(exists().where(Issue.id == ids.c.id, hidden_issue)))
+    named_by_id = exists(select(literal(1)).select_from(ids).where(exists().where(Issue.id == ids.c.id, issue_matches)))
 
-    hidden_ids = select(Issue.id).where(hidden_issue)
-    named_as_resource = and_(SecurityAuditLog.resource_type == "issue", SecurityAuditLog.resource_id.in_(hidden_ids))
-    return not_(or_(named_by_key, named_by_id, func.coalesce(named_as_resource, false())))
+    matching_ids = select(Issue.id).where(issue_matches)
+    named_as_resource = and_(SecurityAuditLog.resource_type == "issue", SecurityAuditLog.resource_id.in_(matching_ids))
+    return or_(named_by_key, named_by_id, func.coalesce(named_as_resource, false()))
+
+
+def on_issues_clause(issue_ids: Sequence[int]) -> ColumnElement[bool]:
+    """A predicate on ``security_audit_logs``: the row names one of *issue_ids*, or names no existing issue.
+
+    The steps an issue's Agents tab shows of a session's connections. Combine
+    it with :func:`hidden_steps_clause`: a row naming this issue and a hidden
+    one is still left out.
+    """
+    from sqlalchemy import true
+
+    return or_(names_issue_clause(Issue.id.in_(list(issue_ids))), not_(names_issue_clause(true())))
 
 
 __all__ = [
@@ -1133,6 +1171,9 @@ __all__ = [
     "filters_for",
     "get_for_project",
     "hidden_steps_clause",
+    "names_issue_clause",
+    "on_issues_clause",
+    "row_visible",
     "links_of",
     "list_for_project",
     "main_row_of",

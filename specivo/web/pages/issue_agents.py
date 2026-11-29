@@ -1,15 +1,21 @@
-"""The Agents tab of an issue: what agents did for it, and what it cost, one block per agent session.
+"""The Agents tab of an issue: what agents did for it, and what it cost, one block per agent session tree.
 
 - ``/partials/issues/{key}/agents/``: the tab, loaded by htmx when it opens on
   the issue page, and swapped in again by its own links;
 - ``/issue/{key}/agents/``: the same view as a page of its own, so the
   sub-issue switch and the pages also work without JavaScript.
 
-Each block is a lineage root with its subagents (``AgentTimelineService``):
-the account and client, the state, counters (tool calls, approvals and how
-they were resolved, subagents), the newest steps from the audit log (the
-session's page has them all) and the AI cost of the block from the usage
-entries.
+Each block is a session tree of the agent sessions read model that worked on
+the issue (``AgentTimelineService``): the account and client, the state, the
+members that worked on the issue (the parent when it did, each subagent and
+child session that did) with their time, work and steps there, one line for
+the tree's other members, the counters and newest steps of the members'
+connections that name this issue or none (the session page has them all),
+and the AI cost of the members' client sessions on this issue.
+
+Links go straight to the session pages (``/projects/{key}/agent-sessions/{id}/``),
+which apply the same visibility rules: a stub (a row without a visible link of
+its own) shows nothing of its own here either.
 
 Who sees it: the readers of the issue with ``manage_project`` in its project
 (or an administrator), as for the agent session pages, whose steps come from
@@ -19,13 +25,9 @@ line needs ``view_ai_usage`` too and shows only the entries the reader may
 read there. Each request spends one AI report from the reader's budget, as
 the AI usage tab does.
 
-A block whose session's reporter sent work activity (``agent_work_activities``)
-has a second section, "On the agent's machine", beside the steps ("In
-Specivo"): category chips, file and test counts, the labelled timeline, one
-entry per thread and, at the levels that carry them, commands, MCP servers,
-files and commits. It shows only the rows whose anchor usage entries the
-reader may read (``AgentTimelineService.activity_for``); every name in it is
-rendered as escaped text, never as a link.
+A block whose members' reporter sent work activity (``agent_work_activities``)
+on the issue has a second section, "On the agent's machine", beside the steps
+("In Specivo"). Every name in it is rendered as escaped text, never as a link.
 """
 
 from __future__ import annotations
@@ -44,7 +46,6 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import get_locale
 from specivo.core.utils import utcnow
-from specivo.models.agent_session import AgentSession
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.role import AI_USAGE_VISIBILITY_ALL
@@ -55,13 +56,21 @@ from specivo.services.agent_timeline_service import (
     AgentPage,
     AgentTimelineService,
     BlockCost,
-    SessionNode,
+    IssueMember,
+    StepRows,
 )
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, ai_usage_visibility, check_permission
 from specivo.web.deps import PERMISSION_DENIED, get_templates, require_user
 from specivo.web.pages.agent_activity_view import activity_view
-from specivo.web.pages.agent_sessions import _detail_items
+from specivo.web.pages.agent_sessions import (
+    _about,
+    _detail_items,
+    _own_client,
+    _short_thread,
+    _work_cell,
+    measured_cell,
+)
 from specivo.web.pages.ai_issue_usage import TabState
 from specivo.web.pages.ai_spend_reports.view import _short_int
 from specivo.web.pages.ai_usage._common import _fmt_int, _project_for
@@ -89,41 +98,13 @@ async def can_view_agents(db: AsyncSession, user: User, project: Project, reques
     return await check_permission(user, project.id, Permission.MANAGE_PROJECT, db, request=request)
 
 
-def _client_label(agent_session: AgentSession) -> str:
-    if not agent_session.client_name:
-        return ""
-    if agent_session.client_version:
-        return f"{agent_session.client_name} {agent_session.client_version}"
-    return agent_session.client_name
-
-
-def _distinct(values: list[str]) -> list[str]:
-    return list(dict.fromkeys(v for v in values if v))
-
-
 def _duration(start: datetime, end: datetime) -> str:
     return format_timedelta(max(end - start, timedelta(0)), threshold=1.0, locale=get_locale())
 
 
-def _node_view(node: SessionNode, page: AgentPage, state: str) -> dict[str, Any]:
-    primary = node.primary
-    account = page.users.get(primary.user_id)
-    rows = sorted(node.rows, key=lambda s: (s.started_at, s.id))
-    return {
-        "id": primary.id,
-        "session_ids": [s.id for s in rows],
-        "account_login": account.login if account else "",
-        "account_name": (account.display_name or account.login) if account else "",
-        "service_account": bool(account and account.is_service_account),
-        "clients": _distinct([_client_label(s) for s in rows]),
-        "client_types": _distinct([s.client_type or "" for s in rows]),
-        "external_session_id": primary.external_session_id or "",
-        "started_at": node.started_at,
-        "last_activity_at": node.last_activity_at,
-        "ended_at": node.ended_at,
-        "duration": _duration(node.started_at, node.ended_at or node.last_activity_at),
-        "state": state,
-    }
+def session_url(project: Project, row_id: int) -> str:
+    """The session page of read model row *row_id* (visible under the same rules as the tab)."""
+    return f"/projects/{project.key}/agent-sessions/{row_id}/"
 
 
 def _cost_view(cost: BlockCost | None, locale: str) -> dict[str, Any] | None:
@@ -138,12 +119,13 @@ def _cost_view(cost: BlockCost | None, locale: str) -> dict[str, Any] | None:
         "api": cost.api_equivalent.total.format(locale) if cost.api_equivalent is not None else "",
         "profiles": cost.profiles,
         "unattended": cost.unattended,
+        "truncated": cost.truncated,
     }
 
 
-async def _steps(db: AsyncSession, project: Project, block: AgentBlock, detail_url: str) -> dict[str, Any]:
+def _steps(project: Project, steps: StepRows | None, detail_url: str) -> dict[str, Any]:
     """The block's newest steps, in the shape ``pages/agent_sessions/_timeline.html`` renders."""
-    items, total = await _timeline.steps_for(db, project, block)
+    steps = steps or StepRows([], 0)
     return {
         "rows": [
             {
@@ -153,51 +135,90 @@ async def _steps(db: AsyncSession, project: Project, block: AgentBlock, detail_u
                 "details": _detail_items({k: v for k, v in item.details.items() if k not in _HIDDEN_DETAILS}),
                 "project_key": project.key if item.project_id == project.id else "",
             }
-            for item in items
+            for item in steps.rows
         ],
-        "total": total,
+        "total": steps.total,
         "more_url": detail_url,
     }
 
 
-async def _blocks(db: AsyncSession, project: Project, page: AgentPage, sees_all_cost: bool) -> list[dict[str, Any]]:
-    """The blocks as the template shows them.
+def _member_view(project: Project, page: AgentPage, member: IssueMember, now: datetime) -> dict[str, Any]:
+    """One member that worked on the issue: what it is, its state, and its time, work and steps there."""
+    own = member.own
+    thread_key = member.thread_key
+    work = page.work.get(thread_key) if thread_key is not None else None
+    client_key = member.client_key
+    return {
+        "id": member.id,
+        "url": session_url(project, member.id),
+        "kind": member.kind,
+        "agent_type": own.agent_type or "",
+        "thread": _short_thread(own.thread),
+        "client": _own_client(own),
+        "state": member.state(now),
+        "measured": measured_cell(page.measured.get(client_key))
+        if member.kind != "subagent" and client_key is not None
+        else None,
+        "about": _about(work) if member.kind == "subagent" else None,
+        "work": _work_cell(work),
+        "steps": member.step_count,
+        "steps_counted": member.row.steps_basis != "none",
+        "first_at": member.first_at,
+        "last_at": member.last_at,
+    }
+
+
+def _block_view(
+    project: Project, page: AgentPage, block: AgentBlock, sees_all_cost: bool, now: datetime, locale: str
+) -> dict[str, Any]:
+    """One block as the template shows it.
 
     A block has a cost line when it has usage the reader may read, or, for a
     reader who sees every entry of the project, a "not reported yet" line: to
     a reader who sees only some entries, a missing cost says nothing.
     """
+    counters = page.counters.get(block.id)
+    own = block.own
+    detail_url = session_url(project, block.id)
+    resolved = sorted((counters.approvals_resolved if counters else {}).items(), key=lambda kv: (-kv[1], kv[0]))
+    members = [_member_view(project, page, member, now) for member in block.members]
+    return {
+        "id": block.id,
+        "detail_url": detail_url,
+        "account_login": block.account.login,
+        "account_name": block.account.display_name,
+        "service_account": block.account.is_service_account,
+        "stub": block.stub,
+        "client": _own_client(own),
+        "client_types": block.client_types,
+        "external_session_id": own.external_session_id or "",
+        "state": block.state(counters, now),
+        "started_at": block.first_at,
+        "last_activity_at": block.last_at,
+        "ended_at": block.ended_at,
+        "duration": _duration(block.first_at, block.last_at),
+        "members": members,
+        "member_total": block.member_total,
+        "members_beyond": max(block.member_total - len(members), 0),
+        "other_members": block.other_members,
+        "tool_calls": counters.tool_calls if counters else 0,
+        "approvals_requested": counters.approvals_requested if counters else 0,
+        "approvals_resolved": resolved,
+        "approvals_resolved_total": sum(n for _c, n in resolved),
+        # "Not reported yet" only where usage could be shown: not for members that share a stub's client session.
+        "cost_visible": page.costs is not None
+        and (block.id in page.costs or (sees_all_cost and any(m.shows_own_work for m in block.members))),
+        "cost": _cost_view((page.costs or {}).get(block.id), locale),
+        "has_connection": bool(block.window_ids),
+        "timeline": _steps(project, page.steps.get(block.id), detail_url),
+        "activity": activity_view(page.activities.get(block.id), locale),
+    }
+
+
+def _blocks(project: Project, page: AgentPage, sees_all_cost: bool) -> list[dict[str, Any]]:
     locale = get_locale()
     now = utcnow()
-    out = []
-    for block in page.blocks:
-        counters = page.counters[block.root.key]
-        detail_url = f"/projects/{project.key}/agent-sessions/by-connection/{block.root.primary.id}/"
-        root = _node_view(block.root, page, _timeline.state_of(block.root, counters, now))
-        children = [
-            {
-                **_node_view(child, page, _timeline.state_of(child, counters, now)),
-                "detail_url": f"/projects/{project.key}/agent-sessions/by-connection/{child.primary.id}/",
-            }
-            for child in block.child_nodes()
-        ]
-        resolved = sorted(counters.approvals_resolved.items(), key=lambda kv: (-kv[1], kv[0]))
-        out.append(
-            {
-                **root,
-                "detail_url": detail_url,
-                "children": children,
-                "tool_calls": counters.tool_calls,
-                "approvals_requested": counters.approvals_requested,
-                "approvals_resolved": resolved,
-                "approvals_resolved_total": sum(n for _c, n in resolved),
-                "cost_visible": page.costs is not None and (block.root.key in page.costs or sees_all_cost),
-                "cost": _cost_view((page.costs or {}).get(block.root.key), locale),
-                "timeline": await _steps(db, project, block, detail_url),
-                "activity": activity_view(page.activities.get(block.root.key), locale),
-            }
-        )
-    return out
+    return [_block_view(project, page, block, sees_all_cost, now, locale) for block in page.blocks]
 
 
 async def _context(
@@ -233,7 +254,7 @@ async def _context(
         "issue": issue,
         "project": project,
         "state": state,
-        "blocks": await _blocks(db, project, page, visibility == AI_USAGE_VISIBILITY_ALL),
+        "blocks": _blocks(project, page, visibility == AI_USAGE_VISIBILITY_ALL),
         "total": page.total,
         "first": state.offset + 1 if page.total else 0,
         "last": min(state.offset + state.limit, page.total),
