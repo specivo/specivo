@@ -142,10 +142,11 @@
 .sp-asl-chip--more { color: var(--sp-text-muted); cursor: default; }
 .sp-asl-time, .sp-asl-work { display: inline-flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sp-asl-time { align-items: flex-end; }
-.sp-asl-info { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-left: 4px; border-radius: 50%; border: 1px solid var(--sp-border-strong); color: var(--sp-text-muted); font-size: 10px; font-style: italic; cursor: help; vertical-align: 1px; }
 .sp-asl-more-row > td { padding-top: var(--sp-space-xs); padding-bottom: var(--sp-space-sm); padding-left: calc(var(--sp-space-lg) + 24px); background: var(--sp-bg-page); }
 .sp-asl-more-sm { display: none; }
 .sp-asl-mobile-line { display: none; }
+/* Small secondary text in the list sits on the light page background: the darker secondary tone keeps 4.5:1. */
+.sp-asl-group .sp-text-muted-xs, .sp-asl-chip--more { color: var(--sp-text-secondary); }
 .sp-asl-hint { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-lg); margin-bottom: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-info-subtle); color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); }
 .sp-asl-hint-close { flex: none; min-width: 28px; padding: 0 var(--sp-space-sm); font-size: var(--sp-font-size-md); line-height: 1; }
 
@@ -169,7 +170,7 @@
   .sp-asl-session { grid-column: 1; grid-row: 1; }
   .sp-asl-table td.sp-as-num { grid-column: 2; grid-row: 1; }
   .sp-asl-issues-cell { grid-column: 1 / -1; }
-  .sp-asl-mobile-line { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-sm); grid-column: 1 / -1; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+  .sp-asl-mobile-line { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-sm); grid-column: 1 / -1; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
   .sp-asl-mobile-line > span + span::before { content: "·"; margin-right: var(--sp-space-sm); }
   .sp-asl-child { margin: 0 var(--sp-space-md) var(--sp-space-xs); border-left: 3px solid var(--sp-border); background: var(--sp-bg-page); border-radius: 0 4px 4px 0; }
   .sp-asl-matched { border-left-color: var(--sp-accent); }
@@ -195,7 +196,7 @@
   .sp-asd-table thead { display: none; }
   .sp-asd-table tr { padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border); }
   .sp-asd-table td { display: flex; justify-content: space-between; gap: var(--sp-space-md); padding: 2px 0; border: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; }
-  .sp-asd-table td::before { content: attr(data-label); color: var(--sp-text-muted); font-size: var(--sp-font-size-xs); text-align: left; flex: none; }
+  .sp-asd-table td::before { content: attr(data-label); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); text-align: left; flex: none; }
   .sp-asd-table td.sp-asd-main { display: block; text-align: left; font-weight: 500; }
   .sp-asd-table td.sp-asd-main::before { content: none; }
 }

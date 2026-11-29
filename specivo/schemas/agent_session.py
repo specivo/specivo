@@ -61,7 +61,13 @@ class AgentSessionOut(BaseModel):
     started_at: datetime
     last_activity_at: datetime
     ended_at: datetime | None = None
-    tool_call_count: int = Field(0, description="Calls over the session's connections, as counted live")
+    tool_call_count: int | None = Field(
+        0,
+        description=(
+            "Detail: the steps over the session's connections that the caller sees in this project (the events);"
+            " kind=api: the window's calls in this project. Null in the agent session list"
+        ),
+    )
     step_count: int = Field(0, description="Specivo steps over the issues the caller can see")
     issue_id: int | None = Field(None, description="The most recently worked visible issue; use issues")
     issues: list[AgentSessionIssueOut] = Field(default_factory=list)

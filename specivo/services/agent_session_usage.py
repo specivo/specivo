@@ -86,18 +86,7 @@ async def usage_by_session(
         tuple_(AiUsageEntry.user_id, AiUsageEntry.external_session_id).in_(wanted),
         AiUsageEntry.excluded_at.is_(None),
     ]
-    if project is not None:
-        from specivo.services.agent_work_session_reads import visible_issue_ids
-
-        conditions.append(AiUsageEntry.project_id == project.id)
-        issues = await visible_issue_ids(session, viewer, project)
-        if issues is not None:
-            conditions.append(or_(AiUsageEntry.issue_id.is_(None), AiUsageEntry.issue_id.in_(issues)))
-        visible = await _usage.visible_entries_clause(session, viewer, project)
-    else:
-        visible = await _usage.visible_entries_clause_any(session, viewer)
-    if visible is not None:
-        conditions.append(visible)
+    conditions += await _readable(session, viewer, project)
     rows = await session.execute(
         select(
             AiUsageEntry.user_id,
@@ -119,6 +108,24 @@ async def usage_by_session(
     return usage
 
 
+async def _readable(session: AsyncSession, viewer: User, project: Project | None) -> list[ColumnElement[bool]]:
+    """The entries *viewer* may read: of *project* under its AI usage rules, never of an issue they cannot see;
+    without *project*, anywhere they may read them."""
+    if project is None:
+        visible = await _usage.visible_entries_clause_any(session, viewer)
+        return [visible] if visible is not None else []
+    from specivo.services.agent_work_session_reads import visible_issue_ids
+
+    out: list[ColumnElement[bool]] = [AiUsageEntry.project_id == project.id]
+    issues = await visible_issue_ids(session, viewer, project)
+    if issues is not None:
+        out.append(or_(AiUsageEntry.issue_id.is_(None), AiUsageEntry.issue_id.in_(issues)))
+    rules = await _usage.visible_entries_clause(session, viewer, project)
+    if rules is not None:
+        out.append(rules)
+    return out
+
+
 def belongs_to(key: ClientSession) -> ColumnElement[bool]:
     """The entries of *key*'s client session: same user and client session id; none without an id."""
     if key.external_session_id is None:
@@ -127,19 +134,22 @@ def belongs_to(key: ClientSession) -> ColumnElement[bool]:
 
 
 async def session_entries(
-    session: AsyncSession, viewer: User, agent_session: ClientSession, offset: int = 0, limit: int = 50
+    session: AsyncSession,
+    viewer: User,
+    agent_session: ClientSession,
+    offset: int = 0,
+    limit: int = 50,
+    project: Project | None = None,
 ) -> tuple[list[AiUsageEntry], int]:
     """The entries of *agent_session*'s client session that *viewer* may read, newest day first.
 
     *agent_session* is a connection window or an agent sessions read model
-    row: both name the client session by user and client session id.
-    Returns ``(page, total)``. Excluded entries are listed too (the table
-    marks them), as on the AI usage pages.
+    row: both name the client session by user and client session id. With
+    *project*, only that project's entries, as its session page and list
+    count them. Returns ``(page, total)``. Excluded entries are listed too
+    (the table marks them), as on the AI usage pages.
     """
-    conditions: list[ColumnElement[bool]] = [belongs_to(agent_session)]
-    visible = await _usage.visible_entries_clause_any(session, viewer)
-    if visible is not None:
-        conditions.append(visible)
+    conditions: list[ColumnElement[bool]] = [belongs_to(agent_session), *await _readable(session, viewer, project)]
     total = await session.scalar(select(func.count()).select_from(AiUsageEntry).where(*conditions)) or 0
     rows = await session.execute(
         select(AiUsageEntry)

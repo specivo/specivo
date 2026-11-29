@@ -230,11 +230,12 @@ class TestExternalSessionId:
             # The tree of the child: its parent (the root) with the child under it.
             assert item["id"] == built["sess_root"].id
             assert item["identity"] == "declared"
-            assert item["client_type"] == "mcp"
+            # The root has no issue link of its own: a stub, it tells nothing of its own work.
+            assert item["client_type"] is None and item["external_session_id"] is None
             [nested] = item["children"]
             assert nested["id"] == built["sess_child"].id
             assert nested["external_session_id"] == "sess_child"
-            assert nested["parent_external_session_id"] == "sess_root"
+            assert nested["parent_external_session_id"] is None
             assert nested["parent_id"] == built["sess_root"].id
             assert [i["issue_ref"] for i in nested["issues"]] == [issue.display_key]
             assert item["child_count"] == 1
@@ -303,7 +304,7 @@ class TestListPaginationAndFilters:
         [hidden] = resp.json()["items"]
         assert hidden["id"] == w.ws_hidden.id
         assert hidden["identity"] == "connection"
-        assert hidden["tool_call_count"] == 0
+        assert hidden["tool_call_count"] is None
         assert [i["issue_ref"] for i in hidden["issues"]] == [w.priv.display_key]
 
     async def test_filters_account_issue_and_active(self, client: AsyncClient, world):
@@ -359,7 +360,8 @@ class TestDetailAndEvents:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["id"] == w.ws_live.id
-        assert body["tool_call_count"] == 3
+        # The steps the manager sees in this project (the live counter also counts other projects' calls).
+        assert body["tool_call_count"] == 2
         assert [c["id"] for c in body["connections"]] == [w.live.id]
         assert body["connections"][0]["match"] == "declared"
         # The excluded entry still belongs to the session.

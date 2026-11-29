@@ -157,6 +157,7 @@
 </section>
 {% endif %}
 
+{% if not session.stub %}
 <h2 class="sp-as-section-title" id="as-steps">{% trans %}In Specivo{% endtrans %}</h2>
 {% if timeline %}
 <p class="sp-text-muted-xs sp-asd-note">{% trans %}The session's tool calls from the security audit log, over all its connections: which tool ran and on what, never its arguments or results. Calls in other projects are not shown.{% endtrans %}</p>
@@ -165,6 +166,7 @@
 <div class="card sp-as-empty" data-testid="as-steps-on-parent">
   {% trans %}Steps are listed on the parent session.{% endtrans %}{% if parent %} <a href="{{ sessions_url }}{{ parent.id }}/#as-steps">{% trans %}Open the parent session{% endtrans %}</a>{% endif %}
 </div>
+{% endif %}
 {% endif %}
 
 {% if activity %}
@@ -185,7 +187,7 @@
 {% include "pages/agent_sessions/_usage.html" %}
 {% endif %}
 
-{% if not is_sub %}
+{% if not is_sub and not session.stub %}
 <h2 class="sp-as-section-title" id="as-connections">{% trans %}Connections{% endtrans %}</h2>
 <div class="card" data-testid="as-connections">
   {% if connections %}

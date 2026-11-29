@@ -150,6 +150,7 @@ def _work_cell(work: reads.ThreadWork | None) -> dict[str, Any] | None:
         "files": work.files_changed,
         "tests": work.test_runs,
         "tests_failed": work.test_runs_failed,
+        "truncated": work.truncated,
     }
 
 
@@ -253,7 +254,7 @@ async def _tree_rows(
                 "client": _client_label(root),
                 "tool": root.tool_slug or "",
                 "client_type": tree.client_type or "",
-                "external_session_id": root.external_session_id or "",
+                "external_session_id": "" if tree.stub else (root.external_session_id or ""),
                 "state": tree.state(now),
                 "basis": _basis(root, tree.matches),
                 "stub": tree.stub,
@@ -460,10 +461,16 @@ def _pager(total: int, paging: Paging, page_url: str, partial_url: str, prefix: 
     }
 
 
-async def window_ids_of(db: AsyncSession, row: AgentWorkSession) -> list[int]:
-    """The connection windows whose steps a session's timeline shows: those of its client session's main row."""
+async def window_ids_of(db: AsyncSession, user: User, project: Project, row: AgentWorkSession) -> list[int]:
+    """The connection windows whose steps a session's timeline shows: those of its client session's main row.
+
+    None for a main row the reader sees only as a stub (no visible link of its own).
+    """
     main = await reads.main_row_of(db, row)
-    return [c.id for c in await reads.connections_of(db, main)]
+    link_visible = await reads.visible_link_clause(db, user, project)
+    if not await reads.links_of(db, link_visible, [main.id]):
+        return []
+    return [c.id for c in await reads.connections_of(db, main, user, project)]
 
 
 async def timeline_context(
@@ -483,7 +490,7 @@ async def timeline_context(
     *page_id* is the session whose page the pager links to.
     """
     paging = paging or section_paging()
-    hidden = await reads.hidden_steps_clause(db, user, project)
+    hidden = await reads.hidden_steps_clause(db, user)
 
     async def load(p: Paging) -> tuple[list[Any], int]:
         return await _audit.list_events(
@@ -532,10 +539,14 @@ async def usage_context(
     from specivo.web.pages.ai_usage.rows import _rows
 
     paging = paging or section_paging()
-    entries, total = await session_entries(db, user, main_row, offset=paging.offset, limit=paging.limit)
+    entries, total = await session_entries(
+        db, user, main_row, offset=paging.offset, limit=paging.limit, project=project
+    )
     if paging.past_end(total):
         paging = clamp_to_last(paging, total)
-        entries, total = await session_entries(db, user, main_row, offset=paging.offset, limit=paging.limit)
+        entries, total = await session_entries(
+            db, user, main_row, offset=paging.offset, limit=paging.limit, project=project
+        )
     refs = await AiUsageService().references(db, user, entries)
     page_url = f"{_base_url(project)}{page_id}/"
     return {
@@ -670,10 +681,13 @@ async def _parent_view(db: AsyncSession, user: User, project: Project, row: Agen
     parent = await db.get(AgentWorkSession, row.parent_id)
     if parent is None:
         return None
+    # A parent seen only as a stub keeps its client and client session id to itself.
+    link_visible = await reads.visible_link_clause(db, user, project)
+    named = bool(await reads.links_of(db, link_visible, [parent.id]))
     return {
         "id": parent.id,
-        "client": _client_label(parent) or (parent.tool_slug or ""),
-        "external_session_id": parent.external_session_id or "",
+        "client": (_client_label(parent) or (parent.tool_slug or "")) if named else "",
+        "external_session_id": (parent.external_session_id or "") if named else "",
     }
 
 
@@ -723,8 +737,11 @@ async def agent_session_detail(
     link_visible = await reads.visible_link_clause(db, user, project)
     children, child_total = ([], 0) if is_subagent else await reads.children_of(db, project, user, row)
     links = await reads.links_of(db, link_visible, [row.id, *(c.id for c in children)])
-    connections = await reads.connections_of(db, main)
+    stub = not links.get(row.id)
+    # A stub (a parent shown only for its visible children) shows nothing of its own connections or steps.
+    connections = [] if stub else await reads.connections_of(db, main, user, project)
     window_ids = [c.id for c in connections]
+    stub_times = await reads.times_below(db, link_visible, row) if stub else None
 
     agent_time = None if is_subagent else await _agent_time.for_session(db, user, project, main)
     activity = await _timeline.activity_for_session(db, user, project, main, thread=row.thread if is_subagent else None)
@@ -772,7 +789,7 @@ async def agent_session_detail(
         extra={"agent_session_ids": window_ids},
     )
     timeline = None
-    if not is_subagent:
+    if not is_subagent and not stub:
         timeline = await timeline_context(db, user, project, row.id, window_ids, section_paging(page, per_page))
     return get_templates().TemplateResponse(
         request,
@@ -786,18 +803,18 @@ async def agent_session_detail(
                 "id": row.id,
                 **(await _account(db, row.user_id)),
                 "kind": "subagent" if is_subagent else ("connection" if connection_only else "main"),
-                "client": _client_label(main),
-                "tool": main.tool_slug or "",
+                "client": "" if stub else _client_label(main),
+                "tool": "" if stub else (main.tool_slug or ""),
                 "client_type": connections[0].client_type if connections else "",
                 # A stub (shown only for its visible children) keeps its client session id to itself.
-                "external_session_id": (main.external_session_id or "") if own.links else "",
-                "stub": not own.links,
+                "external_session_id": "" if stub else (main.external_session_id or ""),
+                "stub": stub,
                 "agent_type": row.agent_type or "",
                 "thread": _short_thread(row.thread),
                 "basis": "" if is_subagent else _basis(row, [c.match for c in connections]),
                 "state": own.state(now),
-                "started_at": own.started_at,
-                "last_activity_at": own.last_activity_at,
+                "started_at": stub_times[0] if stub_times else own.started_at,
+                "last_activity_at": stub_times[1] if stub_times else own.last_activity_at,
                 "ended_at": row.ended_at,
                 "steps": own.step_count,
                 "steps_counted": row.steps_basis != "none",
@@ -840,7 +857,7 @@ async def agent_session_timeline(
         context={
             "user": user,
             "timeline": await timeline_context(
-                db, user, project, row.id, await window_ids_of(db, row), section_paging(page, per_page)
+                db, user, project, row.id, await window_ids_of(db, user, project, row), section_paging(page, per_page)
             ),
         },
     )

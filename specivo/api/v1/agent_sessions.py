@@ -18,6 +18,7 @@ names accounts and API keys; without the permission it is empty.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -122,26 +123,44 @@ def _issues_out(member: reads.Member) -> list[AgentSessionIssueOut]:
     ]
 
 
-def _member_out(member: reads.Member, *, login: str | None = None, parent_shown: bool = True) -> AgentSessionOut:
+def _member_out(
+    member: reads.Member,
+    *,
+    login: str | None = None,
+    parent_shown: bool = True,
+    parent_named: bool = True,
+    times: tuple[datetime, datetime] | None = None,
+) -> AgentSessionOut:
+    """*member* as the API shows it.
+
+    A row without a visible link of its own (a parent shown only so its
+    visible children have a place) keeps its client session id, client,
+    tool, agent type and parent's client session id to itself, and takes
+    *times* (its visible children's) instead of its own. *parent_shown*:
+    the caller may open the parent; *parent_named*: the parent has a
+    visible link of its own, so its client session id may be shown.
+    """
     row = member.row
+    stub = not member.links
     worked = [link for link in member.issue_links() if link.role == "worked"]
+    started, last = times if stub and times else (member.started_at, member.last_activity_at)
     return AgentSessionOut(
         id=row.id,
         kind="subagent" if member.is_subagent else "main",
         identity=row.identity,
         user_id=row.user_id,
         account_login=login,
-        tool=row.tool_slug,
-        client_name=row.client_name,
-        client_version=row.client_version,
-        external_session_id=row.external_session_id,
-        thread=row.thread if member.is_subagent else None,
-        agent_type=row.agent_type,
+        tool=None if stub else row.tool_slug,
+        client_name=None if stub else row.client_name,
+        client_version=None if stub else row.client_version,
+        external_session_id=None if stub else row.external_session_id,
+        thread=row.thread if member.is_subagent and not stub else None,
+        agent_type=None if stub else row.agent_type,
         parent_id=row.parent_id if parent_shown else None,
-        parent_external_session_id=row.parent_external_session_id if parent_shown else None,
+        parent_external_session_id=row.parent_external_session_id if parent_shown and parent_named else None,
         state=member.state(),
-        started_at=member.started_at,
-        last_activity_at=member.last_activity_at,
+        started_at=started,
+        last_activity_at=last,
         ended_at=row.ended_at,
         step_count=member.step_count,
         issue_id=worked[0].issue_id if worked else None,
@@ -182,13 +201,27 @@ async def list_agent_sessions(
     shown = await reads.visible_row_ids(db, project, current_user, parent_ids)
     items = []
     for tree in page.trees:
-        item = _member_out(tree.root, login=tree.account.login, parent_shown=tree.root.row.parent_id in shown)
-        item.client_type = tree.client_type
-        item.tool_call_count = tree.tool_calls
+        named = {m.id for m in tree.members if m.links}
+        item = _member_out(
+            tree.root,
+            login=tree.account.login,
+            parent_shown=tree.root.row.parent_id in shown,
+            parent_named=False,
+            times=(tree.started_at, tree.last_activity_at),
+        )
+        if not tree.stub:
+            item.client_type = tree.client_type
+        # Counted on the session's page only: the connections' live counters include hidden work.
+        item.tool_call_count = None
         item.child_count = tree.child_total
         item.children_truncated = tree.child_total > len(tree.children)
         item.children = [
-            _member_out(child, login=tree.account.login, parent_shown=child.row.parent_id in shown)
+            _member_out(
+                child,
+                login=tree.account.login,
+                parent_shown=child.row.parent_id in shown,
+                parent_named=child.row.parent_id in named,
+            )
             for child in tree.children
         ]
         items.append(item)
@@ -264,7 +297,7 @@ async def get_agent_session(
     main = await reads.main_row_of(db, row)
     link_visible = await reads.visible_link_clause(db, current_user, project)
     links = await reads.links_of(db, link_visible, [row.id])
-    connections = await reads.connections_of(db, main)
+    connections = await reads.connections_of(db, main, current_user, project)
     activity = await _timeline.activity_for_session(
         db, current_user, project, main, thread=row.thread if is_subagent else None
     )
@@ -274,7 +307,7 @@ async def get_agent_session(
     visible = VisibleActivity.of(activity, labels)
     usage_total = 0
     if not is_subagent:
-        _entries, usage_total = await session_entries(db, current_user, main, limit=1)
+        _entries, usage_total = await session_entries(db, current_user, main, limit=1, project=project)
     await _audit.log_resource_viewed(
         db,
         user_id=current_user.id,
@@ -286,7 +319,14 @@ async def get_agent_session(
         extra={"agent_session_ids": [c.id for c in connections]},
     )
     parent_shown = bool(row.parent_id and await reads.visible_row_ids(db, project, current_user, [row.parent_id]))
-    item = _member_out(reads.Member(row=row, links=links.get(row.id, [])), parent_shown=parent_shown)
+    parent_named = bool(parent_shown and row.parent_id and (await reads.links_of(db, link_visible, [row.parent_id])))
+    member = reads.Member(row=row, links=links.get(row.id, []))
+    stub = not member.links
+    if stub:
+        # Shown only for its visible children: nothing of its own connections or work.
+        connections = []
+    times = await reads.times_below(db, link_visible, row) if stub else None
+    item = _member_out(member, parent_shown=parent_shown, parent_named=parent_named, times=times)
     data = item.model_dump(exclude={"children"})
     data["client_type"] = connections[0].client_type if connections else None
     data["tool_call_count"] = sum(c.tool_call_count for c in connections)
@@ -336,8 +376,11 @@ async def list_agent_session_events(
     """
     project, row = await _managed_session(db, project_key, session_id, current_user, request)
     main = await reads.main_row_of(db, row)
-    windows = [c.id for c in await reads.connections_of(db, main)]
-    hidden = await reads.hidden_steps_clause(db, current_user, project)
+    windows = [c.id for c in await reads.connections_of(db, main, current_user, project)]
+    link_visible = await reads.visible_link_clause(db, current_user, project)
+    if not (await reads.links_of(db, link_visible, [main.id])):
+        windows = []  # a stub: shown only for its visible children, its own steps are not
+    hidden = await reads.hidden_steps_clause(db, current_user)
     items, total = await _audit.list_events(
         db,
         agent_session_ids=windows,

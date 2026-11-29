@@ -405,7 +405,7 @@ async def active_sessions(
                 Issue.id.in_(scope.visible_issue_ids()),
             )
             .order_by(AgentWorkSessionIssue.root_id, AgentWorkSessionIssue.last_at.desc(), Issue.id.desc())
-            .distinct(AgentWorkSessionIssue.root_id)
+            .ext(distinct_on(AgentWorkSessionIssue.root_id))
         )
     ).all()
     issues = {r[0]: r for r in issue_rows}

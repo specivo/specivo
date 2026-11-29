@@ -11,7 +11,7 @@
   {"label": _("Agent sessions")}
 ]) }}
 
-<h1 class="sp-page-h1">{% trans %}Agent sessions{% endtrans %}</h1>
+<h1 class="sp-page-h1" id="as-title" tabindex="-1">{% trans %}Agent sessions{% endtrans %}</h1>
 
 {% if rebuilding %}
 <div class="flash flash-info" role="status" data-testid="as-rebuilding">{% trans %}Agent sessions are being rebuilt; the list may be incomplete.{% endtrans %}</div>
@@ -19,7 +19,7 @@
 {% if show_reporter_hint %}
 <div class="sp-asl-hint" x-data='agentSessionsHint({ user: {{ user.id | tojson }} })' x-show="!dismissed" data-testid="as-reporter-hint">
   <span>{% trans %}Subagents and measured time come from the ai-usage reporter.{% endtrans %} <a href="{{ reporter_guide_url }}" target="_blank" rel="noopener">{% trans %}How to set it up{% endtrans %}</a></span>
-  <button type="button" class="sp-btn sp-btn-ghost sp-asl-hint-close" @click="dismiss()" hidden :hidden="dismissed" aria-label="{{ _('Dismiss') }}">&times;</button>
+  <button type="button" class="sp-btn sp-btn-ghost sp-asl-hint-close" @click="dismiss()" hidden :hidden="dismissed" aria-label="{{ _('Dismiss hint') }}">&times;</button>
 </div>
 {% endif %}
 
@@ -104,7 +104,7 @@
         <th scope="col" class="sp-as-hide-md">{% trans %}Last activity{% endtrans %}</th>
         <th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>
         <th scope="col" class="sp-as-hide-md">{% trans %}Work{% endtrans %}</th>
-        <th scope="col" class="sp-as-num sp-as-hide-md">{% trans %}Specivo steps{% endtrans %}</th>
+        <th scope="col" class="sp-as-num sp-as-hide-md" title="{{ _('Steps are assigned to the thread that was active at that moment') }}">{% trans %}Specivo steps{% endtrans %}<span class="sp-visually-hidden"> ({% trans %}Steps are assigned to the thread that was active at that moment{% endtrans %})</span></th>
         <th scope="col" class="sp-as-num sp-as-hide-md">{% trans %}Cost{% endtrans %}</th>
       </tr>
     </thead>
@@ -115,8 +115,8 @@
         <td class="sp-asl-session">
           <div class="sp-asl-head">
             {% if s.children %}
-            <button type="button" class="sp-asl-toggle" @click="toggle()" :aria-expanded="expanded" aria-expanded="true" aria-controls="as-children-{{ s.id }}" data-testid="as-toggle"
-              aria-label="{% trans count=s.child_total %}{{ count }} subagent{% pluralize %}{{ count }} subagents{% endtrans %}">
+            <button type="button" class="sp-asl-toggle" @click="toggle()" :aria-expanded="expanded" aria-expanded="true" hidden :hidden="false" data-testid="as-toggle"
+              aria-label="{% trans count=s.child_total, id=s.id %}{{ count }} subagent of session #{{ id }}{% pluralize %}{{ count }} subagents of session #{{ id }}{% endtrans %}">
               <span class="sp-asl-caret" aria-hidden="true"></span><span class="sp-asl-child-count">{{ s.child_total }}</span>
             </button>
             {% endif %}
@@ -139,8 +139,8 @@
           {% if s.usage_entries %}{% trans count=s.usage_entries %}{{ count }} entry{% pluralize %}{{ count }} entries{% endtrans %}{% if s.spend %}<div class="sp-text-muted-xs">{{ s.spend }}</div>{% endif %}
           {% else %}<span class="sp-text-muted">–</span>{% endif %}
         </td>
-        <td class="sp-asl-mobile-line" aria-hidden="true">
-          <span>{{ s.last_activity_at | timeago(user.timezone) }}</span>
+        <td class="sp-asl-mobile-line">
+          <span><span class="sp-visually-hidden">{% trans %}Last activity{% endtrans %}: </span>{{ s.last_activity_at | timeago(user.timezone) }}</span>
           {% if s.work %}<span>{% trans count=s.work.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}</span>{% endif %}
           {% if s.steps_counted %}<span>{% trans count=s.steps %}{{ count }} step{% pluralize %}{{ count }} steps{% endtrans %}</span>{% endif %}
           {% if s.spend %}<span>{{ s.spend }}</span>{% endif %}
@@ -148,7 +148,7 @@
       </tr>
       {% for c in s.children %}
       <tr class="sp-asl-child{% if loop.index > children_shown and not (s.issue_filter and c.matched) %} sp-asl-beyond{% endif %}{% if loop.index > 3 and not (s.issue_filter and c.matched) %} sp-asl-beyond-sm{% endif %}{% if s.issue_filter and not c.matched %} sp-asl-other{% endif %}{% if c.matched %} sp-asl-matched{% endif %}"
-        data-session-id="{{ c.id }}" data-testid="as-child"{% if loop.first %} id="as-children-{{ s.id }}"{% endif %}>
+        data-session-id="{{ c.id }}" data-testid="as-child">
         <td class="sp-asl-session">
           <div class="sp-asl-child-who">
             <span class="sp-asl-name">{{ member_name(c) }}</span>
@@ -161,11 +161,11 @@
         <td class="sp-as-hide-md sp-as-nowrap">{{ c.last_activity_at | timeago(user.timezone) }}</td>
         <td class="sp-as-num">{% if c.kind == "subagent" %}{{ about(c.about) }}{% else %}{{ measured(c.measured) }}{% endif %}</td>
         <td class="sp-as-hide-md">{{ work_cell(c.work) }}</td>
-        <td class="sp-as-num sp-as-hide-md">{% if s.steps_counted %}{{ c.steps }}<span class="sp-asl-info" title="{{ _('Steps are assigned to the thread that was active at that moment') }}" aria-label="{{ _('Steps are assigned to the thread that was active at that moment') }}">i</span>{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+        <td class="sp-as-num sp-as-hide-md">{% if s.steps_counted %}{{ c.steps }}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
         <td class="sp-as-num sp-as-hide-md">{% if c.kind == "subagent" %}<span class="sp-text-muted-xs" title="{{ _('Usage is reported per session, not per subagent') }}">{% trans %}in parent{% endtrans %}</span>{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
-        <td class="sp-asl-mobile-line" aria-hidden="true">
+        <td class="sp-asl-mobile-line">
           {% if c.work %}<span>{% trans count=c.work.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}</span>{% endif %}
-          <span>{{ c.last_activity_at | timeago(user.timezone) }}</span>
+          <span><span class="sp-visually-hidden">{% trans %}Last activity{% endtrans %}: </span>{{ c.last_activity_at | timeago(user.timezone) }}</span>
         </td>
       </tr>
       {% endfor %}

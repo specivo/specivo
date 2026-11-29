@@ -550,3 +550,183 @@ async def test_sections_page_in_place_above_twenty_items(
     assert everything.count("data-entry-id=") == 24
     page = await _get(client, url, w.manager, usage_page="2", per_page="50")
     assert page.count('data-testid="as-timeline-row"') == 27 and page.count("data-entry-id=") == 4
+
+
+async def _stub_world(db: AsyncSession, tw: TreeWorld):
+    """A parent linked only to the private issue (hidden from the lead), one connection, a visible child."""
+    from specivo.services.api_key_service import ApiKeyService
+    from tests.integration.agent_session_world import rebuild_read_model
+
+    key, _raw = await ApiKeyService().create_key(session=db, user_id=tw.agent.id, name="asx-stub")
+    now = utcnow()
+    window = AgentSession(
+        api_key_id=key.id,
+        user_id=tw.agent.id,
+        client_type="mcp",
+        client_name="stub-client",
+        client_version="9.9",
+        external_session_id="asx-stub-parent",
+        started_at=now - timedelta(hours=1),
+        last_activity_at=now,
+        tool_call_count=7,
+    )
+    db.add(window)
+    await db.flush()
+    db.add(
+        bounded_log(
+            {
+                "event_type": "issue_listed",
+                "user_id": tw.agent.id,
+                "project_id": tw.p.id,
+                "agent_session_id": window.id,
+                "details": {"tool": "stub_tool_call", "source": "mcp", "project_key": tw.p.key},
+                "created_at": now - timedelta(minutes=2),
+            }
+        )
+    )
+    parent = await client_session(db, tw, "asx-stub-parent", main_issues=[tw.secret])
+    child = await client_session(db, tw, "asx-stub-child", main_issues=[tw.issues[0]], parent="asx-stub-parent")
+    await rebuild_read_model(db, tw.agent, ["asx-stub-parent", "asx-stub-child"])
+    await db.commit()
+    return parent.main, child.main, window
+
+
+async def test_a_stub_parent_tells_nothing_of_its_own_work(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    parent, child, window = await _stub_world(db_session, tw)
+    manager = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{parent.id}/", tw.manager)
+    assert "asx-stub-parent" in manager and f'data-window-id="{window.id}"' in manager and "stub_tool_call" in manager
+
+    url = f"/projects/{tw.p.key}/agent-sessions/{parent.id}/"
+    html = await _get(client, url, tw.lead)
+    assert f'data-session-id="{child.id}"' in html
+    for leak in (
+        "asx-stub-parent",
+        "stub-client",
+        "stub_tool_call",
+        f'data-window-id="{window.id}"',
+        tw.secret.display_key,
+    ):
+        assert leak not in html, leak
+    assert 'id="as-connections"' not in html and 'id="as-steps"' not in html
+    timeline = await _get(client, f"{url}timeline/", tw.lead)
+    assert "stub_tool_call" not in timeline
+
+    child_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{child.id}/", tw.lead)
+    assert "asx-stub-parent" not in child_page and "stub-client" not in child_page
+
+
+async def test_steps_naming_a_hidden_issue_in_any_shape_are_left_out(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    from specivo.models.issue import IssueRefAlias
+    from specivo.services.api_key_service import ApiKeyService
+    from tests.integration.agent_session_world import rebuild_read_model
+
+    built = await client_session(db_session, tw, "asx-shapes", main_issues=[tw.issues[0]])
+    db_session.add(IssueRefAlias(old_project_key="ASXOLD", old_sequence_number=4, issue_id=tw.secret.id))
+    key, _raw = await ApiKeyService().create_key(session=db_session, user_id=tw.agent.id, name="asx-shapes")
+    now = utcnow()
+    window = AgentSession(
+        api_key_id=key.id,
+        user_id=tw.agent.id,
+        client_type="mcp",
+        external_session_id="asx-shapes",
+        started_at=now - timedelta(hours=1),
+        last_activity_at=now,
+    )
+    db_session.add(window)
+    await db_session.flush()
+    secret, open_issue = tw.secret, tw.issues[0]
+    shapes: dict[str, tuple[dict, dict]] = {
+        "ref": ({"issue_ref": secret.display_key}, {}),
+        "lower": ({"issue_ref": secret.display_key.lower()}, {}),
+        "issue_key": ({"issue": secret.display_key}, {}),
+        "issue_id": ({"issue_id": secret.id}, {}),
+        "issue_num": ({"issue": secret.id}, {}),
+        "id_list": ({"issue_ids": [open_issue.id, secret.id]}, {}),
+        "key_list": ({"issues": [open_issue.display_key, secret.display_key]}, {}),
+        "target": ({"target_ref": f"issue:{secret.display_key}"}, {}),
+        "relation": ({"issue_ref": open_issue.display_key, "issue_to_key": secret.display_key}, {}),
+        "alias": ({"issue_ref": "ASXOLD-4"}, {}),
+        "resource": ({}, {"resource_type": "issue", "resource_id": secret.id}),
+    }
+    kept = {
+        "kept_open": ({"issue_ref": open_issue.display_key, "issue_id": open_issue.id}, {}),
+        "kept_other": ({"encoding": "UTF-8", "issue_count": secret.id}, {}),
+    }
+    for n, (name, (details, extra)) in enumerate({**shapes, **kept}.items()):
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": "issue_updated",
+                    "user_id": tw.agent.id,
+                    "project_id": tw.p.id,
+                    "agent_session_id": window.id,
+                    "details": {"tool": f"shape_{name}", "source": "mcp", **details},
+                    "created_at": now - timedelta(seconds=n + 1),
+                    **extra,
+                }
+            )
+        )
+    await rebuild_read_model(db_session, tw.agent, ["asx-shapes"])
+    await db_session.commit()
+    url = f"/projects/{tw.p.key}/agent-sessions/{built.main.id}/"
+    manager = await _get(client, url, tw.manager, per_page="50")
+    assert manager.count('data-testid="as-timeline-row"') == len(shapes) + len(kept)
+    html = await _get(client, url, tw.lead, per_page="50")
+    for name in shapes:
+        assert f"shape_{name}<" not in html, name
+    for name in kept:
+        assert f"shape_{name}<" in html, name
+    api = await client.get(f"/api{url.replace('/projects/', '/v1/projects/')}events/", cookies=_cookie(tw.lead))
+    assert api.status_code == 200, api.text
+    assert {i["details"]["tool"] for i in api.json()["items"]} == {f"shape_{name}" for name in kept}
+
+
+async def test_the_api_tells_nothing_of_a_stub_either(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    parent, child, window = await _stub_world(db_session, tw)
+    base = f"/api/v1/projects/{tw.p.key}/agent-sessions/"
+    resp = await client.get(base, cookies=_cookie(tw.lead))
+    assert resp.status_code == 200, resp.text
+    [item] = resp.json()["items"]
+    assert item["id"] == parent.id
+    for field in ("external_session_id", "client_name", "client_version", "tool", "agent_type", "client_type"):
+        assert item[field] is None, field
+    assert item["tool_call_count"] is None and item["issues"] == []
+    [nested] = item["children"]
+    assert nested["id"] == child.id and nested["parent_id"] == parent.id
+    assert nested["parent_external_session_id"] is None
+    assert "asx-stub-parent" not in resp.text and "stub-client" not in resp.text
+
+    detail = await client.get(f"{base}{parent.id}/", cookies=_cookie(tw.lead))
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["connections"] == [] and body["tool_call_count"] == 0
+    assert body["external_session_id"] is None and body["client_name"] is None
+    assert "asx-stub-parent" not in detail.text and "stub-client" not in detail.text
+    events = await client.get(f"{base}{parent.id}/events/", cookies=_cookie(tw.lead))
+    assert events.json()["total_count"] == 0
+    child_detail = await client.get(f"{base}{child.id}/", cookies=_cookie(tw.lead))
+    assert child_detail.json()["parent_external_session_id"] is None
+
+    # The manager sees the parent's own work: its connection, counted as the steps they see.
+    manager = (await client.get(f"{base}{parent.id}/", cookies=_cookie(tw.manager))).json()
+    assert [c["id"] for c in manager["connections"]] == [window.id]
+    assert manager["tool_call_count"] == 1 and manager["external_session_id"] == "asx-stub-parent"
+
+
+async def test_a_middle_stub_two_levels_up_opens(client: AsyncClient, db_session: AsyncSession, tw: TreeWorld) -> None:
+    """A root whose only visible work is a grandchild's: the root and the middle session both open."""
+    top = await client_session(db_session, tw, "asx-top", main_issues=[tw.secret])
+    middle = await client_session(db_session, tw, "asx-middle", main_issues=[tw.secret], parent="asx-top")
+    leaf = await client_session(db_session, tw, "asx-leaf", main_issues=[tw.issues[0]], parent="asx-middle")
+    listing = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.lead)
+    assert f'data-session-id="{top.main.id}"' in listing
+    top_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{top.main.id}/", tw.lead)
+    assert f'data-session-id="{middle.main.id}"' in top_page
+    middle_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{middle.main.id}/", tw.lead)
+    assert f'data-session-id="{leaf.main.id}"' in middle_page

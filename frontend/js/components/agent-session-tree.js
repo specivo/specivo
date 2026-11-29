@@ -62,6 +62,14 @@ export function agentSessionTree(initial) {
 
         showMore() {
             this.showAll = true;
+            // The button goes away: move focus to the first row it revealed.
+            var root = this.$el;
+            this.$nextTick(function () {
+                var link = root.querySelector('.sp-asl-beyond a, .sp-asl-beyond-sm a, .sp-asl-other a');
+                if (link) {
+                    link.focus();
+                }
+            });
         }
     };
 }
@@ -86,6 +94,10 @@ export function agentSessionsHint(initial) {
 
         dismiss() {
             this.dismissed = true;
+            var title = document.getElementById('as-title');
+            if (title) {
+                title.focus();
+            }
             try {
                 window.localStorage.setItem(key, '1');
             } catch (_e) {

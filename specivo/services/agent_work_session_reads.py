@@ -41,6 +41,7 @@ from sqlalchemy import (
     false,
     func,
     literal,
+    literal_column,
     not_,
     or_,
     select,
@@ -75,8 +76,8 @@ if TYPE_CHECKING:
 CHILDREN_PER_PARENT = 50
 #: Children (direct ones) a session page lists.
 CHILDREN_ON_PAGE = 500
-#: Work activity rows read for one page of the list or one session page (newest days first).
-MAX_ACTIVITY_ROWS = 2000
+#: Work activity rows read per client session for the list and a session page's subagents (newest days first).
+ACTIVITY_ROWS_PER_SESSION = 300
 
 STATE_RUNNING = "running"
 STATE_COMPLETED = "completed"
@@ -129,6 +130,25 @@ def _row_visible(row: Any, link_visible: ColumnElement[bool]) -> ColumnElement[b
     return exists().where(AgentWorkSessionIssue.work_session_id == row.id, link_visible)
 
 
+def _visible_or_below(row: Any, link_visible: ColumnElement[bool]) -> ColumnElement[bool]:
+    """*row* has a visible link, or a row up to two levels below it has (it is then shown as a stub).
+
+    Two levels cover a parent, its child client sessions and their subagents;
+    a deeper row reaches the reader through the list's tree.
+    """
+    child = aliased(AgentWorkSession, name="below_child")
+    grandchild = aliased(AgentWorkSession, name="below_grandchild")
+    return or_(
+        _row_visible(row, link_visible),
+        exists().where(child.parent_id == row.id, _row_visible(child, link_visible)),
+        exists().where(
+            child.parent_id == row.id,
+            grandchild.parent_id == child.id,
+            _row_visible(grandchild, link_visible),
+        ),
+    )
+
+
 def _tree_visible(root: Any, link_visible: ColumnElement[bool]) -> ColumnElement[bool]:
     """The tree of *root* has a member with a visible link (``ix_awsi_project_root``)."""
     return exists().where(AgentWorkSessionIssue.root_id == root.id, link_visible)
@@ -178,6 +198,8 @@ class ThreadWork:
     test_runs: int = 0
     test_runs_failed: int = 0
     rows: int = 0
+    #: Older rows of the session were left out (:data:`ACTIVITY_ROWS_PER_SESSION`): the numbers are low.
+    truncated: bool = False
     #: Length of the union of the thread's timeline spans, in seconds: its time "about".
     span_seconds: int = 0
     first_at: datetime | None = None
@@ -216,11 +238,14 @@ class Member:
         return max((link.last_at for link in self.links), default=self.row.last_activity_at)
 
     def state(self, now: datetime | None = None) -> str:
-        """``running`` (active within the session timeout, not ended), ``completed`` (ended) or ``idle``."""
+        """``running`` (visible work within the session timeout, not ended), ``completed`` (ended) or ``idle``.
+
+        Taken from the visible links only, so a hidden part's activity never shows; a row without a
+        visible link of its own (a stub) is never running by itself.
+        """
         if self.row.ended_at is not None:
             return STATE_COMPLETED
-        last = self.row.last_activity_at
-        if ((now or utcnow()) - last).total_seconds() < _timeout_seconds():
+        if self.links and ((now or utcnow()) - self.last_activity_at).total_seconds() < _timeout_seconds():
             return STATE_RUNNING
         return STATE_IDLE
 
@@ -250,8 +275,6 @@ class Tree:
     child_total: int
     #: How the root's connections were matched (``declared``, ``marks``, ``origin``); empty without one.
     matches: tuple[str, ...]
-    #: Calls over the root's connections, as counted live.
-    tool_calls: int
     client_type: str | None
 
     @property
@@ -272,11 +295,9 @@ class Tree:
         return sum(member.step_count for member in self.members)
 
     def state(self, now: datetime | None = None) -> str:
-        """The tree's state: running when any member is."""
+        """The tree's state: running when any loaded member's visible work is, else the root's."""
         now = now or utcnow()
-        if self.root.row.ended_at is None and (now - self.root.row.tree_last_activity_at).total_seconds() < (
-            _timeout_seconds()
-        ):
+        if self.root.row.ended_at is None and any(m.state(now) == STATE_RUNNING for m in self.members):
             return STATE_RUNNING
         return self.root.state(now)
 
@@ -357,7 +378,9 @@ async def filters_for(
     )
 
 
-def _filter_conditions(filters: WorkSessionFilters, root: Any) -> list[ColumnElement[bool]]:
+def _filter_conditions(
+    filters: WorkSessionFilters, root: Any, link_visible: ColumnElement[bool]
+) -> list[ColumnElement[bool]]:
     member = aliased(AgentWorkSession, name="filter_member")
     out: list[ColumnElement[bool]] = []
     if filters.user_id is not None:
@@ -371,7 +394,14 @@ def _filter_conditions(filters: WorkSessionFilters, root: Any) -> list[ColumnEle
             )
         )
     if filters.external_session_id is not None:
-        out.append(exists().where(member.root_id == root.id, member.external_session_id == filters.external_session_id))
+        out.append(
+            exists().where(
+                member.root_id == root.id,
+                member.external_session_id == filters.external_session_id,
+                # Only a member the reader sees: a hidden member's client session id cannot be probed.
+                _row_visible(member, link_visible),
+            )
+        )
     if filters.active is not None:
         since = utcnow() - timedelta(seconds=_timeout_seconds())
         open_now = and_(root.ended_at.is_(None), root.tree_last_activity_at >= since)
@@ -387,15 +417,6 @@ def _filter_conditions(filters: WorkSessionFilters, root: Any) -> list[ColumnEle
 def _matches_column(row: Any) -> Any:
     return (
         select(func.array_agg(distinct(AgentWorkSessionConnection.match)))
-        .where(AgentWorkSessionConnection.work_session_id == row.id)
-        .scalar_subquery()
-    )
-
-
-def _calls_column(row: Any) -> Any:
-    return (
-        select(func.coalesce(func.sum(AgentSession.tool_call_count), 0))
-        .join(AgentWorkSessionConnection, AgentWorkSessionConnection.agent_session_id == AgentSession.id)
         .where(AgentWorkSessionConnection.work_session_id == row.id)
         .scalar_subquery()
     )
@@ -430,7 +451,11 @@ async def list_for_project(
     filters = filters or WorkSessionFilters()
     link_visible = await visible_link_clause(session, viewer, project)
     root = AgentWorkSession
-    conditions = [root.id == root.root_id, _tree_visible(root, link_visible), *_filter_conditions(filters, root)]
+    conditions = [
+        root.id == root.root_id,
+        _tree_visible(root, link_visible),
+        *_filter_conditions(filters, root, link_visible),
+    ]
 
     matching = select(root.id).where(*conditions).subquery("matching_roots")
     member = aliased(AgentWorkSession, name="counted_member")
@@ -469,7 +494,6 @@ async def list_for_project(
                 User.display_name,
                 User.is_service_account,
                 _matches_column(root),
-                _calls_column(root),
                 _client_type_column(root),
             )
             .join(User, User.id == root.user_id)
@@ -486,7 +510,7 @@ async def list_for_project(
     links = await links_of(session, link_visible, [*root_ids, *(c.id for kids in children.values() for c in kids)])
 
     trees = []
-    for row, login, display_name, is_sa, matches, calls, client_type in rows:
+    for row, login, display_name, is_sa, matches, client_type in rows:
         root_member = _member(row, links, filters.issue_id)
         kids = [_member(child, links, filters.issue_id) for child in children.get(row.id, [])]
         trees.append(
@@ -497,7 +521,6 @@ async def list_for_project(
                 children=kids,
                 child_total=child_totals.get(row.id, 0),
                 matches=tuple(sorted(m for m in (matches or []) if m)),
-                tool_calls=int(calls or 0),
                 client_type=client_type,
             )
         )
@@ -590,25 +613,16 @@ async def links_of(
 async def get_for_project(session: AsyncSession, project: Project, row_id: int, viewer: User) -> AgentWorkSession:
     """Row *row_id* if *viewer* may see it in *project*; ``NotFoundError`` otherwise.
 
-    Visible: a visible link of its own, or (a parent shown as a stub) a
-    direct child with one. A row of another project, one whose links are all
-    hidden and one that does not exist look the same.
+    Visible: a visible link of its own, or (a parent shown as a stub) one
+    below it (:func:`_visible_or_below`); a root also when any member of its
+    tree has one, as the list shows it. A row of another project, one whose
+    links are all hidden and one that does not exist look the same.
     """
-    link_visible = await visible_link_clause(session, viewer, project)
-    row = AgentWorkSession
-    child = aliased(AgentWorkSession, name="visible_child")
-    found = await session.scalar(
-        select(row).where(
-            row.id == row_id,
-            or_(
-                _row_visible(row, link_visible),
-                exists().where(child.parent_id == row.id, _row_visible(child, link_visible)),
-            ),
-        )
-    )
-    if found is None:
+    found = await visible_row_ids(session, project, viewer, [row_id])
+    row = await session.get(AgentWorkSession, row_id) if found else None
+    if row is None:
         raise NotFoundError("Agent session not found")
-    return found
+    return row
 
 
 async def visible_row_ids(session: AsyncSession, project: Project, viewer: User, ids: Iterable[int]) -> set[int]:
@@ -618,14 +632,10 @@ async def visible_row_ids(session: AsyncSession, project: Project, viewer: User,
         return set()
     link_visible = await visible_link_clause(session, viewer, project)
     row = AgentWorkSession
-    child = aliased(AgentWorkSession, name="visible_child")
     found = await session.execute(
         select(row.id).where(
             row.id.in_(wanted),
-            or_(
-                _row_visible(row, link_visible),
-                exists().where(child.parent_id == row.id, _row_visible(child, link_visible)),
-            ),
+            or_(_visible_or_below(row, link_visible), and_(row.id == row.root_id, _tree_visible(row, link_visible))),
         )
     )
     return set(found.scalars().all())
@@ -643,12 +653,30 @@ async def children_of(
     rows = (
         await session.execute(
             select(child, func.count().over())
-            .where(child.parent_id == row.id, child.id != row.id, _row_visible(child, link_visible))
+            .where(child.parent_id == row.id, child.id != row.id, _visible_or_below(child, link_visible))
             .order_by(child.last_activity_at.desc(), child.id.desc())
             .limit(CHILDREN_ON_PAGE)
         )
     ).all()
     return [r[0] for r in rows], int(rows[0][1]) if rows else 0
+
+
+async def times_below(
+    session: AsyncSession, link_visible: ColumnElement[bool], row: AgentWorkSession
+) -> tuple[datetime, datetime] | None:
+    """The first and last visible link evidence of *row*'s direct children (one query); ``None`` without any.
+
+    The times a stub (a parent with no visible link of its own) shows instead of its own.
+    """
+    child = AgentWorkSession
+    first, last = (
+        await session.execute(
+            select(func.min(AgentWorkSessionIssue.first_at), func.max(AgentWorkSessionIssue.last_at))
+            .join(child, child.id == AgentWorkSessionIssue.work_session_id)
+            .where(child.parent_id == row.id, link_visible)
+        )
+    ).one()
+    return (first, last) if first is not None and last is not None else None
 
 
 async def main_row_of(session: AsyncSession, row: AgentWorkSession) -> AgentWorkSession:
@@ -659,8 +687,13 @@ async def main_row_of(session: AsyncSession, row: AgentWorkSession) -> AgentWork
     return parent or row
 
 
-async def connections_of(session: AsyncSession, main_row: AgentWorkSession) -> list[ConnectionView]:
-    """The connection windows of a main row, most recently active first (one query)."""
+async def connections_of(
+    session: AsyncSession, main_row: AgentWorkSession, viewer: User, project: Project
+) -> list[ConnectionView]:
+    """The connection windows of a main row, most recently active first (two queries).
+
+    ``tool_call_count`` is each window's steps the reader sees in *project* (:func:`steps_per_window`).
+    """
     rows = (
         await session.execute(
             select(AgentSession, AgentWorkSessionConnection.match, AgentWorkSessionConnection.evidence)
@@ -669,6 +702,7 @@ async def connections_of(session: AsyncSession, main_row: AgentWorkSession) -> l
             .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
         )
     ).all()
+    steps = await steps_per_window(session, viewer, project, [window.id for window, _m, _e in rows])
     return [
         ConnectionView(
             id=window.id,
@@ -680,7 +714,7 @@ async def connections_of(session: AsyncSession, main_row: AgentWorkSession) -> l
             started_at=window.started_at,
             last_activity_at=window.last_activity_at,
             ended_at=window.ended_at,
-            tool_call_count=window.tool_call_count,
+            tool_call_count=steps.get(window.id, 0),
         )
         for window, match, evidence in rows
     ]
@@ -695,6 +729,37 @@ async def sessions_of_window(session: AsyncSession, window_id: int) -> list[int]
         .order_by(AgentWorkSession.last_activity_at.desc(), AgentWorkSession.id.desc())
     )
     return list(rows.scalars().all())
+
+
+async def steps_per_window(
+    session: AsyncSession, viewer: User, project: Project, window_ids: Sequence[int]
+) -> dict[int, int]:
+    """The steps of each window the reader sees in *project* (one grouped query).
+
+    Counted as the steps timeline lists them: this project's audit rows and
+    the project-less rows of project-free tools, without the rows that name
+    an issue the reader cannot see. Not the windows' live call counters,
+    which also count calls on hidden issues and in other projects.
+    """
+    from specivo.models.security_audit import SecurityAuditLog
+    from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
+    from specivo.services.security_audit_service import project_rows_clause
+
+    if not window_ids:
+        return {}
+    where = [
+        SecurityAuditLog.agent_session_id.in_(list(window_ids)),
+        project_rows_clause(project.id, PROJECT_FREE_TOOLS, None),
+    ]
+    hidden = await hidden_steps_clause(session, viewer)
+    if hidden is not None:
+        where.append(hidden)
+    rows = await session.execute(
+        select(SecurityAuditLog.agent_session_id, func.count())
+        .where(*where)
+        .group_by(SecurityAuditLog.agent_session_id)
+    )
+    return {int(window_id): int(count) for window_id, count in rows.all() if window_id is not None}
 
 
 def client_key(row: AgentWorkSession) -> ClientKey | None:
@@ -760,37 +825,49 @@ async def work_by_thread(
 ) -> tuple[dict[ThreadKey, ThreadWork], dict[ClientKey, ThreadWork]]:
     """The visible work activity of the client sessions *keys*, per thread and per session (one query).
 
-    Bounded to :data:`MAX_ACTIVITY_ROWS` rows, the newest days first.
+    At most :data:`ACTIVITY_ROWS_PER_SESSION` rows of each client session, the
+    newest days first, so one busy session never starves the others of the
+    page; a session cut by it is ``truncated``.
     """
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}, {}
     where = await _activity_where(session, viewer, project)
-    rows = (
-        (
-            await session.execute(
-                select(AgentWorkActivity)
-                .join(AiUsageEntry, AiUsageEntry.id == AgentWorkActivity.usage_entry_id)
-                .where(tuple_(AgentWorkActivity.user_id, AgentWorkActivity.external_session_id).in_(wanted), *where)
-                .order_by(AgentWorkActivity.usage_date.desc(), AgentWorkActivity.id.desc())
-                .limit(MAX_ACTIVITY_ROWS)
+    ranked = (
+        select(
+            AgentWorkActivity.id.label("activity_id"),
+            func.row_number()
+            .over(
+                partition_by=(AgentWorkActivity.user_id, AgentWorkActivity.external_session_id),
+                order_by=(AgentWorkActivity.usage_date.desc(), AgentWorkActivity.id.desc()),
             )
+            .label("rank"),
         )
-        .scalars()
-        .all()
+        .join(AiUsageEntry, AiUsageEntry.id == AgentWorkActivity.usage_entry_id)
+        .where(tuple_(AgentWorkActivity.user_id, AgentWorkActivity.external_session_id).in_(wanted), *where)
+        .subquery("ranked_activity")
     )
+    found = (
+        await session.execute(
+            select(AgentWorkActivity, ranked.c.rank)
+            .join(ranked, ranked.c.activity_id == AgentWorkActivity.id)
+            .where(ranked.c.rank <= ACTIVITY_ROWS_PER_SESSION + 1)
+        )
+    ).all()
+    cut = {(a.user_id, a.external_session_id) for a, rank in found if rank > ACTIVITY_ROWS_PER_SESSION}
+    rows = [a for a, rank in found if rank <= ACTIVITY_ROWS_PER_SESSION]
     by_thread: dict[ThreadKey, list[AgentWorkActivity]] = defaultdict(list)
     by_session: dict[ClientKey, list[AgentWorkActivity]] = defaultdict(list)
     for activity in rows:
         by_thread[_thread_key(activity)].append(activity)
         by_session[(activity.user_id, activity.external_session_id)].append(activity)
     return (
-        {key: _work_of(items) for key, items in by_thread.items()},
-        {key: _work_of(items) for key, items in by_session.items()},
+        {key: _work_of(items, truncated=key[:2] in cut) for key, items in by_thread.items()},
+        {key: _work_of(items, truncated=key in cut) for key, items in by_session.items()},
     )
 
 
-def _work_of(rows: list[AgentWorkActivity]) -> ThreadWork:
+def _work_of(rows: list[AgentWorkActivity], *, truncated: bool = False) -> ThreadWork:
     from specivo.services.agent_work_summary import totals_of
 
     totals = totals_of(rows)
@@ -801,6 +878,7 @@ def _work_of(rows: list[AgentWorkActivity]) -> ThreadWork:
         test_runs=totals.test_runs,
         test_runs_failed=totals.test_runs_failed,
         rows=len(rows),
+        truncated=truncated,
         span_seconds=_union_seconds(segments),
         first_at=min((s.start for s in segments), default=None),
         last_at=max((s.end for s in segments), default=None),
@@ -853,25 +931,84 @@ async def measured_by_session(
 # ---------------------------------------------------------------------------
 
 
-async def hidden_steps_clause(session: AsyncSession, viewer: User, project: Project) -> ColumnElement[bool] | None:
+#: Every string anywhere in an audit row's details (keys such as ``issue_ref``, ``issue``, ``target_ref``,
+#: lists of keys): the ones shaped like an issue key are checked.
+_DETAIL_STRINGS = '$.** ? (@.type() == "string")'
+#: The numbers under the detail keys that hold issue ids (``issue_id``, ``issue``, ``issue_ids``, ``issues``).
+_DETAIL_ISSUE_IDS = '$.keyvalue() ? (@.key like_regex "^issue(_id|_ids|s)?$").value.** ? (@.type() == "number")'
+#: An issue key (``ACME-12``, also ``issue:ACME-12``), upper-cased: the project key and the number.
+_ISSUE_KEY_RE = "^(?:ISSUE:)?([A-Z][A-Z0-9_]*)-([0-9]{1,9})$"
+
+
+async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElement[bool] | None:
     """A predicate on ``security_audit_logs`` leaving out the steps that name an issue *viewer* cannot see.
 
-    A step names an issue by its key in ``details.issue_ref`` (or
-    ``issue_to_key``). ``None`` when the reader sees every issue of the project.
+    Audit details name issues in many shapes: a key under ``issue_ref``,
+    ``issue``, ``issue_to_key``, ``target_ref`` (``issue:ACME-12``) or a list
+    of keys; an id under ``issue_id``, ``issue``, ``issue_ids`` or
+    ``issues``; or the row's own ``resource_type = 'issue'`` and
+    ``resource_id``. A row is left out when any string of its details that is
+    shaped like an issue key resolves, directly or through an old key
+    (``issue_ref_aliases``), to an existing issue the reader cannot see, when
+    one of those ids is such an issue, or when its resource is. Keys that
+    resolve to nothing name nothing and keep the row. Issues of every
+    project count (a row of this project can name another project's issue).
+    ``None`` when the reader sees every issue.
     """
+    from sqlalchemy import Integer, Numeric, Text, cast
+    from sqlalchemy.dialects.postgresql import ARRAY, JSONPATH
+
+    from specivo.models.issue import IssueRefAlias
     from specivo.models.security_audit import SecurityAuditLog
     from specivo.services.issue_service import IssueService
 
-    clause = await IssueService().project_visible_issues_clause(session, viewer, project)
+    clause = await IssueService().visible_issues_clause(session, viewer)
     if clause is None:
         return None
-    key = func.concat(Issue.project_key, literal("-"), Issue.sequence_number)
-    refs = [func.upper(SecurityAuditLog.details[name].astext) for name in ("issue_ref", "issue_to_key")]
     # COALESCE: the visibility clause is NULL, not false, for a row with NULL columns (no assignee).
-    hidden = select(literal(1)).where(
-        Issue.project_id == project.id, not_(func.coalesce(clause, false())), key.in_(refs)
+    hidden_issue = not_(func.coalesce(clause, false()))
+
+    strings = (
+        func.jsonb_path_query(SecurityAuditLog.details, cast(literal(_DETAIL_STRINGS), JSONPATH))
+        .table_valued("value")
+        .render_derived()
+        .alias("detail_strings")
     )
-    return not_(exists(hidden))
+    parts = func.regexp_match(
+        func.upper(strings.c.value.op("#>>")(literal_column("'{}'::text[]"))), _ISSUE_KEY_RE, type_=ARRAY(Text)
+    )
+    keys = (
+        select(parts[1].label("project_key"), cast(parts[2], Integer).label("number"))
+        .select_from(strings)
+        .subquery("detail_keys")
+    )
+    by_key = exists().where(
+        Issue.project_key == keys.c.project_key, Issue.sequence_number == keys.c.number, hidden_issue
+    )
+    by_alias = exists().where(
+        IssueRefAlias.old_project_key == keys.c.project_key,
+        IssueRefAlias.old_sequence_number == keys.c.number,
+        Issue.id == IssueRefAlias.issue_id,
+        hidden_issue,
+    )
+    named_by_key = exists(select(literal(1)).select_from(keys).where(or_(by_key, by_alias)))
+
+    numbers = (
+        func.jsonb_path_query(SecurityAuditLog.details, cast(literal(_DETAIL_ISSUE_IDS), JSONPATH))
+        .table_valued("value")
+        .render_derived()
+        .alias("detail_ids")
+    )
+    ids = (
+        select(cast(numbers.c.value.op("#>>")(literal_column("'{}'::text[]")), Numeric).label("id"))
+        .select_from(numbers)
+        .subquery("detail_issue_ids")
+    )
+    named_by_id = exists(select(literal(1)).select_from(ids).where(exists().where(Issue.id == ids.c.id, hidden_issue)))
+
+    hidden_ids = select(Issue.id).where(hidden_issue)
+    named_as_resource = and_(SecurityAuditLog.resource_type == "issue", SecurityAuditLog.resource_id.in_(hidden_ids))
+    return not_(or_(named_by_key, named_by_id, func.coalesce(named_as_resource, false())))
 
 
 __all__ = [

@@ -16,9 +16,9 @@
 
 {# What a session is known from, when that is not both reporter data and a connection. #}
 {% macro basis_badge(basis) -%}
-{% if basis == "connection" %}<span class="sp-badge-warning" data-testid="as-basis" data-basis="connection" title="{{ _('No reporter data matched this connection yet. Usage, time and subagents appear when the ai-usage reporter sends them.') }}">{% trans %}Connection only{% endtrans %}</span>
-{% elif basis == "reporter" %}<span class="sp-badge-info" data-testid="as-basis" data-basis="reporter" title="{{ _('No Specivo connection matched') }}">{% trans %}Reporter only{% endtrans %}</span>
-{% elif basis == "declared" %}<span class="sp-badge-info" data-testid="as-basis" data-basis="declared" title="{{ _('The agent declared its session; usage and time appear when the ai-usage reporter sends them.') }}">{% trans %}Waiting for the reporter{% endtrans %}</span>{% endif %}
+{% if basis == "connection" %}<span class="sp-badge-warning" data-testid="as-basis" data-basis="connection" title="{{ _('No reporter data matched this connection yet. Usage, time and subagents appear when the ai-usage reporter sends them.') }}">{% trans %}Connection only{% endtrans %}<span class="sp-visually-hidden">: {% trans %}No reporter data matched this connection yet. Usage, time and subagents appear when the ai-usage reporter sends them.{% endtrans %}</span></span>
+{% elif basis == "reporter" %}<span class="sp-badge-info" data-testid="as-basis" data-basis="reporter" title="{{ _('No Specivo connection matched') }}">{% trans %}Reporter only{% endtrans %}<span class="sp-visually-hidden">: {% trans %}No Specivo connection matched{% endtrans %}</span></span>
+{% elif basis == "declared" %}<span class="sp-badge-info" data-testid="as-basis" data-basis="declared" title="{{ _('The agent declared its session; usage and time appear when the ai-usage reporter sends them.') }}">{% trans %}Waiting for the reporter{% endtrans %}<span class="sp-visually-hidden">: {% trans %}The agent declared its session; usage and time appear when the ai-usage reporter sends them.{% endtrans %}</span></span>{% endif %}
 {%- endmacro %}
 
 {% macro account_cell(s) -%}
@@ -34,13 +34,13 @@
 {% macro issue_chips(i) -%}
 {% if i.shown %}<span class="sp-asl-issues" data-testid="as-issues">
   {%- for chip in i.shown %}<a class="issue-key sp-asl-chip" href="{{ base }}/issue/{{ chip.key }}/" title="{{ chip.subject }}">{{ chip.key }}</a>{% endfor -%}
-  {%- if i.more %}<span class="sp-asl-chip sp-asl-chip--more" title="{{ i.all[3:] | map(attribute='key') | join(', ') }}" data-testid="as-issues-more">+{{ i.more }}</span>{% endif -%}
+  {%- if i.more %}<span class="sp-asl-chip sp-asl-chip--more" title="{{ i.all[3:] | map(attribute='key') | join(', ') }}" data-testid="as-issues-more">+{{ i.more }}<span class="sp-visually-hidden">: {{ i.all[3:] | map(attribute='key') | join(', ') }}</span></span>{% endif -%}
 </span>{% else %}<span class="sp-text-muted">–</span>{% endif %}
 {%- endmacro %}
 
 {# Tool runs and files changed from the reporter's work activity. w: {runs, files, tests, tests_failed} or none. #}
 {% macro work_cell(w) -%}
-{% if w %}<span class="sp-asl-work" data-testid="as-work">{% trans count=w.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}{% if w.files %}<span class="sp-text-muted-xs">{% trans count=w.files %}{{ count }} file{% pluralize %}{{ count }} files{% endtrans %}</span>{% endif %}</span>
+{% if w %}<span class="sp-asl-work" data-testid="as-work">{% trans count=w.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}{% if w.files %}<span class="sp-text-muted-xs">{% trans count=w.files %}{{ count }} file{% pluralize %}{{ count }} files{% endtrans %}</span>{% endif %}{% if w.truncated %}<span class="sp-text-muted-xs">{% trans %}newest days only{% endtrans %}</span>{% endif %}</span>
 {%- else %}<span class="sp-text-muted">–</span>{% endif %}
 {%- endmacro %}
 
