@@ -58,8 +58,10 @@ class AgentSessionOut(BaseModel):
     parent_id: int | None = Field(None, description="The parent session's id; null when hidden from the caller")
     parent_external_session_id: str | None = None
     state: Literal["running", "completed", "idle"] | None = None
-    started_at: datetime
-    last_activity_at: datetime
+    started_at: datetime | None = Field(
+        None, description="Null only for a session shown as the parent of visible work with no visible time"
+    )
+    last_activity_at: datetime | None = None
     ended_at: datetime | None = None
     tool_call_count: int | None = Field(
         0,

@@ -142,26 +142,28 @@ def _member_out(
     """
     row = member.row
     stub = not member.links
+    own = reads.own_fields(row, stub=stub)
     worked = [link for link in member.issue_links() if link.role == "worked"]
-    started, last = times if stub and times else (member.started_at, member.last_activity_at)
+    # A stub never falls back to its own times: its visible descendants', or none.
+    started, last = (times or (None, None)) if stub else (member.started_at, member.last_activity_at)
     return AgentSessionOut(
         id=row.id,
         kind="subagent" if member.is_subagent else "main",
-        identity=row.identity,
+        identity=None if stub else row.identity,
         user_id=row.user_id,
         account_login=login,
-        tool=None if stub else row.tool_slug,
-        client_name=None if stub else row.client_name,
-        client_version=None if stub else row.client_version,
-        external_session_id=None if stub else row.external_session_id,
-        thread=row.thread if member.is_subagent and not stub else None,
-        agent_type=None if stub else row.agent_type,
+        tool=own.tool_slug,
+        client_name=own.client_name,
+        client_version=own.client_version,
+        external_session_id=own.external_session_id,
+        thread=own.thread,
+        agent_type=own.agent_type,
         parent_id=row.parent_id if parent_shown else None,
-        parent_external_session_id=row.parent_external_session_id if parent_shown and parent_named else None,
+        parent_external_session_id=own.parent_external_session_id if parent_shown and parent_named else None,
         state=member.state(),
         started_at=started,
         last_activity_at=last,
-        ended_at=row.ended_at,
+        ended_at=None if stub else row.ended_at,
         step_count=member.step_count,
         issue_id=worked[0].issue_id if worked else None,
         issues=_issues_out(member),
@@ -297,16 +299,23 @@ async def get_agent_session(
     main = await reads.main_row_of(db, row)
     link_visible = await reads.visible_link_clause(db, current_user, project)
     links = await reads.links_of(db, link_visible, [row.id])
-    connections = await reads.connections_of(db, main, current_user, project)
-    activity = await _timeline.activity_for_session(
-        db, current_user, project, main, thread=row.thread if is_subagent else None
+    member = reads.Member(row=row, links=links.get(row.id, []))
+    # A stub (shown only for its visible children) shows nothing of its own connections, time, usage or work.
+    stub = not member.links
+    connections = [] if stub else await reads.connections_of(db, main, current_user, project)
+    activity = (
+        None
+        if stub
+        else await _timeline.activity_for_session(
+            db, current_user, project, main, thread=row.thread if is_subagent else None
+        )
     )
-    agent_time = None if is_subagent else await _agent_time.for_session(db, current_user, project, main)
+    agent_time = None if is_subagent or stub else await _agent_time.for_session(db, current_user, project, main)
     labels = await _timeline.session_issue_labels(db, current_user, activity, agent_time.by_issue if agent_time else ())
     issue_keys = {iid: key for iid, (key, _subject) in labels.items()}
     visible = VisibleActivity.of(activity, labels)
     usage_total = 0
-    if not is_subagent:
+    if not is_subagent and not stub:
         _entries, usage_total = await session_entries(db, current_user, main, limit=1, project=project)
     await _audit.log_resource_viewed(
         db,
@@ -320,11 +329,6 @@ async def get_agent_session(
     )
     parent_shown = bool(row.parent_id and await reads.visible_row_ids(db, project, current_user, [row.parent_id]))
     parent_named = bool(parent_shown and row.parent_id and (await reads.links_of(db, link_visible, [row.parent_id])))
-    member = reads.Member(row=row, links=links.get(row.id, []))
-    stub = not member.links
-    if stub:
-        # Shown only for its visible children: nothing of its own connections or work.
-        connections = []
     times = await reads.times_below(db, link_visible, row) if stub else None
     item = _member_out(member, parent_shown=parent_shown, parent_named=parent_named, times=times)
     data = item.model_dump(exclude={"children"})

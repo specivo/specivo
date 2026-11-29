@@ -730,3 +730,58 @@ async def test_a_middle_stub_two_levels_up_opens(client: AsyncClient, db_session
     assert f'data-session-id="{middle.main.id}"' in top_page
     middle_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{middle.main.id}/", tw.lead)
     assert f'data-session-id="{leaf.main.id}"' in middle_page
+
+
+async def test_a_stub_shows_no_time_usage_work_or_own_times(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    """The reader sees a stub as an outline: nothing that only the hidden row knows, on any path."""
+    parent, child, _window = await _stub_world(db_session, tw)
+    # The parent's own row times are far from its child's visible work.
+    parent.started_at = parent.started_at - timedelta(days=30)
+    parent.last_activity_at = parent.started_at
+    await db_session.commit()
+    url = f"/projects/{tw.p.key}/agent-sessions/{parent.id}/"
+    html = await _get(client, url, tw.lead)
+    for absent in (
+        'data-testid="as-agent-time"',
+        'data-testid="as-activity"',
+        'id="as-usage"',
+        'data-testid="as-basis"',
+    ):
+        assert absent not in html, absent
+    resp = await client.get(f"{url}usage/", cookies=_cookie(tw.lead))
+    assert resp.status_code == 404
+
+    api = (await client.get(f"/api/v1{url}", cookies=_cookie(tw.lead))).json()
+    assert api["agent_time"] is None and api["work_activity"] is None and api["usage_entry_count"] == 0
+    assert api["identity"] is None and api["ended_at"] is None and api["state"] == "idle"
+    # Its times are the visible child's, never its own.
+    child_api = (
+        await client.get(f"/api/v1/projects/{tw.p.key}/agent-sessions/{child.id}/", cookies=_cookie(tw.lead))
+    ).json()
+    assert api["started_at"] == child_api["started_at"]
+    assert api["last_activity_at"] == child_api["last_activity_at"]
+    listed = (await client.get(f"/api/v1/projects/{tw.p.key}/agent-sessions/", cookies=_cookie(tw.lead))).json()
+    [item] = listed["items"]
+    assert item["started_at"] == child_api["started_at"] and item["identity"] is None
+
+    # The manager, who sees the parent's issue, gets all of it.
+    manager = await _get(client, url, tw.manager)
+    assert 'data-testid="as-agent-time"' in manager or 'id="as-usage"' in manager
+
+
+async def test_a_middle_stub_shows_its_descendants_times(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    top = await client_session(db_session, tw, "asx-t2", main_issues=[tw.secret], ago=600)
+    middle = await client_session(db_session, tw, "asx-m2", main_issues=[tw.secret], parent="asx-t2", ago=500)
+    leaf = await client_session(db_session, tw, "asx-l2", main_issues=[tw.issues[0]], parent="asx-m2", ago=5)
+    base = f"/api/v1/projects/{tw.p.key}/agent-sessions/"
+    leaf_api = (await client.get(f"{base}{leaf.main.id}/", cookies=_cookie(tw.lead))).json()
+    for stub in (top.main, middle.main):
+        body = (await client.get(f"{base}{stub.id}/", cookies=_cookie(tw.lead))).json()
+        assert body["started_at"] == leaf_api["started_at"], stub
+        assert body["external_session_id"] is None and body["tool"] is None
+    top_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{top.main.id}/", tw.lead)
+    assert "claude-code" not in top_page

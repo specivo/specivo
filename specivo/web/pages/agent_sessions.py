@@ -182,11 +182,22 @@ def _issue_chips(links: list[reads.LinkView]) -> dict[str, Any]:
     return {"shown": chips[:ISSUE_CHIPS], "more": max(len(chips) - ISSUE_CHIPS, 0), "all": chips}
 
 
-def _member_label(row: AgentWorkSession) -> dict[str, str]:
-    """How a non-root row names itself: a subagent by its type or short thread id, a child session by its client."""
+def _own_client(own: reads.OwnFields) -> str:
+    """The client label of :func:`reads.own_fields` (empty for a stub)."""
+    if not own.client_name:
+        return own.tool_slug or ""
+    return f"{own.client_name} {own.client_version}" if own.client_version else own.client_name
+
+
+def _member_label(row: AgentWorkSession, *, stub: bool = False) -> dict[str, str]:
+    """How a non-root row names itself: a subagent by its type or short thread id, a child session by its client.
+
+    A *stub* (no visible link of its own) names nothing of its own.
+    """
+    own = reads.own_fields(row, stub=stub)
     if row.thread_kind == THREAD_SUBAGENT:
-        return {"kind": "subagent", "agent_type": row.agent_type or "", "thread": _short_thread(row.thread)}
-    return {"kind": "session", "agent_type": "", "thread": "", "client": _client_label(row) or (row.tool_slug or "")}
+        return {"kind": "subagent", "agent_type": own.agent_type or "", "thread": _short_thread(own.thread)}
+    return {"kind": "session", "agent_type": "", "thread": "", "client": _own_client(own)}
 
 
 async def _can_manage(db: AsyncSession, user: User, project: Project, request: Request | None = None) -> bool:
@@ -227,7 +238,7 @@ async def _tree_rows(
                 {
                     "id": member.id,
                     "url": f"{base}{member.id}/" if can_inspect else "",
-                    **_member_label(member.row),
+                    **_member_label(member.row, stub=not member.links),
                     "state": member.state(now),
                     "issues": _issue_chips(member.issue_links()),
                     "started_at": member.started_at,
@@ -251,8 +262,8 @@ async def _tree_rows(
                 "account_login": tree.account.login,
                 "account_name": tree.account.display_name,
                 "service_account": tree.account.is_service_account,
-                "client": _client_label(root),
-                "tool": root.tool_slug or "",
+                "client": "" if tree.stub else _client_label(root),
+                "tool": reads.own_fields(root, stub=tree.stub).tool_slug or "",
                 "client_type": tree.client_type or "",
                 "external_session_id": "" if tree.stub else (root.external_session_id or ""),
                 "state": tree.state(now),
@@ -684,11 +695,8 @@ async def _parent_view(db: AsyncSession, user: User, project: Project, row: Agen
     # A parent seen only as a stub keeps its client and client session id to itself.
     link_visible = await reads.visible_link_clause(db, user, project)
     named = bool(await reads.links_of(db, link_visible, [parent.id]))
-    return {
-        "id": parent.id,
-        "client": (_client_label(parent) or (parent.tool_slug or "")) if named else "",
-        "external_session_id": (parent.external_session_id or "") if named else "",
-    }
+    own = reads.own_fields(parent, stub=not named)
+    return {"id": parent.id, "client": _own_client(own), "external_session_id": own.external_session_id or ""}
 
 
 @router.get("/projects/{project_key}/agent-sessions/by-connection/{window_id}/")
@@ -736,15 +744,21 @@ async def agent_session_detail(
     main = await reads.main_row_of(db, row)
     link_visible = await reads.visible_link_clause(db, user, project)
     children, child_total = ([], 0) if is_subagent else await reads.children_of(db, project, user, row)
-    links = await reads.links_of(db, link_visible, [row.id, *(c.id for c in children)])
+    links = await reads.links_of(db, link_visible, [row.id, main.id, *(c.id for c in children)])
+    # A stub (a row shown only for its visible children) shows nothing of its own: no client, connections,
+    # steps, time, usage or work. A subagent of a stub main row does not name the main row's client either.
     stub = not links.get(row.id)
-    # A stub (a parent shown only for its visible children) shows nothing of its own connections or steps.
-    connections = [] if stub else await reads.connections_of(db, main, user, project)
+    main_own = reads.own_fields(main, stub=not links.get(main.id))
+    connections = [] if stub or not links.get(main.id) else await reads.connections_of(db, main, user, project)
     window_ids = [c.id for c in connections]
     stub_times = await reads.times_below(db, link_visible, row) if stub else None
 
-    agent_time = None if is_subagent else await _agent_time.for_session(db, user, project, main)
-    activity = await _timeline.activity_for_session(db, user, project, main, thread=row.thread if is_subagent else None)
+    agent_time = None if is_subagent or stub else await _agent_time.for_session(db, user, project, main)
+    activity = (
+        None
+        if stub
+        else await _timeline.activity_for_session(db, user, project, main, thread=row.thread if is_subagent else None)
+    )
     labels = await _timeline.session_issue_labels(db, user, activity, agent_time.by_issue if agent_time else ())
     visible = VisibleActivity.of(activity, labels)
 
@@ -756,17 +770,18 @@ async def agent_session_detail(
     child_rows = []
     for child in children:
         member = reads.Member(row=child, links=links.get(child.id, []))
+        child_stub = not member.links
         thread_key = reads.thread_key_of(child)
         child_key = reads.client_key(child)
         is_session = child.thread_kind != THREAD_SUBAGENT
         work = None
-        if child_key is not None and thread_key is not None:
+        if child_key is not None and thread_key is not None and not child_stub:
             work = by_session.get(child_key) if is_session else by_thread.get(thread_key)
         child_rows.append(
             {
                 "id": child.id,
                 "url": f"{base}{child.id}/",
-                **_member_label(child),
+                **_member_label(child, stub=child_stub),
                 "state": member.state(now),
                 "issues": _issue_chips(member.issue_links()),
                 "about": None if is_session else _about(work),
@@ -775,6 +790,7 @@ async def agent_session_detail(
             }
         )
     own = reads.Member(row=row, links=links.get(row.id, []))
+    own_fields = reads.own_fields(row, stub=stub)
     own_thread = reads.thread_key_of(row)
     issues_members = [(row, own.links)] + ([] if is_subagent else [(c, links.get(c.id, [])) for c in children])
 
@@ -803,19 +819,19 @@ async def agent_session_detail(
                 "id": row.id,
                 **(await _account(db, row.user_id)),
                 "kind": "subagent" if is_subagent else ("connection" if connection_only else "main"),
-                "client": "" if stub else _client_label(main),
-                "tool": "" if stub else (main.tool_slug or ""),
+                "client": "" if stub else (_client_label(main) if main_own.client_name else ""),
+                "tool": "" if stub else (main_own.tool_slug or ""),
                 "client_type": connections[0].client_type if connections else "",
-                # A stub (shown only for its visible children) keeps its client session id to itself.
-                "external_session_id": "" if stub else (main.external_session_id or ""),
+                "external_session_id": "" if stub else (main_own.external_session_id or ""),
                 "stub": stub,
-                "agent_type": row.agent_type or "",
-                "thread": _short_thread(row.thread),
-                "basis": "" if is_subagent else _basis(row, [c.match for c in connections]),
+                "agent_type": own_fields.agent_type or "",
+                "thread": _short_thread(own_fields.thread),
+                "basis": "" if is_subagent or stub else _basis(row, [c.match for c in connections]),
                 "state": own.state(now),
-                "started_at": stub_times[0] if stub_times else own.started_at,
-                "last_activity_at": stub_times[1] if stub_times else own.last_activity_at,
-                "ended_at": row.ended_at,
+                # A stub never shows its own times: its visible descendants', or none.
+                "started_at": (stub_times[0] if stub_times else None) if stub else own.started_at,
+                "last_activity_at": (stub_times[1] if stub_times else None) if stub else own.last_activity_at,
+                "ended_at": None if stub else row.ended_at,
                 "steps": own.step_count,
                 "steps_counted": row.steps_basis != "none",
                 "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread else None,
@@ -828,7 +844,7 @@ async def agent_session_detail(
             "connections": connections,
             "timeline": timeline,
             "usage": None
-            if is_subagent or connection_only
+            if is_subagent or connection_only or stub
             else await usage_context(db, user, project, row.id, main, section_paging(usage_page, usage_per_page)),
             "activity": activity_context(activity, labels, agent_time),
             "agent_time": agent_time_view(agent_time, visible) if agent_time else None,
@@ -876,6 +892,10 @@ async def agent_session_usage(
     """One page of the session's AI usage alone, for the session page's in-place paging. Needs manage_project."""
     row = await _managed_row(request, db, user, project, session_id)
     main = await reads.main_row_of(db, row)
+    link_visible = await reads.visible_link_clause(db, user, project)
+    if not await reads.links_of(db, link_visible, [main.id]):
+        # A stub's usage is its own work: not shown (as on its page).
+        raise HTTPException(status_code=404, detail="Agent session not found")
     return get_templates().TemplateResponse(
         request,
         "pages/agent_sessions/_usage.html",
