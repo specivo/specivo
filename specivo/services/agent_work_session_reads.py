@@ -243,6 +243,8 @@ class Member:
         Taken from the visible links only, so a hidden part's activity never shows; a row without a
         visible link of its own (a stub) is never running by itself.
         """
+        if not self.links:
+            return STATE_IDLE  # a stub: its own end and activity are not the reader's to see
         if self.row.ended_at is not None:
             return STATE_COMPLETED
         if self.links and ((now or utcnow()) - self.last_activity_at).total_seconds() < _timeout_seconds():
@@ -302,12 +304,17 @@ class Tree:
         return self.root.state(now)
 
     @property
+    def _shown(self) -> list[Member]:
+        # Times come from members with a visible link: a stub's own times are not the reader's to see.
+        return [member for member in self.members if member.links] or self.members
+
+    @property
     def last_activity_at(self) -> datetime:
-        return max(member.last_activity_at for member in self.members)
+        return max(member.last_activity_at for member in self._shown)
 
     @property
     def started_at(self) -> datetime:
-        return min(member.started_at for member in self.members)
+        return min(member.started_at for member in self._shown)
 
 
 @dataclass
@@ -664,19 +671,59 @@ async def children_of(
 async def times_below(
     session: AsyncSession, link_visible: ColumnElement[bool], row: AgentWorkSession
 ) -> tuple[datetime, datetime] | None:
-    """The first and last visible link evidence of *row*'s direct children (one query); ``None`` without any.
+    """The first and last visible link evidence below *row* (one query); ``None`` without any.
 
-    The times a stub (a parent with no visible link of its own) shows instead of its own.
+    The times a stub (a row with no visible link of its own) shows instead of
+    its own: those of its children and grandchildren (the depth
+    :func:`_visible_or_below` opens a stub for) and, for a root, of its whole tree.
     """
-    child = AgentWorkSession
+    child = aliased(AgentWorkSession, name="times_child")
+    middle = aliased(AgentWorkSession, name="times_middle")
+    below = select(child.id).where(
+        or_(child.parent_id == row.id, child.parent_id.in_(select(middle.id).where(middle.parent_id == row.id)))
+    )
+    scope: ColumnElement[bool] = AgentWorkSessionIssue.work_session_id.in_(below)
+    if row.id == row.root_id:
+        scope = or_(scope, AgentWorkSessionIssue.root_id == row.id)
     first, last = (
         await session.execute(
-            select(func.min(AgentWorkSessionIssue.first_at), func.max(AgentWorkSessionIssue.last_at))
-            .join(child, child.id == AgentWorkSessionIssue.work_session_id)
-            .where(child.parent_id == row.id, link_visible)
+            select(func.min(AgentWorkSessionIssue.first_at), func.max(AgentWorkSessionIssue.last_at)).where(
+                scope, link_visible
+            )
         )
     ).one()
     return (first, last) if first is not None and last is not None else None
+
+
+@dataclass(frozen=True)
+class OwnFields:
+    """What only a row itself knows: blank for a stub, which the reader sees only as an outline.
+
+    Every web and REST view of a session or child row takes these fields from :func:`own_fields`.
+    """
+
+    client_name: str | None
+    client_version: str | None
+    tool_slug: str | None
+    external_session_id: str | None
+    agent_type: str | None
+    thread: str | None
+    parent_external_session_id: str | None
+
+
+def own_fields(row: AgentWorkSession, *, stub: bool) -> OwnFields:
+    """*row*'s own fields, or none of them for a *stub* (a row without a visible link of its own)."""
+    if stub:
+        return OwnFields(None, None, None, None, None, None, None)
+    return OwnFields(
+        client_name=row.client_name,
+        client_version=row.client_version,
+        tool_slug=row.tool_slug,
+        external_session_id=row.external_session_id,
+        agent_type=row.agent_type,
+        thread=row.thread if row.thread_kind == THREAD_SUBAGENT else None,
+        parent_external_session_id=row.parent_external_session_id,
+    )
 
 
 async def main_row_of(session: AsyncSession, row: AgentWorkSession) -> AgentWorkSession:
@@ -1030,6 +1077,8 @@ __all__ = [
     "links_of",
     "list_for_project",
     "main_row_of",
+    "OwnFields",
+    "own_fields",
     "measured_by_session",
     "sessions_of_window",
     "visible_link_clause",

@@ -45,8 +45,8 @@
     </div>
     <div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}State{% endtrans %}</span><span class="sp-info-value">{{ work_state(session.state) }} {{ basis_badge(session.basis) }}</span></div>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Started{% endtrans %}</span><span class="sp-info-value">{{ session.started_at | localdt(user.timezone) }}</span></div>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Last activity{% endtrans %}</span><span class="sp-info-value">{{ session.last_activity_at | localdt(user.timezone) }}</span></div>
+      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Started{% endtrans %}</span><span class="sp-info-value">{% if session.started_at %}{{ session.started_at | localdt(user.timezone) }}{% else %}–{% endif %}</span></div>
+      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Last activity{% endtrans %}</span><span class="sp-info-value">{% if session.last_activity_at %}{{ session.last_activity_at | localdt(user.timezone) }}{% else %}–{% endif %}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Ended{% endtrans %}</span><span class="sp-info-value">{% if session.ended_at %}{{ session.ended_at | localdt(user.timezone) }}{% else %}–{% endif %}</span></div>
       {% if is_sub %}
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Agent time{% endtrans %}</span><span class="sp-info-value">{{ about(session.about) }}</span></div>

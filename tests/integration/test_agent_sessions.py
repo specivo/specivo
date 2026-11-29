@@ -229,7 +229,7 @@ class TestExternalSessionId:
             [item] = resp.json()["items"]
             # The tree of the child: its parent (the root) with the child under it.
             assert item["id"] == built["sess_root"].id
-            assert item["identity"] == "declared"
+            assert item["identity"] is None
             # The root has no issue link of its own: a stub, it tells nothing of its own work.
             assert item["client_type"] is None and item["external_session_id"] is None
             [nested] = item["children"]
