@@ -39,6 +39,7 @@ from sqlalchemy.orm import aliased, selectinload
 from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_session import ROLE_WORKED, AgentWorkSession, AgentWorkSessionIssue
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus
@@ -276,6 +277,8 @@ class ActiveSessionView:
     issue_subject: str | None = None
     status_name: str | None = None
     timer_started_at: datetime | None = None
+    #: Visible subagents (rows below the parent) of the session.
+    subagents: int = 0
 
     @property
     def timer_elapsed(self) -> str | None:
@@ -300,52 +303,72 @@ def _agent_accounts(scope: DashboardScope) -> Any:
     return select(User.id).where(User.is_service_account.is_(True), member)
 
 
-def _sessions_visible(scope: DashboardScope) -> list[ColumnElement[bool]]:
-    """The sessions the viewer may see on the dashboard.
+def _link_visible(scope: DashboardScope) -> ColumnElement[bool]:
+    """A link of the read model the viewer may see: in a project they reach, to an issue they may see (or none)."""
+    if scope.is_admin:
+        return true()
+    return and_(
+        AgentWorkSessionIssue.project_id.in_(scope.project_ids),
+        or_(AgentWorkSessionIssue.issue_id.is_(None), AgentWorkSessionIssue.issue_id.in_(scope.visible_issue_ids())),
+    )
 
-    Administrators see every session. Everyone else sees their own account's
-    sessions, and the sessions of the agents (service accounts) of the
-    projects they can reach, a session tied to an issue only when they can
-    see that issue, so nothing about hidden issues or other projects shows.
+
+def _trees_visible(scope: DashboardScope, root: Any) -> list[ColumnElement[bool]]:
+    """The session trees the viewer may see on the dashboard.
+
+    Administrators see every tree. Everyone else sees their own account's
+    trees, and the trees of the agents (service accounts) of the projects
+    they can reach that have a link to an issue they may see (or a
+    project-level link) there, so nothing about hidden issues or other
+    projects shows. A tree linked to nothing is listed nowhere.
     """
     if scope.is_admin:
         return []
     if not scope.project_ids:
-        return [AgentSession.user_id == scope.user.id]
-    agent_session = and_(
-        AgentSession.user_id.in_(_agent_accounts(scope)),
-        or_(AgentSession.issue_id.is_(None), AgentSession.issue_id.in_(scope.visible_issue_ids())),
-    )
-    return [or_(AgentSession.user_id == scope.user.id, agent_session)]
+        return [root.user_id == scope.user.id]
+    linked = exists().where(AgentWorkSessionIssue.root_id == root.id, _link_visible(scope))
+    return [or_(root.user_id == scope.user.id, and_(root.user_id.in_(_agent_accounts(scope)), linked))]
 
 
 async def active_sessions(
     session: AsyncSession, scope: DashboardScope, *, limit: int = SESSIONS_LIMIT
 ) -> tuple[list[ActiveSessionView], int]:
-    """The agent sessions active now that the viewer may see, and their count.
+    """The agent sessions active now that the viewer may see (parents, with their subagents), and their count.
 
-    Active: not ended, and last active within the session timeout. API client
-    windows (``client_kind = 'api'``: curl, scripts, CI) are not agent sessions.
-
-    Newest activity first. A session's running timer is its account's timer
-    when it runs on the session's issue.
+    A parent of the agent sessions read model is active when it has not
+    ended and a member of its tree was active within the session timeout.
+    API client windows are never in the read model. Newest activity first.
+    A session's issue is the most recently worked issue of its tree the
+    viewer may see; its running timer is its account's timer on that issue.
     """
     cutoff = utcnow() - timedelta(seconds=get_settings().agent_session_timeout)
+    root = AgentWorkSession
     conditions = [
-        AgentSession.client_kind == CLIENT_KIND_AGENT,
-        AgentSession.ended_at.is_(None),
-        AgentSession.last_activity_at >= cutoff,
-        *_sessions_visible(scope),
+        root.id == root.root_id,
+        root.ended_at.is_(None),
+        root.tree_last_activity_at >= cutoff,
+        *_trees_visible(scope, root),
     ]
-    total = (await session.execute(select(func.count()).select_from(AgentSession).where(*conditions))).scalar_one()
+    total = (await session.execute(select(func.count()).select_from(root).where(*conditions))).scalar_one()
     if not total:
         return [], 0
+    member = aliased(AgentWorkSession, name="dash_member")
+    visible_children = (
+        select(func.count())
+        .select_from(member)
+        .where(
+            member.root_id == root.id,
+            member.id != root.id,
+            exists().where(AgentWorkSessionIssue.work_session_id == member.id, _link_visible(scope)),
+        )
+        .scalar_subquery()
+    )
     rows = (
         await session.execute(
-            select(AgentSession, User.login, User.display_name, User.is_service_account)
-            .join(User, User.id == AgentSession.user_id)
+            select(root, User.login, User.display_name, User.is_service_account, visible_children)
+            .join(User, User.id == root.user_id)
             .where(*conditions)
-            .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
+            .order_by(root.tree_last_activity_at.desc(), root.id.desc())
             .limit(limit)
         )
     ).all()
@@ -355,44 +378,58 @@ async def active_sessions(
             user_id=s.user_id,
             account=login if is_sa else (display_name or login),
             is_service_account=bool(is_sa),
-            client_name=s.client_name,
-            client_version=s.client_version,
+            client_name=s.client_name or s.tool_slug,
+            client_version=s.client_version if s.client_name else None,
             started_at=s.started_at,
-            last_activity_at=s.last_activity_at,
+            last_activity_at=s.tree_last_activity_at,
+            subagents=int(children or 0),
         )
-        for s, login, display_name, is_sa in rows
+        for s, login, display_name, is_sa, children in rows
     ]
-    issue_of = {s.id: s.issue_id for s, *_rest in rows if s.issue_id is not None}
-    if issue_of:
-        issue_rows = (
-            await session.execute(
-                select(Issue.id, Issue.project_key, Issue.sequence_number, Issue.subject, IssueStatus.name)
-                .join(IssueStatus, IssueStatus.id == Issue.status_id)
-                # An issue the viewer can no longer see is left off their session.
-                .where(Issue.id.in_(set(issue_of.values())), Issue.id.in_(scope.visible_issue_ids()))
+    issue_rows = (
+        await session.execute(
+            select(
+                AgentWorkSessionIssue.root_id,
+                Issue.id,
+                Issue.project_key,
+                Issue.sequence_number,
+                Issue.subject,
+                IssueStatus.name,
             )
-        ).all()
-        issues = {r[0]: r for r in issue_rows}
-        timers = {
-            (t.user_id, t.issue_id): t.started_at
-            for t in (
-                await session.execute(
-                    select(ActiveTimer).where(
-                        ActiveTimer.user_id.in_({v.user_id for v in views}),
-                        ActiveTimer.issue_id.in_(set(issue_of.values())),
-                    )
+            .join(Issue, Issue.id == AgentWorkSessionIssue.issue_id)
+            .join(IssueStatus, IssueStatus.id == Issue.status_id)
+            .where(
+                AgentWorkSessionIssue.root_id.in_([v.id for v in views]),
+                AgentWorkSessionIssue.role == ROLE_WORKED,
+                # An issue the viewer can no longer see is left off their session.
+                Issue.id.in_(scope.visible_issue_ids()),
+            )
+            .order_by(AgentWorkSessionIssue.root_id, AgentWorkSessionIssue.last_at.desc(), Issue.id.desc())
+            .ext(distinct_on(AgentWorkSessionIssue.root_id))
+        )
+    ).all()
+    issues = {r[0]: r for r in issue_rows}
+    if not issues:
+        return views, int(total)
+    timers = {
+        (t.user_id, t.issue_id): t.started_at
+        for t in (
+            await session.execute(
+                select(ActiveTimer).where(
+                    ActiveTimer.user_id.in_({v.user_id for v in views}),
+                    ActiveTimer.issue_id.in_({r[1] for r in issue_rows}),
                 )
-            ).scalars()
-        }
-        for view in views:
-            issue_id = issue_of.get(view.id)
-            row = issues.get(issue_id) if issue_id is not None else None
-            if row is None:
-                continue
-            view.issue_key = f"{row[1]}-{row[2]}"
-            view.issue_subject = row[3]
-            view.status_name = row[4]
-            view.timer_started_at = timers.get((view.user_id, issue_id))
+            )
+        ).scalars()
+    }
+    for view in views:
+        row = issues.get(view.id)
+        if row is None:
+            continue
+        view.issue_key = f"{row[2]}-{row[3]}"
+        view.issue_subject = row[4]
+        view.status_name = row[5]
+        view.timer_started_at = timers.get((view.user_id, row[1]))
     return views, int(total)
 
 

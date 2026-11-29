@@ -1002,45 +1002,6 @@ class AgentSessionService:
         """The conditions keeping *project_id*'s sessions that *user* may see, for queries of other services."""
         return await self._project_conditions(session, project_id, user)
 
-    async def list_for_project(
-        self,
-        session: AsyncSession,
-        project_id: int,
-        user: User,
-        filters: AgentSessionFilters | None = None,
-        offset: int = 0,
-        limit: int = 25,
-    ) -> tuple[list[AgentSession], int]:
-        """List the agent sessions of a project that *user* may see, most recently active first.
-
-        Returns ``(page, total)``. *filters* narrows the list (see
-        :class:`AgentSessionFilters`); which sessions count as the project's
-        is decided by ``_project_conditions``.
-        """
-        conditions = await self._project_conditions(session, project_id, user)
-        filters = filters or AgentSessionFilters()
-        if filters.user_id is not None:
-            conditions.append(AgentSession.user_id == filters.user_id)
-        if filters.issue_id is not None:
-            conditions.append(AgentSession.issue_id == filters.issue_id)
-        if filters.external_session_id is not None:
-            conditions.append(AgentSession.external_session_id == filters.external_session_id)
-        if filters.active is not None:
-            since = utcnow() - timedelta(seconds=_get_session_timeout())
-            open_now = and_(AgentSession.ended_at.is_(None), AgentSession.last_activity_at >= since)
-            conditions.append(open_now if filters.active else not_(open_now))
-
-        total = await session.scalar(select(func.count()).select_from(AgentSession).where(*conditions)) or 0
-        stmt = (
-            select(AgentSession)
-            .where(*conditions)
-            .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-        result = await session.execute(stmt)
-        return list(result.scalars().all()), int(total)
-
     async def list_api_clients(
         self,
         session: AsyncSession,
@@ -1126,21 +1087,6 @@ class AgentSessionService:
             for row, login, display_name, is_service_account, key_name, calls, first_use, last_use in rows
         ], int(total)
 
-    async def get_for_project(
-        self, session: AsyncSession, project_id: int, agent_session_id: int, user: User
-    ) -> AgentSession:
-        """Return agent session *agent_session_id* if it is one of *project_id*'s that *user* may see.
-
-        Raises ``NotFoundError`` otherwise: a session of another project and
-        one tied to a hidden issue look the same as a missing one.
-        """
-        conditions = await self._project_conditions(session, project_id, user)
-        stmt = select(AgentSession).where(AgentSession.id == agent_session_id, *conditions)
-        agent_session = (await session.execute(stmt)).scalar_one_or_none()
-        if agent_session is None:
-            raise NotFoundError("Agent session not found")
-        return agent_session
-
     async def filters_for(
         self,
         session: AsyncSession,
@@ -1180,33 +1126,3 @@ class AgentSessionService:
             issue_id = issue.id
         external = external_session_id.strip() if external_session_id and external_session_id.strip() else None
         return AgentSessionFilters(user_id=user_id, issue_id=issue_id, active=active, external_session_id=external)
-
-    async def visible_ids(self, session: AsyncSession, project_id: int, user: User, ids: set[int]) -> set[int]:
-        """The ids among *ids* of *project_id*'s sessions that *user* may see (``get_for_project``'s rule)."""
-        if not ids:
-            return set()
-        conditions = await self._project_conditions(session, project_id, user)
-        stmt = select(AgentSession.id).where(AgentSession.id.in_(ids), *conditions)
-        return set((await session.execute(stmt)).scalars().all())
-
-    async def visible_lineage(
-        self, session: AsyncSession, project_id: int, agent_session: AgentSession, user: User
-    ) -> list[AgentSession]:
-        """``lineage`` of *agent_session*, keeping only the sessions *user* may see in *project_id*."""
-        lineage = await self.lineage(session, agent_session)
-        visible = await self.visible_ids(session, project_id, user, {s.id for s in lineage})
-        return [s for s in lineage if s.id in visible]
-
-    async def hidden_parents(
-        self, session: AsyncSession, project_id: int, user: User, sessions: list[AgentSession]
-    ) -> set[int]:
-        """The ids of the *sessions* whose linked parent *user* may not see in *project_id*.
-
-        Their ``parent_session_id`` and ``parent_external_session_id`` are
-        left out of what *user* is shown: the parent's id names a session
-        working in another project or on a hidden issue. A parent id the
-        client reported but no session row matches names nothing and stays.
-        """
-        parents = {s.parent_session_id for s in sessions if s.parent_session_id is not None}
-        visible = await self.visible_ids(session, project_id, user, parents)
-        return {s.id for s in sessions if s.parent_session_id is not None and s.parent_session_id not in visible}

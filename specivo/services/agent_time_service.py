@@ -38,20 +38,22 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import DateTime, Select, and_, distinct, exists, extract, func, not_, or_, select, true
 from sqlalchemy.dialects.postgresql import TSTZMULTIRANGE, TSTZRANGE
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.models.agent_session import AgentSession
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
 from specivo.services.ai_usage_service import AiUsageService, issue_subtree_ids
+
+if TYPE_CHECKING:
+    from specivo.services.agent_session_usage import ClientSession
 
 #: The ids of the issues a view counts: a list, or a SELECT of ids (a sub-issue tree).
 IssueIds = Sequence[int] | Select[Any]
@@ -412,12 +414,13 @@ class AgentTimeService:
         return bool(await session.scalar(select(exists().where(*seen, not_(rules)))))
 
     async def for_session(
-        self, session: AsyncSession, viewer: User, project: Project, agent_session: AgentSession
+        self, session: AsyncSession, viewer: User, project: Project, agent_session: ClientSession
     ) -> SessionAgentTime:
-        """Agent time of the usage entries of *agent_session* in *project* that *viewer* may read.
+        """Agent time of the usage entries of *agent_session*'s client session in *project* that *viewer* may read.
 
-        An entry belongs to the session as on the session's page and the
-        Agents tab (``agent_session_usage.session_match``: by client session
+        *agent_session* is a connection window or an agent sessions read model
+        row. An entry belongs to it as on the session's page and the Agents
+        tab (``agent_session_usage.belongs_to``: by user and client session
         id only, so a session without one has none). The rules are those of :meth:`for_issues`: the AI
         usage rules decide which entries count, entries of issues the viewer
         cannot see never do (also their own); entries without an issue count.
@@ -428,11 +431,10 @@ class AgentTimeService:
         measured, the split by issue (counts and walls) and the span bounds,
         and the ``partial_view`` check.
         """
-        from specivo.services.agent_session_usage import session_match
+        from specivo.services.agent_session_usage import belongs_to
 
-        belongs = select(AgentSession.id).where(AgentSession.id == agent_session.id, session_match()).exists()
         seen: list[ColumnElement[bool]] = [
-            belongs,
+            belongs_to(agent_session),
             AiUsageEntry.project_id == project.id,
             AiUsageEntry.excluded_at.is_(None),
         ]

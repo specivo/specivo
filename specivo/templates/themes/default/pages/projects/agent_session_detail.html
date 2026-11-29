@@ -1,53 +1,125 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs %}
-{% from "pages/agent_sessions/_macros.html" import session_state, account_cell, client_type_label with context %}
+{% from "pages/agent_sessions/_macros.html" import work_state, basis_badge, account_cell, client_type_label, issue_chips, work_cell, measured, about, member_name with context %}
+{% set is_sub = session.kind == "subagent" %}
+{% set is_conn = session.kind == "connection" %}
+{% set sessions_url = base ~ "/projects/" ~ project.key ~ "/agent-sessions/" %}
 
-{% block title %}{% trans id=session.id %}Agent session #{{ id }}{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+{% block title %}{% if is_sub %}{% trans id=session.id %}Subagent #{{ id }}{% endtrans %}{% else %}{% trans id=session.id %}Agent session #{{ id }}{% endtrans %}{% endif %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
 {% block content %}
 {{ breadcrumbs([
   {"label": _("Projects"), "url": base ~ "/projects/"},
   {"label": project.name, "url": base ~ "/projects/" ~ project.key ~ "/"},
-  {"label": _("Agent sessions"), "url": base ~ "/projects/" ~ project.key ~ "/agent-sessions/"},
+  {"label": _("Agent sessions"), "url": sessions_url},
   {"label": "#" ~ session.id}
 ]) }}
 
-<h1 class="sp-page-h1">{% trans id=session.id %}Agent session #{{ id }}{% endtrans %}</h1>
+<h1 class="sp-page-h1">
+  {% if is_sub %}{% if session.agent_type %}{% trans name=session.agent_type, id=session.id %}Subagent {{ name }} (#{{ id }}){% endtrans %}{% else %}{% trans thread=session.thread, id=session.id %}Subagent {{ thread }} (#{{ id }}){% endtrans %}{% endif %}
+  {% else %}{% trans id=session.id %}Agent session #{{ id }}{% endtrans %}{% endif %}
+</h1>
+
+{% if is_conn %}
+<div class="sp-asl-hint sp-asd-hint" data-testid="as-connection-hint">
+  <span>{% trans %}No reporter data matched this connection yet. Usage, time and subagents appear when the ai-usage reporter sends them.{% endtrans %} <a href="{{ reporter_guide_url }}" target="_blank" rel="noopener">{% trans %}How to set it up{% endtrans %}</a></span>
+</div>
+{% endif %}
 
 <div class="card sp-card-pad" data-testid="as-header">
   <div class="sp-as-header">
     <div>
+      {% if is_sub or parent %}
+      <div class="sp-info-row"><span class="sp-info-label">{% if is_sub %}{% trans %}Subagent of{% endtrans %}{% else %}{% trans %}Parent session{% endtrans %}{% endif %}</span><span class="sp-info-value">
+        {% if parent %}<a href="{{ sessions_url }}{{ parent.id }}/" data-testid="as-parent-link">{% trans id=parent.id %}Session #{{ id }}{% endtrans %}</a>{% if parent.client %} <span class="sp-text-muted-xs">{{ parent.client }}</span>{% endif %}{% else %}–{% endif %}
+      </span></div>
+      {% endif %}
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Account{% endtrans %}</span><span class="sp-info-value">{{ account_cell(session) }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Client{% endtrans %}</span><span class="sp-info-value">{{ session.client or "–" }}</span></div>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Type{% endtrans %}</span><span class="sp-info-value">{{ client_type_label(session.client_type) }}</span></div>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Issue{% endtrans %}</span><span class="sp-info-value">
-        {% if session.issue_key %}<a class="issue-key" href="{{ base }}/issue/{{ session.issue_key }}/" data-testid="as-issue-link">{{ session.issue_key }}</a> {{ session.issue_subject }}{% else %}–{% endif %}
-      </span></div>
+      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Tool{% endtrans %}</span><span class="sp-info-value">{{ session.tool or "–" }}</span></div>
+      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Type{% endtrans %}</span><span class="sp-info-value" data-testid="as-client-type">{{ client_type_label(session.client_type) }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Client session id{% endtrans %}</span><span class="sp-info-value">{% if session.external_session_id %}<span class="sp-as-id">{{ session.external_session_id }}</span>{% else %}–{% endif %}</span></div>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Parent session{% endtrans %}</span><span class="sp-info-value">
-        {% if session.parent_session_id %}<a href="{{ base }}/projects/{{ project.key }}/agent-sessions/{{ session.parent_session_id }}/" data-testid="as-parent-link">#{{ session.parent_session_id }}</a>{% endif %}
-        {% if session.parent_external_session_id %}<span class="sp-as-id">{{ session.parent_external_session_id }}</span>{% elif not session.parent_session_id %}–{% endif %}
-      </span></div>
+      {% if is_sub %}
+      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Thread{% endtrans %}</span><span class="sp-info-value"><span class="sp-as-id" data-testid="as-thread">{{ session.thread }}</span></span></div>
+      {% endif %}
     </div>
     <div>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}State{% endtrans %}</span><span class="sp-info-value">{{ session_state(session) }}</span></div>
+      <div class="sp-info-row"><span class="sp-info-label">{% trans %}State{% endtrans %}</span><span class="sp-info-value">{{ work_state(session.state) }} {{ basis_badge(session.basis) }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Started{% endtrans %}</span><span class="sp-info-value">{{ session.started_at | localdt(user.timezone) }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Last activity{% endtrans %}</span><span class="sp-info-value">{{ session.last_activity_at | localdt(user.timezone) }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Ended{% endtrans %}</span><span class="sp-info-value">{% if session.ended_at %}{{ session.ended_at | localdt(user.timezone) }}{% else %}–{% endif %}</span></div>
-      <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-connection-note">
-        {% trans %}Started, Last activity and Ended describe this connection to Specivo, not the agent's work.{% endtrans %}
-        {% if connection.beyond %}<span data-testid="as-connection-beyond">
-        {%- if connection.by_client_id %}{% trans start=connection.work_start | localdt(user.timezone), end=connection.work_end | localdt(user.timezone) %}The client session used more than one connection: its reported work runs from {{ start }} to {{ end }}.{% endtrans %}
-        {%- else %}{% trans start=connection.work_start | localdt(user.timezone), end=connection.work_end | localdt(user.timezone) %}The reported work runs from {{ start }} to {{ end }}, beyond this connection.{% endtrans %}{% endif -%}
-        </span>{% endif %}
-      </p>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Tool calls{% endtrans %}</span><span class="sp-info-value" data-testid="as-tool-calls">{{ session.tool_calls }}</span></div>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}AI usage{% endtrans %}</span><span class="sp-info-value">
-        {% if session.usage_entries %}{% trans count=session.usage_entries %}{{ count }} entry{% pluralize %}{{ count }} entries{% endtrans %}{% if session.spend %} · {{ session.spend }}{% endif %}{% else %}–{% endif %}
-      </span></div>
+      {% if is_sub %}
+      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Agent time{% endtrans %}</span><span class="sp-info-value">{{ about(session.about) }}</span></div>
+      <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-about-note">{% trans %}About: the length of this subagent's active spans, as the reporter sent them. Measured time is reported per session, not per subagent.{% endtrans %}</p>
+      {% endif %}
+      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Specivo steps{% endtrans %}</span><span class="sp-info-value" data-testid="as-steps-count">{% if session.steps_counted %}{{ session.steps }}{% else %}–{% endif %}</span></div>
+      {% if connection.beyond %}
+      <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-connection-beyond">{% trans start=connection.work_start | localdt(user.timezone), end=connection.work_end | localdt(user.timezone) %}The reported work runs from {{ start }} to {{ end }}, beyond the session's connections to Specivo.{% endtrans %}</p>
+      {% endif %}
     </div>
   </div>
 </div>
+
+<h2 class="sp-as-section-title" id="as-issues">{% trans %}Issues{% endtrans %}</h2>
+<div class="card" data-testid="as-issues-table">
+  {% if issues %}
+  <table class="sp-table sp-asd-table">
+    <thead><tr>
+      <th scope="col">{% trans %}Issue{% endtrans %}</th>
+      <th scope="col">{% trans %}Role{% endtrans %}</th>
+      {% if not is_sub %}<th scope="col">{% trans %}Threads{% endtrans %}</th>{% endif %}
+      {% if not is_sub %}<th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>{% endif %}
+      <th scope="col" class="sp-as-num">{% trans %}Specivo steps{% endtrans %}</th>
+    </tr></thead>
+    <tbody>
+      {% for i in issues %}
+      <tr data-testid="as-issue-row" data-issue-id="{{ i.issue_id or '' }}">
+        <td class="sp-asd-main">{% if i.key %}<a class="issue-key" href="{{ base }}/issue/{{ i.key }}/">{{ i.key }}</a> {{ i.subject }}{% else %}<span class="sp-text-muted">{% trans %}No issue{% endtrans %}</span>{% endif %}</td>
+        <td data-label="{{ _('Role') }}">{% if i.role == "worked" %}{% trans %}Worked{% endtrans %}{% else %}<span title="{{ _('Only Specivo steps name this issue') }}">{% trans %}Touched{% endtrans %}</span>{% endif %}</td>
+        {% if not is_sub %}
+        <td data-label="{{ _('Threads') }}"><span class="sp-asd-threads">{% for t in i.threads %}<span class="sp-asd-thread">{% if t.kind == "main" %}{% trans %}Main{% endtrans %}{% else %}{{ member_name(t) }}{% endif %}</span>{% endfor %}</span></td>
+        <td data-label="{{ _('Agent time') }}" class="sp-as-num">{{ measured(i.measured) }}</td>
+        {% endif %}
+        <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if session.steps_counted %}{{ i.steps }}{% else %}–{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="sp-as-empty">{% trans %}No issue you can see.{% endtrans %}</div>
+  {% endif %}
+</div>
+
+{% if not is_sub and children %}
+<h2 class="sp-as-section-title" id="as-subagents">{% trans count=child_total %}Subagent ({{ count }}){% pluralize %}Subagents ({{ count }}){% endtrans %}</h2>
+<div class="card" data-testid="as-subagents">
+  <table class="sp-table sp-asd-table">
+    <thead><tr>
+      <th scope="col">{% trans %}Subagent{% endtrans %}</th>
+      <th scope="col">{% trans %}Issues{% endtrans %}</th>
+      <th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>
+      <th scope="col" class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
+      <th scope="col" class="sp-as-num">{% trans %}Files{% endtrans %}</th>
+      <th scope="col" class="sp-as-num">{% trans %}Tests{% endtrans %}</th>
+      <th scope="col" class="sp-as-num">{% trans %}Specivo steps{% endtrans %}</th>
+    </tr></thead>
+    <tbody>
+      {% for c in children %}
+      <tr data-testid="as-subagent-row" data-session-id="{{ c.id }}">
+        <td class="sp-asd-main"><a href="{{ base }}{{ c.url }}" data-testid="as-subagent-link">{{ member_name(c) }}</a> {{ work_state(c.state) }}</td>
+        <td data-label="{{ _('Issues') }}">{{ issue_chips(c.issues) }}</td>
+        <td data-label="{{ _('Agent time') }}" class="sp-as-num">{% if c.kind == "subagent" %}{{ about(c.about) }}{% else %}–{% endif %}</td>
+        <td data-label="{{ _('Tool runs') }}" class="sp-as-num">{{ c.work.runs if c.work else "–" }}</td>
+        <td data-label="{{ _('Files') }}" class="sp-as-num">{{ c.work.files if c.work else "–" }}</td>
+        <td data-label="{{ _('Tests') }}" class="sp-as-num">{% if c.work and c.work.tests %}{{ c.work.tests }}{% if c.work.tests_failed %} <span class="sp-agent-activity-failed">({% trans count=c.work.tests_failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %})</span>{% endif %}{% else %}–{% endif %}</td>
+        <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if session.steps_counted %}{{ c.steps }}{% else %}–{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if child_total > children | length %}<div class="sp-as-pager">{% trans shown=children | length, total=child_total %}The newest {{ shown }} of {{ total }}{% endtrans %}</div>{% endif %}
+</div>
+{% endif %}
 
 {% if agent_time %}
 <h2 class="sp-as-section-title" id="as-agent-time-title">{% trans %}Agent time (measured){% endtrans %}</h2>
@@ -85,34 +157,65 @@
 </section>
 {% endif %}
 
-{% if lineage %}
-<h2 class="sp-as-section-title">{% trans %}Related sessions{% endtrans %}</h2>
-<div class="card sp-card-pad">
-  <ul class="sp-as-lineage" data-testid="as-lineage">
-    {% for s in lineage %}
-    <li>
-      <a href="{{ base }}/projects/{{ project.key }}/agent-sessions/{{ s.id }}/">#{{ s.id }}</a>
-      {% if s.is_parent %}<span class="sp-badge-info">{% trans %}Parent{% endtrans %}</span>{% endif %}
-      {% if s.external_session_id %}<span class="sp-as-id">{{ s.external_session_id }}</span>{% endif %}
-      <span class="sp-text-muted-xs">{{ s.client }} · {{ s.started_at | localdt(user.timezone) }}</span>
-    </li>
-    {% endfor %}
-  </ul>
+{% if not session.stub %}
+<h2 class="sp-as-section-title" id="as-steps">{% trans %}In Specivo{% endtrans %}</h2>
+{% if timeline %}
+<p class="sp-text-muted-xs sp-asd-note">{% trans %}The session's tool calls from the security audit log, over all its connections: which tool ran and on what, never its arguments or results. Calls in other projects are not shown.{% endtrans %}</p>
+{% include "pages/agent_sessions/_timeline.html" %}
+{% else %}
+<div class="card sp-as-empty" data-testid="as-steps-on-parent">
+  {% trans %}Steps are listed on the parent session.{% endtrans %}{% if parent %} <a href="{{ sessions_url }}{{ parent.id }}/#as-steps">{% trans %}Open the parent session{% endtrans %}</a>{% endif %}
 </div>
 {% endif %}
-
-<h2 class="sp-as-section-title">{% trans %}Tool calls{% endtrans %}</h2>
-<p class="sp-text-muted-xs">{% trans %}From the security audit log: which tool ran and on what, never its arguments or results. Calls in other projects are not shown.{% endtrans %}</p>
-{% include "pages/agent_sessions/_timeline.html" %}
+{% endif %}
 
 {% if activity %}
 <h2 class="sp-as-section-title" id="agent-activity-{{ session.id }}">{% trans %}On the agent's machine{% endtrans %}</h2>
-<p class="sp-text-muted-xs">{% trans %}Reported by the ai-usage reporter: what the agent did on its own machine during this session, over all its issues and days in this project.{% endtrans %}</p>
+<p class="sp-text-muted-xs sp-asd-note">{% if is_sub %}{% trans %}Reported by the ai-usage reporter: what this subagent did on its own machine, over its issues and days in this project.{% endtrans %}{% else %}{% trans %}Reported by the ai-usage reporter: what the agent and its subagents did on its own machine during this session, over all its issues and days in this project.{% endtrans %}{% endif %}</p>
 <div class="card sp-card-pad sp-as-activity" data-testid="as-activity">
   {% with a = activity, b = {"id": session.id}, activity_hl = 2, activity_head = false %}{% include "pages/issues/_agent_activity.html" %}{% endwith %}
 </div>
 {% endif %}
 
+{% if is_sub %}
 <h2 class="sp-as-section-title">{% trans %}AI usage{% endtrans %}</h2>
+<div class="card sp-as-empty" data-testid="as-usage-in-parent">
+  {% trans %}Usage is reported per session, not per subagent.{% endtrans %}{% if parent %} <a href="{{ sessions_url }}{{ parent.id }}/#as-usage">{% trans %}See the parent session's usage{% endtrans %}</a>{% endif %}
+</div>
+{% elif usage %}
+<h2 class="sp-as-section-title" id="as-usage">{% trans %}AI usage{% endtrans %}</h2>
 {% include "pages/agent_sessions/_usage.html" %}
+{% endif %}
+
+{% if not is_sub and not session.stub %}
+<h2 class="sp-as-section-title" id="as-connections">{% trans %}Connections{% endtrans %}</h2>
+<div class="card" data-testid="as-connections">
+  {% if connections %}
+  <table class="sp-table sp-asd-table">
+    <thead><tr>
+      <th scope="col">{% trans %}Client{% endtrans %}</th>
+      <th scope="col">{% trans %}Type{% endtrans %}</th>
+      <th scope="col">{% trans %}Match{% endtrans %}</th>
+      <th scope="col">{% trans %}Started{% endtrans %}</th>
+      <th scope="col">{% trans %}Last activity{% endtrans %}</th>
+      <th scope="col" class="sp-as-num">{% trans %}Calls{% endtrans %}</th>
+    </tr></thead>
+    <tbody>
+      {% for c in connections %}
+      <tr data-testid="as-connection-row" data-window-id="{{ c.id }}">
+        <td class="sp-asd-main">{% if c.client_name %}{{ c.client_name }}{% if c.client_version %} {{ c.client_version }}{% endif %}{% else %}–{% endif %}</td>
+        <td data-label="{{ _('Type') }}">{{ client_type_label(c.client_type) }}</td>
+        <td data-label="{{ _('Match') }}">{% if c.match == "declared" %}<span title="{{ _('The connection named this client session') }}">{% trans %}Declared{% endtrans %}</span>{% elif c.match == "marks" %}<span title="{{ _("The issues the connection marked match the session's work on them") }}">{% trans count=c.evidence %}Issue marks ({{ count }}){% pluralize %}Issue marks ({{ count }}){% endtrans %}</span>{% else %}{% trans %}This connection{% endtrans %}{% endif %}</td>
+        <td data-label="{{ _('Started') }}" class="sp-as-nowrap">{{ c.started_at | localdt(user.timezone) }}</td>
+        <td data-label="{{ _('Last activity') }}" class="sp-as-nowrap">{{ c.last_activity_at | localdt(user.timezone) }}</td>
+        <td data-label="{{ _('Calls') }}" class="sp-as-num">{{ c.tool_call_count }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="sp-as-empty" data-testid="as-no-connection">{% trans %}No Specivo connection matched this session. Its usage and work come from the ai-usage reporter only.{% endtrans %}</div>
+  {% endif %}
+</div>
+{% endif %}
 {% endblock %}

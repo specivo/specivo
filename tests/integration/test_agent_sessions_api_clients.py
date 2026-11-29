@@ -133,11 +133,28 @@ async def _windows(db: AsyncSession, w: World) -> list[AgentSession]:
 
 
 async def _api_and_agent_windows(client: AsyncClient, db: AsyncSession, w: World) -> tuple[AgentSession, AgentSession]:
-    """A curl window with a write in P, and an agent window (``X-Agent-Session-Id``) with a write in P."""
+    """A curl window with a write in P, and an agent window (``X-Agent-Session-Id``) with a write in P.
+
+    The agent's client session reported usage on the issue it created, so its session is linked there.
+    """
     await _create_issue(client, w, w.p, CURL)
-    await _create_issue(client, w, w.p, {**CURL, "X-Agent-Session-Id": "apc-run-1"})
+    created = await _create_issue(client, w, w.p, {**CURL, "X-Agent-Session-Id": "apc-run-1"})
     api, agent = await _windows(db, w)
+    await _link(db, w, created["id"], "apc-run-1")
     return api, agent
+
+
+async def _link(db: AsyncSession, w: World, issue_id: int, client_session: str) -> int:
+    """Usage of *client_session* on the issue, and the read model rebuilt: returns the session's id."""
+    from tests.integration.agent_session_world import _usage, rebuild_read_model
+
+    issue = await db.get(Issue, issue_id)
+    assert issue is not None
+    db.add(_usage(w.bot, w.p, issue, "0.10", external_session_id=client_session))
+    await db.flush()
+    built = await rebuild_read_model(db, w.bot, [client_session])
+    await db.commit()
+    return built[client_session].id
 
 
 # ---------------------------------------------------------------------------
@@ -173,13 +190,13 @@ async def test_an_ai_tool_calling_rest_is_an_agent(client: AsyncClient, db_sessi
 
 
 async def test_default_list_has_no_api_client_window(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
-    api, agent = await _api_and_agent_windows(client, db_session, w)
+    await _api_and_agent_windows(client, db_session, w)
     resp = await client.get(f"/api/v1/projects/{w.p.key}/agent-sessions/", headers=await _jwt(client, w.manager))
     assert resp.status_code == 200, resp.text
-    ids = {item["id"] for item in resp.json()["items"]}
-    assert agent.id in ids
-    assert api.id not in ids
-    assert all(item["client_kind"] == "agent" for item in resp.json()["items"])
+    [item] = resp.json()["items"]
+    assert item["external_session_id"] == "apc-run-1"
+    assert (item["kind"], item["client_kind"]) == ("main", "agent")
+    assert "apc-ci-key" not in resp.text
 
 
 async def test_kind_api_lists_the_windows_for_a_manager(
@@ -253,9 +270,13 @@ async def test_a_hidden_project_and_a_key_limited_elsewhere_get_404(
 
 async def test_an_api_client_window_has_no_detail_page(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
     api, agent = await _api_and_agent_windows(client, db_session, w)
-    jwt = await _jwt(client, w.manager)
-    assert (await client.get(f"/api/v1/projects/{w.p.key}/agent-sessions/{api.id}/", headers=jwt)).status_code == 404
-    assert (await client.get(f"/api/v1/projects/{w.p.key}/agent-sessions/{agent.id}/", headers=jwt)).status_code == 200
+    await _web_login(client, w.manager)
+    base = f"/projects/{w.p.key}/agent-sessions/by-connection"
+    # An API client window belongs to no agent session; the agent's window leads to its session.
+    assert (await client.get(f"{base}/{api.id}/")).status_code == 404
+    found = await client.get(f"{base}/{agent.id}/")
+    assert found.status_code == 303
+    assert (await client.get(found.headers["location"])).status_code == 200
 
 
 async def test_the_list_query_count_does_not_grow_with_api_client_windows(
@@ -263,10 +284,9 @@ async def test_the_list_query_count_does_not_grow_with_api_client_windows(
 ) -> None:
     from sqlalchemy import event
 
-    from specivo.services.agent_session_service import AgentSessionService
+    from specivo.services.agent_work_session_reads import list_for_project
 
     await _api_and_agent_windows(client, db_session, w)
-    svc = AgentSessionService()
 
     async def count() -> tuple[int, int]:
         statements: list[str] = []
@@ -278,10 +298,10 @@ async def test_the_list_query_count_does_not_grow_with_api_client_windows(
         engine = db_session.bind.sync_engine  # type: ignore[union-attr]
         event.listen(engine, "before_cursor_execute", _count)
         try:
-            _rows, total = await svc.list_for_project(db_session, w.p.id, w.manager)
+            page = await list_for_project(db_session, w.p, w.manager)
         finally:
             event.remove(engine, "before_cursor_execute", _count)
-        return total, len(statements)
+        return page.total, len([x for x in statements if not x.lstrip().upper().startswith(("SAVEPOINT", "RELEASE"))])
 
     few_total, few_queries = await count()
     now = datetime.now(UTC)
@@ -318,19 +338,19 @@ async def _web_login(client: AsyncClient, user: User) -> None:
 async def test_web_list_shows_api_clients_under_the_kind_filter_for_a_manager(
     client: AsyncClient, db_session: AsyncSession, w: World
 ) -> None:
-    api, agent = await _api_and_agent_windows(client, db_session, w)
+    api, _agent = await _api_and_agent_windows(client, db_session, w)
     await _web_login(client, w.manager)
     page = await client.get(f"/projects/{w.p.key}/agent-sessions/")
     assert page.status_code == 200
     assert 'data-testid="as-kind"' in page.text
-    assert f'data-session-id="{agent.id}"' in page.text
-    assert f'data-session-id="{api.id}"' not in page.text
+    assert page.text.count('class="sp-asl-parent"') == 1
+    assert "apc-ci-key" not in page.text
 
     page = await client.get(f"/projects/{w.p.key}/agent-sessions/?kind=api")
     assert page.status_code == 200
     assert 'data-testid="as-api-table"' in page.text
     assert f'data-session-id="{api.id}"' in page.text
-    assert f'data-session-id="{agent.id}"' not in page.text
+    assert 'class="sp-asl-parent"' not in page.text
     assert "apc-ci-key" in page.text
 
 
@@ -364,6 +384,7 @@ async def test_agents_tab_and_dashboard_leave_api_client_windows_out(
         row.issue_id = issue.id
         row.last_activity_at = datetime.now(UTC)
     await db_session.commit()
+    agent_session_id = await _link(db_session, w, issue.id, "apc-run-2")
 
     resp = await client.get(f"/api/v1/issues/{created['key']}/agent-sessions/", headers=await _jwt(client, w.manager))
     assert resp.status_code == 200, resp.text
@@ -374,10 +395,9 @@ async def test_agents_tab_and_dashboard_leave_api_client_windows_out(
     for viewer in (w.manager, w.bot):
         scope = await dashboard_service.load_scope(db_session, viewer)
         views, total = await dashboard_service.active_sessions(db_session, scope)
-        ids = {v.id for v in views}
-        assert agent.id in ids
-        assert api.id not in ids
-        assert total == len(ids)
+        # The dashboard lists agent sessions (the read model), which API client windows never are.
+        assert [v.id for v in views] == [agent_session_id]
+        assert total == 1
         flags = await dashboard_service.issue_flags(db_session, scope, [issue], datetime.now(UTC).date())
         assert flags[issue.id]["agent"] is True
 

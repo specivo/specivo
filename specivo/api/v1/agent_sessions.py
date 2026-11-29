@@ -1,5 +1,13 @@
 """Agent session endpoints: a project's sessions, one session, and its tool calls from the audit log.
 
+A session is a row of the agent sessions read model (``agent_work_sessions``):
+a client session's main thread, one of its subagents, or a "connection only"
+one; ids are read model ids. The list pages over parents, each with its
+children. Visibility comes from the issue links
+(``specivo.services.agent_work_session_reads``): a session is listed when it
+has a link in the project to an issue the caller may see, and hidden issues
+are left out of every field.
+
 The list needs access to the project; a session's detail and its tool calls
 need ``manage_project`` there (or an administrator), because the audit rows can
 name issues and wiki pages across the account's work. So does the list of API
@@ -9,7 +17,9 @@ names accounts and API keys; without the permission it is empty.
 
 from __future__ import annotations
 
-from typing import Literal
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,17 +28,20 @@ from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.security import get_current_user
-from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_session import AgentWorkSession
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.agent_session import (
+    AgentSessionConnectionOut,
     AgentSessionDetailOut,
+    AgentSessionIssueOut,
     AgentSessionOut,
     session_agent_time_out,
     session_work_activity_out,
 )
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.security_audit import AuditLogOut
+from specivo.services import agent_work_session_reads as reads
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
 from specivo.services.agent_session_usage import session_entries
 from specivo.services.agent_time_service import AgentTimeService
@@ -49,6 +62,32 @@ _agent_time = AgentTimeService()
 EVENTS_PAGE_LIMIT = 50
 
 
+@dataclass
+class SessionListQuery:
+    """The list's query parameters."""
+
+    offset: int = Query(0, ge=0)
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT, description="Parents per page")
+    account: str | None = Query(None, max_length=100, description="Only the sessions of the account with this login.")
+    issue: str | None = Query(
+        None, max_length=50, description="Only the sessions with a member that worked on this issue (key)."
+    )
+    active: bool | None = Query(
+        None, description="true: only open sessions (active within the session timeout); false: only the others."
+    )
+    session: str | None = Query(None, max_length=200, description="Only the sessions of this client session id.")
+    external_session_id: str | None = Query(None, max_length=200, description="Alias of session.")
+    kind: Literal["agent", "api"] = Query(
+        "agent",
+        description=(
+            "agent: agent sessions. api: windows of REST key use with no agent identity (curl, scripts, CI) that"
+            " wrote in the project, with account and API key name; tool_call_count, started_at and"
+            " last_activity_at are then their audited calls in this project, first and last. Needs manage_project,"
+            " else empty."
+        ),
+    )
+
+
 async def _readable_project(db: AsyncSession, project_key: str, user: User) -> Project:
     project = await _project_service.get_by_key(db, project_key)
     await _project_service.require_project_access(db, project, user)
@@ -57,7 +96,7 @@ async def _readable_project(db: AsyncSession, project_key: str, user: User) -> P
 
 async def _managed_session(
     db: AsyncSession, project_key: str, session_id: int, user: User, request: Request
-) -> tuple[Project, AgentSession]:
+) -> tuple[Project, AgentWorkSession]:
     """The project and its session *session_id*, for a caller with ``manage_project`` there.
 
     403 (audited) without the permission, checked before the session is
@@ -67,127 +106,168 @@ async def _managed_session(
     project = await _readable_project(db, project_key, user)
     if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db, request=request):
         raise PermissionDeniedError("You do not have permission to inspect agent sessions in this project")
-    agent_session = await _session_service.get_for_project(db, project.id, session_id, user)
-    return project, agent_session
+    row = await reads.get_for_project(db, project, session_id, user)
+    return project, row
 
 
-_HIDDEN_PARENT = {"parent_session_id": None, "parent_external_session_id": None}
+def _issues_out(member: reads.Member) -> list[AgentSessionIssueOut]:
+    return [
+        AgentSessionIssueOut(
+            issue_id=link.issue_id,
+            issue_ref=link.issue_key or None,
+            subject=link.subject or None,
+            role="worked" if link.role == "worked" else "touched",
+            step_count=link.step_count,
+        )
+        for link in sorted(member.links, key=lambda link: (link.issue_id is None, -link.last_at.timestamp()))
+    ]
 
 
-def _out[T: AgentSessionOut](schema: type[T], agent_session: AgentSession, hidden: set[int], **extra: object) -> T:
-    """*agent_session* as *schema*, without its parent ids when the parent is hidden from the caller."""
-    update: dict[str, object] = {**extra, **(_HIDDEN_PARENT if agent_session.id in hidden else {})}
-    return schema.model_validate(agent_session).model_copy(update=update)
+def _member_out(
+    member: reads.Member,
+    *,
+    login: str | None = None,
+    parent_shown: bool = True,
+    parent_named: bool = True,
+    times: tuple[datetime, datetime] | None = None,
+) -> AgentSessionOut:
+    """*member* as the API shows it.
+
+    A row without a visible link of its own (a parent shown only so its
+    visible children have a place) keeps its client session id, client,
+    tool, agent type and parent's client session id to itself, and takes
+    *times* (its visible children's) instead of its own. *parent_shown*:
+    the caller may open the parent; *parent_named*: the parent has a
+    visible link of its own, so its client session id may be shown.
+    """
+    row = member.row
+    stub = not member.links
+    worked = [link for link in member.issue_links() if link.role == "worked"]
+    started, last = times if stub and times else (member.started_at, member.last_activity_at)
+    return AgentSessionOut(
+        id=row.id,
+        kind="subagent" if member.is_subagent else "main",
+        identity=row.identity,
+        user_id=row.user_id,
+        account_login=login,
+        tool=None if stub else row.tool_slug,
+        client_name=None if stub else row.client_name,
+        client_version=None if stub else row.client_version,
+        external_session_id=None if stub else row.external_session_id,
+        thread=row.thread if member.is_subagent and not stub else None,
+        agent_type=None if stub else row.agent_type,
+        parent_id=row.parent_id if parent_shown else None,
+        parent_external_session_id=row.parent_external_session_id if parent_shown and parent_named else None,
+        state=member.state(),
+        started_at=started,
+        last_activity_at=last,
+        ended_at=row.ended_at,
+        step_count=member.step_count,
+        issue_id=worked[0].issue_id if worked else None,
+        issues=_issues_out(member),
+    )
 
 
 @router.get("/", response_model=PaginatedResponse[AgentSessionOut])
 async def list_agent_sessions(
     project_key: str,
-    offset: int = Query(0, ge=0),
-    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
-    account: str | None = Query(None, max_length=100, description="Only the sessions of the account with this login."),
-    issue: str | None = Query(None, max_length=50, description="Only the sessions working on this issue (key)."),
-    active: bool | None = Query(
-        None, description="true: only open sessions (active within the session timeout); false: only the others."
-    ),
-    external_session_id: str | None = Query(
-        None, max_length=200, description="Only the sessions with this client session id."
-    ),
-    kind: Literal["agent", "api"] = Query(
-        "agent",
-        description=(
-            "agent: agent sessions. api: windows of REST key use with no agent identity (curl, scripts, CI) that"
-            " wrote in the project, with account and API key name; tool_call_count, started_at and"
-            " last_activity_at are then their audited calls in this project, first and last. Needs manage_project,"
-            " else empty."
-        ),
-    ),
+    q: Annotated[SessionListQuery, Depends()],
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[AgentSessionOut]:
     """List a project's agent sessions (or, with ``kind=api``, its API client windows), most recently active first.
 
-    Sessions tied to an issue the caller cannot see are left out.
+    Parents only, each with its children (at most 50; ``child_count`` is the
+    whole number). Sessions whose every issue link is hidden from the caller
+    are left out, and so are the hidden issues of the others.
     """
     project = await _readable_project(db, project_key, current_user)
-    if kind == "api":
-        return await _api_client_page(
-            db,
-            project,
-            current_user,
-            account=account,
-            issue=issue,
-            active=active,
-            external_session_id=external_session_id,
-            offset=offset,
-            limit=limit,
-        )
-    filters = await _session_service.filters_for(
+    if q.kind == "api":
+        return await _api_client_page(db, project, current_user, q)
+    filters = await reads.filters_for(
         db,
-        project.id,
+        project,
         current_user,
-        account=account,
-        issue_ref=issue,
-        active=active,
-        external_session_id=external_session_id,
+        account=q.account,
+        issue_ref=q.issue,
+        active=q.active,
+        external_session_id=q.session or q.external_session_id,
     )
-    sessions: list[AgentSession] = []
-    total = 0
-    if filters is not None:
-        sessions, total = await _session_service.list_for_project(
-            db, project.id, current_user, filters, offset=offset, limit=limit
+    empty = PaginatedResponse[AgentSessionOut](total_count=0, offset=q.offset, limit=q.limit, items=[])
+    if filters is None:
+        return empty
+    page = await reads.list_for_project(db, project, current_user, filters, offset=q.offset, limit=q.limit)
+    parent_ids = {m.row.parent_id for tree in page.trees for m in tree.members if m.row.parent_id is not None}
+    shown = await reads.visible_row_ids(db, project, current_user, parent_ids)
+    items = []
+    for tree in page.trees:
+        named = {m.id for m in tree.members if m.links}
+        item = _member_out(
+            tree.root,
+            login=tree.account.login,
+            parent_shown=tree.root.row.parent_id in shown,
+            parent_named=False,
+            times=(tree.started_at, tree.last_activity_at),
         )
-    hidden = await _session_service.hidden_parents(db, project.id, current_user, sessions)
-    return PaginatedResponse[AgentSessionOut](
-        total_count=total,
-        offset=offset,
-        limit=limit,
-        items=[_out(AgentSessionOut, s, hidden) for s in sessions],
-    )
+        if not tree.stub:
+            item.client_type = tree.client_type
+        # Counted on the session's page only: the connections' live counters include hidden work.
+        item.tool_call_count = None
+        item.child_count = tree.child_total
+        item.children_truncated = tree.child_total > len(tree.children)
+        item.children = [
+            _member_out(
+                child,
+                login=tree.account.login,
+                parent_shown=child.row.parent_id in shown,
+                parent_named=child.row.parent_id in named,
+            )
+            for child in tree.children
+        ]
+        items.append(item)
+    return PaginatedResponse[AgentSessionOut](total_count=page.total, offset=q.offset, limit=q.limit, items=items)
 
 
 async def _api_client_page(
-    db: AsyncSession,
-    project: Project,
-    user: User,
-    *,
-    account: str | None,
-    issue: str | None,
-    active: bool | None,
-    external_session_id: str | None,
-    offset: int,
-    limit: int,
+    db: AsyncSession, project: Project, user: User, q: SessionListQuery
 ) -> PaginatedResponse[AgentSessionOut]:
     """The project's API client windows for a caller with ``manage_project``; an empty page for anyone else."""
-    empty = PaginatedResponse[AgentSessionOut](total_count=0, offset=offset, limit=limit, items=[])
+    empty = PaginatedResponse[AgentSessionOut](total_count=0, offset=q.offset, limit=q.limit, items=[])
     if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
         return empty
     filters = await _session_service.filters_for(
         db,
         project.id,
         user,
-        account=account,
-        issue_ref=issue,
-        active=active,
-        external_session_id=external_session_id,
+        account=q.account,
+        issue_ref=q.issue,
+        active=q.active,
+        external_session_id=q.session or q.external_session_id,
     )
     if filters is None:
         return empty
-    windows, total = await _session_service.list_api_clients(db, project.id, filters, offset=offset, limit=limit)
+    windows, total = await _session_service.list_api_clients(db, project.id, filters, offset=q.offset, limit=q.limit)
     return PaginatedResponse[AgentSessionOut](
         total_count=total,
-        offset=offset,
-        limit=limit,
+        offset=q.offset,
+        limit=q.limit,
         items=[
-            AgentSessionOut.model_validate(w.session).model_copy(
-                update={
-                    "account_login": w.account_login,
-                    "api_key_name": w.api_key_name,
-                    # The window's use in this project only, never elsewhere.
-                    "tool_call_count": w.calls,
-                    "started_at": w.first_use,
-                    "last_activity_at": w.last_use,
-                }
+            AgentSessionOut(
+                id=w.session.id,
+                kind="api",
+                user_id=w.session.user_id,
+                account_login=w.account_login,
+                client_name=w.session.client_name,
+                client_version=w.session.client_version,
+                client_type=w.session.client_type,
+                client_kind="api",
+                api_key_id=w.session.api_key_id,
+                api_key_name=w.api_key_name,
+                # The window's use in this project only, never elsewhere.
+                tool_call_count=w.calls,
+                started_at=w.first_use,
+                last_activity_at=w.last_use,
+                ended_at=w.session.ended_at,
             )
             for w in windows
         ],
@@ -202,45 +282,76 @@ async def get_agent_session(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> AgentSessionDetailOut:
-    """One agent session of the project, with its tool call count, AI usage entry count, agent time and work activity.
+    """One agent session of the project: its issues, connections, AI usage entry count, agent time and work activity.
 
-    Needs manage_project. ``started_at`` and ``last_activity_at`` are the
-    window of the connection to Specivo, not the agent's work. ``agent_time``
-    is the session's measured agent time in the project under the rules of
-    the issue agent time read (absent without measured time the caller may
-    read). ``work_activity`` is what the ai-usage reporter said
-    the agent did on its own machine during the session, over its issues and
-    days in this project (``issues`` splits it by issue), from activity
-    anchored to usage entries the caller may read under the AI usage rules;
-    absent when there is none. The numbers are those of the session's page
-    and, for a session without subagent sessions, of its block on the issue's
-    agent sessions list.
+    Needs manage_project. ``agent_time`` is the session's measured agent time
+    in the project under the rules of the issue agent time read (absent
+    without measured time the caller may read, and for a subagent: usage is
+    reported per session). ``work_activity`` is what the ai-usage reporter
+    said the agent did on its own machine, over its issues and days in this
+    project (a subagent: its thread only), from activity anchored to usage
+    entries the caller may read; absent when there is none.
     """
-    project, agent_session = await _managed_session(db, project_key, session_id, current_user, request)
-    _entries, usage_total = await session_entries(db, current_user, agent_session, limit=1)
-    activity = await _timeline.activity_for_session(db, current_user, project, agent_session)
-    agent_time = await _agent_time.for_session(db, current_user, project, agent_session)
-    labels = await _timeline.session_issue_labels(db, current_user, activity, agent_time.by_issue)
+    project, row = await _managed_session(db, project_key, session_id, current_user, request)
+    is_subagent = row.thread_kind == "subagent"
+    main = await reads.main_row_of(db, row)
+    link_visible = await reads.visible_link_clause(db, current_user, project)
+    links = await reads.links_of(db, link_visible, [row.id])
+    connections = await reads.connections_of(db, main, current_user, project)
+    activity = await _timeline.activity_for_session(
+        db, current_user, project, main, thread=row.thread if is_subagent else None
+    )
+    agent_time = None if is_subagent else await _agent_time.for_session(db, current_user, project, main)
+    labels = await _timeline.session_issue_labels(db, current_user, activity, agent_time.by_issue if agent_time else ())
     issue_keys = {iid: key for iid, (key, _subject) in labels.items()}
     visible = VisibleActivity.of(activity, labels)
+    usage_total = 0
+    if not is_subagent:
+        _entries, usage_total = await session_entries(db, current_user, main, limit=1, project=project)
     await _audit.log_resource_viewed(
         db,
         user_id=current_user.id,
         resource="agent_session",
-        resource_key=str(agent_session.id),
-        resource_id=agent_session.id,
+        resource_key=str(row.id),
+        resource_id=row.id,
         project_id=project.id,
         request=request,
+        extra={"agent_session_ids": [c.id for c in connections]},
     )
-    hidden = await _session_service.hidden_parents(db, project.id, current_user, [agent_session])
-    return _out(
-        AgentSessionDetailOut,
-        agent_session,
-        hidden,
+    parent_shown = bool(row.parent_id and await reads.visible_row_ids(db, project, current_user, [row.parent_id]))
+    parent_named = bool(parent_shown and row.parent_id and (await reads.links_of(db, link_visible, [row.parent_id])))
+    member = reads.Member(row=row, links=links.get(row.id, []))
+    stub = not member.links
+    if stub:
+        # Shown only for its visible children: nothing of its own connections or work.
+        connections = []
+    times = await reads.times_below(db, link_visible, row) if stub else None
+    item = _member_out(member, parent_shown=parent_shown, parent_named=parent_named, times=times)
+    data = item.model_dump(exclude={"children"})
+    data["client_type"] = connections[0].client_type if connections else None
+    data["tool_call_count"] = sum(c.tool_call_count for c in connections)
+    return AgentSessionDetailOut(
+        **data,
+        connections=[
+            AgentSessionConnectionOut(
+                id=c.id,
+                client_type=c.client_type,
+                client_name=c.client_name,
+                client_version=c.client_version,
+                match=c.match,
+                started_at=c.started_at,
+                last_activity_at=c.last_activity_at,
+                ended_at=c.ended_at,
+                tool_call_count=c.tool_call_count,
+            )
+            for c in connections
+        ],
         usage_entry_count=usage_total,
         agent_time=session_agent_time_out(
             agent_time, issue_keys, visible.tool_seconds if visible is not None and visible.runs else None
-        ),
+        )
+        if agent_time is not None
+        else None,
         work_activity=session_work_activity_out(activity, issue_keys),
     )
 
@@ -255,20 +366,29 @@ async def list_agent_session_events(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[AuditLogOut]:
-    """The session's MCP tool calls from the security audit log, newest first. Needs manage_project.
+    """The session's MCP tool calls from the security audit log, over all its connections, newest first.
 
-    Rows in this project are listed, and the project-less rows of tools that
+    Needs manage_project. A subagent's are its parent session's (one
+    connection carries every thread). Rows naming an issue the caller cannot
+    see are left out. Rows in this project are listed, and the project-less rows of tools that
     act in no project (``whoami``, ``list_projects``, ``list_lookups``); the
     session's calls in other projects are not.
     """
-    project, agent_session = await _managed_session(db, project_key, session_id, current_user, request)
+    project, row = await _managed_session(db, project_key, session_id, current_user, request)
+    main = await reads.main_row_of(db, row)
+    windows = [c.id for c in await reads.connections_of(db, main, current_user, project)]
+    link_visible = await reads.visible_link_clause(db, current_user, project)
+    if not (await reads.links_of(db, link_visible, [main.id])):
+        windows = []  # a stub: shown only for its visible children, its own steps are not
+    hidden = await reads.hidden_steps_clause(db, current_user)
     items, total = await _audit.list_events(
         db,
-        agent_session_id=agent_session.id,
+        agent_session_ids=windows,
         project_id=project.id,
         projectless_tools=PROJECT_FREE_TOOLS,
         offset=offset,
         limit=limit,
+        extra_conditions=[hidden] if hidden is not None else (),
     )
     logins, keys = await _audit.names_for(db, items)
     return PaginatedResponse[AuditLogOut](

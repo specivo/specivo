@@ -83,7 +83,7 @@ async def test_partial_shows_the_block(client: AsyncClient, world: TimelineWorld
     assert 'data-testid="agent-cost-spend">$1.75<' in html
     assert "night" in html
     assert 'data-testid="aiu-unattended-badge"' in html
-    assert f"/projects/{w.p.key}/agent-sessions/{w.old.id}/" in html
+    assert f"/projects/{w.p.key}/agent-sessions/by-connection/{w.old.id}/" in html
 
 
 async def test_lead_with_own_visibility_sees_no_cost(client: AsyncClient, world: TimelineWorld) -> None:

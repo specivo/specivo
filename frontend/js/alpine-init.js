@@ -46,6 +46,7 @@ import { filterCombobox } from './components/filter-combobox';
 import { projectTagsSettings } from './components/project-tags-settings';
 import { projectWebhooks } from './components/project-webhooks';
 import { projectRepositories } from './components/project-repositories';
+import { agentSessionTree, agentSessionsHint } from './components/agent-session-tree';
 import { copyBranchName } from './components/copy-branch-name';
 import { issueTabs } from './components/issue-tabs';
 import { issueDevelopment } from './components/issue-development';
@@ -134,6 +135,8 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('projectWebhooks', projectWebhooks);
   Alpine.data('projectRepositories', projectRepositories);
   Alpine.data('copyBranchName', copyBranchName);
+  Alpine.data('agentSessionTree', agentSessionTree);
+  Alpine.data('agentSessionsHint', agentSessionsHint);
   Alpine.data('issueTabs', issueTabs);
   Alpine.data('issueDevelopment', issueDevelopment);
   Alpine.data('projectBranchName', projectBranchName);

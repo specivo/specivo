@@ -1,7 +1,7 @@
 """The agent session page and REST detail: the session's measured agent time, and what each time figure means.
 
 - the wall clock and agent time of a session that worked on one issue equal that issue's Time tab;
-- the header says Started / Last activity are the connection's, and calls out work beyond them;
+- the header calls out reported work beyond the session's connections;
 - the activity's times are labelled as time in tool runs; the "By issue" table gains the measured columns;
 - a reader with ``own`` AI usage visibility sees no measured time, entries of hidden issues never count;
 - a session without measured time shows no block; partly measured is said;
@@ -27,7 +27,7 @@ from specivo.models.user import User
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.user import UserFactory
 from tests.integration.agent_activity_world import activity, entry_of, span
-from tests.integration.agent_session_world import _usage
+from tests.integration.agent_session_world import _usage, rebuild_read_model
 from tests.integration.agent_timeline_world import TimelineWorld, build_timeline_world
 from tests.integration.test_agent_session_activity_web import _cookie, _count, _url
 
@@ -107,8 +107,8 @@ async def test_numbers_equal_the_issue_time_tab(
     # Measured, nothing hidden from the manager.
     assert 'data-testid="as-agent-time-partly"' not in html
     assert 'data-testid="as-agent-time-partial-view"' not in html
-    # Before "Related sessions" and the tool calls: near the top.
-    assert html.index('data-testid="as-agent-time"') < html.index("Tool calls</h2>")
+    # Before the steps: near the top.
+    assert html.index('data-testid="as-agent-time"') < html.index("In Specivo</h2>")
 
     resp = await client.get(
         f"/partials/issues/{w.pub.display_key}/agent-time/", params={"sub": "0"}, cookies=_cookie(w.manager)
@@ -139,16 +139,14 @@ async def test_header_says_the_times_are_the_connections(
     client: AsyncClient, db_session: AsyncSession, world: TimelineWorld
 ) -> None:
     html = await _page(client, world)
-    note = _text(html, "as-connection-note")
-    assert "describe this connection to Specivo, not the agent" in note
     assert 'data-testid="as-connection-beyond"' not in html
 
-    # Work reported before this row started (the live row started an hour ago): another connection.
+    # Work reported before the session's only connection started (an hour ago): called out.
     live = await entry_of(db_session, "ast-live")
     _measure(live, (90, 80), (20, 10))
     await db_session.commit()
     html = await _page(client, world)
-    assert "The client session used more than one connection" in _text(html, "as-connection-beyond")
+    assert "beyond the session's connections" in _text(html, "as-connection-beyond")
 
 
 async def test_tool_time_is_labelled_and_the_rest_is_outside_tool_runs(
@@ -315,8 +313,10 @@ async def test_own_activity_on_a_hidden_issue_stays_out_of_the_measured_figures(
         ]
     )
     await db_session.commit()
+    built = await rebuild_read_model(db_session, dev, ["ast-dev"])
+    await db_session.commit()
 
-    url = f"/projects/{w.p.key}/agent-sessions/{own.id}/"
+    url = f"/projects/{w.p.key}/agent-sessions/{built['ast-dev'].id}/"
     resp = await client.get(url, cookies=_cookie(dev))
     assert resp.status_code == 200, resp.text
     html = resp.text

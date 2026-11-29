@@ -1,27 +1,39 @@
-"""The project's agent session pages: the list, a session's detail and its tool-call timeline.
+"""The project's agent session pages: the list of parents with their subagents, one session's page, its sections.
 
-- the list renders with its sidebar link, filters and usage, and leaves out a
-  session on an issue the reader cannot see;
-- the detail shows the header, the timeline (this project's rows and the
-  project-less ones) and the linked AI usage, and records the view;
-- detail and timeline need manage_project: 403 for a member, 404 for a session
-  that is not the project's.
+List:
+- parents with their children, issue chips, measured time, cost, badges, the counts line;
+- "Show N more subagents", the issue filter's marks and "N other subagents"; every child in the HTML (no JS);
+- what a member and a manager who cannot see an issue see; empty states, the reporter hint, the rebuild notice.
+
+Session page:
+- a parent: header, Issues (with agent time per issue), Subagents, steps over all its connections, usage,
+  connections; a subagent: "Subagent of", its thread's work only, usage in the parent; a "connection only" one;
+- old window ids through ``by-connection``; 403 for a member, 404 for a hidden or unknown session;
+- the view is audited with the window ids; the sections page in place.
 """
 
 from __future__ import annotations
+
+import re
+from datetime import timedelta
 
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.utils import utcnow
+from specivo.models.agent_session import AgentSession
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
-from tests.integration.agent_session_world import SessionWorld, add_hidden_parent, build_session_world
+from specivo.services.security_audit_service import bounded_log
+from tests.integration.agent_session_world import SessionWorld, build_session_world
+from tests.integration.agent_tree_world import TreeWorld, build_tree_world, client_session, thread_id
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -33,111 +45,184 @@ async def world(db_session: AsyncSession):
     clear_role_cache(db_session)
 
 
+@pytest_asyncio.fixture
+async def tw(db_session: AsyncSession):
+    clear_role_cache(db_session)
+    yield await build_tree_world(db_session, "ASX", issues=16)
+    clear_role_cache(db_session)
+
+
 def _cookie(user: User) -> dict[str, str]:
     return {"access_token": _make_access_token(user, get_settings())}
 
 
-async def test_list_renders_sessions_with_sidebar_link(client: AsyncClient, world: SessionWorld) -> None:
-    w = world
-    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/", cookies=_cookie(w.manager))
+async def _get(client: AsyncClient, url: str, user: User, **params: str) -> str:
+    resp = await client.get(url, params=params, cookies=_cookie(user))
     assert resp.status_code == 200, resp.text
-    html = resp.text
-    assert f'href="/projects/{w.p.key}/agent-sessions/"' in html
-    assert 'data-testid="as-table"' in html
-    for s in (w.live, w.hidden, w.old):
-        assert f'data-session-id="{s.id}"' in html
-    assert "ASW Robot" in html
-    assert "Service account" in html
-    assert "claude-code 2.1.0" in html
-    assert w.pub.display_key in html
-    # Managers get a link to each session's detail.
-    assert f"/projects/{w.p.key}/agent-sessions/{w.live.id}/" in html
-    assert "$1.50" in html
+    return resp.text
 
 
-async def test_list_omits_the_hidden_issue_session_and_links_for_a_member(
-    client: AsyncClient, world: SessionWorld
+async def _big_tree(db: AsyncSession, tw: TreeWorld, external: str = "asx-big"):
+    """30 subagents, two per public issue; the main thread on the first issue."""
+    return await client_session(
+        db, tw, external, main_issues=[tw.issues[0]], subagents=[(thread_id(n), tw.issues[n % 15]) for n in range(30)]
+    )
+
+
+def _measure(entry, minutes: int) -> None:
+    now = utcnow().replace(microsecond=0)
+    entry.active_spans = [Range(now - timedelta(minutes=minutes + 1), now - timedelta(minutes=1), bounds="[)")]
+    entry.active_seconds = minutes * 60
+    entry.active_time_version = 1
+
+
+# ---------------------------------------------------------------------------
+# The list
+# ---------------------------------------------------------------------------
+
+
+async def test_list_shows_a_parent_with_its_thirty_subagents(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
 ) -> None:
-    w = world
-    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/", cookies=_cookie(w.member))
-    assert resp.status_code == 200, resp.text
-    html = resp.text
-    assert f'data-session-id="{w.live.id}"' in html
-    assert f'data-session-id="{w.hidden.id}"' not in html
-    assert w.priv.display_key not in html
-    assert 'data-testid="as-open"' not in html
+    built = await _big_tree(db_session, tw)
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.manager)
+    assert f'href="/projects/{tw.p.key}/agent-sessions/"' in html  # sidebar
+    assert html.count('class="sp-asl-parent"') == 1
+    assert f'data-session-id="{built.main.id}"' in html
+    # Without JavaScript every child is in the page; with it the sixth on waits for "Show more".
+    assert html.count('data-testid="as-child"') == 30
+    assert html.count("sp-asl-beyond ") + html.count('sp-asl-beyond"') >= 25
+    assert "Show 25 more subagents" in html
+    assert "1 session" in html and "and 30 subagents" in html
+    assert "ASX Robot" in html and "Service account" in html
+    assert "otter-reviewer" in html
+    # Three chips of the tree's issues, then "+12".
+    assert 'data-testid="as-issues-more"' in html and "+12" in html
+    assert "about 1 min" in html
+    assert "in parent" in html
+    assert "$3.75" in html  # 15 entries of 0.25
+    assert f"/projects/{tw.p.key}/agent-sessions/{built.subagents[thread_id(0)].id}/" in html
+    assert 'data-basis="reporter"' in html  # no connection matched
+    assert "x-data='agentSessionTree({ id: " in html
 
 
-async def test_list_filters(client: AsyncClient, world: SessionWorld) -> None:
-    w = world
-    url = f"/projects/{w.p.key}/agent-sessions/"
-    resp = await client.get(url, params={"active": "1"}, cookies=_cookie(w.manager))
-    assert f'data-session-id="{w.live.id}"' in resp.text
-    assert f'data-session-id="{w.old.id}"' not in resp.text
-
-    resp = await client.get(url, params={"issue": "ZZNOPE-3"}, cookies=_cookie(w.manager))
-    assert 'data-testid="as-empty"' in resp.text
-    assert "No agent sessions match these filters." in resp.text
-
-
-async def test_list_is_404_for_an_outsider(client: AsyncClient, world: SessionWorld) -> None:
-    resp = await client.get(f"/projects/{world.p.key}/agent-sessions/", cookies=_cookie(world.outsider))
-    assert resp.status_code == 404
+async def test_issue_filter_marks_the_matching_subagents(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    await _big_tree(db_session, tw)
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.manager, issue=tw.issues[3].display_key)
+    assert html.count('data-testid="as-matched"') == 2
+    assert html.count("sp-asl-other") == 28
+    assert "28 other subagents" in html
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.manager, issue="ZZNOPE-3")
+    assert 'data-testid="as-empty"' in html and "No agent sessions match these filters." in html
+    assert "Clear filters" in html
 
 
-async def test_detail_shows_header_timeline_and_usage(
+async def test_a_member_sees_no_links_times_or_costs(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    built = await _big_tree(db_session, tw)
+    for entry in built.entries.values():
+        _measure(entry, 10)
+    await db_session.commit()
+    manager = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.manager)
+    assert 'data-testid="as-time"' in manager and 'data-testid="as-work"' in manager
+
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.member)
+    assert f'data-session-id="{built.main.id}"' in html
+    assert 'data-testid="as-open"' not in html and 'data-testid="as-child-open"' not in html
+    assert 'data-testid="as-time"' not in html
+    assert 'data-testid="as-work"' not in html
+    assert "$3.75" not in html and "about 1 min" not in html
+
+
+async def test_a_reader_who_cannot_see_an_issue_sees_nothing_of_it(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    subagents = [(thread_id(n), tw.secret) for n in range(3)] + [(thread_id(9), tw.issues[1])]
+    built = await client_session(db_session, tw, "asx-mixed", main_issues=[tw.issues[0]], subagents=subagents)
+    manager = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.manager)
+    assert tw.secret.display_key in manager and manager.count('data-testid="as-child"') == 4
+
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.lead)
+    assert tw.secret.display_key not in html and tw.secret.subject not in html
+    assert html.count('data-testid="as-child"') == 1
+    assert "and 1 subagent" in html
+    for n in range(3):
+        assert f'data-session-id="{built.subagents[thread_id(n)].id}"' not in html
+
+
+async def test_connection_only_and_reporter_only_badges(
     client: AsyncClient, db_session: AsyncSession, world: SessionWorld
 ) -> None:
     w = world
-    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/{w.live.id}/", cookies=_cookie(w.manager))
-    assert resp.status_code == 200, resp.text
-    html = resp.text
-    assert 'data-testid="as-header"' in html
-    assert "asw-live" in html
-    assert "asw-root" in html
-    assert f'href="/projects/{w.p.key}/agent-sessions/{w.old.id}/" data-testid="as-parent-link"' in html
-    assert f'href="/issue/{w.pub.display_key}/"' in html
-    # Timeline: this project's row and the project-less one, not the other project's.
-    assert html.count('data-testid="as-timeline-row"') == 2
-    assert "create_issue_asw" in html
-    assert "whoami" in html
-    assert "search_asw" not in html
-    # Linked AI usage: both entries of the client session id, the excluded one marked.
-    assert html.count("data-entry-id=") == 2
+    html = await _get(client, f"/projects/{w.p.key}/agent-sessions/", w.manager)
+    assert f'data-session-id="{w.ws_hidden.id}"' in html
+    assert 'data-basis="connection"' in html and "Connection only" in html
+    assert "No reporter data matched this connection yet." in html
+    # The root names the live session; it is a stub of its own: declared, its child linked to pub.
+    assert f'data-session-id="{w.ws_root.id}"' in html and f'data-session-id="{w.ws_live.id}"' in html
+    assert 'data-basis="declared"' in html
 
-    viewed = (
-        (
-            await db_session.execute(
-                select(SecurityAuditLog).where(
-                    SecurityAuditLog.resource_type == "agent_session", SecurityAuditLog.resource_id == w.live.id
-                )
-            )
-        )
-        .scalars()
-        .all()
+
+async def test_member_sees_the_visible_tree_only(client: AsyncClient, world: SessionWorld) -> None:
+    w = world
+    html = await _get(client, f"/projects/{w.p.key}/agent-sessions/", w.member)
+    assert f'data-session-id="{w.ws_live.id}"' in html
+    assert f'data-session-id="{w.ws_hidden.id}"' not in html
+    assert w.priv.display_key not in html
+
+
+async def test_reporter_hint_and_rebuild_notice(
+    client: AsyncClient, world: SessionWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = world
+    url = f"/projects/{w.p.key}/agent-sessions/"
+    html = await _get(client, url, w.manager)
+    # The live session has reporter usage: no hint.
+    assert 'data-testid="as-reporter-hint"' not in html
+
+    async def current(_db: AsyncSession) -> bool:
+        return False
+
+    monkeypatch.setattr("specivo.web.pages.agent_sessions.read_model_rebuilding", current)
+    assert 'data-testid="as-rebuilding"' not in await _get(client, url, w.manager)
+
+    html = await _get(client, url, w.manager)
+
+    async def rebuilding(_db: AsyncSession) -> bool:
+        return True
+
+    monkeypatch.setattr("specivo.web.pages.agent_sessions.read_model_rebuilding", rebuilding)
+    html = await _get(client, url, w.manager)
+    assert "Agent sessions are being rebuilt; the list may be incomplete." in html
+
+
+async def test_reporter_hint_when_no_session_has_reporter_data(
+    client: AsyncClient, db_session: AsyncSession, world: SessionWorld
+) -> None:
+    w = world
+    # A reader who sees only the connection only session (the manager sees the reporter one too).
+    from specivo.models.agent_work_session import AgentWorkSessionIssue
+
+    await db_session.execute(
+        AgentWorkSessionIssue.__table__.delete().where(AgentWorkSessionIssue.work_session_id == w.ws_live.id)
     )
-    assert len(viewed) == 1
+    await db_session.commit()
+    html = await _get(client, f"/projects/{w.p.key}/agent-sessions/", w.manager)
+    assert 'data-testid="as-reporter-hint"' in html
+    assert "Subagents and measured time come from the ai-usage reporter." in html
+    assert "agentSessionsHint" in html
 
 
-async def test_timeline_partial_renders_alone(client: AsyncClient, world: SessionWorld) -> None:
-    w = world
-    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/{w.live.id}/timeline/", cookies=_cookie(w.manager))
-    assert resp.status_code == 200, resp.text
-    assert resp.text.lstrip().startswith('<div class="card sp-as-timeline"')
-    assert resp.text.count('data-testid="as-timeline-row"') == 2
-
-
-async def test_detail_and_timeline_need_manage_project(client: AsyncClient, world: SessionWorld) -> None:
-    w = world
-    for suffix in ("", "timeline/"):
-        resp = await client.get(f"/projects/{w.p.key}/agent-sessions/{w.live.id}/{suffix}", cookies=_cookie(w.member))
-        assert resp.status_code == 403
-
-
-async def test_detail_of_a_session_outside_the_project_is_404(client: AsyncClient, world: SessionWorld) -> None:
-    w = world
-    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/987654321/", cookies=_cookie(w.manager))
-    assert resp.status_code == 404
+async def test_empty_list_and_outsider(client: AsyncClient, tw: TreeWorld) -> None:
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.manager)
+    assert 'data-testid="as-empty"' in html and "No agent sessions yet." in html
+    resp = await client.get(f"/projects/{tw.p.key}/agent-sessions/", cookies=_cookie(tw.member))
+    assert resp.status_code == 200
+    outsider_resp = await client.get(f"/projects/{tw.q.key}/agent-sessions/", cookies=_cookie(tw.member))
+    assert outsider_resp.status_code == 404
 
 
 async def test_signed_out_reader_is_sent_to_login(client: AsyncClient, world: SessionWorld) -> None:
@@ -146,35 +231,280 @@ async def test_signed_out_reader_is_sent_to_login(client: AsyncClient, world: Se
     assert "/login/" in resp.headers["location"]
 
 
-async def test_detail_leaves_out_projectless_rows_of_project_tools(client: AsyncClient, world: SessionWorld) -> None:
+async def test_list_filters(client: AsyncClient, world: SessionWorld) -> None:
     w = world
-    for suffix in ("", "timeline/"):
-        resp = await client.get(f"/projects/{w.p.key}/agent-sessions/{w.live.id}/{suffix}", cookies=_cookie(w.manager))
-        assert resp.status_code == 200, resp.text
-        assert "show_issue" not in resp.text
-        assert w.q_issue.display_key not in resp.text
+    url = f"/projects/{w.p.key}/agent-sessions/"
+    html = await _get(client, url, w.manager, active="1")
+    assert f'data-session-id="{w.ws_root.id}"' in html
+    assert f'data-session-id="{w.ws_hidden.id}"' not in html
+    html = await _get(client, url, w.manager, session="asw-live")
+    assert f'data-session-id="{w.ws_live.id}"' in html and f'data-session-id="{w.ws_hidden.id}"' not in html
+    html = await _get(client, url, w.manager, external_session_id="asw-live")
+    assert f'data-session-id="{w.ws_live.id}"' in html
 
 
-async def test_detail_hides_lineage_outside_the_project(
+# ---------------------------------------------------------------------------
+# The session page
+# ---------------------------------------------------------------------------
+
+
+async def test_parent_page_lists_every_issue_and_subagent(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    built = await _big_tree(db_session, tw)
+    for entry in built.entries.values():
+        _measure(entry, 4)
+    await db_session.commit()
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{built.main.id}/", tw.manager)
+    assert html.count('data-testid="as-issue-row"') == 15
+    assert html.count('data-testid="as-subagent-row"') == 30
+    assert "Subagents (30)" in html
+    # Agent time per issue, the Agent time block's split: 4 min on each.
+    issues_table = html[html.index('data-testid="as-issues-table"') : html.index('id="as-subagents"')]
+    assert issues_table.count(">4 min<") == 15
+    assert 'data-testid="as-agent-time"' in html
+    assert re.search(r'data-testid="as-agent-time-sum">\s*1 h', html)
+    for thread, row in list(built.subagents.items())[:3]:
+        assert f'href="/projects/{tw.p.key}/agent-sessions/{row.id}/"' in html
+        assert thread
+    assert 'data-testid="as-no-connection"' in html
+
+
+async def test_subagent_page_shows_its_thread_only(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    built = await _big_tree(db_session, tw)
+    child = built.subagents[thread_id(4)]
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{child.id}/", tw.manager)
+    assert "Subagent of" in html
+    assert f'href="/projects/{tw.p.key}/agent-sessions/{built.main.id}/" data-testid="as-parent-link"' in html
+    assert thread_id(4)[:8] in html
+    assert html.count('data-testid="as-issue-row"') == 1 and tw.issues[4].display_key in html
+    assert "about 5 min" in html
+    assert 'data-testid="as-steps-on-parent"' in html and "Steps are listed on the parent session." in html
+    assert 'data-testid="as-usage-in-parent"' in html
+    assert "Usage is reported per session, not per subagent." in html
+    assert f'/agent-sessions/{built.main.id}/#as-usage"' in html
+    # Its work activity is that thread's: one activity row, 4 tool runs.
+    activity = html[html.index('data-testid="as-activity"') :]
+    assert "4 tool runs" in activity or "4 runs" in activity or ">4<" in activity
+
+
+async def test_a_session_over_three_connections_is_one_page(
     client: AsyncClient, db_session: AsyncSession, world: SessionWorld
 ) -> None:
     w = world
-    parent = await add_hidden_parent(db_session, w)
-    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/{w.live.id}/", cookies=_cookie(w.manager))
-    assert resp.status_code == 200, resp.text
-    html = resp.text
-    assert "far-parent" not in html
-    assert f"/agent-sessions/{parent.id}/" not in html
-    assert 'data-testid="as-parent-link"' not in html
-    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/{parent.id}/", cookies=_cookie(w.manager))
+    now = utcnow()
+    windows = [w.live]
+    for n in range(2):
+        again = AgentSession(
+            api_key_id=w.live.api_key_id,
+            user_id=w.agent.id,
+            client_type="mcp",
+            client_name="claude-code",
+            client_version="2.1.0",
+            connection_hash=f"{n}" * 64,
+            external_session_id="asw-live",
+            started_at=now - timedelta(minutes=30 - n * 10),
+            last_activity_at=now - timedelta(minutes=25 - n * 10),
+        )
+        db_session.add(again)
+        await db_session.flush()
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": "issue_updated",
+                    "user_id": w.agent.id,
+                    "project_id": w.p.id,
+                    "agent_session_id": again.id,
+                    "details": {"tool": f"update_issue_{n}", "source": "mcp", "issue_ref": w.pub.display_key},
+                    "created_at": now - timedelta(minutes=26 - n * 10),
+                }
+            )
+        )
+        windows.append(again)
+    await db_session.flush()
+    from tests.integration.agent_session_world import rebuild_read_model
+
+    await rebuild_read_model(db_session, w.agent, ["asw-live"])
+    await db_session.commit()
+    html = await _get(client, f"/projects/{w.p.key}/agent-sessions/{w.ws_live.id}/", w.manager)
+    assert html.count('data-testid="as-connection-row"') == 3
+    for window in windows:
+        assert f'data-window-id="{window.id}"' in html
+    # Steps of all three: the live window's two (this project and project-less) and one each of the others.
+    assert html.count('data-testid="as-timeline-row"') == 4
+    assert "update_issue_0" in html and "update_issue_1" in html and "create_issue_asw" in html
+
+
+async def test_connection_only_page(client: AsyncClient, world: SessionWorld) -> None:
+    w = world
+    html = await _get(client, f"/projects/{w.p.key}/agent-sessions/{w.ws_hidden.id}/", w.admin)
+    assert 'data-testid="as-connection-hint"' in html
+    assert w.priv.display_key in html
+    assert f'data-window-id="{w.hidden.id}"' in html and "This connection" in html
+    assert 'data-testid="as-timeline"' in html
+    assert 'id="as-usage"' not in html
+
+
+async def test_parent_page_header_timeline_usage_and_audit(
+    client: AsyncClient, db_session: AsyncSession, world: SessionWorld
+) -> None:
+    w = world
+    html = await _get(client, f"/projects/{w.p.key}/agent-sessions/{w.ws_live.id}/", w.manager)
+    assert 'data-testid="as-header"' in html
+    assert "asw-live" in html
+    assert f'href="/projects/{w.p.key}/agent-sessions/{w.ws_root.id}/" data-testid="as-parent-link"' in html
+    assert f'href="/issue/{w.pub.display_key}/"' in html
+    # Steps: this project's row and the project-less one, not the other project's or the project-less
+    # row of a project tool (it names Q's issue).
+    assert html.count('data-testid="as-timeline-row"') == 2
+    assert "create_issue_asw" in html and "whoami" in html
+    assert "search_asw" not in html and "show_issue" not in html and w.q_issue.display_key not in html
+    # Usage: both entries of the client session id, the excluded one marked.
+    assert html.count("data-entry-id=") == 2
+
+    viewed = (
+        (
+            await db_session.execute(
+                select(SecurityAuditLog).where(
+                    SecurityAuditLog.resource_type == "agent_session", SecurityAuditLog.resource_id == w.ws_live.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(viewed) == 1
+    assert viewed[0].details["agent_session_ids"] == [w.live.id]
+
+
+async def test_steps_naming_a_hidden_issue_are_left_out(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    """A manager who cannot see a private issue sees neither its row, nor its steps, nor its time."""
+    from specivo.services.api_key_service import ApiKeyService
+
+    built = await client_session(
+        db_session, tw, "asx-steps", main_issues=[tw.issues[0], tw.secret], subagents=[(thread_id(1), tw.secret)]
+    )
+    for entry in built.entries.values():
+        _measure(entry, 6)
+    key, _raw = await ApiKeyService().create_key(session=db_session, user_id=tw.agent.id, name="asx-steps")
+    now = utcnow()
+    window = AgentSession(
+        api_key_id=key.id,
+        user_id=tw.agent.id,
+        client_type="mcp",
+        client_name="claude-code",
+        external_session_id="asx-steps",
+        started_at=now - timedelta(hours=1),
+        last_activity_at=now,
+    )
+    db_session.add(window)
+    await db_session.flush()
+    for issue in (tw.issues[0], tw.secret):
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": "issue_updated",
+                    "user_id": tw.agent.id,
+                    "project_id": tw.p.id,
+                    "agent_session_id": window.id,
+                    "details": {
+                        "tool": f"update_{issue.sequence_number}",
+                        "source": "mcp",
+                        "issue_ref": issue.display_key,
+                    },
+                    "created_at": now - timedelta(minutes=3),
+                }
+            )
+        )
+    from tests.integration.agent_session_world import rebuild_read_model
+
+    await rebuild_read_model(db_session, tw.agent, ["asx-steps"])
+    await db_session.commit()
+    url = f"/projects/{tw.p.key}/agent-sessions/{built.main.id}/"
+    manager = await _get(client, url, tw.manager)
+    assert manager.count('data-testid="as-timeline-row"') == 2 and tw.secret.display_key in manager
+    html = await _get(client, url, tw.lead)
+    assert tw.secret.display_key not in html and tw.secret.subject not in html
+    assert html.count('data-testid="as-timeline-row"') == 1
+    assert html.count('data-testid="as-issue-row"') == 1
+    assert 'data-testid="as-subagent-row"' not in html
+    assert re.search(r'data-testid="as-agent-time-sum">\s*6 min', html)
+    # The hidden subagent's page is not there for them.
+    resp = await client.get(
+        f"/projects/{tw.p.key}/agent-sessions/{built.subagents[thread_id(1)].id}/", cookies=_cookie(tw.lead)
+    )
     assert resp.status_code == 404
 
 
-async def _more_calls_and_usage(db: AsyncSession, w: SessionWorld, calls: int, entries: int) -> None:
-    from datetime import timedelta
+async def test_page_and_partials_need_manage_project(client: AsyncClient, world: SessionWorld) -> None:
+    w = world
+    for suffix in ("", "timeline/", "usage/"):
+        resp = await client.get(
+            f"/projects/{w.p.key}/agent-sessions/{w.ws_live.id}/{suffix}", cookies=_cookie(w.member)
+        )
+        assert resp.status_code == 403
+    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/by-connection/{w.live.id}/", cookies=_cookie(w.member))
+    assert resp.status_code == 403
 
-    from specivo.core.utils import utcnow
-    from specivo.services.security_audit_service import bounded_log
+
+async def test_unknown_hidden_or_foreign_sessions_are_404(client: AsyncClient, world: SessionWorld) -> None:
+    w = world
+    for session_id in (987654321, w.ws_hidden.id):
+        resp = await client.get(f"/projects/{w.p.key}/agent-sessions/{session_id}/", cookies=_cookie(w.member))
+        assert resp.status_code in (403, 404)
+    lead = w.manager
+    resp = await client.get(f"/projects/{w.p.key}/agent-sessions/987654321/", cookies=_cookie(lead))
+    assert resp.status_code == 404
+
+
+async def test_by_connection_redirects_to_the_session(client: AsyncClient, world: SessionWorld) -> None:
+    w = world
+    base = f"/projects/{w.p.key}/agent-sessions/"
+    resp = await client.get(f"{base}by-connection/{w.live.id}/", cookies=_cookie(w.manager))
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"{base}{w.ws_live.id}/"
+    resp = await client.get(f"{base}by-connection/{w.hidden.id}/", cookies=_cookie(w.manager))
+    assert resp.headers["location"] == f"{base}{w.ws_hidden.id}/"
+    # A window linked to nothing (the root's declares an id but links no issue): 404.
+    resp = await client.get(f"{base}by-connection/{w.old.id}/", cookies=_cookie(w.manager))
+    assert resp.status_code == 303  # the root is a stub for its visible child
+    resp = await client.get(f"{base}by-connection/987654321/", cookies=_cookie(w.manager))
+    assert resp.status_code == 404
+
+
+async def test_partials_render_alone(client: AsyncClient, world: SessionWorld) -> None:
+    w = world
+    url = f"/projects/{w.p.key}/agent-sessions/{w.ws_live.id}/"
+    html = await _get(client, f"{url}timeline/", w.manager)
+    assert html.lstrip().startswith('<div class="card sp-as-timeline"')
+    assert html.count('data-testid="as-timeline-row"') == 2
+    html = await _get(client, f"{url}usage/", w.manager)
+    assert html.lstrip().startswith('<div class="sp-as-usage"')
+
+
+async def test_parent_outside_the_project_is_not_linked(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    await client_session(db_session, tw, "asx-far-parent", main_issues=[tw.q_issue])
+    child = await client_session(db_session, tw, "asx-near", main_issues=[tw.issues[0]], parent="asx-far-parent")
+    html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{child.main.id}/", tw.manager)
+    # The parent is a stub here: it is linked (so the child has a place) but tells nothing of its work.
+    assert 'data-testid="as-parent-link"' in html
+    assert "asx-far-parent" not in html
+    list_html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.manager)
+    assert "asx-far-parent" not in list_html and tw.q_issue.display_key not in list_html
+    assert "Parent session" in list_html
+    parent_id = re.search(r'data-testid="as-parent-link">Session #(\d+)', html).group(1)
+    stub = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{parent_id}/", tw.manager)
+    assert "asx-far-parent" not in stub and tw.q_issue.display_key not in stub
+    assert f'data-session-id="{child.main.id}"' in stub
+
+
+async def _more_calls_and_usage(db: AsyncSession, w: SessionWorld, calls: int, entries: int) -> None:
     from tests.integration.agent_session_world import _usage
 
     now = utcnow()
@@ -200,34 +530,203 @@ async def test_sections_page_in_place_above_twenty_items(
     client: AsyncClient, db_session: AsyncSession, world: SessionWorld
 ) -> None:
     w = world
-    url = f"/projects/{w.p.key}/agent-sessions/{w.live.id}/"
-    # Two calls and two entries: no pager.
-    html = (await client.get(url, cookies=_cookie(w.manager))).text
+    url = f"/projects/{w.p.key}/agent-sessions/{w.ws_live.id}/"
+    html = await _get(client, url, w.manager)
     assert 'data-testid="as-timeline-pager"' not in html and 'data-testid="as-usage-pager"' not in html
 
     await _more_calls_and_usage(db_session, w, calls=25, entries=22)
-    html = (await client.get(url, cookies=_cookie(w.manager))).text
+    html = await _get(client, url, w.manager)
     assert html.count('data-testid="as-timeline-row"') == 20
     assert 'data-testid="as-timeline-pager"' in html and "1–20 of 27" in html
     assert html.count("data-entry-id=") == 20
     assert 'data-testid="as-usage-pager"' in html and "1–20 of 24" in html
-    # In place: the links and the size selector ask for the section's partial.
     assert f'hx-get="{url}timeline/?page=2"' in html
     assert f'hx-get="{url}usage/?page=2"' in html
     assert f'href="{url}?usage_page=2"' in html
-    assert f'hx-get="{url}usage/" hx-trigger="change"' in html
 
-    older = await client.get(f"{url}timeline/", params={"page": 2}, cookies=_cookie(w.manager))
-    assert older.text.count('data-testid="as-timeline-row"') == 7 and "21–27 of 27" in older.text
-    everything = await client.get(f"{url}usage/", params={"per_page": 50}, cookies=_cookie(w.manager))
-    assert everything.status_code == 200, everything.text
-    assert everything.text.lstrip().startswith('<div class="sp-as-usage"')
-    assert everything.text.count("data-entry-id=") == 24 and "1–24 of 24" in everything.text
-    # A size that is not offered falls back to 20; without JS the page takes each section's own parameters.
-    odd = await client.get(f"{url}usage/", params={"per_page": 7}, cookies=_cookie(w.manager))
-    assert odd.text.count("data-entry-id=") == 20
-    page = await client.get(url, params={"usage_page": 2, "per_page": 50}, cookies=_cookie(w.manager))
-    assert page.text.count('data-testid="as-timeline-row"') == 27 and page.text.count("data-entry-id=") == 4
+    older = await _get(client, f"{url}timeline/", w.manager, page="2")
+    assert older.count('data-testid="as-timeline-row"') == 7 and "21–27 of 27" in older
+    everything = await _get(client, f"{url}usage/", w.manager, per_page="50")
+    assert everything.count("data-entry-id=") == 24
+    page = await _get(client, url, w.manager, usage_page="2", per_page="50")
+    assert page.count('data-testid="as-timeline-row"') == 27 and page.count("data-entry-id=") == 4
 
-    member = await client.get(f"{url}usage/", cookies=_cookie(w.member))
-    assert member.status_code == 403
+
+async def _stub_world(db: AsyncSession, tw: TreeWorld):
+    """A parent linked only to the private issue (hidden from the lead), one connection, a visible child."""
+    from specivo.services.api_key_service import ApiKeyService
+    from tests.integration.agent_session_world import rebuild_read_model
+
+    key, _raw = await ApiKeyService().create_key(session=db, user_id=tw.agent.id, name="asx-stub")
+    now = utcnow()
+    window = AgentSession(
+        api_key_id=key.id,
+        user_id=tw.agent.id,
+        client_type="mcp",
+        client_name="stub-client",
+        client_version="9.9",
+        external_session_id="asx-stub-parent",
+        started_at=now - timedelta(hours=1),
+        last_activity_at=now,
+        tool_call_count=7,
+    )
+    db.add(window)
+    await db.flush()
+    db.add(
+        bounded_log(
+            {
+                "event_type": "issue_listed",
+                "user_id": tw.agent.id,
+                "project_id": tw.p.id,
+                "agent_session_id": window.id,
+                "details": {"tool": "stub_tool_call", "source": "mcp", "project_key": tw.p.key},
+                "created_at": now - timedelta(minutes=2),
+            }
+        )
+    )
+    parent = await client_session(db, tw, "asx-stub-parent", main_issues=[tw.secret])
+    child = await client_session(db, tw, "asx-stub-child", main_issues=[tw.issues[0]], parent="asx-stub-parent")
+    await rebuild_read_model(db, tw.agent, ["asx-stub-parent", "asx-stub-child"])
+    await db.commit()
+    return parent.main, child.main, window
+
+
+async def test_a_stub_parent_tells_nothing_of_its_own_work(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    parent, child, window = await _stub_world(db_session, tw)
+    manager = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{parent.id}/", tw.manager)
+    assert "asx-stub-parent" in manager and f'data-window-id="{window.id}"' in manager and "stub_tool_call" in manager
+
+    url = f"/projects/{tw.p.key}/agent-sessions/{parent.id}/"
+    html = await _get(client, url, tw.lead)
+    assert f'data-session-id="{child.id}"' in html
+    for leak in (
+        "asx-stub-parent",
+        "stub-client",
+        "stub_tool_call",
+        f'data-window-id="{window.id}"',
+        tw.secret.display_key,
+    ):
+        assert leak not in html, leak
+    assert 'id="as-connections"' not in html and 'id="as-steps"' not in html
+    timeline = await _get(client, f"{url}timeline/", tw.lead)
+    assert "stub_tool_call" not in timeline
+
+    child_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{child.id}/", tw.lead)
+    assert "asx-stub-parent" not in child_page and "stub-client" not in child_page
+
+
+async def test_steps_naming_a_hidden_issue_in_any_shape_are_left_out(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    from specivo.models.issue import IssueRefAlias
+    from specivo.services.api_key_service import ApiKeyService
+    from tests.integration.agent_session_world import rebuild_read_model
+
+    built = await client_session(db_session, tw, "asx-shapes", main_issues=[tw.issues[0]])
+    db_session.add(IssueRefAlias(old_project_key="ASXOLD", old_sequence_number=4, issue_id=tw.secret.id))
+    key, _raw = await ApiKeyService().create_key(session=db_session, user_id=tw.agent.id, name="asx-shapes")
+    now = utcnow()
+    window = AgentSession(
+        api_key_id=key.id,
+        user_id=tw.agent.id,
+        client_type="mcp",
+        external_session_id="asx-shapes",
+        started_at=now - timedelta(hours=1),
+        last_activity_at=now,
+    )
+    db_session.add(window)
+    await db_session.flush()
+    secret, open_issue = tw.secret, tw.issues[0]
+    shapes: dict[str, tuple[dict, dict]] = {
+        "ref": ({"issue_ref": secret.display_key}, {}),
+        "lower": ({"issue_ref": secret.display_key.lower()}, {}),
+        "issue_key": ({"issue": secret.display_key}, {}),
+        "issue_id": ({"issue_id": secret.id}, {}),
+        "issue_num": ({"issue": secret.id}, {}),
+        "id_list": ({"issue_ids": [open_issue.id, secret.id]}, {}),
+        "key_list": ({"issues": [open_issue.display_key, secret.display_key]}, {}),
+        "target": ({"target_ref": f"issue:{secret.display_key}"}, {}),
+        "relation": ({"issue_ref": open_issue.display_key, "issue_to_key": secret.display_key}, {}),
+        "alias": ({"issue_ref": "ASXOLD-4"}, {}),
+        "resource": ({}, {"resource_type": "issue", "resource_id": secret.id}),
+    }
+    kept = {
+        "kept_open": ({"issue_ref": open_issue.display_key, "issue_id": open_issue.id}, {}),
+        "kept_other": ({"encoding": "UTF-8", "issue_count": secret.id}, {}),
+    }
+    for n, (name, (details, extra)) in enumerate({**shapes, **kept}.items()):
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": "issue_updated",
+                    "user_id": tw.agent.id,
+                    "project_id": tw.p.id,
+                    "agent_session_id": window.id,
+                    "details": {"tool": f"shape_{name}", "source": "mcp", **details},
+                    "created_at": now - timedelta(seconds=n + 1),
+                    **extra,
+                }
+            )
+        )
+    await rebuild_read_model(db_session, tw.agent, ["asx-shapes"])
+    await db_session.commit()
+    url = f"/projects/{tw.p.key}/agent-sessions/{built.main.id}/"
+    manager = await _get(client, url, tw.manager, per_page="50")
+    assert manager.count('data-testid="as-timeline-row"') == len(shapes) + len(kept)
+    html = await _get(client, url, tw.lead, per_page="50")
+    for name in shapes:
+        assert f"shape_{name}<" not in html, name
+    for name in kept:
+        assert f"shape_{name}<" in html, name
+    api = await client.get(f"/api{url.replace('/projects/', '/v1/projects/')}events/", cookies=_cookie(tw.lead))
+    assert api.status_code == 200, api.text
+    assert {i["details"]["tool"] for i in api.json()["items"]} == {f"shape_{name}" for name in kept}
+
+
+async def test_the_api_tells_nothing_of_a_stub_either(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    parent, child, window = await _stub_world(db_session, tw)
+    base = f"/api/v1/projects/{tw.p.key}/agent-sessions/"
+    resp = await client.get(base, cookies=_cookie(tw.lead))
+    assert resp.status_code == 200, resp.text
+    [item] = resp.json()["items"]
+    assert item["id"] == parent.id
+    for field in ("external_session_id", "client_name", "client_version", "tool", "agent_type", "client_type"):
+        assert item[field] is None, field
+    assert item["tool_call_count"] is None and item["issues"] == []
+    [nested] = item["children"]
+    assert nested["id"] == child.id and nested["parent_id"] == parent.id
+    assert nested["parent_external_session_id"] is None
+    assert "asx-stub-parent" not in resp.text and "stub-client" not in resp.text
+
+    detail = await client.get(f"{base}{parent.id}/", cookies=_cookie(tw.lead))
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["connections"] == [] and body["tool_call_count"] == 0
+    assert body["external_session_id"] is None and body["client_name"] is None
+    assert "asx-stub-parent" not in detail.text and "stub-client" not in detail.text
+    events = await client.get(f"{base}{parent.id}/events/", cookies=_cookie(tw.lead))
+    assert events.json()["total_count"] == 0
+    child_detail = await client.get(f"{base}{child.id}/", cookies=_cookie(tw.lead))
+    assert child_detail.json()["parent_external_session_id"] is None
+
+    # The manager sees the parent's own work: its connection, counted as the steps they see.
+    manager = (await client.get(f"{base}{parent.id}/", cookies=_cookie(tw.manager))).json()
+    assert [c["id"] for c in manager["connections"]] == [window.id]
+    assert manager["tool_call_count"] == 1 and manager["external_session_id"] == "asx-stub-parent"
+
+
+async def test_a_middle_stub_two_levels_up_opens(client: AsyncClient, db_session: AsyncSession, tw: TreeWorld) -> None:
+    """A root whose only visible work is a grandchild's: the root and the middle session both open."""
+    top = await client_session(db_session, tw, "asx-top", main_issues=[tw.secret])
+    middle = await client_session(db_session, tw, "asx-middle", main_issues=[tw.secret], parent="asx-top")
+    leaf = await client_session(db_session, tw, "asx-leaf", main_issues=[tw.issues[0]], parent="asx-middle")
+    listing = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.lead)
+    assert f'data-session-id="{top.main.id}"' in listing
+    top_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{top.main.id}/", tw.lead)
+    assert f'data-session-id="{middle.main.id}"' in top_page
+    middle_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{middle.main.id}/", tw.lead)
+    assert f'data-session-id="{leaf.main.id}"' in middle_page

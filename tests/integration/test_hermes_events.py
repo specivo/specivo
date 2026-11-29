@@ -629,12 +629,17 @@ async def test_events_of_a_session_on_an_issue_show_on_its_project_page(
     assert row.project_id == world.p.id
 
     cookies = {"access_token": _make_access_token(world.manager, get_settings())}
-    page = await client.get(f"/projects/{world.p.key}/agent-sessions/{agent_session_id}/", cookies=cookies)
+    # The session's page (the read model row of the window's client session) shows the event.
+    found = await client.get(
+        f"/projects/{world.p.key}/agent-sessions/by-connection/{agent_session_id}/", cookies=cookies
+    )
+    assert found.headers["location"] == f"/projects/{world.p.key}/agent-sessions/{world.ws_live.id}/"
+    page = await client.get(found.headers["location"], cookies=cookies)
     assert page.status_code == 200, page.text
     assert "terminal_hev" in page.text
     assert "agent_tool_called" in page.text
     listing = await client.get(f"/projects/{world.p.key}/agent-sessions/", cookies=cookies)
-    assert f"/agent-sessions/{agent_session_id}/" in listing.text
+    assert f"/agent-sessions/{world.ws_live.id}/" in listing.text
 
 
 async def test_events_of_a_session_on_no_issue_stay_off_project_timelines(
@@ -648,11 +653,14 @@ async def test_events_of_a_session_on_no_issue_stay_off_project_timelines(
     assert row.project_id is None
 
     cookies = {"access_token": _make_access_token(world.manager, get_settings())}
+    # The session names no issue, so it is no project's: no page in P, and P's sessions do not show the event.
     page = await client.get(
-        f"/projects/{world.p.key}/agent-sessions/{resp.json()['agent_session_id']}/", cookies=cookies
+        f"/projects/{world.p.key}/agent-sessions/by-connection/{resp.json()['agent_session_id']}/", cookies=cookies
     )
-    assert page.status_code == 200, page.text
-    assert "terminal_nowhere" not in page.text
+    assert page.status_code == 404, page.text
+    live = await client.get(f"/projects/{world.p.key}/agent-sessions/{world.ws_live.id}/", cookies=cookies)
+    assert live.status_code == 200, live.text
+    assert "terminal_nowhere" not in live.text
 
 
 async def test_events_joining_an_mcp_session_stop_naming_a_project_the_account_left(

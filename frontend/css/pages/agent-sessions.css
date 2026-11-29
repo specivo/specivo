@@ -114,3 +114,89 @@
 }
 .sp-as-pager-size { display: inline-flex; align-items: center; gap: var(--sp-space-xs); margin-left: var(--sp-space-sm); }
 .sp-as-pager-size select { padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border); border-radius: 6px; background: var(--sp-bg-input); color: var(--sp-text); font-size: var(--sp-font-size-sm); }
+
+/* Project > Agent sessions list: one tbody per parent session, its subagents indented under it.
+   Without JavaScript every loaded child shows; with it (.sp-asl-js) the first five do (three on a
+   phone, or only the issue filter's matches) until "Show more" (.sp-asl-all). */
+.sp-asl-count { margin: 0 0 var(--sp-space-sm); }
+.sp-asl-card { overflow: hidden; }
+.sp-asl-table { width: 100%; }
+.sp-asl-table td { vertical-align: top; }
+.sp-asl-group + .sp-asl-group > tr:first-child > td { border-top: 2px solid var(--sp-border); }
+.sp-asl-head { display: flex; align-items: flex-start; gap: var(--sp-space-sm); min-width: 0; }
+.sp-asl-who, .sp-asl-child-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sp-asl-client { overflow-wrap: anywhere; }
+.sp-asl-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs); }
+.sp-asl-toggle { display: inline-flex; align-items: center; gap: 4px; flex: none; min-height: 28px; padding: 2px 6px; border: 1px solid var(--sp-border); border-radius: 6px; background: var(--sp-bg-surface); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
+.sp-asl-toggle:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
+.sp-asl-toggle:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-asl-caret { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid currentColor; transition: transform 0.15s; }
+.sp-asl-folded .sp-asl-caret { transform: rotate(-90deg); }
+.sp-asl-child > td { background: var(--sp-bg-page); font-size: var(--sp-font-size-sm); }
+.sp-asl-child > td:first-child { padding-left: calc(var(--sp-space-lg) + 24px); box-shadow: inset 3px 0 0 var(--sp-border); }
+.sp-asl-matched > td:first-child { box-shadow: inset 3px 0 0 var(--sp-accent); }
+.sp-asl-name { font-weight: 500; color: var(--sp-text-primary); overflow-wrap: anywhere; }
+.sp-asl-agent-type { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); }
+.sp-asl-issues { display: flex; flex-wrap: wrap; gap: 4px; }
+.sp-asl-chip { display: inline-flex; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--sp-border); background: var(--sp-bg-surface); font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); white-space: nowrap; }
+.sp-asl-chip--more { color: var(--sp-text-muted); cursor: default; }
+.sp-asl-time, .sp-asl-work { display: inline-flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sp-asl-time { align-items: flex-end; }
+.sp-asl-more-row > td { padding-top: var(--sp-space-xs); padding-bottom: var(--sp-space-sm); padding-left: calc(var(--sp-space-lg) + 24px); background: var(--sp-bg-page); }
+.sp-asl-more-sm { display: none; }
+.sp-asl-mobile-line { display: none; }
+/* Small secondary text in the list sits on the light page background: the darker secondary tone keeps 4.5:1. */
+.sp-asl-group .sp-text-muted-xs, .sp-asl-chip--more { color: var(--sp-text-secondary); }
+.sp-asl-hint { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-lg); margin-bottom: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-info-subtle); color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); }
+.sp-asl-hint-close { flex: none; min-width: 28px; padding: 0 var(--sp-space-sm); font-size: var(--sp-font-size-md); line-height: 1; }
+
+.sp-asl-js.sp-asl-folded > .sp-asl-child,
+.sp-asl-js.sp-asl-folded > .sp-asl-more-row { display: none; }
+.sp-asl-js:not(.sp-asl-all) > .sp-asl-beyond,
+.sp-asl-js:not(.sp-asl-all) > .sp-asl-other { display: none; }
+.sp-asl-more-row--sm { display: none; }
+
+/* ADR-0005, below 768px: each parent is a card (Session, Issues, Agent time; the rest in one line under
+   them), its subagents stacked inside with a left border, three before "Show more". No horizontal scroll. */
+@media (max-width: 768px) {
+  .sp-asl-card { background: transparent; border: 0; box-shadow: none; }
+  .sp-asl-table, .sp-asl-table tbody { display: block; }
+  .sp-asl-table thead { display: none; }
+  .sp-asl-group { margin-bottom: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm); overflow: hidden; }
+  .sp-asl-group + .sp-asl-group > tr:first-child > td { border-top: 0; }
+  .sp-asl-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-md); }
+  .sp-asl-table td { display: block; padding: 2px 0; border: 0; min-width: 0; }
+  .sp-asl-table td.sp-as-hide-md { display: none; }
+  .sp-asl-session { grid-column: 1; grid-row: 1; }
+  .sp-asl-table td.sp-as-num { grid-column: 2; grid-row: 1; }
+  .sp-asl-issues-cell { grid-column: 1 / -1; }
+  .sp-asl-mobile-line { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-sm); grid-column: 1 / -1; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+  .sp-asl-mobile-line > span + span::before { content: "·"; margin-right: var(--sp-space-sm); }
+  .sp-asl-child { margin: 0 var(--sp-space-md) var(--sp-space-xs); border-left: 3px solid var(--sp-border); background: var(--sp-bg-page); border-radius: 0 4px 4px 0; }
+  .sp-asl-matched { border-left-color: var(--sp-accent); }
+  .sp-asl-child > td, .sp-asl-more-row > td { background: transparent; }
+  .sp-asl-child > td:first-child { padding-left: 0; box-shadow: none; }
+  .sp-asl-more-row { padding-top: 0; }
+  .sp-asl-more-row > td { padding-left: 0; }
+  .sp-asl-more-row--sm { display: grid; }
+  .sp-asl-js.sp-asl-folded > .sp-asl-more-row { display: none; }
+  .sp-asl-js:not(.sp-asl-all) > .sp-asl-beyond-sm { display: none; }
+  .sp-asl-more-lg { display: none; }
+  .sp-asl-more-sm { display: inline; }
+}
+
+/* Session page: the Issues, Subagents and Connections tables; on a phone each row is a short list. */
+.sp-asd-table td { vertical-align: top; }
+.sp-asd-threads { display: flex; flex-wrap: wrap; gap: 4px; }
+.sp-asd-thread { display: inline-flex; padding: 0 6px; border-radius: 4px; background: var(--sp-bg-page); font-size: var(--sp-font-size-xs); overflow-wrap: anywhere; }
+.sp-asd-note { margin: 0 0 var(--sp-space-sm); }
+.sp-asd-hint { margin-bottom: var(--sp-space-md); }
+@media (max-width: 768px) {
+  .sp-asd-table, .sp-asd-table tbody, .sp-asd-table tr, .sp-asd-table td { display: block; }
+  .sp-asd-table thead { display: none; }
+  .sp-asd-table tr { padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border); }
+  .sp-asd-table td { display: flex; justify-content: space-between; gap: var(--sp-space-md); padding: 2px 0; border: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+  .sp-asd-table td::before { content: attr(data-label); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); text-align: left; flex: none; }
+  .sp-asd-table td.sp-asd-main { display: block; text-align: left; font-weight: 500; }
+  .sp-asd-table td.sp-asd-main::before { content: none; }
+}

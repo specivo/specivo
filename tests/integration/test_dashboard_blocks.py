@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_session import AgentSessionMark
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.lookups import IssueStatus
@@ -30,6 +31,7 @@ from specivo.models.member import Member
 from specivo.models.relation import IssueRelation
 from specivo.models.time_entry import ActiveTimer, TimeEntry, TimeEntryActivity
 from specivo.models.user import User
+from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
@@ -123,6 +125,15 @@ async def _session(db: AsyncSession, user: User, issue: Issue | None, *, idle: t
     )
     db.add(row)
     await db.flush()
+    if issue is not None:
+        db.add(
+            AgentSessionMark(
+                agent_session_id=row.id, issue_id=issue.id, first_marked_at=row.started_at, last_marked_at=now - idle
+            )
+        )
+        await db.flush()
+    # The dashboard lists the agent sessions read model: the window's "connection only" row, linked by the mark.
+    await AgentWorkSessionService().rebuild_window(db, row.id)
     return row
 
 
@@ -258,6 +269,8 @@ async def test_an_ended_session_is_not_working_now(client: AsyncClient, db_sessi
     w.public_issue.assigned_to_id = w.alice.id
     ended = await _session(db_session, w.alice, w.public_issue)
     ended.ended_at = utcnow()
+    await db_session.flush()
+    await AgentWorkSessionService().rebuild_window(db_session, ended.id)
     await db_session.commit()
     block = _block(await _get(client, w.alice), "dash-agents")
     assert 'data-testid="dash-agents-empty"' in block
