@@ -66,6 +66,11 @@ async def test_same_numbers_as_the_issue_list(
         ]
     )
     await db_session.commit()
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+
+    # The ingest rebuilds the read model: the subagent thread becomes a member on the issue.
+    await AgentWorkSessionService().rebuild(db_session, w.agent.id, "asr-live")
+    await db_session.commit()
     mine = (await _detail(client, world))["work_activity"]
     resp = await client.get(f"/api/v1/issues/{w.pub.display_key}/agent-sessions/", headers=_auth(w.manager))
     assert resp.status_code == 200, resp.text

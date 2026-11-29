@@ -81,6 +81,11 @@ async def test_work_activity_numbers(client: AsyncClient, db_session: AsyncSessi
         ]
     )
     await db_session.commit()
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+
+    # The ingest rebuilds the read model: the subagent thread becomes a member on the issue.
+    await AgentWorkSessionService().rebuild(db_session, w.agent.id, "aaa-live")
+    await db_session.commit()
     resp = await client.get(_url(w.pub.display_key), headers=_auth(w.manager))
     assert resp.status_code == 200, resp.text
     work = resp.json()["items"][0]["work_activity"]

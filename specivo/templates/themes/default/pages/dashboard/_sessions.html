@@ -34,8 +34,8 @@
         {% endif %}
       </div>
       <div class="sp-dash-session-time">
-        <span>{% trans when=s.started_at | timeago(tz, 'relative') %}Started {{ when }}{% endtrans %}</span>
-        <span class="sp-dash-text-success">{% trans when=s.last_activity_at | timeago(tz, 'relative') %}Last active {{ when }}{% endtrans %}</span>
+        {% if s.started_at %}<span>{% trans when=s.started_at | timeago(tz, 'relative') %}Started {{ when }}{% endtrans %}</span>{% endif %}
+        {% if s.last_activity_at %}<span class="sp-dash-text-success">{% trans when=s.last_activity_at | timeago(tz, 'relative') %}Last active {{ when }}{% endtrans %}</span>{% endif %}
       </div>
     </li>
     {% endfor %}

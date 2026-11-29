@@ -271,8 +271,9 @@ class ActiveSessionView:
     is_service_account: bool
     client_name: str | None
     client_version: str | None
-    started_at: datetime
-    last_activity_at: datetime
+    #: First and last work the viewer may see (the visible links of the tree); ``None`` without any.
+    started_at: datetime | None
+    last_activity_at: datetime | None
     issue_key: str | None = None
     issue_subject: str | None = None
     status_name: str | None = None
@@ -303,13 +304,57 @@ def _agent_accounts(scope: DashboardScope) -> Any:
     return select(User.id).where(User.is_service_account.is_(True), member)
 
 
-def _link_visible(scope: DashboardScope) -> ColumnElement[bool]:
-    """A link of the read model the viewer may see: in a project they reach, to an issue they may see (or none)."""
+def _link_visible(scope: DashboardScope, link: Any = AgentWorkSessionIssue) -> ColumnElement[bool]:
+    """A link of the read model the viewer may see: in a project they reach, to an issue they may see (or none).
+
+    *link* is ``AgentWorkSessionIssue`` or an alias of it.
+    """
     if scope.is_admin:
         return true()
     return and_(
-        AgentWorkSessionIssue.project_id.in_(scope.project_ids),
-        or_(AgentWorkSessionIssue.issue_id.is_(None), AgentWorkSessionIssue.issue_id.in_(scope.visible_issue_ids())),
+        link.project_id.in_(scope.project_ids),
+        or_(link.issue_id.is_(None), link.issue_id.in_(scope.visible_issue_ids())),
+    )
+
+
+def _active_view(
+    scope: DashboardScope,
+    row: AgentWorkSession,
+    login: str,
+    display_name: str | None,
+    is_sa: bool,
+    children: int | None,
+    has_own_link: bool,
+    first_seen: datetime | None,
+    last_seen: datetime | None,
+) -> ActiveSessionView:
+    """One active session as the dashboard shows it, under the session page's rules.
+
+    A root the viewer sees only for its visible members (a stub: no visible
+    link of its own) shows nothing of its own: no client, version or tool
+    (``agent_work_session_reads.own_fields``). The times shown are the first
+    and last evidence of the tree's visible links, never the row's own
+    columns, which include hidden work; an administrator falls back to the
+    row's times when the tree has no link.
+    """
+    from specivo.services.agent_work_session_reads import own_fields
+
+    # As on the session page, owning the session is no exemption: only an administrator sees every link.
+    sees_all = scope.is_admin
+    own = own_fields(row, stub=not (has_own_link or sees_all))
+    started, last = first_seen, last_seen
+    if sees_all and (started is None or last is None):
+        started, last = row.started_at, row.tree_last_activity_at
+    return ActiveSessionView(
+        id=row.id,
+        user_id=row.user_id,
+        account=login if is_sa else (display_name or login),
+        is_service_account=bool(is_sa),
+        client_name=own.client_name or own.tool_slug,
+        client_version=own.client_version if own.client_name else None,
+        started_at=started,
+        last_activity_at=last,
+        subagents=int(children or 0),
     )
 
 
@@ -363,9 +408,23 @@ async def active_sessions(
         )
         .scalar_subquery()
     )
+    tree_links = aliased(AgentWorkSessionIssue, name="dash_tree_link")
+    tree_visible = [tree_links.root_id == root.id, _link_visible(scope, tree_links)]
+    first_seen = select(func.min(tree_links.first_at)).where(*tree_visible).scalar_subquery()
+    last_seen = select(func.max(tree_links.last_at)).where(*tree_visible).scalar_subquery()
+    own_link = exists().where(AgentWorkSessionIssue.work_session_id == root.id, _link_visible(scope)).label("own_link")
     rows = (
         await session.execute(
-            select(root, User.login, User.display_name, User.is_service_account, visible_children)
+            select(
+                root,
+                User.login,
+                User.display_name,
+                User.is_service_account,
+                visible_children,
+                own_link,
+                first_seen,
+                last_seen,
+            )
             .join(User, User.id == root.user_id)
             .where(*conditions)
             .order_by(root.tree_last_activity_at.desc(), root.id.desc())
@@ -373,18 +432,8 @@ async def active_sessions(
         )
     ).all()
     views = [
-        ActiveSessionView(
-            id=s.id,
-            user_id=s.user_id,
-            account=login if is_sa else (display_name or login),
-            is_service_account=bool(is_sa),
-            client_name=s.client_name or s.tool_slug,
-            client_version=s.client_version if s.client_name else None,
-            started_at=s.started_at,
-            last_activity_at=s.tree_last_activity_at,
-            subagents=int(children or 0),
-        )
-        for s, login, display_name, is_sa, children in rows
+        _active_view(scope, s, login, display_name, is_sa, children, has_own, first, last)
+        for s, login, display_name, is_sa, children, has_own, first, last in rows
     ]
     issue_rows = (
         await session.execute(

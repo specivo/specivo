@@ -60,8 +60,11 @@
 .sp-agent-cost { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-md); border-radius: 6px; background: var(--sp-bg-page); }
 .sp-agent-cost-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .sp-agent-cost-value { font-weight: 600; color: var(--sp-text-primary); font-variant-numeric: tabular-nums; }
-.sp-agent-children { list-style: none; margin: 0; padding: 0 0 0 var(--sp-space-lg); border-left: 2px solid var(--sp-border); display: flex; flex-direction: column; gap: var(--sp-space-xs); }
-.sp-agent-child { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-md); font-size: var(--sp-font-size-sm); }
+/* The members of a block that worked on this issue (the session page's table, stacked below 768 px),
+   then one line for the tree's other members. */
+.sp-agent-members { display: flex; flex-direction: column; gap: var(--sp-space-xs); min-width: 0; border-left: 2px solid var(--sp-border); padding-left: var(--sp-space-md); }
+.sp-agent-members .sp-asd-table { margin: 0; }
+.sp-agent-others { margin: 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-agent-block-foot { font-size: var(--sp-font-size-sm); }
 
 /* Issue > Agents tab: the two sources of a block, the audit steps ("In Specivo") and the reporter's work

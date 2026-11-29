@@ -92,6 +92,11 @@ async def test_same_numbers_as_the_issue_agents_tab(
         ]
     )
     await db_session.commit()
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+
+    # The ingest rebuilds the read model: the subagent thread becomes a member on the issue.
+    await AgentWorkSessionService().rebuild(db_session, w.agent.id, "asp-live")
+    await db_session.commit()
     html = await _page(client, world)
     assert 'data-testid="as-activity"' in html
     assert f'id="agent-activity-{w.ws_live.id}"' in html

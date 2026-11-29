@@ -40,6 +40,16 @@ def _cookie(user: User) -> dict[str, str]:
     return {"access_token": _make_access_token(user, get_settings())}
 
 
+async def _rebuild(db: AsyncSession, world: TimelineWorld) -> None:
+    """Rebuild the read model of the world's client sessions, as the ingest of new activity does."""
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+
+    low = world.w.p.key[:-1].lower()
+    for external in (f"{low}-live", f"{low}-sub"):
+        await AgentWorkSessionService().rebuild(db, world.w.agent.id, external)
+    await db.commit()
+
+
 async def _tab(client: AsyncClient, world: TimelineWorld, user: User | None = None) -> str:
     w = world.w
     resp = await client.get(
@@ -54,7 +64,8 @@ async def test_block_without_activity_is_unchanged(client: AsyncClient, world: T
     assert 'data-testid="agent-block"' in html
     assert 'data-testid="agent-activity"' not in html
     assert 'data-testid="agent-steps"' not in html
-    assert html.count('data-testid="as-timeline-row"') == 7
+    # The steps on this issue or on none: whoami and create_issue; not Q's, not the one naming Q's issue.
+    assert html.count('data-testid="as-timeline-row"') == 2
 
 
 async def test_counts_level(client: AsyncClient, db_session: AsyncSession, world: TimelineWorld) -> None:
@@ -73,11 +84,12 @@ async def test_counts_level(client: AsyncClient, db_session: AsyncSession, world
         )
     )
     await db_session.commit()
+    await _rebuild(db_session, world)
     html = await _tab(client, world)
     # Two sections, the steps unchanged in the first.
     assert 'data-testid="agent-steps"' in html
     assert "In Specivo" in html
-    assert html.count('data-testid="as-timeline-row"') == 7
+    assert html.count('data-testid="as-timeline-row"') == 2
     assert "On the agent's machine" in html
     assert "reported by the ai-usage reporter" in html
     assert html.count('data-testid="activity-chip"') >= 2
@@ -116,6 +128,7 @@ async def test_names_level_lists_commands_servers_and_files(
         )
     )
     await db_session.commit()
+    await _rebuild(db_session, world)
     html = await _tab(client, world)
     assert 'data-testid="activity-commands"' in html
     assert ">pytest</code>" in html and ">git commit</code>" in html
@@ -143,6 +156,7 @@ async def test_commits_level(client: AsyncClient, db_session: AsyncSession, worl
         )
     )
     await db_session.commit()
+    await _rebuild(db_session, world)
     html = await _tab(client, world)
     assert 'data-testid="activity-commit"' in html
     assert ">0123456789</code>" in html
@@ -178,6 +192,7 @@ async def test_names_and_subjects_are_escaped_text(
         )
     )
     await db_session.commit()
+    await _rebuild(db_session, world)
     html = await _tab(client, world)
     for raw in ("<img src=x", "<script>", "<svg", "<b>x</b>"):
         assert raw not in html
@@ -193,6 +208,7 @@ async def test_reader_with_own_visibility_sees_no_activity(
 ) -> None:
     db_session.add(activity(await entry_of(db_session, "aaw-live"), lines_added=5))
     await db_session.commit()
+    await _rebuild(db_session, world)
     html = await _tab(client, world, world.dev)
     assert 'data-testid="agent-block"' in html
     assert 'data-testid="agent-activity"' not in html
@@ -239,6 +255,7 @@ async def test_query_count_does_not_grow_with_rows_threads_or_days(
     sub = await entry_of(db_session, "aaw-sub")
     db_session.add(activity(live, level="names", details={"commands": [{"name": "make", "count": 1, "failed": 0}]}))
     await db_session.commit()
+    await _rebuild(db_session, world)
     few, html_few = await _count(client, db_session, url, cookies)
     assert 'data-testid="agent-activity"' in html_few
 
@@ -258,6 +275,7 @@ async def test_query_count_does_not_grow_with_rows_threads_or_days(
     rows.append(activity(sub, thread="z", thread_kind="subagent"))
     db_session.add_all(rows)
     await db_session.commit()
+    await _rebuild(db_session, world)
     many, html_many = await _count(client, db_session, url, cookies)
     assert html_many.count('data-testid="activity-thread"') == 5
     # Several threads: each opens to its own numbers, and a thread over several days to a row per day.

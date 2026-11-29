@@ -1,9 +1,10 @@
-"""AgentTimelineService.activity_for: the reporter's work activity joined to an issue's session blocks.
+"""AgentTimelineService.activity_for: the reporter's work activity of a block's members on the issue.
 
 On the timeline world (``tests/integration/agent_timeline_world.py``): the
-block of ``pub`` is rooted at ``old`` with the run ``live``/``hermes`` and the
-subagent ``sub``; usage on ``live`` matches by client session id, usage on
-``hidden`` (issue ``priv``) by time overlap.
+block of ``pub`` is the tree of ``ws_root`` with its child session
+``ws_live`` (usage on ``pub`` by client session id); ``ws_hidden`` is a
+"connection only" session on ``priv``. The read model is rebuilt after new
+activity rows, as the ingest does, so new subagent threads become members.
 """
 
 from __future__ import annotations
@@ -36,6 +37,10 @@ async def world(db_session: AsyncSession):
 
 
 async def _page(db: AsyncSession, user, w, issue, sub: bool = False):
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+
+    await AgentWorkSessionService().rebuild(db, w.agent.id, w.live.external_session_id)
+    await db.commit()
     return await _svc.page(db, user, w.p, issue, include_subtree=sub, with_cost=False)
 
 
@@ -76,7 +81,7 @@ async def test_rows_join_the_block_by_client_session_id(db_session: AsyncSession
     await db_session.commit()
     page = await _page(db_session, w.manager, w, w.pub)
     [block] = page.blocks
-    act = page.activities[block.root.key]
+    act = page.activities[block.id]
     totals = act.totals
     assert totals.rows == 3
     assert {c.category: (c.count, c.seconds) for c in totals.categories} == {
@@ -93,7 +98,7 @@ async def test_rows_join_the_block_by_client_session_id(db_session: AsyncSession
     assert [d.usage_date for d in main.days] == [yesterday, live.usage_date]
     assert subagent.thread_kind == "subagent"
     assert [s.category for s in act.timeline] == ["edit", "read", "test"]
-    # The axis covers the block from its root's start, which is older than the spans.
+    # The axis covers the block's work on the issue and every span.
     assert act.axis_start <= act.timeline[0].start
     assert act.axis_end >= act.timeline[-1].end
 
@@ -113,8 +118,8 @@ async def test_rows_of_usage_without_a_session_id_join_no_block(db_session: Asyn
     await db_session.commit()
     page = await _page(db_session, w.manager, w, w.priv)
     # No time overlap: the session whose time covers the entry gets neither its activity nor its cost.
-    assert all(block.root.key not in page.activities for block in page.blocks)
-    assert all(block.root.key not in (page.costs or {}) for block in page.blocks)
+    assert all(block.id not in page.activities for block in page.blocks)
+    assert all(block.id not in (page.costs or {}) for block in page.blocks)
 
 
 async def test_excluded_entries_leave_their_activity_out(db_session: AsyncSession, world: TimelineWorld) -> None:
@@ -166,10 +171,13 @@ async def test_rows_of_a_hidden_sub_issue_do_not_count(db_session: AsyncSession,
     await db_session.commit()
     clear_role_cache(db_session)
 
-    manager_page = await _page(db_session, w.manager, w, w.pub)
-    assert manager_page.activities[manager_page.blocks[0].root.key].totals.lines_added == 101
-    lead_page = await _page(db_session, lead, w, w.pub)
-    assert lead_page.activities[lead_page.blocks[0].root.key].totals.lines_added == 1
+    manager_page = await _page(db_session, w.manager, w, w.pub, sub=True)
+    assert manager_page.activities[manager_page.blocks[0].id].totals.lines_added == 101
+    # Without the sub-issues, only the rows anchored on the issue itself.
+    page = await _page(db_session, w.manager, w, w.pub)
+    assert page.activities[page.blocks[0].id].totals.lines_added == 1
+    lead_page = await _page(db_session, lead, w, w.pub, sub=True)
+    assert lead_page.activities[lead_page.blocks[0].id].totals.lines_added == 1
 
 
 async def test_rows_past_the_bound_mark_the_block_truncated(
@@ -179,14 +187,15 @@ async def test_rows_past_the_bound_mark_the_block_truncated(
 
     w = world.w
     live = await entry_of(db_session, "ata-live")
-    # The run has two session rows (MCP and webhook) with this client id: each row is still read once.
-    db_session.add_all([activity(live, lines_added=1), activity(live, thread="t2", lines_added=2)])
+    db_session.add_all(
+        [activity(live, lines_added=1), activity(live, thread="t2", thread_kind="subagent", lines_added=2)]
+    )
     await db_session.commit()
     page = await _page(db_session, w.manager, w, w.pub)
-    act = page.activities[page.blocks[0].root.key]
+    act = page.activities[page.blocks[0].id]
     assert (act.totals.rows, act.truncated) == (2, False)
 
     monkeypatch.setattr(timeline_module, "MAX_ACTIVITY_ROWS", 1)
     page = await _page(db_session, w.manager, w, w.pub)
-    act = page.activities[page.blocks[0].root.key]
+    act = page.activities[page.blocks[0].id]
     assert (act.totals.rows, act.truncated) == (1, True)

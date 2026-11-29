@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_session import AgentWorkSessionIssue
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.auth_service import _make_access_token
@@ -866,6 +867,14 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         f"/api/v1{base}{sub.id}/events/",
         f"/api/v1{base}{child.main.id}/",
         f"/api/v1{base}{child.main.id}/events/",
+        # The issue Agents tab of the subagent's and the child session's issues, web and REST.
+        f"/partials/issues/{tw.issues[1].display_key}/agents/",
+        f"/issue/{tw.issues[1].display_key}/agents/",
+        f"/partials/issues/{tw.issues[0].display_key}/agents/",
+        f"/api/v1/issues/{tw.issues[1].display_key}/agent-sessions/",
+        f"/api/v1/issues/{tw.issues[0].display_key}/agent-sessions/",
+        # The dashboard's "Agents working now".
+        "/",
     ]
     for url in pages:
         resp = await client.get(url, cookies=cookies)
@@ -882,3 +891,54 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     # The manager, who sees the private issue, gets the parent's own work back.
     manager = await client.get(f"{base}{parent.main.id}/", cookies=_cookie(tw.manager))
     assert "asx-outline-parent" in manager.text and "outline_secret_step" in manager.text
+
+
+async def test_the_dashboard_shows_a_stub_as_an_outline_only(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    """Agents working now: a root seen only for its visible members names no client and shows their times only."""
+    from specivo.services import dashboard_service as dash
+    from specivo.services.api_key_service import ApiKeyService
+    from tests.integration.agent_session_world import rebuild_read_model
+
+    key, _raw = await ApiKeyService().create_key(session=db_session, user_id=tw.agent.id, name="asx-dash")
+    now = utcnow()
+    db_session.add(
+        AgentSession(
+            api_key_id=key.id,
+            user_id=tw.agent.id,
+            client_type="mcp",
+            client_name="dash-secret-client",
+            client_version="3.3",
+            external_session_id="asx-dash-parent",
+            started_at=now - timedelta(days=3),
+            last_activity_at=now,
+        )
+    )
+    await db_session.flush()
+    parent = await client_session(
+        db_session, tw, "asx-dash-parent", main_issues=[tw.secret], subagents=[(thread_id(77), tw.issues[1])], ago=1
+    )
+    await rebuild_read_model(db_session, tw.agent, ["asx-dash-parent"])
+    sub = parent.subagents[thread_id(77)]
+    await db_session.refresh(parent.main)
+    await db_session.commit()
+
+    lead_views, _total = await dash.active_sessions(db_session, await dash.load_scope(db_session, tw.lead))
+    view = next(v for v in lead_views if v.id == parent.main.id)
+    assert view.client_name is None and view.client_version is None
+    # The times are the visible links' (the subagent's), never the row's own start three days ago.
+    links = (
+        (await db_session.execute(select(AgentWorkSessionIssue).where(AgentWorkSessionIssue.work_session_id == sub.id)))
+        .scalars()
+        .all()
+    )
+    assert view.started_at == min(link.first_at for link in links)
+    assert view.last_activity_at == max(link.last_at for link in links)
+    assert view.started_at > now - timedelta(days=1)
+    html = (await client.get("/", cookies=_cookie(tw.lead))).text
+    assert 'data-testid="dash-session"' in html and "dash-secret-client" not in html
+
+    manager_views, _total = await dash.active_sessions(db_session, await dash.load_scope(db_session, tw.manager))
+    view = next(v for v in manager_views if v.id == parent.main.id)
+    assert view.client_name == "dash-secret-client"

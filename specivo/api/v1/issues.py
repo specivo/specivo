@@ -33,7 +33,12 @@ from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
-from specivo.schemas.agent_session import AgentSessionCostOut, IssueAgentSessionOut, work_activity_out
+from specivo.schemas.agent_session import (
+    AgentSessionCostOut,
+    IssueAgentMemberOut,
+    IssueAgentSessionOut,
+    work_activity_out,
+)
 from specivo.schemas.ai_usage import IssueAgentTimeOut
 from specivo.schemas.attachment import AttachmentOut
 from specivo.schemas.bulk import BulkDeleteRequest, BulkResult, BulkUpdateRequest
@@ -64,7 +69,13 @@ from specivo.schemas.watcher import WatcherOut
 from specivo.schemas.workflow import AllowedStatusesOut
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, metadata_value_names
 from specivo.services.agent_time_service import AgentTimeService
-from specivo.services.agent_timeline_service import BLOCKS_PER_PAGE, AgentBlock, AgentPage, AgentTimelineService
+from specivo.services.agent_timeline_service import (
+    BLOCKS_PER_PAGE,
+    AgentBlock,
+    AgentPage,
+    AgentTimelineService,
+    IssueMember,
+)
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
 from specivo.services.comment_service import CommentService
@@ -709,13 +720,34 @@ async def get_issue_development(
     return await development_for_issue(db, issue.id, kinds=kinds, offset=offset, limit=limit)
 
 
+def _agent_member_out(page: AgentPage, member: IssueMember) -> IssueAgentMemberOut:
+    own = member.own
+    thread_key = member.thread_key
+    work = page.work.get(thread_key) if thread_key is not None else None
+    client_key = member.client_key
+    measured = page.measured.get(client_key) if client_key is not None and member.kind != "subagent" else None
+    return IssueAgentMemberOut(
+        id=member.id,
+        kind=member.kind,
+        agent_type=own.agent_type,
+        thread=own.thread,
+        state=member.state(),
+        first_at=member.first_at,
+        last_at=member.last_at,
+        step_count=member.step_count,
+        wall_seconds=measured.wall_seconds if measured is not None and measured.measured else None,
+        active_seconds=measured.active_seconds if measured is not None and measured.measured else None,
+        about_seconds=work.span_seconds if work is not None and member.kind == "subagent" else None,
+        tool_runs=work.runs if work is not None and work.rows else None,
+        files_changed=work.files_changed if work is not None and work.rows else None,
+    )
+
+
 def _agent_session_out(page: AgentPage, block: AgentBlock) -> IssueAgentSessionOut:
-    """One block of an issue's agent sessions as the REST list returns it."""
-    root = block.root
-    primary = root.primary
-    counters = page.counters[root.key]
-    account = page.users.get(primary.user_id)
-    cost = (page.costs or {}).get(root.key)
+    """One block of an issue's agent sessions as the REST list returns it (the session page's visibility rules)."""
+    counters = page.counters.get(block.id)
+    own = block.own
+    cost = (page.costs or {}).get(block.id)
     cost_out = None
     if cost is not None:
         spend = cost.marginal.total if cost.marginal is not None else None
@@ -728,27 +760,33 @@ def _agent_session_out(page: AgentPage, block: AgentBlock) -> IssueAgentSessionO
             api_equivalent=MoneyOut.from_money(api) if api is not None else None,
             profiles=cost.profiles,
             unattended=cost.unattended,
+            truncated=cost.truncated,
         )
     return IssueAgentSessionOut(
-        id=primary.id,
-        session_ids=sorted(root.ids),
-        user_id=primary.user_id,
-        user_login=account.login if account else "",
-        service_account=bool(account and account.is_service_account),
-        client_name=primary.client_name,
-        client_version=primary.client_version,
-        client_types=sorted({row.client_type for row in root.rows if row.client_type}),
-        external_session_id=primary.external_session_id,
-        started_at=root.started_at,
-        last_activity_at=root.last_activity_at,
-        ended_at=root.ended_at,
-        state=_agent_timeline.state_of(root, counters),
-        tool_calls=counters.tool_calls,
-        approvals_requested=counters.approvals_requested,
-        approvals_resolved=counters.approvals_resolved,
-        children=[child.primary.id for child in block.child_nodes()],
+        id=block.id,
+        session_id=block.id,
+        stub=block.stub,
+        session_ids=sorted(block.window_ids),
+        user_id=block.root.user_id,
+        user_login=block.account.login,
+        service_account=block.account.is_service_account,
+        client_name=own.client_name,
+        client_version=own.client_version,
+        client_types=sorted(block.client_types),
+        external_session_id=own.external_session_id,
+        started_at=block.first_at,
+        last_activity_at=block.last_at,
+        ended_at=block.ended_at,
+        state=block.state(counters),
+        tool_calls=counters.tool_calls if counters else 0,
+        approvals_requested=counters.approvals_requested if counters else 0,
+        approvals_resolved=counters.approvals_resolved if counters else {},
+        children=[m.id for m in block.members if not m.is_root],
+        members=[_agent_member_out(page, m) for m in block.members],
+        members_total=block.member_total,
+        other_members=block.other_members,
         cost=cost_out,
-        work_activity=work_activity_out(page.activities.get(root.key)),
+        work_activity=work_activity_out(page.activities.get(block.id)),
     )
 
 
@@ -809,19 +847,22 @@ async def list_issue_agent_sessions(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[IssueAgentSessionOut]:
-    """The agent sessions that worked on the issue, one per lineage root, most recently active first.
+    """The agent session trees that worked on the issue, newest work on the issue first.
 
-    A session belongs to the issue when it is on the issue (or, with ``sub``,
-    on a visible sub-issue) or its client session id is on a usage entry of
-    the issue; its parents and subagents join it, flattened to one level
-    (``children``). Rows of one account with the same client session id (the
-    MCP and webhook halves of one run) are one session. ``cost`` sums the
-    session's AI usage in the project that the caller may read.
-    ``work_activity`` is what the ai-usage reporter said the agent did on its
-    own machine (tool runs by kind, files, tests, a labelled timeline, one
-    entry per thread and, at the levels that carry them, commands, MCP
-    servers, file paths and commits), from activity anchored to usage entries
-    the caller may read under the AI usage rules; absent when there is none.
+    A tree belongs to the issue when one of its members (the main session, a
+    subagent or a child client session) has a link with role ``worked`` to the
+    issue (or, with ``sub``, to a visible sub-issue) that the caller may see:
+    reporter usage or work activity there, or an issue mark of its
+    connection. ``members`` are those members, with their time, work and
+    steps on the issue; ``other_members`` counts the tree's other members the
+    caller could see on the session page. The visibility rules are the
+    session page's: a root seen only for its members (``stub``) returns none
+    of its own fields, and a subagent of such a root no client session time.
+    ``tool_calls`` and the approvals count the steps of the members'
+    connections that name the issue or no issue. ``cost`` is the usage of the
+    members' client sessions **on the issue** (``cost_scope: "issue"``) that
+    the caller may read; ``work_activity`` the reporter's summary of the
+    members' work anchored on the issue.
 
     An issue the caller cannot see is 404; without ``manage_project`` in its
     project (or an administrator) the answer is 403, as for the project's
