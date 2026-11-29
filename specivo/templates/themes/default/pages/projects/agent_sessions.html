@@ -130,8 +130,8 @@
           </div>
         </td>
         <td class="sp-asl-issues-cell">{{ issue_chips(s.issues) }}</td>
-        <td class="sp-as-hide-md sp-as-nowrap">{{ s.started_at | localdt(user.timezone) }}</td>
-        <td class="sp-as-hide-md sp-as-nowrap">{{ s.last_activity_at | timeago(user.timezone) }}</td>
+        <td class="sp-as-hide-md sp-as-nowrap">{% if s.started_at %}{{ s.started_at | localdt(user.timezone) }}{% else %}–{% endif %}</td>
+        <td class="sp-as-hide-md sp-as-nowrap">{% if s.last_activity_at %}{{ s.last_activity_at | timeago(user.timezone) }}{% else %}–{% endif %}</td>
         <td class="sp-as-num">{{ measured(s.measured) }}</td>
         <td class="sp-as-hide-md">{{ work_cell(s.work) }}</td>
         <td class="sp-as-num sp-as-hide-md" data-testid="as-steps">{% if s.steps_counted %}{% if s.url %}<a href="{{ base }}{{ s.url }}#as-steps">{{ s.steps }}</a>{% else %}{{ s.steps }}{% endif %}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
@@ -140,7 +140,7 @@
           {% else %}<span class="sp-text-muted">–</span>{% endif %}
         </td>
         <td class="sp-asl-mobile-line">
-          <span><span class="sp-visually-hidden">{% trans %}Last activity{% endtrans %}: </span>{{ s.last_activity_at | timeago(user.timezone) }}</span>
+          {% if s.last_activity_at %}<span><span class="sp-visually-hidden">{% trans %}Last activity{% endtrans %}: </span>{{ s.last_activity_at | timeago(user.timezone) }}</span>{% endif %}
           {% if s.work %}<span>{% trans count=s.work.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}</span>{% endif %}
           {% if s.steps_counted %}<span>{% trans count=s.steps %}{{ count }} step{% pluralize %}{{ count }} steps{% endtrans %}</span>{% endif %}
           {% if s.spend %}<span>{{ s.spend }}</span>{% endif %}

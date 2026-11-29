@@ -305,16 +305,16 @@ class Tree:
 
     @property
     def _shown(self) -> list[Member]:
-        # Times come from members with a visible link: a stub's own times are not the reader's to see.
-        return [member for member in self.members if member.links] or self.members
+        # Times come from members with a visible link only: a stub's own times are not the reader's to see.
+        return [member for member in self.members if member.links]
 
     @property
-    def last_activity_at(self) -> datetime:
-        return max(member.last_activity_at for member in self._shown)
+    def last_activity_at(self) -> datetime | None:
+        return max((member.last_activity_at for member in self._shown), default=None)
 
     @property
-    def started_at(self) -> datetime:
-        return min(member.started_at for member in self._shown)
+    def started_at(self) -> datetime | None:
+        return min((member.started_at for member in self._shown), default=None)
 
 
 @dataclass
@@ -695,6 +695,58 @@ async def times_below(
     return (first, last) if first is not None and last is not None else None
 
 
+@dataclass
+class SessionScope:
+    """What one session page (web or REST) may show of row *row*, decided once for both.
+
+    ``stub``: *row* has no visible link of its own, so it shows nothing of its
+    own (:func:`own_fields`), only its visible descendants' ``times``.
+    ``main_stub``: the main row of its client session has none (a subagent of
+    a stub), so its client, connections and steps are not shown either.
+    ``connections`` is empty in both cases.
+    """
+
+    link_visible: ColumnElement[bool]
+    row: AgentWorkSession
+    main: AgentWorkSession
+    links: dict[int, list[LinkView]]
+    stub: bool
+    main_stub: bool
+    connections: list[ConnectionView]
+    times: tuple[datetime, datetime] | None
+
+    @property
+    def own(self) -> OwnFields:
+        return own_fields(self.row, stub=self.stub, main_stub=self.main_stub)
+
+    @property
+    def main_own(self) -> OwnFields:
+        return own_fields(self.main, stub=self.stub or self.main_stub)
+
+    @property
+    def shows_own_work(self) -> bool:
+        """Time, usage, activity and steps of the client session may be shown."""
+        return not self.stub and not self.main_stub
+
+
+async def session_scope(
+    session: AsyncSession,
+    project: Project,
+    viewer: User,
+    row: AgentWorkSession,
+    extra_link_ids: Iterable[int] = (),
+) -> SessionScope:
+    """The :class:`SessionScope` of *row* for *viewer*; *extra_link_ids* adds rows whose links are read too."""
+    link_visible = await visible_link_clause(session, viewer, project)
+    main = await main_row_of(session, row)
+    links = await links_of(session, link_visible, [row.id, main.id, *extra_link_ids])
+    stub = not links.get(row.id)
+    main_stub = not links.get(main.id)
+    connections = [] if stub or main_stub else await connections_of(session, main, viewer, project)
+    times = await times_below(session, link_visible, row) if stub else None
+    return SessionScope(link_visible, row, main, links, stub, main_stub, connections, times)
+
+
 @dataclass(frozen=True)
 class OwnFields:
     """What only a row itself knows: blank for a stub, which the reader sees only as an outline.
@@ -711,15 +763,22 @@ class OwnFields:
     parent_external_session_id: str | None
 
 
-def own_fields(row: AgentWorkSession, *, stub: bool) -> OwnFields:
-    """*row*'s own fields, or none of them for a *stub* (a row without a visible link of its own)."""
+def own_fields(row: AgentWorkSession, *, stub: bool, main_stub: bool = False) -> OwnFields:
+    """*row*'s own fields, or none of them for a *stub* (a row without a visible link of its own).
+
+    *main_stub*: *row* is a subagent whose main row is a stub; the client,
+    tool and client session id it shares with that row are the stub's, so
+    they are left out too.
+    """
     if stub:
         return OwnFields(None, None, None, None, None, None, None)
+    # A subagent shares its client, tool and client session id with its main row: the stub's, if that is one.
+    shared = main_stub and row.thread_kind == THREAD_SUBAGENT
     return OwnFields(
-        client_name=row.client_name,
-        client_version=row.client_version,
-        tool_slug=row.tool_slug,
-        external_session_id=row.external_session_id,
+        client_name=None if shared else row.client_name,
+        client_version=None if shared else row.client_version,
+        tool_slug=None if shared else row.tool_slug,
+        external_session_id=None if shared else row.external_session_id,
         agent_type=row.agent_type,
         thread=row.thread if row.thread_kind == THREAD_SUBAGENT else None,
         parent_external_session_id=row.parent_external_session_id,
@@ -1077,6 +1136,8 @@ __all__ = [
     "links_of",
     "list_for_project",
     "main_row_of",
+    "SessionScope",
+    "session_scope",
     "OwnFields",
     "own_fields",
     "measured_by_session",

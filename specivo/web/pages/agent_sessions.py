@@ -473,15 +473,9 @@ def _pager(total: int, paging: Paging, page_url: str, partial_url: str, prefix: 
 
 
 async def window_ids_of(db: AsyncSession, user: User, project: Project, row: AgentWorkSession) -> list[int]:
-    """The connection windows whose steps a session's timeline shows: those of its client session's main row.
-
-    None for a main row the reader sees only as a stub (no visible link of its own).
-    """
-    main = await reads.main_row_of(db, row)
-    link_visible = await reads.visible_link_clause(db, user, project)
-    if not await reads.links_of(db, link_visible, [main.id]):
-        return []
-    return [c.id for c in await reads.connections_of(db, main, user, project)]
+    """The connection windows whose steps a session's timeline shows (:func:`reads.session_scope`)."""
+    scope = await reads.session_scope(db, project, user, row)
+    return [c.id for c in scope.connections] if scope.shows_own_work else []
 
 
 async def timeline_context(
@@ -741,19 +735,19 @@ async def agent_session_detail(
     row = await _managed_row(request, db, user, project, session_id)
     is_subagent = row.thread_kind == THREAD_SUBAGENT
     connection_only = row.identity == IDENTITY_CONNECTION
-    main = await reads.main_row_of(db, row)
-    link_visible = await reads.visible_link_clause(db, user, project)
     children, child_total = ([], 0) if is_subagent else await reads.children_of(db, project, user, row)
-    links = await reads.links_of(db, link_visible, [row.id, main.id, *(c.id for c in children)])
-    # A stub (a row shown only for its visible children) shows nothing of its own: no client, connections,
-    # steps, time, usage or work. A subagent of a stub main row does not name the main row's client either.
-    stub = not links.get(row.id)
-    main_own = reads.own_fields(main, stub=not links.get(main.id))
-    connections = [] if stub or not links.get(main.id) else await reads.connections_of(db, main, user, project)
+    # One decision for web and REST (reads.session_scope): a stub shows nothing of its own, and a subagent
+    # of a stub main row shows nothing of the main row's client, connections, steps, time or usage.
+    scope = await reads.session_scope(db, project, user, row, [c.id for c in children])
+    main, links, stub = scope.main, scope.links, scope.stub
+    main_own = scope.main_own
+    connections = scope.connections
     window_ids = [c.id for c in connections]
-    stub_times = await reads.times_below(db, link_visible, row) if stub else None
+    stub_times = scope.times
 
-    agent_time = None if is_subagent or stub else await _agent_time.for_session(db, user, project, main)
+    agent_time = (
+        None if is_subagent or not scope.shows_own_work else await _agent_time.for_session(db, user, project, main)
+    )
     activity = (
         None
         if stub
@@ -790,7 +784,7 @@ async def agent_session_detail(
             }
         )
     own = reads.Member(row=row, links=links.get(row.id, []))
-    own_fields = reads.own_fields(row, stub=stub)
+    own_fields = scope.own
     own_thread = reads.thread_key_of(row)
     issues_members = [(row, own.links)] + ([] if is_subagent else [(c, links.get(c.id, [])) for c in children])
 
@@ -805,7 +799,7 @@ async def agent_session_detail(
         extra={"agent_session_ids": window_ids},
     )
     timeline = None
-    if not is_subagent and not stub:
+    if not is_subagent and scope.shows_own_work:
         timeline = await timeline_context(db, user, project, row.id, window_ids, section_paging(page, per_page))
     return get_templates().TemplateResponse(
         request,
@@ -819,7 +813,7 @@ async def agent_session_detail(
                 "id": row.id,
                 **(await _account(db, row.user_id)),
                 "kind": "subagent" if is_subagent else ("connection" if connection_only else "main"),
-                "client": "" if stub else (_client_label(main) if main_own.client_name else ""),
+                "client": _own_client(main_own) if main_own.client_name else "",
                 "tool": "" if stub else (main_own.tool_slug or ""),
                 "client_type": connections[0].client_type if connections else "",
                 "external_session_id": "" if stub else (main_own.external_session_id or ""),
@@ -844,7 +838,7 @@ async def agent_session_detail(
             "connections": connections,
             "timeline": timeline,
             "usage": None
-            if is_subagent or connection_only or stub
+            if is_subagent or connection_only or not scope.shows_own_work
             else await usage_context(db, user, project, row.id, main, section_paging(usage_page, usage_per_page)),
             "activity": activity_context(activity, labels, agent_time),
             "agent_time": agent_time_view(agent_time, visible) if agent_time else None,
@@ -891,11 +885,11 @@ async def agent_session_usage(
 ) -> Response:
     """One page of the session's AI usage alone, for the session page's in-place paging. Needs manage_project."""
     row = await _managed_row(request, db, user, project, session_id)
-    main = await reads.main_row_of(db, row)
-    link_visible = await reads.visible_link_clause(db, user, project)
-    if not await reads.links_of(db, link_visible, [main.id]):
+    scope = await reads.session_scope(db, project, user, row)
+    if not scope.shows_own_work:
         # A stub's usage is its own work: not shown (as on its page).
         raise HTTPException(status_code=404, detail="Agent session not found")
+    main = scope.main
     return get_templates().TemplateResponse(
         request,
         "pages/agent_sessions/_usage.html",

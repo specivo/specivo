@@ -129,7 +129,7 @@ def _member_out(
     login: str | None = None,
     parent_shown: bool = True,
     parent_named: bool = True,
-    times: tuple[datetime, datetime] | None = None,
+    times: tuple[datetime | None, datetime | None] | None = None,
 ) -> AgentSessionOut:
     """*member* as the API shows it.
 
@@ -142,7 +142,8 @@ def _member_out(
     """
     row = member.row
     stub = not member.links
-    own = reads.own_fields(row, stub=stub)
+    # A subagent shares its client session id with its main row (its parent): hidden when that is a stub.
+    own = reads.own_fields(row, stub=stub, main_stub=member.is_subagent and not parent_named)
     worked = [link for link in member.issue_links() if link.role == "worked"]
     # A stub never falls back to its own times: its visible descendants', or none.
     started, last = (times or (None, None)) if stub else (member.started_at, member.last_activity_at)
@@ -296,13 +297,11 @@ async def get_agent_session(
     """
     project, row = await _managed_session(db, project_key, session_id, current_user, request)
     is_subagent = row.thread_kind == "subagent"
-    main = await reads.main_row_of(db, row)
-    link_visible = await reads.visible_link_clause(db, current_user, project)
-    links = await reads.links_of(db, link_visible, [row.id])
-    member = reads.Member(row=row, links=links.get(row.id, []))
-    # A stub (shown only for its visible children) shows nothing of its own connections, time, usage or work.
-    stub = not member.links
-    connections = [] if stub else await reads.connections_of(db, main, current_user, project)
+    # One decision for web and REST (reads.session_scope).
+    scope = await reads.session_scope(db, project, current_user, row)
+    main, link_visible, stub = scope.main, scope.link_visible, scope.stub
+    member = reads.Member(row=row, links=scope.links.get(row.id, []))
+    connections = scope.connections
     activity = (
         None
         if stub
@@ -310,12 +309,16 @@ async def get_agent_session(
             db, current_user, project, main, thread=row.thread if is_subagent else None
         )
     )
-    agent_time = None if is_subagent or stub else await _agent_time.for_session(db, current_user, project, main)
+    agent_time = (
+        None
+        if is_subagent or not scope.shows_own_work
+        else await _agent_time.for_session(db, current_user, project, main)
+    )
     labels = await _timeline.session_issue_labels(db, current_user, activity, agent_time.by_issue if agent_time else ())
     issue_keys = {iid: key for iid, (key, _subject) in labels.items()}
     visible = VisibleActivity.of(activity, labels)
     usage_total = 0
-    if not is_subagent and not stub:
+    if not is_subagent and scope.shows_own_work:
         _entries, usage_total = await session_entries(db, current_user, main, limit=1, project=project)
     await _audit.log_resource_viewed(
         db,
@@ -329,7 +332,7 @@ async def get_agent_session(
     )
     parent_shown = bool(row.parent_id and await reads.visible_row_ids(db, project, current_user, [row.parent_id]))
     parent_named = bool(parent_shown and row.parent_id and (await reads.links_of(db, link_visible, [row.parent_id])))
-    times = await reads.times_below(db, link_visible, row) if stub else None
+    times = scope.times
     item = _member_out(member, parent_shown=parent_shown, parent_named=parent_named, times=times)
     data = item.model_dump(exclude={"children"})
     data["client_type"] = connections[0].client_type if connections else None
@@ -379,11 +382,9 @@ async def list_agent_session_events(
     session's calls in other projects are not.
     """
     project, row = await _managed_session(db, project_key, session_id, current_user, request)
-    main = await reads.main_row_of(db, row)
-    windows = [c.id for c in await reads.connections_of(db, main, current_user, project)]
-    link_visible = await reads.visible_link_clause(db, current_user, project)
-    if not (await reads.links_of(db, link_visible, [main.id])):
-        windows = []  # a stub: shown only for its visible children, its own steps are not
+    scope = await reads.session_scope(db, project, current_user, row)
+    # A stub's own steps (and those of a subagent's stub main row) are not shown.
+    windows = [c.id for c in scope.connections] if scope.shows_own_work else []
     hidden = await reads.hidden_steps_clause(db, current_user)
     items, total = await _audit.list_events(
         db,

@@ -785,3 +785,100 @@ async def test_a_middle_stub_shows_its_descendants_times(
         assert body["external_session_id"] is None and body["tool"] is None
     top_page = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{top.main.id}/", tw.lead)
     assert "claude-code" not in top_page
+
+
+async def test_every_path_shows_a_stub_as_an_outline_only(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    """A viewer who sees a session only as the parent of visible work gets nothing of it, on any web or REST path."""
+    from specivo.services.api_key_service import ApiKeyService
+    from tests.integration.agent_session_world import rebuild_read_model
+
+    key, _raw = await ApiKeyService().create_key(session=db_session, user_id=tw.agent.id, name="asx-outline")
+    now = utcnow()
+    window = AgentSession(
+        api_key_id=key.id,
+        user_id=tw.agent.id,
+        client_type="mcp",
+        client_name="outline-client",
+        client_version="7.7",
+        external_session_id="asx-outline-parent",
+        started_at=now - timedelta(days=40),
+        last_activity_at=now - timedelta(days=40),
+        tool_call_count=9,
+    )
+    db_session.add(window)
+    await db_session.flush()
+    db_session.add(
+        bounded_log(
+            {
+                "event_type": "issue_listed",
+                "user_id": tw.agent.id,
+                "project_id": tw.p.id,
+                "agent_session_id": window.id,
+                "details": {"tool": "outline_secret_step", "source": "mcp", "project_key": tw.p.key},
+                "created_at": now - timedelta(minutes=1),
+            }
+        )
+    )
+    # The main thread worked on the private issue only; one subagent and a child session on visible ones.
+    parent = await client_session(
+        db_session,
+        tw,
+        "asx-outline-parent",
+        main_issues=[tw.secret],
+        subagents=[(thread_id(91), tw.issues[1])],
+        agent_type="outline-reviewer",
+    )
+    child = await client_session(
+        db_session, tw, "asx-outline-child", main_issues=[tw.issues[0]], parent="asx-outline-parent"
+    )
+    await rebuild_read_model(db_session, tw.agent, ["asx-outline-parent", "asx-outline-child"])
+    for row in (parent.main,):
+        await db_session.refresh(row)
+        row.started_at = now - timedelta(days=40)
+    await db_session.commit()
+    sub = parent.subagents[thread_id(91)]
+    hidden_values = [
+        "asx-outline-parent",
+        "outline-client",
+        "outline_secret_step",
+        f'data-window-id="{window.id}"',
+        tw.secret.display_key,
+        tw.secret.subject,
+        (now - timedelta(days=40)).date().isoformat(),
+    ]
+    cookies = _cookie(tw.lead)
+    base = f"/projects/{tw.p.key}/agent-sessions/"
+    pages = [
+        base,
+        f"{base}{parent.main.id}/",
+        f"{base}{parent.main.id}/timeline/",
+        f"{base}{sub.id}/",
+        f"{base}{sub.id}/timeline/",
+        f"{base}{child.main.id}/",
+        f"{base}{child.main.id}/timeline/",
+        f"{base}{child.main.id}/usage/",
+        f"/api/v1{base}",
+        f"/api/v1{base}{parent.main.id}/",
+        f"/api/v1{base}{parent.main.id}/events/",
+        f"/api/v1{base}{sub.id}/",
+        f"/api/v1{base}{sub.id}/events/",
+        f"/api/v1{base}{child.main.id}/",
+        f"/api/v1{base}{child.main.id}/events/",
+    ]
+    for url in pages:
+        resp = await client.get(url, cookies=cookies)
+        assert resp.status_code == 200, (url, resp.status_code)
+        for value in hidden_values:
+            assert value not in resp.text, (url, value)
+    # The stub's and its subagent's usage are its own work: not there.
+    for url in (f"{base}{parent.main.id}/usage/", f"{base}{sub.id}/usage/"):
+        assert (await client.get(url, cookies=cookies)).status_code == 404, url
+    # The subagent itself is visible and names itself; its parent's client and connections stay hidden.
+    sub_api = (await client.get(f"/api/v1{base}{sub.id}/", cookies=cookies)).json()
+    assert sub_api["agent_type"] == "outline-reviewer"
+    assert sub_api["connections"] == [] and sub_api["client_type"] is None and sub_api["tool_call_count"] == 0
+    # The manager, who sees the private issue, gets the parent's own work back.
+    manager = await client.get(f"{base}{parent.main.id}/", cookies=_cookie(tw.manager))
+    assert "asx-outline-parent" in manager.text and "outline_secret_step" in manager.text
