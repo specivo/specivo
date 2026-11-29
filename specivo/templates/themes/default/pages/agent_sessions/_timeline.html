@@ -34,7 +34,7 @@
   <p class="sp-text-muted-xs sp-as-steps-note" data-testid="as-steps-contested">{% trans count=t.contested %}{{ count }} step could not be assigned to a subagent.{% pluralize %}{{ count }} steps could not be assigned to a subagent.{% endtrans %}</p>
   {% endif %}
   {% if t.no_timeline %}
-  <p class="sp-text-muted-xs sp-as-steps-note" data-testid="as-steps-no-timeline">{% trans %}All steps of the connection are shown here. Subagents were not reported.{% endtrans %}</p>
+  <p class="sp-text-muted-xs sp-as-steps-note" data-testid="as-steps-no-timeline">{% if t.no_timeline_subagents %}{% trans %}All steps of the connection are shown here. The reporter sent no timeline, so steps cannot be assigned to subagents.{% endtrans %}{% else %}{% trans %}All steps of the connection are shown here. Subagents were not reported.{% endtrans %}{% endif %}</p>
   {% endif %}
   {% if t.truncated and (t.filters or t.subagent) %}
   <p class="sp-text-muted-xs sp-as-steps-note" data-testid="as-steps-truncated">{% trans count=t.read_limit %}Threads are assigned over the newest {{ count }} steps only.{% endtrans %}</p>
@@ -58,7 +58,7 @@
         <td class="sp-as-nowrap">{{ r.created_at | localdt(user.timezone) }}</td>
         {% if t.show_threads %}
         <td data-testid="as-step-thread" data-thread-kind="{{ r.thread.kind }}">
-          {%- if r.thread.kind == "unassigned" %}<span class="sp-text-muted" title="{{ _('No single thread was active at that moment, or several were and the step names no issue only one of them worked on') }}">{% trans %}Unassigned{% endtrans %}</span>
+          {%- if r.thread.kind == "unassigned" %}<span class="sp-text-muted" title="{{ _('Not assigned to a thread you can see') }}">{% trans %}Unassigned{% endtrans %}</span>
           {%- elif r.thread.kind == "main" %}{% trans %}Main{% endtrans %}
           {%- else %}<a href="{{ base }}{{ r.thread.url }}">{{ member_name(r.thread) }}</a>{% endif -%}
         </td>

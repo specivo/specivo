@@ -56,6 +56,16 @@ def test_a_call_while_the_main_thread_waits_for_a_foreground_subagent_is_the_sub
     assert (main.thread, main.basis) == (None, BASIS_THREAD_TIME)
 
 
+def test_a_call_at_the_start_of_a_wait_is_the_subagents_even_on_the_same_issue() -> None:
+    # The slack of the main thread's work just before the wait reaches into it: the wait says it is not main's.
+    main = timeline(None, [seg(0, 100, "edit"), seg(100, 400, "subagent")], issues=[11])
+    sub = timeline("s1", [seg(101, 110)], issues=[11])
+    result = assign_step(step(1, 102, (11,)), [main, sub])
+    assert (result.thread, result.basis, result.contested) == ("s1", BASIS_THREAD_TIME, False)
+    # Before the wait, within the main thread's own work, both still compete.
+    assert assign_step(step(2, 99, (11,)), [main, timeline("s1", [seg(95, 110)], issues=[11])]).contested
+
+
 def test_the_wait_segment_alone_covers_nothing() -> None:
     result = assign_step(step(1, 250), [MAIN_WAITS])
     assert (result.thread, result.basis, result.contested) == (None, BASIS_CONNECTION, False)

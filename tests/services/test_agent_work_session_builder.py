@@ -986,6 +986,16 @@ async def test_a_session_without_activity_rows_counts_every_step_on_the_parent(
     assert (await _links(db_session, rows[None]))[world.issues[0].id].step_count == 1
 
 
+async def test_a_session_without_a_connection_counts_no_steps(db_session: AsyncSession, world: World) -> None:
+    await _subagent_session(db_session, world)
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    # Specivo saw no step of it, and cannot say it made none: shown as "–", not 0.
+    assert {r.steps_basis for r in rows.values()} == {"none"} and {r.step_count for r in rows.values()} == {0}
+
+
 async def test_a_step_on_an_issue_no_thread_worked_on_adds_a_touched_link(
     db_session: AsyncSession, world: World
 ) -> None:
@@ -1035,7 +1045,7 @@ async def test_only_the_newest_steps_are_read(
     await _svc.rebuild(db_session, world.agent.id, SESSION)
 
     rows = await _rows(db_session, world.agent)
-    assert rows["s1"].step_count == 3
+    assert rows["s1"].step_count == 3 and rows["s1"].steps_truncated and rows[None].steps_truncated
     assert (await _links(db_session, rows["s1"]))[world.issues[0].id].step_count == 3
 
 

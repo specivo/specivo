@@ -171,6 +171,7 @@ def _member_out(
         last_activity_at=last,
         ended_at=None if stub else row.ended_at,
         step_count=member.step_count,
+        steps_truncated=row.steps_truncated and not member.main_stub,
         issue_id=worked[0].issue_id if worked else None,
         issues=_issues_out(member),
     )

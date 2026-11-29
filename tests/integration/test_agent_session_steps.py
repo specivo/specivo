@@ -353,6 +353,9 @@ async def test_a_parent_without_a_visible_subagent_names_no_thread(
     assert "whoami" in html
     assert 'data-testid="as-thread-filter"' not in html and 'data-thread-kind="' not in html
     assert "could not be assigned to a subagent" not in html
+    # A hand-typed filter does not apply where no filter is shown.
+    url = f"/projects/{tw.p.key}/agent-sessions/{built.main.id}/timeline/"
+    assert "whoami" in await _get(client, url, tw.lead, thread="main")
 
 
 async def test_a_session_without_a_timeline_says_so(client: AsyncClient, db_session: AsyncSession) -> None:

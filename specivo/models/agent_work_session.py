@@ -196,6 +196,8 @@ class AgentWorkSession(Base, TimestampMixin):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     step_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     steps_basis: Mapped[str] = mapped_column(String(12), nullable=False, default="none", server_default="none")
+    #: The connections hold more steps than a rebuild reads (``STEP_READ_LIMIT``): the counts are of the newest.
+    steps_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     child_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     projection_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
 
@@ -231,6 +233,8 @@ class AgentWorkSessionConnection(Base):
     )
     match: Mapped[str] = mapped_column(String(10), nullable=False)
     evidence: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0, server_default="0")
+    #: Matched to several client sessions: only its steps within this session's own span are this session's.
+    shared: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 
 
 class AgentWorkSessionIssue(Base):

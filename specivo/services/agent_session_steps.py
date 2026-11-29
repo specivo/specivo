@@ -47,12 +47,9 @@ from specivo.services.agent_step_attribution import (
     threads_of,
 )
 
-#: Every string anywhere in an audit row's details; those shaped like an issue key are resolved.
-_DETAIL_STRINGS = '$.** ? (@.type() == "string")'
-#: The numbers under the detail keys that hold issue ids (``issue_id``, ``issue``, ``issue_ids``, ``issues``).
-_DETAIL_ISSUE_IDS = '$.keyvalue() ? (@.key like_regex "^issue(_id|_ids|s)?$").value.** ? (@.type() == "number")'
-#: An issue key (``ACME-12``, also ``issue:ACME-12``), upper-cased: the project key and the number.
-_ISSUE_KEY_RE = "^(?:ISSUE:)?([A-Z][A-Z0-9_]*)-([0-9]{1,9})$"
+# The shapes an audit row names an issue in are those of ``names_issue_clause``: a step counts on a link
+# exactly when the reader's hidden-step rule sees the issue it names.
+from specivo.services.agent_work_session_reads import _DETAIL_ISSUE_IDS, _DETAIL_STRINGS, _ISSUE_KEY_RE
 
 
 def named_issues_column() -> Any:
@@ -247,6 +244,13 @@ async def read_threads(session: AsyncSession, user_id: int, external_session_id:
 FILTER_ALL = "all"
 FILTER_MAIN = "main"
 FILTER_UNASSIGNED = "unassigned"
+#: A subagent's filter is its thread behind this prefix, so a thread id can never read as one of the above.
+_THREAD_PREFIX = "thread:"
+
+
+def thread_filter(thread: str) -> str:
+    """The filter value of subagent *thread*."""
+    return f"{_THREAD_PREFIX}{thread}"
 
 
 @dataclass(frozen=True)
@@ -268,7 +272,8 @@ class StepsPage:
     total: int
     #: Every step of the session's windows under the conditions.
     all_total: int
-    #: Steps several threads might have made, left on the parent (of the newest ``STEP_READ_LIMIT``).
+    #: Steps several threads might have made, left on the parent (of the newest ``STEP_READ_LIMIT``; counted only
+    #: with a filter or when the reader sees a subagent).
     contested: int
     #: Some thread reported a timeline, so steps were assigned by time.
     timeline: bool
@@ -301,7 +306,7 @@ def _keeps(thread_filter: str, shown: tuple[str | None, bool]) -> bool:
         return assigned and thread is None
     if thread_filter == FILTER_UNASSIGNED:
         return not assigned
-    return assigned and thread == thread_filter
+    return assigned and thread is not None and thread_filter == f"{_THREAD_PREFIX}{thread}"
 
 
 async def steps_page(
@@ -321,16 +326,28 @@ async def steps_page(
     steps (``None``: a connection only session, every step unassigned).
     *visible*: the threads the reader may see (``None`` the main thread).
     *thread_filter*: :data:`FILTER_ALL`, :data:`FILTER_MAIN`,
-    :data:`FILTER_UNASSIGNED` or a subagent's thread. A fixed number of
-    queries: the threads (two), the newest rows for the assignment and the
-    page's rows. *offset* past the end gives an empty page.
+    :data:`FILTER_UNASSIGNED` or :func:`thread_filter`. A fixed number of
+    queries: the threads (two), the newest rows for the assignment (with a
+    filter, or when the reader sees a subagent, for the contested count; else
+    only the count) and the page's rows. *offset* past the end gives an empty page.
     """
     from specivo.services.agent_step_attribution import assign_step, assign_steps, has_timeline
 
     if windows.empty:
         return StepsPage([], 0, 0, 0, False)
     threads = await read_threads(session, *client) if client is not None else []
-    light, all_total = await read_step_rows(session, windows, conditions)
+    # Every row is assigned only when a filter or the contested note needs it: one step's assignment depends
+    # on that step alone, so the page's rows are assigned by themselves otherwise.
+    if thread_filter != FILTER_ALL or len(visible) > 1:
+        light, all_total = await read_step_rows(session, windows, conditions)
+    else:
+        light = []
+        all_total = int(
+            await session.scalar(
+                select(func.count()).select_from(SecurityAuditLog).where(windows.clause(), *conditions)
+            )
+            or 0
+        )
     assignments = assign_steps(light, threads)
     contested = sum(1 for a in assignments.values() if a.contested)
     if thread_filter == FILTER_ALL:
@@ -388,12 +405,12 @@ class StepSource:
     def filter_of(self, value: str | None) -> str:
         """The thread filter *value* names: ``main``, ``unassigned``, a visible subagent's row id, else all."""
         if self.fixed is not None:
-            return self.fixed
+            return thread_filter(self.fixed)
         if value in (FILTER_MAIN, FILTER_UNASSIGNED):
             return value
         for thread, row in self.threads.items():
             if thread is not None and value == str(row.id):
-                return thread
+                return thread_filter(thread)
         return FILTER_ALL
 
     def row_of(self, thread: str | None) -> AgentWorkSession:

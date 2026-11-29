@@ -75,6 +75,7 @@ from specivo.models.issue import Issue
 from specivo.services.agent_session_steps import read_step_rows, step_windows
 from specivo.services.agent_step_attribution import (
     BASIS_CONNECTION,
+    BASIS_NONE,
     UNASSIGNED,
     StepRow,
     StepTally,
@@ -547,7 +548,7 @@ class AgentWorkSessionService:
             for m in marks
         }
         # Every step of the window is this row's: without reporter data no thread can be told apart.
-        rows, _total = await read_step_rows(session, step_windows([(window.id, False)], None, None))
+        rows, total = await read_step_rows(session, step_windows([(window.id, False)], None, None))
         counts = count_steps(rows, {row.id: UNASSIGNED for row in rows})
         steps = {(project_id, issue_id): tally for (_t, project_id, issue_id), tally in counts.by_link.items()}
         started_at = min([window.started_at, *(link.first_at for link in wanted.values())])
@@ -567,7 +568,7 @@ class AgentWorkSessionService:
                         work_session_id=row.id, agent_session_id=window.id, match=MATCH_ORIGIN, evidence=0
                     )
                 )
-        self._refresh_row(row, window, started_at, last_activity_at, counts.by_thread.get(None, 0))
+        self._refresh_row(row, window, started_at, last_activity_at, counts.by_thread.get(None, 0), total > len(rows))
 
         await self._replace_window_links(session, row, wanted, steps)
         await session.flush()
@@ -589,6 +590,7 @@ class AgentWorkSessionService:
         started_at: datetime,
         last_activity_at: datetime,
         step_count: int,
+        steps_truncated: bool,
     ) -> None:
         """Set the fields of *row* that come from *window*, touching only those that changed."""
         wanted = {
@@ -605,6 +607,7 @@ class AgentWorkSessionService:
             "child_count": 0,
             "step_count": step_count,
             "steps_basis": BASIS_CONNECTION,
+            "steps_truncated": steps_truncated,
             "projection_version": PROJECTION_VERSION,
         }
         for name, value in wanted.items():
@@ -831,7 +834,15 @@ class _ClientSessionRebuild:
             await self._finish()
             return None
 
-        apply_steps(plan, await self._steps(plan, windows))
+        if windows:
+            rows_read, total = await self._steps(plan, windows)
+            apply_steps(plan, rows_read)
+            for planned in (plan.main, *plan.subagents.values()):
+                planned.steps_truncated = total > len(rows_read)
+        else:
+            # No connection: Specivo saw no step of this session, and cannot say it made none.
+            for planned in (plan.main, *plan.subagents.values()):
+                planned.steps_basis = BASIS_NONE
 
         if main is None and origin_rows:
             # The oldest "connection only" row of a declaring window becomes the main row, in place.
@@ -1302,14 +1313,13 @@ class _ClientSessionRebuild:
         )
         return [MarkSource(*row) for row in result.all()]
 
-    async def _steps(self, plan: SessionPlan, windows: list[WindowSource]) -> list[StepRow]:
-        """The newest audit rows of the session's windows (one read, none without a window).
+    async def _steps(self, plan: SessionPlan, windows: list[WindowSource]) -> tuple[list[StepRow], int]:
+        """The newest audit rows of the session's windows and how many there are (one read).
 
         A window shared with other client sessions gives only its rows within this session's own span.
         """
         scope = step_windows([(w.id, w.shared) for w in windows], plan.main.started_at, plan.main.last_activity_at)
-        rows, _total = await read_step_rows(self.db, scope)
-        return rows
+        return await read_step_rows(self.db, scope)
 
     # -- writes ----------------------------------------------------------------------
 
@@ -1369,6 +1379,7 @@ class _ClientSessionRebuild:
             "parent_external_session_id": wanted.parent_external_session_id,
             "step_count": wanted.step_count,
             "steps_basis": wanted.steps_basis,
+            "steps_truncated": wanted.steps_truncated,
             "projection_version": PROJECTION_VERSION,
         }
 
@@ -1580,9 +1591,10 @@ class _ClientSessionRebuild:
         Returns the windows whose ``marks`` connection was removed: they may
         need their "connection only" row back.
         """
-        wanted: dict[int, tuple[str, int]] = {wid: (MATCH_DECLARED, 0) for wid in plan.declared_windows}
+        wanted: dict[int, tuple[str, int, bool]] = {wid: (MATCH_DECLARED, 0, False) for wid in plan.declared_windows}
         for wid, match in matched.items():
-            wanted.setdefault(wid, (MATCH_MARKS, min(match.evidence(self.external), _MAX_EVIDENCE)))
+            evidence = min(match.evidence(self.external), _MAX_EVIDENCE)
+            wanted.setdefault(wid, (MATCH_MARKS, evidence, len(match.sessions) > 1))
         have: set[int] = set()
         lost: list[int] = []
         for connection in existing:
@@ -1597,8 +1609,8 @@ class _ClientSessionRebuild:
                 continue
             have.add(connection.agent_session_id)
             # A converted "connection only" row's ``origin`` connection becomes the window's match here.
-            if (connection.match, connection.evidence) != target:
-                connection.match, connection.evidence = target
+            if (connection.match, connection.evidence, connection.shared) != target:
+                connection.match, connection.evidence, connection.shared = target
                 self.changed = True
         missing = sorted(set(wanted) - have)
         if missing:
@@ -1609,6 +1621,7 @@ class _ClientSessionRebuild:
                         "agent_session_id": window,
                         "match": wanted[window][0],
                         "evidence": wanted[window][1],
+                        "shared": wanted[window][2],
                     }
                     for window in missing
                 ]
@@ -1619,7 +1632,11 @@ class _ClientSessionRebuild:
                         AgentWorkSessionConnection.work_session_id,
                         AgentWorkSessionConnection.agent_session_id,
                     ],
-                    set_={"match": stmt.excluded.match, "evidence": stmt.excluded.evidence},
+                    set_={
+                        "match": stmt.excluded.match,
+                        "evidence": stmt.excluded.evidence,
+                        "shared": stmt.excluded.shared,
+                    },
                 )
             )
             self.changed = True

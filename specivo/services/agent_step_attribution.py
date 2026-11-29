@@ -7,8 +7,9 @@ after the fact, from the threads' reported timelines (work activity):
 
 - the threads whose timeline covers the row's time, within
   :data:`STEP_SLACK`, are its candidates. A main thread's ``subagent``
-  segments are waits for a subagent and do not count as cover: the call
-  there is the subagent's;
+  segments are waits for a subagent and do not count as cover; a step
+  inside such a wait (without slack) is not the main thread's at all, even
+  when the slack of its neighbouring work reaches it;
 - exactly one candidate: that thread (``thread_time``);
 - several: the one candidate, if exactly one, that worked on the issue the
   row names (``thread_time``);
@@ -16,7 +17,8 @@ after the fact, from the threads' reported timelines (work activity):
   several threads might have made, a subagent among them, is ``contested``.
 
 The rebuild uses :func:`assign_steps` for the stored step counts and the
-session page for its list of steps, so both always agree on the same rows.
+session page for its list of steps: on the same rows and the same timelines
+(as of the last rebuild) both give the same answer.
 """
 
 from __future__ import annotations
@@ -67,11 +69,20 @@ class ThreadTimeline:
     spans: tuple[tuple[datetime, datetime], ...]
     #: The issues the thread worked on (its ``worked`` links): what tells parallel threads apart.
     issues: frozenset[int] = frozenset()
+    #: A main thread's waits for a subagent, sorted and merged, not widened.
+    waits: tuple[tuple[datetime, datetime], ...] = ()
     _starts: tuple[datetime, ...] = field(default=(), repr=False, compare=False)
+    _wait_starts: tuple[datetime, ...] = field(default=(), repr=False, compare=False)
 
     def covers(self, at: datetime) -> bool:
+        if self._waiting(at):
+            return False
         index = bisect_right(self._starts, at) - 1
         return index >= 0 and self.spans[index][1] >= at
+
+    def _waiting(self, at: datetime) -> bool:
+        index = bisect_right(self._wait_starts, at) - 1
+        return index >= 0 and self.waits[index][1] >= at
 
 
 @dataclass(frozen=True)
@@ -99,25 +110,35 @@ def timeline(
 ) -> ThreadTimeline:
     """The :class:`ThreadTimeline` of *thread* from its timeline segments ``(start, end, category)``.
 
-    A main thread's waits for a subagent (category ``subagent``) are left out.
+    A main thread's waits for a subagent (category ``subagent``) are not
+    cover; they are kept apart, and a step inside one is never the main thread's.
     """
-    widened = sorted(
-        (start - STEP_SLACK, end + STEP_SLACK)
-        for start, end, category in segments
-        if not (thread is None and category == WAIT_CATEGORY) and start <= end
+    work: list[tuple[datetime, datetime]] = []
+    waiting: list[tuple[datetime, datetime]] = []
+    for start, end, category in segments:
+        if thread is None and category == WAIT_CATEGORY:
+            waiting.append((start, end))
+        else:
+            work.append((start - STEP_SLACK, end + STEP_SLACK))
+    merged, waits = _merge(work), _merge(waiting)
+    return ThreadTimeline(
+        thread=thread,
+        spans=merged,
+        issues=frozenset(issues),
+        waits=waits,
+        _starts=tuple(start for start, _end in merged),
+        _wait_starts=tuple(start for start, _end in waits),
     )
+
+
+def _merge(spans: Iterable[tuple[datetime, datetime]]) -> tuple[tuple[datetime, datetime], ...]:
     merged: list[tuple[datetime, datetime]] = []
-    for start, end in widened:
+    for start, end in sorted(s for s in spans if s[0] <= s[1]):
         if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:
             merged.append((start, end))
-    return ThreadTimeline(
-        thread=thread,
-        spans=tuple(merged),
-        issues=frozenset(issues),
-        _starts=tuple(start for start, _end in merged),
-    )
+    return tuple(merged)
 
 
 def _instant(value: Any) -> datetime | None:

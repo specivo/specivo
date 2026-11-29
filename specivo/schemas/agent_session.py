@@ -72,6 +72,9 @@ class AgentSessionOut(BaseModel):
         ),
     )
     step_count: int = Field(0, description="Specivo steps over the issues the caller can see")
+    steps_truncated: bool = Field(
+        False, description="The connections hold more steps than are counted: the count is of the newest 5,000"
+    )
     issue_id: int | None = Field(None, description="The most recently worked visible issue; use issues")
     issues: list[AgentSessionIssueOut] = Field(default_factory=list)
     child_count: int = Field(0, description="Visible subagents (all rows below a parent)")

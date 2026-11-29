@@ -183,6 +183,7 @@ class RowPlan:
     parent_external_session_id: str | None = None
     step_count: int = 0
     steps_basis: str = BASIS_CONNECTION
+    steps_truncated: bool = False
 
 
 @dataclass

@@ -57,7 +57,6 @@ from specivo.models.agent_work_activity import AgentWorkActivity
 from specivo.models.agent_work_session import (
     IDENTITY_CONNECTION,
     IDENTITY_REPORTER,
-    MATCH_MARKS,
     ROLE_WORKED,
     THREAD_SUBAGENT,
     AgentWorkSession,
@@ -840,28 +839,28 @@ async def connections_of(
 
     ``tool_call_count`` is each window's steps the reader sees in *project* (:func:`steps_per_window`).
     """
-    other = aliased(AgentWorkSessionConnection, name="other_match")
-    shared = (
-        select(func.count())
-        .select_from(other)
-        .where(other.agent_session_id == AgentSession.id, other.match == MATCH_MARKS)
-        .correlate(AgentSession)
-        .scalar_subquery()
-    )
     rows = (
         await session.execute(
             select(
                 AgentSession,
                 AgentWorkSessionConnection.match,
                 AgentWorkSessionConnection.evidence,
-                (shared > 1).label("shared"),
+                # Written by the rebuild that matched the window, as it restricted the counts by it.
+                AgentWorkSessionConnection.shared,
             )
             .join(AgentWorkSessionConnection, AgentWorkSessionConnection.agent_session_id == AgentSession.id)
             .where(AgentWorkSessionConnection.work_session_id == main_row.id)
             .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
         )
     ).all()
-    steps = await steps_per_window(session, viewer, project, [window.id for window, _m, _e, _s in rows])
+    from specivo.services.agent_session_steps import step_windows
+
+    windows = step_windows(
+        [(window.id, bool(is_shared)) for window, _m, _e, is_shared in rows],
+        main_row.started_at,
+        main_row.last_activity_at,
+    )
+    steps = await steps_per_window(session, viewer, project, windows)
     return [
         ConnectionView(
             id=window.id,
@@ -874,7 +873,7 @@ async def connections_of(
             last_activity_at=window.last_activity_at,
             ended_at=window.ended_at,
             tool_call_count=steps.get(window.id, 0),
-            shared=bool(is_shared) and match == MATCH_MARKS,
+            shared=bool(is_shared),
         )
         for window, match, evidence, is_shared in rows
     ]
@@ -892,25 +891,23 @@ async def sessions_of_window(session: AsyncSession, window_id: int) -> list[int]
 
 
 async def steps_per_window(
-    session: AsyncSession, viewer: User, project: Project, window_ids: Sequence[int]
+    session: AsyncSession, viewer: User, project: Project, windows: StepWindows
 ) -> dict[int, int]:
-    """The steps of each window the reader sees in *project* (one grouped query).
+    """The steps of each window of *windows* the reader sees in *project* (one grouped query).
 
     Counted as the steps timeline lists them: this project's audit rows and
     the project-less rows of project-free tools, without the rows that name
-    an issue the reader cannot see. Not the windows' live call counters,
-    which also count calls on hidden issues and in other projects.
+    an issue the reader cannot see, and of a shared window only those within
+    the session's span. Not the windows' live call counters, which also count
+    calls on hidden issues and in other projects.
     """
     from specivo.models.security_audit import SecurityAuditLog
     from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
     from specivo.services.security_audit_service import project_rows_clause
 
-    if not window_ids:
+    if windows.empty:
         return {}
-    where = [
-        SecurityAuditLog.agent_session_id.in_(list(window_ids)),
-        project_rows_clause(project.id, PROJECT_FREE_TOOLS, None),
-    ]
+    where = [windows.clause(), project_rows_clause(project.id, PROJECT_FREE_TOOLS, None)]
     hidden = await hidden_steps_clause(session, viewer)
     if hidden is not None:
         where.append(hidden)

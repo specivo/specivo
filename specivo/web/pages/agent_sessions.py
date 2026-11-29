@@ -263,6 +263,7 @@ async def _tree_rows(
                     ),
                     "steps": member.step_count,
                     "steps_counted": member.steps_shown,
+                    "steps_truncated": member.row.steps_truncated,
                     "matched": member.matched,
                 }
             )
@@ -288,6 +289,7 @@ async def _tree_rows(
                 "work": _work_cell(by_session.get(key) if key else None),
                 "steps": tree.step_count,
                 "steps_counted": root.steps_basis != "none",
+                "steps_truncated": root.steps_truncated,
                 "usage_entries": session_usage.entries if session_usage else 0,
                 "spend": _spend_label(session_usage),
                 "children": children,
@@ -509,7 +511,8 @@ async def timeline_context(
     conditions = [project_rows_clause(project.id, PROJECT_FREE_TOOLS, None)]
     if hidden is not None:
         conditions.append(hidden)
-    chosen = source.filter_of(thread)
+    # A filter applies only where the reader can see it: with a subagent to tell apart (or a subagent's page).
+    chosen = source.filter_of(thread) if len(source.threads) > 1 or source.fixed is not None else FILTER_ALL
     names: dict[str | None, dict[str, Any]] = {
         key: {"id": row.id, **_member_label(row)} for key, row in source.threads.items() if key is not None
     }
@@ -556,6 +559,8 @@ async def timeline_context(
         "subagent": source.fixed is not None,
         "contested": page.contested if show_threads else 0,
         "no_timeline": not page.timeline and source.fixed is None and page.all_total > 0,
+        # Subagents exist but sent no timeline: their steps cannot be told apart from the parent's.
+        "no_timeline_subagents": len(source.threads) > 1,
         "truncated": page.truncated,
         "read_limit": STEP_READ_LIMIT,
     }
@@ -891,6 +896,8 @@ async def agent_session_detail(
                 "ended_at": None if stub else row.ended_at,
                 "steps": own.step_count,
                 "steps_counted": own.steps_shown and not stub,
+                "steps_truncated": row.steps_truncated,
+                "step_read_limit": STEP_READ_LIMIT,
                 "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread else None,
                 "work": _work_cell(by_thread.get(own_thread)) if is_subagent and own_thread else None,
             },

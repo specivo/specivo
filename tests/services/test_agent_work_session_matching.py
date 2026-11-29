@@ -734,6 +734,46 @@ async def test_a_second_session_sharing_the_window_queues_the_first(db_session: 
     assert first.last_activity_at == _at(1700)
 
 
+async def test_a_shared_window_gives_each_session_the_steps_within_its_span(
+    db_session: AsyncSession, world: World
+) -> None:
+    from specivo.models.agent_work_session import AgentWorkSessionConnection
+    from specivo.services.security_audit_service import bounded_log
+
+    window = await _window(db_session, world)
+    await _mark(db_session, window, world.issues[0], 5)
+    await _mark(db_session, window, world.issues[1], 1805)
+    await _entry(db_session, world, world.issues[0], session_id=S1, start=7, end=1700)
+    await _entry(db_session, world, world.issues[1], session_id=S2, start=1807, end=3000)
+    for seconds in (100, 2000, 2100):
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": "resource_access",
+                    "user_id": world.agent.id,
+                    "project_id": None,
+                    "agent_session_id": window.id,
+                    "details": {"tool": "whoami", "source": "mcp"},
+                    "created_at": _at(seconds),
+                }
+            )
+        )
+    await db_session.flush()
+    for _ in range(2):
+        await _svc.rebuild(db_session, world.agent.id, S1)
+        await _svc.rebuild(db_session, world.agent.id, S2)
+
+    first, second = await _main(db_session, world.agent, S1), await _main(db_session, world.agent, S2)
+    assert first is not None and second is not None
+    assert (first.step_count, second.step_count) == (1, 2)
+    shared = (
+        await db_session.execute(
+            select(AgentWorkSessionConnection.shared).where(AgentWorkSessionConnection.agent_session_id == window.id)
+        )
+    ).scalars()
+    assert list(shared) == [True, True]
+
+
 async def test_declaring_an_id_drops_the_windows_match_by_marks(db_session: AsyncSession, world: World) -> None:
     window = await _window(db_session, world)
     await _mark(db_session, window, world.issues[0], 5)

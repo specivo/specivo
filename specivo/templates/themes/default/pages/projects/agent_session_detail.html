@@ -53,6 +53,9 @@
       <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-about-note">{% trans %}About: the length of this subagent's active spans, as the reporter sent them. Measured time is reported per session, not per subagent.{% endtrans %}</p>
       {% endif %}
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Specivo steps{% endtrans %}</span><span class="sp-info-value" data-testid="as-steps-count">{% if session.steps_counted %}{{ session.steps }}{% else %}–{% endif %}</span></div>
+      {% if session.steps_counted and session.steps_truncated %}
+      <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-steps-truncated-count">{% trans count=session.step_read_limit %}Counted over the newest {{ count }} steps of the session's connections.{% endtrans %}</p>
+      {% endif %}
       {% if connection.beyond %}
       <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-connection-beyond">{% trans start=connection.work_start | localdt(user.timezone), end=connection.work_end | localdt(user.timezone) %}The reported work runs from {{ start }} to {{ end }}, beyond the session's connections to Specivo.{% endtrans %}</p>
       {% endif %}
