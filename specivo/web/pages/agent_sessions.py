@@ -52,6 +52,7 @@ from specivo.models.agent_work_session import (
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import agent_work_session_reads as reads
+from specivo.services.agent_session_figures import figures_for
 from specivo.services.agent_session_service import (
     CLIENT_KIND_API,
     PROJECT_FREE_TOOLS,
@@ -68,7 +69,7 @@ from specivo.services.agent_session_steps import (
     step_source,
     steps_page,
 )
-from specivo.services.agent_session_usage import SessionUsage, session_entries, usage_by_session
+from specivo.services.agent_session_usage import SessionUsage, session_entries
 from specivo.services.agent_step_attribution import STEP_READ_LIMIT
 from specivo.services.agent_time_service import AgentTimeService, AgentTotals, SessionAgentTime
 from specivo.services.agent_timeline_service import AgentTimelineService
@@ -223,28 +224,21 @@ async def _can_manage(db: AsyncSession, user: User, project: Project, request: R
 async def _tree_rows(
     db: AsyncSession, viewer: User, project: Project, page: reads.TreePage, *, can_inspect: bool, filtered: bool
 ) -> list[dict[str, Any]]:
-    """The trees of *page* as the list renders them: one parent dict each, with its children."""
-    keys: list[reads.ClientKey] = []
-    for tree in page.trees:
-        for member in tree.members:
-            key = reads.client_key(member.row)
-            if key is not None and member.row.thread_kind != THREAD_SUBAGENT:
-                keys.append(key)
-    usage = await usage_by_session(db, viewer, keys, project)
-    measured = await reads.measured_by_session(db, viewer, project, keys)
-    by_thread, by_session = await reads.work_by_thread(db, viewer, project, keys)
+    """The trees of *page* as the list renders them: one parent dict each, with its children.
+
+    Time, usage and work come from ``agent_session_figures`` (the REST and MCP lists' figures): none for a stub.
+    """
+    figures = await figures_for(db, viewer, project, [m for tree in page.trees for m in tree.members])
     now = utcnow()
     base = _base_url(project)
     rows = []
     for tree in page.trees:
         root = tree.root.row
-        key = reads.client_key(root)
-        session_usage = usage.get(key) if key else None
+        session_usage = figures.usage_of(tree.root)
         children = []
         for member in tree.children:
-            child_key = reads.client_key(member.row)
-            thread_key = reads.thread_key_of(member.row)
             is_session = member.row.thread_kind != THREAD_SUBAGENT
+            work = figures.work_of(member)
             children.append(
                 {
                     "id": member.id,
@@ -254,16 +248,12 @@ async def _tree_rows(
                     "issues": _issue_chips(member.issue_links()),
                     "started_at": member.started_at,
                     "last_activity_at": member.last_activity_at,
-                    "about": None if is_session else _about(by_thread.get(thread_key) if thread_key else None),
-                    "measured": measured_cell(measured.get(child_key)) if is_session and child_key else None,
-                    "work": _work_cell(
-                        (by_session.get(child_key) if is_session else by_thread.get(thread_key))
-                        if child_key and thread_key
-                        else None
-                    ),
+                    "about": None if is_session else _about(work),
+                    "measured": measured_cell(figures.measured_of(member)) if is_session else None,
+                    "work": _work_cell(work),
                     "steps": member.step_count,
-                    "steps_counted": member.steps_shown,
-                    "steps_truncated": member.row.steps_truncated,
+                    "steps_counted": bool(member.links) and member.steps_shown,
+                    "steps_truncated": bool(member.links) and member.steps_shown and member.row.steps_truncated,
                     "matched": member.matched,
                 }
             )
@@ -277,19 +267,20 @@ async def _tree_rows(
                 "service_account": tree.account.is_service_account,
                 "client": "" if tree.stub else _client_label(root),
                 "tool": reads.own_fields(root, stub=tree.stub).tool_slug or "",
-                "client_type": tree.client_type or "",
+                "client_type": "" if tree.stub else (tree.client_type or ""),
                 "external_session_id": "" if tree.stub else (root.external_session_id or ""),
                 "state": tree.state(now),
-                "basis": _basis(root, tree.matches),
+                # A stub's identity is its own: no basis badge.
+                "basis": "" if tree.stub else _basis(root, tree.matches),
                 "stub": tree.stub,
                 "issues": _issue_chips(tree.issue_links()),
                 "started_at": tree.started_at,
                 "last_activity_at": tree.last_activity_at,
-                "measured": measured_cell(measured.get(key)) if key else None,
-                "work": _work_cell(by_session.get(key) if key else None),
+                "measured": measured_cell(figures.measured_of(tree.root)),
+                "work": _work_cell(figures.work_of(tree.root)),
                 "steps": tree.step_count,
-                "steps_counted": root.steps_basis != "none",
-                "steps_truncated": root.steps_truncated,
+                "steps_counted": not tree.stub and root.steps_basis != "none",
+                "steps_truncated": not tree.stub and root.steps_truncated,
                 "usage_entries": session_usage.entries if session_usage else 0,
                 "spend": _spend_label(session_usage),
                 "children": children,
@@ -740,16 +731,14 @@ async def _account(db: AsyncSession, user_id: int) -> dict[str, Any]:
 
 async def _parent_view(db: AsyncSession, user: User, project: Project, row: AgentWorkSession) -> dict[str, Any] | None:
     """The parent session of *row* when the reader may open it, else ``None`` (its id names hidden work)."""
-    if row.parent_id is None or not await reads.visible_row_ids(db, project, user, [row.parent_id]):
-        return None
-    parent = await db.get(AgentWorkSession, row.parent_id)
+    parent = await reads.parent_view(db, project, user, row)
     if parent is None:
         return None
-    # A parent seen only as a stub keeps its client and client session id to itself.
-    link_visible = await reads.visible_link_clause(db, user, project)
-    named = bool(await reads.links_of(db, link_visible, [parent.id]))
-    own = reads.own_fields(parent, stub=not named)
-    return {"id": parent.id, "client": _own_client(own), "external_session_id": own.external_session_id or ""}
+    return {
+        "id": parent.id,
+        "client": _own_client(parent.own),
+        "external_session_id": parent.own.external_session_id or "",
+    }
 
 
 @router.get("/projects/{project_key}/agent-sessions/by-connection/{window_id}/")
@@ -766,9 +755,8 @@ async def agent_session_by_connection(
     """
     if not await _can_manage(db, user, project, request):
         raise HTTPException(status_code=403, detail=PERMISSION_DENIED)
-    ids = await reads.sessions_of_window(db, window_id)
-    visible = await reads.visible_row_ids(db, project, user, ids)
-    target = next((i for i in ids if i in visible), None)
+    found = await reads.sessions_of_window_for(db, project, user, window_id)
+    target = found[0] if found else None
     if target is None:
         raise HTTPException(status_code=404, detail="Agent session not found")
     return RedirectResponse(prefixed(f"{_base_url(project)}{target}/"), status_code=303)
@@ -896,7 +884,7 @@ async def agent_session_detail(
                 "ended_at": None if stub else row.ended_at,
                 "steps": own.step_count,
                 "steps_counted": own.steps_shown and not stub,
-                "steps_truncated": row.steps_truncated,
+                "steps_truncated": row.steps_truncated and scope.shows_own_work,
                 "step_read_limit": STEP_READ_LIMIT,
                 "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread else None,
                 "work": _work_cell(by_thread.get(own_thread)) if is_subagent and own_thread else None,

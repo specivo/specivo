@@ -1,6 +1,6 @@
 """The agent session list and page run a fixed number of queries, whatever the number of parents, subagents or issues.
 
-- the list with one parent and with 25 parents of up to 50 subagents each;
+- the list with one parent and with 25 parents of up to 50 subagents each, on the web and over REST;
 - a parent's page with 1, 10 and 40 subagents, and a subagent's page.
 """
 
@@ -91,3 +91,29 @@ async def test_page_queries_do_not_grow_with_subagents(
         client, db_session, f"/projects/{tw.p.key}/agent-sessions/{built.subagents[thread_id(5000)].id}/", _cookie(tw)
     )
     assert child <= count
+
+
+async def test_rest_list_queries_do_not_grow_with_parents_or_subagents(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    """The REST list builds its rows as the web list does: a fixed number of queries, with or without children."""
+    url = f"/api/v1/projects/{tw.p.key}/agent-sessions/"
+    empty, _body = await _count(client, db_session, url, _cookie(tw))
+    await client_session(db_session, tw, "aqr-0", main_issues=[tw.issues[0]], subagents=[(thread_id(0), tw.issues[1])])
+    one, _body = await _count(client, db_session, url, _cookie(tw))
+    for n in range(1, 25):
+        await client_session(
+            db_session,
+            tw,
+            f"aqr-{n}",
+            main_issues=[tw.issues[n % 15]],
+            subagents=[(thread_id(2000 * n + c), tw.issues[c % 15]) for c in range(50 if n < 3 else 3)],
+            ago=n,
+        )
+    many, body = await _count(client, db_session, url, _cookie(tw))
+    assert '"children_truncated":false' in body.replace(" ", "")
+    assert many == one, f"{one} vs {many}"
+    # Beyond the empty list: roots, children, links, parents shown, usage, agent time x2, activity.
+    assert many - empty <= LIST_BUDGET, (empty, many)
+    light, _body = await _count(client, db_session, f"{url}?children=false", _cookie(tw))
+    assert light <= many

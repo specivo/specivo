@@ -74,7 +74,8 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_timer": "Your own timer: op='get', 'start' (issue_ref), 'stop' (activity, comments) or 'discard'",
     "specivo_agent_session": (
         "This connection's agent session: op='set' (your client's session id, which selects its own session on "
-        "a shared connection, parent id, issue_ref; '' clears it) or 'get'"
+        "a shared connection, parent id, issue_ref; '' clears it) or 'get'; op='list' (manage_project): the "
+        "agent sessions and subagents of an issue or a project"
     ),
     "specivo_notifications": (
         "What needs your attention: your notifications; op='list' (unread by default), 'count', 'read' or "
@@ -345,7 +346,21 @@ the same `session_id` and events from its webhook join the right agent session b
 3. `specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref="")` -- forget the issue
    when the session stops working on it (done, or switched by hand); a change is audited
 4. `specivo_agent_session(op="get", external_session_id="sess_abc")` -- that session's issue and ids
-   (without `external_session_id`: the current one)
+   (without `external_session_id`: the current one), how the connection is matched, its agent session id
+   and the issues it worked on
+5. Subagents (Claude Code's Task agents, for example) need nothing of their own: they share the parent's
+   connection and the ai-usage reporter reports them from the client's records. A subagent cannot declare
+   itself with `set`
+
+### See which agent sessions worked on an issue (project managers)
+An agent session is one conversation of an AI client, with the subagents it started:
+1. `specivo_agent_session(op="list", issue_ref="ACME-12")` -- the sessions that worked on the issue, with
+   the members that worked there (main thread, subagents), their time, steps and work, and the cost on
+   the issue
+2. `specivo_agent_session(op="list", project_key="ACME")` -- the project's sessions, newest first, with
+   times, measured time, steps, usage, issues and subagents; `limit` (1-25) and `offset` page them
+Needs **Manage project** in the project. Issues you cannot see are left out; a session you see only as the
+parent of visible work is an outline with nothing of its own
 
 ### Register AI subscriptions from invoices
 When a person hands you their AI plan invoices (Claude, ChatGPT, Cursor, Copilot, Google AI):

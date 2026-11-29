@@ -162,9 +162,10 @@ async def test_connection_only_and_reporter_only_badges(
     assert f'data-session-id="{w.ws_hidden.id}"' in html
     assert 'data-basis="connection"' in html and "Connection only" in html
     assert "No reporter data matched this connection yet." in html
-    # The root names the live session; it is a stub of its own: declared, its child linked to pub.
+    # The root names the live session; it is a stub of its own (declared, no link), its child linked to pub.
+    # A stub shows no identity, so no basis badge (as REST returns identity null for it).
     assert f'data-session-id="{w.ws_root.id}"' in html and f'data-session-id="{w.ws_live.id}"' in html
-    assert 'data-basis="declared"' in html
+    assert 'data-basis="declared"' not in html
 
 
 async def test_member_sees_the_visible_tree_only(client: AsyncClient, world: SessionWorld) -> None:
@@ -474,7 +475,8 @@ async def test_by_connection_redirects_to_the_session(client: AsyncClient, world
     assert resp.headers["location"] == f"{base}{w.ws_hidden.id}/"
     # A window linked to nothing (the root's declares an id but links no issue): 404.
     resp = await client.get(f"{base}by-connection/{w.old.id}/", cookies=_cookie(w.manager))
-    assert resp.status_code == 303  # the root is a stub for its visible child
+    # The root is a stub for its visible child: it keeps its connections to itself.
+    assert resp.status_code == 404
     resp = await client.get(f"{base}by-connection/987654321/", cookies=_cookie(w.manager))
     assert resp.status_code == 404
 
@@ -768,6 +770,13 @@ async def test_a_stub_shows_no_time_usage_work_or_own_times(
     listed = (await client.get(f"/api/v1/projects/{tw.p.key}/agent-sessions/", cookies=_cookie(tw.lead))).json()
     [item] = listed["items"]
     assert item["started_at"] == child_api["started_at"] and item["identity"] is None
+    # No figure, match or basis of its own in the list either (REST and web).
+    for name in ("agent_time", "usage", "work", "match", "steps_basis", "client_type"):
+        assert item[name] is None, name
+    assert api["days"] == [] and api["match"] is None and api["steps_basis"] is None and api["usage"] is None
+    web_list = await _get(client, f"/projects/{tw.p.key}/agent-sessions/", tw.lead)
+    stub_row = web_list.split(f'data-session-id="{parent.id}"', 1)[1].split('data-testid="as-child"', 1)[0]
+    assert "data-basis=" not in stub_row and "entry" not in stub_row
 
     # The manager, who sees the parent's issue, gets all of it.
     manager = await _get(client, url, tw.manager)
@@ -892,6 +901,7 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         f"/api/v1{base}{parent.main.id}/events/?thread={sub.id}",
         f"/api/v1{base}{child.main.id}/",
         f"/api/v1{base}{child.main.id}/events/",
+        f"/api/v1{base}?children=false",
         # The issue Agents tab of the subagent's and the child session's issues, web and REST.
         f"/partials/issues/{tw.issues[1].display_key}/agents/",
         f"/issue/{tw.issues[1].display_key}/agents/",
@@ -906,6 +916,10 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         assert resp.status_code == 200, (url, resp.status_code)
         for value in hidden_values:
             assert value not in resp.text, (url, value)
+    # A window id never leads to the stub that holds it (web redirect and REST).
+    for url in (f"{base}by-connection/{window.id}/", f"/api/v1{base}by-connection/{window.id}/"):
+        resp = await client.get(url, cookies=cookies, follow_redirects=False)
+        assert resp.status_code == 404, url
     # The stub's and its subagent's usage are its own work: not there.
     for url in (f"{base}{parent.main.id}/usage/", f"{base}{sub.id}/usage/"):
         assert (await client.get(url, cookies=cookies)).status_code == 404, url
@@ -913,10 +927,18 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     sub_api = (await client.get(f"/api/v1{base}{sub.id}/", cookies=cookies)).json()
     assert sub_api["agent_type"] == "outline-reviewer"
     assert sub_api["connections"] == [] and sub_api["client_type"] is None and sub_api["tool_call_count"] == 0
+    # Its identity and end are its main row's (the stub's): not shown either.
+    assert sub_api["identity"] is None and sub_api["ended_at"] is None and sub_api["steps_basis"] is None
     # Its steps are its stub main row's connection's: not counted for this reader, anywhere.
     assert sub_api["step_count"] == 0 and all(i["step_count"] == 0 for i in sub_api["issues"])
     listed = (await client.get(f"/api/v1{base}", cookies=cookies)).json()
     assert all(c["step_count"] == 0 for item in listed["items"] for c in item["children"] if c["id"] == sub.id)
+    # The subagent's usage is filed under the stub's client session: the stub shows none of it, nor its time.
+    [stub_item] = [item for item in listed["items"] if item["id"] == parent.main.id]
+    assert stub_item["usage"] is None and stub_item["agent_time"] is None and stub_item["work"] is None
+    web_list = (await client.get(base, cookies=cookies)).text
+    stub_row = web_list.split(f'data-session-id="{parent.main.id}"', 1)[1].split('data-testid="as-child"', 1)[0]
+    assert "entry" not in stub_row and "entries" not in stub_row
     tab = (await client.get(f"/api/v1/issues/{tw.issues[1].display_key}/agent-sessions/", cookies=cookies)).json()
     assert all(m["step_count"] == 0 for b in tab["items"] for m in b["members"] if m["id"] == sub.id)
     # The manager sees the step on the subagent's page.

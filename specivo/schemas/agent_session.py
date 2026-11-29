@@ -26,6 +26,59 @@ class AgentSessionIssueOut(BaseModel):
         description="worked: reporter usage, work activity or an issue mark; touched: only Specivo steps name it"
     )
     step_count: int = Field(0, description="Specivo steps of the session on the issue")
+    via: list[Literal["usage", "activity", "mark", "steps"]] = Field(
+        default_factory=list,
+        description=(
+            "What links the session to the issue: reporter usage, work activity, an issue mark of its connection,"
+            " Specivo steps that name it"
+        ),
+    )
+
+
+class AgentSessionTimeOut(BaseModel):
+    """The agent time of a session row.
+
+    A main row (or a child client session): the measured time of its client
+    session's AI usage in the project that the caller may read. A subagent:
+    the length of its reported active spans, ``approximate`` (usage and
+    measured time are reported per client session, not per subagent).
+    """
+
+    wall_seconds: int | None = Field(
+        None, description="Length of the union of the measured active spans, in seconds; null when approximate"
+    )
+    active_seconds: int = Field(
+        description="Summed measured active seconds; for a subagent the length of its reported active spans"
+    )
+    measured_entries: int | None = Field(None, description="Entries with measured time; null when approximate")
+    unmeasured_entries: int | None = Field(None, description="Entries without measured time; null when approximate")
+    approximate: bool = Field(False, description="A subagent's time 'about', from its reported spans")
+
+
+class AgentSessionUsageOut(BaseModel):
+    """The AI usage of a session's client session in the project that the caller may read."""
+
+    entries: int
+    spend: list[MoneyOut] = Field(default_factory=list, description="Marginal spend per currency")
+
+
+class AgentSessionWorkOut(BaseModel):
+    """What the ai-usage reporter said the session did on the agent's machine (a subagent: its thread)."""
+
+    tool_runs: int
+    files_changed: int
+    test_runs: int
+    test_runs_failed: int
+    truncated: bool = Field(False, description="Older activity was left out by a bound: the numbers may be low")
+
+
+class AgentSessionParentOut(BaseModel):
+    """The parent session of a session the caller may open."""
+
+    id: int
+    label: str | None = Field(
+        None, description="Its client (or tool, or client session id); null when it is shown only as an outline"
+    )
 
 
 class AgentSessionOut(BaseModel):
@@ -58,6 +111,13 @@ class AgentSessionOut(BaseModel):
     agent_type: str | None = None
     parent_id: int | None = Field(None, description="The parent session's id; null when hidden from the caller")
     parent_external_session_id: str | None = None
+    match: Literal["declared", "marks", "origin"] | None = Field(
+        None,
+        description=(
+            "How the session's connections were tied to it: declared (the client sent its session id), marks (by"
+            " issue marks), origin (connection only). Null without a connection, for a subagent or an outline"
+        ),
+    )
     state: Literal["running", "completed", "idle"] | None = None
     started_at: datetime | None = Field(
         None, description="Null only for a session shown as the parent of visible work with no visible time"
@@ -75,8 +135,22 @@ class AgentSessionOut(BaseModel):
     steps_truncated: bool = Field(
         False, description="The connections hold more steps than are counted: the count is of the newest 5,000"
     )
+    steps_basis: Literal["thread_time", "connection", "none"] | None = Field(
+        None,
+        description=(
+            "How steps are assigned: thread_time (by the threads' reported timelines), connection (all on the"
+            " parent), none (no connection). Null when the caller may not see its steps"
+        ),
+    )
     issue_id: int | None = Field(None, description="The most recently worked visible issue; use issues")
     issues: list[AgentSessionIssueOut] = Field(default_factory=list)
+    agent_time: AgentSessionTimeOut | None = Field(
+        None, description="Null without measured time (or reported spans) the caller may read, and for an outline"
+    )
+    usage: AgentSessionUsageOut | None = Field(
+        None, description="Null for a subagent (usage is per client session), an outline, or without readable usage"
+    )
+    work: AgentSessionWorkOut | None = Field(None, description="Null without readable work activity")
     child_count: int = Field(0, description="Visible subagents (all rows below a parent)")
     children: list[AgentSessionOut] = Field(default_factory=list, description="At most 50 per parent")
     children_truncated: bool = False
@@ -98,6 +172,13 @@ class AgentSessionConnectionOut(BaseModel):
     tool_call_count: int
 
 
+class AgentSessionByConnectionOut(BaseModel):
+    """The sessions a connection window belongs to that the caller may open, the most recently active first."""
+
+    session_id: int = Field(description="The newest of them (what the web redirect opens)")
+    session_ids: list[int]
+
+
 class SessionAgentTimeIssueOut(BaseModel):
     """The measured agent time of a session's usage on one issue (or on no issue)."""
 
@@ -109,7 +190,7 @@ class SessionAgentTimeIssueOut(BaseModel):
     unmeasured_entries: int
 
 
-class SessionAgentTimeOut(BaseModel):
+class SessionAgentTimeOut(AgentSessionTimeOut):
     """Measured agent time of a session's AI usage in the project, from the entries the caller may read.
 
     The rules of ``GET /api/v1/issues/{ref}/agent-time/``: entries of issues
@@ -118,16 +199,15 @@ class SessionAgentTimeOut(BaseModel):
     (without sub-issues). ``wall_seconds`` of the issues are never added up:
     a union is not additive. ``tool_seconds`` is the time inside tool runs the
     reporter sent (``work_activity.totals.seconds``), without the model's
-    thinking and writing.
+    thinking and writing. A subagent's detail has only its time "about"
+    (``approximate``, ``active_seconds``).
     """
 
-    wall_seconds: int = Field(description="Length of the union of the measured active spans, in seconds")
-    active_seconds: int = Field(description="Summed measured active seconds (parallel agents add up)")
     tool_seconds: int | None = Field(None, description="Seconds inside tool runs, from work_activity; null without it")
-    measured_entries: int
-    unmeasured_entries: int
-    versions: list[int] = Field(description="Active-time definition versions present, ascending")
-    partial_view: bool = Field(description="True when the caller does not see every counted entry of the session")
+    versions: list[int] = Field(default_factory=list, description="Active-time definition versions present, ascending")
+    partial_view: bool = Field(
+        False, description="True when the caller does not see every counted entry of the session"
+    )
     first_active_at: datetime | None = Field(None, description="Start of the earliest measured span")
     last_active_at: datetime | None = Field(None, description="End of the latest measured span")
     issues: list[SessionAgentTimeIssueOut] = Field(
@@ -136,18 +216,27 @@ class SessionAgentTimeOut(BaseModel):
 
 
 class AgentSessionDetailOut(AgentSessionOut):
-    """An agent session with its connections, AI usage entry count, agent time and work activity.
+    """An agent session with its connections, active days, parent, children, agent time and work activity.
 
-    For a subagent, ``connections`` and the usage are its parent session's.
+    For a subagent, ``connections`` are its parent session's. ``children`` are
+    the direct children (subagents and child client sessions) the caller may
+    see, at most 500 (``child_count`` is the whole number).
     """
 
     connections: list[AgentSessionConnectionOut] = Field(default_factory=list)
-    usage_entry_count: int = 0
+    days: list[date] = Field(
+        default_factory=list,
+        description="UTC days with visible activity (usage, work activity, steps; a subagent: its thread's work)",
+    )
+    parent: AgentSessionParentOut | None = Field(None, description="Null without a parent or when hidden")
+    usage_entry_count: int = Field(
+        0, description="Every AI usage entry of the session in the project, excluded ones too"
+    )
     agent_time: SessionAgentTimeOut | None = Field(
         None,
         description=(
             "Measured agent time of the session's AI usage in the project that the caller may read; absent when no"
-            " such entry has measured time; absent for a subagent (usage is reported per session)"
+            " such entry has measured time. A subagent: its time 'about' (approximate)"
         ),
     )
     work_activity: SessionWorkActivityOut | None = Field(
@@ -314,6 +403,8 @@ class IssueAgentMemberOut(BaseModel):
     )
     tool_runs: int | None = Field(None, description="Tool runs on the issue, from the reporter's work activity")
     files_changed: int | None = None
+    test_runs: int | None = None
+    test_runs_failed: int | None = None
 
 
 class IssueAgentSessionOut(BaseModel):

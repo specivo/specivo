@@ -192,6 +192,8 @@ class LinkView:
     step_count: int
     first_at: datetime
     last_at: datetime
+    #: Which sources name the link: ``usage``, ``activity``, ``mark`` (``steps`` is the caller's to add).
+    via: tuple[str, ...] = ()
 
 
 @dataclass
@@ -266,6 +268,12 @@ class Member:
             return STATE_RUNNING
         return STATE_IDLE
 
+    def state_ignoring_end(self, now: datetime | None = None) -> str:
+        """``running`` or ``idle`` from the visible links alone, for a row whose end is not the reader's to see."""
+        if self.links and ((now or utcnow()) - self.last_activity_at).total_seconds() < _timeout_seconds():
+            return STATE_RUNNING
+        return STATE_IDLE
+
     def issue_links(self) -> list[LinkView]:
         """The visible links to issues (project-level ones left out), worked before touched, newest first."""
         links = [link for link in self.links if link.issue_id is not None]
@@ -314,7 +322,9 @@ class Tree:
     def state(self, now: datetime | None = None) -> str:
         """The tree's state: running when any loaded member's visible work is, else the root's."""
         now = now or utcnow()
-        if self.root.row.ended_at is None and any(m.state(now) == STATE_RUNNING for m in self.members):
+        # A stub root's own end is not the reader's to see: only its visible members decide.
+        open_root = self.stub or self.root.row.ended_at is None
+        if open_root and any(m.state(now) == STATE_RUNNING for m in self.members):
             return STATE_RUNNING
         return self.root.state(now)
 
@@ -635,6 +645,15 @@ async def links_of(
                 step_count=link.step_count,
                 first_at=link.first_at,
                 last_at=link.last_at,
+                via=tuple(
+                    name
+                    for name, flag in (
+                        ("usage", link.via_usage),
+                        ("activity", link.via_activity),
+                        ("mark", link.via_mark),
+                    )
+                    if flag
+                ),
             )
         )
     return out
@@ -824,6 +843,30 @@ def own_fields(row: AgentWorkSession, *, stub: bool, main_stub: bool = False) ->
     )
 
 
+@dataclass(frozen=True)
+class ParentView:
+    """The parent of a session as a reader may see it: ``own`` is blank when it is a stub."""
+
+    id: int
+    own: OwnFields
+    stub: bool
+
+
+async def parent_view(
+    session: AsyncSession, project: Project, viewer: User, row: AgentWorkSession
+) -> ParentView | None:
+    """The parent of *row* when *viewer* may open it, else ``None`` (its id would name hidden work)."""
+    if row.parent_id is None or not await visible_row_ids(session, project, viewer, [row.parent_id]):
+        return None
+    parent = await session.get(AgentWorkSession, row.parent_id)
+    if parent is None:
+        return None
+    # A parent seen only as a stub keeps its client and client session id to itself.
+    link_visible = await visible_link_clause(session, viewer, project)
+    stub = not await links_of(session, link_visible, [parent.id])
+    return ParentView(id=parent.id, own=own_fields(parent, stub=stub), stub=stub)
+
+
 async def main_row_of(session: AsyncSession, row: AgentWorkSession) -> AgentWorkSession:
     """The main row of *row*'s client session: itself for a main row, its parent for a subagent."""
     if row.thread_kind != THREAD_SUBAGENT or row.parent_id is None:
@@ -888,6 +931,19 @@ async def sessions_of_window(session: AsyncSession, window_id: int) -> list[int]
         .order_by(AgentWorkSession.last_activity_at.desc(), AgentWorkSession.id.desc())
     )
     return list(rows.scalars().all())
+
+
+async def sessions_of_window_for(session: AsyncSession, project: Project, viewer: User, window_id: int) -> list[int]:
+    """The rows of :func:`sessions_of_window` that have a visible link of their own in *project*.
+
+    A stub (a row seen only for its visible children) keeps its connections to
+    itself, so a window id never leads to one.
+    """
+    ids = await sessions_of_window(session, window_id)
+    if not ids:
+        return []
+    links = await links_of(session, await visible_link_clause(session, viewer, project), ids)
+    return [i for i in ids if links.get(i)]
 
 
 async def steps_per_window(
@@ -1236,8 +1292,11 @@ __all__ = [
     "session_scope",
     "OwnFields",
     "own_fields",
+    "ParentView",
+    "parent_view",
     "measured_by_session",
     "sessions_of_window",
+    "sessions_of_window_for",
     "visible_link_clause",
     "visible_row_ids",
     "work_by_thread",
