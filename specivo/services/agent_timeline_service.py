@@ -296,10 +296,8 @@ def _on_issues(issue_ids: Any, link_visible: ColumnElement[bool]) -> list[Column
 
 
 def _main_id(row: AgentWorkSession) -> int:
-    """The main row of *row*'s client session: its parent for a subagent, itself otherwise."""
-    if row.thread_kind == THREAD_SUBAGENT and row.parent_id is not None:
-        return row.parent_id
-    return row.id
+    """The main row of *row*'s client session: ``main_id`` for a subagent, itself otherwise."""
+    return reads.main_id_of(row)
 
 
 class AgentTimelineService:

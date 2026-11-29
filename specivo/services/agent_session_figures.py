@@ -5,16 +5,20 @@ and detail and the MCP list agree:
 
 - A **stub** (a row without a visible link of its own, shown only so its
   visible children have a place) shows none of them.
-- A **subagent** shows its own thread's work and its time "about" (the length
-  of its reported active spans), never measured time or usage: those are
-  reported per client session. A subagent of a stub main row keeps its own
-  thread work.
+- A **subagent** shows its own thread's work and its time: exact when every
+  activity row of the thread carried ``active_seconds``, else "about" (the
+  length of its reported active spans). It never shows the client session's
+  measured time or usage totals; when the reporter sent its tokens by model it
+  shows its **breakdown** of that usage (``agent_thread_usage``). A subagent of
+  a stub main row keeps its own thread work and time, but no breakdown (the
+  usage is the stub's).
 - A **main row** or a child client session shows its client session's
   measured time, usage and work in the project.
 
 Every figure follows the AI usage rules and never counts an entry of an issue
 the reader cannot see (``agent_work_session_reads``). A page of rows costs a
-fixed number of queries: usage (1), measured time (2) and activity (1).
+fixed number of queries: usage (1), measured time (2) and activity (1), and
+one more for the breakdowns when a listed subagent reported usage by model.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from specivo.services import agent_work_session_reads as reads
 
 if TYPE_CHECKING:
     from specivo.services.agent_session_usage import SessionUsage
+    from specivo.services.agent_thread_usage import ThreadUsage
     from specivo.services.agent_time_service import AgentTotals
 
 #: Active days a session detail lists at most (the newest).
@@ -51,6 +56,8 @@ class SessionFigures:
     measured: dict[reads.ClientKey, AgentTotals] = field(default_factory=dict)
     by_thread: dict[reads.ThreadKey, reads.ThreadWork] = field(default_factory=dict)
     by_session: dict[reads.ClientKey, reads.ThreadWork] = field(default_factory=dict)
+    #: Subagents' breakdowns of their client session's usage, by thread.
+    thread_usage: dict[reads.ThreadKey, ThreadUsage] = field(default_factory=dict)
 
     @staticmethod
     def _session_key(member: reads.Member) -> reads.ClientKey | None:
@@ -87,6 +94,24 @@ class SessionFigures:
         work = self.work_of(member)
         return work.span_seconds if work is not None and work.span_seconds else None
 
+    def thread_time(self, member: reads.Member) -> tuple[int, bool] | None:
+        """A subagent's time as ``(seconds, approximate)``: exact when measured on every row, else "about"."""
+        if not member.is_subagent:
+            return None
+        work = self.work_of(member)
+        if work is None:
+            return None
+        if work.active_seconds is not None:
+            return work.active_seconds, False
+        return (work.span_seconds, True) if work.span_seconds else None
+
+    def usage_breakdown_of(self, member: reads.Member) -> ThreadUsage | None:
+        """A subagent's tokens and cost (its breakdown of the session's usage); none for any other row."""
+        if not member.is_subagent or not member.links or member.main_stub:
+            return None
+        thread = reads.thread_key_of(member.row)
+        return self.thread_usage.get(thread) if thread is not None else None
+
 
 async def figures_for(
     session: AsyncSession, viewer: User, project: Project, members: Iterable[reads.Member]
@@ -105,6 +130,13 @@ async def figures_for(
     if sessions or threads:
         figures.by_thread, figures.by_session = await reads.work_by_thread(
             session, viewer, project, [*sessions, *threads]
+        )
+        from specivo.services.agent_thread_usage import thread_usage
+
+        # A subagent of a stub main row gets none: the usage it would break down is the stub's.
+        priced = [thread for m in rows if m.is_subagent and not m.main_stub and (thread := reads.thread_key_of(m.row))]
+        figures.thread_usage = await thread_usage(
+            session, viewer, project, priced, figures.by_thread, figures.by_session
         )
     return figures
 

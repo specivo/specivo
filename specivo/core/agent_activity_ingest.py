@@ -19,10 +19,12 @@ A record is checked in three passes:
 3. the rules a schema cannot state (:func:`parse_record`): the time window of
    ``usage_date``, the timeline (ordered, not overlapping, near
    ``usage_date``, not in the future), ``failed <= count``, each name once,
-   and the path rules once more.
+   the path rules once more, ``parent_thread`` other than ``thread`` and
+   each model of ``models`` once.
 
-The database checks (the anchor usage entry, the target user, permissions)
-are :class:`specivo.services.agent_activity_ingest_service.AgentActivityIngestService`'s.
+The database checks (the anchor usage entry, the target user, permissions,
+and ``models`` within the usage the account reported) are
+:class:`specivo.services.agent_activity_ingest_service.AgentActivityIngestService`'s.
 """
 
 from __future__ import annotations
@@ -77,11 +79,30 @@ FIELD_LEVELS: dict[str, str] = {
 }
 
 #: Most items per array property, listed in the ``info`` response as ``limits``.
-LIMITS: dict[str, int] = {"timeline": 300, "mcp_servers": 50, "commands": 100, "files": 200, "commits": 100}
+LIMITS: dict[str, int] = {
+    "timeline": 300,
+    "mcp_servers": 50,
+    "commands": 100,
+    "files": 200,
+    "commits": 100,
+    "models": 20,
+}
 
 #: Record properties added within v1, listed in the ``info`` response as
 #: ``optional_fields``: a client sends one only to a server that lists it.
-OPTIONAL_FIELDS: tuple[str, ...] = ()
+#: All three are ``counts`` level: a thread's exact active seconds, the thread
+#: that started it, and its share of the group's usage by model.
+OPTIONAL_FIELDS: tuple[str, ...] = ("active_seconds", "parent_thread", "models")
+
+#: Token classes of a ``models`` item, the usage contract's (``specivo.core.ai_pricing.TOKEN_CLASSES``).
+MODEL_TOKEN_CLASSES: tuple[str, ...] = (
+    "input",
+    "output",
+    "cache_write_5m",
+    "cache_write_1h",
+    "cache_read",
+    "reasoning",
+)
 
 #: How far before the start and after the end of ``usage_date`` a timeline segment may reach.
 TIMELINE_MARGIN = timedelta(hours=24)
@@ -154,6 +175,11 @@ class ActivityRecord:
     #: The ``names`` and ``commits`` properties the record carries (only those present and not null).
     details: dict[str, Any] = field(default_factory=dict)
     on_behalf_of: str | None = None
+    #: Optional fields (``OPTIONAL_FIELDS``); ``None`` when the record leaves them out.
+    active_seconds: int | None = None
+    parent_thread: str | None = None
+    #: ``[{"model", "requests", "tokens": {class: count, every class}}]`` in the order sent; ``None`` when left out.
+    models: list[dict[str, Any]] | None = None
 
 
 def _iso(value: datetime) -> str:
@@ -287,6 +313,33 @@ def _details(raw: Mapping[str, Any]) -> dict[str, Any]:
     return details
 
 
+def _parent_thread(raw: Mapping[str, Any]) -> str | None:
+    parent = raw.get("parent_thread")
+    if parent is None:
+        return None
+    if parent == raw.get("thread"):
+        raise RecordRejectedError(
+            "invalid_record", "parent_thread must name another thread than thread", "parent_thread"
+        )
+    return str(parent)
+
+
+def _models(raw: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """``models`` normalised: every token class present, in the order sent (errors name items by it); each once."""
+    items = raw.get("models")
+    if items is None:
+        return None
+    _unique(items, "model", "models")
+    return [
+        {
+            "model": str(item["model"]),
+            "requests": int(item["requests"]),
+            "tokens": {name: _int(item["tokens"].get(name)) for name in MODEL_TOKEN_CLASSES},
+        }
+        for item in items
+    ]
+
+
 def parse_record(raw: Mapping[str, Any], now: datetime) -> ActivityRecord:
     """Turn a level- and schema-valid record into an :class:`ActivityRecord`, checking the remaining rules.
 
@@ -331,4 +384,7 @@ def parse_record(raw: Mapping[str, Any], now: datetime) -> ActivityRecord:
         timeline=_timeline(raw.get("timeline") or [], usage_date, now),
         details=_details(raw),
         on_behalf_of=_clean(raw.get("on_behalf_of")),
+        active_seconds=int(raw["active_seconds"]) if raw.get("active_seconds") is not None else None,
+        parent_thread=_parent_thread(raw),
+        models=_models(raw),
     )

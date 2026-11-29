@@ -123,6 +123,8 @@ class ActivitySource:
     agent_type: str | None
     #: The row's timeline segments as stored (JSON), for assigning steps; empty when not read.
     timeline: Sequence[Any] = ()
+    #: The thread that started this one (optional record field), as the reporter sent it.
+    parent_thread: str | None = None
 
     @property
     def thread_key(self) -> str | None:
@@ -181,6 +183,8 @@ class RowPlan:
     client_version: str | None
     agent_type: str | None
     parent_external_session_id: str | None = None
+    #: A subagent's parent thread: another subagent of the plan (``nest_subagents``), ``None`` for the main thread.
+    parent_thread: str | None = None
     step_count: int = 0
     steps_basis: str = BASIS_CONNECTION
     steps_truncated: bool = False
@@ -386,6 +390,8 @@ def _subagent_rows(main: RowPlan, working: Sequence[_Placed]) -> dict[str, RowPl
     for thread, group in threads.items():
         typed = [p.activity for p in group if p.activity.level in _NAME_LEVELS and p.activity.agent_type]
         newest = max(typed, key=lambda a: (a.usage_date, a.updated_at), default=None)
+        # The newest record decides, also when it leaves the parent out (the main thread started it).
+        parent = max((p.activity for p in group), key=lambda a: (a.usage_date, a.updated_at), default=None)
         rows[thread] = RowPlan(
             thread=thread,
             thread_kind=THREAD_SUBAGENT,
@@ -397,8 +403,34 @@ def _subagent_rows(main: RowPlan, working: Sequence[_Placed]) -> dict[str, RowPl
             client_name=main.client_name,
             client_version=main.client_version,
             agent_type=newest.agent_type if newest is not None else None,
+            parent_thread=parent.parent_thread if parent is not None else None,
         )
+    nest_subagents(rows)
     return rows
+
+
+def nest_subagents(rows: Mapping[str, RowPlan]) -> None:
+    """Keep each subagent's ``parent_thread`` only where it names another subagent of *rows* without a cycle.
+
+    A parent thread that is unknown (not a subagent of this client session),
+    the thread itself, or part of a cycle falls back to ``None``: the main
+    row. Threads below a cycle keep their parent, which now hangs under the
+    main row.
+    """
+    for row in rows.values():
+        if row.parent_thread is not None and (row.parent_thread == row.thread or row.parent_thread not in rows):
+            row.parent_thread = None
+    done: set[str] = set()
+    for start in rows:
+        path: list[str] = []
+        thread: str | None = start
+        while thread is not None and thread not in done and thread not in path:
+            path.append(thread)
+            thread = rows[thread].parent_thread
+        if thread is not None and thread in path:
+            for member in path[path.index(thread) :]:
+                rows[member].parent_thread = None
+        done.update(path)
 
 
 def _links(

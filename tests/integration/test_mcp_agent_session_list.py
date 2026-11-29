@@ -347,3 +347,28 @@ async def test_get_names_the_agent_session_and_its_issues(db_session: AsyncSessi
     line = next(line for line in out.splitlines() if line.startswith("agent session: #"))
     assert line.endswith("(session id declared)")
     assert any(line.startswith("issues: ") for line in out.splitlines())
+
+
+async def test_a_subagents_cost_time_and_parent_are_named(db_session: AsyncSession, tw: TreeWorld) -> None:
+    """With the optional activity fields: its breakdown of the session's usage, its measured time, its parent."""
+    from tests.integration.agent_tree_world import usage_item
+
+    top, mid = thread_id(4101), thread_id(4102)
+    built = await client_session(
+        db_session,
+        tw,
+        "mal-fields",
+        main_issues=[tw.issues[0]],
+        subagents=[(top, tw.issues[1]), (mid, tw.issues[1])],
+        thread_fields={
+            top: {"active_seconds": 420, "thread_usage": [usage_item(input=500, output=50)]},
+            mid: {"parent_thread": top},
+        },
+    )
+    built.entries[tw.issues[0].id].model = "lab-model-main"
+    await db_session.commit()
+    await _as(db_session, tw.manager)
+    text = await _list(project_key=tw.p.key)
+    assert "agent time 7 min" in text
+    assert "550 tokens 0.13 USD (share of the session)" in text
+    assert f"(under #{built.subagents[top].id})" in text

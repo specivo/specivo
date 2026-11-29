@@ -172,6 +172,10 @@ class AgentWorkSession(Base, TimestampMixin):
     parent_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("agent_work_sessions.id", ondelete="SET NULL"), nullable=True
     )
+    #: On a subagent row: its client session's main row (``parent_id`` is the thread that started it, which may
+    #: be another subagent). ``NULL`` on main and "connection only" rows. No foreign key: the rebuild that
+    #: deletes a main row deletes or re-files its subagents.
+    main_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     #: On a client session's main row: the parent client session its sources name, resolved or not.
     parent_external_session_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     root_id: Mapped[int] = mapped_column(

@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
@@ -211,6 +211,11 @@ class ThreadWork:
     span_seconds: int = 0
     first_at: datetime | None = None
     last_at: datetime | None = None
+    #: The sum of the rows' measured ``active_seconds`` when every row has it and none was left out; else ``None``.
+    active_seconds: int | None = None
+    #: The rows' usage by model (optional record field ``models``), per UTC day:
+    #: ``{(day, model): {"requests": n, "tokens": {class: n}}}``; empty when no row has any.
+    usage: dict[tuple[date, str], dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
@@ -221,9 +226,11 @@ class Member:
     links: list[LinkView] = field(default_factory=list)
     #: The row has a link to the issue of the list's issue filter (role worked).
     matched: bool = False
-    #: A subagent whose main row (its parent) has no visible link: it shares nothing with that row, not even
+    #: A subagent whose main row has no visible link: it shares nothing with that row, not even
     #: the steps of its connections assigned to it.
     main_stub: bool = False
+    #: Its level in the list's tree: 0 for a root, 1 below it, 2 for a subagent a subagent started, and so on.
+    depth: int = 0
 
     @property
     def id(self) -> int:
@@ -546,7 +553,7 @@ async def list_for_project(
     trees = []
     for row, login, display_name, is_sa, matches, client_type in rows:
         root_member = _member(row, links, filters.issue_id)
-        kids = [_member(child, links, filters.issue_id) for child in children.get(row.id, [])]
+        kids = nest(root_member, [_member(child, links, filters.issue_id) for child in children.get(row.id, [])])
         _mark_main_stubs([root_member, *kids], links)
         trees.append(
             Tree(
@@ -562,14 +569,55 @@ async def list_for_project(
     return TreePage(trees, total, subagent_total, has_reporter)
 
 
-def _mark_main_stubs(members: list[Member], links: dict[int, list[LinkView]]) -> None:
-    """Flag the subagents among *members* whose main row (their parent) has no visible link.
+def main_id_of(row: AgentWorkSession) -> int:
+    """The id of *row*'s client session's main row: itself for a main row, ``main_id`` for a subagent.
 
-    A parent that was not loaded (its links unknown) counts as a stub: its steps are not shown.
+    A subagent's parent may be another subagent (the thread that started it); ``main_id`` is always the main
+    row. Rows written before it existed fall back to ``parent_id``.
+    """
+    if row.thread_kind != THREAD_SUBAGENT:
+        return row.id
+    return row.main_id or row.parent_id or row.id
+
+
+def _mark_main_stubs(members: list[Member], links: dict[int, list[LinkView]]) -> None:
+    """Flag the subagents among *members* whose main row has no visible link.
+
+    A main row that was not loaded (its links unknown) counts as a stub: its steps are not shown.
     """
     for member in members:
-        if member.is_subagent and member.row.parent_id is not None:
-            member.main_stub = not links.get(member.row.parent_id)
+        if member.is_subagent:
+            member.main_stub = not links.get(main_id_of(member.row))
+
+
+def nest(root: Member, children: list[Member]) -> list[Member]:
+    """*children* in tree order, each followed by the children below it, with ``depth`` set.
+
+    A child whose parent is not among them (the root, or a row the reader does not see) is placed directly
+    under the root. Siblings keep their order in *children*.
+    """
+    loaded = {member.id for member in children}
+    below: dict[int, list[Member]] = defaultdict(list)
+    for member in children:
+        parent = member.row.parent_id
+        below[parent if parent in loaded and parent != member.id else root.id].append(member)
+    ordered: list[Member] = []
+    seen: set[int] = set()
+    stack = [(member, 1) for member in reversed(below[root.id])]
+    while stack:
+        member, depth = stack.pop()
+        if member.id in seen:  # pragma: no cover - parent ids never form a cycle
+            continue
+        seen.add(member.id)
+        member.depth = depth
+        ordered.append(member)
+        stack += [(child, depth + 1) for child in reversed(below.get(member.id, []))]
+    # A loop of parent ids (never written by the rebuild) would leave rows out: keep them, under the root.
+    for member in children:
+        if member.id not in seen:  # pragma: no cover
+            member.depth = 1
+            ordered.append(member)
+    return ordered
 
 
 def _member(row: AgentWorkSession, links: dict[int, list[LinkView]], issue_id: int | None) -> Member:
@@ -845,11 +893,16 @@ def own_fields(row: AgentWorkSession, *, stub: bool, main_stub: bool = False) ->
 
 @dataclass(frozen=True)
 class ParentView:
-    """The parent of a session as a reader may see it: ``own`` is blank when it is a stub."""
+    """The parent of a session as a reader may see it: ``own`` is blank when it is a stub.
+
+    ``main_stub``: the parent is a subagent whose main row is a stub, so ``own`` leaves out what it shares
+    with that row (client, tool, client session id).
+    """
 
     id: int
     own: OwnFields
     stub: bool
+    main_stub: bool = False
 
 
 async def parent_view(
@@ -861,18 +914,25 @@ async def parent_view(
     parent = await session.get(AgentWorkSession, row.parent_id)
     if parent is None:
         return None
-    # A parent seen only as a stub keeps its client and client session id to itself.
+    # A parent seen only as a stub keeps its client and client session id to itself; so does a subagent parent
+    # whose main row is a stub (those fields are the main row's). Both rows' links in one query.
     link_visible = await visible_link_clause(session, viewer, project)
-    stub = not await links_of(session, link_visible, [parent.id])
-    return ParentView(id=parent.id, own=own_fields(parent, stub=stub), stub=stub)
+    main_id = main_id_of(parent)
+    links = await links_of(session, link_visible, [parent.id, main_id])
+    stub = not links.get(parent.id)
+    main_stub = parent.thread_kind == THREAD_SUBAGENT and not links.get(main_id)
+    return ParentView(
+        id=parent.id, own=own_fields(parent, stub=stub, main_stub=main_stub), stub=stub, main_stub=main_stub
+    )
 
 
 async def main_row_of(session: AsyncSession, row: AgentWorkSession) -> AgentWorkSession:
-    """The main row of *row*'s client session: itself for a main row, its parent for a subagent."""
-    if row.thread_kind != THREAD_SUBAGENT or row.parent_id is None:
+    """The main row of *row*'s client session: itself for a main row, ``main_id`` for a subagent."""
+    main_id = main_id_of(row)
+    if main_id == row.id:
         return row
-    parent = await session.get(AgentWorkSession, row.parent_id)
-    return parent or row
+    main = await session.get(AgentWorkSession, main_id)
+    return main or row
 
 
 async def connections_of(
@@ -1085,6 +1145,7 @@ def _work_of(rows: list[AgentWorkActivity], *, truncated: bool = False) -> Threa
 
     totals = totals_of(rows)
     segments = [segment for row in rows for segment in _segments(row)]
+    measured = [row.active_seconds for row in rows]
     return ThreadWork(
         runs=totals.runs,
         files_changed=totals.files_changed,
@@ -1095,7 +1156,32 @@ def _work_of(rows: list[AgentWorkActivity], *, truncated: bool = False) -> Threa
         span_seconds=_union_seconds(segments),
         first_at=min((s.start for s in segments), default=None),
         last_at=max((s.end for s in segments), default=None),
+        # Exact only when every row measured it and none was cut by the row bound.
+        active_seconds=sum(m for m in measured if m is not None)
+        if rows and not truncated and None not in measured
+        else None,
+        usage=usage_by_model(rows),
     )
+
+
+def usage_by_model(rows: Iterable[AgentWorkActivity]) -> dict[tuple[date, str], dict[str, Any]]:
+    """The rows' ``thread_usage`` summed per UTC day and model: ``{(day, model): {"requests", "tokens"}}``."""
+    from specivo.core.agent_activity_ingest import MODEL_TOKEN_CLASSES
+
+    out: dict[tuple[date, str], dict[str, Any]] = {}
+    for row in rows:
+        for item in row.thread_usage or ():
+            if not isinstance(item, dict) or not isinstance(item.get("model"), str):
+                continue
+            found = out.setdefault(
+                (row.usage_date, item["model"]),
+                {"requests": 0, "tokens": dict.fromkeys(MODEL_TOKEN_CLASSES, 0)},
+            )
+            found["requests"] += int(item.get("requests") or 0)
+            tokens = item.get("tokens") or {}
+            for name in MODEL_TOKEN_CLASSES:
+                found["tokens"][name] += int(tokens.get(name) or 0)
+    return out
 
 
 #: Public names of :func:`_activity_where` and :func:`_work_of`, for the other readers of the read model.

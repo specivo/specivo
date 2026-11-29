@@ -153,6 +153,11 @@
 .sp-asl-chip--more { color: var(--sp-text-muted); cursor: default; }
 .sp-asl-time, .sp-asl-work { display: inline-flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sp-asl-time { align-items: flex-end; }
+/* A subagent's tokens and cost: its breakdown of the session's usage. */
+.sp-asl-breakdown { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A subagent another subagent started: indented under it (the list caps the depth at three). */
+.sp-asl-child-who.sp-asl-depth-2 { padding-left: var(--sp-space-lg); }
+.sp-asl-child-who.sp-asl-depth-3 { padding-left: calc(var(--sp-space-lg) * 2); }
 .sp-asl-more-row > td { padding-top: var(--sp-space-xs); padding-bottom: var(--sp-space-sm); padding-left: calc(var(--sp-space-lg) + 24px); background: var(--sp-bg-page); }
 .sp-asl-more-sm { display: none; }
 .sp-asl-mobile-line { display: none; }

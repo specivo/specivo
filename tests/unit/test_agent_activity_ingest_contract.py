@@ -143,6 +143,10 @@ def test_invalid_examples_fail_as_documented(path: Path) -> None:
     for raw, want in zip(body["records"], outcome["records"], strict=True):
         assert record.is_valid(raw) is want["schema_valid"], raw["idempotency_key"]
         problem = _check(raw)
+        if want.get("needs_usage"):
+            # Only the comparison with the stored usage records rejects it (the integration replay checks that).
+            assert problem is None, raw["idempotency_key"]
+            continue
         assert problem is not None, raw["idempotency_key"]
         assert (problem.code, problem.field) == (want["code"], want["field"]), raw["idempotency_key"]
 
@@ -334,6 +338,7 @@ def test_array_limits(name: str, limit: int) -> None:
         "commands": {"name": "make", "count": 1, "failed": 0},
         "files": {"path": "a", "edits": 1, "added": 0, "removed": 0},
         "commits": {"sha": SHA},
+        "models": {"model": "m", "requests": 1, "tokens": {"input": 1}},
     }[name]
     _unknown, problem = check_schema(record_validator(), _record(level="commits", **{name: [item] * (limit + 1)}))
     assert problem is not None
@@ -503,3 +508,91 @@ def test_the_unknown_fields_warning_cuts_long_names() -> None:
     warning = unknown_fields_warning(unknown)
     assert len(warning.message) < 1000
     assert warning.field is not None and len(warning.field) <= 64
+
+
+# ---------------------------------------------------------------------------
+# Optional fields: active_seconds, parent_thread, models
+# ---------------------------------------------------------------------------
+
+_TOKENS = {"input": 0, "output": 0, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0, "reasoning": 0}
+
+
+def test_the_optional_fields_are_listed_and_allowed_at_every_level() -> None:
+    from specivo.core.agent_activity_ingest import OPTIONAL_FIELDS
+
+    assert OPTIONAL_FIELDS == ("active_seconds", "parent_thread", "models")
+    props = _published()["record.schema.json"]["properties"]
+    for name in OPTIONAL_FIELDS:
+        assert name in props and name not in FIELD_LEVELS, name
+    record = _record(thread="t1", thread_kind="subagent", active_seconds=5, parent_thread="t0", models=[])
+    for level in LEVELS:
+        assert _check({**record, "level": level}) is None, level
+
+
+def test_parse_keeps_the_optional_fields_and_fills_every_token_class() -> None:
+    raw = _record(
+        thread="t1",
+        thread_kind="subagent",
+        active_seconds=540,
+        parent_thread="t0",
+        models=[
+            {"model": "zeta-model", "requests": 1, "tokens": {"output": 4}},
+            {"model": "alpha-model", "requests": 2, "tokens": {"input": 3, "reasoning": 1}},
+        ],
+    )
+    record = parse_record(raw, NOW)
+    assert record.active_seconds == 540 and record.parent_thread == "t0"
+    # Kept in the order sent, so an error names the item as the reporter numbered it.
+    assert record.models == [
+        {"model": "zeta-model", "requests": 1, "tokens": {**_TOKENS, "output": 4}},
+        {"model": "alpha-model", "requests": 2, "tokens": {**_TOKENS, "input": 3, "reasoning": 1}},
+    ]
+
+
+def test_a_record_without_the_optional_fields_has_none() -> None:
+    record = parse_record(_record(), NOW)
+    assert (record.active_seconds, record.parent_thread, record.models) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"active_seconds": 10_000_001}, "active_seconds"),
+        ({"active_seconds": -1}, "active_seconds"),
+        ({"active_seconds": 1.5}, "active_seconds"),
+        ({"parent_thread": "../main"}, "parent_thread"),
+        ({"parent_thread": "x" * 65}, "parent_thread"),
+        ({"models": [{"model": "m", "requests": 1}]}, "models.0"),
+        ({"models": [{"model": "", "requests": 1, "tokens": {}}]}, "models.0.model"),
+        ({"models": [{"model": "m", "requests": 1, "tokens": {"input": -1}}]}, "models.0.tokens.input"),
+        ({"models": [{"model": "m", "requests": 1, "tokens": {"input": 10**12 + 1}}]}, "models.0.tokens.input"),
+        ({"models": [{"model": "m", "requests": 10**8 + 1, "tokens": {}}]}, "models.0.requests"),
+    ],
+)
+def test_optional_field_schema_errors_name_the_field(changes: dict[str, Any], field: str) -> None:
+    problem = _check(_record(thread="t1", thread_kind="subagent", **changes))
+    assert problem is not None
+    assert (problem.code, problem.field) == ("invalid_record", field)
+
+
+def test_an_unknown_token_class_is_ignored_like_any_unknown_property() -> None:
+    raw = _record(models=[{"model": "m", "requests": 1, "tokens": {"input": 2, "thinking": 1}}])
+    unknown, problem = check_schema(record_validator(), raw)
+    assert problem is None and unknown
+    record = parse_record(strip_unknown(raw, unknown), NOW)
+    assert record.models == [{"model": "m", "requests": 1, "tokens": {**_TOKENS, "input": 2}}]
+
+
+def test_a_parent_thread_naming_itself_is_refused_without_echoing_it() -> None:
+    problem = _check(_record(thread="a1b2c3", thread_kind="subagent", parent_thread="a1b2c3"))
+    assert problem is not None
+    assert (problem.code, problem.field) == ("invalid_record", "parent_thread")
+    assert "a1b2c3" not in problem.message
+
+
+def test_a_model_sent_twice_is_refused_without_echoing_it() -> None:
+    item = {"model": "secret-model-name", "requests": 1, "tokens": {"input": 1}}
+    problem = _check(_record(models=[item, item]))
+    assert problem is not None
+    assert (problem.code, problem.field) == ("invalid_record", "models.1.model")
+    assert "secret-model-name" not in problem.message

@@ -1071,3 +1071,116 @@ async def test_an_unmatched_window_counts_its_steps_on_its_connection_only_row(
     with _statements(db_session) as statements:
         await _svc.rebuild_window(db_session, window.id)
     assert _writes(statements) == []
+
+
+# ---------------------------------------------------------------------------
+# Nesting by parent thread (optional record field parent_thread)
+# ---------------------------------------------------------------------------
+
+
+async def _threads(db: AsyncSession, w: World, parents: dict[str, str | None]) -> AiUsageEntry:
+    """One entry, a main thread and one subagent per key of *parents* naming its parent thread."""
+    entry = await _entry(db, w, w.issues[0])
+    await _activity(db, entry, thread="m", timeline=[_span(0, 5)])
+    for n, (thread, parent) in enumerate(parents.items()):
+        row = await _activity(db, entry, thread=thread, kind="subagent", timeline=[_span(6 + n, 7 + n)])
+        row.parent_thread = parent
+    await db.flush()
+    return entry
+
+
+async def test_a_subagent_started_by_a_subagent_hangs_under_it(db_session: AsyncSession, world: World) -> None:
+    await _threads(db_session, world, {"s1": None, "s2": "s1", "s3": "s2", "s4": "s1"})
+
+    main = await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert main is not None
+    assert rows["s1"].parent_id == main.id
+    assert rows["s2"].parent_id == rows["s1"].id and rows["s4"].parent_id == rows["s1"].id
+    assert rows["s3"].parent_id == rows["s2"].id
+    for thread in ("s1", "s2", "s3", "s4"):
+        assert rows[thread].root_id == main.id and rows[thread].main_id == main.id, thread
+    assert main.child_count == 4 and main.main_id is None
+
+
+async def test_an_unknown_or_own_parent_thread_falls_back_to_the_main_row(
+    db_session: AsyncSession, world: World
+) -> None:
+    await _threads(db_session, world, {"s1": "nobody", "s2": "m"})
+
+    main = await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert main is not None
+    # "m" is the main thread's hash: not a subagent of the session, so the main row.
+    assert rows["s1"].parent_id == main.id and rows["s2"].parent_id == main.id
+
+
+async def test_a_cycle_of_parent_threads_falls_back_to_the_main_row(db_session: AsyncSession, world: World) -> None:
+    await _threads(db_session, world, {"a": "b", "b": "c", "c": "a", "d": "c"})
+
+    main = await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert main is not None
+    assert {rows[t].parent_id for t in ("a", "b", "c")} == {main.id}
+    # Below the loop, the row keeps its parent, which now hangs under the main row.
+    assert rows["d"].parent_id == rows["c"].id
+
+
+async def test_a_changed_parent_thread_moves_the_row_and_an_unchanged_one_writes_nothing(
+    db_session: AsyncSession, world: World
+) -> None:
+    await _threads(db_session, world, {"s1": None, "s2": None, "s3": "s1"})
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+    rows = await _rows(db_session, world.agent)
+    with _statements(db_session) as seen:
+        await _svc.rebuild(db_session, world.agent.id, SESSION)
+    assert _writes(seen) == []
+
+    record = (await db_session.execute(select(AgentWorkActivity).where(AgentWorkActivity.thread == "s3"))).scalar_one()
+    record.parent_thread = "s2"
+    await db_session.flush()
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+    moved = await _rows(db_session, world.agent)
+    assert moved["s3"].id == rows["s3"].id and moved["s3"].parent_id == rows["s2"].id
+    # A record leaving it out again puts the row back under the main row.
+    record.parent_thread = None
+    await db_session.flush()
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+    assert (await _rows(db_session, world.agent))["s3"].parent_id == rows[None].id
+
+
+async def test_the_newest_record_naming_a_parent_thread_wins(db_session: AsyncSession, world: World) -> None:
+    older = await _entry(db_session, world, world.issues[0], day=DAY - timedelta(days=1))
+    newer = await _entry(db_session, world, world.issues[0])
+    for entry in (older, newer):
+        await _activity(db_session, entry, thread="p1", kind="subagent", timeline=[_span(1, 2)])
+        await _activity(db_session, entry, thread="p2", kind="subagent", timeline=[_span(3, 4)])
+    old_row = await _activity(db_session, older, thread="c1", kind="subagent", timeline=[_span(5, 6)])
+    new_row = await _activity(db_session, newer, thread="c1", kind="subagent", timeline=[_span(5, 6)])
+    old_row.parent_thread, new_row.parent_thread = "p1", "p2"
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert rows["c1"].parent_id == rows["p2"].id
+
+
+async def test_a_newer_record_leaving_the_parent_thread_out_puts_the_row_under_the_main_row(
+    db_session: AsyncSession, world: World
+) -> None:
+    older = await _entry(db_session, world, world.issues[0], day=DAY - timedelta(days=1))
+    newer = await _entry(db_session, world, world.issues[0])
+    await _activity(db_session, older, thread="p1", kind="subagent", timeline=[_span(1, 2)])
+    old_row = await _activity(db_session, older, thread="c1", kind="subagent", timeline=[_span(5, 6)])
+    await _activity(db_session, newer, thread="c1", kind="subagent", timeline=[_span(5, 6)])
+    old_row.parent_thread = "p1"
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert rows["c1"].parent_id == rows[None].id

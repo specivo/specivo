@@ -244,18 +244,24 @@ async def get_agent_session(
     own machine, over its issues and days in this project (a subagent: its
     thread only), from activity anchored to usage entries the caller may
     read; absent when there is none. ``children`` are the direct children the
-    caller may see (at most 500). A session seen only as the parent of
+    caller may see (at most 500): for a subagent, the subagents it started. A session seen only as the parent of
     visible work (an outline) returns none of its own fields.
     """
     project, row = await _managed_session(db, project_key, session_id, current_user, request)
     is_subagent = row.thread_kind == "subagent"
-    children, child_total = ([], 0) if is_subagent else await reads.children_of(db, project, current_user, row)
+    # A subagent's children are the subagents it started.
+    children, child_total = await reads.children_of(db, project, current_user, row)
     # One decision for web and REST (reads.session_scope).
     scope = await reads.session_scope(db, project, current_user, row, [c.id for c in children])
     main, stub = scope.main, scope.stub
     member = reads.Member(row=row, links=scope.links.get(row.id, []), main_stub=scope.main_stub)
+    # A subagent of a stub main row shares nothing with it, not even the steps assigned to it.
     kids = [
-        reads.Member(row=c, links=scope.links.get(c.id, []), main_stub=stub and c.thread_kind == "subagent")
+        reads.Member(
+            row=c,
+            links=scope.links.get(c.id, []),
+            main_stub=c.thread_kind == "subagent" and not scope.links.get(reads.main_id_of(c)),
+        )
         for c in children
     ]
     connections = scope.connections
@@ -295,7 +301,7 @@ async def get_agent_session(
         member,
         figures,
         parent_shown=parent is not None,
-        parent_named=parent is not None and not parent.stub,
+        parent_named=parent is not None and not parent.stub and not parent.main_stub,
         times=scope.times,
         match=match_of(c.match for c in connections),
         sources=sources,
