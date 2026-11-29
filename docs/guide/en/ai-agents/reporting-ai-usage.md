@@ -214,7 +214,7 @@ and their time by kind (read, search, edit, shell, tests, git, web, subagents, M
 and lines changed, test runs and failures, subagents started and a timeline of the active spans,
 one record per session, thread, UTC day and issue. Specivo shows it on the issue's
 [Agents tab](capabilities.md#work-on-the-agents-machine), in the block of the session, and on the
-[agent session's page](capabilities.md#the-agent-sessions-page), split by issue, and nowhere else: not on the
+[agent session's page](capabilities.md#a-sessions-page), split by issue, and nowhere else: not on the
 Time or AI usage tabs, not in spend reports. It is not part of measured agent time.
 
 Each record names its **privacy level**, which the reporter's configuration chooses per repository:
@@ -236,6 +236,34 @@ an entry you may not read, or of an issue you cannot see, is never shown to you.
 on the Agents tab and the session page; they are not written to the issue's `commits` metadata. The published contract,
 with schemas and examples, is in the repository under `docs/contracts/agent-activity/v1/`; a server
 that answers `GET /api/v1/agent-activity/ingest` with 404 takes no activity.
+
+### Subagents and agent sessions
+
+Work activity is also where Specivo's [agent sessions](capabilities.md#agent-sessions) get their
+subagents from. Each record names its thread (the main thread or one subagent), so every subagent
+thread becomes a session of its own under its parent, linked to the issues of its activity. At the
+`names` level the subagent is named by its agent type; at `counts` it is **Subagent** with a short
+thread id. Without work activity a session has no subagents, and the list says *Subagents and measured
+time come from the ai-usage reporter*.
+
+From [reporter 0.10.0](https://github.com/specivo/ai-usage-reporter/releases/tag/v0.10.0), each
+record can carry three optional fields, all allowed at the `counts` level:
+
+| Field | What Specivo does with it |
+|---|---|
+| `active_seconds` | The thread's own active seconds. When every record of a subagent has it, the subagent shows its measured time instead of "about", the length of its spans. |
+| `models` | The thread's requests and tokens per model (at most 20). The subagent shows its tokens and cost as a breakdown of its session's usage, never more than the session's totals. |
+| `parent_thread` | The thread that started this one. A subagent started by another subagent is listed under it. An unknown parent, or a loop, hangs it under the main thread. |
+
+The server lists the fields it takes in `optional_fields` of `GET /api/v1/agent-activity/ingest`
+(Specivo 0.16.0 and later list all three, with `limits.models` 20). The reporter sends them only then,
+so an older server gets the same records as before. The tokens of a `models` item may not exceed the
+usage the same account reported for that session, day and model; a record that breaks this is rejected
+with `invalid_record` on `models.<index>`, so push the usage before the activity. The reporter then
+sends the record again without `models`.
+
+The reporter's own pushes are not agent work: Specivo opens no agent session for the ingest calls, and
+reporter 0.10.0 also marks every request with `X-Agent-Background: 1`.
 
 ## Reporting for teammates
 
