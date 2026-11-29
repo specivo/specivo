@@ -390,8 +390,8 @@ def _subagent_rows(main: RowPlan, working: Sequence[_Placed]) -> dict[str, RowPl
     for thread, group in threads.items():
         typed = [p.activity for p in group if p.activity.level in _NAME_LEVELS and p.activity.agent_type]
         newest = max(typed, key=lambda a: (a.usage_date, a.updated_at), default=None)
-        named = [p.activity for p in group if p.activity.parent_thread]
-        parent = max(named, key=lambda a: (a.usage_date, a.updated_at), default=None)
+        # The newest record decides, also when it leaves the parent out (the main thread started it).
+        parent = max((p.activity for p in group), key=lambda a: (a.usage_date, a.updated_at), default=None)
         rows[thread] = RowPlan(
             thread=thread,
             thread_kind=THREAD_SUBAGENT,

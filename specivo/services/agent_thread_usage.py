@@ -13,7 +13,10 @@ each entry group's amount is shared out by the thread's part of that
 group's tokens, weighted per token class by the price the entry was priced
 with (``price_id``). Where the price has no rate for a class its tokens weigh
 nothing (the entry's amount does not hold them either); an entry without a
-price weighs every token alike. So a thread costs "its tokens times the
+price weighs every token alike. Long-context tokens weigh at the base rate
+of their class: a thread's tokens are not split by tier, and the weights only
+share out one entry group's amount, so this never moves a figure past it.
+So a thread costs "its tokens times the
 entry's amount per token, per token class where the pricing has it", in the
 entry's currency: a subscription entry gives a marginal zero and its
 API-equivalent value, and two currencies stay two amounts.
@@ -68,7 +71,6 @@ class ThreadUsage:
     """One thread's tokens and cost: its breakdown of the client session's usage."""
 
     tokens: int = 0
-    requests: int = 0
     #: Marginal spend per currency (zero for a subscription entry).
     spend: list[Money] = field(default_factory=list)
     #: API-equivalent value per currency.
@@ -203,7 +205,7 @@ def _price_thread(
 ) -> ThreadUsage:
     spend: dict[str, Decimal] = {}
     api: dict[str, Decimal] = {}
-    tokens = requests = 0
+    tokens = 0
     models: set[str] = set()
     for (day, model), item in work.usage.items():
         entries = groups.get((client[0], client[1], day, model), [])
@@ -220,7 +222,6 @@ def _price_thread(
         if not shares:
             continue
         models.add(model)
-        requests += int(item.get("requests") or 0)
         for entry in entries:
             share = entry.weight(shares)
             _add(spend, entry.marginal, share)
@@ -229,7 +230,6 @@ def _price_thread(
         return ThreadUsage()
     return ThreadUsage(
         tokens=tokens,
-        requests=requests,
         spend=[Money(amount.quantize(AMOUNT_PLACES, rounding=ROUND_DOWN), c) for c, amount in sorted(spend.items())],
         api_equivalent=[
             Money(amount.quantize(AMOUNT_PLACES, rounding=ROUND_DOWN), c) for c, amount in sorted(api.items())

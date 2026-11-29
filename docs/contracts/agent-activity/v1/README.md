@@ -189,8 +189,9 @@ be sent without the others.
 - **`parent_thread`**: the thread that started this one, when that was a subagent. Specivo then
   shows the subagent under that subagent. A `parent_thread` that names no subagent thread of the
   same session (unknown, or the record's own `thread`, or part of a loop of parents) is treated as
-  absent: the subagent hangs under the main thread. The same thread should name the same parent in
-  every record; where records differ, the newest day's wins.
+  absent: the subagent hangs under the main thread. On a main-thread record it is stored and ignored.
+  The same thread should name the same parent in every record; where records differ, the newest
+  record of the thread (by day, then by when it was stored) wins, also when it leaves the parent out.
 - **`models`**: the thread's tokens by model, so that Specivo can show tokens and cost per
   subagent. The usage records stay the ledger: Specivo never changes their totals, and shows a
   subagent's figure as a breakdown of its session's usage, priced like the session's usage

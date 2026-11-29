@@ -924,8 +924,9 @@ async def agent_session_detail(
                 "steps_counted": own.steps_shown and not stub,
                 "steps_truncated": row.steps_truncated and scope.shows_own_work,
                 "step_read_limit": STEP_READ_LIMIT,
-                "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread else None,
-                "work": _work_cell(by_thread.get(own_thread)) if is_subagent and own_thread else None,
+                # A stub subagent (seen only for a subagent it started) shows no time or work of its own.
+                "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread and not stub else None,
+                "work": _work_cell(by_thread.get(own_thread)) if is_subagent and own_thread and not stub else None,
                 "breakdown": _breakdown_cell(breakdowns.get(own_thread)) if is_subagent and own_thread else None,
                 # Where a subagent's session usage is: its main row, when the reader may see it.
                 "main_id": main.id if is_subagent and scope.shows_own_work and main.id != row.id else None,

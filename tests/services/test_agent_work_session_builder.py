@@ -1167,3 +1167,20 @@ async def test_the_newest_record_naming_a_parent_thread_wins(db_session: AsyncSe
 
     rows = await _rows(db_session, world.agent)
     assert rows["c1"].parent_id == rows["p2"].id
+
+
+async def test_a_newer_record_leaving_the_parent_thread_out_puts_the_row_under_the_main_row(
+    db_session: AsyncSession, world: World
+) -> None:
+    older = await _entry(db_session, world, world.issues[0], day=DAY - timedelta(days=1))
+    newer = await _entry(db_session, world, world.issues[0])
+    await _activity(db_session, older, thread="p1", kind="subagent", timeline=[_span(1, 2)])
+    old_row = await _activity(db_session, older, thread="c1", kind="subagent", timeline=[_span(5, 6)])
+    await _activity(db_session, newer, thread="c1", kind="subagent", timeline=[_span(5, 6)])
+    old_row.parent_thread = "p1"
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert rows["c1"].parent_id == rows[None].id

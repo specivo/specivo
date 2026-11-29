@@ -79,7 +79,7 @@ async def test_a_thread_costs_its_share_of_the_entry_by_tokens_without_a_price(
 
     part = figures.usage_breakdown_of(_member(page, built.subagents[thread_id(0)].id))
     assert part is not None
-    assert part.tokens == 550 and part.requests == 1 and part.models == ["lab-model-1"]
+    assert part.tokens == 550 and part.models == ["lab-model-1"]
     assert part.spend == [Money(Decimal("0.125"), "USD")]
     assert part.api_equivalent == [Money(Decimal("0.125"), "USD")]
     # A subagent without usage by model, and the main row, have no breakdown.
