@@ -80,7 +80,7 @@ async def _issue_key(session: AsyncSession, issue_id: int | None) -> str:
     return issue.display_key if issue is not None else "(none)"
 
 
-async def _describe(session: AsyncSession, agent_session: AgentSession) -> str:
+async def _describe(session: AsyncSession, user: User, agent_session: AgentSession) -> str:
     client = " ".join(part for part in (agent_session.client_name, agent_session.client_version) if part)
     lines = [
         f"id: {agent_session.id}",
@@ -92,7 +92,7 @@ async def _describe(session: AsyncSession, agent_session: AgentSession) -> str:
         f"issue: {await _issue_key(session, agent_session.issue_id)}",
         f"started_at: {agent_session.started_at.isoformat()}",
         f"last_activity_at: {agent_session.last_activity_at.isoformat()}",
-        *await _matched(session, agent_session),
+        *await _matched(session, user, agent_session),
     ]
     return "\n".join(lines)
 
@@ -121,7 +121,7 @@ _MATCH_LABELS = {
 }
 
 
-async def _matched(session: AsyncSession, agent_session: AgentSession) -> list[str]:
+async def _matched(session: AsyncSession, user: User, agent_session: AgentSession) -> list[str]:
     """One ``matched:`` line per agent session row the connection is tied to, and how (one query)."""
     rows = (
         await session.execute(
@@ -153,8 +153,7 @@ async def _matched(session: AsyncSession, agent_session: AgentSession) -> list[s
     # The session of the connection's own client session id, else the first it is tied to.
     chosen = next((r[0] for r in rows if r[1] and r[1] == agent_session.external_session_id), rows[0][0])
     lines.append(f"agent session: #{chosen} ({labels[chosen]})")
-    user = await session.get(User, agent_session.user_id)
-    keys = await _issues_of(session, user, chosen) if user is not None else []
+    keys = await _issues_of(session, user, chosen)
     more = " (+more)" if len(keys) > GET_ISSUES_SHOWN else ""
     lines.append(f"issues: {', '.join(keys[:GET_ISSUES_SHOWN]) or '(none)'}{more}")
     return lines
@@ -201,7 +200,7 @@ async def _agent_session(
             if found is None:
                 raise NotFoundError(f"No agent session with external_session_id '{external_session_id}' here")
             agent_session = found
-        return await _describe(session, agent_session)
+        return await _describe(session, user, agent_session)
     return await _set(session, user, agent_session, external_session_id, parent_session_id, issue_ref)
 
 
@@ -224,6 +223,8 @@ async def _list(
         raise ValidationError(f"limit must be between 1 and {LIST_LIMIT_MAX}")
     if offset < 0:
         raise ValidationError("offset must not be negative")
+    if issue_ref and project_key:
+        raise ValidationError("op='list' takes issue_ref or project_key, not both")
     if issue_ref:
         issue = await _issue_svc.get_by_display_key(session, issue_ref, user)
         if issue.project_key is None:
@@ -244,7 +245,8 @@ async def _list(
     parent_ids = {m.row.parent_id for t in tree_page.trees for m in t.members if m.row.parent_id is not None}
     shown = await reads.visible_row_ids(session, project, user, parent_ids)
     figures = await figures_for(session, user, project, [m for t in tree_page.trees for m in t.members])
-    items = [tree_out(tree, figures, shown) for tree in tree_page.trees]
+    sources = await check_permission(user, project.id, Permission.VIEW_AI_USAGE, session)
+    items = [tree_out(tree, figures, shown, sources=sources) for tree in tree_page.trees]
     return _project_text(project.key, tree_page.total, offset, items)
 
 
@@ -326,14 +328,15 @@ def _steps(count: int, truncated: bool) -> str:
     return f"{count}{'+' if truncated else ''} Specivo {'step' if count == 1 and not truncated else 'steps'}"
 
 
-def _figures(item: AgentSessionOut, steps: int) -> str:
-    """The second line of a parent: times, measured time, steps and usage."""
+def _figures(item: AgentSessionOut) -> str:
+    """The second line of a parent: times, measured time, steps (of it and its listed children) and usage."""
     parts = [_span(item.started_at, item.last_activity_at)]
     if item.agent_time is not None:
         wall = item.agent_time.wall_seconds or 0
         parts.append(f"wall {_duration(wall)}, agent time {_duration(item.agent_time.active_seconds)}")
-    if item.steps_basis not in (None, "none"):
-        parts.append(_steps(steps, item.steps_truncated))
+    counted = [m for m in (item, *item.children) if m.steps_basis not in (None, "none")]
+    if counted:
+        parts.append(_steps(sum(m.step_count for m in counted), any(m.steps_truncated for m in counted)))
     if item.usage is not None:
         spend = ", ".join(_money(m) for m in item.usage.spend)
         parts.append(_plural(item.usage.entries, "usage entry", "usage entries") + (f", {spend}" if spend else ""))
@@ -342,7 +345,7 @@ def _figures(item: AgentSessionOut, steps: int) -> str:
 
 def _child_name(child: AgentSessionOut) -> str:
     if child.kind == "subagent":
-        return _one_line(child.agent_type or "") or f"subagent {(child.thread or '')[:8]}".rstrip()
+        return _one_line(child.agent_type or "") or f"subagent {_one_line((child.thread or '')[:8])}".rstrip()
     return f"session {_client(child)}".rstrip()
 
 
@@ -364,8 +367,7 @@ def _child(child: AgentSessionOut) -> str:
 def _project_text(project_key: str, total: int, offset: int, items: list[AgentSessionOut]) -> str:
     lines = [_header(f"in {project_key}", total, offset, len(items))]
     for item in items:
-        steps = item.step_count + sum(c.step_count for c in item.children)
-        lines += ["", _head(item), "  " + _figures(item, steps)]
+        lines += ["", _head(item), "  " + _figures(item)]
         keys: list[str] = []
         for member in (item, *item.children):
             keys += [ref for i in member.issues if (ref := _one_line(i.issue_ref or "")) and ref not in keys]
@@ -373,7 +375,8 @@ def _project_text(project_key: str, total: int, offset: int, items: list[AgentSe
             lines.append("  Issues: " + _named(keys))
         if item.child_count:
             names = [_child(c) for c in item.children]
-            lines.append(f"  Subagents ({item.child_count}): " + _named(names, item.child_count, "; "))
+            label = "Subagents" if all(c.kind == "subagent" for c in item.children) else "Subagents and sessions"
+            lines.append(f"  {label} ({item.child_count}): " + _named(names, item.child_count, "; "))
     return "\n".join(lines)
 
 
@@ -381,7 +384,7 @@ def _member(member: IssueAgentMemberOut) -> str:
     if member.kind == "main":
         parts = ["main"]
     elif member.kind == "subagent":
-        parts = [_one_line(member.agent_type or "") or f"subagent {(member.thread or '')[:8]}".rstrip()]
+        parts = [_one_line(member.agent_type or "") or f"subagent {_one_line((member.thread or '')[:8])}".rstrip()]
     else:
         parts = [f"session #{member.id}"]
     if member.about_seconds:
@@ -468,9 +471,9 @@ async def _set(
         await session.refresh(target)
         if not changed:
             head = "Agent session selected." if switched else "Agent session unchanged."
-            return head + "\n" + await _describe(session, target)
+            return head + "\n" + await _describe(session, user, target)
         await _audit(session, user, target, issue, cleared, cleared=clear_issue)
-        return "Agent session updated.\n" + await _describe(session, target)
+        return "Agent session updated.\n" + await _describe(session, user, target)
     finally:
         if token is not None:
             agent_session_id_var.reset(token)

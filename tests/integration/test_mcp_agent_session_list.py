@@ -181,6 +181,8 @@ async def test_list_needs_manage_project(db_session: AsyncSession, tw: TreeWorld
         await _list(project_key="NOPE")
     with pytest.raises(ToolError, match="issue_ref"):
         await _list()
+    with pytest.raises(ToolError, match="not both"):
+        await _list(issue_ref=issue_ref, project_key=p_key)
 
 
 async def test_a_key_limited_to_another_project_reaches_nothing(db_session: AsyncSession, tw: TreeWorld) -> None:

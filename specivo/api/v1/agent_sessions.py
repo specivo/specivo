@@ -151,7 +151,8 @@ async def list_agent_sessions(
     shown = await reads.visible_row_ids(db, project, current_user, parent_ids)
     members = [m for tree in page.trees for m in (tree.members if q.children else [tree.root])]
     figures = await figures_for(db, current_user, project, members)
-    items = [tree_out(tree, figures, shown, children=q.children) for tree in page.trees]
+    sources = await check_permission(current_user, project.id, Permission.VIEW_AI_USAGE, db)
+    items = [tree_out(tree, figures, shown, children=q.children, sources=sources) for tree in page.trees]
     return PaginatedResponse[AgentSessionOut](total_count=page.total, offset=q.offset, limit=q.limit, items=items)
 
 
@@ -218,9 +219,8 @@ async def get_agent_session_by_connection(
     project = await _readable_project(db, project_key, current_user)
     if not await check_permission(current_user, project.id, Permission.MANAGE_PROJECT, db, request=request):
         raise PermissionDeniedError("You do not have permission to inspect agent sessions in this project")
-    ids = await reads.sessions_of_window(db, window_id)
-    visible = await reads.visible_row_ids(db, project, current_user, ids)
-    found = [i for i in ids if i in visible]
+    # Only sessions with a visible link of their own: a stub keeps its connections to itself.
+    found = await reads.sessions_of_window_for(db, project, current_user, window_id)
     if not found:
         raise NotFoundError("Agent session not found")
     return AgentSessionByConnectionOut(session_id=found[0], session_ids=found)
@@ -290,6 +290,7 @@ async def get_agent_session(
         # Every entry of the session, excluded ones too (its AI usage table); ``usage`` counts the counted ones.
         _entries, usage_total = await session_entries(db, current_user, main, limit=1, project=project)
     parent = await reads.parent_view(db, project, current_user, row)
+    sources = await check_permission(current_user, project.id, Permission.VIEW_AI_USAGE, db)
     item = member_out(
         member,
         figures,
@@ -297,6 +298,7 @@ async def get_agent_session(
         parent_named=parent is not None and not parent.stub,
         times=scope.times,
         match=match_of(c.match for c in connections),
+        sources=sources,
     )
     data = item.model_dump(exclude={"children", "agent_time"})
     data["client_type"] = connections[0].client_type if connections else None
@@ -313,7 +315,7 @@ async def get_agent_session(
         time_out = SessionAgentTimeOut(**about.model_dump()) if about is not None else None
     return AgentSessionDetailOut(
         **data,
-        children=[member_out(kid, figures, parent_named=not stub) for kid in kids],
+        children=[member_out(kid, figures, parent_named=not stub, sources=sources) for kid in kids],
         connections=[
             AgentSessionConnectionOut(
                 id=c.id,

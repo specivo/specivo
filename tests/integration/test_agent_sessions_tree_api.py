@@ -166,6 +166,9 @@ async def test_member_gets_no_figures_and_no_detail(
     [item] = body["items"]
     assert item["agent_time"] is None and item["usage"] is None and item["work"] is None
     assert all(c["agent_time"] is None and c["usage"] is None for c in item["children"])
+    # Without view_ai_usage, via does not tell that usage or activity exists.
+    for member in (item, *item["children"]):
+        assert all(set(i["via"]) <= {"mark", "steps"} for i in member["issues"])
     assert (await _json(client, base, tw.member, kind="api"))["items"] == []
     for url in (f"{base}{built.main.id}/", f"{base}{built.main.id}/events/", f"{base}by-connection/{window.id}/"):
         resp = await client.get(url, cookies=_cookie(tw.member))

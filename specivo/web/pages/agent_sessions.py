@@ -252,8 +252,8 @@ async def _tree_rows(
                     "measured": measured_cell(figures.measured_of(member)) if is_session else None,
                     "work": _work_cell(work),
                     "steps": member.step_count,
-                    "steps_counted": member.steps_shown,
-                    "steps_truncated": member.row.steps_truncated,
+                    "steps_counted": bool(member.links) and member.steps_shown,
+                    "steps_truncated": bool(member.links) and member.steps_shown and member.row.steps_truncated,
                     "matched": member.matched,
                 }
             )
@@ -267,7 +267,7 @@ async def _tree_rows(
                 "service_account": tree.account.is_service_account,
                 "client": "" if tree.stub else _client_label(root),
                 "tool": reads.own_fields(root, stub=tree.stub).tool_slug or "",
-                "client_type": tree.client_type or "",
+                "client_type": "" if tree.stub else (tree.client_type or ""),
                 "external_session_id": "" if tree.stub else (root.external_session_id or ""),
                 "state": tree.state(now),
                 # A stub's identity is its own: no basis badge.
@@ -279,8 +279,8 @@ async def _tree_rows(
                 "measured": measured_cell(figures.measured_of(tree.root)),
                 "work": _work_cell(figures.work_of(tree.root)),
                 "steps": tree.step_count,
-                "steps_counted": root.steps_basis != "none",
-                "steps_truncated": root.steps_truncated,
+                "steps_counted": not tree.stub and root.steps_basis != "none",
+                "steps_truncated": not tree.stub and root.steps_truncated,
                 "usage_entries": session_usage.entries if session_usage else 0,
                 "spend": _spend_label(session_usage),
                 "children": children,
@@ -755,9 +755,8 @@ async def agent_session_by_connection(
     """
     if not await _can_manage(db, user, project, request):
         raise HTTPException(status_code=403, detail=PERMISSION_DENIED)
-    ids = await reads.sessions_of_window(db, window_id)
-    visible = await reads.visible_row_ids(db, project, user, ids)
-    target = next((i for i in ids if i in visible), None)
+    found = await reads.sessions_of_window_for(db, project, user, window_id)
+    target = found[0] if found else None
     if target is None:
         raise HTTPException(status_code=404, detail="Agent session not found")
     return RedirectResponse(prefixed(f"{_base_url(project)}{target}/"), status_code=303)
@@ -885,7 +884,7 @@ async def agent_session_detail(
                 "ended_at": None if stub else row.ended_at,
                 "steps": own.step_count,
                 "steps_counted": own.steps_shown and not stub,
-                "steps_truncated": row.steps_truncated,
+                "steps_truncated": row.steps_truncated and scope.shows_own_work,
                 "step_read_limit": STEP_READ_LIMIT,
                 "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread else None,
                 "work": _work_cell(by_thread.get(own_thread)) if is_subagent and own_thread else None,

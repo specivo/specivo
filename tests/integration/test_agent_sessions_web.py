@@ -475,7 +475,8 @@ async def test_by_connection_redirects_to_the_session(client: AsyncClient, world
     assert resp.headers["location"] == f"{base}{w.ws_hidden.id}/"
     # A window linked to nothing (the root's declares an id but links no issue): 404.
     resp = await client.get(f"{base}by-connection/{w.old.id}/", cookies=_cookie(w.manager))
-    assert resp.status_code == 303  # the root is a stub for its visible child
+    # The root is a stub for its visible child: it keeps its connections to itself.
+    assert resp.status_code == 404
     resp = await client.get(f"{base}by-connection/987654321/", cookies=_cookie(w.manager))
     assert resp.status_code == 404
 
@@ -901,7 +902,6 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         f"/api/v1{base}{child.main.id}/",
         f"/api/v1{base}{child.main.id}/events/",
         f"/api/v1{base}?children=false",
-        f"/api/v1{base}by-connection/{window.id}/",
         # The issue Agents tab of the subagent's and the child session's issues, web and REST.
         f"/partials/issues/{tw.issues[1].display_key}/agents/",
         f"/issue/{tw.issues[1].display_key}/agents/",
@@ -916,6 +916,10 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         assert resp.status_code == 200, (url, resp.status_code)
         for value in hidden_values:
             assert value not in resp.text, (url, value)
+    # A window id never leads to the stub that holds it (web redirect and REST).
+    for url in (f"{base}by-connection/{window.id}/", f"/api/v1{base}by-connection/{window.id}/"):
+        resp = await client.get(url, cookies=cookies, follow_redirects=False)
+        assert resp.status_code == 404, url
     # The stub's and its subagent's usage are its own work: not there.
     for url in (f"{base}{parent.main.id}/usage/", f"{base}{sub.id}/usage/"):
         assert (await client.get(url, cookies=cookies)).status_code == 404, url
@@ -923,6 +927,8 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     sub_api = (await client.get(f"/api/v1{base}{sub.id}/", cookies=cookies)).json()
     assert sub_api["agent_type"] == "outline-reviewer"
     assert sub_api["connections"] == [] and sub_api["client_type"] is None and sub_api["tool_call_count"] == 0
+    # Its identity and end are its main row's (the stub's): not shown either.
+    assert sub_api["identity"] is None and sub_api["ended_at"] is None and sub_api["steps_basis"] is None
     # Its steps are its stub main row's connection's: not counted for this reader, anywhere.
     assert sub_api["step_count"] == 0 and all(i["step_count"] == 0 for i in sub_api["issues"])
     listed = (await client.get(f"/api/v1{base}", cookies=cookies)).json()

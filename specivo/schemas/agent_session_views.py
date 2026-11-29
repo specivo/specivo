@@ -45,13 +45,20 @@ def match_of(matches: Iterable[str]) -> Match | None:
     return next((cast(Match, m) for m in MATCH_ORDER if m in found), None)
 
 
-def issues_out(member: reads.Member) -> list[AgentSessionIssueOut]:
-    """*member*'s visible links, the newest first and the project-level one last."""
+def issues_out(
+    member: reads.Member, *, main_stub: bool | None = None, sources: bool = True
+) -> list[AgentSessionIssueOut]:
+    """*member*'s visible links, the newest first and the project-level one last.
+
+    *sources* false leaves ``usage`` and ``activity`` out of ``via``: a caller
+    who may not read the session's AI usage does not learn that it exists.
+    """
+    main_stub = member.main_stub if main_stub is None else main_stub
     out = []
     for link in sorted(member.links, key=lambda link: (link.issue_id is None, -link.last_at.timestamp())):
         # A subagent of a stub main row shows none of the steps of that row's connections.
-        steps = 0 if member.main_stub else link.step_count
-        via = [cast(Via, v) for v in link.via]
+        steps = 0 if main_stub else link.step_count
+        via = [cast(Via, v) for v in link.via if sources or v == "mark"]
         if steps:
             via.append("steps")
         out.append(
@@ -112,6 +119,7 @@ def member_out(
     parent_named: bool = True,
     times: tuple[datetime | None, datetime | None] | None = None,
     match: Match | None = None,
+    sources: bool = True,
 ) -> AgentSessionOut:
     """*member* as the API shows it.
 
@@ -120,22 +128,26 @@ def member_out(
     tool, agent type, identity, match, basis and figures to itself, and takes
     *times* (its visible descendants') instead of its own. *parent_shown*:
     the caller may open the parent; *parent_named*: the parent has a visible
-    link of its own, so its client session id may be shown.
+    link of its own, so its client session id may be shown. A subagent of a
+    stub main row also keeps to itself what it shares with that row: client,
+    client session id, identity, end, steps. *sources*: see :func:`issues_out`.
     """
     row = member.row
     stub = not member.links
     # A subagent shares its client session id with its main row (its parent): hidden when that is a stub.
-    if member.is_subagent and not parent_named:
-        member.main_stub = True
-    own = reads.own_fields(row, stub=stub, main_stub=member.main_stub)
+    main_stub = member.main_stub or (member.is_subagent and not parent_named)
+    own = reads.own_fields(row, stub=stub, main_stub=main_stub)
     worked = [link for link in member.issue_links() if link.role == "worked"]
     # A stub never falls back to its own times: its visible descendants', or none.
     started, last = (times or (None, None)) if stub else (member.started_at, member.last_activity_at)
-    steps_hidden = stub or member.main_stub
+    steps_hidden = stub or main_stub
+    # A subagent's end is its main row's: not shown, nor the state it decides, when that row is a stub.
+    shared_hidden = stub or (main_stub and member.is_subagent)
+    state = member.state_ignoring_end() if shared_hidden else member.state()
     return AgentSessionOut(
         id=row.id,
         kind="subagent" if member.is_subagent else "main",
-        identity=None if stub else row.identity,
+        identity=None if shared_hidden else row.identity,
         user_id=row.user_id,
         account_login=login,
         tool=own.tool_slug,
@@ -147,25 +159,27 @@ def member_out(
         parent_id=row.parent_id if parent_shown else None,
         parent_external_session_id=own.parent_external_session_id if parent_shown and parent_named else None,
         match=None if stub or member.is_subagent else match,
-        state=member.state(),
+        state=cast(Literal["running", "completed", "idle"], state),
         started_at=started,
         last_activity_at=last,
-        ended_at=None if stub else row.ended_at,
-        step_count=member.step_count,
+        ended_at=None if shared_hidden else row.ended_at,
+        step_count=0 if main_stub else member.step_count,
         steps_truncated=row.steps_truncated and not steps_hidden,
         steps_basis=None if steps_hidden else cast(Basis, row.steps_basis),
         issue_id=worked[0].issue_id if worked else None,
-        issues=issues_out(member),
+        issues=issues_out(member, main_stub=main_stub, sources=sources),
         agent_time=time_out(member, figures),
         usage=usage_out(member, figures),
         work=work_out(member, figures),
     )
 
 
-def tree_out(tree: reads.Tree, figures: SessionFigures, shown: set[int], *, children: bool = True) -> AgentSessionOut:
+def tree_out(
+    tree: reads.Tree, figures: SessionFigures, shown: set[int], *, children: bool = True, sources: bool = True
+) -> AgentSessionOut:
     """A parent of the list with its children (none with *children* false; ``child_count`` stays).
 
-    *shown*: the parent ids the caller may open (``reads.visible_row_ids``).
+    *shown*: the parent ids the caller may open (``reads.visible_row_ids``); *sources*: see :func:`issues_out`.
     """
     named = {m.id for m in tree.members if m.links}
     item = member_out(
@@ -176,6 +190,7 @@ def tree_out(tree: reads.Tree, figures: SessionFigures, shown: set[int], *, chil
         parent_named=False,
         times=(tree.started_at, tree.last_activity_at),
         match=match_of(tree.matches),
+        sources=sources,
     )
     item.state = cast(Literal["running", "completed", "idle"], tree.state())
     if not tree.stub:
@@ -192,6 +207,7 @@ def tree_out(tree: reads.Tree, figures: SessionFigures, shown: set[int], *, chil
                 login=tree.account.login,
                 parent_shown=child.row.parent_id in shown,
                 parent_named=child.row.parent_id in named,
+                sources=sources,
             )
             for child in tree.children
         ]
