@@ -57,6 +57,7 @@ from specivo.models.agent_work_activity import AgentWorkActivity
 from specivo.models.agent_work_session import (
     IDENTITY_CONNECTION,
     IDENTITY_REPORTER,
+    MATCH_MARKS,
     ROLE_WORKED,
     THREAD_SUBAGENT,
     AgentWorkSession,
@@ -70,6 +71,7 @@ from specivo.models.user import User
 from specivo.services.agent_work_summary import Segment, _segments
 
 if TYPE_CHECKING:
+    from specivo.services.agent_session_steps import StepWindows
     from specivo.services.agent_time_service import AgentTotals
 
 #: Children of one parent loaded with a page of the list; the session page has them all.
@@ -218,6 +220,9 @@ class Member:
     links: list[LinkView] = field(default_factory=list)
     #: The row has a link to the issue of the list's issue filter (role worked).
     matched: bool = False
+    #: A subagent whose main row (its parent) has no visible link: it shares nothing with that row, not even
+    #: the steps of its connections assigned to it.
+    main_stub: bool = False
 
     @property
     def id(self) -> int:
@@ -228,8 +233,15 @@ class Member:
         return self.row.thread_kind == THREAD_SUBAGENT
 
     @property
+    def steps_shown(self) -> bool:
+        """Its steps may be shown: the row counts them (``steps_basis``) and they are not a stub main row's."""
+        return self.row.steps_basis != "none" and not self.main_stub
+
+    @property
     def step_count(self) -> int:
-        """Specivo steps counted over the visible links only."""
+        """Specivo steps counted over the visible links only (none for a subagent of a stub main row)."""
+        if self.main_stub:
+            return 0
         return sum(link.step_count for link in self.links)
 
     @property
@@ -346,6 +358,8 @@ class ConnectionView:
     last_activity_at: datetime
     ended_at: datetime | None
     tool_call_count: int
+    #: Matched by marks to several client sessions: only its steps within the session's own span are its.
+    shared: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -524,6 +538,7 @@ async def list_for_project(
     for row, login, display_name, is_sa, matches, client_type in rows:
         root_member = _member(row, links, filters.issue_id)
         kids = [_member(child, links, filters.issue_id) for child in children.get(row.id, [])]
+        _mark_main_stubs([root_member, *kids], links)
         trees.append(
             Tree(
                 root=root_member,
@@ -536,6 +551,16 @@ async def list_for_project(
             )
         )
     return TreePage(trees, total, subagent_total, has_reporter)
+
+
+def _mark_main_stubs(members: list[Member], links: dict[int, list[LinkView]]) -> None:
+    """Flag the subagents among *members* whose main row (their parent) has no visible link.
+
+    A parent that was not loaded (its links unknown) counts as a stub: its steps are not shown.
+    """
+    for member in members:
+        if member.is_subagent and member.row.parent_id is not None:
+            member.main_stub = not links.get(member.row.parent_id)
 
 
 def _member(row: AgentWorkSession, links: dict[int, list[LinkView]], issue_id: int | None) -> Member:
@@ -732,6 +757,17 @@ class SessionScope:
         """Time, usage, activity and steps of the client session may be shown."""
         return not self.stub and not self.main_stub
 
+    @property
+    def step_windows(self) -> StepWindows:
+        """The windows whose audit rows are the session's steps (none when they may not be shown)."""
+        from specivo.services.agent_session_steps import StepWindows, step_windows
+
+        if not self.shows_own_work:
+            return StepWindows()
+        return step_windows(
+            [(c.id, c.shared) for c in self.connections], self.main.started_at, self.main.last_activity_at
+        )
+
 
 async def session_scope(
     session: AsyncSession,
@@ -804,15 +840,28 @@ async def connections_of(
 
     ``tool_call_count`` is each window's steps the reader sees in *project* (:func:`steps_per_window`).
     """
+    other = aliased(AgentWorkSessionConnection, name="other_match")
+    shared = (
+        select(func.count())
+        .select_from(other)
+        .where(other.agent_session_id == AgentSession.id, other.match == MATCH_MARKS)
+        .correlate(AgentSession)
+        .scalar_subquery()
+    )
     rows = (
         await session.execute(
-            select(AgentSession, AgentWorkSessionConnection.match, AgentWorkSessionConnection.evidence)
+            select(
+                AgentSession,
+                AgentWorkSessionConnection.match,
+                AgentWorkSessionConnection.evidence,
+                (shared > 1).label("shared"),
+            )
             .join(AgentWorkSessionConnection, AgentWorkSessionConnection.agent_session_id == AgentSession.id)
             .where(AgentWorkSessionConnection.work_session_id == main_row.id)
             .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
         )
     ).all()
-    steps = await steps_per_window(session, viewer, project, [window.id for window, _m, _e in rows])
+    steps = await steps_per_window(session, viewer, project, [window.id for window, _m, _e, _s in rows])
     return [
         ConnectionView(
             id=window.id,
@@ -825,8 +874,9 @@ async def connections_of(
             last_activity_at=window.last_activity_at,
             ended_at=window.ended_at,
             tool_call_count=steps.get(window.id, 0),
+            shared=bool(is_shared) and match == MATCH_MARKS,
         )
-        for window, match, evidence in rows
+        for window, match, evidence, is_shared in rows
     ]
 
 
@@ -1075,11 +1125,19 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     one of those ids is such an issue, or when its resource is. Keys that
     resolve to nothing name nothing and keep the row. Issues of every
     project count (a row of this project can name another project's issue).
-    ``None`` when the reader sees every issue.
+    An issue in a project outside the authenticating API key's project limit
+    counts as one the reader cannot see, whatever the account may see. ``None``
+    when the reader sees every issue.
     """
+    from specivo.services.api_key_scope import scope_clause
     from specivo.services.issue_service import IssueService
 
     clause = await IssueService().visible_issues_clause(session, viewer)
+    # The key's limit is part of the visibility clause already; applied here too, so a project-free row
+    # (``whoami``) can never name an issue outside the key's projects if that clause changes.
+    limit = scope_clause(Issue.project_id)
+    if limit is not None:
+        clause = limit if clause is None else and_(clause, limit)
     if clause is None:
         return None
     # COALESCE: the visibility clause is NULL, not false, for a row with NULL columns (no assignee).

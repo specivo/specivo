@@ -620,7 +620,7 @@ async def test_a_mark_goes_to_the_subagent_active_at_it(db_session: AsyncSession
     assert world.issues[1].id not in main_links or not main_links[world.issues[1].id].via_mark
 
 
-async def test_a_matching_rebuild_reads_at_most_eight_times(db_session: AsyncSession, world: World) -> None:
+async def test_a_matching_rebuild_reads_at_most_nine_times(db_session: AsyncSession, world: World) -> None:
     for n in range(3):
         window = await _window(db_session, world, f"awm-conn-q{n}")
         await _mark(db_session, window, world.issues[n], 5 + n * 600)
@@ -628,11 +628,11 @@ async def test_a_matching_rebuild_reads_at_most_eight_times(db_session: AsyncSes
 
     with _statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, S1)
-    assert len(_reads(statements)) <= 8, _reads(statements)
+    assert len(_reads(statements)) <= 9, _reads(statements)
 
     with _statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, S1)
-    assert len(_reads(statements)) <= 8
+    assert len(_reads(statements)) <= 9
 
 
 async def test_the_refresh_rebuilds_a_matched_windows_session(db_session: AsyncSession, world: World) -> None:
@@ -1004,21 +1004,21 @@ async def test_another_trees_session_on_a_shared_mark_blocks_the_whole_tree(
     assert await _connections(db_session, window) == {(None, "origin", 0)}
 
 
-async def test_a_parent_and_child_rebuild_reads_at_most_eight_times(db_session: AsyncSession, world: World) -> None:
+async def test_a_parent_and_child_rebuild_reads_at_most_nine_times(db_session: AsyncSession, world: World) -> None:
     window = await _window(db_session, world)
     await _mark(db_session, window, world.issues[0], 5)
     await _entry(db_session, world, world.issues[0], session_id=PARENT, start=0, end=900)
     await _entry(db_session, world, world.issues[0], session_id=CHILD, start=3, end=600, parent=PARENT)
     with _statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, CHILD)
-    assert len(_reads(statements)) <= 8, _reads(statements)
+    assert len(_reads(statements)) <= 9, _reads(statements)
     # The parent's first rebuild also hangs the child below it (a placement read of its own).
     await _svc.rebuild(db_session, world.agent.id, PARENT)
 
     for external in (PARENT, CHILD):
         with _statements(db_session) as statements:
             await _svc.rebuild(db_session, world.agent.id, external)
-        assert len(_reads(statements)) <= 8, _reads(statements)
+        assert len(_reads(statements)) <= 9, _reads(statements)
 
 
 async def test_session_tree_common_ancestor() -> None:

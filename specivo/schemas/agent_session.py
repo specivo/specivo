@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field
 
 from specivo.schemas.money import MoneyOut
+from specivo.schemas.security_audit import AuditLogOut
 
 if TYPE_CHECKING:
     from specivo.services.agent_time_service import SessionAgentTime
@@ -473,4 +474,21 @@ def session_agent_time_out(
             )
             for issue_id, t in parts
         ],
+    )
+
+
+class AgentSessionEventOut(AuditLogOut):
+    """One Specivo step of an agent session (an audit row of its connections), with the thread it went to.
+
+    Subagents share their parent's connection, so the row does not say which
+    thread made the call. ``assigned_by`` ``thread_time``: exactly one thread's
+    reported timeline covered its time (or one of several worked on the issue
+    it names), and ``assigned_to`` is that thread's session. ``connection``:
+    no thread could be told, and it stays on the parent (``assigned_to`` the
+    main session).
+    """
+
+    assigned_to: int | None = Field(None, description="Agent session id the step is assigned to")
+    assigned_by: Literal["thread_time", "connection"] = Field(
+        "connection", description="thread_time: by the thread's timeline; connection: left on the parent"
     )

@@ -162,7 +162,7 @@ def _member_view(project: Project, page: AgentPage, member: IssueMember, now: da
         "about": _about(work) if member.kind == "subagent" else None,
         "work": _work_cell(work),
         "steps": member.step_count,
-        "steps_counted": member.row.steps_basis != "none",
+        "steps_counted": member.row.steps_basis != "none" and not member.main_stub,
         "first_at": member.first_at,
         "last_at": member.last_at,
     }

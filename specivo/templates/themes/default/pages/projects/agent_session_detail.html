@@ -112,7 +112,7 @@
         <td data-label="{{ _('Tool runs') }}" class="sp-as-num">{{ c.work.runs if c.work else "–" }}</td>
         <td data-label="{{ _('Files') }}" class="sp-as-num">{{ c.work.files if c.work else "–" }}</td>
         <td data-label="{{ _('Tests') }}" class="sp-as-num">{% if c.work and c.work.tests %}{{ c.work.tests }}{% if c.work.tests_failed %} <span class="sp-agent-activity-failed">({% trans count=c.work.tests_failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %})</span>{% endif %}{% else %}–{% endif %}</td>
-        <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if session.steps_counted %}{{ c.steps }}{% else %}–{% endif %}</td>
+        <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if c.steps_counted %}{{ c.steps }}{% else %}–{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -160,7 +160,7 @@
 {% if not session.stub %}
 <h2 class="sp-as-section-title" id="as-steps">{% trans %}In Specivo{% endtrans %}</h2>
 {% if timeline %}
-<p class="sp-text-muted-xs sp-asd-note">{% trans %}The session's tool calls from the security audit log, over all its connections: which tool ran and on what, never its arguments or results. Calls in other projects are not shown.{% endtrans %}</p>
+<p class="sp-text-muted-xs sp-asd-note">{% if is_sub %}{% trans %}The tool calls of the parent's connections assigned to this subagent, from the security audit log: which tool ran and on what, never its arguments or results. Calls in other projects are not shown.{% endtrans %}{% else %}{% trans %}The session's tool calls from the security audit log, over all its connections: which tool ran and on what, never its arguments or results. Calls in other projects are not shown.{% endtrans %}{% endif %}</p>
 {% include "pages/agent_sessions/_timeline.html" %}
 {% else %}
 <div class="card sp-as-empty" data-testid="as-steps-on-parent">

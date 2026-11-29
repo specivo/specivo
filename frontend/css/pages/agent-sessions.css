@@ -33,6 +33,14 @@
 .sp-as-pager { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-space-md); padding: var(--sp-space-md) var(--sp-space-lg); font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); }
 .sp-as-pager-links { display: flex; gap: var(--sp-space-sm); }
 .sp-as-empty { padding: var(--sp-space-xl); text-align: center; color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); }
+/* Steps by thread: a row of links that swap the timeline (htmx) or reload the page without JS. */
+.sp-as-thread-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs); padding: var(--sp-space-md) var(--sp-space-lg) 0; }
+.sp-as-thread-filter-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-right: var(--sp-space-xs); }
+.sp-as-thread-option { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border); border-radius: 999px; background: var(--sp-bg-surface); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); text-decoration: none; overflow-wrap: anywhere; }
+.sp-as-thread-option:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
+.sp-as-thread-option:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-as-thread-option--on { border-color: var(--sp-accent); color: var(--sp-text-primary); font-weight: 600; }
+.sp-as-steps-note { margin: 0; padding: var(--sp-space-sm) var(--sp-space-lg) 0; }
 
 /* ADR-0005: secondary columns go at the 768px breakpoint, the header stacks. */
 @media (max-width: 768px) {

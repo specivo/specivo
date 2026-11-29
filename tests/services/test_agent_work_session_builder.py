@@ -709,7 +709,7 @@ async def test_a_rest_call_naming_a_client_session_builds_its_row(db_session: As
 
 
 @pytest.mark.parametrize("threads", [1, 40])
-async def test_a_rebuild_reads_at_most_eight_times(db_session: AsyncSession, world: World, threads: int) -> None:
+async def test_a_rebuild_reads_at_most_nine_times(db_session: AsyncSession, world: World, threads: int) -> None:
     window = await _mcp_window(db_session, world)
     await _sessions.set_external(db_session, window.id, world.agent, SESSION, None)
     await _svc.record_mark(db_session, window.id, world.issues[2])
@@ -719,12 +719,12 @@ async def test_a_rebuild_reads_at_most_eight_times(db_session: AsyncSession, wor
 
     with _statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, SESSION)
-    assert len(_reads(statements)) <= 8, _reads(statements)
+    assert len(_reads(statements)) <= 9, _reads(statements)
     assert len(await _rows(db_session, world.agent)) == threads + 1
 
     with _statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, SESSION)
-    assert len(_reads(statements)) <= 8
+    assert len(_reads(statements)) <= 9
     assert _writes(statements) == []
 
 
@@ -860,3 +860,204 @@ async def test_a_resend_naming_another_session_queues_both(db_session: AsyncSess
     data.external_session_id = "awb-second"
     await usage.upsert(db_session, world.agent, data, source="reporter")
     assert set(pending_rebuilds(db_session)) == {(world.agent.id, "awb-first"), (world.agent.id, "awb-second")}
+
+
+# ---------------------------------------------------------------------------
+# Specivo steps of a shared connection, assigned to threads
+# ---------------------------------------------------------------------------
+
+
+def _step(
+    db: AsyncSession, w: World, window: AgentSession, seconds: float, tool: str, issue: Issue | None = None
+) -> None:
+    """One audit row of *window* at ``T0 + seconds`` naming *issue* (in the project) or nothing."""
+    from specivo.services.security_audit_service import bounded_log
+
+    details: dict[str, Any] = {"tool": tool, "source": "mcp"}
+    if issue is not None:
+        details["issue_ref"] = f"{issue.project_key}-{issue.sequence_number}"
+    db.add(
+        bounded_log(
+            {
+                "event_type": "resource_access",
+                "user_id": w.agent.id,
+                "project_id": w.project.id if issue is not None else None,
+                "agent_session_id": window.id,
+                "details": details,
+                "created_at": T0 + timedelta(seconds=seconds),
+            }
+        )
+    )
+
+
+def _sec(start: float, end: float, category: str = "mcp") -> list[str]:
+    return [_iso(T0 + timedelta(seconds=start)), _iso(T0 + timedelta(seconds=end)), category]
+
+
+async def _parallel_session(db: AsyncSession, w: World, *, same_issue: bool = False) -> AgentSession:
+    """A declared window; the main thread waits (100-400 s) while s1 (on issue 0) and s2 (on issue 1, or 0)
+    run in parallel (s1 120-300 s, s2 150-350 s)."""
+    window = await _mcp_window(db, w)
+    await _sessions.set_external(db, window.id, w.agent, SESSION, None)
+    on_0 = await _entry(db, w, w.issues[0])
+    on_1 = on_0 if same_issue else await _entry(db, w, w.issues[1])
+    await _activity(db, on_0, thread="m", timeline=[_sec(0, 100, "edit"), _sec(100, 400, "subagent")])
+    await _activity(db, on_0, thread="s1", kind="subagent", timeline=[_sec(120, 300)])
+    await _activity(db, on_1, thread="s2", kind="subagent", timeline=[_sec(150, 350)])
+    return window
+
+
+async def test_parallel_subagents_on_different_issues_get_their_own_steps(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _parallel_session(db_session, world)
+    i0, i1 = world.issues[0], world.issues[1]
+    _step(db_session, world, window, 200, "update_issue", i0)
+    _step(db_session, world, window, 210, "add_comment", i0)
+    _step(db_session, world, window, 220, "update_issue", i1)
+    _step(db_session, world, window, 230, "add_comment", i1)
+    _step(db_session, world, window, 240, "whoami")  # during the overlap: no issue, on the parent
+    _step(db_session, world, window, 50, "list_issues")  # the main thread's own work
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert {t: r.step_count for t, r in rows.items()} == {None: 2, "s1": 2, "s2": 2}
+    assert {r.steps_basis for r in rows.values()} == {"thread_time"}
+    s1_links, s2_links = await _links(db_session, rows["s1"]), await _links(db_session, rows["s2"])
+    assert s1_links[i0.id].step_count == 2 and s2_links[i1.id].step_count == 2
+    assert set(s1_links) == {i0.id} and set(s2_links) == {i1.id}
+    # Steps naming no issue count on no link: the main row keeps only its worked links.
+    main_links = await _links(db_session, rows[None])
+    assert all(link.step_count == 0 for link in main_links.values())
+    assert None not in main_links
+
+
+async def test_parallel_subagents_on_the_same_issue_leave_their_steps_on_the_parent(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _parallel_session(db_session, world, same_issue=True)
+    _step(db_session, world, window, 200, "update_issue", world.issues[0])
+    _step(db_session, world, window, 330, "update_issue", world.issues[0])  # only s2 then
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert {t: r.step_count for t, r in rows.items()} == {None: 1, "s1": 0, "s2": 1}
+    main_links = await _links(db_session, rows[None])
+    assert main_links[world.issues[0].id].step_count == 1
+
+
+async def test_a_call_while_the_main_thread_waits_is_the_foreground_subagents(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _mcp_window(db_session, world)
+    await _sessions.set_external(db_session, window.id, world.agent, SESSION, None)
+    entry = await _entry(db_session, world, world.issues[0])
+    await _activity(db_session, entry, thread="m", timeline=[_sec(0, 100, "edit"), _sec(100, 400, "subagent")])
+    await _activity(db_session, entry, thread="s1", kind="subagent", timeline=[_sec(150, 160)])
+    _step(db_session, world, window, 162, "add_comment", world.issues[0])  # 2 s after the segment: in the slack
+    _step(db_session, world, window, 250, "add_comment", world.issues[0])  # nobody covers it: unassigned
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert rows["s1"].step_count == 1 and rows[None].step_count == 1
+
+
+async def test_a_session_without_activity_rows_counts_every_step_on_the_parent(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _mcp_window(db_session, world)
+    await _sessions.set_external(db_session, window.id, world.agent, SESSION, None)
+    await _entry(db_session, world, world.issues[0])
+    _step(db_session, world, window, 10, "update_issue", world.issues[0])
+    _step(db_session, world, window, 20, "whoami")
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert set(rows) == {None}
+    assert (rows[None].step_count, rows[None].steps_basis) == (2, "connection")
+    assert (await _links(db_session, rows[None]))[world.issues[0].id].step_count == 1
+
+
+async def test_a_step_on_an_issue_no_thread_worked_on_adds_a_touched_link(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _parallel_session(db_session, world)
+    _step(db_session, world, window, 130, "show_issue", world.issues[2])  # only s1 runs at 130 s
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    link = (await _links(db_session, rows["s1"]))[world.issues[2].id]
+    assert _flags(link) == ("touched", False, False, False) and link.step_count == 1
+    assert link.first_at == link.last_at == T0 + timedelta(seconds=130)
+
+    # The step goes away: so does the link.
+    from specivo.models.security_audit import SecurityAuditLog
+
+    await db_session.execute(SecurityAuditLog.__table__.delete().where(SecurityAuditLog.agent_session_id == window.id))
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+    assert world.issues[2].id not in await _links(db_session, rows["s1"])
+
+
+async def test_step_counts_are_idempotent(db_session: AsyncSession, world: World) -> None:
+    window = await _parallel_session(db_session, world)
+    for n in range(5):
+        _step(db_session, world, window, 200 + n, "update_issue", world.issues[n % 2])
+    _step(db_session, world, window, 140, "show_issue", world.issues[2])
+    await db_session.flush()
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    with _statements(db_session) as statements:
+        await _svc.rebuild(db_session, world.agent.id, SESSION)
+    assert _writes(statements) == []
+
+
+async def test_only_the_newest_steps_are_read(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services import agent_session_steps
+
+    monkeypatch.setattr(agent_session_steps, "STEP_READ_LIMIT", 3)
+    window = await _parallel_session(db_session, world)
+    for n in range(5):
+        _step(db_session, world, window, 200 + n, "update_issue", world.issues[0])
+    await db_session.flush()
+
+    await _svc.rebuild(db_session, world.agent.id, SESSION)
+
+    rows = await _rows(db_session, world.agent)
+    assert rows["s1"].step_count == 3
+    assert (await _links(db_session, rows["s1"]))[world.issues[0].id].step_count == 3
+
+
+async def test_an_unmatched_window_counts_its_steps_on_its_connection_only_row(
+    db_session: AsyncSession, world: World
+) -> None:
+    window = await _mcp_window(db_session, world)
+    await _svc.record_mark(db_session, window.id, world.issues[0], at=T0)
+    _step(db_session, world, window, 10, "update_issue", world.issues[0])
+    _step(db_session, world, window, 20, "show_issue", world.issues[1])
+    _step(db_session, world, window, 30, "whoami")
+    await db_session.flush()
+
+    row = await _svc.rebuild_window(db_session, window.id)
+
+    assert row is not None and (row.step_count, row.steps_basis) == (3, "connection")
+    links = await _links(db_session, row)
+    assert _flags(links[world.issues[0].id]) == ("worked", False, False, True)
+    assert links[world.issues[0].id].step_count == 1
+    assert _flags(links[world.issues[1].id]) == ("touched", False, False, False)
+    assert links[world.issues[1].id].step_count == 1
+
+    with _statements(db_session) as statements:
+        await _svc.rebuild_window(db_session, window.id)
+    assert _writes(statements) == []
