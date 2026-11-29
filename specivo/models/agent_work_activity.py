@@ -21,6 +21,13 @@ levels add: ``mcp_servers``, ``commands``, ``files``, ``files_outside`` and
 property above the record's level, so ``details`` never holds more than
 ``level`` allows. No prompt, file content, diff, command argument, absolute
 path or tool output is ever stored.
+
+Three optional ``counts`` properties have columns of their own, ``NULL`` when
+the record left them out: ``active_seconds`` (the thread's measured active
+seconds in the group), ``parent_thread`` (the thread of the subagent that
+started this one) and ``thread_usage`` (the thread's share of the group's
+usage by model, ``[{"model", "requests", "tokens": {...}}]``, never above the
+usage entries the reporter sent).
 """
 
 from __future__ import annotations
@@ -76,6 +83,14 @@ class AgentWorkActivity(Base, TimestampMixin):
             " AND ".join(f"{name} >= 0" for name in COUNTER_COLUMNS) + " AND test_runs_failed <= test_runs",
             name="ck_agent_work_activities_counters",
         ),
+        CheckConstraint(
+            "active_seconds IS NULL OR (active_seconds >= 0 AND active_seconds <= 10000000)",
+            name="ck_agent_work_activities_active_seconds",
+        ),
+        CheckConstraint(
+            "parent_thread IS NULL OR thread IS NULL OR parent_thread <> thread",
+            name="ck_agent_work_activities_parent_thread",
+        ),
         Index("ix_agent_work_activities_usage_entry_id", "usage_entry_id"),
         Index("ix_agent_work_activities_reporter_user_id", "reporter_user_id"),
         Index("ix_agent_work_activities_reporter_api_key_id", "reporter_api_key_id"),
@@ -124,6 +139,12 @@ class AgentWorkActivity(Base, TimestampMixin):
     details: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+
+    # -- optional counts-level fields ------------------------------------------
+    active_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    parent_thread: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # ``none_as_null``: a record without ``models`` stores SQL NULL, not the JSON value null.
+    thread_usage: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
 
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 

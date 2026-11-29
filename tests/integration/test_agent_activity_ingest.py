@@ -260,8 +260,15 @@ async def test_info_lists_versions_limits_levels_and_categories(client: AsyncCli
     assert (body["max_records"], body["max_bytes"], body["max_age_days"]) == (500, 1048576, 400)
     assert body["levels"] == ["counts", "names", "commits"]
     assert body["categories"] == ["read", "search", "edit", "shell", "test", "git", "web", "subagent", "mcp", "other"]
-    assert body["limits"] == {"timeline": 300, "mcp_servers": 50, "commands": 100, "files": 200, "commits": 100}
-    assert body["optional_fields"] == []
+    assert body["limits"] == {
+        "timeline": 300,
+        "mcp_servers": 50,
+        "commands": 100,
+        "files": 200,
+        "commits": 100,
+        "models": 20,
+    }
+    assert body["optional_fields"] == ["active_seconds", "parent_thread", "models"]
     assert datetime.fromisoformat(body["server_time"]).tzinfo is not None
     assert (await client.get(URL + "/", headers=w.auth("bot"))).status_code == 200
     assert (await client.get(URL)).status_code == 401
@@ -828,3 +835,163 @@ async def redis_delete(user_id: int) -> None:
     redis = aioredis.from_url(os.environ["REDIS_URL"])
     await redis.delete(dedup_key(user_id, SESSION))
     await redis.aclose()
+
+
+# ---------------------------------------------------------------------------
+# Optional fields: active_seconds, parent_thread, models
+# ---------------------------------------------------------------------------
+
+TOKENS0 = {"input": 0, "output": 0, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0, "reasoning": 0}
+
+
+def model(name: str = "claude-sonnet-4-5", requests: int = 2, **tokens: int) -> dict[str, Any]:
+    return {"model": name, "requests": requests, "tokens": {**TOKENS0, **tokens}}
+
+
+def thread_record(key: str, usage_key: str = "u-main", **kw: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "thread": "c0ffee01",
+        "thread_kind": "subagent",
+        "active_seconds": 300,
+        "parent_thread": "c0ffee00",
+        "models": [model(input=600, output=150)],
+    }
+    values.update(kw)
+    return activity(key, usage_key, **values)
+
+
+async def test_the_optional_fields_are_stored_compared_and_cleared(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    await push_usage(client, w, "bot", usage("u-main"))
+    [created] = await post(client, w, "bot", thread_record("a-thread"))
+    assert (created["status"], created["warnings"]) == ("created", [])
+    row = await stored(db_session, created["activity_id"])
+    assert (row.active_seconds, row.parent_thread) == (300, "c0ffee00")
+    assert row.thread_usage == [model(input=600, output=150)]
+
+    [same] = await post(client, w, "bot", thread_record("a-thread"))
+    assert (same["status"], same["revision"]) == ("unchanged", 1)
+    for change in ({"active_seconds": 301}, {"parent_thread": "c0ffee09"}, {"models": [model(input=601, output=150)]}):
+        [changed] = await post(client, w, "bot", thread_record("a-thread", **change))
+        assert changed["status"] == "updated", change
+        [back] = await post(client, w, "bot", thread_record("a-thread"))
+        assert back["status"] == "updated", change
+
+    # A resend that leaves them out (a lower-data reporter) clears them: SQL NULL, not JSON null.
+    [cleared] = await post(client, w, "bot", activity("a-thread", thread="c0ffee01", thread_kind="subagent"))
+    assert cleared["status"] == "updated"
+    row = await stored(db_session, created["activity_id"])
+    assert (row.active_seconds, row.parent_thread, row.thread_usage) == (None, None, None)
+    nulls = await db_session.scalar(
+        select(func.count())
+        .select_from(AgentWorkActivity)
+        .where(AgentWorkActivity.id == row.id, AgentWorkActivity.thread_usage.is_(None))
+    )
+    assert nulls == 1
+    [again] = await post(client, w, "bot", activity("a-thread", thread="c0ffee01", thread_kind="subagent"))
+    assert again["status"] == "unchanged"
+
+
+async def test_models_above_the_reported_usage_are_refused_without_echoing_values(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    await push_usage(client, w, "bot", usage("u-main", tokens={"input": 1000, "output": 200, "cache_read": 50}))
+    results = await post(
+        client,
+        w,
+        "bot",
+        thread_record("over-input", models=[model(input=1001)]),
+        thread_record("over-class", models=[model(cache_write_5m=1)]),
+        thread_record("unknown-model", models=[model("lab-model-x", input=1)]),
+        thread_record("second-item", models=[model("lab-model-y"), model(input=999, output=201)]),
+        thread_record("exact", models=[model(input=1000, output=200, cache_read=50)]),
+        thread_record("zero-unknown", models=[model("lab-model-z", requests=0)]),
+    )
+    assert [error(r) for r in results[:4]] == [
+        ("invalid_record", "models.0"),
+        ("invalid_record", "models.0"),
+        ("invalid_record", "models.0"),
+        ("invalid_record", "models.1"),
+    ]
+    for result in results[:4]:
+        message = result["error"]["message"]
+        assert "1001" not in message and "claude-sonnet" not in message and "lab-model" not in message
+    assert [r["status"] for r in results[4:]] == ["created", "created"]
+    stored_keys = (await db_session.execute(select(AgentWorkActivity.idempotency_key))).scalars().all()
+    assert sorted(stored_keys) == ["exact", "zero-unknown"]
+
+
+async def test_the_totals_rule_counts_every_segment_and_excluded_entry_of_the_day(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    ids = await push_usage(
+        client,
+        w,
+        "bot",
+        usage("u-main", tokens={"input": 600}),
+        usage("u-seg2", tokens={"input": 400}, attribution={"issue_ref": "ACTX-2"}),
+        usage("u-other-day", tokens={"input": 5000}, usage_date="2026-11-04"),
+    )
+    await db_session.execute(update(AiUsageEntry).where(AiUsageEntry.id == ids[1]).values(excluded_at=NOW))
+    await db_session.commit()
+    [fits, over] = await post(
+        client,
+        w,
+        "bot",
+        thread_record("fits", models=[model(input=1000)]),
+        thread_record("over", models=[model(input=1001)]),
+    )
+    assert fits["status"] == "created"
+    assert error(over) == ("invalid_record", "models.0")
+
+
+async def test_usage_another_account_reported_does_not_count(client: AsyncClient, w: World) -> None:
+    await push_usage(client, w, "bot", usage("u-main", tokens={"input": 100}))
+    await push_usage(client, w, "bot2", usage("u-bot2", tokens={"input": 10000}, on_behalf_of="actx-bot"))
+    [result] = await post(client, w, "bot", thread_record("t", models=[model(input=101)]))
+    assert error(result) == ("invalid_record", "models.0")
+
+
+async def test_on_behalf_the_totals_are_the_target_users(client: AsyncClient, w: World) -> None:
+    await push_usage(
+        client,
+        w,
+        "bot",
+        usage("u-team", tokens={"input": 300}, on_behalf_of="actx-teammate"),
+        usage("u-main", tokens={"input": 5000}),
+    )
+    fits = thread_record("t-fit", "u-team", on_behalf_of="actx-teammate", models=[model(input=300)])
+    over = thread_record("t-over", "u-team", on_behalf_of="actx-teammate", models=[model(input=301)])
+    [ok, refused] = await post(client, w, "bot", fits, over)
+    assert ok["status"] == "created"
+    assert error(refused) == ("invalid_record", "models.0")
+
+
+async def test_the_totals_are_read_once_per_batch(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
+    from sqlalchemy import event
+
+    await push_usage(client, w, "bot", usage("u-main", tokens={"input": 100000}))
+    records = [thread_record(f"q-{n}", thread=f"thr{n:04d}", models=[model(input=10)]) for n in range(40)]
+    records.append(activity("q-plain"))
+    statements: list[str] = []
+
+    def _record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        if "ai_usage_entries.model" in statement and "sum(" in statement.lower():
+            statements.append(statement)
+
+    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        results = await post(client, w, "bot", *records)
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+    assert all(r["status"] == "created" for r in results)
+    assert len(statements) == 1
+    statements.clear()
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        await post(client, w, "bot", activity("q-plain-2"))
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+    assert statements == []  # no record carries models: no read

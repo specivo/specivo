@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs, pagination %}
-{% from "pages/agent_sessions/_macros.html" import session_state, work_state, basis_badge, account_cell, issue_chips, work_cell, measured, about, member_name with context %}
+{% from "pages/agent_sessions/_macros.html" import session_state, work_state, basis_badge, account_cell, issue_chips, work_cell, measured, about, breakdown_cell, member_name with context %}
 
 {% block title %}{% trans %}Agent sessions{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
@@ -148,9 +148,9 @@
       </tr>
       {% for c in s.children %}
       <tr class="sp-asl-child{% if loop.index > children_shown and not (s.issue_filter and c.matched) %} sp-asl-beyond{% endif %}{% if loop.index > 3 and not (s.issue_filter and c.matched) %} sp-asl-beyond-sm{% endif %}{% if s.issue_filter and not c.matched %} sp-asl-other{% endif %}{% if c.matched %} sp-asl-matched{% endif %}"
-        data-session-id="{{ c.id }}" data-testid="as-child">
+        data-session-id="{{ c.id }}" data-depth="{{ c.depth }}" data-testid="as-child">
         <td class="sp-asl-session">
-          <div class="sp-asl-child-who">
+          <div class="sp-asl-child-who{% if c.depth > 1 %} sp-asl-depth-{{ c.depth }}{% endif %}">
             <span class="sp-asl-name">{{ member_name(c) }}</span>
             <div class="sp-asl-badges">{{ work_state(c.state) }}{% if c.matched %} <span class="sp-badge-info" data-testid="as-matched">{% trans %}On this issue{% endtrans %}</span>{% endif %}</div>
             {% if c.url %}<a href="{{ base }}{{ c.url }}" class="sp-text-muted-xs" data-testid="as-child-open">{% trans id=c.id %}Session #{{ id }}{% endtrans %}</a>{% endif %}
@@ -162,7 +162,7 @@
         <td class="sp-as-num">{% if c.kind == "subagent" %}{{ about(c.about) }}{% else %}{{ measured(c.measured) }}{% endif %}</td>
         <td class="sp-as-hide-md">{{ work_cell(c.work) }}</td>
         <td class="sp-as-num sp-as-hide-md" data-testid="as-child-steps">{% if c.steps_counted %}{{ c.steps }}{% if c.steps_truncated %}+{% endif %}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
-        <td class="sp-as-num sp-as-hide-md">{% if c.kind == "subagent" %}<span class="sp-text-muted-xs" title="{{ _('Usage is reported per session, not per subagent') }}">{% trans %}in parent{% endtrans %}</span>{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+        <td class="sp-as-num sp-as-hide-md">{% if c.kind == "subagent" %}{{ breakdown_cell(c.breakdown) }}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
         <td class="sp-asl-mobile-line">
           {% if c.work %}<span>{% trans count=c.work.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}</span>{% endif %}
           <span><span class="sp-visually-hidden">{% trans %}Last activity{% endtrans %}: </span>{{ c.last_activity_at | timeago(user.timezone) }}</span>

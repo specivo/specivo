@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs %}
-{% from "pages/agent_sessions/_macros.html" import work_state, basis_badge, account_cell, client_type_label, issue_chips, work_cell, measured, about, member_name with context %}
+{% from "pages/agent_sessions/_macros.html" import work_state, basis_badge, account_cell, client_type_label, issue_chips, work_cell, measured, about, breakdown_cell, member_name with context %}
 {% set is_sub = session.kind == "subagent" %}
 {% set is_conn = session.kind == "connection" %}
 {% set sessions_url = base ~ "/projects/" ~ project.key ~ "/agent-sessions/" %}
@@ -50,7 +50,11 @@
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Ended{% endtrans %}</span><span class="sp-info-value">{% if session.ended_at %}{{ session.ended_at | localdt(user.timezone) }}{% else %}–{% endif %}</span></div>
       {% if is_sub %}
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Agent time{% endtrans %}</span><span class="sp-info-value">{{ about(session.about) }}</span></div>
+      {% if session.about and session.about.exact %}
+      <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-thread-time-note">{% trans %}Measured: the active seconds of this subagent's thread, as the reporter measured them.{% endtrans %}</p>
+      {% else %}
       <p class="sp-text-muted-xs sp-as-connection-note" data-testid="as-about-note">{% trans %}About: the length of this subagent's active spans, as the reporter sent them. Measured time is reported per session, not per subagent.{% endtrans %}</p>
+      {% endif %}
       {% endif %}
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Specivo steps{% endtrans %}</span><span class="sp-info-value" data-testid="as-steps-count">{% if session.steps_counted %}{{ session.steps }}{% else %}–{% endif %}</span></div>
       {% if session.steps_counted and session.steps_truncated %}
@@ -93,7 +97,7 @@
   {% endif %}
 </div>
 
-{% if not is_sub and children %}
+{% if children %}
 <h2 class="sp-as-section-title" id="as-subagents">{% trans count=child_total %}Subagent ({{ count }}){% pluralize %}Subagents ({{ count }}){% endtrans %}</h2>
 <div class="card" data-testid="as-subagents">
   <table class="sp-table sp-asd-table">
@@ -101,6 +105,7 @@
       <th scope="col">{% trans %}Subagent{% endtrans %}</th>
       <th scope="col">{% trans %}Issues{% endtrans %}</th>
       <th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>
+      <th scope="col" class="sp-as-num">{% trans %}Tokens and cost{% endtrans %}</th>
       <th scope="col" class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
       <th scope="col" class="sp-as-num">{% trans %}Files{% endtrans %}</th>
       <th scope="col" class="sp-as-num">{% trans %}Tests{% endtrans %}</th>
@@ -112,6 +117,7 @@
         <td class="sp-asd-main"><a href="{{ base }}{{ c.url }}" data-testid="as-subagent-link">{{ member_name(c) }}</a> {{ work_state(c.state) }}</td>
         <td data-label="{{ _('Issues') }}">{{ issue_chips(c.issues) }}</td>
         <td data-label="{{ _('Agent time') }}" class="sp-as-num">{% if c.kind == "subagent" %}{{ about(c.about) }}{% else %}–{% endif %}</td>
+        <td data-label="{{ _('Tokens and cost') }}" class="sp-as-num">{{ breakdown_cell(c.breakdown) if c.kind == "subagent" else "–" }}</td>
         <td data-label="{{ _('Tool runs') }}" class="sp-as-num">{{ c.work.runs if c.work else "–" }}</td>
         <td data-label="{{ _('Files') }}" class="sp-as-num">{{ c.work.files if c.work else "–" }}</td>
         <td data-label="{{ _('Tests') }}" class="sp-as-num">{% if c.work and c.work.tests %}{{ c.work.tests }}{% if c.work.tests_failed %} <span class="sp-agent-activity-failed">({% trans count=c.work.tests_failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %})</span>{% endif %}{% else %}–{% endif %}</td>
@@ -180,10 +186,19 @@
 </div>
 {% endif %}
 
-{% if is_sub %}
+{% if is_sub and session.breakdown %}
+<h2 class="sp-as-section-title" id="as-usage">{% trans %}Tokens and cost (breakdown of the session's usage){% endtrans %}</h2>
+<div class="card" data-testid="as-usage-breakdown">
+  <div class="sp-info-row"><span class="sp-info-label">{% trans %}Tokens{% endtrans %}</span><span class="sp-info-value" title="{{ session.breakdown.tokens }}">{{ session.breakdown.tokens_short }}</span></div>
+  {% if session.breakdown.spend %}<div class="sp-info-row"><span class="sp-info-label">{% trans %}Cost{% endtrans %}</span><span class="sp-info-value" data-testid="as-breakdown-spend">{{ session.breakdown.spend }}</span></div>{% endif %}
+  {% if session.breakdown.api_equivalent %}<div class="sp-info-row"><span class="sp-info-label">{% trans %}API-equivalent value{% endtrans %}</span><span class="sp-info-value" data-testid="as-breakdown-api">{{ session.breakdown.api_equivalent }}</span></div>{% endif %}
+  <div class="sp-info-row"><span class="sp-info-label">{% trans %}Models{% endtrans %}</span><span class="sp-info-value">{{ session.breakdown.models | join(", ") }}</span></div>
+  <p class="sp-text-muted-xs sp-asd-note">{% trans %}This subagent's share of the session's usage, from the tokens the reporter sent for its thread, priced like the session's usage entries of the same day and model. The session's totals stay the usage entries' totals; its subagents and main thread may add up to less.{% endtrans %}{% if session.main_id %} <a href="{{ sessions_url }}{{ session.main_id }}/#as-usage">{% trans %}See the session's usage{% endtrans %}</a>{% endif %}</p>
+</div>
+{% elif is_sub %}
 <h2 class="sp-as-section-title">{% trans %}AI usage{% endtrans %}</h2>
 <div class="card sp-as-empty" data-testid="as-usage-in-parent">
-  {% trans %}Usage is reported per session, not per subagent.{% endtrans %}{% if parent %} <a href="{{ sessions_url }}{{ parent.id }}/#as-usage">{% trans %}See the parent session's usage{% endtrans %}</a>{% endif %}
+  {% trans %}Usage is reported per session, not per subagent.{% endtrans %}{% if session.main_id %} <a href="{{ sessions_url }}{{ session.main_id }}/#as-usage">{% trans %}See the parent session's usage{% endtrans %}</a>{% endif %}
 </div>
 {% elif usage %}
 <h2 class="sp-as-section-title" id="as-usage">{% trans %}AI usage{% endtrans %}</h2>

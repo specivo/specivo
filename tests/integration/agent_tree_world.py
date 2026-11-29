@@ -222,11 +222,14 @@ async def client_session(
     ago: int = 5,
     parent: str | None = None,
     agent_type: str = "otter-reviewer",
+    thread_fields: dict[str, dict[str, object]] | None = None,
 ) -> Built:
     """One client session of the agent with *subagents* ``(thread, issue)``; the read model rebuilt.
 
     The main thread worked on *main_issues*; each subagent ran for ``n + 1``
-    minutes (``n`` its position), most recently the first.
+    minutes (``n`` its position), most recently the first. *thread_fields*
+    sets the optional record fields (``active_seconds``, ``parent_thread``,
+    ``thread_usage``) of a subagent's row by thread.
     """
     entries: dict[int, AiUsageEntry] = {}
     for issue in [*main_issues, *(issue for _t, issue in subagents)]:
@@ -239,6 +242,9 @@ async def client_session(
         _activity(entries[issue.id], thread, "subagent", ago=ago + n, minutes=n + 1, agent_type=agent_type)
         for n, (thread, issue) in enumerate(subagents)
     ]
+    for row in rows:
+        for name, value in (thread_fields or {}).get(row.thread or "", {}).items():
+            setattr(row, name, value)
     db.add_all(rows)
     await db.flush()
     await AgentWorkSessionService().rebuild(db, w.agent.id, external)
@@ -266,3 +272,9 @@ async def client_session(
 def thread_id(n: int) -> str:
     """A subagent thread hash of the reporter's shape."""
     return hashlib.sha256(f"thread-{n}".encode()).hexdigest()[:32]
+
+
+def usage_item(model: str = "lab-model-1", requests: int = 1, **tokens: int) -> dict[str, object]:
+    """One ``thread_usage`` item as the ingest stores it (every token class present)."""
+    classes = ("input", "output", "cache_write_5m", "cache_write_1h", "cache_read", "reasoning")
+    return {"model": model, "requests": requests, "tokens": {c: tokens.get(c, 0) for c in classes}}

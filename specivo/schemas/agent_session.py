@@ -40,26 +40,44 @@ class AgentSessionTimeOut(BaseModel):
 
     A main row (or a child client session): the measured time of its client
     session's AI usage in the project that the caller may read. A subagent:
-    the length of its reported active spans, ``approximate`` (usage and
-    measured time are reported per client session, not per subagent).
+    the sum of the active seconds the reporter measured for its thread when
+    every activity record of it carries them (``approximate`` false), else
+    the length of its reported active spans (``approximate`` true).
     """
 
     wall_seconds: int | None = Field(
         None, description="Length of the union of the measured active spans, in seconds; null when approximate"
     )
     active_seconds: int = Field(
-        description="Summed measured active seconds; for a subagent the length of its reported active spans"
+        description=(
+            "Summed measured active seconds; for a subagent its thread's measured seconds, or (approximate) the"
+            " length of its reported active spans"
+        )
     )
     measured_entries: int | None = Field(None, description="Entries with measured time; null when approximate")
     unmeasured_entries: int | None = Field(None, description="Entries without measured time; null when approximate")
-    approximate: bool = Field(False, description="A subagent's time 'about', from its reported spans")
+    approximate: bool = Field(
+        False, description="A subagent's time 'about', from its reported spans (its records carry no active_seconds)"
+    )
 
 
 class AgentSessionUsageOut(BaseModel):
-    """The AI usage of a session's client session in the project that the caller may read."""
+    """The AI usage of a session's client session in the project that the caller may read.
 
-    entries: int
+    On a subagent (``breakdown`` true): its share of that usage, from the
+    tokens by model the reporter sent for its thread, priced with the
+    session's entries of the same day and model. A breakdown is never added
+    to the session's totals; the subagents and the main thread may add up to
+    less than them, never to more.
+    """
+
+    entries: int = Field(description="Usage entries counted; 0 on a breakdown")
     spend: list[MoneyOut] = Field(default_factory=list, description="Marginal spend per currency")
+    tokens: int | None = Field(None, description="A breakdown's tokens (every class); null on a session's totals")
+    api_equivalent: list[MoneyOut] = Field(
+        default_factory=list, description="A breakdown's API-equivalent value per currency; empty on a session's totals"
+    )
+    breakdown: bool = Field(False, description="True on a subagent: its breakdown of the session's usage")
 
 
 class AgentSessionWorkOut(BaseModel):
@@ -148,9 +166,20 @@ class AgentSessionOut(BaseModel):
         None, description="Null without measured time (or reported spans) the caller may read, and for an outline"
     )
     usage: AgentSessionUsageOut | None = Field(
-        None, description="Null for a subagent (usage is per client session), an outline, or without readable usage"
+        None,
+        description=(
+            "Null for an outline or without readable usage; on a subagent its breakdown of the session's usage"
+            " (breakdown true), null when the reporter sent none for its thread"
+        ),
     )
     work: AgentSessionWorkOut | None = Field(None, description="Null without readable work activity")
+    depth: int | None = Field(
+        None,
+        description=(
+            "In a parent's children: 1 directly below it, 2 for a subagent another subagent started, and so on"
+            " (a child whose parent the caller does not see is 1); null outside the list's children"
+        ),
+    )
     child_count: int = Field(0, description="Visible subagents (all rows below a parent)")
     children: list[AgentSessionOut] = Field(default_factory=list, description="At most 50 per parent")
     children_truncated: bool = False
@@ -399,7 +428,15 @@ class IssueAgentMemberOut(BaseModel):
     )
     active_seconds: int | None = Field(None, description="Measured agent time of its client session on the issue")
     about_seconds: int | None = Field(
-        None, description="A subagent's reported active spans on the issue, in seconds (its time 'about')"
+        None,
+        description=(
+            "A subagent's reported active spans on the issue, in seconds (its time 'about'); null when thread_seconds"
+            " is set"
+        ),
+    )
+    thread_seconds: int | None = Field(
+        None,
+        description="A subagent's measured active seconds on the issue, when every record of its thread carries them",
     )
     tool_runs: int | None = Field(None, description="Tool runs on the issue, from the reporter's work activity")
     files_changed: int | None = None

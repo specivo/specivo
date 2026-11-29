@@ -75,10 +75,13 @@ def issues_out(
 
 
 def time_out(member: reads.Member, figures: SessionFigures) -> AgentSessionTimeOut | None:
-    """A subagent's time "about", or a session's measured time; ``None`` without either (and for a stub)."""
+    """A subagent's thread time (exact or "about"), or a session's measured time; ``None`` without (and for a stub)."""
     if member.is_subagent:
-        about = figures.about_seconds(member)
-        return AgentSessionTimeOut(active_seconds=about, approximate=True) if about else None
+        found = figures.thread_time(member)
+        if found is None:
+            return None
+        seconds, approximate = found
+        return AgentSessionTimeOut(active_seconds=seconds, approximate=approximate)
     totals = figures.measured_of(member)
     if totals is None:
         return None
@@ -91,6 +94,18 @@ def time_out(member: reads.Member, figures: SessionFigures) -> AgentSessionTimeO
 
 
 def usage_out(member: reads.Member, figures: SessionFigures) -> AgentSessionUsageOut | None:
+    """A session's usage totals, or a subagent's breakdown of them; ``None`` without (and for a stub)."""
+    if member.is_subagent:
+        part = figures.usage_breakdown_of(member)
+        if part is None:
+            return None
+        return AgentSessionUsageOut(
+            entries=0,
+            tokens=part.tokens,
+            spend=[MoneyOut.from_money(m) for m in part.spend],
+            api_equivalent=[MoneyOut.from_money(m) for m in part.api_equivalent],
+            breakdown=True,
+        )
     usage = figures.usage_of(member)
     if usage is None or not usage.entries:
         return None
@@ -134,8 +149,10 @@ def member_out(
     """
     row = member.row
     stub = not member.links
-    # A subagent shares its client session id with its main row (its parent): hidden when that is a stub.
-    main_stub = member.main_stub or (member.is_subagent and not parent_named)
+    # A subagent shares its client session id with its main row: hidden when that is a stub. Its parent is the
+    # main row unless another subagent started it; then ``member.main_stub`` alone says whether the main row is one.
+    under_main = member.row.parent_id == reads.main_id_of(member.row)
+    main_stub = member.main_stub or (member.is_subagent and under_main and not parent_named)
     own = reads.own_fields(row, stub=stub, main_stub=main_stub)
     worked = [link for link in member.issue_links() if link.role == "worked"]
     # A stub never falls back to its own times: its visible descendants', or none.
@@ -200,8 +217,9 @@ def tree_out(
     item.child_count = tree.child_total
     item.children_truncated = tree.child_total > len(tree.children)
     if children:
-        item.children = [
-            member_out(
+        item.children = []
+        for child in tree.children:
+            out = member_out(
                 child,
                 figures,
                 login=tree.account.login,
@@ -209,8 +227,8 @@ def tree_out(
                 parent_named=child.row.parent_id in named,
                 sources=sources,
             )
-            for child in tree.children
-        ]
+            out.depth = child.depth
+            item.children.append(out)
     return item
 
 
@@ -236,7 +254,10 @@ def issue_member_out(page: AgentPage, member: IssueMember) -> IssueAgentMemberOu
         step_count=member.step_count,
         wall_seconds=measured.wall_seconds if measured is not None and measured.measured else None,
         active_seconds=measured.active_seconds if measured is not None and measured.measured else None,
-        about_seconds=work.span_seconds if work is not None and member.kind == "subagent" else None,
+        about_seconds=work.span_seconds
+        if work is not None and member.kind == "subagent" and work.active_seconds is None
+        else None,
+        thread_seconds=work.active_seconds if work is not None and member.kind == "subagent" else None,
         tool_runs=work.runs if work is not None and work.rows else None,
         files_changed=work.files_changed if work is not None and work.rows else None,
         test_runs=work.test_runs if work is not None and work.rows else None,

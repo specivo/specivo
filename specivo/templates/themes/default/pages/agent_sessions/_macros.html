@@ -50,10 +50,17 @@
 {%- else %}<span class="sp-text-muted">–</span>{% endif %}
 {%- endmacro %}
 
-{# A subagent's time "about": the length of its reported active spans. a: {text, seconds} or none. #}
+{# A subagent's time: measured (a.exact) or "about", the length of its reported active spans. a: {text, seconds, exact} or none. #}
 {% macro about(a) -%}
-{% if a %}<span class="sp-asl-time" data-testid="as-about" title="{{ _("The length of this subagent's active spans, as reported") }}">{% trans time=a.text %}about {{ time }}{% endtrans %}</span>
+{% if a and a.exact %}<span class="sp-asl-time" data-testid="as-thread-time" title="{{ _("This subagent's active time, as the reporter measured it") }}">{{ a.text }}</span>
+{%- elif a %}<span class="sp-asl-time" data-testid="as-about" title="{{ _("The length of this subagent's active spans, as reported") }}">{% trans time=a.text %}about {{ time }}{% endtrans %}</span>
 {%- else %}<span class="sp-text-muted">–</span>{% endif %}
+{%- endmacro %}
+
+{# A subagent's tokens and cost: its breakdown of the session's usage. b: {tokens, tokens_short, spend, api_equivalent} or none. #}
+{% macro breakdown_cell(b) -%}
+{% if b %}<span class="sp-asl-breakdown" data-testid="as-breakdown" title="{{ _("Breakdown of the session's usage: this subagent's share, not added to the session's total") }}">{% trans tokens=b.tokens_short %}{{ tokens }} tokens{% endtrans %}{% if b.spend %}<span class="sp-text-muted-xs">{{ b.spend }}</span>{% endif %}</span>
+{%- else %}<span class="sp-text-muted-xs" title="{{ _('Usage is reported per session; the reporter sent no tokens for this subagent') }}">{% trans %}in parent{% endtrans %}</span>{% endif %}
 {%- endmacro %}
 
 {# How a subagent or child session names itself. c: {kind, agent_type, thread, client}. #}

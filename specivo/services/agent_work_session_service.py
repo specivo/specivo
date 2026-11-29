@@ -945,6 +945,7 @@ class _ClientSessionRebuild:
                 AgentWorkActivity.categories,
                 AgentWorkActivity.details.op("->>")(literal_column("'agent_type'")).label("agent_type"),
                 AgentWorkActivity.timeline,
+                AgentWorkActivity.parent_thread,
                 *_ACTIVITY_COUNTERS,
             ).where(AgentWorkActivity.user_id == self.user_id, AgentWorkActivity.external_session_id == self.external)
         )
@@ -964,6 +965,7 @@ class _ClientSessionRebuild:
                 categories=a.categories or {},
                 agent_type=a.agent_type,
                 timeline=a.timeline or (),
+                parent_thread=a.parent_thread,
             )
             for a in result.all()
         ]
@@ -1464,7 +1466,11 @@ class _ClientSessionRebuild:
     async def _sync_subagents(
         self, main: AgentWorkSession, plan: SessionPlan, existing: list[AgentWorkSession]
     ) -> dict[str | None, AgentWorkSession]:
-        """One row per subagent thread of the plan, under *main*; rows of other threads are deleted."""
+        """One row per subagent thread of the plan, in *main*'s tree; rows of other threads are deleted.
+
+        A subagent hangs under the subagent that started it (``parent_thread``), else under *main*;
+        ``main_id`` is always *main*.
+        """
         by_thread: dict[str | None, AgentWorkSession] = {}
         gone: list[int] = []
         for row in existing:
@@ -1475,7 +1481,8 @@ class _ClientSessionRebuild:
                 continue
             values = self._row_values(wanted)
             values.pop("tree_last_activity_at")
-            values.update(parent_id=main.id, child_count=0)
+            # The parent is set below, once every subagent row has an id.
+            values.update(main_id=main.id, child_count=0)
             if row.root_id != main.root_id:
                 self.roots.update({row.root_id, main.root_id})
                 values["root_id"] = main.root_id
@@ -1490,6 +1497,7 @@ class _ClientSessionRebuild:
                 external_session_id=self.external,
                 thread=thread,
                 parent_id=main.id,
+                main_id=main.id,
                 root_id=main.root_id,
                 **self._row_values(wanted),
             )
@@ -1497,6 +1505,10 @@ class _ClientSessionRebuild:
             by_thread[thread] = row
             self.roots.add(main.root_id)
             self.changed = True
+        await self.db.flush()
+        for thread, wanted in plan.subagents.items():
+            above = by_thread.get(wanted.parent_thread) if wanted.parent_thread is not None else None
+            self._set(by_thread[thread], {"parent_id": above.id if above is not None else main.id})
         await self.db.flush()
         self.loaded.update((row.id, row) for row in by_thread.values())
         return by_thread

@@ -351,6 +351,9 @@ def _child_name(child: AgentSessionOut) -> str:
 
 def _child(child: AgentSessionOut) -> str:
     parts = [_child_name(child)]
+    if child.depth is not None and child.depth > 1 and child.parent_id is not None:
+        # A subagent another subagent started: named under it (the list is flat).
+        parts[0] += f" (under #{child.parent_id})"
     keys = [_one_line(i.issue_ref) for i in child.issues if i.issue_ref]
     if keys:
         parts[0] += " on " + ", ".join(keys[:2]) + (f" (+{len(keys) - 2})" if len(keys) > 2 else "")
@@ -361,6 +364,10 @@ def _child(child: AgentSessionOut) -> str:
         )
     if child.steps_basis not in (None, "none"):
         parts.append(_plural(child.step_count, "step"))
+    if child.usage is not None and child.usage.breakdown:
+        # Its share of the session's usage, not added to the session's total.
+        cost = ", ".join(_money(m) for m in child.usage.spend)
+        parts.append(f"{child.usage.tokens or 0} tokens" + (f" {cost}" if cost else "") + " (share of the session)")
     return ", ".join(parts)
 
 
@@ -387,7 +394,9 @@ def _member(member: IssueAgentMemberOut) -> str:
         parts = [_one_line(member.agent_type or "") or f"subagent {_one_line((member.thread or '')[:8])}".rstrip()]
     else:
         parts = [f"session #{member.id}"]
-    if member.about_seconds:
+    if member.thread_seconds is not None:
+        parts.append(f"agent time {_duration(member.thread_seconds)}")
+    elif member.about_seconds:
         parts.append(f"about {_duration(member.about_seconds)}")
     elif member.active_seconds is not None:
         parts.append(f"wall {_duration(member.wall_seconds or 0)}, agent time {_duration(member.active_seconds)}")

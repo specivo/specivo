@@ -848,13 +848,21 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         )
     )
     # The main thread worked on the private issue only; one subagent and a child session on visible ones.
+    # The subagent reports exact time, tokens by model and a subagent of its own (optional activity fields):
+    # its tokens and cost are a breakdown of the stub's usage, so not shown; its own time and nesting are.
+    from tests.integration.agent_tree_world import usage_item
+
     parent = await client_session(
         db_session,
         tw,
         "asx-outline-parent",
         main_issues=[tw.secret],
-        subagents=[(thread_id(91), tw.issues[1])],
+        subagents=[(thread_id(91), tw.issues[1]), (thread_id(92), tw.issues[1])],
         agent_type="outline-reviewer",
+        thread_fields={
+            thread_id(91): {"active_seconds": 4242, "thread_usage": [usage_item(input=771, output=6)]},
+            thread_id(92): {"parent_thread": thread_id(91), "thread_usage": [usage_item(input=11, output=1)]},
+        },
     )
     child = await client_session(
         db_session, tw, "asx-outline-child", main_issues=[tw.issues[0]], parent="asx-outline-parent"
@@ -877,6 +885,14 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
         tw.secret.display_key,
         tw.secret.subject,
         (now - timedelta(days=40)).date().isoformat(),
+        # The subagents' breakdowns of the stub's usage.
+        "777 tokens",
+        "12 tokens",
+        'data-testid="as-breakdown"',
+        'data-testid="as-usage-breakdown"',
+        "share of the session",
+        '"breakdown":true',
+        '"breakdown": true',
     ]
     cookies = _cookie(tw.lead)
     base = f"/projects/{tw.p.key}/agent-sessions/"
@@ -926,6 +942,15 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     # The subagent itself is visible and names itself; its parent's client and connections stay hidden.
     sub_api = (await client.get(f"/api/v1{base}{sub.id}/", cookies=cookies)).json()
     assert sub_api["agent_type"] == "outline-reviewer"
+    # Its own thread's time is its own; its cost is the stub's usage, not shown. Its child is listed under it.
+    assert sub_api["agent_time"]["active_seconds"] == 4242 and sub_api["agent_time"]["approximate"] is False
+    assert sub_api["usage"] is None
+    nested = parent.subagents[thread_id(92)]
+    assert [c["id"] for c in sub_api["children"]] == [nested.id]
+    assert all(c["usage"] is None for c in sub_api["children"])
+    nested_api = (await client.get(f"/api/v1{base}{nested.id}/", cookies=cookies)).json()
+    assert nested_api["usage"] is None and nested_api["external_session_id"] is None
+    assert nested_api["connections"] == [] and nested_api["identity"] is None
     assert sub_api["connections"] == [] and sub_api["client_type"] is None and sub_api["tool_call_count"] == 0
     # Its identity and end are its main row's (the stub's): not shown either.
     assert sub_api["identity"] is None and sub_api["ended_at"] is None and sub_api["steps_basis"] is None
@@ -933,6 +958,9 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     assert sub_api["step_count"] == 0 and all(i["step_count"] == 0 for i in sub_api["issues"])
     listed = (await client.get(f"/api/v1{base}", cookies=cookies)).json()
     assert all(c["step_count"] == 0 for item in listed["items"] for c in item["children"] if c["id"] == sub.id)
+    nested_items = [c for item in listed["items"] for c in item["children"] if c["id"] == nested.id]
+    assert nested_items and all(c["usage"] is None and c["depth"] == 2 for c in nested_items)
+    assert all(c["external_session_id"] is None for c in nested_items)
     # The subagent's usage is filed under the stub's client session: the stub shows none of it, nor its time.
     [stub_item] = [item for item in listed["items"] if item["id"] == parent.main.id]
     assert stub_item["usage"] is None and stub_item["agent_time"] is None and stub_item["work"] is None
@@ -944,6 +972,10 @@ async def test_every_path_shows_a_stub_as_an_outline_only(
     # The manager sees the step on the subagent's page.
     manager_sub = await client.get(f"{base}{sub.id}/", cookies=_cookie(tw.manager))
     assert "outline_sub_step" in manager_sub.text
+    # The manager sees the stub as a session: the subagents' breakdowns come back.
+    manager_list = (await client.get(f"/api/v1{base}", cookies=_cookie(tw.manager))).json()
+    manager_child = next(c for item in manager_list["items"] for c in item["children"] if c["id"] == sub.id)
+    assert manager_child["usage"]["breakdown"] is True and manager_child["usage"]["tokens"] == 777
     # The manager, who sees the private issue, gets the parent's own work back.
     manager = await client.get(f"{base}{parent.main.id}/", cookies=_cookie(tw.manager))
     assert "asx-outline-parent" in manager.text and "outline_secret_step" in manager.text

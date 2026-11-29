@@ -71,6 +71,7 @@ from specivo.services.agent_session_steps import (
 )
 from specivo.services.agent_session_usage import SessionUsage, session_entries
 from specivo.services.agent_step_attribution import STEP_READ_LIMIT
+from specivo.services.agent_thread_usage import ThreadUsage, thread_usage
 from specivo.services.agent_time_service import AgentTimeService, AgentTotals, SessionAgentTime
 from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.agent_work_session_backfill import read_model_rebuilding
@@ -80,6 +81,7 @@ from specivo.services.security_audit_service import SecurityAuditService, projec
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
 from specivo.web.pages.agent_activity_view import activity_view
 from specivo.web.pages.ai_issue_usage import AGENT_TIME_GUIDE_URL
+from specivo.web.pages.ai_spend_reports.view import _short_int
 from specivo.web.pagination import Paging, clamp_to_last, paging_from_text
 
 router = APIRouter(tags=["web-agent-sessions"], include_in_schema=False)
@@ -167,10 +169,29 @@ def _work_cell(work: reads.ThreadWork | None) -> dict[str, Any] | None:
 
 
 def _about(work: reads.ThreadWork | None) -> dict[str, Any] | None:
-    """A thread's time "about": the length of its reported active spans; ``None`` without any."""
-    if work is None or not work.span_seconds:
+    """A thread's time: exact when the reporter measured it on every row (``exact``), else "about" (the length
+    of its reported active spans); ``None`` without either."""
+    if work is None:
         return None
-    return {"text": format_duration(work.span_seconds), "seconds": work.span_seconds}
+    if work.active_seconds is not None:
+        return {"text": format_duration(work.active_seconds), "seconds": work.active_seconds, "exact": True}
+    if not work.span_seconds:
+        return None
+    return {"text": format_duration(work.span_seconds), "seconds": work.span_seconds, "exact": False}
+
+
+def _breakdown_cell(part: ThreadUsage | None) -> dict[str, Any] | None:
+    """A subagent's tokens and cost, its breakdown of the session's usage; ``None`` when it reported none."""
+    if part is None:
+        return None
+    locale = get_locale()
+    return {
+        "tokens": part.tokens,
+        "tokens_short": _short_int(part.tokens, locale),
+        "spend": ", ".join(m.format(locale) for m in part.spend),
+        "api_equivalent": ", ".join(m.format(locale) for m in part.api_equivalent),
+        "models": part.models,
+    }
 
 
 def _short_thread(thread: str | None) -> str:
@@ -242,6 +263,8 @@ async def _tree_rows(
             children.append(
                 {
                     "id": member.id,
+                    # Nested subagents are indented under the thread that started them, at most three levels.
+                    "depth": min(member.depth, 3),
                     "url": f"{base}{member.id}/" if can_inspect else "",
                     **_member_label(member.row, stub=not member.links),
                     "state": member.state(now),
@@ -250,6 +273,7 @@ async def _tree_rows(
                     "last_activity_at": member.last_activity_at,
                     "about": None if is_session else _about(work),
                     "measured": measured_cell(figures.measured_of(member)) if is_session else None,
+                    "breakdown": None if is_session else _breakdown_cell(figures.usage_breakdown_of(member)),
                     "work": _work_cell(work),
                     "steps": member.step_count,
                     "steps_counted": bool(member.links) and member.steps_shown,
@@ -784,7 +808,8 @@ async def agent_session_detail(
     row = await _managed_row(request, db, user, project, session_id)
     is_subagent = row.thread_kind == THREAD_SUBAGENT
     connection_only = row.identity == IDENTITY_CONNECTION
-    children, child_total = ([], 0) if is_subagent else await reads.children_of(db, project, user, row)
+    # A subagent's children are the subagents it started.
+    children, child_total = await reads.children_of(db, project, user, row)
     # One decision for web and REST (reads.session_scope): a stub shows nothing of its own, and a subagent
     # of a stub main row shows nothing of the main row's client, connections, steps, time or usage.
     scope = await reads.session_scope(db, project, user, row, [c.id for c in children])
@@ -808,14 +833,27 @@ async def agent_session_detail(
     keys = [k for k in [reads.client_key(main)] if k is not None]
     keys += [k for c in children if c.thread_kind != THREAD_SUBAGENT and (k := reads.client_key(c)) is not None]
     by_thread, by_session = await reads.work_by_thread(db, user, project, keys)
+    # A subagent of a stub main row shares nothing with it, not even the steps assigned to it, nor its usage.
+    child_members = [
+        reads.Member(
+            row=child,
+            links=links.get(child.id, []),
+            main_stub=child.thread_kind == THREAD_SUBAGENT and not links.get(reads.main_id_of(child)),
+        )
+        for child in children
+    ]
+    own = reads.Member(row=row, links=links.get(row.id, []), main_stub=scope.main_stub)
+    priced = [
+        key
+        for m in [own, *child_members]
+        if m.is_subagent and m.links and not m.main_stub and (key := reads.thread_key_of(m.row)) is not None
+    ]
+    breakdowns = await thread_usage(db, user, project, priced, by_thread, by_session)
     now = utcnow()
     base = _base_url(project)
     child_rows = []
-    for child in children:
-        # A subagent of a stub (this row) shares nothing with it, not even the steps assigned to it.
-        member = reads.Member(
-            row=child, links=links.get(child.id, []), main_stub=stub and child.thread_kind == THREAD_SUBAGENT
-        )
+    for member in child_members:
+        child = member.row
         child_stub = not member.links
         thread_key = reads.thread_key_of(child)
         child_key = reads.client_key(child)
@@ -831,12 +869,12 @@ async def agent_session_detail(
                 "state": member.state(now),
                 "issues": _issue_chips(member.issue_links()),
                 "about": None if is_session else _about(work),
+                "breakdown": _breakdown_cell(breakdowns.get(thread_key)) if thread_key is not None else None,
                 "work": _work_cell(work),
                 "steps": member.step_count,
                 "steps_counted": member.steps_shown,
             }
         )
-    own = reads.Member(row=row, links=links.get(row.id, []), main_stub=scope.main_stub)
     own_fields = scope.own
     own_thread = reads.thread_key_of(row)
     issues_members = [(row, own.links)] + ([] if is_subagent else [(c, links.get(c.id, [])) for c in children])
@@ -888,6 +926,9 @@ async def agent_session_detail(
                 "step_read_limit": STEP_READ_LIMIT,
                 "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread else None,
                 "work": _work_cell(by_thread.get(own_thread)) if is_subagent and own_thread else None,
+                "breakdown": _breakdown_cell(breakdowns.get(own_thread)) if is_subagent and own_thread else None,
+                # Where a subagent's session usage is: its main row, when the reader may see it.
+                "main_id": main.id if is_subagent and scope.shows_own_work and main.id != row.id else None,
             },
             "parent": await _parent_view(db, user, project, row),
             "issues": _issues_table(issues_members, agent_time),
