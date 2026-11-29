@@ -18,7 +18,6 @@ names accounts and API keys; without the permission it is empty.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -26,22 +25,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import PermissionDeniedError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.security import get_current_user
 from specivo.models.agent_work_session import AgentWorkSession
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.agent_session import (
+    AgentSessionByConnectionOut,
     AgentSessionConnectionOut,
     AgentSessionDetailOut,
     AgentSessionEventOut,
-    AgentSessionIssueOut,
     AgentSessionOut,
+    AgentSessionParentOut,
+    SessionAgentTimeOut,
     session_agent_time_out,
     session_work_activity_out,
 )
+from specivo.schemas.agent_session_views import match_of, member_out, tree_out
 from specivo.schemas.common import PaginatedResponse
 from specivo.services import agent_work_session_reads as reads
+from specivo.services.agent_session_figures import figures_for, session_days
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
 from specivo.services.agent_session_steps import session_step_source, steps_page
 from specivo.services.agent_session_usage import session_entries
@@ -79,6 +82,9 @@ class SessionListQuery:
     )
     session: str | None = Query(None, max_length=200, description="Only the sessions of this client session id.")
     external_session_id: str | None = Query(None, max_length=200, description="Alias of session.")
+    children: bool = Query(
+        True, description="false: leave children empty (child_count and children_truncated stay), for a lighter page."
+    )
     kind: Literal["agent", "api"] = Query(
         "agent",
         description=(
@@ -112,71 +118,6 @@ async def _managed_session(
     return project, row
 
 
-def _issues_out(member: reads.Member) -> list[AgentSessionIssueOut]:
-    return [
-        AgentSessionIssueOut(
-            issue_id=link.issue_id,
-            issue_ref=link.issue_key or None,
-            subject=link.subject or None,
-            role="worked" if link.role == "worked" else "touched",
-            # A subagent of a stub main row shows none of the steps of that row's connections.
-            step_count=0 if member.main_stub else link.step_count,
-        )
-        for link in sorted(member.links, key=lambda link: (link.issue_id is None, -link.last_at.timestamp()))
-    ]
-
-
-def _member_out(
-    member: reads.Member,
-    *,
-    login: str | None = None,
-    parent_shown: bool = True,
-    parent_named: bool = True,
-    times: tuple[datetime | None, datetime | None] | None = None,
-) -> AgentSessionOut:
-    """*member* as the API shows it.
-
-    A row without a visible link of its own (a parent shown only so its
-    visible children have a place) keeps its client session id, client,
-    tool, agent type and parent's client session id to itself, and takes
-    *times* (its visible children's) instead of its own. *parent_shown*:
-    the caller may open the parent; *parent_named*: the parent has a
-    visible link of its own, so its client session id may be shown.
-    """
-    row = member.row
-    stub = not member.links
-    # A subagent shares its client session id with its main row (its parent): hidden when that is a stub.
-    if member.is_subagent and not parent_named:
-        member.main_stub = True
-    own = reads.own_fields(row, stub=stub, main_stub=member.main_stub)
-    worked = [link for link in member.issue_links() if link.role == "worked"]
-    # A stub never falls back to its own times: its visible descendants', or none.
-    started, last = (times or (None, None)) if stub else (member.started_at, member.last_activity_at)
-    return AgentSessionOut(
-        id=row.id,
-        kind="subagent" if member.is_subagent else "main",
-        identity=None if stub else row.identity,
-        user_id=row.user_id,
-        account_login=login,
-        tool=own.tool_slug,
-        client_name=own.client_name,
-        client_version=own.client_version,
-        external_session_id=own.external_session_id,
-        thread=own.thread,
-        agent_type=own.agent_type,
-        parent_id=row.parent_id if parent_shown else None,
-        parent_external_session_id=own.parent_external_session_id if parent_shown and parent_named else None,
-        state=member.state(),
-        started_at=started,
-        last_activity_at=last,
-        ended_at=None if stub else row.ended_at,
-        step_count=member.step_count,
-        steps_truncated=row.steps_truncated and not member.main_stub,
-        issue_id=worked[0].issue_id if worked else None,
-        issues=_issues_out(member),
-    )
-
-
 @router.get("/", response_model=PaginatedResponse[AgentSessionOut])
 async def list_agent_sessions(
     project_key: str,
@@ -208,32 +149,9 @@ async def list_agent_sessions(
     page = await reads.list_for_project(db, project, current_user, filters, offset=q.offset, limit=q.limit)
     parent_ids = {m.row.parent_id for tree in page.trees for m in tree.members if m.row.parent_id is not None}
     shown = await reads.visible_row_ids(db, project, current_user, parent_ids)
-    items = []
-    for tree in page.trees:
-        named = {m.id for m in tree.members if m.links}
-        item = _member_out(
-            tree.root,
-            login=tree.account.login,
-            parent_shown=tree.root.row.parent_id in shown,
-            parent_named=False,
-            times=(tree.started_at, tree.last_activity_at),
-        )
-        if not tree.stub:
-            item.client_type = tree.client_type
-        # Counted on the session's page only: the connections' live counters include hidden work.
-        item.tool_call_count = None
-        item.child_count = tree.child_total
-        item.children_truncated = tree.child_total > len(tree.children)
-        item.children = [
-            _member_out(
-                child,
-                login=tree.account.login,
-                parent_shown=child.row.parent_id in shown,
-                parent_named=child.row.parent_id in named,
-            )
-            for child in tree.children
-        ]
-        items.append(item)
+    members = [m for tree in page.trees for m in (tree.members if q.children else [tree.root])]
+    figures = await figures_for(db, current_user, project, members)
+    items = [tree_out(tree, figures, shown, children=q.children) for tree in page.trees]
     return PaginatedResponse[AgentSessionOut](total_count=page.total, offset=q.offset, limit=q.limit, items=items)
 
 
@@ -283,6 +201,31 @@ async def _api_client_page(
     )
 
 
+@router.get("/by-connection/{window_id}/", response_model=AgentSessionByConnectionOut)
+async def get_agent_session_by_connection(
+    project_key: str,
+    window_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> AgentSessionByConnectionOut:
+    """The project's sessions a connection window belongs to, for a client that holds a window id.
+
+    Needs manage_project (checked before the window is looked up). 404 when
+    the window belongs to none of the sessions the caller may open in the
+    project, whether it exists or not.
+    """
+    project = await _readable_project(db, project_key, current_user)
+    if not await check_permission(current_user, project.id, Permission.MANAGE_PROJECT, db, request=request):
+        raise PermissionDeniedError("You do not have permission to inspect agent sessions in this project")
+    ids = await reads.sessions_of_window(db, window_id)
+    visible = await reads.visible_row_ids(db, project, current_user, ids)
+    found = [i for i in ids if i in visible]
+    if not found:
+        raise NotFoundError("Agent session not found")
+    return AgentSessionByConnectionOut(session_id=found[0], session_ids=found)
+
+
 @router.get("/{session_id}/", response_model=AgentSessionDetailOut)
 async def get_agent_session(
     project_key: str,
@@ -291,23 +234,32 @@ async def get_agent_session(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> AgentSessionDetailOut:
-    """One agent session of the project: its issues, connections, AI usage entry count, agent time and work activity.
+    """One agent session of the project: the list's item plus its connections, days, parent, children and figures.
 
-    Needs manage_project. ``agent_time`` is the session's measured agent time
-    in the project under the rules of the issue agent time read (absent
-    without measured time the caller may read, and for a subagent: usage is
-    reported per session). ``work_activity`` is what the ai-usage reporter
-    said the agent did on its own machine, over its issues and days in this
-    project (a subagent: its thread only), from activity anchored to usage
-    entries the caller may read; absent when there is none.
+    Needs manage_project. Works for a subagent id too: ``parent`` is set and
+    ``connections`` are the parent's. ``agent_time`` is the session's
+    measured agent time in the project under the rules of the issue agent
+    time read (a subagent: its time "about", ``approximate``).
+    ``work_activity`` is what the ai-usage reporter said the agent did on its
+    own machine, over its issues and days in this project (a subagent: its
+    thread only), from activity anchored to usage entries the caller may
+    read; absent when there is none. ``children`` are the direct children the
+    caller may see (at most 500). A session seen only as the parent of
+    visible work (an outline) returns none of its own fields.
     """
     project, row = await _managed_session(db, project_key, session_id, current_user, request)
     is_subagent = row.thread_kind == "subagent"
+    children, child_total = ([], 0) if is_subagent else await reads.children_of(db, project, current_user, row)
     # One decision for web and REST (reads.session_scope).
-    scope = await reads.session_scope(db, project, current_user, row)
-    main, link_visible, stub = scope.main, scope.link_visible, scope.stub
-    member = reads.Member(row=row, links=scope.links.get(row.id, []))
+    scope = await reads.session_scope(db, project, current_user, row, [c.id for c in children])
+    main, stub = scope.main, scope.stub
+    member = reads.Member(row=row, links=scope.links.get(row.id, []), main_stub=scope.main_stub)
+    kids = [
+        reads.Member(row=c, links=scope.links.get(c.id, []), main_stub=stub and c.thread_kind == "subagent")
+        for c in children
+    ]
     connections = scope.connections
+    figures = await figures_for(db, current_user, project, [member, *kids])
     activity = (
         None
         if stub
@@ -323,9 +275,6 @@ async def get_agent_session(
     labels = await _timeline.session_issue_labels(db, current_user, activity, agent_time.by_issue if agent_time else ())
     issue_keys = {iid: key for iid, (key, _subject) in labels.items()}
     visible = VisibleActivity.of(activity, labels)
-    usage_total = 0
-    if not is_subagent and scope.shows_own_work:
-        _entries, usage_total = await session_entries(db, current_user, main, limit=1, project=project)
     await _audit.log_resource_viewed(
         db,
         user_id=current_user.id,
@@ -336,15 +285,35 @@ async def get_agent_session(
         request=request,
         extra={"agent_session_ids": [c.id for c in connections]},
     )
-    parent_shown = bool(row.parent_id and await reads.visible_row_ids(db, project, current_user, [row.parent_id]))
-    parent_named = bool(parent_shown and row.parent_id and (await reads.links_of(db, link_visible, [row.parent_id])))
-    times = scope.times
-    item = _member_out(member, parent_shown=parent_shown, parent_named=parent_named, times=times)
-    data = item.model_dump(exclude={"children"})
+    usage_total = 0
+    if not is_subagent and scope.shows_own_work:
+        # Every entry of the session, excluded ones too (its AI usage table); ``usage`` counts the counted ones.
+        _entries, usage_total = await session_entries(db, current_user, main, limit=1, project=project)
+    parent = await reads.parent_view(db, project, current_user, row)
+    item = member_out(
+        member,
+        figures,
+        parent_shown=parent is not None,
+        parent_named=parent is not None and not parent.stub,
+        times=scope.times,
+        match=match_of(c.match for c in connections),
+    )
+    data = item.model_dump(exclude={"children", "agent_time"})
     data["client_type"] = connections[0].client_type if connections else None
     data["tool_call_count"] = sum(c.tool_call_count for c in connections)
+    data["child_count"] = child_total
+    data["children_truncated"] = child_total > len(children)
+    if agent_time is not None:
+        time_out = session_agent_time_out(
+            agent_time, issue_keys, visible.tool_seconds if visible is not None and visible.runs else None
+        )
+    else:
+        # A subagent: its time "about" (the list's figure); nothing for a stub.
+        about = item.agent_time
+        time_out = SessionAgentTimeOut(**about.model_dump()) if about is not None else None
     return AgentSessionDetailOut(
         **data,
+        children=[member_out(kid, figures, parent_named=not stub) for kid in kids],
         connections=[
             AgentSessionConnectionOut(
                 id=c.id,
@@ -359,14 +328,20 @@ async def get_agent_session(
             )
             for c in connections
         ],
+        days=await session_days(db, current_user, project, scope),
+        parent=AgentSessionParentOut(id=parent.id, label=_parent_label(parent)) if parent is not None else None,
         usage_entry_count=usage_total,
-        agent_time=session_agent_time_out(
-            agent_time, issue_keys, visible.tool_seconds if visible is not None and visible.runs else None
-        )
-        if agent_time is not None
-        else None,
+        agent_time=time_out,
         work_activity=session_work_activity_out(activity, issue_keys),
     )
+
+
+def _parent_label(parent: reads.ParentView) -> str | None:
+    """A parent's client (with version), else its tool or client session id; ``None`` for a stub."""
+    own = parent.own
+    if own.client_name:
+        return f"{own.client_name} {own.client_version}" if own.client_version else own.client_name
+    return own.tool_slug or own.external_session_id or None
 
 
 @router.get("/{session_id}/events/", response_model=PaginatedResponse[AgentSessionEventOut])

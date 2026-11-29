@@ -33,12 +33,8 @@ from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
-from specivo.schemas.agent_session import (
-    AgentSessionCostOut,
-    IssueAgentMemberOut,
-    IssueAgentSessionOut,
-    work_activity_out,
-)
+from specivo.schemas.agent_session import IssueAgentSessionOut
+from specivo.schemas.agent_session_views import issue_agent_session_out
 from specivo.schemas.ai_usage import IssueAgentTimeOut
 from specivo.schemas.attachment import AttachmentOut
 from specivo.schemas.bulk import BulkDeleteRequest, BulkResult, BulkUpdateRequest
@@ -62,7 +58,6 @@ from specivo.schemas.journal import (
     JournalOut,
     ResolveThreadRequest,
 )
-from specivo.schemas.money import MoneyOut
 from specivo.schemas.repository import DevelopmentKind, IssueDevelopmentOut, MoveDevelopmentItemIn
 from specivo.schemas.saved_filter import SavedFilterDefinition
 from specivo.schemas.watcher import WatcherOut
@@ -71,10 +66,7 @@ from specivo.services.activity_lookups import ActivityLookups, activity_lookup_m
 from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import (
     BLOCKS_PER_PAGE,
-    AgentBlock,
-    AgentPage,
     AgentTimelineService,
-    IssueMember,
 )
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
@@ -720,76 +712,6 @@ async def get_issue_development(
     return await development_for_issue(db, issue.id, kinds=kinds, offset=offset, limit=limit)
 
 
-def _agent_member_out(page: AgentPage, member: IssueMember) -> IssueAgentMemberOut:
-    own = member.own
-    thread_key = member.thread_key
-    work = page.work.get(thread_key) if thread_key is not None else None
-    client_key = member.client_key
-    measured = page.measured.get(client_key) if client_key is not None and member.kind != "subagent" else None
-    return IssueAgentMemberOut(
-        id=member.id,
-        kind=member.kind,
-        agent_type=own.agent_type,
-        thread=own.thread,
-        state=member.state(),
-        first_at=member.first_at,
-        last_at=member.last_at,
-        step_count=member.step_count,
-        wall_seconds=measured.wall_seconds if measured is not None and measured.measured else None,
-        active_seconds=measured.active_seconds if measured is not None and measured.measured else None,
-        about_seconds=work.span_seconds if work is not None and member.kind == "subagent" else None,
-        tool_runs=work.runs if work is not None and work.rows else None,
-        files_changed=work.files_changed if work is not None and work.rows else None,
-    )
-
-
-def _agent_session_out(page: AgentPage, block: AgentBlock) -> IssueAgentSessionOut:
-    """One block of an issue's agent sessions as the REST list returns it (the session page's visibility rules)."""
-    counters = page.counters.get(block.id)
-    own = block.own
-    cost = (page.costs or {}).get(block.id)
-    cost_out = None
-    if cost is not None:
-        spend = cost.marginal.total if cost.marginal is not None else None
-        api = cost.api_equivalent.total if cost.api_equivalent is not None else None
-        cost_out = AgentSessionCostOut(
-            entries=cost.entries,
-            tokens=cost.tokens,
-            currency=cost.currency,
-            spend=MoneyOut.from_money(spend) if spend is not None else None,
-            api_equivalent=MoneyOut.from_money(api) if api is not None else None,
-            profiles=cost.profiles,
-            unattended=cost.unattended,
-            truncated=cost.truncated,
-        )
-    return IssueAgentSessionOut(
-        id=block.id,
-        session_id=block.id,
-        stub=block.stub,
-        session_ids=sorted(block.window_ids),
-        user_id=block.root.user_id,
-        user_login=block.account.login,
-        service_account=block.account.is_service_account,
-        client_name=own.client_name,
-        client_version=own.client_version,
-        client_types=sorted(block.client_types),
-        external_session_id=own.external_session_id,
-        started_at=block.first_at,
-        last_activity_at=block.last_at,
-        ended_at=block.ended_at,
-        state=block.state(counters),
-        tool_calls=counters.tool_calls if counters else 0,
-        approvals_requested=counters.approvals_requested if counters else 0,
-        approvals_resolved=counters.approvals_resolved if counters else {},
-        children=[m.id for m in block.members if not m.is_root],
-        members=[_agent_member_out(page, m) for m in block.members],
-        members_total=block.member_total,
-        other_members=block.other_members,
-        cost=cost_out,
-        work_activity=work_activity_out(page.activities.get(block.id)),
-    )
-
-
 @router.get(
     "/issues/{issue_ref}/agent-time/",
     response_model=IssueAgentTimeOut,
@@ -883,7 +805,7 @@ async def list_issue_agent_sessions(
         total_count=page.total,
         offset=page.offset,
         limit=limit,
-        items=[_agent_session_out(page, block) for block in page.blocks],
+        items=[issue_agent_session_out(page, block) for block in page.blocks],
     )
 
 

@@ -192,6 +192,8 @@ class LinkView:
     step_count: int
     first_at: datetime
     last_at: datetime
+    #: Which sources name the link: ``usage``, ``activity``, ``mark`` (``steps`` is the caller's to add).
+    via: tuple[str, ...] = ()
 
 
 @dataclass
@@ -635,6 +637,15 @@ async def links_of(
                 step_count=link.step_count,
                 first_at=link.first_at,
                 last_at=link.last_at,
+                via=tuple(
+                    name
+                    for name, flag in (
+                        ("usage", link.via_usage),
+                        ("activity", link.via_activity),
+                        ("mark", link.via_mark),
+                    )
+                    if flag
+                ),
             )
         )
     return out
@@ -822,6 +833,30 @@ def own_fields(row: AgentWorkSession, *, stub: bool, main_stub: bool = False) ->
         thread=row.thread if row.thread_kind == THREAD_SUBAGENT else None,
         parent_external_session_id=row.parent_external_session_id,
     )
+
+
+@dataclass(frozen=True)
+class ParentView:
+    """The parent of a session as a reader may see it: ``own`` is blank when it is a stub."""
+
+    id: int
+    own: OwnFields
+    stub: bool
+
+
+async def parent_view(
+    session: AsyncSession, project: Project, viewer: User, row: AgentWorkSession
+) -> ParentView | None:
+    """The parent of *row* when *viewer* may open it, else ``None`` (its id would name hidden work)."""
+    if row.parent_id is None or not await visible_row_ids(session, project, viewer, [row.parent_id]):
+        return None
+    parent = await session.get(AgentWorkSession, row.parent_id)
+    if parent is None:
+        return None
+    # A parent seen only as a stub keeps its client and client session id to itself.
+    link_visible = await visible_link_clause(session, viewer, project)
+    stub = not await links_of(session, link_visible, [parent.id])
+    return ParentView(id=parent.id, own=own_fields(parent, stub=stub), stub=stub)
 
 
 async def main_row_of(session: AsyncSession, row: AgentWorkSession) -> AgentWorkSession:
@@ -1236,6 +1271,8 @@ __all__ = [
     "session_scope",
     "OwnFields",
     "own_fields",
+    "ParentView",
+    "parent_view",
     "measured_by_session",
     "sessions_of_window",
     "visible_link_clause",
