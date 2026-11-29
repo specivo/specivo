@@ -30,6 +30,7 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 | **Time** | Log time against an issue or project with an activity, or run your own timer: start it on an issue, check it, stop it to log the time, or discard it. Agents whose sessions the [AI usage reporter](reporting-ai-usage.md#measured-agent-time) measures should not log their own time. Use these tools for a person's own time and for agents without a reporter; what an agent logs is shown as an [estimate](../projects/time-tracking.md#which-number-is-which). |
 | **AI usage** | `specivo_log_ai_usage` logs the tokens an AI tool used on an issue or project, and `specivo_ai_usage` lists, reads, corrects, excludes and includes [AI usage entries](reporting-ai-usage.md#read-correct-and-exclude-entries). Each of the agent's own entries names the agent session it came from, and `session_id` lists one session's entries in every project, so an agent can check where its usage went. `specivo_ai_usage_report` totals spend like the [AI spend reports](../projects/ai-spend-reports.md); with `issue_ref` it covers one issue, and `include_sub_issues=true` adds the issues below it. Agents cannot see their own token counters, so the numbers must come from a hook, the [reporter](reporting-ai-usage.md) or the tool's own `/cost` output, never from an estimate. Without an issue or project, an entry goes to the issue the agent session works on (see [Agent sessions](#agent-sessions)), or stays unassigned. |
 | **AI subscriptions** | `specivo_ai_subscriptions` lists, adds, corrects, ends and deletes the [AI subscriptions](../install/ai-subscriptions.md#with-your-ai-agent) of the person whose key the agent uses, for example from their invoices, several plan periods in one call. It warns about overlaps and gaps between periods of one plan, and refuses a project-limited key and a service account. |
+| **Agent sessions** | `specivo_agent_session` names the connection's own client session (`op="set"`) and shows how it is matched (`op="get"`). With **Manage project**, `op="list"` lists the [agent sessions](#agent-sessions) of an issue or a project, with their subagents. |
 | **Orientation** | `specivo_whoami` (which account the key is), `specivo_list_lookups` (tracker/status/priority IDs), and `specivo_setup_guide` (config help). |
 
 !!! tip "Start with orientation tools"
@@ -162,169 +163,339 @@ when, and the client address it came from. Administrators review it under **Admi
 see exactly what an agent did. Issue edits also show up in the normal issue history and comment
 journal, the same as a person's edits — nothing an agent does is hidden.
 
-The log covers MCP. An agent that calls the REST API with its key is treated like a person: its
-issue and wiki edits are in their history, not in the audit log.
+REST calls made with an API key are recorded too: every write call by call, and the reads summed
+per key (see [REST API requests](../install/audit-log.md#rest-api-requests)).
 
 ## Agent sessions
 
-Specivo also groups each key's calls into **agent sessions**. Each MCP connection has sessions of
-its own: when a client connects (a new Claude Code session, for example) it starts a new session
-with no issue, even if another client uses the same key at the same time or stopped a minute ago.
-A client that reconnects with its session id, after a network drop or a server restart, keeps its
-session. Plain REST calls of a key share one session of their own. Calls of one connection less than
-30 minutes apart (`AGENT_SESSION_TIMEOUT`, in seconds) belong to the same session; after a longer
-pause a new one starts. A session records:
+An **agent session** is one conversation of an AI client: a Claude Code or Codex session, a Hermes
+run, and so on. Each subagent the conversation starts is a session of its own, listed under its
+parent. A session is linked to every issue it worked on, so one long session shows up under each of
+its issues, not only the last one.
 
-- **the client** that made the calls, by the name and version it announces when it connects (for
-  example `claude-code` and `2.1.0`), or else the first product in its `User-Agent` header;
-- **the issue the agent is working on**: over MCP, the issue it last created in an *in progress*
-  status (any status in the active group) or assigned to its own account, moved into such a
-  status, assigned to its own account, updated while it is in progress and assigned to its own
-  account (so an agent resuming its issue marks it again, even when nothing changes), or started a
-  timer on. The latest one wins. Only an issue the key's account can see is ever recorded.
-- **how it was opened**: `mcp` (an MCP connection) or `rest` (plain REST calls);
-- **the client's own session id and its parent's**, when the client reports them (see below).
+Specivo learns about a session from two places, and puts them together:
+
+- **Its connections**, as they happen: the calls the agent makes to Specivo over MCP or the REST API.
+  Specivo records each call (the *steps* of the session) and the issues the agent marks as the ones it
+  works on.
+- **The [AI usage reporter](reporting-ai-usage.md)**, a few minutes later: the usage, the
+  [measured time](reporting-ai-usage.md#measured-agent-time) and the
+  [work activity](reporting-ai-usage.md#work-activity) it read from the agent's own logs, per client
+  session and per thread.
+
+| Term | What it means |
+|---|---|
+| **Session** | One conversation of an AI client, known by the client's own session id (for example a Claude Code session id). Its main thread is the parent row of the list. |
+| **Subagent** | A helper agent the session started (Claude Code's Task agents, Codex subagents). It is a session of its own, under its parent. |
+| **Child session** | A conversation of its own that names another as its parent (a branch, a Hermes child). It is listed under its parent, labelled **Session**. |
+| **Connection** | One channel the client talks to Specivo through: an MCP connection, or the REST calls of an agent. One session can use several (after a reconnect, for example). |
+
+### Where sessions and subagents come from
+
+**Subagents come only from the reporter.** All the subagents of a Claude Code session call Specivo
+through their parent's MCP connection, and MCP says nothing about which of them made a call. So
+Specivo shows a subagent when the reporter's work activity names its thread, minutes after the work.
+It is named by its agent type when the reporter runs at the `names` or `commits` level (for example
+`code-reviewer`), and otherwise **Subagent** with a short thread id.
+
+A connection to Specivo counts as an agent when it is an MCP connection, a REST call that sends
+`X-Agent-Session-Id`, a REST call whose client names a known AI tool (`claude-code`, `codex`,
+`gemini-cli`, `cursor`, `copilot`, `opencode` or `hermes`), or [Hermes events](hermes-events.md). A
+connection's calls less than 30 minutes apart (`AGENT_SESSION_TIMEOUT`, in seconds) belong together.
+Other calls are not agent sessions:
+
+- **Reporter pushes**: the AI usage and work activity ingest calls open no session at all.
+- **Background calls**: a REST call with the header `X-Agent-Background: 1` is the client's own
+  housekeeping, for example a sync that polls for new issues. It opens or extends no session, so it
+  never keeps one looking active. It is authenticated and audited as usual.
+- **API clients**: other REST use of an API key (curl, scripts, CI jobs) is listed apart, under the
+  **API clients** filter of the list (see below). If such a client later sends a client session id, or
+  an AI tool calls on it, it becomes an agent connection for good.
+
+### How a connection is matched to its session
+
+The reporter knows the client session id; a connection usually does not, because Claude Code and
+Codex do not send it to MCP servers. Specivo ties each connection to its session in one of three ways,
+and the session page shows which one (column **Match** under **Connections**):
+
+1. **Declared**: the client named its session id, with `specivo_agent_session(op="set",
+   external_session_id=...)` or with the header `X-Agent-Session-Id` on a REST call. A declared id
+   always wins.
+2. **Issue marks** (shown as **Issue marks (N)**): a connection *marks* an issue when the agent, over
+   MCP, creates it assigned to itself or in an active status, moves it into an active status, takes it,
+   updates it while it is active and its own, starts a timer on it, or names it with
+   `specivo_agent_session(op="set", issue_ref=...)`. When the reporter's data shows
+   one session working on that issue within 2 minutes of the mark, the connection belongs to that
+   session. The evidence is the usage the reporter read from the agent's own marking calls, or its work
+   activity on that issue.
+3. **This connection**: nothing matched (yet). The connection is a session by itself, with the
+   **Connection only** badge, linked to every issue it marked.
+
+The rules are strict, because a wrong match is worse than none:
+
+- When two sessions of the account worked on the same issue at the same moment, the connection is
+  matched to neither, and stays "connection only".
+- When those sessions are a parent and its own child sessions, the connection goes to their closest
+  common parent: a parent and its child give the parent, two siblings give their parent.
+- A connection of another AI tool, or of another account, is never matched.
+- One connection used by two conversations at different times (after `/clear`, for example) is matched
+  to both, and each gets only its own marks and steps.
+
+**Usage without a session id belongs to no session.** AI usage is linked to a session only through the
+client session id it was reported with. Usage logged by hand, or with `specivo_log_ai_usage` without
+an id, is on the [AI usage](../projects/ai-usage.md) pages and in the reports, but on no session.
+Specivo no longer links usage to a session because it happened while a connection was open.
+
+#### Naming your session from the client
 
 An agent client that has session ids of its own (a Hermes session, for example) can report them with
 `specivo_agent_session(op="set", external_session_id=..., parent_session_id=...)`, and can name its
-working issue in the same call with `issue_ref`. The ids are 1 to 200 letters, digits and `. _ : -`.
-The call changes only the session of the connection it is made on, and a parent is linked only to a
-session of the same account, so another account's ids never attach to yours. When the
-[reporter](reporting-ai-usage.md) later sends usage with the same `session_id`, Specivo attributes it
-to that session's issue (or, when that session names none, to the nearest one in its parent chain)
-instead of guessing from the time of the work. `specivo_agent_session(op="get")` shows the session.
+working issue in the same call with `issue_ref`. The ids are 1 to 200 letters, digits and `. _ : -`, starting with a letter or digit.
+The call changes only the connection it is made on, and a parent is linked only to a session of the
+same account, so another account's ids never attach to yours. `specivo_agent_session(op="get")` shows
+the connection's ids, its working issue, how it is matched (`matched:` lines, for example `matched by
+issue marks (2 marks)`), the agent session it belongs to and the issues that session worked on.
 Setting ids is recorded in the audit log.
 
-A client that runs several conversations over one MCP connection (Hermes subagents or gateway chats,
-for example) calls `specivo_agent_session(op="set", external_session_id=...)` before the work of each
-one. Specivo selects, or creates, the session of that id on the connection, and the connection's later
-calls count toward it; `op="get"` with an `external_session_id` shows that session. Tool calls that
-run at the same time on one connection go to the session selected last, so give such sessions a
-connection each when that matters. `specivo_agent_session(op="set", issue_ref="")` clears the
-session's working issue; the change is audited.
+A client that runs several conversations over one MCP connection (Hermes gateway chats, for example)
+calls `specivo_agent_session(op="set", external_session_id=...)` before the work of each one: the
+connection's later calls count toward that session. Tool calls that run at the same time on one
+connection go to the session selected last, so give such sessions a connection each when that matters.
+`specivo_agent_session(op="set", issue_ref="")` clears the working issue; the change is audited.
 
-One client conversation is one session, however its calls arrive:
+Claude Code subagents need nothing of their own: the reporter reports them. A subagent cannot declare
+itself, because it would change its parent's shared connection.
 
-- [Hermes events](hermes-events.md) with the same client session id join the account's open session. A
-  run's end ends only a session the events opened, not the MCP session the conversation goes on in.
-- A REST call with the header `X-Agent-Session-Id: <id>` joins the open session with that id, or
-  starts a REST session that carries it. REST calls without the header never join such a session.
-- A REST call with the header `X-Agent-Background: 1` is the client's own housekeeping, for example a
-  sync that polls for new issues. It opens or extends no session and so does not keep one looking
-  active. It is authenticated and audited as usual.
+Other ways a client conversation stays one session:
+
+- [Hermes events](hermes-events.md) with the same client session id join that session. A run's end
+  ends only what the events opened, not the MCP connection the conversation goes on in.
+- A REST call with the header `X-Agent-Session-Id: <id>` joins the session with that id. REST calls
+  without the header never join it.
+
+The working issue a connection marked is also a hint for AI usage: `specivo_log_ai_usage` without an
+issue or project uses it, when the account may log usage there. It grants nothing. Nothing about the
+prompts or the conversation is stored.
 
 ### The Agent sessions page
 
-Every project has an **Agent sessions** page in its sidebar. It lists the sessions of the project's
-member accounts, most recently active first: the **Account** (with a **Service account** badge for
-agent accounts), the **Client**, the **Type** (MCP or REST), the **Issue** the session works on,
-when it **Started**, its **Last activity** (with an **Active**, **Inactive** or **Ended** mark), the
-number of **Tool calls**, and the **AI usage** linked to it (entries and spend you are allowed to
-see). Filter by **Account** (a login), **Issue** (a key such as `ACME-12`) and **Show** (all, active
-only, inactive only). A session working on an issue you cannot see is not listed.
+Every project has an **Agent sessions** page in its sidebar. It lists one row per session, most
+recently active first, 25 per page, with its subagents under it. Everyone who can open the project
+sees the list. The columns:
 
-Project managers (anyone with **Manage project**, and administrators) can open a session. Its page
-shows the account and client, the client's session id and its **Parent session**, when it started,
-was last active and ended, the **Related sessions** in its parent chain, and its **Tool calls**:
-the MCP tools it ran, newest first, 20 per page, with the event and what each call named (project
-keys, issue keys, page slugs). They come from the security audit log, so only that metadata is
-shown, never what was sent to a tool or what it returned. Calls the session made in other projects
-are left out, and so are calls without a project from tools that work in projects; calls of
-`specivo_whoami`, `specivo_list_projects` and `specivo_list_lookups` are shown. **Parent session** and
-**Related sessions** show only sessions you could open on this page. Below them is the AI
-usage linked to the session (the newest 20 entries): the entries reported with its client session id.
-A session without a client session id shows no usage, and usage reported without one belongs to no
-session; it is still on the AI usage pages. Opening a session is recorded in the audit log.
+| Column | What it shows |
+|---|---|
+| **Session** | The account (with a **Service account** badge for agent accounts), the client or tool, the state, a badge for how the session is known (see below), and **Session #N**, a link to its page for project managers. |
+| **Issues** | Every issue the session worked on or touched (worked ones first), as up to three chips, then **+N**. |
+| **Started**, **Last activity** | The first and last work of the session on the issues you can see. |
+| **Agent time** | The [measured](reporting-ai-usage.md#measured-agent-time) wall clock, with the summed agent time under it. For a subagent, see [Time, tokens and cost of a subagent](#time-tokens-and-cost-of-a-subagent). |
+| **Work** | Tool runs and files changed, from the reporter's work activity (**newest days only** when very much was reported). |
+| **Specivo steps** | The calls the session made to Specivo on the issues you can see (see [Steps of subagents](#steps-of-subagents)). |
+| **Cost** | The session's usage entries and spend in this project. A subagent shows its tokens and cost when the reporter sent them, else **in parent**. |
 
-**Started**, **Last activity** and **Ended** describe the session's connection to Specivo (its calls
-over MCP or an API key), not the agent's work: an agent often works before its first call and after
-its last one. When the work reported for the session starts or ends well outside that window, the
-header says so. With a client session id this usually means the client session used more than one
-connection: the reported work belongs to the client session, whichever connection it came through.
+The state is **Completed** when all its connections ended (a session known only from the reporter
+never is), **Running** with visible work within the session timeout (30 minutes by default), and
+otherwise **Idle**. The badges:
 
-When the session's AI usage has [measured agent time](reporting-ai-usage.md#measured-agent-time), an
-**Agent time (measured)** block follows the header: the **Wall clock** and the **Agent time** of the
-session's usage in this project, under the rules of the issue's Time tab (see
-[Which number is which](../projects/time-tracking.md#which-number-is-which)). For a session that
-worked on one issue they are the numbers of that issue's Time tab with **This issue only**. With work
-activity it also shows **Tool time**, the time inside tool runs, and **Outside tool runs, roughly**, the
-rest of the agent time: mostly the model thinking and writing. That last figure is rough (tool runs in
-parallel each count their own time) and is left out when some usage has no measured time. Usage on an issue you cannot see is never
-counted, and without access to the session's AI usage entries you see no block.
+| Badge | Meaning |
+|---|---|
+| **Connection only** | A connection that no reporter data matched (yet). Usage, time and subagents appear when the reporter sends them. |
+| **Reporter only** | Reporter data that no Specivo connection matched, for example a session that never called Specivo. |
+| **Waiting for the reporter** | The agent declared its session id, and no reporter data has arrived yet. |
 
-When the [AI usage reporter](reporting-ai-usage.md#work-activity) sent a summary of the session's
-work, the page also has an **On the agent's machine** section, between **Tool calls** and **AI
-usage**. It is the section of the issue's Agents tab (see
-[Work on the agent's machine](#work-on-the-agents-machine)) for this session alone, over every issue
-and day it worked on in the project, with the same numbers as the session's block on the tab when the
-session has no subagent sessions of its own. When the session worked on more than one issue, a **By
-issue** table splits the numbers by the issue of the usage they were reported with, each issue linked;
-usage without an issue is listed as **No issue**, and your own usage on an issue you cannot see as
-**An issue you cannot see**, without its key or subject. With measured time the table also has each
-issue's **Wall clock** and **Agent time**, and lists an issue with measured time but no activity too.
-Every time in this section (the chips, the threads, **Tool time**) is time inside tool runs only; the
-model's thinking and writing between them is not in it. The same visibility rules apply: you see only the
-activity of usage entries you may read, so a session without such activity shows no section.
+**Subagents.** Up to five subagents show under their parent (three on a phone), then a **Show N more
+subagents** button. With more than 50, project managers get a link **All N on the session page**; others see "and N more
+subagents". A subagent that
+another subagent started is indented under it, up to three levels (with reporter 0.10.0; see below).
+The arrow button on a parent folds its subagents away; the folded rows are kept in the page address, so
+a reload keeps them folded. Without JavaScript every row is shown. Below 768 px the rows become cards.
 
-When a section has more than 20 items, **Newer** and **Older** links and a page size (20, 50 or 100)
-appear above it and load that section in place, without reloading the page. Without JavaScript the links
-reload the page. The paging applies to **Tool calls** and to **AI usage** separately.
+**Filters.** **Account** (a login), **Issue** (a key such as `ACME-12`) and **Show** (**All sessions**,
+**Active only**, **Inactive only**). With **Issue**, the list keeps the sessions with a part that worked on the issue, marks
+those subagents **On this issue**, and folds the others into an **N other subagents** button. A link
+with `?session=<client session id>` shows one client session.
 
-Tool calls made before this page existed are not linked to a session, so older sessions show none.
+**Notices.**
 
-The same data is in the REST API: `GET /api/v1/projects/{key}/agent-sessions/` returns a paginated
-list (`offset`, `limit`, and the filters `account`, `issue`, `active` and `external_session_id`),
-and, for project managers, `GET .../agent-sessions/{id}/` returns one session with
-`tool_call_count`, `usage_entry_count`, `agent_time` (the measured `wall_seconds` and `active_seconds`,
-`tool_seconds`, the span bounds and `issues` splitting them by issue, or `null`) and `work_activity`
-(the numbers of **On the agent's machine**, with `issues` splitting them by issue, or `null`), and `GET .../agent-sessions/{id}/events/` its tool
-calls.
+- *Subagents and measured time come from the ai-usage reporter* shows while no session of the project
+  has reporter data and no filter is set, with a link to set it up. You can dismiss it.
+- *Agent sessions are being rebuilt; the list may be incomplete* shows after an upgrade, while Specivo
+  builds the sessions from the data it already has (see
+  [Rebuilding agent sessions](#rebuilding-agent-sessions-operators)).
+
+**Who sees what.**
+
+- A session is listed when it is linked, in this project, to an issue you can see. Issues you cannot
+  see are left out of the chips, counts, times, steps and costs, with nothing that says they exist.
+- A parent that worked only on issues you cannot see, while one of its subagents worked on one you
+  can, shows as **Parent session**, with nothing of its own but the account.
+- A session linked to no issue (it only ran `whoami` or searches, for example) is listed in no project.
+- Time, cost and work follow the [AI usage](../projects/ai-usage.md) rules: without **View AI usage**
+  you see them only for your own usage.
+
+**API clients.** Project managers (anyone with **Manage project**, and administrators) also have a
+**Kind** filter: **Agents** (the default) or **API clients**. The API clients view lists the REST key
+use in the project that is not an agent (curl, scripts, CI): **Account**, **API key**, **Client**,
+**Calls**, **First use** and **Last use**. A client is listed when it wrote in the project; a client
+that only reads is not listed. The calls and times count only that project's calls. For anyone else
+the view is empty.
+
+The dashboard's **Agents working now** card lists the active sessions with "with N subagents".
+
+### A session's page
+
+Project managers (anyone with **Manage project**, and administrators) can open a session. A parent
+session, a subagent and a "connection only" session each have a page at
+`/projects/{key}/agent-sessions/{id}/`. Opening one is recorded in the audit log.
+
+The header shows the account, the client, the tool, the type (MCP, REST or Webhook), the client session
+id, the state with its badge, when the session **Started**, its **Last activity**, when it **Ended**
+(when all its connections ended), and its **Specivo steps**. When the reported work runs well outside
+its connections to Specivo, the header says so: an agent often works before its first call and after
+its last one.
+
+A parent session's page has these sections:
+
+- **Issues**: each issue with its **Role** (**Worked**: usage, work activity or a mark on it;
+  **Touched**: only Specivo steps name it, for example a comment or a read), the **Threads** that
+  worked on it, its **Agent time** and **Specivo steps**. Work without an issue is **No issue**.
+  The list's issue filter, the Agents tab and the dashboard use worked issues only; the list's
+  **Issues** column shows touched issues after the worked ones.
+- **Subagents (N)**: each subagent the session started directly, with its **Issues**, **Agent time**,
+  **Tokens and cost**, **Tool runs**, **Files**, **Tests** and **Specivo steps**, linking to its own page.
+  A subagent started by another subagent is listed on that subagent's page.
+- **Agent time (measured)**: the **Wall clock** and **Agent time** of the session's usage in this
+  project, under the rules of the issue's Time tab (see
+  [Which number is which](../projects/time-tracking.md#which-number-is-which)). With work activity it
+  also shows **Tool time**, the time inside tool runs, and **Outside tool runs, roughly**, the rest:
+  mostly the model thinking and writing. That last figure is rough (tool runs in parallel each count
+  their own time) and is left out when some usage has no measured time.
+- **In Specivo**: the steps of all the session's connections, from the security audit log (see below).
+- **On the agent's machine**: what the reporter summarised for the session and its subagents (see
+  [Work on the agent's machine](#work-on-the-agents-machine)), over every issue and day in the
+  project. When the session worked on more than one issue, a **By issue** table splits the numbers by
+  issue.
+- **AI usage**: the session's usage entries in this project.
+- **Connections**: each connection with its **Client**, **Type**, **Match** (**Declared**, **Issue
+  marks (N)** or **This connection**, see [How a connection is matched](#how-a-connection-is-matched-to-its-session)),
+  **Started**, **Last activity** and **Calls** (the steps you can see in this project). A session with
+  no connection says that its usage and work come from the reporter only.
+
+A **subagent's page** shows **Subagent of** with a link to the parent, its thread id, its issues, its
+agent time with a note on how it was measured, its own steps, and its own work on the agent's machine.
+Its usage is part of its session's usage: the page shows its share (see below), or *Usage is reported
+per session, not per subagent* with a link to the parent's usage.
+
+A **"connection only" page** says that no reporter data matched the connection yet, with a link to set
+up the reporter, and shows the issues the connection marked, its steps and the connection.
+
+**In Specivo** lists the MCP tools the session ran, newest first, with the event and what each call
+named (project keys, issue keys, page slugs). They come from the security audit log, so only that
+metadata is shown, never what was sent to a tool or what it returned. Calls in other projects are left
+out, and so are calls that name an issue you cannot see; calls of `specivo_whoami`,
+`specivo_list_projects` and `specivo_list_lookups` are shown. When a section has more than 20 items,
+**Newer** and **Older** links and a page size (20, 50 or 100) appear below it and load that section in
+place. The paging applies to **In Specivo** and to **AI usage** separately.
+
+A session you see only as the parent of visible work shows nothing of its own but the account: no
+client, client session id, connections, steps, time or usage. A session with no link you can see answers "not found".
+Old links that hold a connection id
+(`/projects/{key}/agent-sessions/by-connection/{connection id}/`) still lead to the newest session of that connection.
+
+#### Steps of subagents
+
+Subagents share their parent's connection, so a step does not say which thread made it. Specivo
+assigns each step to the thread whose reported timeline covers it, within 5 seconds:
+
+- When exactly one thread was active, the step is that thread's.
+- When several were, the step goes to the one that worked on the issue the step names.
+- Otherwise it stays on the parent as **Unassigned**.
+- While the main thread waits for a subagent, it is never a candidate, so a foreground subagent's calls
+  are its own.
+- Two subagents running in parallel on different issues are told apart by the issue. On the same issue,
+  or for calls that name no issue (`whoami`, searches), the steps stay on the parent.
+
+On a parent's page, **In Specivo** has a **Thread** filter (**All**, **Main**, each subagent and
+**Unassigned**), and each step shows its thread. Both appear only when you can see at least one
+subagent and the reporter sent the threads' timelines; a step of a thread you cannot see shows as **Unassigned**. Notes explain the rest:
+
+| Note | When |
+|---|---|
+| *N steps could not be assigned to a subagent.* | Steps during parallel work that could not be told apart. |
+| *All steps of the connection are shown here. Subagents were not reported.* | The reporter sent no thread timelines, and no subagents. |
+| *All steps of the connection are shown here. The reporter sent no timeline, so steps cannot be assigned to subagents.* | Subagents were reported, but no timelines. |
+| *Threads are assigned over the newest 5000 steps only.* | The connections hold more steps. |
+
+A subagent's page lists the steps assigned to it, with a note that steps during parallel work that
+could not be told apart are listed on the parent.
+
+The **Specivo steps** counts in the list, on the page and on the Agents tab count the steps that name
+exactly one issue you can see, on the row the step went to. Steps that name no issue, or several
+issues, are listed but not counted. A session with no Specivo connection shows "–". Counts cover the
+newest 5,000 steps of a session's connections; beyond that the list shows **N+** and the page adds a
+note. The counts follow live calls within about five minutes, and after each reporter push.
+
+#### Time, tokens and cost of a subagent
+
+What a subagent row shows depends on the reporter version:
+
+| | Reporter before 0.10.0 | Reporter 0.10.0 or later |
+|---|---|---|
+| **Agent time** | **about N min**: the length of the subagent's reported active spans | The subagent's own measured active time |
+| **Tokens and cost** | **in parent**: usage is reported per session | The subagent's tokens and cost, as a breakdown of the session's usage |
+| **Nesting** | Every subagent hangs under the main thread | A subagent started by another subagent is listed under it |
+
+[Reporter 0.10.0](https://github.com/specivo/ai-usage-reporter/releases/tag/v0.10.0) sends each
+thread's active seconds, its tokens by model and the thread that started it, when the Specivo server
+asks for them (0.16.0 and later do). Upgrade the reporter, and the next push sends all records again
+with the new fields. With `active_time = false` in the reporter's configuration, no thread time is
+sent.
+
+A subagent's page then shows its **Agent time** as measured, and a **Tokens and cost (breakdown of the
+session's usage)** card: **Tokens**, **Cost**, **API-equivalent value**, **Models** and a link **See the
+session's usage**. The breakdown prices the thread's tokens like the session's usage entries of the
+same day and model, in each entry's currency; subscription usage shows its marginal cost (often zero)
+next to the API-equivalent value. The session's totals stay its usage entries' totals: its subagents
+never add up to more, and may add up to less. Who sees the breakdown follows the AI usage rules.
 
 ### The Agents tab on an issue
 
-On an issue, the **Agents** tab shows what agents did for it and what that cost: one block per agent
-session that worked on the issue, newest first, 20 per page. It answers "what did my agent do
-overnight, and what did it cost". Like a session's page, the tab is for project managers (anyone with
-**Manage project**, and administrators), and only on issues they can see.
+On an issue, the **Agents** tab shows what agents did for it and what that cost: one block per session
+that worked on the issue, with the parts of it that worked there, newest work first, 20 per page. It
+answers "what did my agent do overnight, and what did it cost". Like a session's page, the tab is for
+project managers (anyone with **Manage project**, and administrators), and only on issues they can
+see. It also works as a page of its own, `/issue/{key}/agents/`.
 
-A session belongs to the issue when it worked on it, or when AI usage reported for the issue carries
-its client session id. Each block starts at the top of the session's parent chain: the sessions above
-it and its subagents are in the same block, the subagents listed under it. When one run is known to
-Specivo twice, as an MCP connection and as [Hermes events](hermes-events.md) with the same client
-session id, the two are shown as one session. An issue with sub-issues has a **With sub-issues** /
-**This issue only** switch; sessions on sub-issues you cannot see are left out.
+A session is on the tab when some part of it worked on the issue: reporter usage or work activity on
+it, or an issue mark from its connection. A session that worked on five issues is on all five tabs. A
+session that only commented on the issue or read it is not listed. An issue with sub-issues has a
+**With sub-issues** / **This issue only** switch; work on sub-issues you cannot see is left out.
 
 Each block shows:
 
-- the **account** (with the **Service account** badge), the client, the type (MCP, REST, Webhook),
-  the agent profile when its usage names one and an **unattended** mark for runs nobody watched;
-- the **state**: **Running** (active in the last 30 minutes), **Completed**, **Interrupted** (Hermes
-  said the run was interrupted) or **Idle**, with when it started, when it ended or was last active,
-  and how long it took;
-- the **counters**: tool calls, approvals asked and how they were answered, and subagents;
-- the **AI cost** of the block: the spend and API-equivalent value, tokens and number of entries of
-  the usage reported for its sessions, in the project's reporting currency, without seat cost. The
-  line follows the [AI usage](../projects/ai-usage.md) rules: you need **View AI usage**, and you see
-  only the entries your role lets you read. Until the reporter has sent the usage (every 30 minutes)
-  the line says **Not reported yet**;
-- the subagents, each with its state and a link to its own page;
-- the **steps**: the newest 30 tool calls, approvals and subagent starts and stops of the session and
-  its subagents, as on the session's page. **Show all** and **Open session** lead to that page.
+- the **account** (with the **Service account** badge), the client and type, the agent profile when
+  its usage names one, and an **unattended** mark for runs nobody watched;
+- the **state** (**Running**, **Completed**, **Interrupted** when Hermes said so, or **Idle**) and the
+  first and last work on this issue;
+- the **counters**: tool calls, approvals asked and how they were answered, and sessions on this issue;
+- **Cost on this issue**: the spend, API-equivalent value, tokens and entries of the session's usage on
+  this issue (and the sub-issues you can see), not the whole session's cost, in the project's
+  reporting currency, without seat cost. It follows the [AI usage](../projects/ai-usage.md) rules: you
+  need **View AI usage**, and you see only the entries your role lets you read. **newest entries only**
+  means a limit cut the sum. Until the reporter has sent the usage the line says **Not reported yet**;
+- **Worked on this issue**: the main thread (when it worked here), each subagent and each child session
+  that did, with its state, **Agent time**, **Tool runs**, **Files** and **Specivo steps**, each linking
+  to its own page. More than 50: "and N more on this issue";
+- *Part of a session with N other subagents*: one line, with a link to the session page, for the parts
+  of the session that did not work on this issue;
+- the **steps**: the newest 30 calls of the session's connections that name this issue (or a sub-issue
+  you can see) or no issue. **Show all** and **Open session** lead to the session's page.
 
-Like the session pages, the tab shows only metadata (tool names, statuses, the keys a call named),
-never what was sent to a tool or what it returned, and leaves out what the sessions did in other
-projects. Opening the tab uses one AI report from your budget, as the **AI usage** tab does. The tab
-also works as a page of its own, `/issue/{key}/agents/`.
-
-The REST API has the same list: `GET /api/v1/issues/{key}/agent-sessions/` returns a paginated list
-(`offset`, `limit` up to 50, `sub=true` to include sub-issues) with each session's ids, account,
-client, state, counters, subagent ids and, for readers who may see AI usage, its `cost`. Its
-`work_activity` holds the same numbers as the **On the agent's machine** section (`totals`, `threads`
-with their `days`, and the `timeline`), or is `null` when there is none you may read.
-
-The session's issue is a hint for attributing AI usage to an issue (`specivo_log_ai_usage` without
-an issue or project uses it, when the account may log usage there); it grants nothing. Nothing about
-the prompts or the conversation is stored.
+A parent you see only because its subagent worked on a visible issue shows as **Parent session**, with
+no client, session id, steps or cost of its own. Like the session pages, the tab shows only metadata
+(tool names, statuses, the keys a call named), never what was sent to a tool or what it returned, and
+leaves out what the sessions did in other projects. Opening the tab uses one AI report from your
+budget, as the **AI usage** tab does.
 
 #### Work on the agent's machine
 
@@ -337,7 +508,7 @@ summary of it, the block has two sections, kept apart because they come from dif
 
 - **In Specivo**: the steps, unchanged, as Specivo recorded them;
 - **On the agent's machine**, *reported by the ai-usage reporter*: what the reporter summarised for
-  the session's usage.
+  the parts of the session that worked on the issue.
 
 The second section shows:
 
@@ -347,7 +518,7 @@ The second section shows:
   spawned**. Over several days or threads, "files changed" becomes **file edits by day and thread**
   (a file edited on two days counts twice), unless every record names all its files, in which case
   distinct paths are counted;
-- a **timeline bar** from the start of the session to its last activity, coloured by the kind of
+- a **timeline bar** from the start of the work to its last activity, coloured by the kind of
   work in each span; **Timeline as a list** gives the same spans as text;
 - one entry per **thread**: the main thread and each subagent, with its numbers and, for a thread
   reported over several days, one row per day;
@@ -357,13 +528,112 @@ The second section shows:
 - with the `commits` level: **Commits** with the short SHA (the full one on hover), branch, subject
   and time. They are shown here only; nothing is added to the issue's `commits` metadata.
 
-Names, paths and subjects are shown as plain text and never as links. You see the activity of the
-usage entries you may read under the [AI usage](../projects/ai-usage.md) rules (your own entries,
-or others' with **View AI usage** and the right AI usage visibility, never entries of issues you
-cannot see), so two managers can see different numbers for the same block. A block whose session
-sent no summary shows the steps only. A session that the reporter saw but that never connected to
-Specivo has no block, so its activity is not shown on the tab. **Open session** leads to the
-session's page, which shows the same section for that session alone, split by issue.
+Every time in this section (the chips, the threads, **Tool time**) is time inside tool runs only; the
+model's thinking and writing between them is not in it. Names, paths and subjects are shown as plain
+text and never as links. You see the activity of the usage entries you may read under the
+[AI usage](../projects/ai-usage.md) rules (your own entries, or others' with **View AI usage** and the
+right AI usage visibility, never entries of issues you cannot see), so two managers can see different
+numbers for the same block. A session that the reporter saw but that never connected to Specivo is on
+the tab too, when its usage or work activity is on the issue.
+
+### Agent sessions over REST and MCP
+
+The REST API returns the same sessions, with the same visibility rules. Every URL needs its trailing
+slash.
+
+| Request | What it returns |
+|---|---|
+| `GET /api/v1/projects/{key}/agent-sessions/` | The project's sessions, paged over parents (`offset`, `limit`), each with its subagents in `children`. Filters: `account`, `issue`, `active`, `session` (alias `external_session_id`). `children=false` leaves `children` empty for a lighter page. `kind=api` lists the API clients instead (managers only, else empty), with `api_key_name`. |
+| `GET .../agent-sessions/{id}/` | One session, parent or subagent (**Manage project**). |
+| `GET .../agent-sessions/{id}/events/` | Its steps, newest first (**Manage project**). `thread` = `main`, `unassigned` or a subagent's session id; a subagent's events are its own. |
+| `GET .../agent-sessions/by-connection/{connection id}/` | `session_id` and `session_ids`: the sessions a connection belongs to (**Manage project**). |
+| `GET /api/v1/issues/{ref}/agent-sessions/` | The Agents tab's blocks (**Manage project**; `offset`, `limit` up to 50, `sub=true` to include sub-issues). |
+
+Each session in the list has:
+
+- `id`, `kind` (`main` or `subagent`), `identity` (`reporter`, `declared` or `connection`), `match`
+  (`declared`, `marks` or `origin`, on parents with a connection), `state`, `user_id`, `account_login`,
+  `tool`, `client_name`, `client_version`, `client_type`, `client_kind`, `external_session_id`,
+  `thread`, `agent_type`, `parent_id` and the times;
+- `issues[]`: each issue with `issue_ref`, `role` (`worked` or `touched`), `step_count` and `via`
+  (`usage`, `activity`, `mark` or `steps`; `usage` and `activity` only for callers with **View AI
+  usage**). `issue_id` is the most recently worked issue you can see;
+- `agent_time` (`wall_seconds`, `active_seconds`, `measured_entries`, `unmeasured_entries`,
+  `approximate`), `usage` (`entries`, `spend[]`) and `work` (`tool_runs`, `files_changed`,
+  `test_runs`, `test_runs_failed`, `truncated`). They are `null` without **View AI usage** (and
+  without entries of your own);
+- `step_count`, `steps_truncated` and `steps_basis` (`thread_time`, `connection` or `none`).
+  `tool_call_count` is `null` in the list;
+- `children` (at most 50), `child_count` and `children_truncated`. Each child has a `depth`, and comes
+  in tree order. A subagent's `agent_time` has `approximate: true` when it is the length of its spans;
+  with reporter 0.10.0, `approximate: false`, and its `usage` is its breakdown (`breakdown: true`,
+  `tokens`, `spend[]`, `api_equivalent[]`, `entries: 0`).
+
+The detail adds `connections[]` (each with `client_type`, `client_name`, `client_version`, `match`,
+the times and `tool_call_count`), `days[]` (the UTC days with work you can see), `parent` (`id` and
+`label`), `children` (the direct children, up to 500), `tool_call_count` (the steps you can see over
+its connections), `usage_entry_count`, and the measured `agent_time` and `work_activity` with their
+`issues` split. Each event has `assigned_to` (the session the step went to) and `assigned_by`
+(`thread_time`, or `connection` when it stayed on the parent).
+
+On the issue endpoint, `id` and `session_id` are the session's id, `stub` is `true` for a parent shown
+only for its subagents, `members[]` lists the parts that worked on the issue (`id`, `kind`,
+`agent_type`, `thread`, `state`, `first_at`, `last_at`, `step_count`, `wall_seconds`,
+`active_seconds`, `about_seconds`, `thread_seconds`, `tool_runs`, `files_changed`, `test_runs`,
+`test_runs_failed`), with `members_total` and `other_members`, and `cost` (with `truncated`) is the cost on this issue for
+readers who may see AI usage; `cost_scope` is always `"issue"`. Its
+`work_activity` holds the numbers of **On the agent's machine**, or is `null` when there is none you
+may read.
+
+Over MCP, project managers read the same with `specivo_agent_session`:
+
+- `op="list", issue_ref="ACME-12"`: the Agents tab's blocks, each with its times and steps on the
+  issue, the cost on the issue, the parts that worked there (time, steps, tool runs, files, tests) and
+  the number of other parts.
+- `op="list", project_key="ACME"`: the project's sessions, newest first, each with its times, measured
+  time, Specivo steps, usage entries and spend, issues and subagents (up to 5 of each, then `(+N)`).
+  With reporter 0.10.0 a subagent shows its own agent time and `N tokens X USD (share of the
+  session)`, and `(under #id)` for a subagent of a subagent.
+- `limit` (1 to 25, default 10) and `offset` page both. Passing both `issue_ref` and `project_key` is
+  refused. Without **Manage project** the call returns a permission error. A session you see only as the
+  parent of visible work is shown as `parent session (outline only)`.
+
+### Rebuilding agent sessions (operators)
+
+Sessions, subagents and their issue links are built from data Specivo stores anyway: the connections,
+the issue marks, the audit log, the usage entries and the work activity. They are rebuilt by
+themselves shortly after each reporter push, and every five minutes for the sessions active in
+the last ten minutes. This needs the worker and scheduler containers, as the rest of Specivo does.
+
+After an upgrade that changes how sessions are built (0.16.0 is one), Specivo rebuilds the stored
+sessions by itself in the background: the application start queues the rebuild, and it works in
+two-minute slices that resume after a restart. Nobody has to send anything again. The **Agent sessions**
+page says *Agent sessions are being rebuilt* until it has finished; on a small instance that takes a
+few minutes.
+
+To run it by hand, for example when no worker runs:
+
+```bash
+docker compose exec api python -m specivo.cli.rebuild_agent_sessions           # dry run: counts only
+docker compose exec api python -m specivo.cli.rebuild_agent_sessions --apply   # build
+```
+
+| Option | What it does |
+|---|---|
+| (none) | Dry run: prints what would be built, changes nothing. |
+| `--apply` | Builds the sessions. A full run stores its position and continues from there when started again. |
+| `--user LOGIN` | Only one account's sessions. |
+| `--since YYYY-MM-DD` | Only recent data. |
+| `--restart` | Ignores the stored position and starts over. |
+| `--batch-size N` | How many sessions to read per batch. |
+
+A run with `--user` or `--since` stores no position and does not mark the rebuild as finished. Running
+it again writes nothing new. The exit status is 0 on success, 1 when the run failed or some sessions failed twice (they
+are logged; run the command again to retry them), and 75 when another run (the command or the
+background task) is in progress.
+
+Connections from before 0.16.0 kept only their last issue, so an old "connection only" session is
+linked to that one issue, and only when the account can still see it.
 
 ## File uploads go through the REST API
 

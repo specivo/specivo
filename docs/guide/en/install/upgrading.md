@@ -80,6 +80,15 @@ keep idle connections open for well over 25 seconds, and pass `Host` on unchange
 to the address people use. Until then pages fall back to checking for notifications every minute.
 If you start uvicorn yourself, add `--ws-max-size 65536`.
 
+### Agent sessions are rebuilt
+
+Agent sessions now list each conversation with its subagents and every issue it worked on. After the
+upgrade Specivo builds them from the data it already has, in the background, as long as the worker and
+scheduler containers run. The **Agent sessions** page says *Agent sessions are being rebuilt* until it
+has finished. Without a worker, run
+`docker compose exec api python -m specivo.cli.rebuild_agent_sessions --apply` once. See
+[Rebuilding agent sessions](../ai-agents/capabilities.md#rebuilding-agent-sessions-operators).
+
 ## Upgrading to 0.13.0
 
 ### The pg_trgm and btree_gist extensions

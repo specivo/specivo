@@ -29,8 +29,9 @@ From the top, the dashboard shows:
   logged on issues that have no measured time (*partly estimated*); people's hours leave out time that
   agents logged. **Full spend report** opens the [spend report](../projects/ai-spend-reports.md). See
   [AI usage](../projects/ai-usage.md).
-- **Agents working now** — the active sessions of your own API keys (administrators see every session):
-  the account, the client, the issue it works on, when it started and its last activity. Agent accounts
+- **Agents working now** — the active [agent sessions](../ai-agents/capabilities.md#agent-sessions) of your
+  own API keys (administrators see every session): the account, the client, how many subagents it has,
+  the issue it works on, when it started and its last activity. Agent accounts
   that are members of a project you can open are listed too, and a session's issue is shown only when you
   can see that issue. A session closes after a period without activity, and a session that has ended is
   no longer counted or listed. Under **Assigned to agents** the card lists the open issues assigned to

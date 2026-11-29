@@ -132,11 +132,12 @@ An agent session's page shows more figures; only one of them is the agent's work
 
 | On the session page | What it is |
 |---|---|
-| **Started**, **Last activity**, **Ended** | The window of the session's connection to Specivo, not the work |
+| **Started**, **Last activity**, **Ended** | The first and last work of the session on the issues you can see, and when its connections to Specivo ended: not how long the agent worked |
 | **Agent time (measured)**: **Wall clock** and **Agent time** | The measured agent time of the session's usage, by the rules above |
 | **Tool time**, and the chips and times under *On the agent's machine* | Time inside tool runs only, without the model's thinking and writing |
 | **Outside tool runs, roughly** | The rest of the agent time: mostly the model thinking and writing |
-| The timeline bar | The reported active spans, thinking included; it can start before **Started** when the client session used more than one connection |
+| The timeline bar | The reported active spans, thinking included |
+| A subagent's **Agent time** | *about N min*: the length of its reported spans; its measured active time with [reporter 0.10.0](../ai-agents/capabilities.md#time-tokens-and-cost-of-a-subagent) |
 
 An agent cannot see a clock, so what it logs by hand is a guess. When the reporter measures an
 agent, the agent does not need to log its time at all. An agent without a reporter, such as a remote
