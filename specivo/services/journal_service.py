@@ -17,7 +17,14 @@ from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
-from specivo.models.journal import ATTACHMENT_DETAIL, SPRINT_DETAIL, SPRINT_EVENTS, Journal, JournalDetail
+from specivo.models.journal import (
+    ATTACHMENT_DETAIL,
+    FIELD_DETAILS,
+    SPRINT_DETAIL,
+    SPRINT_EVENTS,
+    Journal,
+    JournalDetail,
+)
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.services import domain_events
@@ -130,9 +137,6 @@ class IssueLiveState(NamedTuple):
     fields_changed: bool
 
 
-# Journal detail kinds that are history entries only: no field the issue page shows changed.
-# The live indicator's ``issue.updated`` handling skips the same kinds (``live-issue.js``).
-HISTORY_ONLY_DETAILS = (ATTACHMENT_DETAIL, "relation")
 # At most this many new journal ids in a live state; ``new_journals`` still counts them all.
 LIVE_STATE_MAX_IDS = 100
 
@@ -821,9 +825,22 @@ class JournalService:
         )
 
     async def live_state(
-        self, session: AsyncSession, issue: Issue, user: User, *, since: int, lock_version: int | None
+        self,
+        session: AsyncSession,
+        issue: Issue,
+        user: User,
+        *,
+        since: int,
+        lock_version: int | None,
+        fields_since: int | None = None,
     ) -> IssueLiveState:
         """What changed on *issue* for *user* since their page showed journal *since* and *lock_version*.
+
+        *since* is the newest entry the activity shows (it moves on when the
+        activity is reloaded); *fields_since* the newest entry when the page,
+        with its fields, was rendered (*since* when not given). Field changes
+        are judged from *fields_since*, since reloading the activity does not
+        reload the fields.
 
         For the issue page's live indicator after a reconnect, when events may
         have been missed. It reports what those events would have reported,
@@ -832,12 +849,13 @@ class JournalService:
         - ``new_journal_ids`` / ``new_journals``: entries newer than *since*
           that *user* may read (private notes as on the page) and did not
           write themselves; the ids are capped at :data:`LIVE_STATE_MAX_IDS`.
-        - ``fields_changed``: an entry newer than *since* by someone else
-          changed a field or the description (not only files or relations),
+        - ``fields_changed``: an entry newer than *fields_since* by someone
+          else changed a field or the description (:data:`FIELD_DETAILS`;
+          not files, relations or sprint events),
           as ``issue.updated`` reports it to every reader of the issue,
           private note or not; or the issue's ``lock_version`` is no longer
           *lock_version* and no field change at all (the reader's own
-          included) is newer than *since*: a change that left no history,
+          included) is newer than *fields_since*: a change that left no history,
           such as a parent's dates following its sub-issues.
         - ``newest_journal_id``: the newest entry *user* may read.
 
@@ -850,6 +868,7 @@ class JournalService:
         length.
         """
         readable = await self.readable_clause(session, user, issue.project_id)
+        fields_from = since if fields_since is None else fields_since
 
         def field_changes(by_others: bool) -> Any:
             # Its own alias: a subquery on Journal itself would be correlated to the outer rows.
@@ -859,8 +878,8 @@ class JournalService:
                 .join(entry, entry.id == JournalDetail.journal_id)
                 .where(
                     entry.issue_id == issue.id,
-                    entry.id > since,
-                    JournalDetail.property.not_in(HISTORY_ONLY_DETAILS),
+                    entry.id > fields_from,
+                    JournalDetail.property.in_(FIELD_DETAILS),
                 )
             )
             if by_others:

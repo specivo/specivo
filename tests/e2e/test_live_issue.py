@@ -438,7 +438,17 @@ Object.defineProperty(document, 'visibilityState', {
     configurable: true, get: function () { return window.__spHidden ? 'hidden' : 'visible'; }
 });
 Object.defineProperty(document, 'hidden', {configurable: true, get: function () { return window.__spHidden; }});
+// What a server "resync" does: every resync handler with the topic (or null).
+window.__spResync = [];
+document.addEventListener('alpine:init', function () {
+    var onResync = spRealtime.onResync;
+    spRealtime.onResync = function (handler) {
+        window.__spResync.push(handler);
+        return onResync(handler);
+    };
+});
 """
+_FIRE_RESYNC = "topic => window.__spResync.forEach(function (fn) { fn({topic: topic}); })"
 _SET_HIDDEN = "hidden => { window.__spHidden = hidden; document.dispatchEvent(new Event('visibilitychange')); }"
 LIVE_STATE = "/live-state/"
 
@@ -549,3 +559,50 @@ def test_when_the_check_fails_the_pill_says_there_may_be_updates(
 
     expect(page.locator(PILL)).to_have_text("There may be new updates. Show", timeout=5000)
     expect(page.locator(CHANGED)).to_be_hidden()
+
+
+def test_resyncs_close_together_make_one_check(auth_page: Page, api_client: httpx.Client, live_project: dict) -> None:
+    """A server resync for the topic runs the same check; several in a row ask once."""
+    page = auth_page
+    checks = _hideable(page)
+    issue = create_issue(api_client, live_project["key"], "Issue resynced twice")
+    _open(page, issue["key"])
+
+    with page.expect_response(lambda r: LIVE_STATE in r.url, timeout=10000):
+        page.evaluate(_FIRE_RESYNC, f"issue:{issue['key']}")
+        page.evaluate(_FIRE_RESYNC, None)
+        page.evaluate(_FIRE_RESYNC, "issue:OTHER-1")  # another topic: not this page's business
+    page.wait_for_timeout(1500)
+    assert len(checks) == 1, checks
+    expect(page.locator(PILL)).to_be_hidden()
+
+
+def test_an_answer_overtaken_by_show_does_not_count_again(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    """Show reloads the activity while a check is under way: its answer is dropped and asked again."""
+    page = auth_page
+    checks = _hideable(page)
+    held: list = []
+    page.route("**/live-state/**", lambda route: held.append(route) if not held else route.continue_())
+    issue = create_issue(api_client, live_project["key"], "Issue shown during a check")
+    _open(page, issue["key"])
+    _comment(api_client, issue["key"], "A comment that arrives live")
+    pill = page.locator(PILL)
+    expect(pill).to_have_text("1 new update. Show", timeout=5000)
+
+    page.evaluate(_FIRE_RESYNC, None)
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    assert held, "the check was not made"
+    pill.click()
+    expect(page.locator("#issue-activity")).to_contain_text("A comment that arrives live", timeout=5000)
+    expect(pill).to_be_hidden()
+
+    with page.expect_response(lambda r: LIVE_STATE in r.url and r.request != held[0].request, timeout=10000):
+        held[0].continue_()
+    page.wait_for_timeout(1000)
+    expect(pill).to_be_hidden()
+    assert len(checks) == 2, checks

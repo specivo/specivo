@@ -725,10 +725,17 @@ async def get_issue_live_state(
     lock_version: int | None = Query(
         None, ge=0, le=_MAX_ID, description="The issue's lock_version when the page was rendered."
     ),
+    fields_since: int | None = Query(
+        None, ge=0, le=_MAX_ID, description="The newest history entry when the page was rendered (since if omitted)."
+    ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> IssueLiveStateOut:
     """What changed on the issue since a page showed history entry ``since`` and ``lock_version``.
+
+    ``since`` is the newest entry the activity shows, ``fields_since`` the
+    newest when the page and its fields were rendered: field changes are
+    judged from it.
 
     The issue page asks once after its live updates reconnect, when events
     may have been missed, and shows the "new updates" pill or the "changed"
@@ -743,7 +750,9 @@ async def get_issue_live_state(
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
     if not await check_permission(current_user, issue.project_id, Permission.VIEW_ISSUES, db):
         raise NotFoundError(f"Issue {issue_ref} not found")
-    state = await _journal_service.live_state(db, issue, current_user, since=since, lock_version=lock_version)
+    state = await _journal_service.live_state(
+        db, issue, current_user, since=since, lock_version=lock_version, fields_since=fields_since
+    )
     # The answer is only true now.
     response.headers["Cache-Control"] = "no-store"
     return IssueLiveStateOut(**state._asdict())

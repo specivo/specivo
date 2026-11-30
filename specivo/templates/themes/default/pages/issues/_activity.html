@@ -216,9 +216,9 @@
 </div>
 {% endmacro %}
 
-{# What this feed was rendered with, for the live indicator (live-issue.js): after a
-   reconnect it asks what changed since then. Reloading the feed moves both on. #}
-<span hidden data-live-baseline data-journal-id="{{ newest_journal_id or 0 }}" data-lock-version="{{ issue.lock_version }}"></span>
+{# The newest entry this feed was rendered with, for the live indicator (live-issue.js):
+   after a reconnect it asks what is newer. Reloading the feed moves it on. #}
+<span hidden data-live-baseline data-journal-id="{{ newest_journal_id or 0 }}"></span>
 {% if thread_tree %}
 <div style="display: flex; flex-direction: column; gap: var(--sp-space-lg);">
   {% for node in thread_tree %}
