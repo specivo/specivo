@@ -252,23 +252,26 @@ seed:
 # Test infrastructure
 # -----------------------------------------------------------------------------
 
+# --remove-orphans also removes containers of services the file no longer
+# declares, such as a test-redis container from before the rename to
+# test-valkey, which would otherwise keep port 6380.
 test-db-up:
-	docker compose -f docker-compose.test.yml up -d --wait
+	docker compose -f docker-compose.test.yml up -d --wait --remove-orphans
 
 test-db-down:
-	docker compose -f docker-compose.test.yml down
+	docker compose -f docker-compose.test.yml down --remove-orphans
 
 # Reset test DB: destroy and recreate (clears all leftover data)
 test-db-reset:
-	docker compose -f docker-compose.test.yml down -v
-	docker compose -f docker-compose.test.yml up -d --wait
+	docker compose -f docker-compose.test.yml down -v --remove-orphans
+	docker compose -f docker-compose.test.yml up -d --wait --remove-orphans
 	$(RUN) alembic upgrade head
 
 # CI: start test DB, run tests, stop DB
 test-ci:
-	docker compose -f docker-compose.test.yml up -d --wait
-	$(RUN) pytest -m 'not e2e' || (docker compose -f docker-compose.test.yml down; exit 1)
-	docker compose -f docker-compose.test.yml down
+	docker compose -f docker-compose.test.yml up -d --wait --remove-orphans
+	$(RUN) pytest -m 'not e2e' || (docker compose -f docker-compose.test.yml down --remove-orphans; exit 1)
+	docker compose -f docker-compose.test.yml down --remove-orphans
 
 # -----------------------------------------------------------------------------
 # i18n / Translations
