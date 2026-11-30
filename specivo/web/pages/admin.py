@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import date, datetime, time, timedelta
 from typing import Annotated, Any
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, Form, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import prefixed
@@ -21,6 +23,7 @@ from specivo.models.user import User
 from specivo.models.user import User as UserModel
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.db_preflight import PreflightReport, run_preflight
 from specivo.services.security_audit_service import (
     EVENT_CATEGORIES,
     AuditCategory,
@@ -37,6 +40,7 @@ from specivo.web.deps import get_current_user_optional, get_templates, redirect_
 from specivo.web.pagination import LIST_PAGING, Paging
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
+logger = logging.getLogger(__name__)
 
 _settings_svc = SettingsService()
 _version_svc = VersionService()
@@ -92,6 +96,16 @@ async def require_admin_session(
 # ---------------------------------------------------------------------------
 
 
+async def _database_report(db: AsyncSession) -> PreflightReport | None:
+    """The database check, read only; None when it cannot run (the card says so)."""
+    try:
+        async with db.begin_nested():
+            return await run_preflight(await db.connection())
+    except DBAPIError:
+        logger.warning("Admin dashboard: could not read the database versions", exc_info=True)
+        return None
+
+
 @router.get("/admin/", response_class=HTMLResponse)
 async def admin_dashboard(
     request: Request,
@@ -100,11 +114,12 @@ async def admin_dashboard(
 ) -> Response:
     """Render the admin dashboard."""
     stats = await _settings_svc.get_dashboard_stats(db)
+    database = await _database_report(db)
     templates = get_templates()
     return templates.TemplateResponse(
         request,
         "pages/admin/dashboard.html",
-        context={"user": user, "active_page": "admin", "stats": stats},
+        context={"user": user, "active_page": "admin", "stats": stats, "database": database},
     )
 
 

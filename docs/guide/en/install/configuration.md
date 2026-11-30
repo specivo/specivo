@@ -180,17 +180,18 @@ point the URLs elsewhere, you can remove the `db` and `valkey` services from `do
 they are declared as optional dependencies, so the app starts without them. If you leave the `valkey`
 service in, keep a `VALKEY_PASSWORD` in `.env` (any generated value): Compose still asks for it.
 
-It also needs the **pg_trgm** extension, which the similar issue suggestions use, and
-**btree_gist**, which keeps the periods of an [AI model price](ai-model-prices.md) from
-overlapping. Both ship with PostgreSQL itself. The database migrations create them, as they do
-pgvector, and stop if they cannot:
+It also needs the **pg_trgm** extension, which the similar issue suggestions use,
+**ltree** for the project hierarchy, and **btree_gist**, which keeps the periods of an [AI model price](ai-model-prices.md) from
+overlapping. All three ship with PostgreSQL itself. The database migrations create them, as they do
+pgvector, and the [database check](#database-check) stops the start before migrating if they
+cannot:
 
-- Both are trusted extensions (PostgreSQL 13 and later), so a database role with `CREATE` on the
+- All three are trusted extensions (PostgreSQL 13 and later), so a database role with `CREATE` on the
   database can install them; no superuser is needed.
-- AWS RDS lists both among its supported extensions.
+- AWS RDS lists all three among its supported extensions.
 - On Google Cloud SQL, the role needs `cloudsqlsuperuser`.
 - On Azure Database for PostgreSQL flexible server, an extension must first be added to the
-  `azure.extensions` server parameter; check that list for `pg_trgm` and `btree_gist` before you
+  `azure.extensions` server parameter; check that list for `vector`, `pg_trgm`, `btree_gist` and `ltree` before you
   migrate.
 
 ## The data directory
@@ -207,8 +208,11 @@ Back this directory up alongside a database dump. See [Backup & restore](backup-
 
 ## PostgreSQL version
 
-Specivo supports PostgreSQL **18** and **19**, and the full test suite runs on both. The bundled database is PostgreSQL 18 unless you choose otherwise with
-`SPECIVO_PG_IMAGE`:
+Specivo is tested and supported on PostgreSQL **18** and **19**: the full test suite runs on both.
+PostgreSQL 15 to 17 may work but are not tested, and Specivo warns about them at start. Below 15 it
+does not work and does not start (see [Database check](#database-check)).
+
+The bundled database is PostgreSQL 18 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
 
 ```bash
 # .env
@@ -250,8 +254,50 @@ rebuild it once with **Reindex now** under **Administration → Settings**, or w
 `docker compose exec api python -m specivo.cli.reindex_fts`. Until then, searches for the affected
 words can miss text written before the move.
 
-With your [own database](#external-database-and-redis), the same two majors are supported, and
+With your [own database](#external-database-and-redis), the same majors apply, and
 `SPECIVO_PG_IMAGE` does not apply.
+
+## Database check {#database-check}
+
+Before it runs the database migrations, the `api` container checks the database it connects to and
+writes the result to its log (`docker compose logs api`):
+
+```text
+Checking the database at postgresql+asyncpg://specivo:***@db:5432/specivo...
+PostgreSQL 18.4, pgvector 0.8.1 (role specivo)
+Database check passed.
+```
+
+It **stops the start** when Specivo cannot use the database: the container exits, the log says why
+and how to fix it, and Docker restarts the container until the database is fixed. That happens when:
+
+- the server is older than PostgreSQL 15;
+- one of the extensions Specivo needs, `vector` (pgvector **0.8** or later), `pg_trgm`,
+  `btree_gist` and `ltree`, is not installed and the database role cannot create it: the server
+  does not provide it, provides a pgvector older than 0.8, or refuses the role. The check tries
+  each missing extension in a transaction that it rolls back, so the answer is the server's own.
+  pgvector is not a trusted extension: on your own database, unless it is already installed, a
+  superuser (or your cloud's admin role) creates it once with `CREATE EXTENSION vector;`;
+- pgvector is installed but older than 0.8. Install a newer pgvector on the server and run
+  `ALTER EXTENSION vector UPDATE;` as a superuser or the extension's owner.
+
+It **warns and starts** on PostgreSQL 15 to 17 and on a major newer than 19: those are not tested.
+
+**Administration → Admin Dashboard** shows the PostgreSQL and pgvector versions in its
+**Database** card, with the same warnings. The card shows the installed pgvector only.
+
+To check a database before you switch to it, for example a new external one, run the check
+against its URL. The exit code is 0 when Specivo can use the database (warnings included), 1 when
+it cannot, and 2 when the check cannot run (an invalid URL, or no connection). To keep the
+password out of your shell history and the process list, read the URL into a variable first:
+
+```bash
+read -rs NEW_DATABASE_URL     # paste postgresql://user:pass@db.example.com:5432/specivo
+docker compose exec -e NEW_DATABASE_URL="$NEW_DATABASE_URL" api \
+  sh -c 'python -m specivo.cli.db_check --database-url "$NEW_DATABASE_URL"'
+```
+
+Without `--database-url` it checks `DATABASE_URL`.
 
 ## Email (SMTP)
 

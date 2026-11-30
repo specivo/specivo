@@ -4,7 +4,7 @@
 
 - Docker 24+ with Docker Compose V2
 - 2 GB RAM minimum (4 GB recommended)
-- PostgreSQL 18 or 19 with `ltree` and `pgvector` extensions (bundled or external; CI tests both; the bundled default is 18, and `SPECIVO_PG_IMAGE` picks 19)
+- PostgreSQL with pgvector 0.8+, `pg_trgm`, `btree_gist` and `ltree` (bundled or external). Tested and supported on 18 and 19 (CI tests both; the bundled default is 18, and `SPECIVO_PG_IMAGE` picks 19). 15 to 17 may work but are not tested; below 15 does not work. The container checks the database before it migrates (`python -m specivo.cli.db_check`)
 - Redis 7+ or Valkey 9 (bundled or external; the bundled image is Valkey 9)
 
 ## Quick Start (Online)

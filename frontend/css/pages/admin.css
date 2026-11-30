@@ -11,6 +11,9 @@
 .stat-card .stat-icon.violet { background: #F5F3FF; color: #7C3AED; }
 .stat-card .stat-icon.info { background: var(--sp-info-subtle); color: var(--sp-info); }
 .stat-card .stat-icon.success { background: var(--sp-success-subtle); color: var(--sp-success); }
+.stat-card .sp-stat-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+.stat-card .sp-stat-note--warning { color: var(--sp-warning); }
+.stat-card .sp-stat-note--error { color: var(--sp-danger); }
 /* Mono key — settings keys, config identifiers, login names */
 .sp-mono-key { font-family: var(--sp-font-mono); font-weight: 500; white-space: nowrap; color: var(--sp-danger); }
 
