@@ -32,6 +32,23 @@ Filters are part of the page address (`assigned_to_id`, `tag_id`, `fixed_version
 bookmark or share a filtered list, and the **List** / **Board** switch keeps them. Visitors who are
 not signed in can browse a public project's issues but get no assignee, tag or release filter.
 
+### List or Board: Specivo remembers your choice
+
+The project's issue list opens in the view you chose last, **List** or **Board**. The choice is saved
+when you click **List** or **Board**, and one setting covers all projects. The **Issues** link in the
+sidebar, the breadcrumbs and saved filter tabs open your saved view. A link with `?view=list` or
+`?view=board` shows that view without changing your saved choice, so a shared link shows what the sender
+saw. Visitors who are not signed in see the view in the link, or the list, and nothing is saved.
+
+### Pages
+
+Lists show the rows on the page, for example **26–43 of 43 · Page 2 of 2**, and a pager when there is more
+than one page; where a list offers several page sizes, a **Show** choice sits beside it. The page number is in the address (`?page=2`, plus `per_page` when you pick a
+page size), so you can bookmark or share a page; page 1 and the default size are left out. Your filters
+stay on every pager link, and a new page size starts again at page 1. A link to a page past the end of
+the list says so and links to the last page (**Go to the last page (12)**). Addresses that still use `offset` and `limit` open
+page 1. The REST API and the MCP tools keep taking `offset` and `limit`.
+
 !!! tip "Filter by metadata or tags"
     If your project defines [metadata](../metadata/index.md), you can filter the list by a metadata
     `key=value` match. For array fields, the filter matches when the array *contains* the value — for

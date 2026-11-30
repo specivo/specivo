@@ -115,6 +115,12 @@ work people did. Billable-time reports and billing rates are unchanged.
 The **Logged by** filter on the time lists shows everyone, only people or only agents. The total at
 the top shows people's and agents' hours separately when both are present.
 
+Entries written before Specivo recorded their source all count as `manual`, also the ones agents logged
+with `specivo_log_time` or a timer under a person's account. Administrators can mark those from the
+[security audit log](../install/audit-log.md): see
+[Upgrading to 0.16.0](../install/upgrading.md#time-entries-logged-by-agents-before-0160). Hours, dates,
+comments and authors are never changed.
+
 Over the REST API every time entry has `source` (`manual`, `api`, `mcp` or `import`), `agent_logged`
 and `client_name`, and a project's list takes the filters `source` and `agent_logged=true|false`.
 

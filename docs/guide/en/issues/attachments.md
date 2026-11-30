@@ -14,6 +14,14 @@ files, spreadsheets, anything that helps explain or document the work.
 Use the attachment area on the issue (or wiki page, or comment) to upload a file. Specivo keeps each
 file's original filename, size, and type so it downloads back exactly as you uploaded it.
 
+On an issue, open the **Attachments** tab. The upload zone is already open there, with the text **Drop
+files here** or click to browse, so there is no **Upload** button to press first. Drop or pick files one
+after another; progress and errors show under the zone. With the keyboard, press <kbd>Tab</kbd> to the
+zone and <kbd>Enter</kbd> or <kbd>Space</kbd> to open the file picker. The zone shows only to people
+who may [add files](#who-can-add-and-remove-files); everyone else sees the list. An issue without files
+says **No attachments yet.** under the zone. A wiki page's attachments section still opens its upload
+area with an **Upload** button.
+
 ## Who can add and remove files
 
 Attaching a file counts as changing the thing it is attached to, so it takes the right to change it:

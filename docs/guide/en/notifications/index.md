@@ -129,6 +129,13 @@ to it instead of creating a new row. It then reads like **3 comments by Maya and
 changes by Maya**. After you read it, the next event starts a
 new notification.
 
+## How long notifications are kept
+
+Notifications you have read or marked done are deleted 90 days after their last event, and unread ones
+after twice that. This runs once a day. Your administrator can change the period, or keep everything,
+with `NOTIFICATION_RETENTION_DAYS` (see [Configuration](../install/configuration.md)). When an issue
+moves to another project, its notifications move with it.
+
 ## E-mail
 
 E-mail needs [SMTP](../install/configuration.md#email-smtp) to be set up by your administrator. The

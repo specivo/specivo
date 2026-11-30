@@ -70,6 +70,34 @@ docker compose up -d
 
 ## Upgrading to 0.16.0
 
+0.16.0 runs ten database migrations, `0092` to `0101`. They run on their own when the `api` container
+starts, as in every upgrade. Take the usual [backup](backup-restore.md) first: the first one deletes
+data (see below), and there is no way back to 0.15.0 without the dump.
+
+| Migrations | What they do |
+|---|---|
+| `0092` | Replaces the notification and notification preference tables (see below). Needs PostgreSQL 15 or later; the bundled image is PostgreSQL 18. |
+| `0093` | Adds two indexes on the history, so deleting a user is faster. |
+| `0094` | Records how each time entry was logged (`source`). Existing entries become `manual`. |
+| `0095`, `0096` | Store measured agent time and agent work activity. |
+| `0097` to `0101` | Add the agent sessions tables and fields. `0097` also reclassifies some existing connections and clears their client name and version; no rows are deleted. |
+
+### Notifications are rebuilt, and old ones are deleted
+
+Notifications now have a kind, a reason, and read and done states, and repeat events on one issue
+are grouped while unread. Migration `0092` **deletes all existing notifications and every person's
+notification preferences**. Everyone starts with the defaults and can set them again in
+[Notification settings](../notifications/settings.md). E-mail about status and field changes on
+watched issues is now **off** by default; other e-mail follows the new delay and grouping
+rules described in [Notifications](../notifications/index.md#e-mail).
+
+Read or done notifications are deleted 90 days after their last event, unread ones after twice that.
+Set `NOTIFICATION_RETENTION_DAYS` in `.env` to change it (`0` keeps everything).
+
+Comments and changes made through MCP, repository hooks, commit commands and sprint completion now
+send notifications like changes made in the browser, and an @mention in an issue description
+notifies the newly mentioned people.
+
 ### Live updates need WebSockets through your proxy
 
 Signed-in pages now keep a WebSocket open at `/ws/` (after the `STEALTH_PREFIX`) for live updates.
@@ -78,7 +106,19 @@ with your own file, or another proxy stands in front of Specivo, follow
 [Live updates (WebSockets)](configuration.md#live-updates-websockets): allow the upgrade on `/ws/`,
 keep idle connections open for well over 25 seconds, and pass `Host` on unchanged or set `APP_URL`
 to the address people use. Until then pages fall back to checking for notifications every minute.
-If you start uvicorn yourself, add `--ws-max-size 65536`.
+If you start uvicorn yourself, add `--ws-max-size 65536`. To switch the feature off, set
+`REALTIME_ENABLED=false`; the other `REALTIME_*` settings are optional limits, listed in
+[Configuration](configuration.md#live-updates-websockets).
+
+### Client addresses behind your own proxy
+
+The live updates limits count connections per client address, and the audit log and rate limits have
+always needed the real one. If a proxy of your own (nginx on the host, Caddy, Traefik, a CDN) sits in
+front of the bundled nginx, set `TRUSTED_PROXY_HOPS=2` in `.env`, keep `TRUSTED_PROXIES` as it is, and
+publish the bundled nginx on loopback only with `SPECIVO_PORT=127.0.0.1:9933`. The symptom of a
+missing setting is that every sign-in, audit log row and session shows one address from the bundled
+network. See
+[Client addresses behind a proxy](configuration.md#client-addresses-behind-a-proxy).
 
 ### Agent sessions are rebuilt
 
@@ -88,6 +128,46 @@ scheduler containers run. The **Agent sessions** page says *Agent sessions are b
 has finished. Without a worker, run
 `docker compose exec api python -m specivo.cli.rebuild_agent_sessions --apply` once. See
 [Rebuilding agent sessions](../ai-agents/capabilities.md#rebuilding-agent-sessions-operators).
+
+Specivo no longer assigns usage to a session from overlapping times. A usage record belongs to a
+session only by the client's session id; records sent without one stay on the AI usage pages and show in
+no session. Connections without a session id are tied to a client session by the issues they marked.
+
+### Time entries logged by agents before 0.16.0
+
+Time entries written before 0.16.0 are all marked `manual`, also the ones agents logged with
+`specivo_log_time` or a timer under a person's account, so their hours still count as people's
+hours. To mark them as agent-logged, find the MCP call each one was written with in the
+[audit log](audit-log.md) and mark it where the match is unambiguous:
+
+```bash
+docker compose exec api python -m specivo.cli.backfill_time_entry_source            # dry run: counts only
+docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply    # mark the matched entries
+```
+
+The command never changes hours, dates, comments or authors, and is safe to run again. `--since` and
+`--until` (dates) limit the range. Entries whose audit rows have already been dropped by
+`AUDIT_LOG_RETENTION_MONTHS` stay `manual`.
+
+### The audit log records REST API writes
+
+Requests made with an API key or token through the REST API are now in the
+[security audit log](audit-log.md#rest-api-requests): each write, and a summary of the reads. Expect
+more rows, and keep an eye on the size if your agents are busy. The audit log's own filters now take
+the event type, user and project by search, and show times with seconds.
+
+### AI model prices
+
+The bundled price files are refreshed for the release. A model that had no price now gets one, and
+usage already stored for it is priced again the first time the workers start. Usage reported as
+`opencode-go/<model>` or `opencode/<model>` is priced at the model owner's list price. Prices an
+administrator set by hand are never touched. See [AI model prices](ai-model-prices.md).
+
+### Runtime versions
+
+The image now runs Python 3.14 on Node 24 at build time, and the bundled Redis is `redis:8-alpine`.
+`docker compose pull && docker compose up -d` takes care of both; there is nothing to change. If you run
+Specivo from source, you need Python 3.14 or later. An external Redis can stay as it is.
 
 ## Upgrading to 0.13.0
 
