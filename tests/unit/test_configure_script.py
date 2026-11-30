@@ -406,14 +406,19 @@ def test_rerun_before_the_database_exists_makes_a_new_postgres_password(configur
     assert second["VALKEY_PASSWORD"] == first["VALKEY_PASSWORD"]
 
 
-def test_an_overwritten_env_is_saved_as_an_owner_only_backup(configure, tmp_path):
-    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=old-value-that-is-not-url:safe\n")
+def test_no_backup_file_with_secrets_is_left_behind(configure, tmp_path):
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=old-value-that-is-not-url:safe\nSECRET_KEY=x\n")
+    data = tmp_path / "specivo-data" / "postgresql" / "18"
+    data.mkdir(parents=True)
+    (data / "PG_VERSION").write_text("18\n")
 
     configure.main()
 
-    backup = tmp_path / ".env.bak"
-    assert backup.read_text() == "POSTGRES_PASSWORD=old-value-that-is-not-url:safe\n"
-    assert _mode(backup) == 0o600
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".env")) == [".env"]
+    env = (tmp_path / ".env").read_text()
+    # The discarded password is kept as a comment in .env, the one file that holds secrets.
+    assert "# Previous value, not used: old-value-that-is-not-url:safe" in env
+    assert "POSTGRES_PASSWORD" not in _env_values(tmp_path / ".env")
 
 
 def test_the_data_directory_prompt_defaults_to_the_one_in_env(configure, tmp_path, monkeypatch):

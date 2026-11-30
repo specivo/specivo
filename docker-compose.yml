@@ -169,20 +169,24 @@ services:
     image: valkey/valkey:9-alpine
     environment:
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure).}
-    # The password is read from the environment and handed to the server on
-    # standard input as a config line, so it is on no command line: `ps` and
-    # /proc/<pid>/cmdline show only `valkey-server *:6379`. The entrypoint script is
-    # called by hand so it still drops to the unprivileged valkey user.
+    # The password is read from the environment and written to a config file that only the
+    # valkey user can read (inside the container, never on a mounted volume), which is the
+    # first argument of the server. It is on no command line: `ps` and /proc/<pid>/cmdline
+    # show the file name. The entrypoint script is called by hand so it still drops to the
+    # unprivileged valkey user. The script stops when no password reaches the file, so the
+    # server never starts open.
     command:
       - sh
       - -c
       - |
         case "$$VALKEY_PASSWORD" in
-          *[!A-Za-z0-9._~-]*) echo "VALKEY_PASSWORD may hold only letters, digits and -._~" >&2; exit 1 ;;
+          ""|*[!A-Za-z0-9._~-]*) echo "VALKEY_PASSWORD must be set and hold only letters, digits and -._~" >&2; exit 1 ;;
         esac
-        exec docker-entrypoint.sh valkey-server - --appendonly yes <<EOF
-        requirepass "$$VALKEY_PASSWORD"
-        EOF
+        umask 077
+        printf 'requirepass "%s"\nprotected-mode yes\n' "$$VALKEY_PASSWORD" > /tmp/valkey-auth.conf
+        chown valkey:valkey /tmp/valkey-auth.conf
+        grep -q '^requirepass "[^"][^"]*"$$' /tmp/valkey-auth.conf || exit 1
+        exec docker-entrypoint.sh valkey-server /tmp/valkey-auth.conf --appendonly yes
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/valkey:/data
     healthcheck:

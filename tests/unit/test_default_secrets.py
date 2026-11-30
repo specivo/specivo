@@ -214,6 +214,29 @@ def test_the_dev_passwords_need_the_dev_secret_key_too():
         )
 
 
+def test_query_arguments_cannot_hide_the_bundled_host_or_password():
+    """The driver lets ?host= and ?password= override the authority part; the check follows it."""
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        _settings(
+            database_url="postgresql+asyncpg://specivo:Zq8-strong_password.value~123@localhost/db?host=db&password=weak"
+        )
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        _settings(database_url="postgresql+asyncpg://specivo@localhost/db?host=db")
+    with pytest.raises(ValidationError, match="REDIS_URL"):
+        _settings(redis_url="redis://valkey:6379/0?password=weak")
+
+
+def test_a_unix_socket_database_is_not_checked():
+    assert _settings(database_url="postgresql+asyncpg://specivo@/specivo?host=/var/run/postgresql")
+
+
+def test_the_celery_broker_url_gets_the_same_check():
+    with pytest.raises(ValidationError, match="CELERY_BROKER_URL"):
+        _settings(celery_broker_url="redis://:weak@valkey:6379/1")
+    assert _settings(celery_broker_url=f"redis://:{STRONG_PASSWORD}@valkey:6379/1")
+    assert _settings(celery_broker_url="redis://:weak@cache.example.com:6379/1")
+
+
 def test_redis_url_and_broker_url_are_not_in_repr():
     settings = _settings(
         redis_url=f"redis://:{STRONG_PASSWORD}@valkey:6379/0",
@@ -348,15 +371,65 @@ def test_valkey_password_is_on_no_command_line(tmp_path):
 
 
 @needs_compose
-def test_valkey_starts_through_the_image_entrypoint_and_checks_the_password(tmp_path):
-    """The entrypoint drops to the valkey user; `sh -c valkey-server` would keep root."""
+def test_valkey_command_checks_the_password_and_uses_a_config_file(tmp_path):
+    services = _services(
+        _config(tmp_path, "docker-compose.yml", dotenv=BASE + "POSTGRES_PASSWORD=pg\nVALKEY_PASSWORD=vk-secret\n")
+    )
+    script = json.dumps(services["valkey"]["command"])
+    assert "vk-secret" not in script
+    assert "exec docker-entrypoint.sh valkey-server /tmp/valkey-auth.conf" in script
+    assert "valkey-server -" not in script.replace("valkey-server /tmp", "")  # no stdin config
+    assert "-._~" in script  # refuses a password the config line would misread
+
+
+@needs_compose
+def test_the_real_valkey_container_refuses_unauthenticated_clients(tmp_path):
+    """Runs the real image: no auth is refused, the password works, and the server is not root."""
+    work = tmp_path / "valkey-work"
+    work.mkdir()
+    shutil.copy(ROOT / "docker-compose.yml", work / "docker-compose.yml")
+    password = "Vk-test_password.12345~abcdef"
+    (work / ".env").write_text(f"SECRET_KEY={GOOD_KEY}\nPOSTGRES_PASSWORD=pg\nVALKEY_PASSWORD={password}\n")
+    (work / "specivo-data" / "valkey").mkdir(parents=True)
+    project = f"spvsecvk{os.getpid()}"
+    base = ["docker", "compose", "-p", project, "--project-directory", str(work)]
+    environ = {k: v for k, v in os.environ.items() if k not in _CLEARED}
+
+    def run(*args, **kwargs):
+        return subprocess.run([*base, *args], capture_output=True, text=True, env=environ, check=False, **kwargs)
+
+    try:
+        up = run("up", "-d", "--wait", "--wait-timeout", "60", "valkey")
+        if up.returncode != 0 and "pull" in up.stderr.lower() and "denied" in up.stderr.lower():
+            pytest.skip("cannot pull the valkey image")
+        assert up.returncode == 0, up.stderr
+        anon = run("exec", "-T", "valkey", "valkey-cli", "ping")
+        assert "NOAUTH" in anon.stdout + anon.stderr
+        assert "PONG" not in anon.stdout
+        authed = run(
+            "exec", "-T", "valkey", "sh", "-c", 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --no-auth-warning ping'
+        )
+        assert authed.stdout.strip() == "PONG"
+        wrong = run("exec", "-T", "valkey", "valkey-cli", "-a", "wrong-password", "--no-auth-warning", "ping")
+        assert "WRONGPASS" in wrong.stdout + wrong.stderr
+        user = run("exec", "-T", "valkey", "sh", "-c", "ps -o user,args | grep '[v]alkey-server \\*'")
+        assert user.stdout.split()[0] == "valkey"
+        assert password not in run("logs", "valkey").stdout + run("logs", "valkey").stderr
+    finally:
+        run("down", "-v", "--remove-orphans")
+
+
+@needs_compose
+def test_valkey_refuses_to_start_without_a_usable_password(tmp_path):
+    """The command exits before the server starts when the value is empty or has unsafe characters."""
+    import re
+
     services = _services(
         _config(tmp_path, "docker-compose.yml", dotenv=BASE + "POSTGRES_PASSWORD=pg\nVALKEY_PASSWORD=vk\n")
     )
-    script = json.dumps(services["valkey"]["command"])
-    assert "exec docker-entrypoint.sh valkey-server -" in script
-    assert "exec valkey-server" not in script
-    assert "-._~" in script  # refuses a password the heredoc would misread
+    script = services["valkey"]["command"][2]
+    assert re.search(r'case "\$\$?VALKEY_PASSWORD" in\s+""\|', script)
+    assert script.index("exit 1") < script.index("exec docker-entrypoint.sh")
 
 
 @needs_compose
@@ -407,3 +480,19 @@ def test_env_example_asks_for_the_passwords_and_ships_none():
     assert "VALKEY_PASSWORD=" in lines
     assert not any(line.startswith("DATABASE_URL=") for line in lines)
     assert not any(line.startswith("REDIS_URL=") for line in lines)
+
+
+def test_env_files_with_secrets_are_ignored_by_git_and_docker():
+    gitignore = (ROOT / ".gitignore").read_text().splitlines()
+    dockerignore = (ROOT / ".dockerignore").read_text().splitlines()
+    for lines in (gitignore, dockerignore):
+        assert ".env" in lines
+        assert ".env.*" in lines
+        assert "!.env.example" in lines
+
+
+def test_the_release_bundle_takes_only_the_example_env_file():
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "cp .env.example bundle/" in workflow
+    assert ".env.bak" not in workflow
+    assert "cp .env " not in workflow

@@ -350,6 +350,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
     # ---- Passwords of the bundled services ----
     root_data_dir = data_dir if data_dir.is_absolute() else PROJECT_ROOT / data_dir
     pg_password, pg_how = "", ""
+    old_pg_password = read_env_value(env_path, "POSTGRES_PASSWORD")
     if use_bundled_db:
         pg_password, pg_how = choose_postgres_password(env_path, root_data_dir / "postgresql")
     valkey_password = read_env_value(env_path, "VALKEY_PASSWORD")
@@ -422,6 +423,8 @@ POSTGRES_DB={pg_db}
 POSTGRES_USER={pg_user}
 # POSTGRES_PASSWORD=
 """
+            if old_pg_password:
+                env_content += f"# Previous value, not used: {old_pg_password}\n"
     else:
         env_content += f"""DATABASE_URL={database_url}
 """
@@ -442,10 +445,6 @@ CAPTCHA_ENABLED=false
 CORS_ORIGINS={cors_origins}
 {smtp_lines}"""
 
-    if env_path.exists():
-        # The old file may hold the only copy of a database password that is not written again.
-        write_private(env_path.with_name(".env.bak"), env_path.read_text(encoding="utf-8"))
-        print("  Saved the old file as .env.bak (owner-only); delete it once you do not need it.")
     write_private(env_path, env_content.strip() + "\n")
     print(f"\n  Written: {env_path}")
 

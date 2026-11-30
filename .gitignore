@@ -20,7 +20,8 @@ venv/
 
 # Environment secrets (never commit)
 .env
-.env.local
+.env.*
+!.env.example
 
 # Data (persistent, not committed)
 data/

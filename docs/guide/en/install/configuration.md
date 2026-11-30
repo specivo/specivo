@@ -121,7 +121,8 @@ Use letters, digits and `-._~` only: the passwords go into URLs unencoded. Compo
 own database or cache server see [External database and Redis](#external-database-and-redis).
 
 - **Valkey** reads its password at every start. The password is on no command line: the container
-  hands it to the server on standard input, so `ps` and the command shown by `docker inspect` hold only the variable name. The
+  writes it to a config file that only the `valkey` user can read, inside the container and never on a
+  mounted volume, and hands that file to the server, so `ps` and the command shown by `docker inspect` hold only the variable name. The
   value is in the container's environment, which anyone with Docker access can read, as they can
   read `SECRET_KEY`. The health check passes it through the environment. Changing `VALKEY_PASSWORD` needs
   only `docker compose up -d`. Valkey holds only temporary data.
