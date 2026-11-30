@@ -1179,7 +1179,9 @@ class _ClientSessionRebuild:
         )
         result = await self.db.execute(
             select(
-                cand,
+                *(column for column in cand.c if column.name != "stored"),
+                # Like the tree: read once per window, not once per evidence row.
+                case((func.row_number().over(partition_by=cand.c.id) == 1, cand.c.stored)).label("stored"),
                 found.c.issue_id,
                 found.c.at,
                 found.c.external_session_id,
@@ -1200,6 +1202,8 @@ class _ClientSessionRebuild:
         for external, named, row_tool in tree_entries:
             parents[external], tools[external] = named, row_tool
         parents[self.external], tools[self.external] = parent, tool
+        # One row of each window carries its stored matches, in no particular order.
+        stored_by_window = {row.id: row.stored for row in rows if row.stored is not None}
         for row in rows:
             if row.id not in candidates:
                 candidates[row.id] = _Candidate(
@@ -1213,7 +1217,7 @@ class _ClientSessionRebuild:
                         client_version=row.client_version,
                         parent_external_session_id=None,
                     ),
-                    stored=frozenset(s for s in (row.stored or ()) if s is not None),
+                    stored=frozenset(s for s in (stored_by_window.get(row.id) or ()) if s is not None),
                 )
             if row.external_session_id is not None:
                 evidence.append(MarkEvidence(row.id, row.issue_id, row.at, row.external_session_id, row.tool_slug))

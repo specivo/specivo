@@ -836,7 +836,6 @@ SQL_DEBUG_MAX_SQL_CHARS = 200
 class _QueryRecord:
     sql: str
     duration_ms: float = 0.0
-    _start: float = 0.0
 
 
 class _QueryLog(list[_QueryRecord]):
@@ -846,19 +845,19 @@ class _QueryLog(list[_QueryRecord]):
         super().__init__()
         self.total = 0
         self.total_ms = 0.0
-        self._start = 0.0
 
-    def started(self, statement: str) -> None:
+    def started(self, statement: str) -> int | None:
+        """Count a query; returns the index of its record, or ``None`` when it is not kept."""
         self.total += 1
-        self._start = time.perf_counter()
-        if len(self) < SQL_DEBUG_MAX_QUERIES:
-            self.append(_QueryRecord(sql=statement[:SQL_DEBUG_MAX_SQL_CHARS], _start=self._start))
+        if len(self) >= SQL_DEBUG_MAX_QUERIES:
+            return None
+        self.append(_QueryRecord(sql=statement[:SQL_DEBUG_MAX_SQL_CHARS]))
+        return len(self) - 1
 
-    def finished(self) -> None:
-        duration = (time.perf_counter() - self._start) * 1000.0
-        self.total_ms += duration
-        if self.total <= SQL_DEBUG_MAX_QUERIES and self:
-            self[-1].duration_ms = duration
+    def finished(self, index: int | None, duration_ms: float) -> None:
+        self.total_ms += duration_ms
+        if index is not None:
+            self[index].duration_ms = duration_ms
 
 
 _sql_debug_queries: contextvars.ContextVar[_QueryLog | None] = contextvars.ContextVar(
@@ -877,17 +876,21 @@ def install_sql_debug_hooks(engine: object) -> None:
 
     sync_engine = engine.sync_engine  # type: ignore[attr-defined]
 
+    # The start of each statement is kept on its own execution context: tasks of one request that
+    # run queries at once share the request's log, and must not time each other's statements.
     @_event.listens_for(sync_engine, "before_cursor_execute")
     def _before_cursor_execute(conn, cursor, statement, parameters, context, executemany):  # noqa: ARG001
         queries = _sql_debug_queries.get()
-        if queries is not None:
-            queries.started(statement)
+        if queries is not None and context is not None:
+            context._sql_debug = (queries, queries.started(statement), time.perf_counter())
 
     @_event.listens_for(sync_engine, "after_cursor_execute")
     def _after_cursor_execute(conn, cursor, statement, parameters, context, executemany):  # noqa: ARG001
-        queries = _sql_debug_queries.get()
-        if queries is not None and queries.total:
-            queries.finished()
+        started = getattr(context, "_sql_debug", None)
+        if started is not None:
+            queries, index, start = started
+            queries.finished(index, (time.perf_counter() - start) * 1000.0)
+            context._sql_debug = None
 
 
 class SQLDebugMiddleware:

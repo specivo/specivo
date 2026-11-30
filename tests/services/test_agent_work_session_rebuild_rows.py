@@ -47,6 +47,7 @@ def _candidate_rows(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> Iterat
 
     async def recording(statement: Any, *args: Any, **kwargs: Any) -> Result[Any]:
         result = await execute(statement, *args, **kwargs)
+        # Tied to the name of the candidate read's recursive CTE (``below``).
         if "below(external" not in str(statement):
             return result
         frozen = result.freeze()
@@ -95,6 +96,9 @@ async def test_the_candidate_read_sends_the_tree_once_and_no_evidence_twice(
     trees = [row.tree for row in rows if row.tree is not None]
     assert len(trees) == 1
     assert {entry[0] for entry in trees[0]} >= {PARENT, *CHILDREN}
+    # Each window's stored matches come once, like the tree.
+    stored_rows = [row.id for row in rows if row.stored is not None]
+    assert len(stored_rows) == len(set(stored_rows))
     evidence = [(row.id, row.issue_id, row.at, row.external_session_id, row.tool_slug) for row in rows]
     assert len(evidence) == len(set(evidence))
 
