@@ -29,6 +29,10 @@ docker pull valkey/valkey:9-alpine
 docker pull nginx:1-alpine
 ```
 
+If you run PostgreSQL 19 (`SPECIVO_PG_IMAGE=pgvector/pgvector:pg19`, see
+[PostgreSQL version](configuration.md#postgresql-version)), pull and save that image instead of
+`pg18`.
+
 Save them all into one archive:
 
 ```bash
