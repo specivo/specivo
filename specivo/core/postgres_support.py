@@ -31,6 +31,7 @@ _GUIDE = "https://specivo.io/docs/specivo/install/configuration/"
 GUIDE_DATABASE_CHECK_URL = _GUIDE + "#database-check"
 GUIDE_PG_VERSION_URL = _GUIDE + "#postgresql-version"
 GUIDE_EXTERNAL_DB_URL = _GUIDE + "#external-database-and-redis"
+GUIDE_DATABASE_TLS_URL = _GUIDE + "#database-tls"
 
 
 def tested_majors() -> range:

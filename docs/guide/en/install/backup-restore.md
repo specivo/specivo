@@ -6,7 +6,8 @@ description: Back up and restore Specivo — dump the PostgreSQL database, back 
 
 A complete Specivo backup is two parts: a **database dump** (all your issues, wiki pages, comments,
 and history) and the **data directory** (attachments and the bundled database files). Back up both
-together so they stay consistent.
+together so they stay consistent. With your own database instead of the bundled one, see
+[With your own database](#with-your-own-database) for the dump and restore.
 
 ## Back up
 
@@ -79,6 +80,44 @@ Sign in and confirm your issues, wiki pages, and attachments are all present.
     database schema must match the running image. If you need to move data to a newer version,
     restore on the original version first, confirm it works, then [upgrade](upgrading.md) — that
     runs the migrations in the right order.
+
+## With your own database {#with-your-own-database}
+
+The commands above use the bundled `db` container. With your
+[own database](configuration.md#external-database-and-redis), run `pg_dump` and `pg_restore` from a
+PostgreSQL client of the server's major (or newer), for example the database image of that major.
+Read the password into a variable first, so it stays out of your shell history:
+
+```bash
+read -rs PGPASSWORD; export PGPASSWORD
+docker run --rm -e PGPASSWORD -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt \
+  -v "$PWD/certs/db-ca.crt:/ca.crt:ro" pgvector/pgvector:pg18 \
+  pg_dump -h db.example.com -U specivo -d specivo -Fc --exclude-extension=vector > specivo.dump
+```
+
+Use the TLS mode and CA file your database needs (see [TLS](configuration.md#database-tls)), or
+leave out the three TLS options for a database on a network you trust. `-Fc` writes pg_dump's
+custom format, which `pg_restore` reads. `--exclude-extension=vector` (pg_dump 17 and later) leaves
+pgvector out of the dump: a superuser created it, so a role that is not a superuser could not
+restore it.
+
+To restore, start from an empty database prepared as under
+[The database role and its privileges](configuration.md#database-role), with `vector` created by a
+superuser, and with Specivo's app containers stopped
+(`docker compose stop nginx api celery-worker celery-embeddings celery-beat`):
+
+```bash
+docker run --rm -i -e PGPASSWORD -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt \
+  -v "$PWD/certs/db-ca.crt:/ca.crt:ro" pgvector/pgvector:pg18 \
+  pg_restore -h db.example.com -U specivo -d specivo --no-owner --no-acl --exit-on-error \
+  --single-transaction < specivo.dump
+docker compose up -d
+```
+
+`--no-owner --no-acl` gives every restored object to the role that restores it. The restore
+creates `pg_trgm`, `ltree` and `btree_gist` as that role. When you restore onto another PostgreSQL
+major, rebuild the search index afterwards (`docker compose exec api python -m specivo.cli.reindex_fts`).
+A managed service's own snapshots work as well; restoring one keeps the extensions as they were.
 
 ## What depends on `SECRET_KEY`
 

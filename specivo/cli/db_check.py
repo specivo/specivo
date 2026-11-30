@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from specivo.core.config import DatabaseUrlError, normalize_database_url
 from specivo.services.db_preflight import PreflightReport, run_preflight
 
 logger = logging.getLogger("specivo.db_check")
@@ -32,11 +33,9 @@ EXIT_NO_CONNECTION = 2
 
 
 def _async_url(url: str) -> str:
-    """Any ``postgresql[+driver]://`` URL, as an asyncpg one: the check runs on asyncpg."""
-    parsed = make_url(url)
-    if parsed.get_backend_name() in ("postgresql", "postgres"):
-        parsed = parsed.set(drivername="postgresql+asyncpg")
-    return parsed.render_as_string(hide_password=False)
+    """Any ``postgresql[+driver]://`` URL, as the app would connect with it (asyncpg, ``ssl=``)."""
+    make_url(url)  # an invalid URL raises here, before anything else reads it
+    return normalize_database_url(url)
 
 
 def _safe(url: str) -> str:
@@ -89,11 +88,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.database_url:
         raw = args.database_url
     else:
+        from pydantic import ValidationError
+
         from specivo.core.config import get_settings
 
-        raw = get_settings().database_url
+        try:
+            raw = get_settings().database_url
+        except ValidationError as exc:  # hide_input_in_errors: the messages never hold the values
+            logger.error("ERROR: the settings are not valid: %s", "; ".join(str(e["msg"]) for e in exc.errors()))
+            return EXIT_NO_CONNECTION
     try:
         url = _async_url(raw)
+    except DatabaseUrlError as exc:  # TLS options asyncpg cannot take; the message never holds the URL
+        logger.error("ERROR: %s", exc)
+        return EXIT_NO_CONNECTION
     except Exception:  # noqa: BLE001 - never echo the URL: it holds the password
         logger.error("ERROR: the database URL is not valid.")
         return EXIT_NO_CONNECTION

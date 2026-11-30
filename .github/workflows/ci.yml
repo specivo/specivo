@@ -295,3 +295,22 @@ jobs:
         env:
           SPECIVO_VERSION: ci-smoke
         run: tests/compose/pg_upgrade_smoke.sh
+
+  # Runs the stack on a PostgreSQL of its own compose project (TLS only, a role that
+  # is not a superuser, the bundled db turned off), on each supported major.
+  compose-external-db:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [pg18, pg19]
+    name: compose-external-db (${{ matrix.postgres }})
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Specivo on an external PostgreSQL
+        env:
+          SPECIVO_VERSION: ci-smoke
+          EXT_PG_IMAGE: pgvector/pgvector:${{ matrix.postgres }}
+        run: tests/compose/external_db_smoke.sh
