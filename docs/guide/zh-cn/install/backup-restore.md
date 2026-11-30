@@ -31,7 +31,7 @@ tar czf specivo-data-backup.tar.gz specivo-data
 
 ### 3. 把 `SECRET_KEY` 和备份放在一起 {#3-keep-secret_key-with-the-backup}
 
-`SECRET_KEY` 保存在 `.env.local` 中，请把该文件的副本与转储一并保管，存放位置的安全级别要和
+`SECRET_KEY` 保存在 `.env` 中，请把该文件的副本与转储一并保管，存放位置的安全级别要和
 转储本身相同。Specivo 用由 `SECRET_KEY` 派生的密钥加密数据库里的部分机密信息：
 [单点登录（SSO）](single-sign-on/index.md#the-client-secret) 提供商的客户端密钥，以及单点登录
 会话上保存的 ID 令牌。已登录的会话和令牌也依赖它。

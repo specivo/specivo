@@ -1,32 +1,33 @@
 ---
-description: "配置 Specivo：.env 与 .env.local 的分工、关键环境变量、外部数据库与 Redis、数据目录、SMTP、反向代理与实时更新（WebSocket），以及嵌入模型的设置方法。"
+description: "配置 Specivo：.env 文件、关键环境变量、外部数据库与 Redis、数据目录、SMTP、反向代理与实时更新（WebSocket），以及嵌入模型的设置方法。"
 ---
 
 # 配置 {#configuration}
 
-Specivo 通过环境变量配置。Docker 部署栈会读取仓库根目录下的两个文件，但两者都不是启动所必需的：在你覆盖之前，合理的默认值会生效。
+Specivo 通过环境变量配置。Docker 部署栈只读取仓库根目录下的一个文件：`.env`。只有 `SECRET_KEY` 是必需的；其余各项在你覆盖之前，合理的默认值会生效。
 
-## `.env` 与 `.env.local` {#env-vs-envlocal}
+## `.env` 文件 {#the-env-file}
 
-- **`.env`** 存放各项设置：端口、镜像版本、数据目录、注册模式。由 `configure.py` 生成的 `.env` 还包含数据库 URL 和密码，所以生成的 `.env` 也要当作机密文件对待。
-- **`.env.local`** 存放机密信息，其中最重要的是 `SECRET_KEY`。不要把它纳入版本控制。
+`.env` 存放所有设置和机密：端口、镜像版本、数据目录、注册模式、数据库 URL 和密码，以及 `SECRET_KEY`。只用一个文件是有原因的：Docker Compose 读取 `.env` 来填充 `docker-compose.yml` 中的 `${...}` 值，并把同一个文件传给容器，除此之外它不读取任何其他文件。写在其他文件里的值，例如早期版本的 `.env.local`，永远到不了容器。请把 `.env` 当作机密文件对待：不要纳入版本控制（仓库的 `.gitignore` 已经忽略它），并与数据库一起备份。
 
-可以从示例文件开始：
+从示例文件开始，并填入 `SECRET_KEY`：
 
 ```bash
 cp .env.example .env
 ```
 
-也可以让辅助脚本生成这两个文件（包括一个强 `SECRET_KEY`）：
+也可以让辅助脚本写出完整的文件，其中包含生成的强 `SECRET_KEY`：
 
 ```bash
 make configure          # or: python scripts/configure.py
 ```
 
-!!! note "用同一个用户运行 `configure.py` 和 Docker Compose"
-    `configure.py` 创建的 `.env` 和 `.env.local` 只有属主可读写（权限 `0600`）：`.env` 中写入数据库密码，`.env.local` 中写入 `SECRET_KEY`。Docker Compose 以运行它的用户身份读取这两个文件，所以要用同一个用户运行 `configure.py` 和 `docker compose`（或 `make up`），或者两者都用 `sudo` 运行。如果用一个用户创建了文件，却用另一个用户启动部署栈，`docker compose` 将无法读取它们；这时用 `sudo chown <user> .env .env.local` 修改属主，不要放宽文件权限。
+如果 `.env` 中已经有 `SECRET_KEY`，再次运行 `make configure` 会保留它。
 
-修改任一文件后，执行以下命令使其生效：
+!!! note "用同一个用户运行 `configure.py` 和 Docker Compose"
+    `configure.py` 创建的 `.env` 只有属主可读写（权限 `0600`）。Docker Compose 以运行它的用户身份读取该文件，所以要用同一个用户运行 `configure.py` 和 `docker compose`，或者两者都用 `sudo` 运行。如果用一个用户创建了文件，却用另一个用户启动部署栈，`docker compose` 将无法读取它；这时用 `sudo chown <user> .env` 修改属主，不要放宽文件权限。
+
+修改 `.env` 后，执行以下命令使其生效：
 
 ```bash
 docker compose up -d
@@ -46,7 +47,7 @@ docker compose up -d
 | `REDIS_URL` | `redis://valkey:6379/0`，即内置的 Valkey。也可以指向外部的 Redis 兼容服务器。本指南中所说的 Valkey，指的是 `REDIS_URL` 中的服务器。 |
 | `APP_URL` | Specivo 的公开地址，例如 `https://specivo.example.com`。邮件中的链接、仓库 webhook URL 和[单点登录（SSO）](single-sign-on/index.md)地址都由它生成。参见[公开地址（`APP_URL`）](#public-address-app_url)。 |
 | `STEALTH_PREFIX` | 一个保密路径，整个实例都在该路径下提供服务，例如 `/x7k2-tracker`。默认未设置。参见[路径前缀（`STEALTH_PREFIX`）](#path-prefix-stealth_prefix)。 |
-| `SECRET_KEY` | 用于签名会话和令牌。生产环境中**必须**使用唯一的强随机值。放在 `.env.local` 中。 |
+| `SECRET_KEY` | **必需。** 用于签名会话和令牌，并派生加密已存储机密的密钥。一个至少 32 字节的唯一随机值，写在 `.env` 中。缺少它时 Docker Compose 会给出提示并停止，Specivo 也会拒绝占位符和已公开的密钥。参见[机密信息](#secrets-secret_key)。 |
 | `DEBUG` | 生产环境设为 `false`。 |
 | `REGISTRATION_MODE` | `open` 允许任何人自行注册。使用封闭模式则必须凭邀请加入。 |
 | `CAPTCHA_ENABLED` | 注册表单上的验证码。 |
@@ -65,16 +66,23 @@ docker compose up -d
 | `MARKDOWN_RENDER_REQUEST_BUDGET_SECONDS` | 单个页面或单次 API 响应中所有 Markdown 字段（描述及其评论和历史记录）合计可使用的 CPU 秒数。用完后，其余字段以纯文本显示。默认 `5`，并按 `MARKDOWN_RENDER_SPEED_FACTOR` 缩放。 |
 | `MARKDOWN_RENDER_SPEED_FACTOR` | 以上两项设置是针对当前较快的机器给出的。Specivo 会在每个进程首次使用时测量本机渲染 Markdown 慢多少（以 INFO 级别记录为 “Markdown render speed factor”），并把两个限制都乘以这个 1 到 20 之间的系数，这样在较慢或低功耗的硬件上大页面仍能渲染。设置固定值可覆盖测量结果，例如 `1` 表示关闭缩放。默认：实测值。 |
 
-## 机密信息（`.env.local`） {#secrets-envlocal}
+## 机密信息（`SECRET_KEY`） {#secrets-secret_key}
 
-!!! warning "设置强 SECRET_KEY 并检查注册模式"
-    默认的 `SECRET_KEY` 并不安全，它的存在只是为了让部署栈首次运行时能够启动。在向任何人开放 Specivo 之前，先在 `.env.local` 中填入一个唯一的强随机值：
+`SECRET_KEY` 是 Specivo 唯一缺了就无法启动的值。它没有默认值：`.env` 中没有它时，`docker compose` 会提示 “SECRET_KEY is not set” 并停止；应用本身也会拒绝短于 32 字节的密钥，以及占位符或源代码中公开的密钥。生成一个并写入 `.env`：
 
-    ```bash
-    # .env.local
-    SECRET_KEY=a-long-random-string-you-generated
-    ```
+```bash
+# .env
+SECRET_KEY=a-long-random-string-you-generated
+```
 
+```bash
+python3 -c "import secrets; print(secrets.token_hex(64))"
+```
+
+!!! warning "保管好密钥，不要在运行中的安装上更换它"
+    这个密钥用于签名登录令牌，Specivo 加密存储的机密（单点登录的客户端密钥，以及单点登录会话上保存的 ID 令牌）也是用由它派生的密钥加密的。换一个密钥会让所有人退出登录，也会让这些已存储的机密无法读取：Specivo 不会出错，但提供商列表会显示 **无法读取，请重新输入**，你需要打开每个提供商，再次输入它的客户端密钥。请把密钥和数据库一起备份，参见[备份与恢复](backup-restore.md#what-depends-on-secret_key)。
+
+!!! warning "检查注册模式"
     同时检查 `REGISTRATION_MODE`。设为 `open` 时，任何能访问该 URL 的人都可以创建账户。私有部署应改用封闭模式，通过邀请添加成员。
 
 ## 外部数据库与 Redis {#external-database-and-redis}
@@ -117,7 +125,7 @@ SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_TLS=true
 SMTP_USER=notifications@example.com
-SMTP_PASSWORD=...      # put the password in .env.local
+SMTP_PASSWORD=...
 ```
 
 同一个工作项的所有邮件使用相同的主题 `[KEY-123] issue subject`，并指向同一个会话线索，所以邮件客户端会把它们归为一组对话；每封邮件的第一行说明发生了什么（“… 将其指派给了你”“… 发表了评论”）。每封邮件都带有 `Message-ID`、`Date` 和 `Auto-Submitted: auto-generated`，因此不会收到外出自动回复。工作项相关的邮件还带有 `X-Specivo-Issue`、`X-Specivo-Project` 和 `X-Specivo-Event`（取值为 `assignment`、`updated`、`comment` 或 `mention`），以及按项目区分的 `List-Id`，方便设置过滤规则。
@@ -256,7 +264,7 @@ SPECIVO_PROXY_IP_RANGE=10.99.0.4/30
 SPECIVO_NGINX_IP=10.99.0.2
 ```
 
-除非你自己设置，否则 `TRUSTED_PROXIES` 会跟随 `SPECIVO_NGINX_IP`。这些变量要写在 `.env` 中，不要写在 `.env.local` 中：compose 文件从 `.env` 读取它们。
+除非你自己设置，否则 `TRUSTED_PROXIES` 会跟随 `SPECIVO_NGINX_IP`。这些变量要写在 `.env` 中：compose 文件不读取其他文件。
 
 ### nginx 前面还有一层代理 {#another-proxy-in-front-of-nginx}
 

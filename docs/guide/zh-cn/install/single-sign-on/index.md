@@ -100,7 +100,7 @@ Specivo 始终使用带 PKCE（`S256`）、`state` 和 `nonce` 的授权码流�
 
 - **存储在 Specivo 中。** 把密钥粘贴到字段里。之后再保存时留空该字段即可保留当前密钥。
 - **从环境变量读取。** 输入一个以 `SPECIVO_SSO_SECRET_` 开头、后接大写字母、数字和下划线的变量名，例如 `SPECIVO_SSO_SECRET_KEYCLOAK`。
-  在 `.env.local` 中设置它，然后重建容器。每个处理请求的 Specivo 容器都要设置。其他变量名会被拒绝，因此提供商设置永远无法用来读取 `SECRET_KEY` 或 `DATABASE_URL`。这样密钥既不进入数据库，也不会出现在数据库备份里。
+  在 `.env` 中设置它，然后重建容器。每个处理请求的 Specivo 容器都要设置。其他变量名会被拒绝，因此提供商设置永远无法用来读取 `SECRET_KEY` 或 `DATABASE_URL`。这样密钥既不进入数据库，也不会出现在数据库备份里。
 
 !!! warning "轮换 SECRET_KEY 会让已存储的密钥无法读取"
     存储的密钥是用由 `SECRET_KEY` 派生的密钥加密的。如果你更改了

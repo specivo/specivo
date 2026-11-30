@@ -112,6 +112,50 @@ docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply
 
 内置的价格文件已随本次发布更新。之前没有价格的模型现在有了价格，已存储的相关用量会在 worker 首次启动时重新计价。以 `opencode-go/<model>` 或 `opencode/<model>` 上报的用量，按模型所属厂商的官方标价计价。管理员手动设置的价格不会被改动。详见 [AI 模型价格](ai-model-prices.md)。
 
+### `SECRET_KEY` 现在放在 `.env` 中 {#secret_key-now-lives-in-env}
+
+Docker Compose 不再内置 `SECRET_KEY`，并且只从 `.env` 读取设置；`.env.local` 文件不再存在。在 0.16.0 之前，如果 `.env` 中没有 `SECRET_KEY`，部署栈会用一个公开的默认密钥启动，用 `make configure` 创建的安装正是如此：它把密钥写进 `.env.local`，而直接运行的 `docker compose up -d` 从不把它传给容器。这样任何人都可以为该部署栈签发令牌。现在应用还会拒绝占位符和源代码中公开的密钥。
+
+请保留你现在使用的密钥，不要生成新的：换一个密钥会让所有人退出登录，也会让 Specivo 加密存储的机密（单点登录的客户端密钥，以及单点登录会话上保存的 ID 令牌）无法读取。Specivo 会继续运行，在你重新输入每个客户端密钥之前，提供商列表会显示 **无法读取，请重新输入**。
+
+如果你的部署栈一直在用旧的公开默认密钥，那就没有值得保留的密钥：Specivo 现在会拒绝它。请生成一个新的（参见 [SECRET_KEY](configuration.md#secrets-secret_key)）并写入 `.env`，同时要预期所有人需要重新登录，并重新输入已存储的单点登录客户端密钥。
+
+在存放 `docker-compose.yml` 的目录中，执行以下步骤：
+
+1. **查明你的密钥在哪里。**
+
+    ```bash
+    grep -c '^SECRET_KEY=' .env
+    grep -c '^SECRET_KEY=' .env.local
+    ```
+
+    第一行输出 `1`：密钥已经在 `.env` 中，不需要再为它做什么。如果第二条命令也输出 `1`，说明部署栈用的是 `.env` 中的密钥：保留那一个。
+
+2. **如果密钥只存在于 `.env.local`，把它移过来。** 用文本编辑器把整行 `SECRET_KEY=...` 复制到 `.env`。然后把 `.env.local` 中你需要的其他设置也移到 `.env`，例如 SMTP 或验证码的值，或某个 `SPECIVO_SSO_SECRET_*` 变量，因为现在没有任何东西会读取 `.env.local`。让 `.env` 保持私密，并在 `.env.local` 中不再有你需要的内容后删除它：
+
+    ```bash
+    chmod 600 .env
+    ```
+
+3. **在不打印密钥的前提下检查结果。**
+
+    ```bash
+    docker compose config > /dev/null && echo ok
+    ```
+
+    输出 `ok` 表示 compose 找到了密钥。找不到时它会停止，并提示 `SECRET_KEY` 未设置。把那一行加入 `.env` 后再试。
+
+    如果你无法确定正在运行的部署栈用的是哪个密钥，可以问容器，比较哈希值，这样密钥不会出现在屏幕上：
+
+    ```bash
+    docker compose exec api sh -c 'printf %s "$SECRET_KEY" | sha256sum'
+    grep '^SECRET_KEY=' .env | cut -d= -f2- | tr -d '\n' | sha256sum
+    ```
+
+    哈希值相同：`.env` 中的就是正在使用的密钥。哈希值不同：部署栈运行的是另一个密钥（某个 shell 变量，或旧的默认密钥）。把你想保留的密钥放进 `.env`。
+
+用 `make dev-up` 从源码检出启动的安装不需要做任何事：开发部署栈自带密钥。
+
 ### 内置缓存服务器现在是 Valkey {#the-bundled-cache-server-is-now-valkey}
 
 内置缓存服务器现在是 [Valkey](https://valkey.io) 9（`valkey/valkey:9-alpine`），取代 Redis 7（`redis:7-alpine`）。Valkey 是 Redis 的分支，采用 BSD-3 许可证，使用相同的协议，因此 Specivo 照常工作。内置服务也改了名：在 `docker-compose.yml` 中它叫 `valkey`，不再叫 `redis`；它的数据保存在 `<SPECIVO_DATA_DIR>/valkey/`，不再是 `<SPECIVO_DATA_DIR>/redis/`；默认的 `REDIS_URL` 现在是 `redis://valkey:6379/0`。这个设置项本身仍然叫 `REDIS_URL`。
@@ -134,10 +178,10 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
     docker compose rm -f redis
     ```
 
-3. **修改 `REDIS_URL` 中的主机名**：从 `redis` 改为 `valkey`（如果 `.env` 或 `.env.local` 设置了它；`make configure` 会把它写进 `.env`）。先找到这一行，再修改它：
+3. **修改 `REDIS_URL` 中的主机名**：从 `redis` 改为 `valkey`（如果 `.env` 设置了它；`make configure` 会把它写进 `.env`）。先找到这一行，再修改它：
 
     ```bash
-    grep -n REDIS_URL .env .env.local
+    grep -n REDIS_URL .env
     ```
 
     ```bash
@@ -149,12 +193,7 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
 
     如果没有这一行，就使用新的默认值 `redis://valkey:6379/0`。如果保留旧的主机名，`api` 容器将无法连接缓存服务器，也无法启动。
 
-    既然已经打开了 `.env`，请顺便确认其中有你的 `SECRET_KEY`。`make configure` 只把密钥写进 `.env.local`，而直接运行的 `docker compose` 命令不会把那里的密钥传给容器：容器会使用不安全的默认密钥启动，这会让所有人退出登录，并使已存储的机密（例如单点登录的客户端密钥）无法读取。如果第一条命令没有输出，就把 `.env.local` 中的 `SECRET_KEY` 一行复制到 `.env`：
-
-    ```bash
-    grep -n '^SECRET_KEY=' .env
-    grep -n '^SECRET_KEY=' .env.local
-    ```
+    既然已经打开了 `.env`，请顺便完成 [`SECRET_KEY` 现在放在 `.env` 中](#secret_key-now-lives-in-env)里的 `SECRET_KEY` 和 `.env.local` 的改动。
 
 4. **获取新文件并拉取镜像**。把你的克隆更新到这个版本：这会带来新的 `docker-compose.yml` 和 `nginx/default.conf`。如果你固定了版本，先在 `.env` 中设置 `SPECIVO_VERSION=0.16.0`。然后拉取：
 
@@ -281,7 +320,7 @@ python -m specivo.cli.import_data --source bundle --path /data/exports/redmine -
 ### 如果要启用单点登录 {#if-you-turn-on-single-sign-on}
 
 - 先设置 `APP_URL`：重定向地址和退出登录地址都由它生成。
-- 存储在 Specivo 中的客户端密钥，使用由 `SECRET_KEY` 派生的密钥加密。如果你轮换了 `SECRET_KEY`，需要打开每个提供商，重新输入它的客户端密钥。请把 `.env.local` 和数据库导出文件一起备份，见[备份与恢复](backup-restore.md#what-depends-on-secret_key)。
+- 存储在 Specivo 中的客户端密钥，使用由 `SECRET_KEY` 派生的密钥加密。如果你轮换了 `SECRET_KEY`，需要打开每个提供商，重新输入它的客户端密钥。请把 `.env` 和数据库导出文件一起备份，见[备份与恢复](backup-restore.md#what-depends-on-secret_key)。
 - 在身份提供商（IdP）处登记重定向 URI；如果使用后端通道登出（back-channel logout），还要登记对应的 URI。详见[单点登录](single-sign-on/index.md)。
 - 给自己留一条能登录回来的后路：[恢复访问](configuration.md#single-sign-on-getting-back-in)。
 

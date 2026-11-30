@@ -11,8 +11,11 @@ description: 用 Docker 安装 Specivo：克隆仓库、运行 docker compose up
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
+(umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)
 docker compose up -d
 ```
+
+第二行会把一个新的随机 `SECRET_KEY` 写入 `.env`。没有它，Compose 会拒绝启动：这个密钥用于签名登录令牌并加密 Specivo 存储的机密，而且没有任何内置默认值。请保留这个文件，参见[配置](configuration.md#secrets-secret_key)。更想用问答的方式？`make configure` 会询问端口、数据目录和第一个管理员，并为你写出完整的 `.env`。
 
 `docker compose up -d` 会拉取 `specivo/specivo:latest`（以及 Postgres、Valkey 和 nginx 镜像），然后在后台启动所有服务。首次运行需要等待镜像下载，稍等片刻即可。
 
@@ -52,10 +55,10 @@ docker compose exec api python -m specivo.cli.admin create \
 
 ## 上生产环境之前 {#before-you-go-to-production}
 
-默认配置是为快速本地体验调优的，不适合对外部署。有两处必须修改：
+默认配置是为快速本地体验调优的，不适合对外部署。有两处需要留意：
 
-!!! warning "设置真正的 SECRET_KEY"
-    内置的默认密钥不安全，只用于本地试用。在把 Specivo 开放给任何人之前，先在 `.env.local` 中设置一个强度足够且唯一的 `SECRET_KEY`。参见 [配置](configuration.md#secrets-envlocal)。
+!!! warning "保管好你的 SECRET_KEY"
+    没有默认密钥：部署栈只会用你的 `.env` 中的 `SECRET_KEY` 启动。不要与他人分享它，要和数据库一起备份，也不要在运行中的安装上更换它。参见 [配置](configuration.md#secrets-secret_key)。
 
 !!! tip "锁定版本"
     `latest` 方便试用，但正式部署应锁定到具体版本，让每次升级都是有意为之。在 `.env` 中设置 `SPECIVO_VERSION`（例如 `SPECIVO_VERSION=0.1.10`），然后重新运行 `docker compose up -d`。
