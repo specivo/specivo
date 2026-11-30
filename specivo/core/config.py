@@ -130,15 +130,37 @@ DEV_SERVICE_PASSWORDS = frozenset({"specivo", "dev-valkey-password"})
 _BUNDLED_SERVICE_HOSTS = {"db": "DATABASE_URL", "valkey": "REDIS_URL"}
 
 
-def _host_and_password(setting: str, url: str) -> tuple[str, str]:
-    """The host and decoded password a client would really connect with for ``url``.
+def _hosts_of(value: object) -> list[str]:
+    """Every host in a driver's ``host`` option: a string, or a list or tuple of them.
+
+    A string may hold several hosts separated by commas, each with a port (``db:5432``)
+    or in brackets (``[::1]:5432``). Hosts come back lower-cased, without port or brackets.
+    """
+    if value is None:
+        return []
+    items = list(value) if isinstance(value, list | tuple | set | frozenset) else [value]
+    hosts: list[str] = []
+    for item in items:
+        for part in str(item).split(","):
+            host = part.strip().lower()
+            if host.startswith("["):
+                host = host[1 : host.find("]")] if "]" in host else host[1:]
+            elif host.count(":") == 1:
+                host = host.split(":", 1)[0]
+            if host:
+                hosts.append(host)
+    return hosts
+
+
+def _hosts_and_passwords(setting: str, url: str) -> tuple[list[str], list[str]]:
+    """The hosts and decoded passwords a client would really connect with for ``url``.
 
     The client libraries' own parsers are used, not ``urlsplit``: SQLAlchemy and redis-py
-    accept characters in a password that end the address for ``urlsplit``, and query
-    arguments (``?host=...``, ``?password=...``) override the authority part. For the
-    database that is the driver's ``create_connect_args``. A URL that cannot be parsed but
-    names a bundled service (``@db`` or ``@valkey``) is returned as that service with no
-    password, so it is refused rather than skipped.
+    accept characters in a password that end the address for ``urlsplit``, query
+    arguments (``?host=...``, ``?password=...``) override the authority part, and a driver
+    may take several hosts. For the database that is the driver's ``create_connect_args``.
+    A URL that cannot be parsed but names a bundled service (``@db`` or ``@valkey``) is
+    returned as that service with no password, so it is refused rather than skipped.
     """
     try:
         if setting == "DATABASE_URL":
@@ -146,17 +168,18 @@ def _host_and_password(setting: str, url: str) -> tuple[str, str]:
 
             parsed = make_url(url)
             _, options = parsed.get_dialect()().create_connect_args(parsed)
-            return str(options.get("host") or "").lower(), str(options.get("password") or "")
-        from redis.connection import parse_url
+        else:
+            from redis.connection import parse_url
 
-        options = parse_url(url)
-        return str(options.get("host", "")).lower(), str(options.get("password") or "")
+            options = parse_url(url)
+        password = options.get("password")
+        passwords = [str(p) for p in password] if isinstance(password, list | tuple) else [str(password or "")]
+        return _hosts_of(options.get("host")), passwords
     except Exception:  # noqa: BLE001 - any parse failure is handled the same way
-        lowered = url.lower()
-        for host in _BUNDLED_SERVICE_HOSTS:
-            if f"@{host}" in lowered or f"host={host}" in lowered:
-                return host, ""
-        return "", ""
+        import re
+
+        named = re.search(r"(?:@|host=|,)\s*(db|valkey)(?=[:,/?&#\s]|$)", url, re.IGNORECASE)
+        return ([named.group(1).lower()], [""]) if named else ([], [""])
 
 
 def is_weak_service_password(value: str) -> bool:
@@ -573,17 +596,18 @@ class Settings(BaseSettings):
         if self.celery_broker_url:
             urls.append(("CELERY_BROKER_URL", self.celery_broker_url))
         for setting, url in urls:
-            host, password = _host_and_password(setting, url)
-            if host not in _BUNDLED_SERVICE_HOSTS:
+            hosts, passwords = _hosts_and_passwords(setting, url)
+            bundled = [h for h in hosts if h in _BUNDLED_SERVICE_HOSTS]
+            weak = [p for p in passwords if is_weak_service_password(p)]
+            if not bundled or not weak:
                 continue
-            if not is_weak_service_password(password):
-                continue
+            host = bundled[0]
             # Only with the whole dev profile (the dev SECRET_KEY), so a production key plus the
             # flag never lets the old `specivo` database password through.
             if (
                 self.allow_insecure_secret_key
                 and self.secret_key.strip() in DEV_SECRET_KEYS
-                and password in DEV_SERVICE_PASSWORDS
+                and all(p in DEV_SERVICE_PASSWORDS for p in weak)
             ):
                 logging.getLogger(__name__).critical(
                     "ALLOW_INSECURE_SECRET_KEY is set: the bundled %s service uses a public development password.", host
