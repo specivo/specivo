@@ -42,8 +42,8 @@ saw. Visitors who are not signed in see the view in the link, or the list, and n
 
 ### Pages
 
-Long lists show a pager with the rows shown and the page, for example **1–25 of 43 · Page 2 of 2**; where a
-list lets you change the page size, a **Rows per page** choice sits beside it. The page number is in the address (`?page=2`, plus `per_page` when you pick a
+Lists show the rows on the page, for example **26–43 of 43 · Page 2 of 2**, and a pager when there is more
+than one page; where a list offers several page sizes, a **Show** choice sits beside it. The page number is in the address (`?page=2`, plus `per_page` when you pick a
 page size), so you can bookmark or share a page; page 1 and the default size are left out. Your filters
 stay on every pager link, and a new page size starts again at page 1. A link to a page past the end of
 the list says so and links to the last page (**Go to the last page (12)**). Addresses that still use `offset` and `limit` open

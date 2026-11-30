@@ -74,10 +74,6 @@ Long lists wrap onto new lines. When a list has more than ten values, the issue 
 ten and a **Show all (N)** button; **Show less** folds it again. Adding a value to a cut list shows the
 whole list.
 
-Long lists wrap onto new lines. When a list has more than ten values, the issue page shows the first
-ten and a **Show all (N)** button; **Show less** folds it again. Adding a value to a cut list shows the
-whole list.
-
 !!! note "Computed fields fill themselves in"
     A [project-derived (computed) field](schemas.md#project-derived-computed-fields) shows its value on
     every issue automatically and is **read-only** — there's nothing to set, and you can't override it.

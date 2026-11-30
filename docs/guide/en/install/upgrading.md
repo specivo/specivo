@@ -77,10 +77,10 @@ data (see below), and there is no way back to 0.15.0 without the dump.
 | Migrations | What they do |
 |---|---|
 | `0092` | Replaces the notification and notification preference tables (see below). Needs PostgreSQL 15 or later; the bundled image is PostgreSQL 18. |
-| `0093` | Adds two indexes on the history, for faster issue pages. |
+| `0093` | Adds two indexes on the history, so deleting a user is faster. |
 | `0094` | Records how each time entry was logged (`source`). Existing entries become `manual`. |
 | `0095`, `0096` | Store measured agent time and agent work activity. |
-| `0097` to `0101` | Add the agent sessions tables and fields. They only add; nothing is deleted. |
+| `0097` to `0101` | Add the agent sessions tables and fields. `0097` also reclassifies some existing connections and clears their client name and version; no rows are deleted. |
 
 ### Notifications are rebuilt, and old ones are deleted
 
@@ -129,9 +129,9 @@ has finished. Without a worker, run
 `docker compose exec api python -m specivo.cli.rebuild_agent_sessions --apply` once. See
 [Rebuilding agent sessions](../ai-agents/capabilities.md#rebuilding-agent-sessions-operators).
 
-Specivo no longer guesses which session a usage record belongs to from overlapping times. It ties a
-connection to its client session by the issues the connection marked, so a session can show fewer
-usage records than before when nothing marked an issue for them.
+Specivo no longer assigns usage to a session from overlapping times. A usage record belongs to a
+session only by the client's session id; records sent without one stay on the AI usage pages and show in
+no session. Connections without a session id are tied to a client session by the issues they marked.
 
 ### Time entries logged by agents before 0.16.0
 
