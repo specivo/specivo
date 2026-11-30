@@ -129,7 +129,7 @@ Docker Compose 不再内置 `SECRET_KEY`，并且只从 `.env` 读取设置；`.
     grep -c '^SECRET_KEY=' .env.local
     ```
 
-    第一行输出 `1`：密钥已经在 `.env` 中，不需要再为它做什么。如果第二条命令也输出 `1`，说明部署栈用的是 `.env` 中的密钥：保留那一个。
+    第一行输出 `1`：密钥已经在 `.env` 中，不需要再为它做什么。如果第二条命令也输出 `1`，说明两个文件各有一个密钥。`make up` 用的是 `.env.local` 中的，直接运行的 `docker compose` 用的是 `.env` 中的；用下面的哈希值比较，找出正在运行的部署栈用的是哪一个，并把它保留在 `.env` 中。
 
 2. **如果密钥只存在于 `.env.local`，把它移过来。** 用文本编辑器把整行 `SECRET_KEY=...` 复制到 `.env`。然后把 `.env.local` 中你需要的其他设置也移到 `.env`，例如 SMTP 或验证码的值，或某个 `SPECIVO_SSO_SECRET_*` 变量，因为现在没有任何东西会读取 `.env.local`。让 `.env` 保持私密，并在 `.env.local` 中不再有你需要的内容后删除它：
 
@@ -149,10 +149,10 @@ Docker Compose 不再内置 `SECRET_KEY`，并且只从 `.env` 读取设置；`.
 
     ```bash
     docker compose exec api sh -c 'printf %s "$SECRET_KEY" | sha256sum'
-    grep '^SECRET_KEY=' .env | cut -d= -f2- | tr -d '\n' | sha256sum
+    docker compose run --rm --no-deps -T --entrypoint sh api -c 'printf %s "$SECRET_KEY" | sha256sum'
     ```
 
-    哈希值相同：`.env` 中的就是正在使用的密钥。哈希值不同：部署栈运行的是另一个密钥（某个 shell 变量，或旧的默认密钥）。把你想保留的密钥放进 `.env`。
+    第一条命令询问正在运行的部署栈，第二条询问 Compose 现在从 `.env` 读到的是什么。哈希值相同：`.env` 中的就是正在使用的密钥。哈希值不同：部署栈运行的是另一个密钥（`.env.local` 中的、某个 shell 变量，或旧的默认密钥）。把你想保留的密钥放进 `.env`。
 
 用 `make dev-up` 从源码检出启动的安装不需要做任何事：开发部署栈自带密钥。
 

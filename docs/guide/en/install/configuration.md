@@ -86,7 +86,7 @@ one and put it in `.env`:
 
 ```bash
 # .env
-SECRET_KEY=a-long-random-string-you-generated
+SECRET_KEY=<the output of the command below>
 ```
 
 ```bash

@@ -85,7 +85,7 @@ def test_rerun_keeps_the_secret_key_in_use(configure, tmp_path):
 
 
 def test_key_only_in_a_leftover_env_local_is_carried_into_env(configure, tmp_path, capsys):
-    old_key = "k" * 64
+    old_key = "k1" + "0123456789abcdef" * 4
     (tmp_path / ".env.local").write_text(f"SECRET_KEY={old_key}\n")
 
     configure.main()
@@ -97,7 +97,7 @@ def test_key_only_in_a_leftover_env_local_is_carried_into_env(configure, tmp_pat
 
 
 @pytest.mark.parametrize(
-    "bad", ["", "short", "dev-insecure-key-change-me-in-production-please", "change-me-" + "x" * 40]
+    "bad", ["", "short", "dev-insecure-key-change-me-in-production-please", "change-me-" + "x" * 40, "a" * 64]
 )
 def test_unusable_existing_keys_are_replaced(configure, tmp_path, bad):
     (tmp_path / ".env").write_text(f"SECRET_KEY={bad}\n")
@@ -107,6 +107,25 @@ def test_unusable_existing_keys_are_replaced(configure, tmp_path, bad):
     key = _env_values(tmp_path / ".env")["SECRET_KEY"]
     assert key != bad
     assert len(key) == 128
+
+
+def test_two_different_keys_keep_the_one_make_up_used(configure, tmp_path, capsys):
+    key_env, key_local = "e" * 10 + "0123456789abcdef" * 4, "l" * 10 + "fedcba9876543210" * 4
+    (tmp_path / ".env").write_text(f"SECRET_KEY={key_env}\n")
+    (tmp_path / ".env.local").write_text(f"export SECRET_KEY='{key_local}'\n")
+
+    configure.main()
+
+    assert _env_values(tmp_path / ".env")["SECRET_KEY"] == key_local
+    out = capsys.readouterr().out
+    assert "hold different SECRET_KEY" in out
+    assert key_env not in out
+    assert key_local not in out
+
+
+def test_a_key_with_shell_characters_is_written_quoted(configure):
+    assert configure.quote_env_value("abc") == "abc"
+    assert configure.quote_env_value("a$b#c") == "'a$b#c'"
 
 
 def test_rerun_narrows_an_existing_readable_file(configure, tmp_path):

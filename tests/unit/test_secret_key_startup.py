@@ -24,7 +24,11 @@ PUBLIC_KEYS = [
     "dev-secret-key-minimum-32-bytes-for-hs256-signing",
     "change-me-generate-a-real-secret-key",
     "Change-Me-" + "x" * 40,
+    "a-long-random-string-you-generated",
+    "ci-test-secret-key-minimum-32-bytes-for-hs256",
+    "any-string-of-at-least-32-characters-long",
 ]
+DEV_KEY = "dev-secret-key-minimum-32-bytes-for-hs256-signing"
 
 
 @pytest.fixture(autouse=True)
@@ -69,24 +73,45 @@ def test_a_public_key_is_refused_and_not_echoed(key):
     with pytest.raises(ValidationError) as exc:
         _settings(secret_key=key)
     assert "placeholder" in str(exc.value)
-    assert key not in str(exc.value)
+    assert key.strip() not in str(exc.value)
 
 
-@pytest.mark.parametrize("key", PUBLIC_KEYS)
-def test_the_explicit_dev_mode_allows_a_public_key(key):
-    assert _settings(secret_key=key, allow_insecure_secret_key=True).secret_key == key
+@pytest.mark.parametrize("flag", [True, "1", "yes", "on"])
+def test_the_explicit_dev_mode_allows_the_shipped_dev_keys_only(flag, caplog):
+    with caplog.at_level("CRITICAL"):
+        assert _settings(secret_key=DEV_KEY, allow_insecure_secret_key=flag).secret_key == DEV_KEY
+    assert "ALLOW_INSECURE_SECRET_KEY" in caplog.text
+    assert DEV_KEY not in caplog.text
+    for other in ("change-me-generate-a-real-secret-key", "a-long-random-string-you-generated"):
+        with pytest.raises(ValidationError):
+            _settings(secret_key=other, allow_insecure_secret_key=flag)
 
 
 def test_the_dev_mode_comes_from_the_environment(monkeypatch):
-    monkeypatch.setenv("SECRET_KEY", PUBLIC_KEYS[1])
+    monkeypatch.setenv("SECRET_KEY", DEV_KEY)
     monkeypatch.setenv("ALLOW_INSECURE_SECRET_KEY", "true")
     values = {"database_url": "postgresql+asyncpg://u:p@localhost/db", "redis_url": "redis://localhost:6379/0"}
-    assert Settings(_env_file=None, **values).secret_key == PUBLIC_KEYS[1]
+    assert Settings(_env_file=None, **values).secret_key == DEV_KEY
+
+
+def test_the_key_is_not_in_the_settings_repr():
+    assert GOOD_KEY not in repr(_settings())
+
+
+def test_configure_and_config_agree_on_the_public_prefixes():
+    import importlib.util
+
+    from specivo.core.config import _PUBLIC_SECRET_KEY_PREFIXES
+
+    spec = importlib.util.spec_from_file_location("configure_sync_check", ROOT / "scripts" / "configure.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.PUBLIC_KEY_PREFIXES == _PUBLIC_SECRET_KEY_PREFIXES
 
 
 def test_debug_alone_does_not_allow_a_public_key():
     with pytest.raises(ValidationError):
-        _settings(secret_key=PUBLIC_KEYS[0], debug=True)
+        _settings(secret_key=DEV_KEY, debug=True)
 
 
 def test_a_short_key_is_refused_in_dev_mode_too():
@@ -118,6 +143,17 @@ def test_dev_overlay_sets_its_own_key_in_the_explicit_dev_mode():
         env = services[name]["environment"]
         assert is_public_secret_key(env["SECRET_KEY"]), name
         assert env["ALLOW_INSECURE_SECRET_KEY"] == "true", name
+
+
+def test_published_key_examples_in_the_repo_are_refused():
+    """A key literal in the docs or CI that people may copy must be one the app refuses."""
+    import re
+
+    paths = [ROOT / ".github/workflows/ci.yml", ROOT / "scripts/mcp_eval/README.md"]
+    paths += [ROOT / "docs/guide/en/install/configuration.md", ROOT / "docs/INSTALL.md", ROOT / "README.md"]
+    for path in paths:
+        for match in re.finditer(r"SECRET_KEY[:=]\s*([A-Za-z0-9._-]{32,})", path.read_text()):
+            assert is_public_secret_key(match.group(1)), (path.name, match.group(1)[:12])
 
 
 def test_no_example_file_ships_a_usable_key():

@@ -51,7 +51,7 @@ services:
     build: .
     image: specivo/specivo:dev
     ports:
-      - "${SPECIVO_DEV_PORT:-8000}:8000"
+      - "127.0.0.1:${SPECIVO_DEV_PORT:-8000}:8000"
     volumes:
       - ./specivo:/app/specivo
       - ./alembic:/app/alembic

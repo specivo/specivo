@@ -1,5 +1,6 @@
 """Application configuration via pydantic-settings."""
 
+import logging
 import re
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -76,7 +77,23 @@ SSO_MAX_CLOCK_SKEW_SECONDS = 300
 # Keys that ship in the repository, the compose files, the examples or the
 # test suites. Anyone can read them, so a stack that signs tokens with one of
 # them is open to forged sign-ins. Matched on the lower-cased value.
-_PUBLIC_SECRET_KEY_PREFIXES = ("dev-insecure", "dev-secret-key", "change-me", "changeme")
+_PUBLIC_SECRET_KEY_PREFIXES = (
+    "dev-insecure",
+    "dev-secret-key",
+    "change-me",
+    "changeme",
+    "ci-test-secret",
+    "a-long-random-string",
+    "any-string-of-at-least",
+)
+# The only public keys ``allow_insecure_secret_key`` lets through: the ones the
+# dev overlay and the test suites use. Any other placeholder stays refused.
+DEV_SECRET_KEYS = frozenset(
+    {
+        "dev-secret-key-minimum-32-bytes-for-hs256-signing",
+        "ci-test-secret-key-minimum-32-bytes-for-hs256",
+    }
+)
 
 
 def is_public_secret_key(value: str) -> bool:
@@ -95,7 +112,7 @@ class Settings(BaseSettings):
     )
 
     # Database — no defaults, MUST be set via .env or the environment
-    database_url: str
+    database_url: str = Field(repr=False)
 
     # Redis — no default, MUST be set via .env or the environment
     redis_url: str
@@ -106,7 +123,7 @@ class Settings(BaseSettings):
     # the key that encrypts stored secrets. Known public keys are refused unless
     # ``allow_insecure_secret_key`` is set, which only the dev overlay and the
     # test suites do.
-    secret_key: str
+    secret_key: str = Field(repr=False)
     allow_insecure_secret_key: bool = False
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
@@ -173,7 +190,7 @@ class Settings(BaseSettings):
     smtp_host: str = "localhost"
     smtp_port: int = 587
     smtp_user: str = ""
-    smtp_password: str = ""
+    smtp_password: str = Field(default="", repr=False)
     smtp_from: str = "noreply@specivo.dev"
     smtp_tls: bool = True
     # Domain in the Message-ID and List-Id of outgoing mail. Empty: the
@@ -181,7 +198,7 @@ class Settings(BaseSettings):
     smtp_message_id_domain: str = ""
 
     # Kill switch — emergency token for mobile/unauthenticated kill
-    kill_token: str = ""
+    kill_token: str = Field(default="", repr=False)
 
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.
@@ -440,7 +457,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def refuse_public_secret_key(self) -> Settings:
-        if not self.allow_insecure_secret_key and is_public_secret_key(self.secret_key):
+        if is_public_secret_key(self.secret_key):
+            if self.allow_insecure_secret_key and self.secret_key.strip() in DEV_SECRET_KEYS:
+                logging.getLogger(__name__).critical(
+                    "ALLOW_INSECURE_SECRET_KEY is set: running with a public development SECRET_KEY. "
+                    "Never do this on a stack other people can reach."
+                )
+                return self
             raise ValueError(
                 "SECRET_KEY is a placeholder or a key published in the source code. "
                 "Run 'make configure', or set a unique value in .env "

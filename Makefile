@@ -12,6 +12,9 @@
 # passes it to the containers, and the app reads it when run from a checkout.
 -include .env
 export
+# Make keeps quotes and cuts at '#', so it could export a different key than compose
+# reads from .env. Compose and the app read SECRET_KEY from .env themselves.
+unexport SECRET_KEY
 
 ifneq ($(wildcard .env.local),)
 $(warning .env.local is no longer read. Move its lines into .env and remove the file; see "Upgrading to 0.16.0" in the upgrade guide.)

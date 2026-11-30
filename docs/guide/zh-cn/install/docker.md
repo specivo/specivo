@@ -11,7 +11,7 @@ description: 用 Docker 安装 Specivo：克隆仓库、运行 docker compose up
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-(umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)
 docker compose up -d
 ```
 

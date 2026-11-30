@@ -191,7 +191,9 @@ In the directory that holds `docker-compose.yml`, run these steps:
     ```
 
     A `1` on the first line: the key is in `.env`, and nothing more is needed for it. If the
-    second command reports a `1` as well, the stack used the key in `.env`: leave that one.
+    second command reports a `1` as well, the two files hold a key each. `make up` used the one in
+    `.env.local`, and a plain `docker compose` the one in `.env`; compare the hashes below to find
+    out which one the running stack uses, and keep that one in `.env`.
 
 2. **Move it, if it only lives in `.env.local`.** Copy the whole `SECRET_KEY=...` line into `.env`
    with a text editor. Then move every other setting you need from `.env.local` into `.env` too, for
@@ -217,11 +219,12 @@ In the directory that holds `docker-compose.yml`, run these steps:
 
     ```bash
     docker compose exec api sh -c 'printf %s "$SECRET_KEY" | sha256sum'
-    grep '^SECRET_KEY=' .env | cut -d= -f2- | tr -d '\n' | sha256sum
+    docker compose run --rm --no-deps -T --entrypoint sh api -c 'printf %s "$SECRET_KEY" | sha256sum'
     ```
 
+    The first command asks the running stack, the second asks what Compose now reads from `.env`.
     Equal hashes: `.env` holds the key in use. Different hashes: the stack runs with another key
-    (a shell variable, or the old default). Put the key you want to keep in `.env`.
+    (`.env.local`, a shell variable, or the old default). Put the key you want to keep in `.env`.
 
 Installs started from a source checkout with `make dev-up` need nothing: the development stack
 carries its own key.

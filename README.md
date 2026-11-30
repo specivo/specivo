@@ -83,7 +83,7 @@ Specivo fixes this by letting agents work inside the tracker, not outside it. Us
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-(umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)   # a unique SECRET_KEY, in .env
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)   # a unique SECRET_KEY, in .env
 docker compose up -d
 ```
 

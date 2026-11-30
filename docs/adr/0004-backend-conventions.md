@@ -797,7 +797,7 @@ class Settings(BaseSettings):
 
 Accessed via `get_settings()` which is `@lru_cache`-decorated (singleton). Tests call `get_settings.cache_clear()` after overriding env vars.
 
-Validation rules are strict: `secret_key` must be at least 32 bytes and not a placeholder or a key published in the source (`ALLOW_INSECURE_SECRET_KEY=true`, set by the dev overlay and the test suites only, lifts the second rule); settings live in one `.env` file (there is no `.env.local`); `cors_origins` with `"*"` and `cors_allow_credentials=True` is rejected; `search_fts_language` is validated against a frozen set of allowed PostgreSQL FTS languages.
+Validation rules are strict: `secret_key` must be at least 32 bytes and not a placeholder or a key published in the source (`ALLOW_INSECURE_SECRET_KEY=true`, set by the dev overlay and the test suites only, lets only the shipped development and CI keys through); settings live in one `.env` file (there is no `.env.local`); `cors_origins` with `"*"` and `cors_allow_credentials=True` is rejected; `search_fts_language` is validated against a frozen set of allowed PostgreSQL FTS languages.
 
 Comma-separated list fields (`cors_origins`, `allowed_hosts`) have `mode="before"` validators that split strings.
 

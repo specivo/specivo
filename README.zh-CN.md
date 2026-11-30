@@ -60,7 +60,7 @@ Specivo 的解法是让智能体在追踪系统内部工作，而不是游离在
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-(umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)   # a unique SECRET_KEY, in .env
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)   # a unique SECRET_KEY, in .env
 docker compose up -d
 ```
 

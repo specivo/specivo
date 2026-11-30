@@ -13,7 +13,7 @@ Docker Hub (or from the GitHub Container Registry, see below), so there is nothi
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-(umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)
 docker compose up -d
 ```
 

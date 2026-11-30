@@ -16,6 +16,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -82,8 +83,17 @@ def write_private(path: Path, content: str) -> None:
 
 # SECRET_KEY values that are placeholders or published in the source; the app
 # refuses them (see ``is_public_secret_key`` in specivo/core/config.py).
-PUBLIC_KEY_PREFIXES = ("dev-insecure", "dev-secret-key", "change-me", "changeme")
+PUBLIC_KEY_PREFIXES = (
+    "dev-insecure",
+    "dev-secret-key",
+    "change-me",
+    "changeme",
+    "ci-test-secret",
+    "a-long-random-string",
+    "any-string-of-at-least",
+)
 MIN_SECRET_KEY_BYTES = 32
+MIN_DISTINCT_KEY_CHARS = 8
 
 
 def read_env_value(path: Path, key: str) -> str:
@@ -95,7 +105,7 @@ def read_env_value(path: Path, key: str) -> str:
     value = ""
     for line in lines:
         name, sep, rest = line.partition("=")
-        if sep and name.strip() == key:
+        if sep and name.strip().removeprefix("export ").strip() == key:
             value = rest.strip().strip("\"'")
     return value
 
@@ -108,9 +118,41 @@ def existing_secret_key(*paths: Path) -> str:
     """
     for path in paths:
         value = read_env_value(path, "SECRET_KEY")
-        if len(value.encode()) >= MIN_SECRET_KEY_BYTES and not value.lower().startswith(PUBLIC_KEY_PREFIXES):
+        if is_usable_secret_key(value):
             return value
     return ""
+
+
+def is_usable_secret_key(value: str) -> bool:
+    """True for a value worth keeping: long enough, not a placeholder, not a repeated character."""
+    return (
+        len(value.encode()) >= MIN_SECRET_KEY_BYTES
+        and not value.lower().startswith(PUBLIC_KEY_PREFIXES)
+        and len(set(value)) >= MIN_DISTINCT_KEY_CHARS
+    )
+
+
+def quote_env_value(value: str) -> str:
+    """Quote a value for .env when it holds characters compose would read differently."""
+    if re.fullmatch(r"[A-Za-z0-9_.,:/@+=-]+", value):
+        return value
+    return "'" + value.replace("'", "") + "'"
+
+
+def choose_secret_key(env_path: Path, legacy_env_local_path: Path) -> str:
+    """Return the SECRET_KEY already in use, or "" when a new one must be generated."""
+    # Before 0.16.0 `make up` used the key in .env.local over the one in .env, and a plain
+    # `docker compose` used .env. When both hold a different usable key, keep the .env.local
+    # one (the documented way to start) and say so.
+    key_in_env = existing_secret_key(env_path)
+    key_in_env_local = existing_secret_key(legacy_env_local_path)
+    if key_in_env and key_in_env_local and key_in_env != key_in_env_local:
+        print(
+            "\n  Warning: .env and .env.local hold different SECRET_KEY values. Keeping the one in "
+            ".env.local, which `make up` used. If the stack was started with plain `docker compose`, "
+            "compare hashes first: see 'SECRET_KEY now lives in .env' in the upgrade guide."
+        )
+    return key_in_env_local or key_in_env
 
 
 def create_data_dirs(data_dir: Path) -> None:
@@ -185,7 +227,7 @@ def main() -> None:  # noqa: PLR0915
     data_dir = Path(data_dir_str)
 
     # ---- Secret key: keep the one in use, otherwise generate one ----
-    secret_key = existing_secret_key(env_path, legacy_env_local_path)
+    secret_key = choose_secret_key(env_path, legacy_env_local_path)
     kept_secret_key = bool(secret_key)
     if not secret_key:
         secret_key = secrets.token_hex(64)
@@ -233,7 +275,7 @@ SPECIVO_VERSION=latest
 # Keep it private and never change it on a running install: a new key signs
 # everyone out and makes stored secrets (single sign-on client secrets and the
 # like) unreadable. Back it up with the database.
-SECRET_KEY={secret_key}
+SECRET_KEY={quote_env_value(secret_key)}
 
 # Database
 DATABASE_URL={database_url}
