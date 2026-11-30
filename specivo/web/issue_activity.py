@@ -56,4 +56,6 @@ async def activity_window(db: AsyncSession, user: User, issue: Issue, activity_p
         "activity_total": page.total,
         "activity_per_page_options": ACTIVITY_PER_PAGE_OPTIONS,
         "newest_journal_at": page.newest_at,
+        # The live indicator compares against it after a reconnect (live-issue.js).
+        "newest_journal_id": page.newest_id,
     }

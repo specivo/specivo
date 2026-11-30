@@ -10,7 +10,7 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import Select, and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import aliased, joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import NotFoundError, ValidationError
@@ -117,6 +117,24 @@ class JournalPage(NamedTuple):
     page: int
     total_pages: int
     newest_at: datetime | None
+    newest_id: int | None = None
+
+
+class IssueLiveState(NamedTuple):
+    """What changed on an issue since a reader's page was rendered (see ``JournalService.live_state``)."""
+
+    lock_version: int
+    newest_journal_id: int | None
+    new_journal_ids: list[int]
+    new_journals: int
+    fields_changed: bool
+
+
+# Journal detail kinds that are history entries only: no field the issue page shows changed.
+# The live indicator's ``issue.updated`` handling skips the same kinds (``live-issue.js``).
+HISTORY_ONLY_DETAILS = (ATTACHMENT_DETAIL, "relation")
+# At most this many new journal ids in a live state; ``new_journals`` still counts them all.
+LIVE_STATE_MAX_IDS = 100
 
 
 def _pages(total: int, per_page: int) -> int:
@@ -768,7 +786,9 @@ class JournalService:
         rows.
         """
         base = self._issue_journals_stmt(issue_id, include_private, own_private_of).add_columns(
-            func.count().over().label("total"), func.max(Journal.created_at).over().label("newest")
+            func.count().over().label("total"),
+            func.max(Journal.created_at).over().label("newest"),
+            func.max(Journal.id).over().label("newest_id"),
         )
         if page is not None:
             rows = (
@@ -780,7 +800,9 @@ class JournalService:
             ).all()
             if rows:
                 total = int(rows[0].total)
-                return JournalPage([row[0] for row in rows], total, page, _pages(total, per_page), rows[0].newest)
+                return JournalPage(
+                    [row[0] for row in rows], total, page, _pages(total, per_page), rows[0].newest, rows[0].newest_id
+                )
         rows = (
             await session.execute(base.order_by(Journal.created_at.desc(), Journal.id.desc()).limit(per_page))
         ).all()
@@ -789,7 +811,88 @@ class JournalService:
         on_last = total - (pages - 1) * per_page
         journals = [row[0] for row in rows[:on_last]]
         journals.reverse()
-        return JournalPage(journals, total, pages, pages, rows[0].newest if rows else None)
+        return JournalPage(
+            journals,
+            total,
+            pages,
+            pages,
+            rows[0].newest if rows else None,
+            rows[0].newest_id if rows else None,
+        )
+
+    async def live_state(
+        self, session: AsyncSession, issue: Issue, user: User, *, since: int, lock_version: int | None
+    ) -> IssueLiveState:
+        """What changed on *issue* for *user* since their page showed journal *since* and *lock_version*.
+
+        For the issue page's live indicator after a reconnect, when events may
+        have been missed. It reports what those events would have reported,
+        and nothing the page could not show the reader:
+
+        - ``new_journal_ids`` / ``new_journals``: entries newer than *since*
+          that *user* may read (private notes as on the page) and did not
+          write themselves; the ids are capped at :data:`LIVE_STATE_MAX_IDS`.
+        - ``fields_changed``: an entry newer than *since* by someone else
+          changed a field or the description (not only files or relations),
+          as ``issue.updated`` reports it to every reader of the issue,
+          private note or not; or the issue's ``lock_version`` is no longer
+          *lock_version* and no field change at all (the reader's own
+          included) is newer than *since*: a change that left no history,
+          such as a parent's dates following its sub-issues.
+        - ``newest_journal_id``: the newest entry *user* may read.
+
+        Only field changes, which every reader of the issue is told about,
+        explain a new ``lock_version`` (comments, files and relations do not
+        touch the issue row). So the answer reveals nothing about entries
+        *user* may not read, whatever *since* and *lock_version* the caller
+        makes up. The caller has checked that *user* may see the issue. Two
+        queries (plus the private notes permission), whatever the history's
+        length.
+        """
+        readable = await self.readable_clause(session, user, issue.project_id)
+
+        def field_changes(by_others: bool) -> Any:
+            # Its own alias: a subquery on Journal itself would be correlated to the outer rows.
+            entry = aliased(Journal)
+            stmt = (
+                select(JournalDetail.id)
+                .join(entry, entry.id == JournalDetail.journal_id)
+                .where(
+                    entry.issue_id == issue.id,
+                    entry.id > since,
+                    JournalDetail.property.not_in(HISTORY_ONLY_DETAILS),
+                )
+            )
+            if by_others:
+                stmt = stmt.where(entry.user_id != user.id)
+            return stmt.exists()
+
+        summary = (
+            await session.execute(
+                select(
+                    select(func.max(Journal.id)).where(Journal.issue_id == issue.id, readable).scalar_subquery(),
+                    field_changes(by_others=True),
+                    field_changes(by_others=False),
+                )
+            )
+        ).one()
+        newest_id, by_others, any_field_change = summary
+        rows = (
+            await session.execute(
+                select(Journal.id, func.count().over().label("total"))
+                .where(Journal.issue_id == issue.id, Journal.id > since, Journal.user_id != user.id, readable)
+                .order_by(Journal.id.asc())
+                .limit(LIVE_STATE_MAX_IDS)
+            )
+        ).all()
+        unexplained = lock_version is not None and lock_version != issue.lock_version and not any_field_change
+        return IssueLiveState(
+            lock_version=issue.lock_version,
+            newest_journal_id=newest_id,
+            new_journal_ids=[row.id for row in rows],
+            new_journals=int(rows[0].total) if rows else 0,
+            fields_changed=bool(by_others) or unexplained,
+        )
 
     async def list_for_issue(
         self,

@@ -20,7 +20,13 @@
 //   from the project it went to (the event names the new key) also offers a
 //   reload, which the old key's redirect resolves.
 // - after a reconnect or a server resync, when events may have been missed,
-//   shows the pill without a count ("There may be new updates. Show").
+//   asks the server once what changed since the activity block was rendered
+//   (GET /api/v1/issues/KEY/live-state/, with the newest history entry and
+//   the lock_version the block carries in [data-live-baseline]). Nothing
+//   changed: nothing shows. New entries by someone else: the pill, counted.
+//   A field changed: the banner. Resyncs close together make one request;
+//   if it fails, the pill shows without a count ("There may be new
+//   updates. Show"), as it did before the check existed.
 //
 // The reader's own changes (actor_id), in this tab or another, show nothing.
 // Events are thin (ids and field names) and reach only readers who may see
@@ -48,6 +54,8 @@ import { askConfirm } from '../modules/confirm-dialog';
 
 /** `changed` entries that are history entries only: no field the page shows changed. */
 var HISTORY_ONLY = ['attachment', 'relation'];
+/** Resyncs this close together (a reconnect, then the server's resync) make one request. */
+export var CHECK_DEBOUNCE_MS = 500;
 /** Input types that never hold anything the reader typed. */
 var SKIPPED_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
 /** Server refusals of the subscription that mean the reader may no longer see the issue. */
@@ -129,6 +137,39 @@ export function hasUnsavedInput(scope, edited) {
     return found;
 }
 
+/**
+ * What the page rendered: {journal, lock} from the activity block's
+ * [data-live-baseline] under *root*, or null when there is none to compare.
+ */
+export function readBaseline(root) {
+    var mark = root && root.querySelector('#issue-activity [data-live-baseline]');
+    if (!mark) return null;
+    var journal = parseInt(mark.getAttribute('data-journal-id'), 10);
+    var lock = parseInt(mark.getAttribute('data-lock-version'), 10);
+    if (isNaN(journal)) return null;
+    return {journal: journal, lock: isNaN(lock) ? null : lock};
+}
+
+/**
+ * What a live-state reply means for the page: {ids, extra, changed}.
+ * *ids* are the new entries' ids above *floor* (the newest entry the
+ * activity shows now, which a reload of the activity may have moved past
+ * the one the request named) that *known* does not hold yet; *extra* the
+ * entries the reply counted but did not list (more than it lists), only
+ * when the activity was not reloaded meanwhile; *changed* whether a field
+ * changed. Null for a reply that is not one.
+ */
+export function readLiveState(reply, floor, sentFloor, known) {
+    if (!reply || !Array.isArray(reply.new_journal_ids) || typeof reply.new_journals !== 'number') return null;
+    var ids = [];
+    reply.new_journal_ids.forEach(function (id) {
+        var key = String(id);
+        if (Number(id) > floor && !known.has(key) && ids.indexOf(key) < 0) ids.push(key);
+    });
+    var extra = floor === sentFloor ? Math.max(0, reply.new_journals - reply.new_journal_ids.length) : 0;
+    return {ids: ids, extra: extra, changed: reply.fields_changed === true};
+}
+
 export function liveIssue() {
     return {
         liveI18n: {},
@@ -148,6 +189,9 @@ export function liveIssue() {
         _offs: [],
         _sayTimer: null,
         _said: [],
+        _liveCheckTimer: null,
+        _liveChecking: false,   // a live-state request is in flight
+        _liveCheckAgain: false, // a resync came while it was: ask once more after it
 
         init() {
             var el = this.$el;
@@ -189,6 +233,8 @@ export function liveIssue() {
 
         destroy() {
             clearTimeout(this._sayTimer);
+            clearTimeout(this._liveCheckTimer);
+            this._liveCheckTimer = null;
             this._offs.forEach(function (off) { off(); });
             this._offs = [];
         },
@@ -229,6 +275,77 @@ export function liveIssue() {
         },
 
         onResync() {
+            if (this.liveGone) return;
+            this.liveScheduleCheck();
+        },
+
+        // -- the check after a reconnect -------------------------------------
+
+        liveScheduleCheck() {
+            var self = this;
+            clearTimeout(this._liveCheckTimer);
+            this._liveCheckTimer = setTimeout(function () {
+                self._liveCheckTimer = null;
+                self.liveCheck();
+            }, CHECK_DEBOUNCE_MS);
+        },
+
+        /** One request: what changed since the activity block was rendered. */
+        async liveCheck() {
+            if (this.liveGone) return;
+            if (this._liveChecking) {
+                this._liveCheckAgain = true;
+                return;
+            }
+            var sent = readBaseline(this._root);
+            var key = this._topic.slice(this._topic.indexOf(':') + 1);
+            if (!sent || !key || typeof window.spFetch !== 'function') {
+                this.liveCheckFailed();
+                return;
+            }
+            var query = '?since=' + sent.journal + (sent.lock === null ? '' : '&lock_version=' + sent.lock);
+            this._liveChecking = true;
+            try {
+                var resp = await window.spFetch('/api/v1/issues/' + encodeURIComponent(key) + '/live-state/' + query, {
+                    credentials: 'same-origin',
+                    headers: {Accept: 'application/json'},
+                });
+                if (!resp.ok) throw new Error('live state ' + resp.status);
+                this.liveApplyState(await resp.json(), sent);
+            } catch (_e) {
+                this.liveCheckFailed();
+            } finally {
+                this._liveChecking = false;
+                if (this._liveCheckAgain) {
+                    this._liveCheckAgain = false;
+                    this.liveScheduleCheck();
+                }
+            }
+        },
+
+        liveApplyState(reply, sent) {
+            if (this.liveGone) return;
+            var now = readBaseline(this._root) || sent;
+            var what = readLiveState(reply, Math.max(now.journal, sent.journal), sent.journal, this._journals);
+            if (!what) {
+                this.liveCheckFailed();
+                return;
+            }
+            if (what.changed && !this.liveChanged) {
+                this.liveChanged = true;
+                this.say(this.bannerText('[data-testid="live-issue-changed"]'));
+            }
+            var self = this;
+            what.ids.forEach(function (id) { self._journals.add(id); });
+            var added = what.ids.length + what.extra;
+            if (added > 0) {
+                this.liveCount += added;
+                this.showPill();
+            }
+        },
+
+        /** The check could not tell: say there may be news, as before it existed. */
+        liveCheckFailed() {
             if (this.liveGone) return;
             this.liveUncertain = true;
             this.showPill();

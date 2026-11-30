@@ -44,7 +44,10 @@ When someone else comments on the issue you have open, or adds a history entry:
 - A pill **N new updates. Show** appears on the row of tabs. Click it to open the **Activity** tab and
   load the new entries. The page does not scroll, and your comment box keeps its text and files.
 - If you are typing a reply, or editing a comment in the activity, Specivo asks before it replaces it.
-- After a reconnect, the pill reads **There may be new updates. Show**.
+- After a reconnect, for example when you come back to a tab you left in the background, the page
+  checks what changed while it was away. If nothing changed, nothing shows. Comments and history
+  entries by others show the pill with their number, and a changed field shows the banner below. If
+  the check cannot be made, the pill reads **There may be new updates. Show**.
 
 When someone changes a field or the description, a banner at the top says **This issue was changed
 by someone else. Reload to see the latest version.** Click **Reload** to get the current version. If

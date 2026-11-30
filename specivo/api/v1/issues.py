@@ -42,6 +42,7 @@ from specivo.schemas.common import IdName, PaginatedResponse
 from specivo.schemas.issue import (
     IssueCreate,
     IssueListResponse,
+    IssueLiveStateOut,
     IssueMove,
     IssueOut,
     IssueUpdate,
@@ -710,6 +711,42 @@ async def get_issue_development(
     if not await check_permission(current_user, issue.project_id, Permission.VIEW_ISSUES, db):
         raise NotFoundError(f"Issue {issue_ref} not found")
     return await development_for_issue(db, issue.id, kinds=kinds, offset=offset, limit=limit)
+
+
+# Journal and issue ids are int4 columns.
+_MAX_ID = 2**31 - 1
+
+
+@router.get("/issues/{issue_ref}/live-state/", response_model=IssueLiveStateOut)
+async def get_issue_live_state(
+    issue_ref: str,
+    response: Response,
+    since: int = Query(0, ge=0, le=_MAX_ID, description="The newest history entry the page shows (0 for none)."),
+    lock_version: int | None = Query(
+        None, ge=0, le=_MAX_ID, description="The issue's lock_version when the page was rendered."
+    ),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> IssueLiveStateOut:
+    """What changed on the issue since a page showed history entry ``since`` and ``lock_version``.
+
+    The issue page asks once after its live updates reconnect, when events
+    may have been missed, and shows the "new updates" pill or the "changed"
+    banner only if something did change. The answer holds numbers and ids,
+    no content: the history entries newer than ``since`` that the caller may
+    read (private notes as on the page) and did not write, whether someone
+    else changed a field or the description, and the newest entry the
+    caller may read.
+
+    Needs ``view_issues`` and an issue the caller may see; anything else is 404.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    if not await check_permission(current_user, issue.project_id, Permission.VIEW_ISSUES, db):
+        raise NotFoundError(f"Issue {issue_ref} not found")
+    state = await _journal_service.live_state(db, issue, current_user, since=since, lock_version=lock_version)
+    # The answer is only true now.
+    response.headers["Cache-Control"] = "no-store"
+    return IssueLiveStateOut(**state._asdict())
 
 
 @router.get(
