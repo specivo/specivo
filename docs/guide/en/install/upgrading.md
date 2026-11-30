@@ -177,12 +177,14 @@ caches. Pull the new image, drop the old volume, and start again:
 docker compose pull
 docker compose stop redis
 docker compose rm -f redis
-rm -rf "${SPECIVO_DATA_DIR:-./specivo-data}/redis"
+docker compose run --rm --no-deps --entrypoint sh redis -c 'rm -rf /data/*'
 docker compose up -d
 ```
 
-Background tasks still waiting in the queue are dropped, and sessions end, so users sign in again
-after the upgrade and MCP agents start a new session. Nothing else is lost.
+Background tasks still waiting in the queue are dropped. Web sign-ins are kept, because they are stored
+in the database. MCP agents start a new session. For up to 15 minutes after the upgrade, a sign-out
+or session revocation made just before it may not apply, until the access token expires. Upgrade in
+a quiet window if that matters to you.
 
 If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it. This release changes only
 the bundled server.
