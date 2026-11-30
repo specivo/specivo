@@ -16,7 +16,7 @@ cd specivo
 docker compose up -d
 ```
 
-`docker compose up -d` pulls `specivo/specivo:latest` (and the Postgres, Redis, and nginx images),
+`docker compose up -d` pulls `specivo/specivo:latest` (and the Postgres, Valkey, and nginx images),
 then starts every service in the background. The first run takes a moment while images download.
 
 !!! tip "Docker Hub blocked or slow?"
@@ -28,7 +28,7 @@ then starts every service in the background. The first run takes a moment while 
     SPECIVO_IMAGE=ghcr.io/specivo/specivo
     ```
 
-    It needs no GitHub account. The Postgres, Redis and nginx images still come from Docker Hub;
+    It needs no GitHub account. The Postgres, Valkey and nginx images still come from Docker Hub;
     use a registry mirror for those if Docker Hub is unreachable.
 
 You can watch it come up:

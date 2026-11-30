@@ -114,7 +114,7 @@ docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply
 
 ### 运行时版本 {#runtime-versions}
 
-镜像现在运行 Python 3.14，构建时使用 Node 24，内置的 Redis 为 `redis:8-alpine`。`docker compose pull && docker compose up -d` 会处理好这两项，你不需要做任何改动。如果你从源码运行 Specivo，需要 Python 3.14 或更高版本。外部 Redis 可以保持不变。
+镜像现在运行 Python 3.14，构建时使用 Node 24，内置的缓存服务器为 `valkey/valkey:9-alpine`（Valkey 9，取代 Redis 8）。`docker compose pull && docker compose up -d` 会处理好这两项，你不需要做任何改动。如果你从源码运行 Specivo，需要 Python 3.14 或更高版本。外部 Redis 可以保持不变。
 
 ## 升级到 0.13.0 {#upgrading-to-0130}
 
@@ -225,7 +225,7 @@ python -m specivo.cli.import_data --source bundle --path /data/exports/redmine -
 - 执行 `docker compose up -d` 之前先停掉应用容器，做法见[拉取并重启](#2-pull-and-restart)：旧的 `celery-worker`、`celery-embeddings` 或 `celery-beat` 容器还在运行时，不能运行 `init-data`。
 - 它不会进入已经属于应用的目录。如果它报告某个这样的目录中含有属于 root 的文件，请停掉所有应用容器，然后执行 `docker compose run --rm init-data fix-permissions --all`。
 
-- 数据目录本身仍归 root（或你自己）所有，`logs/`、`postgresql/`、`redis/` 和 `logs/nginx/` 也是如此：应用无法修改数据目录顶层的条目。
+- 数据目录本身仍归 root（或你自己）所有，`logs/`、`postgresql/`、`valkey/` 和 `logs/nginx/` 也是如此：应用无法修改数据目录顶层的条目。
 - 应用的日志文件从 `logs/specivo.log` 移到了 `logs/app/specivo.log`。旧文件留在原处，不再需要时自行删除。
 - 如果某个应用目录是符号链接、位于另一个文件系统上，或者属于其他用户，`init-data` 不会改动它，只会记录一条警告。请把目标挂载到该路径，不要用符号链接；或者自己对它执行 `sudo chown -R 10001:10001`。
 - 如果你维护自己的 Compose 文件，请添加 `init-data` 服务并让 `api` 依赖它；或者在启动新镜像之前自己准备好这些目录：`cd <SPECIVO_DATA_DIR> && sudo mkdir -p attachments avatars models state logs/app`，然后 `sudo chown -R 10001:10001 attachments avatars models state logs/app`。否则 api 会在启动时记录一条警告，上传也会失败。

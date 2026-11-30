@@ -51,7 +51,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
 | `DATABASE_URL` | `postgresql+asyncpg://specivo:specivo@db:5432/specivo`. Point it at an external database to use your own. |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Credentials for the bundled Postgres. |
-| `REDIS_URL` | `redis://redis:6379/0`. Point it at an external Redis if you prefer. |
+| `REDIS_URL` | `redis://valkey:6379/0`. Point it at an external Redis if you prefer. |
 | `APP_URL` | The public address of Specivo, for example `https://specivo.example.com`. Links in emails, repository webhook URLs and [single sign-on](single-sign-on/index.md) addresses are built from it. See [Public address (`APP_URL`)](#public-address-app_url). |
 | `STEALTH_PREFIX` | A secret path the whole instance is served under, for example `/x7k2-tracker`. Unset by default. See [Path prefix (`STEALTH_PREFIX`)](#path-prefix-stealth_prefix). |
 | `SECRET_KEY` | Signs sessions and tokens. **Must** be a strong, unique value in production. Keep in `.env.local`. |
@@ -89,7 +89,7 @@ docker compose up -d
 
 ## External database and Redis
 
-The bundled `db` and `redis` services are convenient but optional. To use managed services instead,
+The bundled `db` and `valkey` services are convenient but optional. To use managed services instead,
 point the URLs at them:
 
 ```bash
@@ -102,7 +102,7 @@ Your PostgreSQL must have the **pgvector** extension available, since search rel
 pgvector **0.8 or later**: semantic search only uses its vector index with 0.8's iterative index
 scans, and compares every embedding on older releases (the bundled `pgvector/pgvector:pg18` image
 ships 0.8). Once you
-point the URLs elsewhere, you can remove the `db` and `redis` services from `docker-compose.yml` —
+point the URLs elsewhere, you can remove the `db` and `valkey` services from `docker-compose.yml` —
 they are declared as optional dependencies, so the app starts without them.
 
 It also needs the **pg_trgm** extension, which the similar issue suggestions use, and

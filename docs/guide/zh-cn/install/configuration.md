@@ -43,7 +43,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | 镜像的拉取来源。默认 `specivo/specivo`（Docker Hub）。设为 `ghcr.io/specivo/specivo` 可从 GitHub Container Registry 拉取同一镜像，适用于 Docker Hub 无法访问等情况。 |
 | `DATABASE_URL` | `postgresql+asyncpg://specivo:specivo@db:5432/specivo`。要使用自己的数据库，把它指向外部数据库。 |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | 内置 Postgres 的凭据。 |
-| `REDIS_URL` | `redis://redis:6379/0`。也可以指向外部 Redis。 |
+| `REDIS_URL` | `redis://valkey:6379/0`。也可以指向外部 Redis。 |
 | `APP_URL` | Specivo 的公开地址，例如 `https://specivo.example.com`。邮件中的链接、仓库 webhook URL 和[单点登录（SSO）](single-sign-on/index.md)地址都由它生成。参见[公开地址（`APP_URL`）](#public-address-app_url)。 |
 | `STEALTH_PREFIX` | 一个保密路径，整个实例都在该路径下提供服务，例如 `/x7k2-tracker`。默认未设置。参见[路径前缀（`STEALTH_PREFIX`）](#path-prefix-stealth_prefix)。 |
 | `SECRET_KEY` | 用于签名会话和令牌。生产环境中**必须**使用唯一的强随机值。放在 `.env.local` 中。 |
@@ -79,7 +79,7 @@ docker compose up -d
 
 ## 外部数据库与 Redis {#external-database-and-redis}
 
-内置的 `db` 和 `redis` 服务用起来方便，但不是必需的。要改用托管服务，把相应的 URL 指向它们：
+内置的 `db` 和 `valkey` 服务用起来方便，但不是必需的。要改用托管服务，把相应的 URL 指向它们：
 
 ```bash
 # .env

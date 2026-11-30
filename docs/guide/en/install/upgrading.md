@@ -165,21 +165,41 @@ administrator set by hand are never touched. See [AI model prices](ai-model-pric
 
 ### The bundled cache server is now Valkey
 
-The bundled Redis-protocol server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
+The bundled cache server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
 instead of Redis 8. Valkey is a BSD-3-licensed fork of Redis that speaks the same protocol, so
-Specivo and `REDIS_URL` work as before. Nothing in your `.env` needs to change.
+Specivo works as before. The bundled service is also renamed: it is called `valkey` in
+`docker-compose.yml`, not `redis`, and the default `REDIS_URL` is now `redis://valkey:6379/0`.
 
-Valkey does not load the Redis data in the bundled volume, so start from an empty volume. That data
-is temporary only: background tasks waiting in the queue, rate-limit counters, login sessions and
-caches. Pull the new image, drop the old volume, and start again:
+If your `.env` sets `REDIS_URL` to the bundled server, change the host from `redis` to `valkey`:
 
 ```bash
-docker compose pull
+# .env, before
+REDIS_URL=redis://redis:6379/0
+# .env, after
+REDIS_URL=redis://valkey:6379/0
+```
+
+Valkey does not load the Redis data in the bundled volume, so start from an empty volume. That data
+is temporary only: background tasks waiting in the queue, rate-limit counters, MCP agent sessions and
+caches. Remove the old container and its data while the old `docker-compose.yml` is still in place,
+because the `redis` service does not exist in the new file:
+
+```bash
 docker compose stop redis
 docker compose rm -f redis
 docker compose run --rm --no-deps --entrypoint sh redis -c 'rm -rf /data/*'
+```
+
+Then update `docker-compose.yml` and `.env`, pull the new image and start:
+
+```bash
+docker compose pull
 docker compose up -d
 ```
+
+The old `specivo-data/redis/` directory is not used any more and can be deleted. If you already
+updated `docker-compose.yml` before removing the old container, find it with `docker ps -a`, remove
+it with `docker rm -f`, and delete `specivo-data/redis/` as well.
 
 Background tasks still waiting in the queue are dropped. Web sign-ins are kept, because they are stored
 in the database. MCP agents start a new session. For up to 15 minutes after the upgrade, a sign-out
@@ -193,7 +213,7 @@ the bundled server.
 
 The image now runs Python 3.14 on Node 24 at build time, and the bundled cache server is Valkey 9
 (`valkey/valkey:9-alpine`) instead of Redis 8. `docker compose pull && docker compose up -d` takes care of
-both; there is nothing to change. If you run Specivo from source, you need Python 3.14 or later. An
+the image; see the Valkey section above for the `.env` and volume steps. If you run Specivo from source, you need Python 3.14 or later. An
 external Redis can stay as it is.
 
 ## Upgrading to 0.13.0
@@ -375,7 +395,7 @@ skip directories that already belong to the app.
 - It does not enter directories the app already owns. If it reports one that holds files of root,
   stop all app containers and run `docker compose run --rm init-data fix-permissions --all`.
 
-- The data directory itself stays with root (or with you), as do `logs/`, `postgresql/`, `redis/`
+- The data directory itself stays with root (or with you), as do `logs/`, `postgresql/`, `valkey/`
   and `logs/nginx/`: the app cannot change entries at the top of the data directory.
 - The app's log file moves from `logs/specivo.log` to `logs/app/specivo.log`. The old file is left
   where it is; delete it when you no longer need it.

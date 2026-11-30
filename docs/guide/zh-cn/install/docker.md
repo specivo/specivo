@@ -14,7 +14,7 @@ cd specivo
 docker compose up -d
 ```
 
-`docker compose up -d` 会拉取 `specivo/specivo:latest`（以及 Postgres、Redis 和 nginx 镜像），然后在后台启动所有服务。首次运行需要等待镜像下载，稍等片刻即可。
+`docker compose up -d` 会拉取 `specivo/specivo:latest`（以及 Postgres、Valkey 和 nginx 镜像），然后在后台启动所有服务。首次运行需要等待镜像下载，稍等片刻即可。
 
 !!! tip "Docker Hub 被屏蔽或速度很慢？"
     每个发布版本也会同步发布到 GitHub Container Registry，地址为 `ghcr.io/specivo/specivo`，标签和镜像摘要与 Docker Hub 完全一致。要从那里拉取，在运行 `docker compose up -d` 之前，把下面这行写进 `.env`（与 `docker-compose.yml` 放在同一目录）：
@@ -23,7 +23,7 @@ docker compose up -d
     SPECIVO_IMAGE=ghcr.io/specivo/specivo
     ```
 
-    这不需要 GitHub 账号。Postgres、Redis 和 nginx 镜像仍然来自 Docker Hub；如果 Docker Hub 无法访问，请为它们配置镜像加速源。
+    这不需要 GitHub 账号。Postgres、Valkey 和 nginx 镜像仍然来自 Docker Hub；如果 Docker Hub 无法访问，请为它们配置镜像加速源。
 
 可以这样查看启动过程：
 
