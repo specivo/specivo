@@ -96,7 +96,11 @@ async def test_sprint_patch_commits_before_the_response_is_sent(
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["name"] == "New name"
-    assert events == ["commit", "response"]
+    # The endpoint's own session commits first. Sessions the request audit opens
+    # from the same override (the middleware's audit flush, the REST request
+    # audit) run after the response by design, so their commits may follow it.
+    assert events[:2] == ["commit", "response"], events
+    assert set(events[2:]) <= {"commit"}, events
 
 
 # ---------------------------------------------------------------------------
