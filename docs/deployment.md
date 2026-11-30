@@ -4,7 +4,7 @@
 
 - Docker 24+ with Docker Compose V2
 - 2 GB RAM minimum (4 GB recommended)
-- PostgreSQL 14+ with `ltree` and `pgvector` extensions (bundled or external, tested on 16 and 18)
+- PostgreSQL 14+ with `ltree` and `pgvector` extensions (bundled or external; CI tests 18 and 19, the bundled default is 18 and `SPECIVO_PG_IMAGE` picks another image)
 - Redis 7+ or Valkey 9 (bundled or external; the bundled image is Valkey 9)
 
 ## Quick Start (Online)

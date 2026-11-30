@@ -56,6 +56,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
 | `POSTGRES_PASSWORD` | **Required** while the bundled `db` service is in use. The password of the bundled PostgreSQL, random, with letters, digits and `-._~` only. Compose builds `DATABASE_URL` from it and stops with a message when it is missing. See [Secrets](#secrets-secret_key). |
 | `POSTGRES_DB` / `POSTGRES_USER` | Database name and user of the bundled Postgres. Default `specivo`. |
+| `SPECIVO_PG_IMAGE` | Image of the bundled PostgreSQL, which sets its major version. Default `pgvector/pgvector:pg18`; `pgvector/pgvector:pg19` is also supported. Choose it before the first start, see [PostgreSQL version](#postgresql-version). |
 | `DATABASE_URL` | Not set by default: Compose builds `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`. Set it to use your own database; it then wins, and no `POSTGRES_PASSWORD` is needed. |
 | `VALKEY_PASSWORD` | **Required.** The password of the bundled Valkey: the server starts with it and refuses clients without it. Same character rules as `POSTGRES_PASSWORD`. |
 | `REDIS_URL` | Not set by default: Compose builds `redis://:<VALKEY_PASSWORD>@valkey:6379/0`, the bundled Valkey. Set it to use an external Redis-compatible server; it then wins. Where this guide says Valkey, it means the server in `REDIS_URL`. |
@@ -203,6 +204,33 @@ Everything that must survive a container restart lives under `SPECIVO_DATA_DIR` 
 - themes and the embedding model, if you fetch it
 
 Back this directory up alongside a database dump. See [Backup & restore](backup-restore.md).
+
+## PostgreSQL version
+
+Specivo supports two PostgreSQL majors, the current and the previous one: **18** and **19**. Both
+run the full test suite. The bundled database is PostgreSQL 18 unless you choose otherwise with
+`SPECIVO_PG_IMAGE`:
+
+```bash
+# .env
+SPECIVO_PG_IMAGE=pgvector/pgvector:pg19
+```
+
+Set it **before the first start**. The image keeps each major's files in its own subdirectory
+(`<SPECIVO_DATA_DIR>/postgresql/18`, `.../19`). On an install that already has data, a different
+major finds no files of its own and starts an empty database beside them: your data is still on
+disk, but Specivo shows a fresh instance. Moving an existing database to another major is a dump
+and restore. To undo an accidental change, set `SPECIVO_PG_IMAGE` back and run
+`docker compose up -d`.
+
+PostgreSQL 19 stems some words differently from 18 (in English, for example, *organization* and
+*biologist*), and a restored database keeps the search index built by 18. After moving to 19,
+rebuild it once with **Reindex now** under **Administration → Settings**, or with
+`docker compose exec api python -m specivo.cli.reindex_fts`. Until then, searches for the affected
+words can miss text written before the move.
+
+With your [own database](#external-database-and-redis), the same two majors are supported, and
+`SPECIVO_PG_IMAGE` does not apply.
 
 ## Email (SMTP)
 
