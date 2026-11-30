@@ -220,39 +220,11 @@ SPECIVO_PG_IMAGE=pgvector/pgvector:pg19
 ```
 
 Set it **before the first start**. The image keeps each major's files in its own subdirectory
-(`<SPECIVO_DATA_DIR>/postgresql/18`, `.../19`). On an install that already has data, a different
-major finds no files of its own and starts an empty database beside them: your data is still on
-disk, but Specivo shows a fresh instance. To undo an accidental change, set `SPECIVO_PG_IMAGE` back
-and run `docker compose up -d`. Anything created in the meantime stays in the new major's
-subdirectory and does not carry over.
-
-To move an existing database to another major, dump it and restore it into the new one (use your
-`POSTGRES_USER` and `POSTGRES_DB` if they are not `specivo`):
-
-1. Dump the database while the old major runs:
-
-    ```bash
-    docker compose exec db pg_dump -U specivo specivo > backup.sql
-    ```
-
-2. Stop the stack with `docker compose down`, and set `SPECIVO_PG_IMAGE` in `.env` to the new image.
-3. Start only the database, which creates the new, empty cluster, and restore the dump into it:
-
-    ```bash
-    docker compose up -d --wait db
-    docker compose exec -T db psql -U specivo specivo < backup.sql
-    ```
-
-4. Start everything with `docker compose up -d`.
-5. Rebuild the search index (see below).
-6. Once Specivo works on the new major, delete the old major's subdirectory, for example
-   `<SPECIVO_DATA_DIR>/postgresql/18`. Until then it is your way back: set the old image again.
-
-PostgreSQL 19 stems some words differently from 18 (in English, for example, *organization* and
-*biologist*), and a restored database keeps the search index built by 18. After moving to 19,
-rebuild it once with **Reindex now** under **Administration → Settings**, or with
-`docker compose exec api python -m specivo.cli.reindex_fts`. Until then, searches for the affected
-words can miss text written before the move.
+(`<SPECIVO_DATA_DIR>/postgresql/18`, `.../19`), so on an install that already has data, changing
+`SPECIVO_PG_IMAGE` by hand is not enough: when the new major has no data of its own, the database
+refuses to start and says so. To move an
+existing database to a newer major, run `scripts/pg-upgrade.sh`, as described in
+[Upgrading PostgreSQL](upgrading.md#upgrading-postgresql).
 
 With your [own database](#external-database-and-redis), the same majors apply, and
 `SPECIVO_PG_IMAGE` does not apply.
