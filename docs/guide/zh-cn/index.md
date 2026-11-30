@@ -9,7 +9,7 @@ description: Specivo 是自托管的项目追踪、团队维基和 AI 安全自�
 本指南面向每天使用 Specivo 的人：创建和追踪工作项（Issue）、编写维基页面、接入 AI 助手。如果你要安装和运维 Specivo，请直接看
 [安装 Specivo](install/index.md)。正在从 Jira 等其他系统迁移？请看[从其他追踪系统导入](install/importing.md)。
 
-![Specivo 仪表盘](../assets/img/hero-dashboard.webp)
+![Specivo 仪表盘：需要关注的事项、正在工作的智能体、AI 支出（智能体工时与人员工时并列）、下一个发布和冲刺，以及人员和智能体的近期动态](../assets/img/hero-dashboard.webp)
 
 ## Specivo 做四件事 {#four-things-specivo-does}
 
@@ -38,6 +38,8 @@ description: Specivo 是自托管的项目追踪、团队维基和 AI 安全自�
 | 如果你想…… | 阅读 |
 |---|---|
 | 了解什么是工作项并创建一个 | [工作项](issues/index.md) → [创建工作项](issues/creating.md) |
+| 在有事需要你处理时收到提醒，并且无需刷新就能看到变更 | [通知](notifications/index.md)、[实时更新](notifications/live-updates.md) |
+| 在看板上把工作项移到其他状态 | [使用看板](issues/board.md) |
 | 关联互相阻塞、重复或相关的工作项 | [关联](issues/relations.md) |
 | 添加故事点、git 分支等结构化字段 | [工作项元数据](metadata/index.md) |
 | 规划发布和冲刺 | [版本与路线图](projects/versions.md)、[冲刺](projects/sprints.md) |

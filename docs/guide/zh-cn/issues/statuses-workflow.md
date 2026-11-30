@@ -4,7 +4,7 @@ description: 介绍 Specivo 默认的工作项状态及其类别、从 New 到 R
 
 # 状态与工作流 {#statuses-workflow}
 
-工作项（Issue）的 **状态** 表示它处于生命周期的哪个阶段。Specivo 自带一套合理的默认状态，每个状态都归属于一个 **类别**，看板的列和报表都以类别为依据。
+工作项（Issue）的 **状态** 表示它处于生命周期的哪个阶段。Specivo 自带一套合理的默认状态，每个状态都归属于一个 **类别**，报表以类别为依据，状态也按类别分组。
 
 ![工作项看板](../../assets/img/issues-board.webp)
 
@@ -31,7 +31,7 @@ description: 介绍 Specivo 默认的工作项状态及其类别、从 New 到 R
 
 ## 状态如何驱动看板 {#how-status-drives-the-board}
 
-看板视图按状态类别分列，工作项随着状态变化在看板上移动：从待办列表列开始，开始处理后进入活跃列，完成后进入已完成/已关闭列。看板和列表视图见 [查找工作项](finding.md)，冲刺（Sprint）看板见 [冲刺](../projects/sprints.md)。
+看板为每个状态设一列，工作项随着状态变化在看板上移动：从 **New** 开始，开始处理后进入 **In Progress**，完成后进入 **Resolved** 或 **Closed**。你也可以把卡片拖到另一列来更改它的状态。参见[使用看板](board.md)，冲刺（Sprint）看板见 [冲刺](../projects/sprints.md)。
 
 ## 自定义工作流 {#customizing-the-workflow}
 

@@ -87,7 +87,7 @@ ai-usage hooks install --tool all
 
 **AI 使用与支出**：每个人、每个项目、每个功能的 AI 成本，数据来自 Claude Code、Codex、Gemini CLI、OpenCode 和 Hermes Agent，涵盖订阅、团队席位和 API 密钥；计费账户记录由谁付费（公司或员工）；可从公司一路下钻到会话；提供图表、CSV、REST API 和 MCP 访问。详见[上文](#ai-usage-and-spend-tracking)。
 
-**工作项**：最多 16 层的层级结构（嵌套集，nested set）、工作流引擎、工时记录、版本、关联（9 种类型）、关注者、批量操作、自定义元数据架构。
+**工作项**：最多 10 层的层级结构（嵌套集，nested set）、工作流引擎、工时记录、版本、关联（9 种类型）、关注者、批量操作、自定义元数据架构。
 
 **维基**：Markdown、完整的版本历史、页面层级、一键回滚。每次编辑都有记录。与工作项相互链接。
 
