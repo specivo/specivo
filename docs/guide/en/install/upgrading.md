@@ -166,18 +166,19 @@ administrator set by hand are never touched. See [AI model prices](ai-model-pric
 ### The bundled cache server is now Valkey
 
 The bundled cache server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
-instead of Redis 8. Valkey is a BSD-3-licensed fork of Redis that speaks the same protocol, so
+instead of Redis 7 (`redis:7-alpine`). Valkey is a BSD-3-licensed fork of Redis that speaks the same protocol, so
 Specivo works as before. The bundled service is also renamed: it is called `valkey` in
 `docker-compose.yml`, not `redis`, its data lives in `<SPECIVO_DATA_DIR>/valkey/` instead of
 `<SPECIVO_DATA_DIR>/redis/`, and the default `REDIS_URL` is now `redis://valkey:6379/0`. The setting
 itself is still called `REDIS_URL`.
 
-Valkey does not load the data the bundled Redis left behind, so it starts empty. That data is
-temporary only: background tasks waiting in the queue, rate-limit counters, caches, MCP agent
+Valkey starts on a new, empty directory, so the data of the bundled Redis is not carried over. That
+data is temporary only: background tasks waiting in the queue, rate-limit counters, caches, MCP agent
 sessions, revocation markers and sign-ins in progress. Step 7 says what losing it means.
 
-If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it: skip steps 2, 3 and 6.
-This release changes only the bundled server.
+If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it: skip step 3, and step 7
+does not apply. Steps 2 and 6 still remove the bundled `redis` container and its data directory if
+your old stack started them. This release changes only the bundled server.
 
 Run these commands in the directory that holds `docker-compose.yml` and `.env`, in this order:
 
@@ -210,7 +211,18 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
     ```
 
     Without the line, the new default `redis://valkey:6379/0` applies. If the old host stays, the
-    `api` container cannot reach the cache server and does not become healthy.
+    `api` container cannot reach the cache server and does not start.
+
+    While you are in `.env`, check that it holds your `SECRET_KEY`. `make configure` writes the key
+    only into `.env.local`, and a plain `docker compose` command does not pass a key from there to
+    the containers: it starts them with the insecure default key, which signs everyone out and makes
+    stored secrets such as single sign-on client secrets unreadable. If the first command prints
+    nothing, copy the `SECRET_KEY` line from `.env.local` into `.env`:
+
+    ```bash
+    grep -n '^SECRET_KEY=' .env
+    grep -n '^SECRET_KEY=' .env.local
+    ```
 
 4. **Take the new files and pull the images.** Update your clone to the release: it brings the new
    `docker-compose.yml` and `nginx/default.conf`. If you pin the version, set
@@ -220,6 +232,10 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
     git pull        # or, to stay on the release tag: git fetch --tags && git checkout v0.16.0
     docker compose pull
     ```
+
+    If you edited `docker-compose.yml`, `git pull` may stop on a conflict: carry your changes over to
+    the new file. On a host without internet, transfer and load the images as in
+    [Air-gapped install](air-gapped.md) instead of `docker compose pull`.
 
 5. **Start the new stack.** To close the revocation window described in step 7, wait until
    `ACCESS_TOKEN_EXPIRE_MINUTES` minutes (default 15) have passed since step 1. `--remove-orphans`
@@ -254,7 +270,7 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
 ### Runtime versions
 
 The image now runs Python 3.14 on Node 24 at build time, and the bundled cache server is Valkey 9
-(`valkey/valkey:9-alpine`) instead of Redis 8. `docker compose pull && docker compose up -d` takes care of
+(`valkey/valkey:9-alpine`) instead of Redis 7. `docker compose pull && docker compose up -d` takes care of
 the image; follow the steps in the Valkey section above for the cache server. If you run Specivo from source, you need Python 3.14 or later. An
 external Redis can stay as it is.
 

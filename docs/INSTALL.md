@@ -96,8 +96,8 @@ REDIS_URL=redis://cachehost:6379/0
 ```
 
 Then remove the `db` and/or `valkey` service from `docker-compose.yml`, or leave it in and ignore
-it. The app containers list both as optional dependencies (`required: false`), so they start
-without them, and nothing connects to a bundled service that no URL points at.
+it. The `api` container lists both as optional dependencies (`required: false`), so the stack
+starts without them, and nothing connects to a bundled service that no URL points at.
 
 Make sure the database has the `ltree` and `vector` extensions:
 ```sql

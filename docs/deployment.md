@@ -251,8 +251,8 @@ To use your own PostgreSQL instead of the bundled one:
 1. Ensure extensions are installed: `CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS vector;`
 2. Set `DATABASE_URL` in `.env` (not `.env.local`: `docker-compose.yml` reads it from `.env` and
    otherwise uses the bundled default)
-3. Remove the `db` service from `docker-compose.yml`, or leave it in and ignore it. The app
-   containers list it as an optional dependency (`required: false`), so they start without it
+3. Remove the `db` service from `docker-compose.yml`, or leave it in and ignore it. The `api`
+   container lists it as an optional dependency (`required: false`), so the stack starts without it
 
 ```env
 # .env
@@ -269,7 +269,7 @@ REDIS_URL=redis://your-redis-host:6379/0
 ```
 
 Set it in `.env`, like `DATABASE_URL`. Remove the `valkey` service from `docker-compose.yml`, or
-leave it in and ignore it. Like `db`, it is an optional dependency of the app containers.
+leave it in and ignore it. Like `db`, it is an optional dependency of the `api` container.
 
 ## Multiple instances on one host
 
