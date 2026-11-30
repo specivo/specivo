@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import asyncpg
@@ -56,6 +57,10 @@ def _open_tab(page: Page, issue_ref: str):
     page.goto(f"/issue/{issue_ref}/?tab=attachments")
     panel = page.locator("#issue-attachments-tab")
     expect(panel).not_to_contain_text("Loading attachments")
+    # The tab arrives as an HTML fragment; its Alpine component (and the zone's
+    # click and key handlers) exist only once the count is rendered. A slow CI
+    # runner can otherwise get a key press in before the handlers are bound.
+    expect(panel.locator(".attachments-count")).to_have_text(re.compile(r"^\d+$"), timeout=15000)
     return panel
 
 
