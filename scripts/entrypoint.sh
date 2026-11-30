@@ -95,6 +95,14 @@ asyncio.run(wait())
 "
 
 # ---------------------------------------------------------------------------
+# Check the database before migrating it: the PostgreSQL major, and that the
+# extensions the migrations need are installed or can be created by this role.
+# Stops here (non-zero exit) when Specivo cannot use it; warns and goes on for
+# an untested major. See specivo/core/postgres_support.py.
+# ---------------------------------------------------------------------------
+python -m specivo.cli.db_check
+
+# ---------------------------------------------------------------------------
 # Run migrations and seed default data.
 # ---------------------------------------------------------------------------
 echo "Running database migrations..."

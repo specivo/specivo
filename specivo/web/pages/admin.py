@@ -21,6 +21,7 @@ from specivo.models.user import User
 from specivo.models.user import User as UserModel
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.db_preflight import run_preflight
 from specivo.services.security_audit_service import (
     EVENT_CATEGORIES,
     AuditCategory,
@@ -100,11 +101,13 @@ async def admin_dashboard(
 ) -> Response:
     """Render the admin dashboard."""
     stats = await _settings_svc.get_dashboard_stats(db)
+    # Read only: the dashboard never tries to create a missing extension.
+    database = await run_preflight(await db.connection(), try_create=False)
     templates = get_templates()
     return templates.TemplateResponse(
         request,
         "pages/admin/dashboard.html",
-        context={"user": user, "active_page": "admin", "stats": stats},
+        context={"user": user, "active_page": "admin", "stats": stats, "database": database},
     )
 
 
