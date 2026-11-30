@@ -156,13 +156,30 @@ Docker Compose 不再内置 `SECRET_KEY`，并且只从 `.env` 读取设置；`.
 
 用 `make dev-up` 从源码检出启动的安装不需要做任何事：开发部署栈自带密钥。
 
+### 内置数据库和缓存服务器现在有密码 {#the-bundled-database-and-cache-server-get-passwords}
+
+0.16.0 之前，内置 PostgreSQL 的密码固定为 `specivo`，写在默认的 `DATABASE_URL` 里；内置的 Valkey（以及之前的 Redis）则完全没有密码。`db` 和 `valkey` 服务不发布端口，但在有其他用户的主机上，任何能启动容器或访问 Docker 桥接网络的人都可能连上它们。现在两者都使用你在 `.env` 中设置的随机密码：
+
+| 设置项 | 作用 |
+|---|---|
+| `POSTGRES_PASSWORD` | 内置 PostgreSQL 的密码。`docker-compose.yml` 用它构造 `DATABASE_URL`；缺少时提示 “POSTGRES_PASSWORD is not set” 并停止。 |
+| `VALKEY_PASSWORD` | 内置 Valkey 的密码。服务器要求提供它，`docker-compose.yml` 用它构造 `REDIS_URL`（`redis://:<password>@valkey:6379/0`）。 |
+
+只使用字母、数字和 `-._~`，因为它们会不经编码直接放进 URL。下面的命令会生成这样的值，并且写入时不显示出来。
+
+PostgreSQL 只在首次创建数据目录时应用 `POSTGRES_PASSWORD`。你的数据库已经存在，密码是 `specivo`，所以在 `.env` 中写一个新值本身不起作用：要在数据库内部同时修改密码（下面 Valkey 步骤中的第 5 步会做这件事）。内置数据库使用 `specivo` 作为密码时，Specivo 会拒绝启动，所以它不能保留。全新安装的数据目录是空的，`make configure` 会生成两个密码。Valkey 每次启动都会读取密码，所以以后更换 `VALKEY_PASSWORD` 只需重启。
+
+在 `DATABASE_URL` 或 `REDIS_URL` 中指定的自有数据库或缓存服务器不受影响：这些 URL 优先于内置的默认值。如果 `.env` 为自己的数据库设置了 `DATABASE_URL`，就不需要 `POSTGRES_PASSWORD`。只要 `valkey` 服务还在 `docker-compose.yml` 里，`VALKEY_PASSWORD` 仍然是必需的；可以设成任何生成的值，或者删除这个服务。
+
+同一版本还会拒绝弱的 `KILL_TOKEN`。令牌是可选的：不设置时，终止开关的令牌路径关闭。设置的值必须至少 32 字节且不能是占位符，否则 Specivo 不会启动。生成方法：`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`。
+
 ### 内置缓存服务器现在是 Valkey {#the-bundled-cache-server-is-now-valkey}
 
-内置缓存服务器现在是 [Valkey](https://valkey.io) 9（`valkey/valkey:9-alpine`），取代 Redis 7（`redis:7-alpine`）。Valkey 是 Redis 的分支，采用 BSD-3 许可证，使用相同的协议，因此 Specivo 照常工作。内置服务也改了名：在 `docker-compose.yml` 中它叫 `valkey`，不再叫 `redis`；它的数据保存在 `<SPECIVO_DATA_DIR>/valkey/`，不再是 `<SPECIVO_DATA_DIR>/redis/`；默认的 `REDIS_URL` 现在是 `redis://valkey:6379/0`。这个设置项本身仍然叫 `REDIS_URL`。
+内置缓存服务器现在是 [Valkey](https://valkey.io) 9（`valkey/valkey:9-alpine`），取代 Redis 7（`redis:7-alpine`）。Valkey 是 Redis 的分支，采用 BSD-3 许可证，使用相同的协议，因此 Specivo 照常工作。内置服务也改了名：在 `docker-compose.yml` 中它叫 `valkey`，不再叫 `redis`；它的数据保存在 `<SPECIVO_DATA_DIR>/valkey/`，不再是 `<SPECIVO_DATA_DIR>/redis/`；默认的 `REDIS_URL` 现在是 `redis://:<VALKEY_PASSWORD>@valkey:6379/0`（参见[密码](#the-bundled-database-and-cache-server-get-passwords)）。这个设置项本身仍然叫 `REDIS_URL`。
 
 Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被带过来。这些数据都是临时的：队列中等待执行的后台任务、速率限制计数器、缓存、MCP 智能体会话、撤销标记以及进行中的登录。丢失这些数据意味着什么，见第 7 步。
 
-如果你把 `REDIS_URL` 指向自己的 Redis 7 或 8 服务器，可以继续使用它：跳过第 3 步，第 7 步也不适用。如果旧的服务栈启动过内置的 `redis` 容器，第 2 步和第 6 步仍会删除这个容器及其数据目录。本次发布只改动内置服务器。
+如果你把 `REDIS_URL` 指向自己的 Redis 7 或 8 服务器，可以继续使用它：第 3 步中不要动那一行，第 7 步也不适用。如果旧的服务栈启动过内置的 `redis` 容器，第 2 步和第 6 步仍会删除这个容器及其数据目录。本次发布只改动内置服务器。
 
 在存放 `docker-compose.yml` 和 `.env` 的目录中，按以下顺序执行这些命令：
 
@@ -178,22 +195,34 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
     docker compose rm -f redis
     ```
 
-3. **修改 `REDIS_URL` 中的主机名**：从 `redis` 改为 `valkey`（如果 `.env` 设置了它；`make configure` 会把它写进 `.env`）。先找到这一行，再修改它：
+3. **编辑 `.env`。** 这一次编辑涵盖三项发生变化的设置：`REDIS_URL`、密码和 `SECRET_KEY`。先看看文件现在有什么，不要把机密打印出来：
 
     ```bash
-    grep -n REDIS_URL .env
+    grep -nE '^(DATABASE_URL|REDIS_URL|POSTGRES_PASSWORD|VALKEY_PASSWORD|KILL_TOKEN)=' .env | sed -E 's/=.*/=.../'
     ```
+
+    - **`REDIS_URL`。** 如果这一行指向内置服务器（`redis://redis:6379/0` 或 `redis://valkey:6379/0`），**删除它**：现在 Compose 会用 `VALKEY_PASSWORD` 构造带密码的 URL。只有当它指向你自己的服务器时才保留。如果保留的行里仍是旧的主机名，`api` 容器将无法连接缓存服务器，也无法启动。
+    - **`DATABASE_URL`。** 如果这一行是 `postgresql+asyncpg://specivo:specivo@db:5432/specivo`（0.16.0 之前 `make configure` 写入的内容），出于同样的原因也要**删除它**。只有当它指向你自己的数据库时才保留。
+    - **`VALKEY_PASSWORD`。** 添加一个生成的密码。下面的命令会把它追加到文件，并且不会显示出来：
+
+        ```bash
+        printf '\nVALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        ```
+
+    - **`POSTGRES_PASSWORD`**，针对内置数据库。如果已有 `POSTGRES_PASSWORD=specivo` 这一行，就删除它（同名的两行是错误的），然后追加一个生成的密码。第 5 步会在数据库内部更换它：
+
+        ```bash
+        printf '\nPOSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        ```
+
+      如果 `DATABASE_URL` 指向你自己的数据库，则不需要它。
+    - **`KILL_TOKEN`。** 如果设置了它，必须通过新的检查（见上文）；否则请删除它。
+
+    既然已经打开了 `.env`，请顺便完成 [`SECRET_KEY` 现在放在 `.env` 中](#secret_key-now-lives-in-env)里的 `SECRET_KEY` 和 `.env.local` 的改动。然后检查 Compose 是否接受这个文件：
 
     ```bash
-    # .env, before
-    REDIS_URL=redis://redis:6379/0
-    # .env, after
-    REDIS_URL=redis://valkey:6379/0
+    docker compose config > /dev/null && echo ok
     ```
-
-    如果没有这一行，就使用新的默认值 `redis://valkey:6379/0`。如果保留旧的主机名，`api` 容器将无法连接缓存服务器，也无法启动。
-
-    既然已经打开了 `.env`，请顺便完成 [`SECRET_KEY` 现在放在 `.env` 中](#secret_key-now-lives-in-env)里的 `SECRET_KEY` 和 `.env.local` 的改动。
 
 4. **获取新文件并拉取镜像**。把你的克隆更新到这个版本：这会带来新的 `docker-compose.yml` 和 `nginx/default.conf`。如果你固定了版本，先在 `.env` 中设置 `SPECIVO_VERSION=0.16.0`。然后拉取：
 
@@ -204,13 +233,30 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
 
     如果你修改过 `docker-compose.yml`，`git pull` 可能会因冲突而停止：请把你的修改迁移到新文件中。在无法联网的主机上，请按[离线部署](air-gapped.md)中的方法传输并加载镜像，而不是运行 `docker compose pull`。
 
-5. **启动新的服务栈**。如果要关闭第 7 步所说的撤销窗口，请等到距第 1 步已过去 `ACCESS_TOKEN_EXPIRE_MINUTES` 分钟（默认 15 分钟）。`--remove-orphans` 还会删除仍然存在的 `redis` 容器，例如你跳过了第 2 步时：
+5. **启动新的服务栈**。如果要关闭第 7 步所说的撤销窗口，请等到距第 1 步已过去 `ACCESS_TOKEN_EXPIRE_MINUTES` 分钟（默认 15 分钟）。
+
+    如果你在第 3 步为内置数据库设置了新的 `POSTGRES_PASSWORD`，请先在数据库内部更换密码。只启动数据库并等它变为健康状态（`--wait`），然后用容器自己的环境变量设置密码（密码不出现在任何命令行上，也不进入 shell 历史）：
+
+    ```bash
+    docker compose up -d --wait db
+    docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    \getenv role POSTGRES_USER
+    \getenv pw POSTGRES_PASSWORD
+    SET log_min_error_statement = panic;
+    SET log_statement = 'none';
+    ALTER ROLE :"role" PASSWORD :'pw';
+    SQL
+    ```
+
+    它必须输出 `ALTER ROLE`；出错时会停止（`ON_ERROR_STOP`）。这条语句不会写入数据库日志。密码由 `psql` 在容器内从环境变量读取，所以不会出现在你输入的命令行或 shell 历史中。如果使用自己的数据库，就跳过这一步。容器内的 `psql` 通过本地套接字登录，不需要密码，所以即使旧密码与 `.env` 中的不同，这条命令也能执行。
+
+    然后启动全部服务。`--remove-orphans` 还会删除仍然存在的 `redis` 容器，例如你跳过了第 2 步时：
 
     ```bash
     docker compose up -d --remove-orphans
     ```
 
-    Valkey 在新的空 `valkey/` 目录上启动。`api` 容器会像每次升级一样应用迁移，并变为健康状态。
+    Valkey 在新的空 `valkey/` 目录上带着密码启动。`api` 容器会像每次升级一样应用迁移，并变为健康状态。如果没有，请运行 `docker compose logs api`：数据库报 `password authentication failed`，说明 `POSTGRES_PASSWORD` 与数据库内部的密码不一致（重复上面的 `ALTER ROLE`；旧的 `specivo` 回不来，Specivo 会拒绝它）；Valkey 报 `Authentication required`，说明 `.env` 中的 `REDIS_URL` 仍指向没有密码的内置服务器（删除这一行）。
 
 6. **删除旧的 Redis 数据**。已经没有任何组件读取 `<SPECIVO_DATA_DIR>/redis/`。其中的文件属于缓存服务器的用户，所以需要 `sudo`。使用默认数据目录时：
 

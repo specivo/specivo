@@ -48,8 +48,8 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
-      REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
+      DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-specivo}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Put it in .env (run make configure), or set DATABASE_URL to your own database.}@db:5432/${POSTGRES_DB:-specivo}}"
+      REDIS_URL: "${REDIS_URL:-redis://:${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure), or set REDIS_URL to your own server.}@valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
       # Only the bundled nginx may name the client in X-Forwarded-For. See
       # "Client addresses behind a proxy" in the configuration guide.
@@ -87,8 +87,8 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
-      REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
+      DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-specivo}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Put it in .env (run make configure), or set DATABASE_URL to your own database.}@db:5432/${POSTGRES_DB:-specivo}}"
+      REDIS_URL: "${REDIS_URL:-redis://:${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure), or set REDIS_URL to your own server.}@valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}:/app/data
@@ -115,8 +115,8 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
-      REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
+      DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-specivo}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Put it in .env (run make configure), or set DATABASE_URL to your own database.}@db:5432/${POSTGRES_DB:-specivo}}"
+      REDIS_URL: "${REDIS_URL:-redis://:${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure), or set REDIS_URL to your own server.}@valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}:/app/data
@@ -135,8 +135,8 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
-      REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
+      DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-specivo}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Put it in .env (run make configure), or set DATABASE_URL to your own database.}@db:5432/${POSTGRES_DB:-specivo}}"
+      REDIS_URL: "${REDIS_URL:-redis://:${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure), or set REDIS_URL to your own server.}@valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
     depends_on:
       api:
@@ -150,7 +150,12 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-specivo}
       POSTGRES_USER: ${POSTGRES_USER:-specivo}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-specivo}
+      # No default. Postgres sets this password only when it first creates the
+      # data directory; an existing one keeps the password it has. Empty, the
+      # image refuses to create a new one, so an install without a password
+      # never starts. The api asks for it where it builds DATABASE_URL, which is
+      # not needed when DATABASE_URL names your own database.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     command: postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-specivo} -d ${POSTGRES_DB:-specivo}"]
@@ -162,11 +167,27 @@ services:
 
   valkey:
     image: valkey/valkey:9-alpine
-    command: valkey-server --appendonly yes
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure).}
+    # The password is read from the environment and handed to the server on
+    # standard input as a config line, so it is on no command line: `ps` and
+    # /proc/<pid>/cmdline show only `valkey-server *:6379`. The entrypoint script is
+    # called by hand so it still drops to the unprivileged valkey user.
+    command:
+      - sh
+      - -c
+      - |
+        case "$$VALKEY_PASSWORD" in
+          *[!A-Za-z0-9._~-]*) echo "VALKEY_PASSWORD may hold only letters, digits and -._~" >&2; exit 1 ;;
+        esac
+        exec docker-entrypoint.sh valkey-server - --appendonly yes <<EOF
+        requirepass "$$VALKEY_PASSWORD"
+        EOF
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/valkey:/data
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      # The password goes in through REDISCLI_AUTH, not on the command line.
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$VALKEY_PASSWORD" valkey-cli --no-auth-warning ping | grep -q PONG']
       interval: 5s
       timeout: 3s
       retries: 10

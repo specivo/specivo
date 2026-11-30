@@ -101,6 +101,95 @@ def is_public_secret_key(value: str) -> bool:
     return value.strip().lower().startswith(_PUBLIC_SECRET_KEY_PREFIXES)
 
 
+# Passwords of the bundled PostgreSQL and Valkey. A value this short, or one of these
+# published ones, is refused when DATABASE_URL or REDIS_URL names the bundled
+# service (host ``db`` or ``valkey``). scripts/configure.py keeps its own copy of
+# the list (it runs without the package); a test keeps the two equal.
+MIN_SERVICE_PASSWORD_CHARS = 16
+PUBLISHED_SERVICE_PASSWORDS = frozenset(
+    {
+        "specivo",
+        "dev",
+        "dev-valkey-password",
+        "password",
+        "passw0rd",
+        "changeme",
+        "change-me",
+        "postgres",
+        "valkey",
+        "redis",
+        "secret",
+        "test",
+        "admin",
+        "123456",
+    }
+)
+# The only weak passwords ``allow_insecure_secret_key`` lets through: the ones the dev
+# overlay uses for its db and valkey services.
+DEV_SERVICE_PASSWORDS = frozenset({"specivo", "dev-valkey-password"})
+_BUNDLED_SERVICE_HOSTS = {"db": "DATABASE_URL", "valkey": "REDIS_URL"}
+
+
+def _host_and_password(setting: str, url: str) -> tuple[str, str]:
+    """The host and decoded password of ``url``, read the way the client library reads it.
+
+    SQLAlchemy and redis-py accept characters in a password that ``urlsplit`` ends the
+    address at, so the check uses their own parsers. A URL that cannot be parsed but
+    names a bundled service (``@db`` or ``@valkey``) is returned as that service with
+    no password, so it is refused rather than skipped.
+    """
+    try:
+        if setting == "DATABASE_URL":
+            from sqlalchemy.engine import make_url
+
+            parsed = make_url(url)
+            return (parsed.host or "").lower(), parsed.password or ""
+        from redis.connection import parse_url
+
+        options = parse_url(url)
+        return str(options.get("host", "")).lower(), str(options.get("password") or "")
+    except Exception:  # noqa: BLE001 - any parse failure is handled the same way
+        lowered = url.lower()
+        for host in _BUNDLED_SERVICE_HOSTS:
+            if f"@{host}" in lowered:
+                return host, ""
+        return "", ""
+
+
+def is_weak_service_password(value: str) -> bool:
+    """True for a password that is empty, shorter than 16 characters or a published value."""
+    return len(value) < MIN_SERVICE_PASSWORD_CHARS or value.lower() in PUBLISHED_SERVICE_PASSWORDS
+
+
+# KILL_TOKEN is optional (empty: the token path of the kill switch is off), but
+# a value that is set must be strong: it is a bearer token that revokes agent
+# access without any other sign-in.
+MIN_KILL_TOKEN_BYTES = 32
+_MIN_DISTINCT_KILL_TOKEN_CHARS = 8
+_PUBLIC_KILL_TOKEN_PREFIXES = (
+    *_PUBLIC_SECRET_KEY_PREFIXES,
+    "test-kill-token",
+    "kill-token",
+    "your-",
+    "secret",
+    "password",
+    "token",
+)
+
+
+def kill_token_problem(value: str) -> str:
+    """Why a KILL_TOKEN is refused, or "" when it is acceptable (or unset)."""
+    if not value:
+        return ""
+    if len(value.encode()) < MIN_KILL_TOKEN_BYTES:
+        return f"it is shorter than {MIN_KILL_TOKEN_BYTES} bytes"
+    if value.strip().lower().startswith(_PUBLIC_KILL_TOKEN_PREFIXES):
+        return "it is a placeholder or a value published in the source code"
+    if len(set(value)) < _MIN_DISTINCT_KILL_TOKEN_CHARS:
+        return "it repeats too few distinct characters"
+    return ""
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -115,9 +204,9 @@ class Settings(BaseSettings):
     database_url: str = Field(repr=False)
 
     # Redis — no default, MUST be set via .env or the environment
-    redis_url: str
+    redis_url: str = Field(repr=False)
     # Celery broker — defaults to redis_url. Override to isolate Celery from cache.
-    celery_broker_url: str = ""
+    celery_broker_url: str = Field(default="", repr=False)
 
     # Auth — no default for secret_key, MUST be set. It signs tokens and derives
     # the key that encrypts stored secrets. Known public keys are refused unless
@@ -470,6 +559,47 @@ class Settings(BaseSettings):
                 '(python -c "import secrets; print(secrets.token_hex(64))").'
             )
         return self
+
+    @model_validator(mode="after")
+    def refuse_weak_bundled_passwords(self) -> Settings:
+        """A URL that names the bundled ``db`` or ``valkey`` needs a strong password in it.
+
+        Your own database or cache server (any other host) is not checked.
+        """
+        for setting, url in (("DATABASE_URL", self.database_url), ("REDIS_URL", self.redis_url)):
+            host, password = _host_and_password(setting, url)
+            if host not in _BUNDLED_SERVICE_HOSTS:
+                continue
+            if not is_weak_service_password(password):
+                continue
+            # Only with the whole dev profile (the dev SECRET_KEY), so a production key plus the
+            # flag never lets the old `specivo` database password through.
+            if (
+                self.allow_insecure_secret_key
+                and self.secret_key.strip() in DEV_SECRET_KEYS
+                and password in DEV_SERVICE_PASSWORDS
+            ):
+                logging.getLogger(__name__).critical(
+                    "ALLOW_INSECURE_SECRET_KEY is set: the bundled %s service uses a public development password.", host
+                )
+                continue
+            raise ValueError(
+                f"{setting} names the bundled {host} service with no password, a published one or one shorter "
+                f"than {MIN_SERVICE_PASSWORD_CHARS} characters. Set a generated password in .env "
+                "(run 'make configure'; see 'Upgrading to 0.16.0' in the upgrade guide)."
+            )
+        return self
+
+    @field_validator("kill_token")
+    @classmethod
+    def refuse_weak_kill_token(cls, v: str) -> str:
+        problem = kill_token_problem(v)
+        if problem:
+            raise ValueError(
+                f"KILL_TOKEN is refused: {problem}. Leave it unset to turn the token path off, or set "
+                '`python -c "import secrets; print(secrets.token_urlsafe(48))"` in .env.'
+            )
+        return v
 
     @field_validator("password_min_length")
     @classmethod

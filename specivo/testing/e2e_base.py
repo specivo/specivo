@@ -11,6 +11,7 @@ Usage in tests/e2e/conftest.py::
 from __future__ import annotations
 
 import os
+import secrets
 import subprocess
 import time
 from collections.abc import Generator
@@ -30,7 +31,8 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://specivo:specivo@loca
 os.environ.setdefault("REDIS_URL", "redis://localhost:6380/0")
 os.environ.setdefault("SECRET_KEY", "dev-secret-key-minimum-32-bytes-for-hs256-signing")
 os.environ.setdefault("ALLOW_INSECURE_SECRET_KEY", "true")
-os.environ.setdefault("KILL_TOKEN", "test-kill-token-secret")
+# A random token per run: the app refuses a short or published KILL_TOKEN.
+os.environ.setdefault("KILL_TOKEN", secrets.token_urlsafe(48))
 os.environ.setdefault("INSTALLED_PLUGINS", "[]")
 # SQL_ECHO=false prevents SQLAlchemy from logging every query.
 os.environ["SQL_ECHO"] = "false"

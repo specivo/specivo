@@ -18,6 +18,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 GOOD_KEY = "0123456789abcdef" * 8
+PASSWORDS = "POSTGRES_PASSWORD=pg-test-password\nVALKEY_PASSWORD=valkey-test-password\n"
 APP_SERVICES = ("api", "celery-worker", "celery-embeddings", "celery-beat")
 PUBLIC_KEYS = [
     "dev-insecure-key-change-me-in-production-please",
@@ -179,7 +180,11 @@ def _config(tmp_path: Path, *files: str, env: dict[str, str] | None = None, dote
     cmd = ["docker", "compose", "--project-directory", str(work)]
     for f in files:
         cmd += ["-f", str(work / f)]
-    environ = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME")}
+    environ = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("SECRET_KEY", "POSTGRES_PASSWORD", "VALKEY_PASSWORD", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME")
+    }
     environ.update(env or {})
     return subprocess.run(
         [*cmd, "config", "--format", "json"], capture_output=True, text=True, env=environ, check=False
@@ -202,7 +207,7 @@ def test_compose_stops_on_an_empty_key(tmp_path):
 
 @needs_compose
 def test_compose_reads_the_key_from_env_only(tmp_path):
-    result = _config(tmp_path, "docker-compose.yml", dotenv=f"SECRET_KEY={GOOD_KEY}\n")
+    result = _config(tmp_path, "docker-compose.yml", dotenv=f"SECRET_KEY={GOOD_KEY}\n{PASSWORDS}")
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]
     for name in APP_SERVICES:
@@ -211,7 +216,12 @@ def test_compose_reads_the_key_from_env_only(tmp_path):
 
 @needs_compose
 def test_dev_overlay_works_with_a_placeholder_for_the_substitution(tmp_path):
-    result = _config(tmp_path, "docker-compose.yml", "docker-compose.dev.yml", env={"SECRET_KEY": "dev"})
+    result = _config(
+        tmp_path,
+        "docker-compose.yml",
+        "docker-compose.dev.yml",
+        env={"SECRET_KEY": "dev", "POSTGRES_PASSWORD": "dev", "VALKEY_PASSWORD": "dev"},
+    )
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]
     assert services["api"]["environment"]["SECRET_KEY"] == "dev-secret-key-minimum-32-bytes-for-hs256-signing"

@@ -108,6 +108,7 @@ jobs:
           --health-interval 5s
           --health-retries 10
     env:
+      # CI-only service containers on the runner: throwaway, never hold real data.
       DATABASE_URL: postgresql+asyncpg://specivo:specivo@localhost:5432/specivo_test
       REDIS_URL: redis://localhost:6379/1
       SECRET_KEY: ci-test-secret-key-minimum-32-bytes-for-hs256
@@ -244,6 +245,12 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build image
         run: docker build -t specivo/specivo:ci-smoke .
+      # The default stack needs SECRET_KEY, POSTGRES_PASSWORD and VALKEY_PASSWORD in
+      # .env; the setup script generates them. Its answers: instance name, admin
+      # login, email, password twice, bundled PostgreSQL, bundled Valkey, no
+      # Mailhog, then the default port and data directory.
+      - name: Write .env with the setup script
+        run: printf '%s\n' specivo admin admin@example.com 'ci-Smoke-pass-1' 'ci-Smoke-pass-1' y y n '' '' | python3 scripts/configure.py
       - name: Start the default stack
         env:
           SPECIVO_VERSION: ci-smoke

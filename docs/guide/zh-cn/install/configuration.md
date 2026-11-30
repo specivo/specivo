@@ -4,25 +4,25 @@ description: "配置 Specivo：.env 文件、关键环境变量、外部数据�
 
 # 配置 {#configuration}
 
-Specivo 通过环境变量配置。Docker 部署栈只读取仓库根目录下的一个文件：`.env`。只有 `SECRET_KEY` 是必需的；其余各项在你覆盖之前，合理的默认值会生效。
+Specivo 通过环境变量配置。Docker 部署栈只读取仓库根目录下的一个文件：`.env`。必需的机密有三个：`SECRET_KEY`、`POSTGRES_PASSWORD` 和 `VALKEY_PASSWORD`；其余各项在你覆盖之前，合理的默认值会生效。
 
 ## `.env` 文件 {#the-env-file}
 
-`.env` 存放所有设置和机密：端口、镜像版本、数据目录、注册模式、数据库 URL 和密码，以及 `SECRET_KEY`。只用一个文件是有原因的：Docker Compose 读取 `.env` 来填充 `docker-compose.yml` 中的 `${...}` 值，并把同一个文件传给容器，除此之外它不读取任何其他文件。写在其他文件里的值，例如早期版本的 `.env.local`，永远到不了容器。请把 `.env` 当作机密文件对待：不要纳入版本控制（仓库的 `.gitignore` 已经忽略它），并与数据库一起备份。
+`.env` 存放所有设置和机密：端口、镜像版本、数据目录、注册模式、数据库和缓存服务器的密码，以及 `SECRET_KEY`。只用一个文件是有原因的：Docker Compose 读取 `.env` 来填充 `docker-compose.yml` 中的 `${...}` 值，并把同一个文件传给容器，除此之外它不读取任何其他文件。写在其他文件里的值，例如早期版本的 `.env.local`，永远到不了容器。请把 `.env` 当作机密文件对待：不要纳入版本控制（仓库的 `.gitignore` 已经忽略它），并与数据库一起备份。
 
-从示例文件开始，并填入 `SECRET_KEY`：
+从示例文件开始，并填入 `SECRET_KEY`、`POSTGRES_PASSWORD` 和 `VALKEY_PASSWORD`：
 
 ```bash
 cp .env.example .env
 ```
 
-也可以让辅助脚本写出完整的文件，其中包含生成的强 `SECRET_KEY`：
+也可以让辅助脚本写出完整的文件，其中包含生成的强机密：
 
 ```bash
 make configure          # or: python scripts/configure.py
 ```
 
-如果 `.env` 中已经有 `SECRET_KEY`，再次运行 `make configure` 会保留它。
+如果 `.env` 中已经有 `SECRET_KEY`，再次运行 `make configure` 会保留它；两个密码也一样，唯一的例外见[机密信息](#secrets-secret_key)。
 
 !!! note "用同一个用户运行 `configure.py` 和 Docker Compose"
     `configure.py` 创建的 `.env` 只有属主可读写（权限 `0600`）。Docker Compose 以运行它的用户身份读取该文件，所以要用同一个用户运行 `configure.py` 和 `docker compose`，或者两者都用 `sudo` 运行。如果用一个用户创建了文件，却用另一个用户启动部署栈，`docker compose` 将无法读取它；这时用 `sudo chown <user> .env` 修改属主，不要放宽文件权限。
@@ -42,9 +42,12 @@ docker compose up -d
 | `SPECIVO_DATA_DIR` | 持久化数据目录：数据库文件、日志、附件、主题。默认 `./specivo-data`。 |
 | `SPECIVO_VERSION` | 镜像标签：`latest`，或固定的发布版本，例如 `0.12.0`。 |
 | `SPECIVO_IMAGE` | 镜像的拉取来源。默认 `specivo/specivo`（Docker Hub）。设为 `ghcr.io/specivo/specivo` 可从 GitHub Container Registry 拉取同一镜像，适用于 Docker Hub 无法访问等情况。 |
-| `DATABASE_URL` | `postgresql+asyncpg://specivo:specivo@db:5432/specivo`。要使用自己的数据库，把它指向外部数据库。 |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | 内置 Postgres 的凭据。 |
-| `REDIS_URL` | `redis://valkey:6379/0`，即内置的 Valkey。也可以指向外部的 Redis 兼容服务器。本指南中所说的 Valkey，指的是 `REDIS_URL` 中的服务器。 |
+| `POSTGRES_PASSWORD` | 使用内置 `db` 服务时**必需**。内置 PostgreSQL 的密码，随机生成，只含字母、数字和 `-._~`。Compose 用它构造 `DATABASE_URL`，缺少时会给出提示并停止。参见[机密信息](#secrets-secret_key)。 |
+| `POSTGRES_DB` / `POSTGRES_USER` | 内置 Postgres 的数据库名和用户。默认 `specivo`。 |
+| `DATABASE_URL` | 默认不设置：Compose 构造 `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`。要使用自己的数据库就设置它；此时它优先，也不需要 `POSTGRES_PASSWORD`。 |
+| `VALKEY_PASSWORD` | **必需。** 内置 Valkey 的密码：服务器用它启动，并拒绝没有密码的客户端。字符规则与 `POSTGRES_PASSWORD` 相同。 |
+| `REDIS_URL` | 默认不设置：Compose 构造 `redis://:<VALKEY_PASSWORD>@valkey:6379/0`，即内置的 Valkey。要使用外部的 Redis 兼容服务器就设置它；此时它优先。本指南中所说的 Valkey，指的是 `REDIS_URL` 中的服务器。 |
+| `KILL_TOKEN` | 可选的应急终止开关令牌。不设置时，令牌路径关闭。设置的值必须至少 32 字节且不能是占位符，否则 Specivo 不会启动。可用 `python3 -c "import secrets; print(secrets.token_urlsafe(48))"` 生成。 |
 | `APP_URL` | Specivo 的公开地址，例如 `https://specivo.example.com`。邮件中的链接、仓库 webhook URL 和[单点登录（SSO）](single-sign-on/index.md)地址都由它生成。参见[公开地址（`APP_URL`）](#public-address-app_url)。 |
 | `STEALTH_PREFIX` | 一个保密路径，整个实例都在该路径下提供服务，例如 `/x7k2-tracker`。默认未设置。参见[路径前缀（`STEALTH_PREFIX`）](#path-prefix-stealth_prefix)。 |
 | `SECRET_KEY` | **必需。** 用于签名会话和令牌，并派生加密已存储机密的密钥。一个至少 32 字节的唯一随机值，写在 `.env` 中。缺少它时 Docker Compose 会给出提示并停止，Specivo 也会拒绝占位符和已公开的密钥。参见[机密信息](#secrets-secret_key)。 |
@@ -66,7 +69,7 @@ docker compose up -d
 | `MARKDOWN_RENDER_REQUEST_BUDGET_SECONDS` | 单个页面或单次 API 响应中所有 Markdown 字段（描述及其评论和历史记录）合计可使用的 CPU 秒数。用完后，其余字段以纯文本显示。默认 `5`，并按 `MARKDOWN_RENDER_SPEED_FACTOR` 缩放。 |
 | `MARKDOWN_RENDER_SPEED_FACTOR` | 以上两项设置是针对当前较快的机器给出的。Specivo 会在每个进程首次使用时测量本机渲染 Markdown 慢多少（以 INFO 级别记录为 “Markdown render speed factor”），并把两个限制都乘以这个 1 到 20 之间的系数，这样在较慢或低功耗的硬件上大页面仍能渲染。设置固定值可覆盖测量结果，例如 `1` 表示关闭缩放。默认：实测值。 |
 
-## 机密信息（`SECRET_KEY`） {#secrets-secret_key}
+## 机密信息（`SECRET_KEY` 和服务密码） {#secrets-secret_key}
 
 `SECRET_KEY` 是 Specivo 唯一缺了就无法启动的值。它没有默认值：`.env` 中没有它时，`docker compose` 会提示 “SECRET_KEY is not set” 并停止；应用本身也会拒绝短于 32 字节的密钥，以及占位符或源代码中公开的密钥。生成一个并写入 `.env`：
 
@@ -82,20 +85,48 @@ python3 -c "import secrets; print(secrets.token_hex(64))"
 !!! warning "保管好密钥，不要在运行中的安装上更换它"
     这个密钥用于签名登录令牌，Specivo 加密存储的机密（单点登录的客户端密钥，以及单点登录会话上保存的 ID 令牌）也是用由它派生的密钥加密的。换一个密钥会让所有人退出登录，也会让这些已存储的机密无法读取：Specivo 不会出错，但提供商列表会显示 **无法读取，请重新输入**，你需要打开每个提供商，再次输入它的客户端密钥。请把密钥和数据库一起备份，参见[备份与恢复](backup-restore.md#what-depends-on-secret_key)。
 
+### 数据库和缓存服务器的密码 {#database-and-cache-passwords}
+
+内置的 PostgreSQL 和 Valkey 同样没有内置密码。`.env` 中没有它们时，Compose 会提示 “POSTGRES_PASSWORD is not set” 或 “VALKEY_PASSWORD is not set” 并停止；`DATABASE_URL` 或 `REDIS_URL` 指向内置的 `db` 或 `valkey` 服务，却没有密码、使用已公开的密码（例如 `specivo`）或密码短于 16 个字符时，Specivo 也会拒绝启动。`make configure` 会生成这两个密码。手动生成：
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+只使用字母、数字和 `-._~`：密码会不经编码直接放进 URL。Compose 再用它们构造 `DATABASE_URL` 和 `REDIS_URL`。你自己设置的 URL 优先于构造出来的；使用自己的数据库或缓存服务器时，参见[外部数据库与 Redis](#external-database-and-redis)。
+
+- **Valkey** 每次启动都会读取密码。密码不出现在任何命令行上：容器通过标准输入把它交给服务器，所以 `ps` 和 `docker inspect` 显示的命令里只有变量名。值在容器的环境变量里，有 Docker 访问权限的人都能读到，`SECRET_KEY` 也是如此。健康检查通过环境变量传入密码。更换 `VALKEY_PASSWORD` 只需要 `docker compose up -d`。Valkey 只保存临时数据。
+- **PostgreSQL** 只在首次创建数据目录（`<SPECIVO_DATA_DIR>/postgresql`）时应用 `POSTGRES_PASSWORD`。之后只改 `.env` 不会改变数据库，应用会报 “password authentication failed”。因此 `make configure` 只在该目录为空或不存在时生成新密码，之后保留 `.env` 中的那个。要在运行中的安装上更换它，先在数据库里设置：
+
+    ```bash
+    docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    \getenv role POSTGRES_USER
+    \getenv pw POSTGRES_PASSWORD
+    SET log_min_error_statement = panic;
+    SET log_statement = 'none';
+    ALTER ROLE :"role" PASSWORD :'pw';
+    SQL
+    ```
+
+    先把新值写入 `.env`，并用 `docker compose up -d --wait db` 重建数据库容器，再运行这条命令，最后再次 `docker compose up -d`。`psql` 通过容器的本地套接字登录，所以不需要旧密码。
+- **数据目录已存在，密码未知。** 当 `make configure` 在数据目录中发现已有数据库，而 `.env` 中又没有强的 `POSTGRES_PASSWORD` 时，它不会写入密码（新密码与数据库对不上），并提示你自行设置。弱密码或已公开的密码（例如早期版本的 `specivo`）只有在你确认后才会保留（在你更换它之前 Specivo 不会启动）；没有终端的运行会报错并停止。
+
 !!! warning "检查注册模式"
     同时检查 `REGISTRATION_MODE`。设为 `open` 时，任何能访问该 URL 的人都可以创建账户。私有部署应改用封闭模式，通过邀请添加成员。
 
 ## 外部数据库与 Redis {#external-database-and-redis}
 
-内置的 `db` 和 `valkey` 服务用起来方便，但不是必需的。要改用托管服务，把相应的 URL 指向它们：
+内置的 `db` 和 `valkey` 服务用起来方便，但不是必需的。要改用托管服务，把相应的 URL 指向它们。你设置的 URL 优先于 Compose 用 `POSTGRES_PASSWORD` 和 `VALKEY_PASSWORD` 构造的 URL，所以使用自己的数据库时不需要 `POSTGRES_PASSWORD`：
 
 ```bash
 # .env
 DATABASE_URL=postgresql+asyncpg://user:pass@db.example.com:5432/specivo
-REDIS_URL=redis://cache.example.com:6379/0
+REDIS_URL=redis://:pass@cache.example.com:6379/0
 ```
 
-你的 PostgreSQL 必须提供 **pgvector** 扩展，因为搜索依赖它。请使用 pgvector **0.8 或更高版本**：语义搜索只有借助 0.8 的迭代索引扫描才会使用向量索引，在更早的版本上会逐一比较每个向量嵌入（内置的 `pgvector/pgvector:pg18` 镜像自带 0.8）。把 URL 指向别处之后，就可以从 `docker-compose.yml` 中移除 `db` 和 `valkey` 服务：它们被声明为可选依赖，没有它们应用也能启动。
+密码中含有字母、数字和 `-._~` 以外的字符时，放进 URL 时要做百分号编码（`@` 写成 `%40`，`/` 写成 `%2F`）。只有 URL 指向内置的 `db` 或 `valkey` 主机时，Specivo 才会检查密码。
+
+你的 PostgreSQL 必须提供 **pgvector** 扩展，因为搜索依赖它。请使用 pgvector **0.8 或更高版本**：语义搜索只有借助 0.8 的迭代索引扫描才会使用向量索引，在更早的版本上会逐一比较每个向量嵌入（内置的 `pgvector/pgvector:pg18` 镜像自带 0.8）。把 URL 指向别处之后，就可以从 `docker-compose.yml` 中移除 `db` 和 `valkey` 服务：它们被声明为可选依赖，没有它们应用也能启动。如果保留 `valkey` 服务，请在 `.env` 中保留一个 `VALKEY_PASSWORD`（任何生成的值都行）：Compose 仍然需要它。
 
 数据库还需要 **pg_trgm** 扩展（相似工作项（Issue）建议功能要用到）和 **btree_gist** 扩展（用于防止同一 [AI 模型价格](ai-model-prices.md)的各个时段相互重叠）。两者都随 PostgreSQL 本身提供。和 pgvector 一样，它们由数据库迁移负责创建，创建失败时迁移会中止：
 

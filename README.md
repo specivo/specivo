@@ -83,7 +83,7 @@ Specivo fixes this by letting agents work inside the tracker, not outside it. Us
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)   # a unique SECRET_KEY, in .env
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)   # unique secrets, in .env
 docker compose up -d
 ```
 
@@ -96,8 +96,9 @@ docker compose exec api python -m specivo.cli.admin create \
 
 Open http://localhost:9933 and sign in.
 
-`docker compose` refuses to start until `.env` holds a `SECRET_KEY`. Keep that key: it signs sign-in
-tokens and encrypts stored secrets, so a new one signs everyone out and makes them unreadable. For the
+`docker compose` refuses to start until `.env` holds a `SECRET_KEY`, a `POSTGRES_PASSWORD` and a
+`VALKEY_PASSWORD`: there are no built-in defaults for them. Keep the key: it signs sign-in tokens and
+encrypts stored secrets, so a new one signs everyone out and makes them unreadable. For the
 other settings, copy the ones you need from `.env.example` into `.env`, or run `make configure`, which
 asks for them and writes the whole file.
 
