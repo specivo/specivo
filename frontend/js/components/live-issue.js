@@ -373,8 +373,8 @@ export function liveIssue() {
             var gen = this._liveGen;
             this._liveChecking = true;
             try {
-                var url = '/api/v1/issues/' + encodeURIComponent(key) + '/live-state/' + liveStateQuery(sent);
-                var resp = await window.spFetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+                var resp = await window.spFetch('/api/v1/issues/' + encodeURIComponent(key) + '/live-state/' + liveStateQuery(sent),
+                    {credentials: 'same-origin', headers: {Accept: 'application/json'}});
                 if (!resp.ok) throw new Error('live state ' + resp.status);
                 var reply = await resp.json();
                 if (this._liveDestroyed) return;

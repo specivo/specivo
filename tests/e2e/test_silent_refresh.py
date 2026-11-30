@@ -15,12 +15,15 @@ import httpx
 import pytest
 from playwright.sync_api import BrowserContext, Page, expect
 
-from specivo.testing.e2e_base import E2E_SERVER_HOST, kill_port_listeners
+from specivo.testing.e2e_base import E2E_SERVER_HOST, E2E_SERVER_PORT, kill_port_listeners
 
 pytestmark = [pytest.mark.e2e]
 
-# Use a different port so we don't conflict with the normal E2E server
-_REFRESH_TEST_PORT = 9945
+# Its own port, clear of the normal E2E server and of the stealth-prefix server
+# (E2E_SERVER_PORT + 1), which a session-scoped fixture keeps running: sharing a
+# port made this module's kill_port_listeners() stop that server for the
+# stealth-prefix tests that run after it.
+_REFRESH_TEST_PORT = int(os.environ.get("E2E_REFRESH_SERVER_PORT", str(E2E_SERVER_PORT + 2)))
 _REFRESH_BASE_URL = f"http://{E2E_SERVER_HOST}:{_REFRESH_TEST_PORT}"
 
 # Short access token lifetime for testing (1 minute — minimum int value)
