@@ -225,6 +225,30 @@ Each record names its **privacy level**, which the reporter's configuration choo
 | `names` | Command names without arguments, MCP server names, repository-relative file paths, the subagent type. |
 | `commits` | SHAs, branches and subject lines of the commits made in the record's time. |
 
+`names` and `commits` are opt-in, per repository. The reporter's `config.toml` sets the default
+(`[activity] level`) and a level for each repository pattern; keep client repositories at `counts` or
+`off`:
+
+```toml
+[activity]
+level = "counts"
+extra_commands = ["mytool"]      # optional: more command names the reporter may send at `names`
+
+[activity.repos]
+"github.com/acme/*" = "commits"
+"github.com/client-x/*" = "counts"
+"github.com/secret/*" = "off"
+```
+
+A session whose repository is unknown, and a session with git off, never gets more than `counts`; a
+group that spans several repositories takes the lowest level, and a session that moves into another
+repository takes that repository's level. Both levels need git. Files with secret-looking names are
+counted but not named, and branches and commit subjects that look like credentials are left out. A
+server that takes fewer levels receives each record at the highest level it accepts.
+`ai-usage doctor` prints the level of each pattern and warns when a pattern grants more than the global
+level, and `ai-usage show-payload` prints the new fields exactly as they are sent. In Specivo the
+commands and files show in each thread's detail on the Agents tab, and the commits at `commits`.
+
 Prompts, model output, file contents, diffs, command arguments, environment variables, absolute
 paths and tool output are never sent at any level. Specivo rejects a record that carries anything
 above its level.
