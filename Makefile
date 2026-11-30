@@ -7,11 +7,15 @@
        build bundle frontend-build frontend-watch \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
-# Load environment from .env and .env.local (if they exist).
-# .env.local overrides .env. Shell env overrides both.
+# Load environment from .env (if it exists). The shell environment overrides it.
+# .env is the only settings file: docker compose reads it for substitution and
+# passes it to the containers, and the app reads it when run from a checkout.
 -include .env
--include .env.local
 export
+
+ifneq ($(wildcard .env.local),)
+$(warning .env.local is no longer read. Move its lines into .env and remove the file; see "Upgrading to 0.16.0" in the upgrade guide.)
+endif
 
 # =============================================================================
 # Specivo Makefile
@@ -45,8 +49,12 @@ SPECIVO_PORT ?= 9933
 # has docker-compose.dev.yml and talks to the dev stack; a release bundle has
 # only docker-compose.yml and talks to the production stack. PROD=1 uses the
 # production stack in a checkout too.
+# docker-compose.yml refuses to start without a SECRET_KEY; the dev overlay
+# replaces it with its own, so the dev commands pass a placeholder for the
+# substitution (no container ever gets it).
+DEV_COMPOSE = SECRET_KEY=dev docker compose -f docker-compose.yml -f docker-compose.dev.yml
 ifeq ($(PROD)$(wildcard docker-compose.dev.yml),docker-compose.dev.yml)
-APP_COMPOSE = docker compose -f docker-compose.yml -f docker-compose.dev.yml
+APP_COMPOSE = $(DEV_COMPOSE)
 else
 APP_COMPOSE = docker compose
 endif
@@ -61,7 +69,7 @@ help:  ## List the documented targets
 # Setup & Lifecycle
 # -----------------------------------------------------------------------------
 
-configure:  ## Interactive setup wizard (writes .env and .env.local)
+configure:  ## Interactive setup wizard (writes .env, with a generated SECRET_KEY)
 	python3 scripts/configure.py
 
 up:  ## Start all services (production compose file)
@@ -80,12 +88,12 @@ status:  ## Show the state of all services
 # The overlay's `frontend` service rebuilds the esbuild bundles into
 # ./specivo/static/dist on every change; api waits for its first build.
 dev-up:  ## Build from source and start the dev stack with hot-reload (checkout only)
-	docker compose -f docker-compose.yml -f docker-compose.dev.yml build api
-	GIT_COMMIT=$$(git rev-parse --short HEAD) docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+	$(DEV_COMPOSE) build api
+	GIT_COMMIT=$$(git rev-parse --short HEAD) $(DEV_COMPOSE) up -d
 
 # Include the dev overlay so its extra services (the frontend watcher) stop too.
 dev-down:  ## Stop the dev stack (checkout only)
-	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+	$(DEV_COMPOSE) down
 
 # -----------------------------------------------------------------------------
 # Admin Management
@@ -317,7 +325,6 @@ bundle:
 	cp specivo-image.tar _bundle/; \
 	cp docker-compose.yml _bundle/; \
 	cp .env.example _bundle/; \
-	cp .env.local.example _bundle/ 2>/dev/null || true; \
 	cp Makefile _bundle/; \
 	cp -r nginx/* _bundle/nginx/; \
 	cp scripts/configure.py _bundle/scripts/; \

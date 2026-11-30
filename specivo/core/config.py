@@ -73,23 +73,41 @@ _ALLOWED_FTS_LANGUAGES: frozenset[str] = frozenset(
 SSO_MAX_CLOCK_SKEW_SECONDS = 300
 
 
+# Keys that ship in the repository, the compose files, the examples or the
+# test suites. Anyone can read them, so a stack that signs tokens with one of
+# them is open to forged sign-ins. Matched on the lower-cased value.
+_PUBLIC_SECRET_KEY_PREFIXES = ("dev-insecure", "dev-secret-key", "change-me", "changeme")
+
+
+def is_public_secret_key(value: str) -> bool:
+    """True for a SECRET_KEY that is a placeholder or published in the source."""
+    return value.strip().lower().startswith(_PUBLIC_SECRET_KEY_PREFIXES)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(".env", ".env.local"),  # .env.local overrides .env (secrets)
+        env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        # A rejected value (SECRET_KEY above all) must not be echoed back in the
+        # error text, which ends up in logs.
+        hide_input_in_errors=True,
     )
 
-    # Database — no defaults, MUST be set via .env or .env.local
+    # Database — no defaults, MUST be set via .env or the environment
     database_url: str
 
-    # Redis — no default, MUST be set via .env or .env.local
+    # Redis — no default, MUST be set via .env or the environment
     redis_url: str
     # Celery broker — defaults to redis_url. Override to isolate Celery from cache.
     celery_broker_url: str = ""
 
-    # Auth — no default for secret_key, MUST be set
+    # Auth — no default for secret_key, MUST be set. It signs tokens and derives
+    # the key that encrypts stored secrets. Known public keys are refused unless
+    # ``allow_insecure_secret_key`` is set, which only the dev overlay and the
+    # test suites do.
     secret_key: str
+    allow_insecure_secret_key: bool = False
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
     bcrypt_rounds: int = 12
@@ -419,6 +437,16 @@ class Settings(BaseSettings):
         if len(v.encode()) < 32:
             raise ValueError("SECRET_KEY must be at least 32 bytes (64 hex chars recommended)")
         return v
+
+    @model_validator(mode="after")
+    def refuse_public_secret_key(self) -> Settings:
+        if not self.allow_insecure_secret_key and is_public_secret_key(self.secret_key):
+            raise ValueError(
+                "SECRET_KEY is a placeholder or a key published in the source code. "
+                "Run 'make configure', or set a unique value in .env "
+                '(python -c "import secrets; print(secrets.token_hex(64))").'
+            )
+        return self
 
     @field_validator("password_min_length")
     @classmethod

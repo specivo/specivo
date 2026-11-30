@@ -1,4 +1,4 @@
-"""``scripts/configure.py`` writes its secrets files readable by their owner only."""
+"""``scripts/configure.py`` writes one ``.env`` with the SECRET_KEY, readable by its owner only."""
 
 from __future__ import annotations
 
@@ -41,26 +41,76 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
+def _env_values(path: Path) -> dict[str, str]:
+    return dict(
+        line.split("=", 1) for line in path.read_text().splitlines() if "=" in line and not line.startswith("#")
+    )
+
+
 def test_secrets_files_are_owner_only(configure, tmp_path):
     configure.main()
 
     bootstrap = tmp_path / "specivo-data" / ".bootstrap.json"
-    for path in (tmp_path / ".env", tmp_path / ".env.local", bootstrap):
+    for path in (tmp_path / ".env", bootstrap):
         assert _mode(path) == 0o600, path.name
     assert "POSTGRES_PASSWORD=" in (tmp_path / ".env").read_text()
-    assert (tmp_path / ".env.local").read_text().count("SECRET_KEY=") == 1
     assert json.loads(bootstrap.read_text())["password"] == "admin-password-123"
 
 
-def test_rerun_narrows_an_existing_readable_file(configure, tmp_path):
-    env_local = tmp_path / ".env.local"
-    env_local.write_text("SECRET_KEY=old\n")
-    env_local.chmod(0o644)
+def test_secret_key_is_written_to_env_only(configure, tmp_path):
+    """Docker Compose reads ``.env`` and nothing else, so the key must be there."""
+    configure.main()
+
+    env = tmp_path / ".env"
+    assert env.read_text().count("SECRET_KEY=") == 1
+    key = _env_values(env)["SECRET_KEY"]
+    assert len(key) == 128
+    assert not (tmp_path / ".env.local").exists()
+
+
+def test_rerun_keeps_the_secret_key_in_use(configure, tmp_path):
+    configure.main()
+    first = _env_values(tmp_path / ".env")["SECRET_KEY"]
 
     configure.main()
 
-    assert _mode(env_local) == 0o600
-    assert "SECRET_KEY=old" not in env_local.read_text()
+    assert _env_values(tmp_path / ".env")["SECRET_KEY"] == first
+
+
+def test_key_only_in_a_leftover_env_local_is_carried_into_env(configure, tmp_path, capsys):
+    old_key = "k" * 64
+    (tmp_path / ".env.local").write_text(f"SECRET_KEY={old_key}\n")
+
+    configure.main()
+
+    assert _env_values(tmp_path / ".env")["SECRET_KEY"] == old_key
+    out = capsys.readouterr().out
+    assert ".env.local is no longer read" in out
+    assert old_key not in out
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "short", "dev-insecure-key-change-me-in-production-please", "change-me-" + "x" * 40]
+)
+def test_unusable_existing_keys_are_replaced(configure, tmp_path, bad):
+    (tmp_path / ".env").write_text(f"SECRET_KEY={bad}\n")
+
+    configure.main()
+
+    key = _env_values(tmp_path / ".env")["SECRET_KEY"]
+    assert key != bad
+    assert len(key) == 128
+
+
+def test_rerun_narrows_an_existing_readable_file(configure, tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("SECRET_KEY=old\n")
+    env.chmod(0o644)
+
+    configure.main()
+
+    assert _mode(env) == 0o600
+    assert "SECRET_KEY=old\n" not in env.read_text()
 
 
 def test_write_private_creates_the_file_with_owner_only_mode(configure, tmp_path):

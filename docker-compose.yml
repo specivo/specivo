@@ -47,12 +47,10 @@ services:
     env_file:
       - path: .env
         required: false
-      - path: .env.local
-        required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
       REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
-      SECRET_KEY: "${SECRET_KEY:-dev-insecure-key-change-me-in-production-please}"
+      SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
       # Only the bundled nginx may name the client in X-Forwarded-For. See
       # "Client addresses behind a proxy" in the configuration guide.
       TRUSTED_PROXIES: '${TRUSTED_PROXIES:-["${SPECIVO_NGINX_IP:-10.213.47.2}/32"]}'
@@ -88,12 +86,10 @@ services:
     env_file:
       - path: .env
         required: false
-      - path: .env.local
-        required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
       REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
-      SECRET_KEY: "${SECRET_KEY:-dev-insecure-key-change-me-in-production-please}"
+      SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}:/app/data
     depends_on:
@@ -118,12 +114,10 @@ services:
     env_file:
       - path: .env
         required: false
-      - path: .env.local
-        required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
       REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
-      SECRET_KEY: "${SECRET_KEY:-dev-insecure-key-change-me-in-production-please}"
+      SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}:/app/data
     depends_on:
@@ -140,12 +134,10 @@ services:
     env_file:
       - path: .env
         required: false
-      - path: .env.local
-        required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
       REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
-      SECRET_KEY: "${SECRET_KEY:-dev-insecure-key-change-me-in-production-please}"
+      SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
     depends_on:
       api:
         condition: service_healthy

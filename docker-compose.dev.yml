@@ -2,8 +2,9 @@
 #
 # Usage:
 #   make dev-up
-#   # or manually:
-#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#   # or manually (the production file asks for a SECRET_KEY even though this
+#   # overlay replaces it, so pass any value; it is not used):
+#   SECRET_KEY=dev docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 #
 # The `frontend` service rebuilds the esbuild bundles on every source change and
 # writes them to ./specivo/static/dist on the host. The api container mounts
@@ -58,6 +59,7 @@ services:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
       REDIS_URL: "redis://valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
+      ALLOW_INSECURE_SECRET_KEY: "true"
       GIT_COMMIT: "${GIT_COMMIT:-}"
       PYTHONPATH: "/app"
     depends_on:
@@ -74,6 +76,7 @@ services:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
       REDIS_URL: "redis://valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
+      ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
 
   celery-embeddings:
@@ -85,6 +88,7 @@ services:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
       REDIS_URL: "redis://valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
+      ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
 
   celery-beat:
@@ -96,6 +100,7 @@ services:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
       REDIS_URL: "redis://valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
+      ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
 
   db:

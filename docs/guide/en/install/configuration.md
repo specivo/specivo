@@ -1,38 +1,42 @@
 ---
-description: Configure Specivo — .env vs .env.local, the key environment variables, external database and Redis, the data directory, SMTP, reverse proxies and live updates (WebSockets), and the embedding model.
+description: Configure Specivo — the .env file, the key environment variables, external database and Redis, the data directory, SMTP, reverse proxies and live updates (WebSockets), and the embedding model.
 ---
 
 # Configuration
 
-Specivo is configured with environment variables. The Docker stack reads two files from the repo
-root, and neither is required to start — sensible defaults apply until you override them.
+Specivo is configured with environment variables. The Docker stack reads one file from the repo
+root, `.env`. Only `SECRET_KEY` is required; sensible defaults apply to everything else until you
+override them.
 
-## `.env` vs `.env.local`
+## The `.env` file
 
-- **`.env`** holds settings: ports, the image version, the data directory, registration mode. The
-  one `configure.py` writes also holds the database URL and password, so treat a generated `.env`
-  as a secret too.
-- **`.env.local`** holds secrets — most importantly `SECRET_KEY`. Keep it out of version control.
+`.env` holds every setting and secret: ports, the image version, the data directory, registration
+mode, the database URL and password, and `SECRET_KEY`. There is one file for a reason: Docker Compose
+reads `.env` for the `${...}` values in `docker-compose.yml` and passes the same file to the
+containers, and it reads no other file. A value in any other file, such as the `.env.local` of
+earlier releases, never reaches the containers. Treat `.env` as a secret: keep it out of version
+control (the repo's `.gitignore` already does) and back it up with the database.
 
-Start from the example file:
+Start from the example file and fill in `SECRET_KEY`:
 
 ```bash
 cp .env.example .env
 ```
 
-Or let the helper generate both files (including a strong `SECRET_KEY`):
+Or let the helper write the whole file, with a strong generated `SECRET_KEY`:
 
 ```bash
 make configure          # or: python scripts/configure.py
 ```
 
+If `.env` already has a `SECRET_KEY`, running `make configure` again keeps it.
+
 !!! note "Run `configure.py` and Docker Compose as the same user"
-    `configure.py` creates `.env` and `.env.local` readable and writable by their owner only
-    (mode `0600`): `.env` gets the database password and `.env.local` the `SECRET_KEY`. Docker
-    Compose reads both files as the user who runs it, so run `configure.py` and `docker compose`
-    (or `make up`) as the same user, or both with `sudo`. If you created the files as one user and
-    start the stack as another, `docker compose` cannot read them; change their owner with
-    `sudo chown <user> .env .env.local` rather than widening the mode.
+    `configure.py` creates `.env` readable and writable by its owner only (mode `0600`). Docker
+    Compose reads it as the user who runs it, so run `configure.py` and `docker compose`
+    as the same user, or both with `sudo`. If you created the file as one user and
+    start the stack as another, `docker compose` cannot read it; change its owner with
+    `sudo chown <user> .env` rather than widening the mode.
 
 After changing either file, apply it with:
 
@@ -54,7 +58,7 @@ docker compose up -d
 | `REDIS_URL` | `redis://valkey:6379/0`, the bundled Valkey. Point it at an external Redis-compatible server if you prefer. Where this guide says Valkey, it means the server in `REDIS_URL`. |
 | `APP_URL` | The public address of Specivo, for example `https://specivo.example.com`. Links in emails, repository webhook URLs and [single sign-on](single-sign-on/index.md) addresses are built from it. See [Public address (`APP_URL`)](#public-address-app_url). |
 | `STEALTH_PREFIX` | A secret path the whole instance is served under, for example `/x7k2-tracker`. Unset by default. See [Path prefix (`STEALTH_PREFIX`)](#path-prefix-stealth_prefix). |
-| `SECRET_KEY` | Signs sessions and tokens. **Must** be a strong, unique value in production. Keep in `.env.local`. |
+| `SECRET_KEY` | **Required.** Signs sessions and tokens and derives the key that encrypts stored secrets. A unique random value of at least 32 bytes, in `.env`. Docker Compose stops with a message when it is missing, and Specivo refuses placeholder and published keys. See [Secrets](#secrets-secret_key). |
 | `DEBUG` | `false` in production. |
 | `REGISTRATION_MODE` | `open` lets anyone self-register. Use a closed mode to require invites. |
 | `CAPTCHA_ENABLED` | Captcha on the registration form. |
@@ -73,17 +77,31 @@ docker compose up -d
 | `MARKDOWN_RENDER_REQUEST_BUDGET_SECONDS` | CPU seconds all the Markdown fields on one page or API response may use together (a description, its comments and its history). Once spent, the remaining fields are shown as plain text. Default `5`, scaled by `MARKDOWN_RENDER_SPEED_FACTOR`. |
 | `MARKDOWN_RENDER_SPEED_FACTOR` | The two settings above are for a fast current machine. Specivo measures how much slower this host renders Markdown, once per process at first use (logged at INFO as "Markdown render speed factor"), and multiplies both limits by that factor, between 1 and 20, so large pages still render on slow or low-power hardware. Set a fixed value to override the measurement, e.g. `1` to turn scaling off. Default: measured. |
 
-## Secrets (`.env.local`)
+## Secrets (`SECRET_KEY`) {#secrets-secret_key}
 
-!!! warning "Set a strong SECRET_KEY and review registration"
-    The default `SECRET_KEY` is insecure and exists only so the stack starts on first run. Before
-    you expose Specivo to anyone, put a strong, unique value in `.env.local`:
+`SECRET_KEY` is the one value Specivo cannot start without. There is no default: `docker compose`
+stops with "SECRET_KEY is not set" until `.env` has one, and the application itself refuses to start
+with a key shorter than 32 bytes or with a placeholder or a key published in the source code. Generate
+one and put it in `.env`:
 
-    ```bash
-    # .env.local
-    SECRET_KEY=a-long-random-string-you-generated
-    ```
+```bash
+# .env
+SECRET_KEY=a-long-random-string-you-generated
+```
 
+```bash
+python3 -c "import secrets; print(secrets.token_hex(64))"
+```
+
+!!! warning "Keep the key, and never change it on a running install"
+    The key signs sign-in tokens, and the secrets Specivo stores encrypted (single sign-on client
+    secrets and the ID tokens kept on single sign-on sessions) are encrypted with a key derived from
+    it. A different key signs everyone out. It also makes those stored secrets unreadable: Specivo
+    does not fail, but the provider list shows **Unreadable, re-enter it**, and you open each
+    provider and enter its client secret again. Back the key up with the database; see
+    [Backup & restore](backup-restore.md#what-depends-on-secret_key).
+
+!!! warning "Review registration"
     Also review `REGISTRATION_MODE`. With `open`, anyone who can reach the URL can create an
     account. For a private deployment, switch to a closed mode and invite people instead.
 
@@ -142,7 +160,7 @@ SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_TLS=true
 SMTP_USER=notifications@example.com
-SMTP_PASSWORD=...      # put the password in .env.local
+SMTP_PASSWORD=...
 ```
 
 All mail about one issue has the same subject, `[KEY-123] issue subject`, and refers to the same
@@ -394,8 +412,7 @@ SPECIVO_PROXY_IP_RANGE=10.99.0.4/30
 SPECIVO_NGINX_IP=10.99.0.2
 ```
 
-`TRUSTED_PROXIES` follows `SPECIVO_NGINX_IP` unless you set it yourself. Set these in `.env`, not
-`.env.local`: the compose file reads them from `.env`.
+`TRUSTED_PROXIES` follows `SPECIVO_NGINX_IP` unless you set it yourself. Set these in `.env`: the compose file reads no other file.
 
 ### Another proxy in front of nginx
 

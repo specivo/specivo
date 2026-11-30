@@ -10,8 +10,8 @@
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-make configure
-make up
+make configure     # writes .env, with a generated SECRET_KEY
+make up            # docker compose up -d
 ```
 
 Open http://localhost:9933
@@ -36,10 +36,14 @@ docker compose up -d
 
 Open http://localhost:9933
 
-`configure.py` (and `make configure`) creates `.env` and `.env.local` readable only by their owner
-(mode `0600`), because they hold the database password and `SECRET_KEY`. Docker Compose reads them
-as the user who runs it, so run `configure.py` and `docker compose` / `make up` as the same user, or
-both with `sudo`.
+`configure.py` (and `make configure`) creates `.env` readable only by its owner (mode `0600`),
+because it holds the database password and `SECRET_KEY`. Docker Compose reads it as the user who runs
+it, so run `configure.py` and `docker compose` / `make up` as the same user, or both with `sudo`.
+
+`.env` is the only settings file. `docker compose` will not start without a `SECRET_KEY` in it, and
+the application refuses placeholder keys. Keep the key and never change it on a running install: a
+new key signs everyone out and makes the secrets Specivo stores (single sign-on client secrets)
+unreadable. Re-running `configure.py` keeps the key already in `.env`.
 
 ## What happens on first start
 
@@ -86,8 +90,7 @@ Each instance uses its own:
 
 The bundled `db` (PostgreSQL) and `valkey` (cache and Celery broker) services are optional. To use
 your own servers instead, set the URLs in `.env` (`make configure` asks for them too). Set them in
-`.env`, not `.env.local`: `docker-compose.yml` reads these two from `.env` and would otherwise use
-the bundled defaults.
+`.env`, the only file `docker-compose.yml` reads.
 
 ```bash
 # In .env
@@ -151,4 +154,4 @@ Full details: https://specivo.io/docs/specivo/install/semantic-search/
 
 - See [docs/deployment.md](deployment.md) for full configuration reference
 - Change the port: edit `SPECIVO_PORT` in `.env`
-- Enable email: set `SMTP_*` variables in `.env.local`
+- Enable email: set `SMTP_*` variables in `.env`

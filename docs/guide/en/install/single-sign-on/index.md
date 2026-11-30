@@ -133,7 +133,7 @@ Pick one source:
   keep the current one.
 - **Read it from an environment variable.** Enter a name that starts with `SPECIVO_SSO_SECRET_`,
   followed by capital letters, digits and underscores, for example `SPECIVO_SSO_SECRET_KEYCLOAK`.
-  Set it in `.env.local` and recreate the containers. Set it for every Specivo container that
+  Set it in `.env` and recreate the containers. Set it for every Specivo container that
   serves requests. Other names are refused, so a provider setting can never be used to read
   `SECRET_KEY` or `DATABASE_URL`. This keeps the secret out of the database and out of database
   backups.

@@ -29,6 +29,7 @@ from specivo.web.assets import missing_asset_manifests
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://specivo:specivo@localhost:5433/specivo_test")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6380/0")
 os.environ.setdefault("SECRET_KEY", "dev-secret-key-minimum-32-bytes-for-hs256-signing")
+os.environ.setdefault("ALLOW_INSECURE_SECRET_KEY", "true")
 os.environ.setdefault("KILL_TOKEN", "test-kill-token-secret")
 os.environ.setdefault("INSTALLED_PLUGINS", "[]")
 # SQL_ECHO=false prevents SQLAlchemy from logging every query.
@@ -237,6 +238,7 @@ import asyncio, os, sys
 sys.path.insert(0, ".")
 os.environ.setdefault("DATABASE_URL", "{db_url}")
 os.environ.setdefault("SECRET_KEY", "dev-secret-key-minimum-32-bytes-for-hs256-signing")
+os.environ.setdefault("ALLOW_INSECURE_SECRET_KEY", "true")
 
 async def _seed():
     import asyncpg

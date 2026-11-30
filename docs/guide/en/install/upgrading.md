@@ -163,6 +163,69 @@ usage already stored for it is priced again the first time the workers start. Us
 `opencode-go/<model>` or `opencode/<model>` is priced at the model owner's list price. Prices an
 administrator set by hand are never touched. See [AI model prices](ai-model-prices.md).
 
+### `SECRET_KEY` now lives in `.env`
+
+Docker Compose has no built-in `SECRET_KEY` any more, and it reads settings from `.env` only; the
+`.env.local` file is gone. Before 0.16.0 the stack started with a public default key when `.env` had
+no `SECRET_KEY`, which is what happened on installs made with `make configure`: it wrote the key into
+`.env.local`, and a plain `docker compose up -d` never passed it to the containers. Anyone could then
+sign tokens for that stack. The application now also refuses to start with a placeholder or a key
+published in the source code.
+
+Keep the key you use today. Do not generate a new one: a different key signs everyone out and makes
+the secrets Specivo stores encrypted (single sign-on client secrets and the ID tokens kept on
+single sign-on sessions) unreadable. Specivo keeps running, and the provider list shows
+**Unreadable, re-enter it** until you enter each client secret again.
+
+If your stack ran with the old public default key, there is no key worth keeping: Specivo now
+refuses that key. Generate a new one (see [SECRET_KEY](configuration.md#secrets-secret_key)), put it in
+`.env`, and expect everyone to sign in again and to re-enter stored single sign-on client secrets.
+
+In the directory that holds `docker-compose.yml`, run these steps:
+
+1. **Find out where your key is.**
+
+    ```bash
+    grep -c '^SECRET_KEY=' .env
+    grep -c '^SECRET_KEY=' .env.local
+    ```
+
+    A `1` on the first line: the key is in `.env`, and nothing more is needed for it. If the
+    second command reports a `1` as well, the stack used the key in `.env`: leave that one.
+
+2. **Move it, if it only lives in `.env.local`.** Copy the whole `SECRET_KEY=...` line into `.env`
+   with a text editor. Then move every other setting you need from `.env.local` into `.env` too, for
+   example SMTP or CAPTCHA values or a `SPECIVO_SSO_SECRET_*` variable, because nothing reads
+   `.env.local` now. Keep `.env` private, and delete `.env.local` when it is empty of anything you
+   need:
+
+    ```bash
+    chmod 600 .env
+    ```
+
+3. **Check the result without printing the key.**
+
+    ```bash
+    docker compose config > /dev/null && echo ok
+    ```
+
+    `ok` means compose found a key. Without one it stops and says that `SECRET_KEY` is not set. Add
+    the line to `.env` and try again.
+
+    If you cannot tell which key the running stack uses, ask the container, comparing hashes so the
+    key never appears on screen:
+
+    ```bash
+    docker compose exec api sh -c 'printf %s "$SECRET_KEY" | sha256sum'
+    grep '^SECRET_KEY=' .env | cut -d= -f2- | tr -d '\n' | sha256sum
+    ```
+
+    Equal hashes: `.env` holds the key in use. Different hashes: the stack runs with another key
+    (a shell variable, or the old default). Put the key you want to keep in `.env`.
+
+Installs started from a source checkout with `make dev-up` need nothing: the development stack
+carries its own key.
+
 ### The bundled cache server is now Valkey
 
 The bundled cache server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
@@ -196,11 +259,11 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
     docker compose rm -f redis
     ```
 
-3. **Change the host in `REDIS_URL`** from `redis` to `valkey`, if `.env` or `.env.local` sets it
+3. **Change the host in `REDIS_URL`** from `redis` to `valkey`, if `.env` sets it
    (`make configure` writes it into `.env`). Find the line, then edit it:
 
     ```bash
-    grep -n REDIS_URL .env .env.local
+    grep -n REDIS_URL .env
     ```
 
     ```bash
@@ -213,16 +276,8 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
     Without the line, the new default `redis://valkey:6379/0` applies. If the old host stays, the
     `api` container cannot reach the cache server and does not start.
 
-    While you are in `.env`, check that it holds your `SECRET_KEY`. `make configure` writes the key
-    only into `.env.local`, and a plain `docker compose` command does not pass a key from there to
-    the containers: it starts them with the insecure default key, which signs everyone out and makes
-    stored secrets such as single sign-on client secrets unreadable. If the first command prints
-    nothing, copy the `SECRET_KEY` line from `.env.local` into `.env`:
-
-    ```bash
-    grep -n '^SECRET_KEY=' .env
-    grep -n '^SECRET_KEY=' .env.local
-    ```
+    Do the `SECRET_KEY` and `.env.local` change in
+    [`SECRET_KEY` now lives in `.env`](#secret_key-now-lives-in-env) while the file is open.
 
 4. **Take the new files and pull the images.** Update your clone to the release: it brings the new
    `docker-compose.yml` and `nginx/default.conf`. If you pin the version, set
@@ -424,7 +479,7 @@ the keys back on.
 
 - Set `APP_URL` first: the redirect and logout addresses are built from it.
 - Client secrets stored in Specivo are encrypted with a key derived from `SECRET_KEY`. If you rotate
-  `SECRET_KEY`, open each provider and enter its client secret again. Back up `.env.local` with the
+  `SECRET_KEY`, open each provider and enter its client secret again. Back up `.env` with the
   database dump; see [Backup & restore](backup-restore.md#what-depends-on-secret_key).
 - Register the redirect URI, and the back-channel logout URI if you use it, at your identity
   provider. See [Single sign-on](single-sign-on/index.md).

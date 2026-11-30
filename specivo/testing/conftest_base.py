@@ -42,6 +42,7 @@ if _xdist_worker.startswith("gw") and _xdist_worker[2:].isdigit():
     _redis_db = 1 + int(_xdist_worker[2:]) % 15
     os.environ["REDIS_URL"] = urlunsplit(urlsplit(os.environ["REDIS_URL"])._replace(path=f"/{_redis_db}"))
 os.environ.setdefault("SECRET_KEY", "dev-secret-key-minimum-32-bytes-for-hs256-signing")
+os.environ.setdefault("ALLOW_INSECURE_SECRET_KEY", "true")
 os.environ["DEBUG"] = "false"  # Always disable debug in tests (Makefile exports .env)
 # Test users sign in through the real login endpoint on every client fixture; bcrypt at
 # the production cost (12) is ~0.2 s per sign-in, which dominated the runtime of the suite.

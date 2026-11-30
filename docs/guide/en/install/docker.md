@@ -13,8 +13,15 @@ Docker Hub (or from the GitHub Container Registry, see below), so there is nothi
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
+(umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)
 docker compose up -d
 ```
+
+The second line writes a new, random `SECRET_KEY` into `.env`. Compose refuses to start without one:
+the key signs sign-in tokens and encrypts the secrets Specivo stores, and there is no built-in
+default. Keep the file; see [Configuration](configuration.md#secrets-secret_key). Prefer questions
+to commands? `make configure` asks for the port, the data directory and the first admin, and writes
+the whole `.env` for you.
 
 `docker compose up -d` pulls `specivo/specivo:latest` (and the Postgres, Valkey, and nginx images),
 then starts every service in the background. The first run takes a moment while images download.
@@ -65,12 +72,12 @@ issue.
 
 ## Before you go to production
 
-The defaults are tuned for a quick local start, not for a public deployment. Two things to change:
+The defaults are tuned for a quick local start, not for a public deployment. Two things to look at:
 
-!!! warning "Set a real SECRET_KEY"
-    The bundled default key is insecure and is meant only for local trials. Before you expose
-    Specivo to anyone, set a strong, unique `SECRET_KEY` in `.env.local`. See
-    [Configuration](configuration.md#secrets-envlocal).
+!!! warning "Keep your SECRET_KEY safe"
+    There is no default key: the stack starts only with the `SECRET_KEY` in your `.env`. Do not
+    share it, back it up with the database, and never change it on a running install. See
+    [Configuration](configuration.md#secrets-secret_key).
 
 !!! tip "Pin your version"
     `latest` is convenient for trying things out, but for a real deployment pin a specific release
