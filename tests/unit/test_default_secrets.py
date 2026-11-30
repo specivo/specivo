@@ -226,6 +226,69 @@ def test_query_arguments_cannot_hide_the_bundled_host_or_password():
         _settings(redis_url="redis://valkey:6379/0?password=weak")
 
 
+@pytest.mark.parametrize(
+    "host",
+    ["db,other.example.com", "other.example.com,db", "db:5432,other:5432", "DB", " db ", "other,valkey"],
+)
+def test_several_hosts_in_the_query_are_all_checked(host):
+    url = f"postgresql+asyncpg://specivo:weak@localhost/db?host={host}"
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        _settings(database_url=url)
+
+
+def test_hosts_that_are_all_external_pass_even_with_a_weak_password():
+    assert _settings(database_url="postgresql+asyncpg://u:weak@localhost/db?host=a.example.com,b.example.com")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("db", ["db"]),
+        (["db", "x"], ["db", "x"]),
+        (("DB:5432", "[::1]:5432"), ["db", "::1"]),
+        ("db:5432,[fe80::1]:5432, other ", ["db", "fe80::1", "other"]),
+        ("[::1]", ["::1"]),
+        ("::1", ["::1"]),
+        (None, []),
+        ("", []),
+    ],
+)
+def test_the_host_option_is_normalised(value, expected):
+    from specivo.core.config import _hosts_of
+
+    assert _hosts_of(value) == expected
+
+
+def test_a_list_or_tuple_host_from_the_dialect_is_checked(monkeypatch):
+    """The driver can hand back a list of hosts; none of them may be the bundled service with a weak password."""
+    from sqlalchemy.dialects.postgresql.asyncpg import PGDialect_asyncpg
+
+    for hosts in (["other", "db"], ("db", "other"), "db:5432,other:5432"):
+        monkeypatch.setattr(
+            PGDialect_asyncpg,
+            "create_connect_args",
+            lambda self, url, hosts=hosts: ([], {"host": hosts, "password": "weak"}),
+        )
+        with pytest.raises(ValidationError, match="DATABASE_URL"):
+            _settings(database_url="postgresql+asyncpg://u:weak@elsewhere/db")
+
+
+def test_a_list_of_passwords_is_refused_when_any_is_weak(monkeypatch):
+    from sqlalchemy.dialects.postgresql.asyncpg import PGDialect_asyncpg
+
+    monkeypatch.setattr(
+        PGDialect_asyncpg,
+        "create_connect_args",
+        lambda self, url: ([], {"host": "db", "password": [STRONG_PASSWORD, "weak"]}),
+    )
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        _settings(database_url="postgresql+asyncpg://u:x@db/db")
+
+
+def test_an_ipv6_literal_database_host_is_not_bundled():
+    assert _settings(database_url="postgresql+asyncpg://u:weak@[::1]:5432/db")
+
+
 def test_a_unix_socket_database_is_not_checked():
     assert _settings(database_url="postgresql+asyncpg://specivo@/specivo?host=/var/run/postgresql")
 
