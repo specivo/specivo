@@ -206,13 +206,13 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
     - **`VALKEY_PASSWORD`。** 添加一个生成的密码。下面的命令会把它追加到文件，并且不会显示出来：
 
         ```bash
-        printf 'VALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        printf '\nVALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
         ```
 
     - **`POSTGRES_PASSWORD`**，针对内置数据库。如果已有 `POSTGRES_PASSWORD=specivo` 这一行，就删除它（同名的两行是错误的），然后追加一个生成的密码。第 5 步会在数据库内部更换它：
 
         ```bash
-        printf 'POSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        printf '\nPOSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
         ```
 
       如果 `DATABASE_URL` 指向你自己的数据库，则不需要它。
@@ -239,12 +239,16 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
 
     ```bash
     docker compose up -d --wait db
-    docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"' <<'SQL'
-    ALTER USER :"role" PASSWORD :'pw';
+    docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    \getenv role POSTGRES_USER
+    \getenv pw POSTGRES_PASSWORD
+    SET log_min_error_statement = panic;
+    SET log_statement = 'none';
+    ALTER ROLE :"role" PASSWORD :'pw';
     SQL
     ```
 
-    它会输出 `ALTER ROLE`。如果使用自己的数据库，就跳过这一步。容器内的 `psql` 通过本地套接字登录，不需要密码，所以即使旧密码与 `.env` 中的不同，这条命令也能执行。
+    它必须输出 `ALTER ROLE`；出错时会停止（`ON_ERROR_STOP`）。这条语句不会写入数据库日志。密码由 `psql` 在容器内从环境变量读取，所以不会出现在你输入的命令行或 shell 历史中。如果使用自己的数据库，就跳过这一步。容器内的 `psql` 通过本地套接字登录，不需要密码，所以即使旧密码与 `.env` 中的不同，这条命令也能执行。
 
     然后启动全部服务。`--remove-orphans` 还会删除仍然存在的 `redis` 容器，例如你跳过了第 2 步时：
 
@@ -252,7 +256,7 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
     docker compose up -d --remove-orphans
     ```
 
-    Valkey 在新的空 `valkey/` 目录上带着密码启动。`api` 容器会像每次升级一样应用迁移，并变为健康状态。如果没有，请运行 `docker compose logs api`：数据库报 `password authentication failed`，说明 `POSTGRES_PASSWORD` 与数据库内部的密码不一致（重复上面的 `ALTER USER`，或者改回旧密码）；Valkey 报 `Authentication required`，说明 `.env` 中的 `REDIS_URL` 仍指向没有密码的内置服务器（删除这一行）。
+    Valkey 在新的空 `valkey/` 目录上带着密码启动。`api` 容器会像每次升级一样应用迁移，并变为健康状态。如果没有，请运行 `docker compose logs api`：数据库报 `password authentication failed`，说明 `POSTGRES_PASSWORD` 与数据库内部的密码不一致（重复上面的 `ALTER ROLE`；旧的 `specivo` 回不来，Specivo 会拒绝它）；Valkey 报 `Authentication required`，说明 `.env` 中的 `REDIS_URL` 仍指向没有密码的内置服务器（删除这一行）。
 
 6. **删除旧的 Redis 数据**。已经没有任何组件读取 `<SPECIVO_DATA_DIR>/redis/`。其中的文件属于缓存服务器的用户，所以需要 `sudo`。使用默认数据目录时：
 

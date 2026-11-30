@@ -354,7 +354,7 @@ def test_weak_password_of_an_existing_database_stops_a_non_interactive_run(confi
 
     assert stop.value.code == 1
     out = capsys.readouterr().out
-    assert "ALTER USER" in out
+    assert "ALTER ROLE" in out
     assert "weak or published" in out
     assert (tmp_path / ".env").read_text() == "POSTGRES_PASSWORD=specivo\n"  # nothing was rewritten
 
@@ -369,7 +369,7 @@ def test_weak_password_of_an_existing_database_is_kept_only_when_confirmed(confi
     configure.main()
 
     assert _env_values(tmp_path / ".env")["POSTGRES_PASSWORD"] == "specivo"
-    assert "ALTER USER" in capsys.readouterr().out
+    assert "ALTER ROLE" in capsys.readouterr().out
 
 
 def test_declining_to_keep_a_weak_password_leaves_it_unset(configure, tmp_path, monkeypatch):
@@ -404,3 +404,38 @@ def test_rerun_before_the_database_exists_makes_a_new_postgres_password(configur
     second = _env_values(tmp_path / ".env")
     assert second["POSTGRES_PASSWORD"] != first["POSTGRES_PASSWORD"]
     assert second["VALKEY_PASSWORD"] == first["VALKEY_PASSWORD"]
+
+
+def test_an_overwritten_env_is_saved_as_an_owner_only_backup(configure, tmp_path):
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=old-value-that-is-not-url:safe\n")
+
+    configure.main()
+
+    backup = tmp_path / ".env.bak"
+    assert backup.read_text() == "POSTGRES_PASSWORD=old-value-that-is-not-url:safe\n"
+    assert _mode(backup) == 0o600
+
+
+def test_the_data_directory_prompt_defaults_to_the_one_in_env(configure, tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("SPECIVO_DATA_DIR=/srv/elsewhere\n")
+    seen = {}
+
+    def ask(prompt, default=""):
+        seen[prompt] = default
+        return default
+
+    monkeypatch.setattr(configure, "ask", ask)
+    monkeypatch.setattr(configure, "create_data_dirs", lambda path: None)
+    monkeypatch.setattr(configure, "write_private", lambda path, content: None)
+
+    configure.main()
+
+    assert seen["Data directory"] == "/srv/elsewhere"
+
+
+def test_the_rotation_steps_use_getenv_and_stop_on_error(configure):
+    steps = configure.ROTATE_POSTGRES_STEPS
+    assert "ON_ERROR_STOP=1" in steps
+    assert "\\getenv pw POSTGRES_PASSWORD" in steps
+    assert '-v "pw=' not in steps  # the password is on no command line
+    assert "put the old" not in steps

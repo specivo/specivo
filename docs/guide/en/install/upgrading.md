@@ -312,7 +312,7 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
     - **`VALKEY_PASSWORD`.** Add a generated one. This command appends it without printing it:
 
         ```bash
-        printf 'VALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        printf '\nVALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
         ```
 
     - **`POSTGRES_PASSWORD`**, for the bundled database. Delete the existing
@@ -320,7 +320,7 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
       mistake), then append a generated one. Step 5 changes it inside the database:
 
         ```bash
-        printf 'POSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        printf '\nPOSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
         ```
 
       With `DATABASE_URL` pointing at your own database you do not need it.
@@ -357,12 +357,18 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
 
     ```bash
     docker compose up -d --wait db
-    docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"' <<'SQL'
-    ALTER USER :"role" PASSWORD :'pw';
+    docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    \getenv role POSTGRES_USER
+    \getenv pw POSTGRES_PASSWORD
+    SET log_min_error_statement = panic;
+    SET log_statement = 'none';
+    ALTER ROLE :"role" PASSWORD :'pw';
     SQL
     ```
 
-    It prints `ALTER ROLE`. Skip this when you use your own database. The `psql`
+    It must print `ALTER ROLE`; an error stops it (`ON_ERROR_STOP`). The statement is kept out of the
+    database log. The password is read inside `psql` from the container's environment, so it is on
+    no command line you type or in your shell history. Skip this when you use your own database. The `psql`
     inside the container signs in over the local socket, which needs no password, so this works even
     though the old password is not the one in `.env`.
 
@@ -376,8 +382,8 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
     Valkey starts on the new, empty `valkey/` directory, with the password. The `api` container
     applies the migrations and becomes healthy as in every upgrade. If it does not, run
     `docker compose logs api`: a database `password authentication failed` means `POSTGRES_PASSWORD`
-    and the password inside the database differ (repeat the `ALTER USER` above, or put the old
-    password back), and a Valkey `Authentication required` means `REDIS_URL` in `.env` still names
+    and the password inside the database differ (repeat the `ALTER ROLE` above; the old
+    `specivo` cannot come back, Specivo refuses it), and a Valkey `Authentication required` means `REDIS_URL` in `.env` still names
     the bundled server without a password (delete the line).
 
 6. **Delete the old Redis data.** Nothing reads `<SPECIVO_DATA_DIR>/redis/` any more. Its files

@@ -95,12 +95,16 @@ python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 
 只使用字母、数字和 `-._~`：密码会不经编码直接放进 URL。Compose 再用它们构造 `DATABASE_URL` 和 `REDIS_URL`。你自己设置的 URL 优先于构造出来的；使用自己的数据库或缓存服务器时，参见[外部数据库与 Redis](#external-database-and-redis)。
 
-- **Valkey** 每次启动都会读取密码。密码不出现在任何命令行上：容器通过标准输入把它交给服务器，所以 `ps` 和 `docker inspect` 里只能看到变量名。健康检查通过环境变量传入密码。更换 `VALKEY_PASSWORD` 只需要 `docker compose up -d`。Valkey 只保存临时数据。
+- **Valkey** 每次启动都会读取密码。密码不出现在任何命令行上：容器通过标准输入把它交给服务器，所以 `ps` 和 `docker inspect` 显示的命令里只有变量名。值在容器的环境变量里，有 Docker 访问权限的人都能读到，`SECRET_KEY` 也是如此。健康检查通过环境变量传入密码。更换 `VALKEY_PASSWORD` 只需要 `docker compose up -d`。Valkey 只保存临时数据。
 - **PostgreSQL** 只在首次创建数据目录（`<SPECIVO_DATA_DIR>/postgresql`）时应用 `POSTGRES_PASSWORD`。之后只改 `.env` 不会改变数据库，应用会报 “password authentication failed”。因此 `make configure` 只在该目录为空或不存在时生成新密码，之后保留 `.env` 中的那个。要在运行中的安装上更换它，先在数据库里设置：
 
     ```bash
-    docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"' <<'SQL'
-    ALTER USER :"role" PASSWORD :'pw';
+    docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    \getenv role POSTGRES_USER
+    \getenv pw POSTGRES_PASSWORD
+    SET log_min_error_statement = panic;
+    SET log_statement = 'none';
+    ALTER ROLE :"role" PASSWORD :'pw';
     SQL
     ```
 

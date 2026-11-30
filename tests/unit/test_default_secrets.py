@@ -191,6 +191,38 @@ def test_the_flag_does_not_let_other_weak_passwords_through():
         )
 
 
+def test_a_password_with_url_characters_cannot_hide_the_host():
+    """urlsplit would read `specivo:ab/c@db` as host `specivo`; SQLAlchemy reads host db, password `ab/c`."""
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        _settings(database_url="postgresql+asyncpg://specivo:ab/c@db:5432/specivo")
+    with pytest.raises(ValidationError, match="REDIS_URL"):
+        _settings(redis_url="redis://:ab/c@valkey:6379/0")
+
+
+def test_an_unparsable_url_that_names_a_bundled_service_is_refused():
+    with pytest.raises(ValidationError):
+        _settings(database_url="postgresql+asyncpg://specivo:pw@db:notaport/specivo")
+
+
+def test_the_dev_passwords_need_the_dev_secret_key_too():
+    """A production key plus the flag must not let the old `specivo` password through."""
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        _settings(
+            allow_insecure_secret_key=True,
+            secret_key=GOOD_KEY,
+            database_url="postgresql+asyncpg://specivo:specivo@db:5432/specivo",
+        )
+
+
+def test_redis_url_and_broker_url_are_not_in_repr():
+    settings = _settings(
+        redis_url=f"redis://:{STRONG_PASSWORD}@valkey:6379/0",
+        celery_broker_url=f"redis://:{STRONG_PASSWORD}@valkey:6379/1",
+    )
+    assert STRONG_PASSWORD not in repr(settings)
+    assert STRONG_PASSWORD not in str(settings)
+
+
 # ---------------------------------------------------------------------------
 # The compose files
 # ---------------------------------------------------------------------------
@@ -313,6 +345,18 @@ def test_valkey_password_is_on_no_command_line(tmp_path):
     assert "vk-secret" not in json.dumps(valkey["command"])
     assert "vk-secret" not in json.dumps(valkey["healthcheck"])
     assert "requirepass" in json.dumps(valkey["command"])
+
+
+@needs_compose
+def test_valkey_starts_through_the_image_entrypoint_and_checks_the_password(tmp_path):
+    """The entrypoint drops to the valkey user; `sh -c valkey-server` would keep root."""
+    services = _services(
+        _config(tmp_path, "docker-compose.yml", dotenv=BASE + "POSTGRES_PASSWORD=pg\nVALKEY_PASSWORD=vk\n")
+    )
+    script = json.dumps(services["valkey"]["command"])
+    assert "exec docker-entrypoint.sh valkey-server -" in script
+    assert "exec valkey-server" not in script
+    assert "-._~" in script  # refuses a password the heredoc would misread
 
 
 @needs_compose

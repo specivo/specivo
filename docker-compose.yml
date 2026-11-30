@@ -171,12 +171,16 @@ services:
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure).}
     # The password is read from the environment and handed to the server on
     # standard input as a config line, so it is on no command line: `ps` and
-    # /proc/<pid>/cmdline show only `valkey-server - --appendonly yes`.
+    # /proc/<pid>/cmdline show only `valkey-server *:6379`. The entrypoint script is
+    # called by hand so it still drops to the unprivileged valkey user.
     command:
       - sh
       - -c
       - |
-        exec valkey-server - --appendonly yes <<EOF
+        case "$$VALKEY_PASSWORD" in
+          *[!A-Za-z0-9._~-]*) echo "VALKEY_PASSWORD may hold only letters, digits and -._~" >&2; exit 1 ;;
+        esac
+        exec docker-entrypoint.sh valkey-server - --appendonly yes <<EOF
         requirepass "$$VALKEY_PASSWORD"
         EOF
     volumes:

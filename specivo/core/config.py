@@ -130,6 +130,32 @@ DEV_SERVICE_PASSWORDS = frozenset({"specivo", "dev-valkey-password"})
 _BUNDLED_SERVICE_HOSTS = {"db": "DATABASE_URL", "valkey": "REDIS_URL"}
 
 
+def _host_and_password(setting: str, url: str) -> tuple[str, str]:
+    """The host and decoded password of ``url``, read the way the client library reads it.
+
+    SQLAlchemy and redis-py accept characters in a password that ``urlsplit`` ends the
+    address at, so the check uses their own parsers. A URL that cannot be parsed but
+    names a bundled service (``@db`` or ``@valkey``) is returned as that service with
+    no password, so it is refused rather than skipped.
+    """
+    try:
+        if setting == "DATABASE_URL":
+            from sqlalchemy.engine import make_url
+
+            parsed = make_url(url)
+            return (parsed.host or "").lower(), parsed.password or ""
+        from redis.connection import parse_url
+
+        options = parse_url(url)
+        return str(options.get("host", "")).lower(), str(options.get("password") or "")
+    except Exception:  # noqa: BLE001 - any parse failure is handled the same way
+        lowered = url.lower()
+        for host in _BUNDLED_SERVICE_HOSTS:
+            if f"@{host}" in lowered:
+                return host, ""
+        return "", ""
+
+
 def is_weak_service_password(value: str) -> bool:
     """True for a password that is empty, shorter than 16 characters or a published value."""
     return len(value) < MIN_SERVICE_PASSWORD_CHARS or value.lower() in PUBLISHED_SERVICE_PASSWORDS
@@ -178,9 +204,9 @@ class Settings(BaseSettings):
     database_url: str = Field(repr=False)
 
     # Redis — no default, MUST be set via .env or the environment
-    redis_url: str
+    redis_url: str = Field(repr=False)
     # Celery broker — defaults to redis_url. Override to isolate Celery from cache.
-    celery_broker_url: str = ""
+    celery_broker_url: str = Field(default="", repr=False)
 
     # Auth — no default for secret_key, MUST be set. It signs tokens and derives
     # the key that encrypts stored secrets. Known public keys are refused unless
@@ -540,25 +566,23 @@ class Settings(BaseSettings):
 
         Your own database or cache server (any other host) is not checked.
         """
-        from urllib.parse import unquote, urlsplit
-
-        for url in (self.database_url, self.redis_url):
-            try:
-                parts = urlsplit(url)
-                host = (parts.hostname or "").lower()
-            except ValueError:
-                continue
+        for setting, url in (("DATABASE_URL", self.database_url), ("REDIS_URL", self.redis_url)):
+            host, password = _host_and_password(setting, url)
             if host not in _BUNDLED_SERVICE_HOSTS:
                 continue
-            password = unquote(parts.password or "")
             if not is_weak_service_password(password):
                 continue
-            if self.allow_insecure_secret_key and password in DEV_SERVICE_PASSWORDS:
+            # Only with the whole dev profile (the dev SECRET_KEY), so a production key plus the
+            # flag never lets the old `specivo` database password through.
+            if (
+                self.allow_insecure_secret_key
+                and self.secret_key.strip() in DEV_SECRET_KEYS
+                and password in DEV_SERVICE_PASSWORDS
+            ):
                 logging.getLogger(__name__).critical(
                     "ALLOW_INSECURE_SECRET_KEY is set: the bundled %s service uses a public development password.", host
                 )
                 continue
-            setting = _BUNDLED_SERVICE_HOSTS[host]
             raise ValueError(
                 f"{setting} names the bundled {host} service with no password, a published one or one shorter "
                 f"than {MIN_SERVICE_PASSWORD_CHARS} characters. Set a generated password in .env "

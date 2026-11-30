@@ -121,8 +121,9 @@ Use letters, digits and `-._~` only: the passwords go into URLs unencoded. Compo
 own database or cache server see [External database and Redis](#external-database-and-redis).
 
 - **Valkey** reads its password at every start. The password is on no command line: the container
-  hands it to the server on standard input, so `ps` and `docker inspect` show only the variable name
-  in the command. The health check passes it through the environment. Changing `VALKEY_PASSWORD` needs
+  hands it to the server on standard input, so `ps` and the command shown by `docker inspect` hold only the variable name. The
+  value is in the container's environment, which anyone with Docker access can read, as they can
+  read `SECRET_KEY`. The health check passes it through the environment. Changing `VALKEY_PASSWORD` needs
   only `docker compose up -d`. Valkey holds only temporary data.
 - **PostgreSQL** applies `POSTGRES_PASSWORD` only when it first creates its data directory
   (`<SPECIVO_DATA_DIR>/postgresql`). Editing it in `.env` later does not change the database, and the
@@ -131,8 +132,12 @@ own database or cache server see [External database and Redis](#external-databas
   that. To change it on a running install, set it inside the database first:
 
     ```bash
-    docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"' <<'SQL'
-    ALTER USER :"role" PASSWORD :'pw';
+    docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    \getenv role POSTGRES_USER
+    \getenv pw POSTGRES_PASSWORD
+    SET log_min_error_statement = panic;
+    SET log_statement = 'none';
+    ALTER ROLE :"role" PASSWORD :'pw';
     SQL
     ```
 

@@ -197,17 +197,19 @@ def data_dir_is_empty(path: Path) -> bool:
 
 # One shell line, kept apart so the text below stays readable.
 _PSQL_LINE = (
-    'docker compose exec -T db sh -c \'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
-    '-v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"\' <<\'SQL\''
+    "docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\"' <<'SQL'"
 )
 ROTATE_POSTGRES_STEPS = f"""
   The password of the database in the data directory is weak or published. To rotate it:
-    1. Put a generated POSTGRES_PASSWORD in .env (replace the old line):
-         printf 'POSTGRES_PASSWORD=%s\\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+    1. Delete the old POSTGRES_PASSWORD line from .env and append a generated one:
+         printf '\\nPOSTGRES_PASSWORD=%s\\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
     2. Start only the database and change the password inside it:
          docker compose up -d --wait db
          {_PSQL_LINE}
-         ALTER USER :"role" PASSWORD :'pw';
+         \\getenv role POSTGRES_USER
+         \\getenv pw POSTGRES_PASSWORD
+         SET log_min_error_statement = panic;
+         ALTER ROLE :"role" PASSWORD :'pw';
          SQL
     3. docker compose up -d
   Specivo refuses to start with a weak password for the bundled database.
@@ -336,7 +338,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
     # ---- Port and data directory ----
     print("\n--- Network & storage ---")
     port = ask("External port", "9933")
-    data_dir_str = ask("Data directory", "./specivo-data")
+    data_dir_str = ask("Data directory", read_env_value(env_path, "SPECIVO_DATA_DIR") or "./specivo-data")
     data_dir = Path(data_dir_str)
 
     # ---- Secret key: keep the one in use, otherwise generate one ----
@@ -440,6 +442,10 @@ CAPTCHA_ENABLED=false
 CORS_ORIGINS={cors_origins}
 {smtp_lines}"""
 
+    if env_path.exists():
+        # The old file may hold the only copy of a database password that is not written again.
+        write_private(env_path.with_name(".env.bak"), env_path.read_text(encoding="utf-8"))
+        print("  Saved the old file as .env.bak (owner-only); delete it once you do not need it.")
     write_private(env_path, env_content.strip() + "\n")
     print(f"\n  Written: {env_path}")
 
