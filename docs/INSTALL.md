@@ -73,7 +73,7 @@ echo "SPECIVO_PORT=9935" >> .env
 echo "POSTGRES_DB=specivo_marketing" >> .env
 
 # Start
-docker compose --profile bundled-db --profile bundled-valkey up -d
+docker compose up -d
 ```
 
 Each instance uses its own:
@@ -82,17 +82,22 @@ Each instance uses its own:
 - Data volumes (separate databases)
 - External port
 
-## Using an external database
+## Using an external database or cache server
 
-To use an existing PostgreSQL server instead of the bundled one:
+The bundled `db` (PostgreSQL) and `valkey` (cache and Celery broker) services are optional. To use
+your own servers instead, set the URLs in `.env` (`make configure` asks for them too). Set them in
+`.env`, not `.env.local`: `docker-compose.yml` reads these two from `.env` and would otherwise use
+the bundled defaults.
 
 ```bash
-# In .env — remove bundled-db from profiles
-COMPOSE_PROFILES=bundled-valkey
-
-# In .env.local — set your database URL
+# In .env
 DATABASE_URL=postgresql+asyncpg://user:password@dbhost:5432/specivo
+REDIS_URL=redis://cachehost:6379/0
 ```
+
+Then remove the `db` and/or `valkey` service from `docker-compose.yml`, or leave it in and ignore
+it. The `api` container lists both as optional dependencies (`required: false`), so the stack
+starts without them, and nothing connects to a bundled service that no URL points at.
 
 Make sure the database has the `ltree` and `vector` extensions:
 ```sql

@@ -51,7 +51,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
 | `DATABASE_URL` | `postgresql+asyncpg://specivo:specivo@db:5432/specivo`. Point it at an external database to use your own. |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Credentials for the bundled Postgres. |
-| `REDIS_URL` | `redis://valkey:6379/0`. Point it at an external Redis if you prefer. |
+| `REDIS_URL` | `redis://valkey:6379/0`, the bundled Valkey. Point it at an external Redis-compatible server if you prefer. Where this guide says Valkey, it means the server in `REDIS_URL`. |
 | `APP_URL` | The public address of Specivo, for example `https://specivo.example.com`. Links in emails, repository webhook URLs and [single sign-on](single-sign-on/index.md) addresses are built from it. See [Public address (`APP_URL`)](#public-address-app_url). |
 | `STEALTH_PREFIX` | A secret path the whole instance is served under, for example `/x7k2-tracker`. Unset by default. See [Path prefix (`STEALTH_PREFIX`)](#path-prefix-stealth_prefix). |
 | `SECRET_KEY` | Signs sessions and tokens. **Must** be a strong, unique value in production. Keep in `.env.local`. |
@@ -324,7 +324,7 @@ else, hybrid by default, but only over what they may read without signing in.
 |---|---|
 | `SEARCH_RATE_LIMIT_ANONYMOUS_PER_MINUTE` | Searches per minute one client address may run without signing in. Default `10`. |
 | `SEARCH_RATE_LIMIT_PER_MINUTE` | Searches per minute one client address may run while signed in. Default `60`. It is higher because a whole office behind one address shares it. |
-| `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` | Seconds a query's embedding is kept in Redis, so a repeated query, or the next page of results, does not run the model again. Default `300`; `0` turns the cache off. |
+| `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` | Seconds a query's embedding is kept in Valkey, so a repeated query, or the next page of results, does not run the model again. Default `300`; `0` turns the cache off. |
 
 The two budgets are separate, and the search page and the REST endpoint share them: moving from one
 to the other does not start a new count. An IPv6 client is counted by its /64, like the other
@@ -336,7 +336,7 @@ answers `429` with its usual JSON error, code `rate_limit_exceeded`, and the sam
 other rate-limited web page answers the same way, with general wording.
 
 Behind a reverse proxy, set [`TRUSTED_PROXIES`](#client-addresses-behind-a-proxy), or every visitor
-shares the proxy's budget. If Redis is unavailable, searches are not limited, as with every other
+shares the proxy's budget. If Valkey is unavailable, searches are not limited, as with every other
 rate limit, and `RATE_LIMIT_ENABLED=false` turns all rate limits off.
 
 ## AI report rate limits
@@ -350,7 +350,7 @@ and `GET /api/v1/ai-usage/report/`, JSON and CSV) and the MCP report tool.
 |---|---|
 | `AI_REPORT_RATE_LIMIT_PER_MINUTE` | Charts and reports per minute one person may load. Default `30`. |
 | `AI_REPORT_RATE_LIMIT_ADMIN_PER_MINUTE` | The same for administrators, who also read the instance report. Default `120`. |
-| `AI_USAGE_CHART_CACHE_SECONDS` | Seconds the My AI usage chart data is kept in Redis for the same person and filters. A new, edited or deleted entry shows at once; exchange rates, prices and plans changed meanwhile show within this time. Default `60`; `0` turns the cache off. |
+| `AI_USAGE_CHART_CACHE_SECONDS` | Seconds the My AI usage chart data is kept in Valkey for the same person and filters. A new, edited or deleted entry shows at once; exchange rates, prices and plans changed meanwhile show within this time. Default `60`; `0` turns the cache off. |
 
 Over the limit, a page shows the rate-limit page and the API answers `429` with code
 `rate_limit_exceeded`, both with `Retry-After`. Whatever is asked for, a chart has at most 120
@@ -459,18 +459,18 @@ TRUSTED_PROXIES=["192.0.2.10/32"]
 ## MCP sessions
 
 An AI agent connected over MCP (Streamable HTTP, at `/mcp/`) holds a session that it names in the
-`Mcp-Session-Id` header of every request. Specivo keeps each session in Redis, so it survives the
+`Mcp-Session-Id` header of every request. Specivo keeps each session in Valkey, so it survives the
 agent's computer going to sleep, a dropped network connection and a restart of Specivo: when the
 agent comes back with its session id, the session works as before.
 
 | Variable | Purpose |
 |---|---|
 | `MCP_SESSION_TTL_SECONDS` | How long a session may go unused before it expires. Every request starts the period again, so a session in use never expires. Default `604800` (7 days). After it, the agent's next request is answered with HTTP 404, and an MCP client then opens a new session by itself. |
-| `MCP_SESSION_IDLE_TIMEOUT_SECONDS` | How long an unused session is kept in memory. Only frees memory: the next request rebuilds the session from Redis. Default `3600` (1 hour). |
+| `MCP_SESSION_IDLE_TIMEOUT_SECONDS` | How long an unused session is kept in memory. Only frees memory: the next request rebuilds the session from Valkey. Default `3600` (1 hour). |
 
-Sessions survive a restart of Redis only when Redis saves its data to disk. The bundled Valkey does
-(append-only file); Specivo logs a warning at startup when an external Redis does not. Without it,
-agents connected when Redis restarts start new sessions.
+Sessions survive a restart of the cache server only when it saves its data to disk. The bundled Valkey
+does (append-only file); Specivo logs a warning at startup when an external Redis server does not.
+Without it, agents connected when the cache server restarts start new sessions.
 
 The legacy SSE transport (`/mcp/sse/`) keeps no sessions: an agent whose event stream drops
 reconnects and carries on, but a request it sends while the stream is down fails once. Configure
@@ -576,9 +576,9 @@ Pages then ask for no ticket and open no socket, and the bell checks every minut
 
 ### Several API processes
 
-Live events go through Redis to every API process, so running uvicorn with `--workers`, or several
+Live events go through Valkey to every API process, so running uvicorn with `--workers`, or several
 `api` containers behind a load balancer, needs no extra configuration and no sticky sessions: the
-ticket is kept in Redis, so the ticket request and the socket may reach different processes.
+ticket is kept in Valkey, so the ticket request and the socket may reach different processes.
 
 If you start uvicorn yourself instead of using the image, pass `--ws-max-size 65536` as the image
 does, so a frame over 64 KB is refused before it is read into memory.

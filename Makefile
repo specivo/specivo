@@ -252,23 +252,39 @@ seed:
 # Test infrastructure
 # -----------------------------------------------------------------------------
 
+# The test stack shares its Compose project name with the dev stack of the
+# same checkout, so --remove-orphans would delete the dev containers. Remove
+# only a test-redis container from before the rename to test-valkey, which
+# would otherwise keep port 6380.
+TEST_COMPOSE = docker compose -f docker-compose.test.yml
+define remove-old-test-redis
+	@project=$$($(TEST_COMPOSE) config 2>/dev/null | sed -n 's/^name: //p'); \
+	old=$$(docker ps -aq --filter "label=com.docker.compose.project=$$project" \
+		--filter label=com.docker.compose.service=test-redis); \
+	if [ -n "$$old" ]; then echo "Removing the old test-redis container"; docker rm -f $$old >/dev/null; fi
+endef
+
 test-db-up:
-	docker compose -f docker-compose.test.yml up -d --wait
+	$(remove-old-test-redis)
+	$(TEST_COMPOSE) up -d --wait
 
 test-db-down:
-	docker compose -f docker-compose.test.yml down
+	$(TEST_COMPOSE) down
+	$(remove-old-test-redis)
 
 # Reset test DB: destroy and recreate (clears all leftover data)
 test-db-reset:
-	docker compose -f docker-compose.test.yml down -v
-	docker compose -f docker-compose.test.yml up -d --wait
+	$(TEST_COMPOSE) down -v
+	$(remove-old-test-redis)
+	$(TEST_COMPOSE) up -d --wait
 	$(RUN) alembic upgrade head
 
 # CI: start test DB, run tests, stop DB
 test-ci:
-	docker compose -f docker-compose.test.yml up -d --wait
-	$(RUN) pytest -m 'not e2e' || (docker compose -f docker-compose.test.yml down; exit 1)
-	docker compose -f docker-compose.test.yml down
+	$(remove-old-test-redis)
+	$(TEST_COMPOSE) up -d --wait
+	$(RUN) pytest -m 'not e2e' || ($(TEST_COMPOSE) down; exit 1)
+	$(TEST_COMPOSE) down
 
 # -----------------------------------------------------------------------------
 # i18n / Translations

@@ -58,7 +58,7 @@ write out of the log. The refusals past the limit become one summary row at the 
 `Authorization` header are never stored, and neither is the raw path, only the template and the
 parameters listed above. The row is written after the response was sent, in a transaction of its
 own; if that fails, the request has already succeeded and the failure goes to the application log.
-Without Redis the read and summary windows are kept per server process and every refused write gets its own row. Each window lists at most 50 addresses, 50 user agents and 50 routes; the rest are counted in `ips_omitted`, `user_agents_omitted` and `routes_omitted`.
+Without Valkey the read and summary windows are kept per server process and every refused write gets its own row. Each window lists at most 50 addresses, 50 user agents and 50 routes; the rest are counted in `ips_omitted`, `user_agents_omitted` and `routes_omitted`.
 
 Not recorded here: requests made with a browser session (they have the sign-in events), the
 endpoints that take batches from tools and record themselves once per batch (AI usage and agent

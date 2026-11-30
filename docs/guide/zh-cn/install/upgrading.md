@@ -112,9 +112,82 @@ docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply
 
 内置的价格文件已随本次发布更新。之前没有价格的模型现在有了价格，已存储的相关用量会在 worker 首次启动时重新计价。以 `opencode-go/<model>` 或 `opencode/<model>` 上报的用量，按模型所属厂商的官方标价计价。管理员手动设置的价格不会被改动。详见 [AI 模型价格](ai-model-prices.md)。
 
+### 内置缓存服务器现在是 Valkey {#the-bundled-cache-server-is-now-valkey}
+
+内置缓存服务器现在是 [Valkey](https://valkey.io) 9（`valkey/valkey:9-alpine`），取代 Redis 7（`redis:7-alpine`）。Valkey 是 Redis 的分支，采用 BSD-3 许可证，使用相同的协议，因此 Specivo 照常工作。内置服务也改了名：在 `docker-compose.yml` 中它叫 `valkey`，不再叫 `redis`；它的数据保存在 `<SPECIVO_DATA_DIR>/valkey/`，不再是 `<SPECIVO_DATA_DIR>/redis/`；默认的 `REDIS_URL` 现在是 `redis://valkey:6379/0`。这个设置项本身仍然叫 `REDIS_URL`。
+
+Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被带过来。这些数据都是临时的：队列中等待执行的后台任务、速率限制计数器、缓存、MCP 智能体会话、撤销标记以及进行中的登录。丢失这些数据意味着什么，见第 7 步。
+
+如果你把 `REDIS_URL` 指向自己的 Redis 7 或 8 服务器，可以继续使用它：跳过第 3 步，第 7 步也不适用。如果旧的服务栈启动过内置的 `redis` 容器，第 2 步和第 6 步仍会删除这个容器及其数据目录。本次发布只改动内置服务器。
+
+在存放 `docker-compose.yml` 和 `.env` 的目录中，按以下顺序执行这些命令：
+
+1. **停止旧的服务栈**，此时仍使用旧的 `docker-compose.yml`。记下时间：第 7 步从这一刻开始计时。
+
+    ```bash
+    docker compose stop
+    ```
+
+2. **删除旧的 `redis` 容器**。新的 `docker-compose.yml` 不再声明它，所以要趁旧文件还认识这个服务时把它删掉：
+
+    ```bash
+    docker compose rm -f redis
+    ```
+
+3. **修改 `REDIS_URL` 中的主机名**：从 `redis` 改为 `valkey`（如果 `.env` 或 `.env.local` 设置了它；`make configure` 会把它写进 `.env`）。先找到这一行，再修改它：
+
+    ```bash
+    grep -n REDIS_URL .env .env.local
+    ```
+
+    ```bash
+    # .env, before
+    REDIS_URL=redis://redis:6379/0
+    # .env, after
+    REDIS_URL=redis://valkey:6379/0
+    ```
+
+    如果没有这一行，就使用新的默认值 `redis://valkey:6379/0`。如果保留旧的主机名，`api` 容器将无法连接缓存服务器，也无法启动。
+
+    既然已经打开了 `.env`，请顺便确认其中有你的 `SECRET_KEY`。`make configure` 只把密钥写进 `.env.local`，而直接运行的 `docker compose` 命令不会把那里的密钥传给容器：容器会使用不安全的默认密钥启动，这会让所有人退出登录，并使已存储的机密（例如单点登录的客户端密钥）无法读取。如果第一条命令没有输出，就把 `.env.local` 中的 `SECRET_KEY` 一行复制到 `.env`：
+
+    ```bash
+    grep -n '^SECRET_KEY=' .env
+    grep -n '^SECRET_KEY=' .env.local
+    ```
+
+4. **获取新文件并拉取镜像**。把你的克隆更新到这个版本：这会带来新的 `docker-compose.yml` 和 `nginx/default.conf`。如果你固定了版本，先在 `.env` 中设置 `SPECIVO_VERSION=0.16.0`。然后拉取：
+
+    ```bash
+    git pull        # or, to stay on the release tag: git fetch --tags && git checkout v0.16.0
+    docker compose pull
+    ```
+
+    如果你修改过 `docker-compose.yml`，`git pull` 可能会因冲突而停止：请把你的修改迁移到新文件中。在无法联网的主机上，请按[离线部署](air-gapped.md)中的方法传输并加载镜像，而不是运行 `docker compose pull`。
+
+5. **启动新的服务栈**。如果要关闭第 7 步所说的撤销窗口，请等到距第 1 步已过去 `ACCESS_TOKEN_EXPIRE_MINUTES` 分钟（默认 15 分钟）。`--remove-orphans` 还会删除仍然存在的 `redis` 容器，例如你跳过了第 2 步时：
+
+    ```bash
+    docker compose up -d --remove-orphans
+    ```
+
+    Valkey 在新的空 `valkey/` 目录上启动。`api` 容器会像每次升级一样应用迁移，并变为健康状态。
+
+6. **删除旧的 Redis 数据**。已经没有任何组件读取 `<SPECIVO_DATA_DIR>/redis/`。其中的文件属于缓存服务器的用户，所以需要 `sudo`。使用默认数据目录时：
+
+    ```bash
+    sudo rm -rf ./specivo-data/redis
+    ```
+
+7. **缓存服务器为空意味着什么**：
+
+    - Web 登录会保留，因为它们存储在数据库中。MCP 智能体会自行开始新会话。队列中仍在等待的后台任务会被丢弃。
+    - 撤销标记和被拦截的访问令牌不会保留下来。在第 1 步之前最后 `ACCESS_TOKEN_EXPIRE_MINUTES` 分钟（默认 **15** 分钟）内退出登录或撤销的会话，可能会重新生效，直到它的访问令牌过期。从第 1 步算起，在第 5 步之前让 API 保持停止 `ACCESS_TOKEN_EXPIRE_MINUTES` 分钟，就能关闭这个窗口：届时撤销之前签发的所有访问令牌都已过期。
+    - 升级时正在进行的登录，例如尚未完成的单点登录，必须重新开始。
+
 ### 运行时版本 {#runtime-versions}
 
-镜像现在运行 Python 3.14，构建时使用 Node 24，内置的缓存服务器为 `valkey/valkey:9-alpine`（Valkey 9，取代 Redis 8）。`docker compose pull && docker compose up -d` 会处理好这些镜像更新。缓存服务器的 `.env` 和数据卷步骤见英文版的 Valkey 一节（尚未翻译）。如果你从源码运行 Specivo，需要 Python 3.14 或更高版本。外部 Redis 可以保持不变。
+镜像现在运行 Python 3.14，构建时使用 Node 24，内置的缓存服务器为 `valkey/valkey:9-alpine`（Valkey 9，取代 Redis 7）。`docker compose pull && docker compose up -d` 会处理好镜像；缓存服务器请按上面 Valkey 一节的步骤操作。如果你从源码运行 Specivo，需要 Python 3.14 或更高版本。外部 Redis 可以保持不变。
 
 ## 升级到 0.13.0 {#upgrading-to-0130}
 
