@@ -84,7 +84,7 @@ def create_data_dirs(data_dir: Path) -> None:
     """Create the data directory structure."""
     dirs = [
         "postgresql",
-        "redis",
+        "valkey",
         "attachments",
         "themes",
         "models",
@@ -121,7 +121,7 @@ def main() -> None:  # noqa: PLR0915
     # ---- Infrastructure mode ----
     print("\n--- Infrastructure ---")
     use_bundled_db = ask_yes_no("Use bundled PostgreSQL (Docker container)?", default=True)
-    use_bundled_redis = ask_yes_no("Use bundled Valkey (Docker container, Redis protocol)?", default=True)
+    use_bundled_valkey = ask_yes_no("Use bundled Valkey (Docker container, Redis protocol)?", default=True)
 
     database_url = ""
     pg_db = "specivo"
@@ -137,8 +137,8 @@ def main() -> None:  # noqa: PLR0915
         if not database_url.startswith("postgresql"):
             print("  Warning: URL should start with 'postgresql+asyncpg://'")
 
-    if use_bundled_redis:  # noqa: SIM108
-        redis_url = "redis://redis:6379/0"
+    if use_bundled_valkey:  # noqa: SIM108
+        redis_url = "redis://valkey:6379/0"
     else:
         redis_url = ask("REDIS_URL", "redis://localhost:6379/0")
 
@@ -247,7 +247,7 @@ SECRET_KEY={secret_key}
   Data directory : {data_dir_str}
   Port           : {port}
   PostgreSQL     : {"bundled (Docker)" if use_bundled_db else "external"}
-  Valkey         : {"bundled (Docker)" if use_bundled_redis else "external"}
+  Valkey         : {"bundled (Docker)" if use_bundled_valkey else "external"}
   Mailhog        : {f"enabled (port {8025})" if use_mailhog else "disabled"}
   Admin user     : {admin_login}
 """)

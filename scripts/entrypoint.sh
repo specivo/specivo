@@ -16,7 +16,7 @@ set -e
 #
 # The data directory itself stays with root (or whoever created it) and is
 # not writable by the app, so the app cannot rename, replace or symlink its
-# entries. In the default layout it also holds postgresql/, redis/ and
+# entries. In the default layout it also holds postgresql/, valkey/ and
 # logs/nginx/, whose host paths Docker mounts into other containers. The app
 # owns only the subdirectories in APP_DIRS. The root part is done by
 # specivo/ops/fix_ownership.py, which works on file descriptors only (never
