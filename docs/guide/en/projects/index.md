@@ -91,8 +91,8 @@ role's page under **Administration → Roles** (see [Roles and permissions](../i
 
 *Users visibility* limits the people a member can find in user pickers (for example when adding
 a project member or typing a name) and in an issue's watcher list. *Time entries visibility*
-limits the project's Time area, an issue's time tab and its logged total, a version's logged total,
-billable-time reports and the dashboard's agent activity. Restricting time is the usual setup for
+limits the project's Time area, an issue's time tab and its logged total, a version's logged total
+and the dashboard's agent activity. Restricting time is the usual setup for
 contractors on a billable project: they log and see their own hours and nobody else's.
 
 Time entries visibility only matters for roles that have the **View time entries** permission;

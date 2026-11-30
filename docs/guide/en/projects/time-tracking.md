@@ -14,7 +14,7 @@ Three role permissions control time tracking in a project:
 
 | Permission | Allows |
 |---|---|
-| **View time entries** | Reading time: the project's Time area, an issue's time tab and logged total, a version's logged total and billable-time reports. Without it you see no entries, not even your own. |
+| **View time entries** | Reading time: the project's Time area, an issue's time tab and logged total, a version's logged total. Without it you see no entries, not even your own. |
 | **Log time** | Logging time, by hand or with a timer, and editing or deleting your own entries (as long as you can see them). |
 | **Edit any time entry** | Editing or deleting anyone's entries in the project. |
 
@@ -23,10 +23,6 @@ Out of the box, **Manager** has all three, **Developer** and **Agent** can view 
 you can still edit or delete your own entries, as long as you have *Log time* in the project. Administrators
 can do everything. Buttons you can't use (*Log Time*, the log-time form on an issue, edit controls)
 are hidden.
-
-Project **billing rates**, used by the billable-time report, are managed through the REST API. Creating,
-changing or deleting a rate takes the **Manage project settings** permission, and listing the rates takes
-**View time entries**. There is no separate billing permission.
 
 ## Log time against an issue
 
@@ -110,7 +106,7 @@ UI, it is yours. Deleting an API key keeps the mark; only the client name goes.
 **Spent hours are people's hours.** The issue sidebar's *Time Logged*, the **Time** tab total and the
 totals of a version and a sprint leave out the hours agents logged and show them separately as
 *agents (logged)*: agents' own estimates of their time are often far off and must not inflate the
-work people did. Billable-time reports and billing rates are unchanged.
+work people did.
 
 The **Logged by** filter on the time lists shows everyone, only people or only agents. The total at
 the top shows people's and agents' hours separately when both are present.
@@ -214,7 +210,7 @@ across the project.
     the widest setting among them.
 
     Time logged on an issue you cannot see, such as someone else's private issue, is left out
-    everywhere: from the lists, from every total and from billable-time reports, so the numbers never
+    everywhere: from the lists, and from every total, so the numbers never
     reveal work on hidden issues. Time logged on the project itself, without an issue, is not
     affected. Your own entries always stay visible to you, even on an issue you can no longer see.
 

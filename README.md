@@ -112,7 +112,7 @@ Step-by-step self-hosting guide: [Self-host Specivo with Docker](https://specivo
 
 **AI usage and spend** — what each person, project and feature costs in AI, from Claude Code, Codex, Gemini CLI, OpenCode and Hermes Agent, with subscriptions, team seats and API keys, billing accounts that record who pays (the company or the employee), a drill-down from company to session, charts, CSV, REST API and MCP access. See [above](#ai-usage-and-spend-tracking).
 
-**Issues** — hierarchy up to 16 levels (nested set), workflow engine, time tracking, versions, relations (9 types), watchers, bulk operations, custom metadata schemas.
+**Issues** — hierarchy up to 10 levels (nested set), workflow engine, time tracking, versions, relations (9 types), watchers, bulk operations, custom metadata schemas.
 
 **Wiki** — Markdown, full version history, page hierarchy, one-click revert. Every edit tracked. Cross-linked with issues.
 
