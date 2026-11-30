@@ -43,7 +43,9 @@
 <div class="card">
   {{ entry_table(rows, return_to, show_project=True) }}
 </div>
-{{ pagination(total, offset, limit, base ~ "/admin/ai-spend/entries/", page_query) }}
+{{ pagination(total, paging, base ~ "/admin/ai-spend/entries/", page_query) }}
+{% elif paging.past_end(total) %}
+{{ pagination(total, paging, base ~ "/admin/ai-spend/entries/", page_query) }}
 {% else %}
 <div class="card sp-aiu-empty" data-testid="aiu-empty">{% trans %}No AI usage matches these filters.{% endtrans %}</div>
 {% endif %}

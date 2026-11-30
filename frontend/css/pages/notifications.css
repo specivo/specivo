@@ -1,0 +1,242 @@
+/* ============================================================
+   NOTIFICATIONS PAGE (/my/notifications/, pages/notifications.html)
+
+   The item base (.sp-notif-item, the kind marker, actors, sentence,
+   meta) is shared with the bell's popup and lives in header.css; this
+   file adds the page around it and the full item variant
+   (.sp-notif-item-full): a kind pill with its label, a kind stripe, the
+   change payload, the excerpt and the per-state controls. Kind colours
+   are the --sp-notif-* tokens (tokens.css), set on an element through
+   its .sp-notif-kind-* class as --sp-notif-color.
+   ============================================================ */
+
+/* Heading row */
+.sp-notif-inbox-header { flex-wrap: wrap; gap: var(--sp-space-md); }
+.sp-notif-inbox-actions { flex-wrap: wrap; }
+.sp-notif-inbox-actions .sp-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+
+/* Controls that need the component stay hidden until it has started. */
+.sp-notif-inbox:not(.sp-notif-inbox-live) .sp-notif-needs-js,
+.sp-notif-inbox:not(.sp-notif-inbox-live) .sp-notif-select,
+.sp-notif-inbox:not(.sp-notif-inbox-live) .sp-notif-item-full .sp-notif-actions { display: none; }
+
+/* State tabs */
+.sp-notif-tabs { margin-bottom: var(--sp-space-lg); }
+.sp-notif-tabs .filter-tab { display: inline-flex; align-items: center; gap: 6px; }
+.sp-notif-tabs .filter-tab:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-notif-tab-count {
+  display: inline-block; min-width: 1.4em; padding: 0 6px;
+  border-radius: 999px; background: var(--sp-bg-surface); color: var(--sp-text-primary);
+  font-size: var(--sp-font-size-xs); font-weight: 600; line-height: 1.6; text-align: center;
+}
+.sp-notif-tab-count[hidden] { display: none; }
+
+/* Filter row: kind chips and the project field */
+.sp-notif-filters { margin-bottom: var(--sp-space-lg); }
+.sp-notif-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) 6px; margin: 0; padding: 0; list-style: none; }
+.sp-notif-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--sp-control-height);
+  padding: 0 12px 0 6px;
+  border: 1px solid var(--sp-border);
+  border-radius: 999px;
+  background: var(--sp-bg-surface);
+  color: var(--sp-text-secondary);
+  font-size: var(--sp-font-size-sm); font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.sp-notif-chip:hover { border-color: var(--sp-notif-color); color: var(--sp-text-primary); text-decoration: none; }
+.sp-notif-chip:focus-visible,
+.sp-notif-chip-clear:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-notif-chip-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%;
+  border: 1.5px solid var(--sp-notif-color); color: var(--sp-notif-color); background: var(--sp-bg-surface);
+}
+.sp-notif-chip.sp-notif-direct .sp-notif-chip-icon { background: var(--sp-notif-color); color: #fff; }
+.sp-notif-chip-icon .sp-notif-kind-icon { width: 13px; height: 13px; }
+.sp-notif-chip-count {
+  min-width: 1.5em; padding: 0 5px; border-radius: 999px;
+  background: var(--sp-notif-color); color: #fff;
+  font-size: var(--sp-font-size-xs); font-weight: 700; line-height: 1.5; text-align: center;
+}
+.sp-notif-chip-count[hidden] { display: none; }
+/* A selected chip: the kind's border and a tint, plus a check, so it is not shown by colour alone. */
+.sp-notif-chip-active {
+  border-color: var(--sp-notif-color);
+  border-width: 2px;
+  padding: 0 11px 0 5px;
+  background: color-mix(in srgb, var(--sp-notif-color) 10%, var(--sp-bg-surface));
+  color: var(--sp-text-primary);
+  font-weight: 600;
+}
+.sp-notif-chip-active .sp-notif-chip-label::before { content: '\2713\00A0'; color: var(--sp-notif-color); }
+.sp-notif-chip-clear { font-size: var(--sp-font-size-sm); color: var(--sp-text-link); padding: 0 var(--sp-space-xs); }
+/* In a column-direction field the combo's flex-basis would become its height. */
+.sp-notif-project-field .sp-filter-combo { flex: none; width: 14rem; max-width: 100%; }
+.sp-notif-project-field .sp-filter-combo-input { width: 100%; }
+
+/* Bulk toolbar */
+.sp-notif-bulk-form { display: none; }
+.sp-notif-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm) var(--sp-space-md);
+  min-height: 2.25rem; margin-bottom: var(--sp-space-sm); padding: 0 var(--sp-space-lg);
+}
+.sp-notif-select-all { display: inline-flex; align-items: center; gap: var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); cursor: pointer; }
+.sp-notif-bulk-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs); }
+.sp-notif-selected { margin-right: var(--sp-space-xs); font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-primary); }
+.sp-notif-select,
+.sp-notif-select-all input { width: 16px; height: 16px; margin: 0; accent-color: var(--sp-accent); cursor: pointer; }
+.sp-notif-select:focus-visible,
+.sp-notif-select-all input:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+
+.sp-notif-inbox-error { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-danger); }
+.sp-notif-paged { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); }
+
+/* The "new notifications" pill floats over the list, so showing it moves nothing. */
+.sp-notif-pill-row {
+  position: fixed; top: calc(var(--sp-header-height) + var(--sp-space-md)); left: 50%;
+  transform: translateX(-50%); z-index: 1020;
+}
+.sp-notif-new-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 18px; border: none; border-radius: 999px;
+  background: var(--sp-bg-header); color: #fff;
+  box-shadow: var(--sp-shadow-lg);
+  font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); font-weight: 600;
+  cursor: pointer;
+}
+.sp-notif-new-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--sp-accent); }
+.sp-notif-new-pill:hover { filter: brightness(1.15); }
+.sp-notif-new-pill:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }
+
+/* Days */
+.sp-notif-day + .sp-notif-day { margin-top: var(--sp-space-xl); }
+.sp-notif-day-heading {
+  margin: 0 0 var(--sp-space-sm);
+  font-family: var(--sp-font-body); font-size: var(--sp-font-size-xs); font-weight: 600;
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--sp-text-muted);
+}
+.sp-notif-list-full {
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-bg-surface);
+  overflow: hidden;
+}
+
+/* The full item: checkbox, kind pill, actors, text, actions. Columns are fixed so the
+   pills and avatars line up from row to row. */
+.sp-notif-item-full {
+  grid-template-columns: auto 8.25rem 3.5rem minmax(0, 1fr) auto;
+  align-items: start;
+  padding: var(--sp-space-md) var(--sp-space-lg) var(--sp-space-md) calc(var(--sp-space-lg) + 2px);
+}
+.sp-notif-item-full > .sp-notif-select { grid-column: 1; margin-top: 4px; }
+.sp-notif-item-full > .sp-notif-kind { grid-column: 2; }
+.sp-notif-item-full > .sp-notif-actors { grid-column: 3; padding-top: 1px; }
+.sp-notif-item-full > .sp-notif-body { grid-column: 4; }
+.sp-notif-item-full > .sp-notif-actions { grid-column: 5; }
+/* A stripe in the kind's colour on every item; unread is the tint, the dot and bold text. */
+.sp-notif-item-full::before,
+.sp-notif-item-full.sp-notif-unread::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--sp-notif-color); }
+.sp-notif-item-full:not(.sp-notif-unread)::before { opacity: 0.45; }
+
+/* Kind pill: icon and label in the kind's colour; filled for direct kinds, outlined for the rest. */
+.sp-notif-item-full .sp-notif-kind {
+  justify-content: flex-start; gap: 5px;
+  width: 100%; height: 26px; padding: 0 8px 0 6px;
+  border-radius: 999px;
+  font-size: var(--sp-font-size-xs); font-weight: 600; line-height: 1;
+  overflow: hidden;
+}
+.sp-notif-item-full .sp-notif-kind-icon { flex-shrink: 0; width: 14px; height: 14px; }
+.sp-notif-item-full .sp-notif-kind-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sp-notif-item-full .sp-notif-sentence { font-size: var(--sp-font-size-base, 0.9375rem); }
+.sp-notif-item-full .sp-notif-subject {
+  font-size: var(--sp-font-size-sm);
+  white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.sp-notif-item-full .sp-notif-link:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; border-radius: 2px; }
+/* The unread dot and its hidden "Unread:" text follow the item's state. */
+.sp-notif-item-full:not(.sp-notif-unread) .sp-notif-dot,
+.sp-notif-item-full:not(.sp-notif-unread) .sp-notif-unread-text { display: none; }
+
+/* Payload: field changes and the comment excerpt */
+.sp-notif-changes { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-md); margin: 6px 0 0; padding: 0; list-style: none; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-notif-change { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.sp-notif-change-label { font-weight: 500; color: var(--sp-text-muted); }
+.sp-notif-change-old { color: var(--sp-text-muted); }
+.sp-notif-change-old:not(:has(.badge-status)) { text-decoration: line-through; text-decoration-color: var(--sp-border-strong); }
+.sp-notif-change-new { color: var(--sp-text-primary); font-weight: 500; }
+.sp-notif-change-arrow { color: var(--sp-text-muted); }
+.sp-notif-changes .badge-status { font-size: var(--sp-font-size-xs); }
+.sp-notif-excerpt {
+  margin: 6px 0 0; padding: 4px 0 4px var(--sp-space-md);
+  border-left: 2px solid color-mix(in srgb, var(--sp-notif-color) 45%, var(--sp-border));
+  font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sp-notif-item-full .sp-notif-meta { margin-top: 6px; }
+.sp-notif-project { font-family: var(--sp-font-mono); }
+
+/* Controls of every state are rendered; the item's state picks the ones shown. */
+.sp-notif-item-full .sp-notif-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 15rem; }
+.sp-notif-item-full .sp-notif-action { white-space: nowrap; }
+.sp-notif-item-full .sp-notif-action:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-notif-item-full:not(.sp-notif-unread) [data-notif-action="read"],
+.sp-notif-item-full.sp-notif-unread [data-notif-action="unread"],
+.sp-notif-item-full.sp-notif-done [data-notif-action="read"],
+.sp-notif-item-full.sp-notif-done [data-notif-action="unread"],
+.sp-notif-item-full.sp-notif-done [data-notif-action="done"],
+.sp-notif-item-full:not(.sp-notif-done) [data-notif-action="undone"] { display: none; }
+
+.sp-notif-item-full.sp-notif-done { background: var(--sp-bg-surface); }
+.sp-notif-item-full.sp-notif-done .sp-notif-sentence { color: var(--sp-text-secondary); }
+/* Gone from this view elsewhere (done or merged in another tab): dimmed, never moved. */
+.sp-notif-item-full.sp-notif-stale { opacity: 0.5; }
+.sp-notif-item-full.sp-notif-inaccessible .sp-notif-kind { opacity: 0.7; }
+
+/* Load more and the empty state */
+.sp-notif-more { display: flex; justify-content: center; margin-top: var(--sp-space-xl); }
+.sp-notif-empty-page {
+  padding: var(--sp-space-3xl, 3rem) var(--sp-space-lg);
+  border: 1px dashed var(--sp-border-strong);
+  border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-bg-surface);
+}
+.sp-notif-empty-icon { width: 36px; height: 36px; color: var(--sp-text-muted); margin-bottom: var(--sp-space-sm); }
+.sp-notif-empty-title { margin: 0; font-size: var(--sp-font-size-base, 0.9375rem); font-weight: 600; color: var(--sp-text-primary); }
+.sp-notif-empty-hint { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); }
+
+/* Tablets and phones: the kind label becomes hidden text, the actions go under the text. */
+@media (max-width: 760px) {
+  .sp-notif-item-full {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    padding: var(--sp-space-md) var(--sp-space-md) var(--sp-space-md) calc(var(--sp-space-md) + 4px);
+  }
+  .sp-notif-item-full > .sp-notif-select { grid-column: 1; grid-row: 1; }
+  .sp-notif-item-full > .sp-notif-kind { grid-column: 2; grid-row: 1; }
+  .sp-notif-item-full > .sp-notif-body { grid-column: 3; grid-row: 1; }
+  .sp-notif-item-full > .sp-notif-actors { display: none; }
+  .sp-notif-item-full > .sp-notif-actions { grid-column: 3; grid-row: 2; justify-content: flex-start; max-width: none; }
+  .sp-notif-item-full .sp-notif-kind { width: 28px; height: 28px; padding: 0; justify-content: center; }
+  .sp-notif-item-full .sp-notif-kind-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .sp-notif-toolbar { padding: 0 var(--sp-space-md); }
+  .sp-notif-pill-row { top: calc(var(--sp-header-height) + var(--sp-space-sm)); }
+}
+
+/* The filter row stacks below 640 px (forms.css); the chips keep wrapping in it. */
+@media (max-width: 640px) {
+  .sp-notif-kind-field { width: 100%; }
+  .sp-notif-project-field .sp-filter-combo { width: 100%; }
+  .sp-notif-chip { padding-right: 10px; }
+  .sp-notif-inbox-actions { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-notif-chip { transition: none; }
+}

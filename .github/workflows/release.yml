@@ -160,7 +160,6 @@ jobs:
           cp specivo-image.tar bundle/
           cp docker-compose.yml bundle/
           cp .env.example bundle/
-          cp .env.local.example bundle/
           cp Makefile bundle/
           cp -r nginx bundle/
           cp scripts/configure.py bundle/scripts/

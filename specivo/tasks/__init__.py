@@ -24,6 +24,10 @@ _RECURRING_BEAT_INTERVAL_SECONDS = int(os.environ.get("RECURRING_TASKS_BEAT_INTE
 
 # Mirrors specivo.core.constants.WEBHOOK_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
+# How often due notification e-mail is sent (delayed mail, and mail whose hand-off at commit was lost).
+_NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
+# Mirrors specivo.tasks.agent_sessions.REFRESH_INTERVAL_SECONDS; a literal for the same reason.
+_AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
 
@@ -64,15 +68,29 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",
                 "schedule": 86400,  # daily
             },
+            "purge-old-notifications": {
+                "task": "specivo.tasks.cleanup.purge_old_notifications",
+                "schedule": 86400,  # daily
+            },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.
             "check-ai-spend-budgets": {
                 "task": "specivo.tasks.ai_usage.check_ai_spend_budgets",
                 "schedule": 3600,  # hourly
             },
+            # Agent sessions read model: rows of the windows active lately (their last activity, end and
+            # client are not written live). Bounded per run; reporter data is rebuilt after each ingest.
+            "refresh-active-agent-work-sessions": {
+                "task": "specivo.tasks.agent_sessions.refresh_active_agent_work_sessions",
+                "schedule": _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS,
+            },
             "sweep-webhook-deliveries": {
                 "task": "specivo.tasks.webhooks.sweep_webhook_deliveries",
                 "schedule": _WEBHOOK_SWEEP_INTERVAL_SECONDS,
+            },
+            "sweep-notification-emails": {
+                "task": "specivo.tasks.notifications.sweep_notification_emails",
+                "schedule": _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS,
             },
             "sweep-repository-deliveries": {
                 "task": "specivo.tasks.repositories.sweep_repository_deliveries",
@@ -121,7 +139,15 @@ def _bootstrap_worker(**_kwargs) -> None:
     from specivo.core.plugin_manager import bootstrap
 
     bootstrap()
+    _register_channels()
     _warn_about_app_url()
+
+
+def _register_channels() -> None:
+    """Register the e-mail channel: the worker renders and queues notification mail."""
+    from specivo.services.channels.registry import register_core_channels
+
+    register_core_channels()
 
 
 def _warn_about_app_url() -> None:
@@ -149,6 +175,7 @@ def _warn_about_app_url() -> None:
 # (no @celery_app.task) and is imported on demand by cleanup, so it
 # does not need a top-level import here.
 from specivo.tasks import (  # noqa: E402, F401
+    agent_sessions,
     ai_model_prices,
     ai_usage,
     cleanup,

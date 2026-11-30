@@ -908,142 +908,180 @@ class TimelineRow:
     actor: str | None = None
 
 
-async def _count(session: AsyncSession, query: Select) -> int:
-    return int(await session.scalar(select(func.count()).select_from(query.subquery())) or 0)
+def counts_query(issue_id: int) -> Select:
+    """One row: how many commits, pull requests, reviews, CI runs, deployments and releases *issue_id* has.
+
+    Each count is a scalar subquery, so the whole set costs one round trip
+    instead of one per kind.
+    """
+
+    def count_of(query: Select) -> Any:
+        return select(func.count()).select_from(query.subquery()).scalar_subquery()
+
+    return select(
+        count_of(
+            select(IssueCommitLink.commit_id)
+            .join(RepositoryCommit, RepositoryCommit.id == IssueCommitLink.commit_id)
+            .where(IssueCommitLink.issue_id == issue_id)
+        ).label("commit"),
+        count_of(
+            select(IssuePullRequestLink.pull_request_id)
+            .join(PullRequest, PullRequest.id == IssuePullRequestLink.pull_request_id)
+            .where(IssuePullRequestLink.issue_id == issue_id)
+        ).label("pull_request"),
+        count_of(reviews_query(issue_id)).label("review"),
+        count_of(select(CiRun.id).where(ci_runs_clause(issue_id))).label("ci"),
+        count_of(select(Deployment.id).where(deployments_clause(issue_id))).label("deployment"),
+        count_of(releases_query(issue_id)).label("release"),
+    )
 
 
-async def _timeline_commits(session: AsyncSession, issue_id: int, top: int) -> tuple[int, list[TimelineRow]]:
+async def kind_counts(session: AsyncSession, issue_id: int) -> dict[str, int]:
+    """The number of linked items of every kind (see :func:`counts_query`)."""
+    row = (await session.execute(counts_query(issue_id))).one()
+    return {kind: int(value or 0) for kind, value in row._mapping.items()}
+
+
+def commit_row(commit: RepositoryCommit) -> TimelineRow:
+    return TimelineRow(
+        "commit",
+        commit.id,
+        commit.committed_at or commit.created_at,
+        commit.first_line,
+        None,
+        commit.url,
+        commit.integration_id,
+        "",
+        sha=commit.sha,
+        branch=commit.branch,
+        actor=commit.author_name or None,
+    )
+
+
+def pull_request_row(pr: PullRequest) -> TimelineRow:
+    return TimelineRow(
+        "pull_request",
+        pr.id,
+        pr.merged_at or pr.provider_updated_at or pr.updated_at,
+        pr.title,
+        pr.state,
+        pr.url,
+        pr.integration_id,
+        pr.provider,
+        branch=pr.source_branch,
+        number=pr.number,
+        actor=pr.author_login,
+    )
+
+
+def review_row(review: PullRequestReview, pr: PullRequest) -> TimelineRow:
+    return TimelineRow(
+        "review",
+        review.id,
+        review.submitted_at,
+        pr.title,
+        review.state,
+        review.url or pr.url,
+        pr.integration_id,
+        pr.provider,
+        number=pr.number,
+        actor=review.reviewer_login,
+    )
+
+
+def ci_row(run: CiRun) -> TimelineRow:
+    return TimelineRow(
+        "ci",
+        run.id,
+        run.occurred_at,
+        run.name,
+        run.status,
+        run.url,
+        run.integration_id,
+        run.provider,
+        sha=run.head_sha,
+        branch=run.branch,
+        number=run.pull_request_number,
+    )
+
+
+def deployment_row(deployment: Deployment) -> TimelineRow:
+    return TimelineRow(
+        "deployment",
+        deployment.id,
+        deployment.occurred_at,
+        deployment.environment,
+        deployment.status,
+        deployment.url,
+        deployment.integration_id,
+        deployment.provider,
+        sha=deployment.sha,
+        branch=deployment.ref,
+    )
+
+
+def release_row(release: RepositoryRelease) -> TimelineRow:
+    return TimelineRow(
+        "release",
+        release.id,
+        release.released_at or release.occurred_at,
+        release.tag_name,
+        "released" if release.is_release else "tagged",
+        release.url,
+        release.integration_id,
+        release.provider,
+        sha=release.sha,
+    )
+
+
+async def _timeline_commits(session: AsyncSession, issue_id: int, top: int) -> list[TimelineRow]:
     query = (
-        select(RepositoryCommit, _COMMIT_AT.label("at"))
+        select(RepositoryCommit)
         .join(IssueCommitLink, IssueCommitLink.commit_id == RepositoryCommit.id)
         .where(IssueCommitLink.issue_id == issue_id)
     )
     rows = await session.execute(query.order_by(_COMMIT_AT.desc(), RepositoryCommit.id.desc()).limit(top))
-    return await _count(session, query), [
-        TimelineRow(
-            "commit",
-            commit.id,
-            at,
-            commit.first_line,
-            None,
-            commit.url,
-            commit.integration_id,
-            "",
-            sha=commit.sha,
-            branch=commit.branch,
-            actor=commit.author_name or None,
-        )
-        for commit, at in rows.all()
-    ]
+    return [commit_row(commit) for commit in rows.scalars()]
 
 
-async def _timeline_pull_requests(session: AsyncSession, issue_id: int, top: int) -> tuple[int, list[TimelineRow]]:
+async def _timeline_pull_requests(session: AsyncSession, issue_id: int, top: int) -> list[TimelineRow]:
     query = (
-        select(PullRequest, _PR_AT.label("at"))
+        select(PullRequest)
         .join(IssuePullRequestLink, IssuePullRequestLink.pull_request_id == PullRequest.id)
         .where(IssuePullRequestLink.issue_id == issue_id)
     )
     rows = await session.execute(query.order_by(_PR_AT.desc(), PullRequest.id.desc()).limit(top))
-    return await _count(session, query), [
-        TimelineRow(
-            "pull_request",
-            pr.id,
-            at,
-            pr.title,
-            pr.state,
-            pr.url,
-            pr.integration_id,
-            pr.provider,
-            branch=pr.source_branch,
-            number=pr.number,
-            actor=pr.author_login,
-        )
-        for pr, at in rows.all()
-    ]
+    return [pull_request_row(pr) for pr in rows.scalars()]
 
 
-async def _timeline_reviews(session: AsyncSession, issue_id: int, top: int) -> tuple[int, list[TimelineRow]]:
-    query = reviews_query(issue_id)
+async def _timeline_reviews(session: AsyncSession, issue_id: int, top: int) -> list[TimelineRow]:
     rows = await session.execute(
-        query.order_by(PullRequestReview.submitted_at.desc(), PullRequestReview.id.desc()).limit(top)
+        reviews_query(issue_id).order_by(PullRequestReview.submitted_at.desc(), PullRequestReview.id.desc()).limit(top)
     )
-    return await _count(session, query), [
-        TimelineRow(
-            "review",
-            review.id,
-            review.submitted_at,
-            pr.title,
-            review.state,
-            review.url or pr.url,
-            pr.integration_id,
-            pr.provider,
-            number=pr.number,
-            actor=review.reviewer_login,
-        )
-        for review, pr in rows.all()
-    ]
+    return [review_row(review, pr) for review, pr in rows.all()]
 
 
-async def _timeline_ci(session: AsyncSession, issue_id: int, top: int) -> tuple[int, list[TimelineRow]]:
+async def _timeline_ci(session: AsyncSession, issue_id: int, top: int) -> list[TimelineRow]:
     query = select(CiRun).where(ci_runs_clause(issue_id))
     rows = await session.execute(query.order_by(CiRun.occurred_at.desc(), CiRun.id.desc()).limit(top))
-    return await _count(session, query), [
-        TimelineRow(
-            "ci",
-            run.id,
-            run.occurred_at,
-            run.name,
-            run.status,
-            run.url,
-            run.integration_id,
-            run.provider,
-            sha=run.head_sha,
-            branch=run.branch,
-            number=run.pull_request_number,
-        )
-        for run in rows.scalars()
-    ]
+    return [ci_row(run) for run in rows.scalars()]
 
 
-async def _timeline_deployments(session: AsyncSession, issue_id: int, top: int) -> tuple[int, list[TimelineRow]]:
+async def _timeline_deployments(session: AsyncSession, issue_id: int, top: int) -> list[TimelineRow]:
     query = select(Deployment).where(deployments_clause(issue_id))
     rows = await session.execute(query.order_by(Deployment.occurred_at.desc(), Deployment.id.desc()).limit(top))
-    return await _count(session, query), [
-        TimelineRow(
-            "deployment",
-            deployment.id,
-            deployment.occurred_at,
-            deployment.environment,
-            deployment.status,
-            deployment.url,
-            deployment.integration_id,
-            deployment.provider,
-            sha=deployment.sha,
-            branch=deployment.ref,
-        )
-        for deployment in rows.scalars()
-    ]
+    return [deployment_row(deployment) for deployment in rows.scalars()]
 
 
-async def _timeline_releases(session: AsyncSession, issue_id: int, top: int) -> tuple[int, list[TimelineRow]]:
-    query = releases_query(issue_id)
+async def _timeline_releases(session: AsyncSession, issue_id: int, top: int) -> list[TimelineRow]:
     rows = await session.execute(
-        query.add_columns(_RELEASE_AT.label("at")).order_by(_RELEASE_AT.desc(), RepositoryRelease.id.desc()).limit(top)
+        select(RepositoryRelease)
+        .join(IssueReleaseLink, IssueReleaseLink.release_id == RepositoryRelease.id)
+        .where(IssueReleaseLink.issue_id == issue_id)
+        .order_by(_RELEASE_AT.desc(), RepositoryRelease.id.desc())
+        .limit(top)
     )
-    return await _count(session, query), [
-        TimelineRow(
-            "release",
-            release.id,
-            at,
-            release.tag_name,
-            "released" if release.is_release else "tagged",
-            release.url,
-            release.integration_id,
-            release.provider,
-            sha=release.sha,
-        )
-        for release, _source, _version_id, _version_name, at in rows.all()
-    ]
+    return [release_row(release) for release in rows.scalars()]
 
 
 _TIMELINE_READERS = {
@@ -1059,20 +1097,44 @@ _TIMELINE_READERS = {
 _KIND_ORDER = {kind: i for i, kind in enumerate(("release", "deployment", "ci", "review", "pull_request", "commit"))}
 
 
+def _newest_first(rows: Iterable[TimelineRow]) -> list[TimelineRow]:
+    """*rows* of one kind in the order its query returns them: newest first, then the higher id."""
+    return sorted(rows, key=lambda row: (row.occurred_at, row.id), reverse=True)
+
+
 async def timeline(
-    session: AsyncSession, issue_id: int, kinds: Iterable[str], offset: int, limit: int
+    session: AsyncSession,
+    issue_id: int,
+    kinds: Iterable[str],
+    offset: int,
+    limit: int,
+    *,
+    counts: dict[str, int] | None = None,
+    loaded: dict[str, list[TimelineRow]] | None = None,
 ) -> tuple[int, list[TimelineRow]]:
     """All linked activity of *kinds*, newest first: (total, the page at *offset*).
 
     Each kind is read newest first up to ``offset + limit`` rows, so the
-    merged page is exact without reading everything.
+    merged page is exact without reading everything. *counts* are the
+    totals per kind when the caller has them (:func:`kind_counts`); a kind
+    whose *loaded* rows are all there is (as many as its count) is not read
+    again.
     """
+    kinds = list(kinds)
+    if counts is None:
+        counts = await kind_counts(session, issue_id)
     top = offset + limit
     total = 0
     lists: list[list[TimelineRow]] = []
     for kind in kinds:
-        count, rows = await _TIMELINE_READERS[kind](session, issue_id, top)
-        total += count
+        total += counts.get(kind, 0)
+        have = (loaded or {}).get(kind)
+        if not counts.get(kind):
+            rows: list[TimelineRow] = []
+        elif have is not None and len(have) >= counts[kind]:
+            rows = _newest_first(have)[:top]
+        else:
+            rows = await _TIMELINE_READERS[kind](session, issue_id, top)
         lists.append(rows)
 
     def key(row: TimelineRow) -> tuple:

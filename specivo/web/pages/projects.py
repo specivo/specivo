@@ -20,7 +20,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.tag_service import TagService
-from specivo.services.time_entry_service import TimeEntryService
+from specivo.services.time_entry_service import HoursSplit, TimeEntryService
 from specivo.services.version_service import (
     VERSION_SORT_DEFAULT,
     VERSION_SORT_PREFERENCE,
@@ -695,7 +695,7 @@ async def version_detail(
 
     # Aggregate time logged and estimated hours for this version's issues
     issue_ids = [issue.id for issue in issues]
-    time_logged = Decimal(0)
+    time_logged = HoursSplit()
     estimated_hours = Decimal(0)
 
     can_view_time_entries = await check_permission(user, project.id, Permission.VIEW_TIME_ENTRIES, db)
@@ -738,7 +738,8 @@ async def version_detail(
             "total_count": total_count,
             "progress_percent": progress_percent,
             "issues_json": issues_json,
-            "time_logged": float(time_logged),
+            "time_logged": float(time_logged.people),
+            "agent_time_logged": float(time_logged.agents),
             "can_view_time_entries": can_view_time_entries,
             "estimated_hours": float(estimated_hours),
             "ai_spend": await ai_spend_card(db, user, project, "version", version.id),

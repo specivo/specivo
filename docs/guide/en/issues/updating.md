@@ -19,7 +19,8 @@ they drive the board.
 ## Reassign
 
 Change the **Assignee** to hand the issue to someone else. The new assignee is responsible for it from
-then on; add **watchers** if other people still need to follow along.
+then on; add **watchers** if other people still need to follow along. Everyone who watches the issue gets a
+[notification](../notifications/index.md) about changes.
 
 ## Edit the subject and description
 

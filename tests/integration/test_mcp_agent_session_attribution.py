@@ -42,7 +42,7 @@ from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.agent_session_service import AgentSessionService, ClientInfo, connection_hash
-from specivo.services.agent_timeline_service import AgentTimelineService, node_key
+from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
@@ -343,6 +343,42 @@ async def test_set_writes_the_ids_on_the_calling_connection(
     assert row.external_session_id == "sess_abc"
     assert row.client_type == "mcp"
     assert "sess_abc" in text
+
+
+async def test_set_builds_the_client_sessions_rows_inline(
+    db_session: AsyncSession, world: World, on_connection
+) -> None:
+    """The window's "connection only" row becomes the declared client session's row, under its parent."""
+    from specivo.models.agent_work_session import AgentWorkSession, AgentWorkSessionConnection
+
+    on_connection("conn-root")
+    await server.specivo_agent_session(op="set", external_session_id="sess_root")
+    on_connection("conn-child")
+    await server.specivo_agent_session(op="set", external_session_id="sess_child", parent_session_id="sess_root")
+
+    rows = {
+        row.external_session_id: row
+        for row in (
+            await db_session.execute(
+                select(AgentWorkSession)
+                .where(AgentWorkSession.user_id == world.agent.id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    }
+    assert set(rows) == {"sess_root", "sess_child"}
+    root, child = rows["sess_root"], rows["sess_child"]
+    assert root.identity == child.identity == "declared"
+    assert child.parent_id == root.id and child.root_id == root.id and root.child_count == 1
+    window = await _connection_row(db_session, world, "conn-child")
+    connections = (
+        await db_session.execute(
+            select(AgentWorkSessionConnection.agent_session_id, AgentWorkSessionConnection.match).where(
+                AgentWorkSessionConnection.work_session_id == child.id
+            )
+        )
+    ).all()
+    assert connections == [(window.id, "declared")]
 
 
 async def test_get_returns_the_session(db_session: AsyncSession, world: World, on_connection) -> None:
@@ -736,14 +772,12 @@ async def test_timeline_receiver_and_ingest_follow_each_client_session(
     assert hook.id == b.id
     assert hook.issue_id == second_id
 
-    # Timeline: the second issue shows sess_b as one node, without sess_a.
+    # Agents tab: the second issue shows sess_b's session over its connection, without sess_a.
     project = (await db_session.execute(select(Project).where(Project.key == "MSAPRJ"))).scalar_one()
     second = await db_session.get(Issue, second_id)
     assert second is not None
-    blocks = await AgentTimelineService().sessions_for_issue(db_session, agent, project, second)
-    session_ids = {sid for block in blocks for sid in block.session_ids}
-    assert b.id in session_ids
-    assert a.id not in session_ids
-    nodes = [node for block in blocks for node in block.nodes if node.key == node_key(b)]
-    assert len(nodes) == 1
-    assert nodes[0].ids == [b.id]
+    page = await AgentTimelineService().page(db_session, agent, project, second, with_cost=False)
+    windows = {window_id for block in page.blocks for window_id in block.window_ids}
+    assert b.id in windows
+    assert a.id not in windows
+    assert [m.row.external_session_id for block in page.blocks for m in block.members] == ["sess_b"]

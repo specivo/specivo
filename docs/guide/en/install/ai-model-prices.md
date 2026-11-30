@@ -80,6 +80,13 @@ LiteLLM publishes **current** prices only, without their history. So the bundled
 
 The list is loaded when Specivo is installed, and again whenever a worker starts, so an upgrade that
 brings a newer list applies it by itself. **Load bundled prices now** does the same on demand.
+Loading the same list twice changes nothing.
+
+Prices come **only with a release**. The list is refreshed before every release, so it can be a few
+weeks old but carries the models current at that time. Specivo never downloads prices from the
+internet or from any Specivo service. For a model released after your version, or a price that
+changed since, [enter the price yourself](#change-a-price); a later upgrade never touches prices
+you entered.
 
 Instances that stored a model's first bundled period from the list's date under an earlier version
 get it moved back on the next load, and the entries from before the old start are priced again.
@@ -109,12 +116,18 @@ period, bundled and yours, newest first. The period in use right now is marked *
 Tools report model names in different shapes. Before matching, Specivo:
 
 1. lowers the case and trims spaces;
-2. drops provider prefixes such as `anthropic/`, `openai/`, `google/` or `models/`
-   (`Anthropic/Claude-Sonnet-4-5` becomes `claude-sonnet-4-5`);
+2. drops provider prefixes such as `anthropic/`, `openai/`, `google/` or `models/`, and router
+   prefixes such as `openrouter/`, `litellm/`, `opencode/` (OpenCode Zen) or `opencode-go/`
+   (the OpenCode Go plan) (`Anthropic/Claude-Sonnet-4-5` becomes `claude-sonnet-4-5`);
 3. looks for a model of that name, then for a model that lists it as an **alias**.
 
 Among the prices valid at the usage's time, an exact model name beats an alias, and a price you
 entered beats a bundled one. If nothing is valid then, the usage is **unpriced**.
+
+Usage that went through a router (OpenRouter, LiteLLM, OpenCode Zen or Go) is valued at the model
+owner's list price, the API-price equivalent. When several providers list the same model name and
+the name starts with its maker's name, the maker's price wins: `deepseek-v4-pro` gets DeepSeek's
+price, not a reseller's.
 
 ## Change a price
 
@@ -203,5 +216,6 @@ Every change is written to the [audit log](audit-log.md#ai-model-prices).
 
 ## Air-gapped installs
 
-The bundled list is part of the image; nothing is downloaded. Enter or correct prices by hand as
-needed.
+The bundled list is part of the image; nothing is downloaded, and an install without internet
+access has the same prices as any other install of that version. Enter or correct prices by hand
+as needed.

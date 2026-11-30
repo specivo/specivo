@@ -234,7 +234,7 @@ def _render_rate_limited(request: Request, exc: AppError) -> HTMLResponse:
     headers["Cache-Control"] = "no-store"
     try:
         retry_after = max(1, int(headers.get("Retry-After") or (exc.details or {}).get("retry_after") or 60))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         retry_after = 60
     headers["Retry-After"] = str(retry_after)
     htmx = request.headers.get("hx-request") == "true"

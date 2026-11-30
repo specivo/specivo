@@ -84,6 +84,31 @@ def connection_from_request_context(ctx: ServerRequestContext[Any, Any]) -> str 
     return value or None
 
 
+#: Whether this process has warned about a tool call without a transport session id.
+_warned_no_connection = False
+
+
+def _warn_no_connection(ctx: ServerRequestContext[Any, Any], client: ClientInfo | None) -> None:
+    """Log, once per process, that a tool call came without a transport session id.
+
+    Such calls cannot be told apart by connection: every one of them of the
+    same API key shares one ``mcp`` agent session. The usual cause is a client
+    on the single-exchange revision of the protocol (2026-07-28: no
+    ``initialize`` handshake, no ``Mcp-Session-Id``); a gateway that drops the
+    header or an in-process client look the same.
+    """
+    global _warned_no_connection
+    if _warned_no_connection:
+        return
+    _warned_no_connection = True
+    logger.warning(
+        "MCP tool call without a transport session id (client %s, protocol %s): "
+        "its calls share one agent session per API key",
+        f"{client.name} {client.version or ''}".strip() if client else "unknown",
+        getattr(ctx, "protocol_version", None) or "unknown",
+    )
+
+
 class ClientInfoMiddleware:
     """MCP server middleware publishing the calling client and its connection.
 
@@ -105,6 +130,8 @@ class ClientInfoMiddleware:
         except Exception:
             logger.debug("Reading the MCP connection failed", exc_info=True)
             connection = None
+        if connection is None and getattr(ctx, "method", None) == "tools/call":
+            _warn_no_connection(ctx, client)
         token = mcp_client_var.set(client)
         connection_token = mcp_connection_var.set(connection)
         try:

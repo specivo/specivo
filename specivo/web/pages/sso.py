@@ -437,7 +437,7 @@ async def _read_logout_token(request: Request) -> str:
             raise _BadLogoutRequestError("body_too_large")
     try:
         fields = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=16)
-    except (UnicodeDecodeError, ValueError):
+    except UnicodeDecodeError, ValueError:
         raise _BadLogoutRequestError("malformed_body") from None
     values = fields.get("logout_token", [])
     if len(values) != 1:

@@ -41,7 +41,7 @@ async def _search(
         # API key's limit, is "not found" exactly like a missing key.
         try:
             project = await _project_svc.get_readable_by_key(session, project_key, user)
-        except (PermissionDeniedError, UnauthorizedError):
+        except PermissionDeniedError, UnauthorizedError:
             # Any other refusal reads as a missing key too, word for word.
             raise NotFoundError(f"Project '{project_key}' not found") from None
         project_id = project.id

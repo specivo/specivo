@@ -1,4 +1,4 @@
-"""Web dashboard and notifications pages."""
+"""Web dashboard page."""
 
 from __future__ import annotations
 
@@ -28,25 +28,20 @@ from specivo.models.version import Version
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import dashboard_service as dash
 from specivo.services.ai_spend_report_service import ReportRow
-from specivo.services.notification_service import NotificationService
 from specivo.services.project_service import ProjectService
-from specivo.web.deps import get_current_user_optional, get_templates, login_redirect, redirect_to
+from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
 from specivo.web.pages.ai_usage.rows import _money_view
+from specivo.web.pagination import Paging, page_params
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["web-dashboard"], include_in_schema=False)
 
 _project_svc = ProjectService()
-_notif_svc = NotificationService()
 
-
-async def _notification_actors(db: AsyncSession, notifications: list) -> dict[int, User]:
-    """The users who acted in *notifications*, by id: the header's notification list shows their avatars."""
-    actor_ids = {n.actor_id for n in notifications[:5]}
-    if not actor_ids:
-        return {}
-    return {u.id: u for u in (await db.execute(select(User).where(User.id.in_(actor_ids)))).scalars()}
+#: Rows of "My open issues" on the dashboard; the partial pages them (``page``, ``per_page``).
+MY_ISSUES_PER_PAGE = 10
+MY_ISSUES_PAGING = page_params(default=MY_ISSUES_PER_PAGE, maximum=50)
 
 
 def _visible(clause: ColumnElement[bool] | None) -> ColumnElement[bool]:
@@ -99,6 +94,7 @@ async def dashboard(
     db: AsyncSession = DB_SESSION,
     period: str = Query("month"),
     who: str = Query("all"),
+    actor: str = Query(""),
 ) -> Response:
     """Render the main dashboard page.
 
@@ -108,7 +104,8 @@ async def dashboard(
 
     ``period`` picks the spend period (``today``, ``7d``, ``month``) and
     ``who`` the activity filter (``all``, ``agents``, ``people``); the
-    switches also reload just their block through the htmx partials.
+    switches also reload just their block through the htmx partials. ``actor`` is a login:
+    the activity block then shows that account's activity only (what the reader may see of it).
     """
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:
@@ -117,11 +114,8 @@ async def dashboard(
 
     today = datetime.date.today()
     scope = await dash.load_scope(db, user)
-    notifications, _ = await _notif_svc.list_notifications(db, user.id, limit=5)
-    unread_count = await _notif_svc.get_unread_count(db, user.id)
-
-    my_issues_limit = 10
-    my_issues, my_issues_total = await dash.my_open_issues(db, scope, offset=0, limit=my_issues_limit)
+    my_issues_paging = Paging(per_page=MY_ISSUES_PER_PAGE, default_per_page=MY_ISSUES_PER_PAGE)
+    my_issues, my_issues_total = await dash.my_open_issues(db, scope, offset=0, limit=my_issues_paging.limit)
     _label_projects(scope, my_issues)
 
     context: dict[str, Any] = {
@@ -129,15 +123,11 @@ async def dashboard(
         "active_page": "dashboard",
         "projects": scope.projects[:10],
         "total_projects": len(scope.projects),
-        "notifications": notifications,
-        "notification_actors": await _notification_actors(db, notifications),
-        "unread_count": unread_count,
         "today": today,
         "attention": await dash.attention_counts(db, scope, today),
         "my_issues": my_issues,
         "my_issues_total": my_issues_total,
-        "my_issues_offset": 0,
-        "my_issues_limit": my_issues_limit,
+        "my_issues_paging": my_issues_paging,
         "issue_flags": await dash.issue_flags(db, scope, my_issues, today),
         "active_versions": await _active_versions(db, scope, today),
         "active_sprints": await _active_sprints(db, scope, today),
@@ -151,7 +141,7 @@ async def dashboard(
     context.update(await sessions_context(db, scope))
     # Spend is reported in UTC days, like the AI spend reports.
     context.update(await spend_context(db, scope, period, utcnow().date()))
-    context.update(await activity_context(db, scope, who))
+    context.update(await activity_context(db, scope, who, actor))
     return get_templates().TemplateResponse(request, "pages/dashboard.html", context=context)
 
 
@@ -288,6 +278,7 @@ async def spend_context(
                 "reasoning": _compact(tokens["reasoning"], locale),
             },
             "agent_hours": _hours(summary.agent_hours, locale),
+            "agent_basis": summary.agent_basis,
             "people_hours": _hours(summary.people_hours, locale),
             "by_project": _breakdown(
                 summary.by_project.rows,
@@ -323,10 +314,17 @@ def _group_summary(group: dash.ActivityGroup, locale: str) -> str:
     return ", ".join(parts)
 
 
-async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: str) -> dict[str, Any]:
+async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: str, actor: str = "") -> dict[str, Any]:
+    """The activity block's context; *actor* is a login to show one account's activity only."""
     who = who if who in dash.ACTIVITY_FILTERS else "all"
     locale = get_locale()
-    groups = await dash.activity_groups(db, scope, who)
+    actor = actor.strip()[:100]
+    actor_id: int | None = None
+    if actor:
+        # An unknown login shows nothing (-1 matches no account), like an account without activity.
+        found = await db.scalar(select(User.id).where(func.lower(User.login) == actor.lower()))
+        actor_id = found if found is not None else -1
+    groups = await dash.activity_groups(db, scope, who, actor_id=actor_id)
     views = []
     for group in groups:
         views.append(  # noqa: PERF401
@@ -338,7 +336,7 @@ async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: st
                 ],
             }
         )
-    return {"activity": {"who": who, "filters": dash.ACTIVITY_FILTERS, "groups": views}}
+    return {"activity": {"who": who, "actor": actor, "filters": dash.ACTIVITY_FILTERS, "groups": views}}
 
 
 async def _active_versions(db: AsyncSession, scope: dash.DashboardScope, today: datetime.date) -> list[dict]:
@@ -468,40 +466,3 @@ async def _recent_wiki(db: AsyncSession, scope: dash.DashboardScope) -> list[dic
         }
         for r in (await db.execute(wiki_stmt)).all()
     ]
-
-
-@router.get("/my/notifications/", response_class=HTMLResponse)
-async def notifications_page(
-    request: Request,
-    db: AsyncSession = DB_SESSION,
-    unread_only: bool = Query(False),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
-) -> Response:
-    """Render the notifications page."""
-    user_obj = await get_current_user_optional(request, db)
-    if not user_obj:
-        return login_redirect(request)
-    user = cast("User", user_obj)
-
-    notifications, total = await _notif_svc.list_notifications(
-        db, user.id, unread_only=unread_only, offset=offset, limit=limit
-    )
-    unread_count = await _notif_svc.get_unread_count(db, user.id)
-
-    templates = get_templates()
-    return templates.TemplateResponse(
-        request,
-        "pages/notifications.html",
-        context={
-            "user": user,
-            "active_page": "notifications",
-            "notifications": notifications,
-            "notification_actors": await _notification_actors(db, notifications),
-            "total": total,
-            "unread_count": unread_count,
-            "unread_only": unread_only,
-            "offset": offset,
-            "limit": limit,
-        },
-    )

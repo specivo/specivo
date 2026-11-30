@@ -14,7 +14,8 @@ move, git commit refs) changes content through ORM objects:
   attachments the flush wrote, re-reads each affected source from the database
   and writes, replaces or deletes its chunks on the same connection. Unchanged
   chunk text is left alone, so its embeddings survive.
-* ``after_commit`` queues one embedding task for the sources whose chunks were
+* ``after_commit`` of the outermost transaction (not a released savepoint)
+  queues one embedding task for the sources whose chunks were
   (re)written, once per source per transaction. A rollback queues nothing.
 
 Paths that change rows with bulk ``UPDATE`` statements (soft-deleting a wiki
@@ -478,6 +479,9 @@ def _after_flush(session: Session, _flush_context: Any) -> None:
 
 @event.listens_for(Session, "after_commit")
 def _after_commit(session: Session) -> None:
+    if session.in_nested_transaction():
+        # A savepoint was released: nothing is committed yet.
+        return
     session.info.pop(_EMBEDDABLE_KEY, None)
     pending: set[SourceKey] | None = session.info.pop(_PENDING_KEY, None)
     if pending:
@@ -486,7 +490,7 @@ def _after_commit(session: Session) -> None:
 
 @event.listens_for(Session, "after_soft_rollback")
 def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
-    # Only the outermost rollback discards the work; a released savepoint's
+    # Only the outermost rollback discards the work; a rolled-back savepoint's
     # sources are re-read by the task, which skips anything no longer there.
     if previous_transaction.parent is None:
         session.info.pop(_PENDING_KEY, None)

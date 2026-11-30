@@ -14,6 +14,14 @@ files, spreadsheets, anything that helps explain or document the work.
 Use the attachment area on the issue (or wiki page, or comment) to upload a file. Specivo keeps each
 file's original filename, size, and type so it downloads back exactly as you uploaded it.
 
+On an issue, open the **Attachments** tab. The upload zone is already open there, with the text **Drop
+files here** or click to browse, so there is no **Upload** button to press first. Drop or pick files one
+after another; progress and errors show under the zone. With the keyboard, press <kbd>Tab</kbd> to the
+zone and <kbd>Enter</kbd> or <kbd>Space</kbd> to open the file picker. The zone shows only to people
+who may [add files](#who-can-add-and-remove-files); everyone else sees the list. An issue without files
+says **No attachments yet.** under the zone. A wiki page's attachments section still opens its upload
+area with an **Upload** button.
+
 ## Who can add and remove files
 
 Attaching a file counts as changing the thing it is attached to, so it takes the right to change it:
@@ -22,23 +30,34 @@ Attaching a file counts as changing the thing it is attached to, so it takes the
 |---|---|
 | An issue | **Edit issues** or **Add comments** in the project. The person who created an issue can also add files to it with **Create issues**. |
 | A wiki page | **Manage wiki pages** |
-| A comment | **Edit any comments**, or **Edit own comments** for your own comment |
+| A comment | **Edit any comment**, or **Edit own comments** for your own comment |
 
 Removing a file, or editing its description, follows the same rule:
 
 - you can change **your own** file for as long as you could still add a file to the same place;
 - to change **someone else's** file you need the right to manage that place's files: **Edit issues** on an
-  issue, **Manage wiki pages** on a wiki page, **Edit any comments** on a comment.
+  issue, **Manage wiki pages** on a wiki page, **Edit any comment** on a comment.
 
 Administrators can do both. If you can open a file but not change it, the change is refused; if you cannot
 open it at all, it looks like it does not exist.
+
+## Files on a comment
+
+When you write or edit a [comment](comments.md#attach-files-to-a-comment), use the **paperclip**, drag
+files onto the comment box or paste an image. A comment can hold up to **20 files**, or only files with no
+text. Images show as thumbnails under the comment and open full size in a viewer; other files show as
+tiles that download. Thumbnails are made for PNG, JPEG, GIF and WebP images up to 25 megapixels; any other
+file shows its extension.
+
+The issue's **Attachments** tab lists the files of its comments too, each marked **On comment #N** that
+links to the comment. Only administrators can add files to a private note.
 
 ## Files in an issue's history
 
 When a file is added to or removed from an issue, the issue's [history](updating.md#everything-is-recorded) records it as
 **File report.pdf added** or **File report.pdf deleted**, with who did it and when. A file added in the same
-save as an edit or a comment is shown with that entry; otherwise it gets an entry of its own. Files on wiki
-pages and comments do not appear in the issue's history. Files that come in through an import do not add
+save as an edit or a comment is shown with that entry; otherwise it gets an entry of its own. A file added to or removed from a comment is recorded too, under its file name. Files on wiki
+pages do not appear in the issue's history. Files that come in through an import do not add
 entries of their own either: the imported history already holds them.
 
 ## Add a description

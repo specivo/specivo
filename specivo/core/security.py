@@ -140,6 +140,7 @@ async def mark_sessions_revoked(session_ids: Iterable[uuid.UUID | str]) -> None:
     refresh rows are already deleted, so the session still ends when its
     current access token expires.
     """
+    session_ids = list(session_ids)
     keys = [f"{REVOKED_SESSION_PREFIX}{sid}" for sid in session_ids]
     if not keys:
         return
@@ -154,6 +155,11 @@ async def mark_sessions_revoked(session_ids: Iterable[uuid.UUID | str]) -> None:
             await pipe.execute()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Redis revoked-session write failed (%d sessions): %s", len(keys), exc)
+
+    # Close the WebSockets of these sessions on every API process now.
+    from specivo.realtime.control import sessions_revoked
+
+    await sessions_revoked(session_ids)
 
 
 async def is_access_token_revoked(jti: str | None, sid: str | None) -> bool:
@@ -212,7 +218,7 @@ def access_token_session(token: str | None) -> AccessTokenSession | None:
         sub = payload.get("sub")
         user_id = int(sub) if sub is not None and str(sub).isdigit() else None
         return AccessTokenSession(session_id=session_id, user_id=user_id, expired=expired)
-    except (jwt.InvalidTokenError, ValueError):
+    except jwt.InvalidTokenError, ValueError:
         return None
 
 
@@ -354,7 +360,7 @@ async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
         )
     try:
         user_id = int(sub)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         raise AppError(code="auth_token_invalid", message="Invalid subject claim", status_code=401)  # noqa: B904
 
     result = await db.execute(select(User).where(User.id == user_id))
@@ -475,20 +481,31 @@ async def try_silent_refresh(request: Request, db: AsyncSession) -> User | None:
 async def _track_agent_session(request: Request, db: AsyncSession, api_key_id: int, user_id: int) -> None:
     """Open or extend the agent session of an API key call; never blocks authentication.
 
+    The session's id is left in ``request.state.agent_session_id``.
+
     A client's own housekeeping (``X-Agent-Background: 1``, e.g. a sync poll) is no agent
     work: it opens or extends no session. ``X-Agent-Session-Id`` files the call under the
     client's session of that id.
+
+    A push to an ingest endpoint, or its discovery ``GET``
+    (``specivo.core.api_audit.is_ingest_call``), is a reporter's housekeeping
+    too: it opens no session and leaves ``request.state.agent_session_id``
+    unset. The pushes audit themselves per batch.
     """
-    if _is_background(request):
+    from specivo.core.api_audit import is_ingest_call
+
+    if _is_background(request) or is_ingest_call(request.scope):
         return
     try:
-        await _agent_session_service.get_or_create_session(
+        agent_session = await _agent_session_service.get_or_create_session(
             session=db,
             api_key_id=api_key_id,
             user_id=user_id,
             user_agent=request.headers.get("User-Agent"),
             external_id=_client_session_header(request),
         )
+        # Writers that record where a row came from (time entries) read it here.
+        request.state.agent_session_id = agent_session.id
     except Exception as exc:  # noqa: BLE001
         # Agent session tracking is non-critical — never block auth
         logger.warning("Agent session tracking failed: %s", exc)
@@ -615,6 +632,13 @@ async def authenticate_request(
 
         await activate_api_key_scope(db, api_key)
         request.state.api_key_id = api_key.id
+        # Who made the call, for the REST request audit (specivo.core.api_audit).
+        request.state.api_audit_actor = {
+            "auth": "api_key",
+            "user_id": user.id,
+            "api_key_id": api_key.id,
+            "api_key_name": api_key.name,
+        }
 
         await _track_agent_session(request, db, api_key.id, user.id)
 
@@ -639,6 +663,10 @@ async def authenticate_request(
             raise
         await _log_auth_failure(db, "invalid_jwt", request)
         raise
+
+    if not from_cookie:
+        # A bearer token (not a browser session): audited like an API key.
+        request.state.api_audit_actor = {"auth": "token", "user_id": user.id}
 
     if enforce_password_change:
         _enforce_password_change(user, request)
@@ -764,7 +792,7 @@ async def get_reader(
     request: Request,
     response: Response,
     db: AsyncSession = DB_SESSION,
-) -> AsyncGenerator[User, None]:
+) -> AsyncGenerator[User]:
     """FastAPI dependency: the signed-in user, or the anonymous principal.
 
     Used only on the routes in :data:`ANONYMOUS_READ_ROUTES`. Three cases,

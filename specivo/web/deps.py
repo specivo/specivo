@@ -6,6 +6,7 @@ import logging
 import os
 import subprocess
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, NamedTuple, overload
@@ -122,21 +123,25 @@ def _to_user_tz(dt: datetime | None, tz_name: str = "UTC") -> datetime | None:
 
     try:
         tz = ZoneInfo(tz_name) if tz_name else UTC
-    except (ZoneInfoNotFoundError, KeyError):
+    except ZoneInfoNotFoundError, KeyError:
         tz = UTC
 
     return dt.astimezone(tz)
 
 
-def _localtime(dt: datetime | None, tz_name: str = "UTC") -> str:
+def _localtime(dt: datetime | None, tz_name: str = "UTC", seconds: bool = False) -> str:
     """Jinja2 filter: convert UTC datetime to user timezone, format as 'YYYY-MM-DD HH:MM'.
 
-    Usage in templates: ``{{ dt | localtime(user.timezone) }}``
+    With ``seconds=true`` the format is 'YYYY-MM-DD HH:MM:SS' (the audit log,
+    where several events often share a minute).
+
+    Usage in templates: ``{{ dt | localtime(user.timezone) }}``,
+    ``{{ dt | localtime(user.timezone, seconds=true) }}``
     """
     local_dt = _to_user_tz(dt, tz_name)
     if local_dt is None:
         return ""
-    return local_dt.strftime("%Y-%m-%d %H:%M")
+    return local_dt.strftime("%Y-%m-%d %H:%M:%S" if seconds else "%Y-%m-%d %H:%M")
 
 
 def _localdt(dt, tz_name: str = "UTC", style: str = "datetime") -> str:
@@ -362,7 +367,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
 
     templates = Jinja2Templates(
         directory=str(TEMPLATES_DIR / "default"),
-        context_processors=[_active_timer_context, _search_engine_context],
+        context_processors=[_active_timer_context, _header_notifications_context, _search_engine_context],
     )
     templates.env.loader = ChoiceLoader(loaders)
 
@@ -475,7 +480,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
                 return {}
             try:
                 parsed: dict = _json.loads(raw)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 return {}
             return parsed
 
@@ -524,6 +529,11 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
     from specivo.core.app_url import app_url_notice
 
     templates.env.globals["app_url_notice"] = app_url_notice
+
+    # Whether live updates are on (``REALTIME_ENABLED``), for the
+    # <meta name="sp-realtime"> tag base.html writes for signed-in users.
+    # A function, so a test that changes the settings sees the change.
+    templates.env.globals["realtime_enabled"] = _realtime_enabled
 
     return templates
 
@@ -673,6 +683,7 @@ async def get_current_user_optional(
     redirect_if_password_change_required(request, user_obj)
 
     await load_active_timer(request, db, user_obj)
+    await load_header_notifications(request, db, user_obj)
     return user_obj
 
 
@@ -702,6 +713,82 @@ async def load_active_timer(request: Request, db: AsyncSession, user: object) ->
 
     summary = await TimeEntryService().timer_summary(db, user)  # type: ignore[arg-type]
     setattr(request.state, ACTIVE_TIMER_STATE_KEY, summary)
+
+
+# ---------------------------------------------------------------------------
+# The notification bell in the page header
+# ---------------------------------------------------------------------------
+
+# Where ``load_header_notifications`` leaves the bell's state (a
+# ``HeaderNotifications``) for ``_header_notifications_context``.
+HEADER_NOTIFICATIONS_STATE_KEY = "header_notifications"
+
+
+@dataclass(frozen=True, slots=True)
+class HeaderNotifications:
+    """What the bell in the page header needs: the unread count and the user's announcement setting."""
+
+    unread: int
+    live_announcements: bool
+
+
+async def load_header_notifications(request: Request, db: AsyncSession, user: object) -> None:
+    """Count *user*'s unread notifications for the header bell, once per full page load.
+
+    The same guard as ``load_active_timer``: only a ``GET`` that is not an htmx
+    request renders the header, so everything else skips the query (one
+    ``count`` on the user's own rows). The bell's badge is therefore right
+    without JavaScript on every signed-in page; the component keeps it current
+    from there.
+    """
+    if request.method != "GET" or request.headers.get("hx-request"):
+        return
+    if hasattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY):
+        return
+    from specivo.services.notification_preferences import live_announcements
+    from specivo.services.notification_service import NotificationService
+
+    unread = await NotificationService().unread_count(db, user)  # type: ignore[arg-type]
+    state = HeaderNotifications(unread=unread, live_announcements=live_announcements(user))  # type: ignore[arg-type]
+    setattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, state)
+
+
+def header_notifications_unread(request: Request) -> int | None:
+    """The unread count ``load_header_notifications`` found for this request, or None when it did not count.
+
+    A page that would mark notifications read can skip that write when this
+    is 0: there is nothing unread to mark.
+    """
+    state = getattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, None)
+    return None if state is None else int(state.unread)
+
+
+def header_notifications_read(request: Request, count: int) -> None:
+    """Take *count* rows the page just marked read off the header's unread count.
+
+    For a page that marks notifications read after ``load_header_notifications``
+    has counted them (the issue page does, for the issue's rows), so its badge
+    does not show rows the same response already read.
+    """
+    state = getattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, None)
+    if state is None or count <= 0:
+        return
+    setattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, replace(state, unread=max(0, state.unread - count)))
+
+
+def _header_notifications_context(request: Request) -> dict[str, object]:
+    """Template context processor: ``header_notifications`` for the bell (None when not loaded).
+
+    Named apart from any page variable on purpose: a context processor's keys
+    override the page's own context.
+    """
+    return {"header_notifications": getattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY, None)}
+
+
+def _realtime_enabled() -> bool:
+    from specivo.core.config import get_settings
+
+    return get_settings().realtime_enabled
 
 
 def _active_timer_context(request: Request) -> dict[str, object]:
@@ -878,7 +965,7 @@ async def get_web_reader(
     request: Request,
     response: Response,
     db: AsyncSession = DB_SESSION,
-) -> AsyncGenerator[object | None, None]:
+) -> AsyncGenerator[object | None]:
     """Dependency: the signed-in user, the anonymous principal, or nothing.
 
     The web counterpart of ``specivo.core.security.get_reader``, and a thin one
@@ -1088,13 +1175,19 @@ async def readable_issue(db: AsyncSession, user: User, issue_ref: str) -> Reader
     from fastapi import HTTPException
 
     from specivo.core.exceptions import NotFoundError
+    from specivo.models.project import Project
     from specivo.services.issue_service import IssueService
+    from specivo.services.project_service import ProjectService
 
     try:
         issue = await IssueService().get_by_display_key_with_relations(db, issue_ref, user=user)
+        # The issue's own project, loaded with it: no second lookup by key.
+        project = await db.get(Project, issue.project_id)
+        if project is None:
+            raise NotFoundError(ISSUE_NOT_FOUND)
+        await ProjectService().require_project_access(db, project, user)
     except NotFoundError:
         raise HTTPException(status_code=404, detail=ISSUE_NOT_FOUND) from None
-    project = await readable_project(db, user, issue.project_key)
     return ReaderIssue(project, issue)
 
 

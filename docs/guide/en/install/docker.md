@@ -13,10 +13,19 @@ Docker Hub (or from the GitHub Container Registry, see below), so there is nothi
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
 docker compose up -d
 ```
 
-`docker compose up -d` pulls `specivo/specivo:latest` (and the Postgres, Redis, and nginx images),
+The second line writes three new, random secrets into `.env`: `SECRET_KEY`, the password of the
+bundled PostgreSQL (`POSTGRES_PASSWORD`) and the password of the bundled Valkey (`VALKEY_PASSWORD`).
+Compose refuses to start without them: there are no built-in defaults. The key signs sign-in tokens
+and encrypts the secrets Specivo stores; the database and cache server accept only their password.
+Keep the file; see [Configuration](configuration.md#secrets-secret_key). Prefer questions
+to commands? `make configure` asks for the port, the data directory and the first admin, and writes
+the whole `.env` for you.
+
+`docker compose up -d` pulls `specivo/specivo:latest` (and the Postgres, Valkey, and nginx images),
 then starts every service in the background. The first run takes a moment while images download.
 
 !!! tip "Docker Hub blocked or slow?"
@@ -28,7 +37,7 @@ then starts every service in the background. The first run takes a moment while 
     SPECIVO_IMAGE=ghcr.io/specivo/specivo
     ```
 
-    It needs no GitHub account. The Postgres, Redis and nginx images still come from Docker Hub;
+    It needs no GitHub account. The Postgres, Valkey and nginx images still come from Docker Hub;
     use a registry mirror for those if Docker Hub is unreachable.
 
 You can watch it come up:
@@ -65,12 +74,14 @@ issue.
 
 ## Before you go to production
 
-The defaults are tuned for a quick local start, not for a public deployment. Two things to change:
+The defaults are tuned for a quick local start, not for a public deployment. Two things to look at:
 
-!!! warning "Set a real SECRET_KEY"
-    The bundled default key is insecure and is meant only for local trials. Before you expose
-    Specivo to anyone, set a strong, unique `SECRET_KEY` in `.env.local`. See
-    [Configuration](configuration.md#secrets-envlocal).
+!!! warning "Keep your SECRET_KEY safe"
+    There is no default key: the stack starts only with the `SECRET_KEY` in your `.env`. Do not
+    share it, back it up with the database, and never change it on a running install. The same goes
+    for `POSTGRES_PASSWORD`, which PostgreSQL applies only when it first creates the database: do
+    not edit it afterwards without changing it inside the database too. See
+    [Configuration](configuration.md#secrets-secret_key).
 
 !!! tip "Pin your version"
     `latest` is convenient for trying things out, but for a real deployment pin a specific release

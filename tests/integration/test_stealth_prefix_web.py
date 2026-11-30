@@ -82,7 +82,7 @@ async def hidden(
     monkeypatch: pytest.MonkeyPatch,
     db_engine: AsyncEngine,
     _test_connection: AsyncConnection,
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """A client of an app created with ``STEALTH_PREFIX=/hidden-ui``."""
     from specivo.core.database import get_db
     from specivo.testing.conftest_base import _create_test_app, _make_test_get_db, global_engine_on

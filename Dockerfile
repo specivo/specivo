@@ -5,7 +5,7 @@
 # host's native platform: esbuild emits plain JS/CSS, so a multi-arch release
 # builds them once instead of under emulation for every target platform.
 # -----------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:22-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:24-slim AS frontend
 
 WORKDIR /build/frontend
 
@@ -20,7 +20,7 @@ RUN npm run build
 # -----------------------------------------------------------------------------
 # Stage 2: runtime image. No Node; only the built bundles are copied in.
 # -----------------------------------------------------------------------------
-FROM python:3.12-slim
+FROM python:3.14-slim
 
 # The app runs as this unprivileged user. Fixed IDs, so a host directory can be
 # given to it with `chown 10001:10001`; override with --build-arg if needed.
@@ -51,8 +51,8 @@ COPY . .
 RUN UV_COMPILE_BYTECODE=1 uv sync --frozen --no-dev \
     && python -m compileall -q /app/specivo /app/alembic \
     && pip3 uninstall -y pip 2>/dev/null; \
-    rm -rf /usr/lib/python3.12/ensurepip \
-           /usr/local/lib/python3.12/site-packages/pip* \
+    rm -rf /usr/lib/python3.14/ensurepip \
+           /usr/local/lib/python3.14/site-packages/pip* \
            /root/.cache
 ENV PATH="/app/.venv/bin:$PATH"
 
@@ -95,4 +95,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["specivo-healthcheck"]
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536"]

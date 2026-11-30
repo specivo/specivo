@@ -159,3 +159,84 @@
 /* Time entries list: the issue key, then its subject (muted, cut to one line). */
 .sp-time-issue-cell { max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-time-issue-subject { margin-left: var(--sp-space-xs); color: var(--sp-text-secondary); }
+
+/* Issue page tabs loaded when opened: the placeholder until the content arrives, and an empty tab. */
+.sp-tab-loading,
+.sp-tab-empty { padding: var(--sp-space-xl); text-align: center; color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); }
+
+/* The issue's Time tab (pages/issues/_tab_time.html). */
+/* The Time tab's measured agent time block (pages/issues/_tab_time_agent.html). */
+.sp-agent-time { margin-top: var(--sp-space-md); padding: var(--sp-space-md); }
+.sp-agent-time-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-space-sm) var(--sp-space-md);
+  margin-bottom: var(--sp-space-sm);
+}
+.sp-agent-time-title { font-size: var(--sp-font-size-md); margin: 0; }
+.sp-agent-time-title:focus { outline: none; }
+.sp-agent-time-title:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 4px; border-radius: 4px; }
+.sp-agent-time-scope { display: inline-flex; }
+.sp-agent-time-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-space-sm) var(--sp-space-xl);
+  margin: 0 0 var(--sp-space-sm);
+}
+.sp-agent-time-figure { display: flex; flex-direction: column; min-width: 0; }
+.sp-agent-time-figure dt { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+.sp-agent-time-figure dd { margin: 0; font-family: var(--sp-font-mono); font-weight: 600; font-size: var(--sp-font-size-md); }
+.sp-agent-time-figure--main dd { font-size: var(--sp-font-size-lg); }
+.sp-agent-time-notes { margin: 0 0 var(--sp-space-sm); }
+.sp-agent-time-notes > span { margin-left: 0.25em; }
+.sp-agent-time-empty { margin: 0 0 var(--sp-space-sm); color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); }
+.sp-agent-time-empty > a, .sp-agent-time-empty > span { margin-left: 0.25em; }
+.sp-agent-time-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sp-space-xs);
+  margin: 0 0 var(--sp-space-sm);
+  font-size: var(--sp-font-size-sm);
+}
+.sp-agent-time-link { font-size: var(--sp-font-size-sm); }
+
+.sp-time-tab-table { width: 100%; margin-top: var(--sp-space-md); }
+.sp-time-tab-table td { font-size: var(--sp-font-size-sm); }
+.sp-time-tab-user { display: flex; align-items: center; gap: var(--sp-space-xs); }
+.sp-time-tab-hours { font-family: var(--sp-font-mono); font-weight: 600; }
+.sp-time-tab-comment { color: var(--sp-text-muted); }
+.sp-time-tab-total-label { font-weight: 600; }
+/* Agent-logged time entries: the badge on a row, and their hours shown apart from people's */
+.sp-time-agent-badge { margin-left: var(--sp-space-xs); }
+.sp-time-user-cell { white-space: nowrap; }
+.sp-time-split { margin-left: var(--sp-space-sm); color: var(--sp-text-secondary); }
+.sp-time-agent-hours { display: block; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); font-family: var(--sp-font-mono); }
+
+/* The sidebar's Move card: a project autocomplete, an optional note and the button. */
+.sp-move-form { display: flex; flex-direction: column; gap: var(--sp-space-sm); }
+.sp-move-hint { margin-top: var(--sp-space-xs); font-size: var(--sp-font-size-xs); line-height: 1.5; color: var(--sp-text-muted); }
+
+/* Live indicator (liveIssue, pages/issues/detail.html). The pill reuses the
+   board's .sp-live-pill (kanban.css); here it sits above the activity list
+   and stays in view while the reader scrolls through the activity. */
+/* No height of its own: showing the pill shifts nothing on the page; it
+   floats over the top of the activity list. */
+.sp-live-pill-inline {
+  position: sticky; top: calc(var(--sp-header-height) + var(--sp-space-sm)); z-index: 5;
+  display: flex; justify-content: center; height: 0; overflow: visible;
+}
+.sp-live-pill-inline .sp-live-pill { margin-top: var(--sp-space-sm); max-width: 100%; }
+.sp-live-pill-inline .sp-live-pill { white-space: normal; text-align: left; }
+#issue-activity:focus, .sp-live-banner-gone:focus { outline: none; }
+.sp-live-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm);
+  margin: 0 0 var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-md);
+  border: 1px solid var(--sp-info); border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-info-subtle); color: var(--sp-text-primary); font-size: var(--sp-font-size-sm);
+}
+.sp-live-banner-gone { border-color: var(--sp-warning); background: var(--sp-warning-subtle); }
+.sp-live-banner-icon { flex: none; width: 18px; height: 18px; }
+.sp-live-banner-text { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }

@@ -12,7 +12,7 @@ This guide is for the people who use Specivo every day — creating and tracking
 pages, and connecting AI assistants. If you want to install and operate Specivo, jump to
 [Installing Specivo](install/index.md). Moving from another tracker, such as Jira? See [Importing from another tracker](install/importing.md).
 
-![The Specivo dashboard](../assets/img/hero-dashboard.webp)
+![The Specivo dashboard: items that need attention, agents working now, AI spend with agent hours next to people hours, the next release and sprint, and recent activity of people and agents](../assets/img/hero-dashboard.webp)
 
 ## Four things Specivo does
 
@@ -41,6 +41,8 @@ sprint, wiki) that the rest of this guide uses.
 | If you want to… | Read |
 |---|---|
 | Understand what an issue is and create one | [Issues](issues/index.md) → [Creating an issue](issues/creating.md) |
+| Get told when something needs you, and see changes without a reload | [Notifications](notifications/index.md), [Live updates](notifications/live-updates.md) |
+| Move issues between statuses on a board | [Working with the board](issues/board.md) |
 | Link issues that block, duplicate, or relate to each other | [Relations](issues/relations.md) |
 | Add structured fields like story points or git branches | [Issue metadata](metadata/index.md) |
 | Plan releases and sprints | [Versions & roadmap](projects/versions.md), [Sprints](projects/sprints.md) |

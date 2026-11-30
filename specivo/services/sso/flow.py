@@ -316,7 +316,7 @@ def _parse_record(raw: str) -> tuple[LoginTransaction, str] | None:
             user_id=int(user_id) if user_id is not None else None,
             max_age=max_age,
         )
-    except (ValueError, TypeError, KeyError):
+    except ValueError, TypeError, KeyError:
         return None
     return tx, binding_hash
 

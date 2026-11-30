@@ -11,10 +11,13 @@ description: 用 Docker 安装 Specivo：克隆仓库、运行 docker compose up
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
 docker compose up -d
 ```
 
-`docker compose up -d` 会拉取 `specivo/specivo:latest`（以及 Postgres、Redis 和 nginx 镜像），然后在后台启动所有服务。首次运行需要等待镜像下载，稍等片刻即可。
+第二行会把三个新的随机机密写入 `.env`：`SECRET_KEY`、内置 PostgreSQL 的密码（`POSTGRES_PASSWORD`）和内置 Valkey 的密码（`VALKEY_PASSWORD`）。没有它们，Compose 会拒绝启动：它们没有任何内置默认值。密钥用于签名登录令牌并加密 Specivo 存储的机密；数据库和缓存服务器只接受各自的密码。请保留这个文件，参见[配置](configuration.md#secrets-secret_key)。更想用问答的方式？`make configure` 会询问端口、数据目录和第一个管理员，并为你写出完整的 `.env`。
+
+`docker compose up -d` 会拉取 `specivo/specivo:latest`（以及 Postgres、Valkey 和 nginx 镜像），然后在后台启动所有服务。首次运行需要等待镜像下载，稍等片刻即可。
 
 !!! tip "Docker Hub 被屏蔽或速度很慢？"
     每个发布版本也会同步发布到 GitHub Container Registry，地址为 `ghcr.io/specivo/specivo`，标签和镜像摘要与 Docker Hub 完全一致。要从那里拉取，在运行 `docker compose up -d` 之前，把下面这行写进 `.env`（与 `docker-compose.yml` 放在同一目录）：
@@ -23,7 +26,7 @@ docker compose up -d
     SPECIVO_IMAGE=ghcr.io/specivo/specivo
     ```
 
-    这不需要 GitHub 账号。Postgres、Redis 和 nginx 镜像仍然来自 Docker Hub；如果 Docker Hub 无法访问，请为它们配置镜像加速源。
+    这不需要 GitHub 账号。Postgres、Valkey 和 nginx 镜像仍然来自 Docker Hub；如果 Docker Hub 无法访问，请为它们配置镜像加速源。
 
 可以这样查看启动过程：
 
@@ -52,10 +55,10 @@ docker compose exec api python -m specivo.cli.admin create \
 
 ## 上生产环境之前 {#before-you-go-to-production}
 
-默认配置是为快速本地体验调优的，不适合对外部署。有两处必须修改：
+默认配置是为快速本地体验调优的，不适合对外部署。有两处需要留意：
 
-!!! warning "设置真正的 SECRET_KEY"
-    内置的默认密钥不安全，只用于本地试用。在把 Specivo 开放给任何人之前，先在 `.env.local` 中设置一个强度足够且唯一的 `SECRET_KEY`。参见 [配置](configuration.md#secrets-envlocal)。
+!!! warning "保管好你的 SECRET_KEY"
+    没有默认密钥：部署栈只会用你的 `.env` 中的 `SECRET_KEY` 启动。不要与他人分享它，要和数据库一起备份，也不要在运行中的安装上更换它。`POSTGRES_PASSWORD` 也一样：PostgreSQL 只在首次创建数据库时应用它，之后不要只改 `.env` 而不在数据库中同时修改。参见 [配置](configuration.md#secrets-secret_key)。
 
 !!! tip "锁定版本"
     `latest` 方便试用，但正式部署应锁定到具体版本，让每次升级都是有意为之。在 `.env` 中设置 `SPECIVO_VERSION`（例如 `SPECIVO_VERSION=0.1.10`），然后重新运行 `docker compose up -d`。

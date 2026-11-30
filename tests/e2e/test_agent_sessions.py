@@ -1,39 +1,55 @@
-"""E2E: a project's agent sessions, from the sidebar to one session's tool calls, at the ADR-0005 viewports.
+"""E2E: a project's agent sessions, parents with their subagents, and the session pages, at the ADR-0005 viewports.
 
-The session is real: a service account calls the REST API with its key, which
-opens a session. Its tool-call row is written straight into the audit log,
-as ``_log_tool`` would for an MCP call, because the browser suite has no MCP
-client.
+The sessions come from the agent sessions read model, built from reporter data
+(usage entries and work activity of one client session with twelve subagents)
+by the same rebuild the background task runs. The data is written straight
+into the database, because the browser suite has no reporter.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-import asyncpg
-import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
-from specivo.testing.e2e_base import create_project, unique_key
+from specivo.testing.e2e_base import unique_key
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
 
 pytestmark = [pytest.mark.e2e]
 
+SUBAGENTS = 12
 
-def _db_value(sql: str, *args: object) -> object:
-    url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
 
-    async def _run() -> object:
-        conn = await asyncpg.connect(url)
+def _seed(prefix: str) -> dict:
+    """Projects, accounts and one client session with twelve subagents on six issues, committed."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from tests.integration.agent_tree_world import build_tree_world, client_session, thread_id
+
+    async def _run() -> dict:
+        engine = create_async_engine(os.environ["DATABASE_URL"])
         try:
-            return await conn.fetchval(sql, *args)
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                w = await build_tree_world(db, prefix, issues=7)
+                built = await client_session(
+                    db,
+                    w,
+                    f"{prefix.lower()}-run",
+                    main_issues=[w.issues[0]],
+                    subagents=[(thread_id(n), w.issues[n % 6]) for n in range(SUBAGENTS)],
+                )
+                return {
+                    "key": w.p.key,
+                    "parent": built.main.id,
+                    "child": built.subagents[thread_id(0)].id,
+                    "issue": w.issues[2].display_key,
+                }
         finally:
-            await conn.close()
+            await engine.dispose()
 
     # pytest-playwright runs an event loop of its own; use a fresh one elsewhere.
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -41,84 +57,87 @@ def _db_value(sql: str, *args: object) -> object:
 
 
 @pytest.fixture
-def agent_project(api_client: httpx.Client, e2e_server: str) -> dict:
-    """A project whose service account member opened one REST session with one recorded tool call."""
-    project = create_project(api_client, prefix="ASE")
-    key = project["key"]
-    login = f"ase-agent-{unique_key().lower()}"
-    resp = api_client.post(
-        "/api/v1/admin/users/",
-        json={"login": login, "email": f"{login}@example.com", "display_name": "Otter bot", "is_service_account": True},
-    )
-    assert resp.status_code == 201, resp.text
-    agent_id = resp.json()["id"]
-    role_id = _db_value(
-        "INSERT INTO roles (name, permissions) VALUES ($1, '[\"view_issues\"]'::jsonb) RETURNING id", f"Agent {key}"
-    )
-    resp = api_client.post(f"/api/v1/projects/{key}/members/", json={"user_id": agent_id, "role_ids": [role_id]})
-    assert resp.status_code in (200, 201), resp.text
-    resp = api_client.post(f"/api/v1/admin/users/{agent_id}/api-keys/", json={"name": "otter key"})
-    assert resp.status_code == 201, resp.text
-    raw_key = resp.json()["raw_key"]
-
-    # Any request with the key opens (or continues) the account's REST session.
-    resp = httpx.get(
-        f"{e2e_server}/api/v1/projects/{key}/agent-sessions/",
-        headers={"Authorization": f"Bearer {raw_key}", "User-Agent": "otter-agent/1.4"},
-        timeout=10,
-    )
-    assert resp.status_code == 200, resp.text
-    session_id = _db_value("SELECT id FROM agent_sessions WHERE user_id = $1", agent_id)
-    _db_value(
-        "INSERT INTO security_audit_logs (event_type, user_id, project_id, agent_session_id, details)"
-        " VALUES ('issue_created', $1, $2, $3, $4::jsonb) RETURNING id",
-        agent_id,
-        project["id"],
-        session_id,
-        json.dumps({"tool": "create_issue", "source": "mcp", "project_key": key, "issue_ref": f"{key}-1"}),
-    )
-    _db_value("UPDATE agent_sessions SET tool_call_count = 1 WHERE id = $1 RETURNING id", session_id)
-    return {"key": key, "session_id": session_id}
+def tree(e2e_server: str) -> dict:
+    return _seed(unique_key("ASE")[:8])
 
 
 def _no_horizontal_overflow(page: Page) -> bool:
     return bool(page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2"))
 
 
-def test_sidebar_list_and_detail(admin_page: Page, agent_project: dict) -> None:
+def test_expand_collapse_and_filter_by_issue(admin_page: Page, tree: dict) -> None:
     tracker = ConsoleErrorTracker().attach(admin_page)
-    key, session_id = agent_project["key"], agent_project["session_id"]
-
+    key = tree["key"]
     admin_page.goto(f"/projects/{key}/issues/")
     admin_page.locator(".sidebar").get_by_role("link", name="Agent sessions").click()
     expect(admin_page).to_have_url(re.compile(rf"/projects/{key}/agent-sessions/$"))
-    row = admin_page.locator(f'tr[data-session-id="{session_id}"]')
-    expect(row).to_contain_text("Otter bot")
-    expect(row).to_contain_text("Service account")
-    expect(row).to_contain_text("otter-agent 1.4")
 
-    row.get_by_test_id("as-open").click()
-    expect(admin_page.get_by_test_id("as-header")).to_contain_text("REST")
-    expect(admin_page.get_by_test_id("as-tool-calls")).to_have_text("1")
-    timeline = admin_page.get_by_test_id("as-timeline-row")
-    expect(timeline).to_have_count(1)
-    expect(timeline).to_contain_text("create_issue")
-    expect(timeline).to_contain_text(f"{key}-1")
+    group = admin_page.locator(f'tbody[data-group-id="{tree["parent"]}"]')
+    children = group.get_by_test_id("as-child")
+    expect(children).to_have_count(SUBAGENTS)
+    expect(children.locator("visible=true")).to_have_count(5)
+    more = group.get_by_test_id("as-show-more")
+    expect(more).to_contain_text(f"Show {SUBAGENTS - 5} more subagents")
+    more.click()
+    expect(children.locator("visible=true")).to_have_count(SUBAGENTS)
+    expect(more).to_be_hidden()
+
+    toggle = group.get_by_test_id("as-toggle")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(children.locator("visible=true")).to_have_count(0)
+    expect(admin_page).to_have_url(re.compile(rf"#folded={tree['parent']}$"))
+    # The folded state lives in the URL hash: a reload keeps it.
+    admin_page.reload()
+    expect(group.get_by_test_id("as-toggle")).to_have_attribute("aria-expanded", "false")
+    group.get_by_test_id("as-toggle").click()
+    expect(children.locator("visible=true")).to_have_count(5)
+
+    admin_page.locator("#as-issue").fill(tree["issue"])
+    admin_page.get_by_role("button", name="Filter").click()
+    expect(admin_page).to_have_url(re.compile(rf"issue={tree['issue']}"))
+    matched = admin_page.locator("tr.sp-asl-matched")
+    expect(matched).to_have_count(2)
+    expect(matched.first).to_be_visible()
+    others = admin_page.get_by_test_id("as-show-others")
+    expect(others).to_contain_text(f"{SUBAGENTS - 2} other subagents")
+    others.click()
+    expect(admin_page.get_by_test_id("as-child").locator("visible=true")).to_have_count(SUBAGENTS)
     tracker.assert_no_errors()
 
 
-@pytest.mark.parametrize("path", ["", "{id}/"], ids=["list", "detail"])
-def test_pages_fit_every_viewport(responsive_page: Page, viewport_name: str, agent_project: dict, path: str) -> None:
-    key, session_id = agent_project["key"], agent_project["session_id"]
-    responsive_page.goto(f"/projects/{key}/agent-sessions/{path.format(id=session_id)}")
-    if path:
-        expect(responsive_page.get_by_test_id("as-timeline-row")).to_have_count(1)
-    else:
-        expect(responsive_page.locator(f'tr[data-session-id="{session_id}"]')).to_be_visible()
-        # ADR-0005: the secondary columns go at 768px and below.
-        client_header = responsive_page.locator("th", has_text="Client")
+def test_open_a_parent_go_to_a_subagent_and_back(admin_page: Page, tree: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    key = tree["key"]
+    admin_page.goto(f"/projects/{key}/agent-sessions/")
+    admin_page.locator(f'tr[data-session-id="{tree["parent"]}"]').get_by_test_id("as-open").click()
+    expect(admin_page).to_have_url(re.compile(rf"/agent-sessions/{tree['parent']}/$"))
+    expect(admin_page.get_by_test_id("as-subagent-row")).to_have_count(SUBAGENTS)
+    expect(admin_page.get_by_test_id("as-issue-row")).to_have_count(6)
+
+    admin_page.locator(f'tr[data-session-id="{tree["child"]}"]').get_by_test_id("as-subagent-link").click()
+    expect(admin_page).to_have_url(re.compile(rf"/agent-sessions/{tree['child']}/$"))
+    expect(admin_page.get_by_test_id("as-header")).to_contain_text("Subagent of")
+    expect(admin_page.get_by_test_id("as-usage-in-parent")).to_be_visible()
+    admin_page.get_by_test_id("as-parent-link").click()
+    expect(admin_page).to_have_url(re.compile(rf"/agent-sessions/{tree['parent']}/$"))
+    tracker.assert_no_errors()
+
+
+@pytest.mark.parametrize("path", ["", "{parent}/", "{child}/"], ids=["list", "parent", "subagent"])
+def test_pages_fit_every_viewport(responsive_page: Page, viewport_name: str, tree: dict, path: str) -> None:
+    key = tree["key"]
+    responsive_page.goto(f"/projects/{key}/agent-sessions/{path.format(**tree)}")
+    expect(responsive_page.get_by_test_id("as-header" if path else "as-table")).to_be_visible()
+    if not path:
+        header = responsive_page.locator(".sp-asl-table thead")
+        children = responsive_page.locator(f'tbody[data-group-id="{tree["parent"]}"]').get_by_test_id("as-child")
         if viewport_name in ("mobile", "tablet"):
-            expect(client_header).to_be_hidden()
+            # ADR-0005, below 768px: cards, three subagents before "Show more".
+            expect(header).to_be_hidden()
+            expect(children.locator("visible=true")).to_have_count(3)
         else:
-            expect(client_header).to_be_visible()
+            expect(header).to_be_visible()
+            expect(children.locator("visible=true")).to_have_count(5)
     assert _no_horizontal_overflow(responsive_page), f"horizontal overflow at {viewport_name}"

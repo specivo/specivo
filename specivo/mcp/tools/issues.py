@@ -18,7 +18,6 @@ from specivo.mcp.tools._common import (
     _issue_svc,
     _journal_svc,
     _log_tool,
-    _notification_svc,
     _project_svc,
     _require_permission,
     _tag_svc,
@@ -287,6 +286,7 @@ async def _show_issue(
     lines.append(f"Lock version: {issue.lock_version}")
     comments_count = await _journal_svc.count_comments(session, issue.id)
     lines.append(f"Comments: {comments_count}")
+    lines.extend(await _agent_time_lines(session, user, issue))
     lines.extend(await _commit_lines(session, issue.id))
     lines.extend(await _pull_request_lines(session, issue.id))
     lines.extend(await _link_lines(session, user, ("issue", issue.id)))
@@ -310,6 +310,29 @@ async def _show_issue(
 
     await _log_tool(session, user, AuditEvent.ISSUE_READ, "show_issue", {"issue_ref": issue_ref})
     return "\n".join(lines)
+
+
+async def _agent_time_lines(session: AsyncSession, user: User, issue: Issue) -> list[str]:
+    """``Agent time: 54 min wall clock, 1 h 12 min summed (measured)``, with the sub-issues *user* may see.
+
+    Counted from the AI usage entries *user* may read (the issue's AI usage
+    tab's rules); nothing when none of them has measured time. "partly
+    measured" when some counted entries have none.
+    """
+    from specivo.core.i18n import format_duration
+    from specivo.services.agent_time_service import AgentTimeService
+
+    project = await session.get(Project, issue.project_id) if issue.project_id is not None else None
+    if project is None:
+        return []
+    agent = await AgentTimeService().for_issue(session, user, project, issue, estimate=False)
+    if not agent.measured:
+        return []
+    how = "partly measured" if agent.partly_measured else "measured"
+    return [
+        f"Agent time: {format_duration(agent.wall_seconds)} wall clock, "
+        f"{format_duration(agent.active_seconds)} summed ({how})"
+    ]
 
 
 async def _hierarchy_lines(session: AsyncSession, user: User, issue: Issue) -> list[str]:
@@ -550,15 +573,6 @@ async def _update_issue(  # noqa: PLR0913
     status_before, assignee_before = issue.status_id, issue.assigned_to_id
     updated = await _issue_svc.update(session, issue, data, user, notes=notes, api_key_id=mcp_api_key_id_var.get())
     await session.flush()
-    # The same notifications as an edit over REST.
-    await _notification_svc.notify_issue_updated(
-        session,
-        updated,
-        user,
-        old_assignee_id=assignee_before,
-        assigned_to_id=data.assigned_to_id,
-        status_given=data.status_id is not None,
-    )
     await _log_tool(
         session,
         user,

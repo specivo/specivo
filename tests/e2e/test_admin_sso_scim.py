@@ -18,7 +18,7 @@ pytestmark = [pytest.mark.e2e]
 
 
 @pytest.fixture
-def provider(api_client: httpx.Client) -> Generator[dict, None, None]:
+def provider(api_client: httpx.Client) -> Generator[dict]:
     slug = f"e2e-scim-{uuid4().hex[:6]}"
     resp = api_client.post(
         "/api/v1/admin/sso/providers/",

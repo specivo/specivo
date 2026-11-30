@@ -24,6 +24,9 @@ import pytest_asyncio
 from specivo.testing.conftest_base import (  # noqa: F401
     _create_test_app,
     _make_test_get_db,
+    _no_agent_session_rebuild_queue,
+    _no_notification_mail_queue,
+    _no_realtime_redis,
     _test_connection,
     _test_lifespan,
     admin_client,
@@ -32,6 +35,7 @@ from specivo.testing.conftest_base import (  # noqa: F401
     client,
     db_engine,
     db_session,
+    realtime_recorder,
     tool_engine,
     unauth_client,
 )
@@ -54,7 +58,7 @@ def _issuer_is_up(issuer: str, timeout: float = 1.0) -> bool:
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:  # fixed http(s) test URL
             return bool(response.status == 200)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
 
 

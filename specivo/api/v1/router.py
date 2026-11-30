@@ -23,6 +23,7 @@ from specivo.api.v1.admin.user_groups import router as admin_user_groups_router
 from specivo.api.v1.admin.users import router as admin_users_router
 from specivo.api.v1.admin.workflows import router as admin_workflows_router
 from specivo.api.v1.admin_ai_usage import router as admin_ai_usage_router
+from specivo.api.v1.agent_activity_ingest import router as agent_activity_ingest_router
 from specivo.api.v1.agent_sessions import router as agent_sessions_router
 from specivo.api.v1.ai_billing_accounts import router as ai_billing_accounts_router
 from specivo.api.v1.ai_model_prices import router as ai_model_prices_router
@@ -49,6 +50,7 @@ from specivo.api.v1.metadata import router as metadata_router
 from specivo.api.v1.notifications import router as notifications_router
 from specivo.api.v1.projects import router as projects_router
 from specivo.api.v1.reactions import router as reactions_router
+from specivo.api.v1.realtime import router as realtime_router
 from specivo.api.v1.recurring_patterns import router as recurring_patterns_router
 from specivo.api.v1.relations import router as relations_router
 from specivo.api.v1.repositories import router as repositories_router
@@ -92,6 +94,7 @@ api_router.include_router(ai_reimbursement_claims_router)
 api_router.include_router(ai_spend_budgets_router)
 api_router.include_router(admin_ai_usage_router)
 api_router.include_router(ai_usage_ingest_router)
+api_router.include_router(agent_activity_ingest_router)
 # Before the entries: /ai-usage/report/ is matched before /ai-usage/{entry_id}/.
 api_router.include_router(ai_spend_reports_router)
 # After the ingest: /ai-usage/ingest/ is matched before /ai-usage/{entry_id}/.
@@ -101,6 +104,7 @@ api_router.include_router(search_router)
 api_router.include_router(search_admin_router)
 api_router.include_router(admin_workflows_router)
 api_router.include_router(notifications_router)
+api_router.include_router(realtime_router)
 api_router.include_router(reactions_router)
 api_router.include_router(saved_filters_router)
 api_router.include_router(admin_embedding_models_router)

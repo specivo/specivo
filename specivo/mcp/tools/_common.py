@@ -8,6 +8,8 @@ call them.
 
 from __future__ import annotations
 
+import unicodedata
+
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +21,6 @@ from specivo.models.user import User
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
-from specivo.services.notification_service import NotificationService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -44,7 +45,6 @@ _relation_svc = RelationService()
 _sprint_svc = SprintService()
 _recurring_pattern_svc = RecurringPatternService()
 _tag_svc = TagService()
-_notification_svc = NotificationService()
 
 
 async def _log_tool(
@@ -92,6 +92,16 @@ async def _log_tool(
             .execution_options(synchronize_session=False)
         )
     await session.flush()
+
+
+def _one_line(text: str) -> str:
+    """*text* with control characters and line breaks replaced by spaces.
+
+    Names and titles are stored as people typed them (file names, display
+    names, status names); one holding a line break could otherwise forge
+    further lines of a tool's listing.
+    """
+    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
 
 
 async def _get_project(session: AsyncSession, user: User, key: str) -> Project:

@@ -39,6 +39,7 @@ from specivo.services.ai_reimbursement_claim_service import (
 from specivo.services.api_key_scope import require_unlimited_key
 from specivo.web.deps import get_templates, redirect_to, require_user
 from specivo.web.pages.admin import require_admin
+from specivo.web.pagination import Paging, page_params
 
 router = APIRouter(tags=["web-ai-reimbursement-claims"], include_in_schema=False)
 _service = AiReimbursementClaimService()
@@ -167,20 +168,23 @@ async def my_claim_create(
     return _redirect(f"{MY_URL}{claim.id}/", {"notice": "created"})
 
 
+#: The admin claims list: 50 a page, no size choice.
+_CLAIMS_PAGING = page_params(default=50, maximum=50, sizes=(50,))
+
+
 @router.get(ADMIN_URL, response_model=None)
 async def admin_claims(
     request: Request,
     user: Annotated[User, Depends(require_admin)],
     db: AsyncSession = DB_SESSION,
     status: str = Query(CLAIM_SUBMITTED),
-    offset: int = Query(0, ge=0),
+    paging: Paging = Depends(_CLAIMS_PAGING),
 ) -> Response:
     """Everyone's claims of one status (submitted by default; ``all`` for every status)."""
     require_unlimited_key()
     locale = get_locale()
     wanted = status if status in CLAIM_STATUSES else None
-    limit = 50
-    claims, total = await _service.list_claims(db, user, status=wanted, offset=offset, limit=limit)
+    claims, total = await _service.list_claims(db, user, status=wanted, offset=paging.offset, limit=paging.limit)
     refs = await _service.references(db, claims, [])
     changes = await _service.changes(db, (c.id for c in claims))
     return get_templates().TemplateResponse(
@@ -193,8 +197,7 @@ async def admin_claims(
             "statuses": list(CLAIM_STATUSES),
             "status": wanted or "all",
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
         },
     )
 

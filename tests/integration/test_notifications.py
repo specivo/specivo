@@ -4,12 +4,12 @@ Covers:
 - Email queued on assignment change (via channel dispatch)
 - Email queued on comment (to watchers)
 - No email when preference disabled
-- Notification preferences CRUD (channels JSONB)
 - No self-notification on assignment
 """
 
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -21,6 +21,7 @@ from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.notification import NotificationPreference
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.testing.notification_email import sweep_mail
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
@@ -171,6 +172,7 @@ async def test_email_queued_on_assignment(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 200, resp.text
+        await sweep_mail(db_session, later=timedelta(hours=1))
         # Celery task should have been called with second_user's email
         assert mock_delay.called
         call_args = mock_delay.call_args
@@ -217,6 +219,7 @@ async def test_email_queued_on_comment(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 201, resp.text
+        await sweep_mail(db_session, later=timedelta(hours=1))
         assert mock_delay.called
         # Gather all emails that were queued
         all_to_emails = [call.args[0] for call in mock_delay.call_args_list]
@@ -238,14 +241,8 @@ async def test_no_email_when_preference_disabled(
     open_status: IssueStatus,
     priority: IssuePriority,
 ) -> None:
-    """When a user disables email notification for an event type, no email is queued."""
-    # Disable assignment email for second_user via channels JSONB
-    pref = NotificationPreference(
-        user_id=second_user.id,
-        project_id=None,
-        event_type="assignment",
-        channels={"email": False, "in_app": True},
-    )
+    """When a user disables email for a category (assignment is direct), no email is queued."""
+    pref = NotificationPreference(user_id=second_user.id, project_id=None, category="direct", email=False, in_app=True)
     db_session.add(pref)
     await db_session.commit()
 
@@ -269,60 +266,10 @@ async def test_no_email_when_preference_disabled(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 200, resp.text
+        await sweep_mail(db_session, later=timedelta(hours=1))
         # No email should have been queued for second_user
         all_to_emails = [call.args[0] for call in mock_delay.call_args_list]
         assert second_user.email not in all_to_emails
-
-
-@pytest.mark.asyncio
-async def test_notification_preferences_crud(
-    client: AsyncClient,
-    db_session: AsyncSession,
-    admin_user: User,
-    admin_token: str,
-    project: Project,
-) -> None:
-    """GET and PATCH notification preferences (channels JSONB)."""
-    # GET — initially empty (defaults apply)
-    resp = await client.get(
-        "/api/v1/notification-preferences/",
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == []
-
-    # PATCH — disable assignment email
-    resp = await client.patch(
-        "/api/v1/notification-preferences/",
-        json={"event_type": "assignment", "channels": {"email": False, "in_app": True}},
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert data["event_type"] == "assignment"
-    assert data["channels"]["email"] is False
-    assert data["channels"]["in_app"] is True
-    assert data["project_id"] is None
-
-    # GET — now has one preference
-    resp = await client.get(
-        "/api/v1/notification-preferences/",
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 200, resp.text
-    prefs = resp.json()
-    assert len(prefs) == 1
-    assert prefs[0]["event_type"] == "assignment"
-    assert prefs[0]["channels"]["email"] is False
-
-    # PATCH — re-enable email
-    resp = await client.patch(
-        "/api/v1/notification-preferences/",
-        json={"event_type": "assignment", "channels": {"email": True, "in_app": True}},
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["channels"]["email"] is True
 
 
 @pytest.mark.asyncio
@@ -356,5 +303,6 @@ async def test_assignment_no_self_notify(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 200, resp.text
+        await sweep_mail(db_session, later=timedelta(hours=1))
         # No notification email should be sent
         mock_delay.assert_not_called()

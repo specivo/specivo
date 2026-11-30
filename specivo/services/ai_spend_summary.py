@@ -59,7 +59,14 @@ async def planning_spend(
     if truncated:
         first = last - timedelta(days=MAX_RANGE_DAYS - 1)
     report = await reports.report(
-        session, viewer, project=project, date_from=first, date_to=last, group_by=(), filters=filters
+        session,
+        viewer,
+        project=project,
+        date_from=first,
+        date_to=last,
+        group_by=(),
+        filters=filters,
+        with_agent_time=False,
     )
     facts = await reports.drill_facts(
         session, viewer, project=project, date_from=first, date_to=last, filters=filters, dim=None

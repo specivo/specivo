@@ -1,38 +1,43 @@
 ---
-description: Configure Specivo — .env vs .env.local, the key environment variables, external database and Redis, the data directory, SMTP, and the embedding model.
+description: Configure Specivo — the .env file, the key environment variables, external database and Redis, the data directory, SMTP, reverse proxies and live updates (WebSockets), and the embedding model.
 ---
 
 # Configuration
 
-Specivo is configured with environment variables. The Docker stack reads two files from the repo
-root, and neither is required to start — sensible defaults apply until you override them.
+Specivo is configured with environment variables. The Docker stack reads one file from the repo
+root, `.env`. Three secrets are required, `SECRET_KEY`, `POSTGRES_PASSWORD` and `VALKEY_PASSWORD`;
+sensible defaults apply to everything else until you override them.
 
-## `.env` vs `.env.local`
+## The `.env` file
 
-- **`.env`** holds settings: ports, the image version, the data directory, registration mode. The
-  one `configure.py` writes also holds the database URL and password, so treat a generated `.env`
-  as a secret too.
-- **`.env.local`** holds secrets — most importantly `SECRET_KEY`. Keep it out of version control.
+`.env` holds every setting and secret: ports, the image version, the data directory, registration
+mode, the database and cache passwords, and `SECRET_KEY`. There is one file for a reason: Docker Compose
+reads `.env` for the `${...}` values in `docker-compose.yml` and passes the same file to the
+containers, and it reads no other file. A value in any other file, such as the `.env.local` of
+earlier releases, never reaches the containers. Treat `.env` as a secret: keep it out of version
+control (the repo's `.gitignore` already does) and back it up with the database.
 
-Start from the example file:
+Start from the example file and fill in `SECRET_KEY`, `POSTGRES_PASSWORD` and `VALKEY_PASSWORD`:
 
 ```bash
 cp .env.example .env
 ```
 
-Or let the helper generate both files (including a strong `SECRET_KEY`):
+Or let the helper write the whole file, with strong generated secrets:
 
 ```bash
 make configure          # or: python scripts/configure.py
 ```
 
+If `.env` already has a `SECRET_KEY`, running `make configure` again keeps it. The same holds for the
+passwords, with the one exception described under [Secrets](#secrets-secret_key).
+
 !!! note "Run `configure.py` and Docker Compose as the same user"
-    `configure.py` creates `.env` and `.env.local` readable and writable by their owner only
-    (mode `0600`): `.env` gets the database password and `.env.local` the `SECRET_KEY`. Docker
-    Compose reads both files as the user who runs it, so run `configure.py` and `docker compose`
-    (or `make up`) as the same user, or both with `sudo`. If you created the files as one user and
-    start the stack as another, `docker compose` cannot read them; change their owner with
-    `sudo chown <user> .env .env.local` rather than widening the mode.
+    `configure.py` creates `.env` readable and writable by its owner only (mode `0600`). Docker
+    Compose reads it as the user who runs it, so run `configure.py` and `docker compose`
+    as the same user, or both with `sudo`. If you created the file as one user and
+    start the stack as another, `docker compose` cannot read it; change its owner with
+    `sudo chown <user> .env` rather than widening the mode.
 
 After changing either file, apply it with:
 
@@ -49,12 +54,15 @@ docker compose up -d
 | `SPECIVO_DATA_DIR` | Persistent data directory: database files, logs, attachments, themes. Default `./specivo-data`. |
 | `SPECIVO_VERSION` | Image tag — `latest`, or a pinned release like `0.12.0`. |
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
-| `DATABASE_URL` | `postgresql+asyncpg://specivo:specivo@db:5432/specivo`. Point it at an external database to use your own. |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Credentials for the bundled Postgres. |
-| `REDIS_URL` | `redis://redis:6379/0`. Point it at an external Redis if you prefer. |
+| `POSTGRES_PASSWORD` | **Required** while the bundled `db` service is in use. The password of the bundled PostgreSQL, random, with letters, digits and `-._~` only. Compose builds `DATABASE_URL` from it and stops with a message when it is missing. See [Secrets](#secrets-secret_key). |
+| `POSTGRES_DB` / `POSTGRES_USER` | Database name and user of the bundled Postgres. Default `specivo`. |
+| `DATABASE_URL` | Not set by default: Compose builds `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`. Set it to use your own database; it then wins, and no `POSTGRES_PASSWORD` is needed. |
+| `VALKEY_PASSWORD` | **Required.** The password of the bundled Valkey: the server starts with it and refuses clients without it. Same character rules as `POSTGRES_PASSWORD`. |
+| `REDIS_URL` | Not set by default: Compose builds `redis://:<VALKEY_PASSWORD>@valkey:6379/0`, the bundled Valkey. Set it to use an external Redis-compatible server; it then wins. Where this guide says Valkey, it means the server in `REDIS_URL`. |
+| `KILL_TOKEN` | Optional emergency token for the kill switch. Unset, the token path is off. A value that is set must be at least 32 bytes and not a placeholder, or Specivo does not start. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. |
 | `APP_URL` | The public address of Specivo, for example `https://specivo.example.com`. Links in emails, repository webhook URLs and [single sign-on](single-sign-on/index.md) addresses are built from it. See [Public address (`APP_URL`)](#public-address-app_url). |
 | `STEALTH_PREFIX` | A secret path the whole instance is served under, for example `/x7k2-tracker`. Unset by default. See [Path prefix (`STEALTH_PREFIX`)](#path-prefix-stealth_prefix). |
-| `SECRET_KEY` | Signs sessions and tokens. **Must** be a strong, unique value in production. Keep in `.env.local`. |
+| `SECRET_KEY` | **Required.** Signs sessions and tokens and derives the key that encrypts stored secrets. A unique random value of at least 32 bytes, in `.env`. Docker Compose stops with a message when it is missing, and Specivo refuses placeholder and published keys. See [Secrets](#secrets-secret_key). |
 | `DEBUG` | `false` in production. |
 | `REGISTRATION_MODE` | `open` lets anyone self-register. Use a closed mode to require invites. |
 | `CAPTCHA_ENABLED` | Captcha on the registration form. |
@@ -63,45 +71,113 @@ docker compose up -d
 | `CORS_ORIGINS` | Other browser origins allowed to call the API with a signed-in user's cookies, e.g. `["https://tools.example.com"]`. Empty by default: Specivo's own pages need no entry. List only origins you trust. |
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
+| `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
 | `TRUSTED_PROXY_HOPS` | How many proxies in a row stand in front of Specivo. Default `1`. |
+| `REALTIME_ENABLED` | Live updates in the browser over a WebSocket at `/ws/`. Default `true`. A reverse proxy of your own must let it through. See [Live updates (WebSockets)](#live-updates-websockets). |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_TLS` / `SMTP_USER` / `SMTP_PASSWORD` | Outbound email (optional). |
 | `SMTP_MESSAGE_ID_DOMAIN` | Domain in the `Message-ID` and `List-Id` of outgoing mail: a plain host name such as `mail.example.com`; any other value stops Specivo from starting. Default: the domain of `SMTP_FROM`. |
 | `MARKDOWN_RENDER_DEADLINE_SECONDS` | CPU seconds one Markdown field (a description, a comment, a wiki page) may use to render before it is shown as plain text instead. It also may not take more than 4 times this in elapsed time. A backstop: text that would render slowly is caught before rendering. Counts CPU time, so a busy host does not trigger it. Default `2`, scaled by `MARKDOWN_RENDER_SPEED_FACTOR`; the largest realistic pages need under half a second on a fast machine. See [Size and complexity limits](../reference/markdown.md#size-and-complexity-limits). |
 | `MARKDOWN_RENDER_REQUEST_BUDGET_SECONDS` | CPU seconds all the Markdown fields on one page or API response may use together (a description, its comments and its history). Once spent, the remaining fields are shown as plain text. Default `5`, scaled by `MARKDOWN_RENDER_SPEED_FACTOR`. |
 | `MARKDOWN_RENDER_SPEED_FACTOR` | The two settings above are for a fast current machine. Specivo measures how much slower this host renders Markdown, once per process at first use (logged at INFO as "Markdown render speed factor"), and multiplies both limits by that factor, between 1 and 20, so large pages still render on slow or low-power hardware. Set a fixed value to override the measurement, e.g. `1` to turn scaling off. Default: measured. |
 
-## Secrets (`.env.local`)
+## Secrets (`SECRET_KEY` and the service passwords) {#secrets-secret_key}
 
-!!! warning "Set a strong SECRET_KEY and review registration"
-    The default `SECRET_KEY` is insecure and exists only so the stack starts on first run. Before
-    you expose Specivo to anyone, put a strong, unique value in `.env.local`:
+`SECRET_KEY` is the one value Specivo cannot start without. There is no default: `docker compose`
+stops with "SECRET_KEY is not set" until `.env` has one, and the application itself refuses to start
+with a key shorter than 32 bytes or with a placeholder or a key published in the source code. Generate
+one and put it in `.env`:
+
+```bash
+# .env
+SECRET_KEY=<the output of the command below>
+```
+
+```bash
+python3 -c "import secrets; print(secrets.token_hex(64))"
+```
+
+!!! warning "Keep the key, and never change it on a running install"
+    The key signs sign-in tokens, and the secrets Specivo stores encrypted (single sign-on client
+    secrets and the ID tokens kept on single sign-on sessions) are encrypted with a key derived from
+    it. A different key signs everyone out. It also makes those stored secrets unreadable: Specivo
+    does not fail, but the provider list shows **Unreadable, re-enter it**, and you open each
+    provider and enter its client secret again. Back the key up with the database; see
+    [Backup & restore](backup-restore.md#what-depends-on-secret_key).
+
+### Database and cache passwords
+
+The bundled PostgreSQL and Valkey have no built-in password either. Compose stops with "POSTGRES_PASSWORD
+is not set" or "VALKEY_PASSWORD is not set" until `.env` has them, and Specivo refuses to start when
+`DATABASE_URL` or `REDIS_URL` names the bundled `db` or `valkey` service with no password, a published
+one such as `specivo`, or one shorter than 16 characters. `make configure` generates both. By hand:
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Use letters, digits and `-._~` only: the passwords go into URLs unencoded. Compose then builds
+`DATABASE_URL` and `REDIS_URL` from them. A URL you set yourself wins over the built one, so with your
+own database or cache server see [External database and Redis](#external-database-and-redis).
+
+- **Valkey** reads its password at every start. The password is on no command line: the container
+  writes it to a config file that only the `valkey` user can read, inside the container and never on a
+  mounted volume, and hands that file to the server, so `ps` and the command shown by `docker inspect` hold only the variable name. The
+  value is in the container's environment, which anyone with Docker access can read, as they can
+  read `SECRET_KEY`. The health check passes it through the environment. Changing `VALKEY_PASSWORD` needs
+  only `docker compose up -d`. Valkey holds only temporary data.
+- **PostgreSQL** applies `POSTGRES_PASSWORD` only when it first creates its data directory
+  (`<SPECIVO_DATA_DIR>/postgresql`). Editing it in `.env` later does not change the database, and the
+  application then fails with "password authentication failed". `make configure` therefore generates
+  a new password only while that directory is empty or missing, and keeps the one in `.env` after
+  that. To change it on a running install, set it inside the database first:
 
     ```bash
-    # .env.local
-    SECRET_KEY=a-long-random-string-you-generated
+    docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    \getenv role POSTGRES_USER
+    \getenv pw POSTGRES_PASSWORD
+    SET log_min_error_statement = panic;
+    SET log_statement = 'none';
+    ALTER ROLE :"role" PASSWORD :'pw';
+    SQL
     ```
 
+    Run it after you put the new value in `.env` and recreated the database container with
+    `docker compose up -d --wait db`, then `docker compose up -d` again. `psql` signs in over the
+    container's local socket, so the old password is not needed.
+- **Existing data directory, unknown password.** When `make configure` finds a database in the data
+  directory and no strong `POSTGRES_PASSWORD` in `.env`, it writes none (a new one would not match)
+  and tells you to set it. A weak or published one, such as the `specivo` of earlier releases, is kept
+  only after you confirm (and Specivo will not start with it until you rotate it), and a run without a
+  terminal stops with an error.
+
+!!! warning "Review registration"
     Also review `REGISTRATION_MODE`. With `open`, anyone who can reach the URL can create an
     account. For a private deployment, switch to a closed mode and invite people instead.
 
 ## External database and Redis
 
-The bundled `db` and `redis` services are convenient but optional. To use managed services instead,
-point the URLs at them:
+The bundled `db` and `valkey` services are convenient but optional. To use managed services instead,
+point the URLs at them. A URL you set wins over the one Compose builds from `POSTGRES_PASSWORD` and
+`VALKEY_PASSWORD`, so for your own database you need no `POSTGRES_PASSWORD`:
 
 ```bash
 # .env
 DATABASE_URL=postgresql+asyncpg://user:pass@db.example.com:5432/specivo
-REDIS_URL=redis://cache.example.com:6379/0
+REDIS_URL=redis://:pass@cache.example.com:6379/0
 ```
+
+Put a password with characters other than letters, digits and `-._~` into the URL percent-encoded
+(`@` is `%40`, `/` is `%2F`). Specivo checks the password only when the URL names the bundled `db` or
+`valkey` host.
 
 Your PostgreSQL must have the **pgvector** extension available, since search relies on it. Use
 pgvector **0.8 or later**: semantic search only uses its vector index with 0.8's iterative index
 scans, and compares every embedding on older releases (the bundled `pgvector/pgvector:pg18` image
 ships 0.8). Once you
-point the URLs elsewhere, you can remove the `db` and `redis` services from `docker-compose.yml` —
-they are declared as optional dependencies, so the app starts without them.
+point the URLs elsewhere, you can remove the `db` and `valkey` services from `docker-compose.yml` —
+they are declared as optional dependencies, so the app starts without them. If you leave the `valkey`
+service in, keep a `VALKEY_PASSWORD` in `.env` (any generated value): Compose still asks for it.
 
 It also needs the **pg_trgm** extension, which the similar issue suggestions use, and
 **btree_gist**, which keeps the periods of an [AI model price](ai-model-prices.md) from
@@ -130,8 +206,9 @@ Back this directory up alongside a database dump. See [Backup & restore](backup-
 
 ## Email (SMTP)
 
-Specivo can send notifications (mentions, watcher updates, password resets) if you configure SMTP.
-It works fine without email — those notifications simply stay in-app.
+Specivo can send e-mail for [notifications](../notifications/index.md) (mentions, assignments,
+comments and, if a person turns them on, status and field changes) and for password resets if you
+configure SMTP. It works fine without email: notifications simply stay in the app.
 
 ```bash
 # .env
@@ -139,7 +216,7 @@ SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_TLS=true
 SMTP_USER=notifications@example.com
-SMTP_PASSWORD=...      # put the password in .env.local
+SMTP_PASSWORD=...
 ```
 
 All mail about one issue has the same subject, `[KEY-123] issue subject`, and refers to the same
@@ -154,6 +231,15 @@ instance's default language if theirs is not available, and its time is shown in
 It ends with a link to the issue, or to the comment, built from [`APP_URL`](#public-address-app_url).
 If `APP_URL` is empty, the link is left out. If it still points at `localhost`, so does the link,
 and Specivo logs a warning at start-up.
+
+Notification mail follows the notification in the app. Mentions, assignments and replies are sent
+within seconds. Comments and other events wait for each person's delay (10 minutes by default, set in
+their [notification settings](../notifications/settings.md)) and go out as one combined mail per
+issue, and nothing is sent for a notification the person already read. A job that runs every minute
+sends the delayed mail. The bundled `celery-beat` and `celery-worker` containers run it without any
+change. If you run your own beat scheduler, or a worker that does not read the default `celery` queue,
+make sure the task `specivo.tasks.notifications.sweep_notification_emails` is scheduled every minute and consumed; otherwise only the
+immediate mail is sent.
 
 Mail goes only to people who can open the issue, so the subject of a private issue never reaches
 anyone else. Someone mentioned with `@username` gets a mail saying so; if they also watch the issue
@@ -210,8 +296,9 @@ STEALTH_PREFIX=/x7k2-tracker
 
 It covers everything: the web pages, their stylesheets, scripts, fonts and images, the API, the
 [MCP](../ai-agents/connecting.md) endpoint, repository webhooks, single sign-on and SCIM, the
-health check, the installable app (its start page and scope) and the API docs. With the setting
-above, people sign in at `https://specivo.example.com/x7k2-tracker/` and agents connect to
+health check, the [live updates socket](#live-updates-websockets), the installable app (its start
+page and scope) and the API docs. With the setting above, people sign in at
+`https://specivo.example.com/x7k2-tracker/` and agents connect to
 `https://specivo.example.com/x7k2-tracker/mcp/`. Every link, form, redirect and request the
 pages make stays under the prefix, and so do the links in rendered Markdown (issue references,
 `[[wiki links]]` and attachments). Links you write in Markdown with a path of their own
@@ -229,8 +316,8 @@ indexed (see [Search engines](#search-engines)).
 - **Reverse proxy.** Pass the path through unchanged. The proxy forwards
   `https://specivo.example.com/x7k2-tracker/...` to Specivo as `/x7k2-tracker/...`; it must not
   strip the prefix or rewrite it. The bundled nginx already does this, and reads the same
-  `STEALTH_PREFIX` from `.env` for its cache, health check and MCP streaming rules. Write it
-  there without a trailing slash.
+  `STEALTH_PREFIX` from `.env` for its cache, health check, MCP streaming and WebSocket rules.
+  Write it there without a trailing slash.
 - **Changing it.** Restart after a change. Bookmarks, an installed app, MCP client settings,
   repository webhooks and the addresses registered at an identity provider all hold the old
   path and must be updated. Links stored in Markdown keep working: Specivo adds the prefix when
@@ -311,7 +398,7 @@ else, hybrid by default, but only over what they may read without signing in.
 |---|---|
 | `SEARCH_RATE_LIMIT_ANONYMOUS_PER_MINUTE` | Searches per minute one client address may run without signing in. Default `10`. |
 | `SEARCH_RATE_LIMIT_PER_MINUTE` | Searches per minute one client address may run while signed in. Default `60`. It is higher because a whole office behind one address shares it. |
-| `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` | Seconds a query's embedding is kept in Redis, so a repeated query, or the next page of results, does not run the model again. Default `300`; `0` turns the cache off. |
+| `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` | Seconds a query's embedding is kept in Valkey, so a repeated query, or the next page of results, does not run the model again. Default `300`; `0` turns the cache off. |
 
 The two budgets are separate, and the search page and the REST endpoint share them: moving from one
 to the other does not start a new count. An IPv6 client is counted by its /64, like the other
@@ -323,7 +410,7 @@ answers `429` with its usual JSON error, code `rate_limit_exceeded`, and the sam
 other rate-limited web page answers the same way, with general wording.
 
 Behind a reverse proxy, set [`TRUSTED_PROXIES`](#client-addresses-behind-a-proxy), or every visitor
-shares the proxy's budget. If Redis is unavailable, searches are not limited, as with every other
+shares the proxy's budget. If Valkey is unavailable, searches are not limited, as with every other
 rate limit, and `RATE_LIMIT_ENABLED=false` turns all rate limits off.
 
 ## AI report rate limits
@@ -337,7 +424,7 @@ and `GET /api/v1/ai-usage/report/`, JSON and CSV) and the MCP report tool.
 |---|---|
 | `AI_REPORT_RATE_LIMIT_PER_MINUTE` | Charts and reports per minute one person may load. Default `30`. |
 | `AI_REPORT_RATE_LIMIT_ADMIN_PER_MINUTE` | The same for administrators, who also read the instance report. Default `120`. |
-| `AI_USAGE_CHART_CACHE_SECONDS` | Seconds the My AI usage chart data is kept in Redis for the same person and filters. A new, edited or deleted entry shows at once; exchange rates, prices and plans changed meanwhile show within this time. Default `60`; `0` turns the cache off. |
+| `AI_USAGE_CHART_CACHE_SECONDS` | Seconds the My AI usage chart data is kept in Valkey for the same person and filters. A new, edited or deleted entry shows at once; exchange rates, prices and plans changed meanwhile show within this time. Default `60`; `0` turns the cache off. |
 
 Over the limit, a page shows the rate-limit page and the API answers `429` with code
 `rate_limit_exceeded`, both with `Retry-After`. Whatever is asked for, a chart has at most 120
@@ -381,8 +468,7 @@ SPECIVO_PROXY_IP_RANGE=10.99.0.4/30
 SPECIVO_NGINX_IP=10.99.0.2
 ```
 
-`TRUSTED_PROXIES` follows `SPECIVO_NGINX_IP` unless you set it yourself. Set these in `.env`, not
-`.env.local`: the compose file reads them from `.env`.
+`TRUSTED_PROXIES` follows `SPECIVO_NGINX_IP` unless you set it yourself. Set these in `.env`: the compose file reads no other file.
 
 ### Another proxy in front of nginx
 
@@ -394,6 +480,12 @@ The outer one writes the client's address and nginx appends the outer proxy's ad
 TRUSTED_PROXY_HOPS=2
 ```
 
+- **nginx on the host** (for example the one that holds your certificates and forwards to
+  `127.0.0.1:9933`): `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` appends the
+  client's address. The bundled nginx then appends the address Docker connects it from, the
+  gateway of the `proxy` network (`10.213.47.4` with the default subnet). Use `$remote_addr`
+  instead of `$proxy_add_x_forwarded_for` if you want the outer proxy to drop a header the client
+  sent.
 - **Caddy**: `reverse_proxy` sets `X-Forwarded-For` to the client's address and does not pass on
   a header the client sent, unless you configure Caddy's own `trusted_proxies`.
 - **Traefik**: appends the client's address. Leave `forwardedHeaders.insecure` off on the
@@ -402,9 +494,29 @@ TRUSTED_PROXY_HOPS=2
   Cloudflare (firewall the published port to Cloudflare's address ranges), because a request that
   goes around Cloudflare can put anything in the extra entry.
 
-With `TRUSTED_PROXY_HOPS=1` and an outer proxy, every client appears as the outer proxy's address:
-safe, but everyone shares one rate limit bucket. With a hop count higher than the real number of
-proxies, clients can choose their address. Count exactly.
+With `TRUSTED_PROXY_HOPS=1` and an outer proxy, every client appears as the outer proxy's
+address. When the outer proxy runs on the same host, that is the gateway of the `proxy` network,
+`10.213.47.4` with the default subnet. **If the audit log, the sessions list or the "Last login"
+addresses show only that one address, you need `TRUSTED_PROXY_HOPS=2`.** It is safe, but everyone
+shares one rate limit bucket, API key IP allowlists can't tell clients apart, and the audit log
+can't show where a request came from. With a hop count higher than the real number of proxies,
+clients can choose their address. Count exactly.
+
+When the outer proxy is the only way in, publish the bundled nginx on the loopback address only.
+Otherwise a client that connects to the published port directly skips the outer proxy and can put
+any address in the entry the outer proxy would have written:
+
+```bash
+# .env
+SPECIVO_PORT=127.0.0.1:9933
+```
+
+The outer proxy then forwards to `127.0.0.1:9933`. A firewall rule that allows the port only from
+the outer proxy works too.
+
+To check the setting, sign in from another device or send a request with a wrong API key, then
+open **Admin → Audit log**: the newest row must show that device's address, not
+`10.213.47.4`.
 
 ### Without the bundled nginx
 
@@ -420,18 +532,18 @@ TRUSTED_PROXIES=["192.0.2.10/32"]
 ## MCP sessions
 
 An AI agent connected over MCP (Streamable HTTP, at `/mcp/`) holds a session that it names in the
-`Mcp-Session-Id` header of every request. Specivo keeps each session in Redis, so it survives the
+`Mcp-Session-Id` header of every request. Specivo keeps each session in Valkey, so it survives the
 agent's computer going to sleep, a dropped network connection and a restart of Specivo: when the
 agent comes back with its session id, the session works as before.
 
 | Variable | Purpose |
 |---|---|
 | `MCP_SESSION_TTL_SECONDS` | How long a session may go unused before it expires. Every request starts the period again, so a session in use never expires. Default `604800` (7 days). After it, the agent's next request is answered with HTTP 404, and an MCP client then opens a new session by itself. |
-| `MCP_SESSION_IDLE_TIMEOUT_SECONDS` | How long an unused session is kept in memory. Only frees memory: the next request rebuilds the session from Redis. Default `3600` (1 hour). |
+| `MCP_SESSION_IDLE_TIMEOUT_SECONDS` | How long an unused session is kept in memory. Only frees memory: the next request rebuilds the session from Valkey. Default `3600` (1 hour). |
 
-Sessions survive a restart of Redis only when Redis saves its data to disk. The bundled Redis does
-(append-only file); Specivo logs a warning at startup when an external Redis does not. Without it,
-agents connected when Redis restarts start new sessions.
+Sessions survive a restart of the cache server only when it saves its data to disk. The bundled Valkey
+does (append-only file); Specivo logs a warning at startup when an external Redis server does not.
+Without it, agents connected when the cache server restarts start new sessions.
 
 The legacy SSE transport (`/mcp/sse/`) keeps no sessions: an agent whose event stream drops
 reconnects and carries on, but a request it sends while the stream is down fails once. Configure
@@ -451,6 +563,117 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
   `proxy_set_header Connection "";`.
 
 A proxy that cuts a stream does not end the session: the agent reconnects and carries on.
+
+## Live updates (WebSockets)
+
+Signed-in pages keep one WebSocket open to Specivo, so the notification bell, boards and issue
+pages update while you look at them. The socket lives at `/ws/`, after the `STEALTH_PREFIX` if you
+set one (`https://specivo.example.com/x7k2-tracker/ws/`). Before it connects, the page asks for a
+short-lived ticket with an ordinary request to `/api/v1/realtime/ticket/`, so nothing beyond the
+normal sign-in is involved. Anonymous visitors open no socket.
+
+The bundled nginx is already set up for it. No extra container or service is needed.
+
+### Your own reverse proxy
+
+If Caddy, Traefik, a load balancer, a CDN or your own nginx stands in front of Specivo (in front of
+the bundled nginx, or instead of it), make sure that for `/ws/` it:
+
+- **lets the connection upgrade to a WebSocket.** nginx needs `proxy_http_version 1.1;` and passes
+  the `Upgrade` and `Connection` headers on (see the example below). Caddy's `reverse_proxy` and
+  Traefik pass upgrades on without extra settings. On a load balancer or CDN, check that WebSockets
+  are switched on.
+- **keeps an idle connection open for well over 25 seconds.** Specivo sends a message on every
+  socket every 25 seconds, and the browser drops a connection that has been silent for 60. An idle
+  or read timeout of 60 seconds or more works; the bundled nginx uses 120 seconds. Most proxies
+  default to 60 seconds or more.
+- **passes the `Host` header on as the browser sent it, or `APP_URL` is right.** Specivo accepts a
+  socket only when the page that opens it comes from this instance: the browser's `Origin` must be
+  the address in [`APP_URL`](#public-address-app_url) or name the same host and port as the `Host`
+  header Specivo receives. A proxy that rewrites `Host` (for example to `localhost:9933`) and an
+  `APP_URL` left at its default make every socket fail with `403`. Setting `APP_URL` to the address
+  people use is the simplest fix.
+- **names the client.** The limit of unauthenticated sockets per address uses the client's address,
+  so set [`TRUSTED_PROXIES` and `TRUSTED_PROXY_HOPS`](#client-addresses-behind-a-proxy) as for the
+  other rate limits. Otherwise everyone behind the proxy shares one limit.
+- **does not buffer.** nginx: `proxy_buffering off;`.
+
+For nginx, a block like this in front of the bundled stack (add the prefix to the path if you use
+one):
+
+```nginx
+location /ws/ {
+    proxy_pass http://127.0.0.1:9933;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_read_timeout 120s;
+}
+```
+
+To check a proxy from the command line, ask for an upgrade with your own address as the origin.
+`101 Switching Protocols` means the socket gets through. `403` means Specivo refused it: the origin
+check (see `APP_URL` above) or a path outside the `STEALTH_PREFIX`. A `400`, `404`, `502` or a plain
+page means the proxy did not pass the upgrade on:
+
+```bash
+curl -si --http1.1 -o /dev/null -w '%{http_code}\n' --max-time 3 \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Origin: https://specivo.example.com' \
+  https://specivo.example.com/ws/
+```
+
+In the browser, the developer tools show the socket under **Network → WS**.
+
+### When WebSockets are blocked
+
+Specivo stays fully usable without them. After five failed attempts a page stops trying for a
+while: the notification bell then checks for new notifications every minute, and boards and issue
+pages work as they did before live updates (reload to see changes by others). Pages with live
+content show "Live updates paused. Reconnecting…" while the socket is down. The page tries the
+socket again every minute and switches back as soon as it connects.
+
+To switch live updates off altogether, for example while you sort out a proxy:
+
+```bash
+# .env
+REALTIME_ENABLED=false
+```
+
+Pages then ask for no ticket and open no socket, and the bell checks every minute.
+
+### Several API processes
+
+Live events go through Valkey to every API process, so running uvicorn with `--workers`, or several
+`api` containers behind a load balancer, needs no extra configuration and no sticky sessions: the
+ticket is kept in Valkey, so the ticket request and the socket may reach different processes.
+
+If you start uvicorn yourself instead of using the image, pass `--ws-max-size 65536` as the image
+does, so a frame over 64 KB is refused before it is read into memory.
+
+### Limits
+
+All are optional; the defaults suit most installs.
+
+| Variable | Purpose / default |
+|---|---|
+| `REALTIME_ENABLED` | Live updates over WebSockets. Default `true`. With `false` the ticket endpoint answers `404`, no socket is accepted, and pages poll. |
+| `REALTIME_MAX_CONNECTIONS` | Sockets one API process accepts. Default `1000`. Further ones are closed and the browsers retry later. |
+| `REALTIME_MAX_CONNECTIONS_PER_USER` | Sockets per person (one per open tab). Default `10`; opening another closes that person's oldest, and that tab falls back to polling. |
+| `REALTIME_MAX_UNAUTHENTICATED_PER_IP` | Sockets one client address may hold before they have signed in with a ticket. Default `20`. |
+| `REALTIME_MAX_SUBSCRIPTIONS` | Projects and issues one socket may follow at once. Default `50`. |
+| `REALTIME_MAX_MESSAGE_BYTES` | Largest message a browser may send. Default `4096`. |
+| `REALTIME_INBOUND_MESSAGES` / `REALTIME_INBOUND_WINDOW_SECONDS` | Messages a browser may send per window. Default `20` per `10` seconds. |
+| `REALTIME_SEND_QUEUE_SIZE` | Messages waiting for one slow browser before its socket is closed (it reconnects and catches up). Default `100`. |
+| `REALTIME_TICKET_RATE_LIMIT_PER_MINUTE` | Tickets per person and minute. Default `30`. |
+| `REALTIME_HEARTBEAT_SECONDS` | Seconds between the messages that keep a socket alive. Default `25`. Keep it well under your proxy's idle timeout and under 60. |
+| `REALTIME_GRANT_TTL_SECONDS` | How often, at most, a socket re-checks that its person may still see what it follows. Default `300`. Changes to members and roles apply at once anyway. |
+| `REALTIME_GRANT_REFRESH_CONCURRENCY` | Such re-checks one process runs at the same time. Default `8`. |
 
 ## Repository integrations and webhooks
 

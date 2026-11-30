@@ -2,8 +2,16 @@
 #
 # Usage:
 #   make dev-up
-#   # or manually:
-#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#   # or manually (the production file asks for SECRET_KEY, POSTGRES_PASSWORD and
+#   # VALKEY_PASSWORD even though this overlay replaces them, so pass any value;
+#   # they are not used):
+#   SECRET_KEY=dev POSTGRES_PASSWORD=dev VALKEY_PASSWORD=dev \
+#     docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#
+# The passwords below (specivo, dev-valkey-password) and the SECRET_KEY are fixed,
+# public development values. The db and valkey services publish no port, so they
+# are reachable from this machine's containers only. Never reuse them anywhere
+# else.
 #
 # The `frontend` service rebuilds the esbuild bundles on every source change and
 # writes them to ./specivo/static/dist on the host. The api container mounts
@@ -12,7 +20,7 @@
 
 services:
   frontend:
-    image: node:22-slim
+    image: node:24-slim
     working_dir: /src/frontend
     command: sh -c "npm ci --no-audit --no-fund && npm run watch"
     volumes:
@@ -50,20 +58,21 @@ services:
     build: .
     image: specivo/specivo:dev
     ports:
-      - "${SPECIVO_DEV_PORT:-8000}:8000"
+      - "127.0.0.1:${SPECIVO_DEV_PORT:-8000}:8000"
     volumes:
       - ./specivo:/app/specivo
       - ./alembic:/app/alembic
     environment:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
-      REDIS_URL: "redis://redis:6379/0"
+      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
+      ALLOW_INSECURE_SECRET_KEY: "true"
       GIT_COMMIT: "${GIT_COMMIT:-}"
       PYTHONPATH: "/app"
     depends_on:
       frontend:
         condition: service_healthy
-    command: uvicorn specivo.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn specivo.main:app --host 0.0.0.0 --port 8000 --reload --ws-max-size 65536
 
   celery-worker:
     build: .
@@ -72,8 +81,9 @@ services:
       - ./specivo:/app/specivo
     environment:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
-      REDIS_URL: "redis://redis:6379/0"
+      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
+      ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
 
   celery-embeddings:
@@ -83,8 +93,9 @@ services:
       - ./specivo:/app/specivo
     environment:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
-      REDIS_URL: "redis://redis:6379/0"
+      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
+      ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
 
   celery-beat:
@@ -94,8 +105,9 @@ services:
       - ./specivo:/app/specivo
     environment:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
-      REDIS_URL: "redis://redis:6379/0"
+      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
+      ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
 
   db:
@@ -103,10 +115,13 @@ services:
       - ./specivo-dev-data/postgresql:/var/lib/postgresql
     environment:
       POSTGRES_DB: specivo_dev
+      POSTGRES_PASSWORD: specivo
 
-  redis:
+  valkey:
     volumes:
-      - ./specivo-dev-data/redis:/data
+      - ./specivo-dev-data/valkey:/data
+    environment:
+      VALKEY_PASSWORD: dev-valkey-password
 
   mailhog:
     image: mailhog/mailhog

@@ -1,4 +1,5 @@
 {% from "components/macros.html" import status_badge, priority_badge, tracker_badge, avatar, tag_badge, tag_field_input %}
+{% from "components/filter_combobox.html" import issue_combobox %}
 
 {# Sidebar label style helper #}
 {% set lbl = 'font-size: var(--sp-font-size-xs); color: var(--sp-accent); display: block; margin-bottom: var(--sp-space-xs); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em;' %}
@@ -294,7 +295,10 @@
     {% if can_view_time_entries %}
     <div>
       <label style="{{ lbl }}">{% trans %}Time Logged{% endtrans %}</label>
-      <span style="font-size: var(--sp-font-size-sm); font-family: var(--sp-font-mono);">{{ '%.1f' | format(time_logged) if time_logged is defined else '0.0' }}h</span>
+      <span style="font-size: var(--sp-font-size-sm); font-family: var(--sp-font-mono);" data-testid="sidebar-time-logged" title="{{ _("People's hours. Time that agents logged is not counted.") }}">{{ '%.1f' | format(time_logged) if time_logged is defined else '0.0' }}h</span>
+      {% if agent_time_logged is defined and agent_time_logged %}
+      <span class="sp-time-agent-hours" data-testid="sidebar-agent-time-logged">{% trans hours='%.1f' | format(agent_time_logged) %}+ %(hours)sh agents (logged){% endtrans %}</span>
+      {% endif %}
     </div>
     {% endif %}
   </div>
@@ -362,26 +366,24 @@
 </div>
 {% endif %}
 
-{# Card: Move to another project #}
+{# Card: Move to another project. The project field suggests the projects
+   the reader can see as they type (GET /api/v1/projects/?q=), rather than
+   listing every project in the page; the move itself checks the target.
+   Text that names no project the reader may move to comes back here with
+   ``move_error`` set; the typed text is not echoed back. #}
 <div class="card" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md);">
-  <label style="{{ lbl }}">{% trans %}Move{% endtrans %}</label>
-  {% if move_targets is defined and move_targets %}
-  <form method="post" action="{{ base }}/issue/{{ issue.display_key }}/move/" style="display:flex;flex-direction:column;gap:var(--sp-space-sm);">
-    <select name="target_project_key" style="{{ sel }}" required>
-      <option value="">{% trans %}-- Select project --{% endtrans %}</option>
-      {% for p in move_targets %}
-      <option value="{{ p.key }}">{{ p.name }} ({{ p.key }})</option>
-      {% endfor %}
-    </select>
-    <input type="text" name="notes" placeholder="{{ _('Optional note') }}" style="{{ sel }}">
+  <label style="{{ lbl }}" for="sp-move-target">{% trans %}Move{% endtrans %}</label>
+  <form method="post" action="{{ base }}/issue/{{ issue.display_key }}/move/" class="sp-move-form" data-testid="move-form">
+    {{ issue_combobox("target_project_key", "sp-move-target", _("Projects"), _("Project name or key"), base ~ "/api/v1/projects/", testid="move-target-project", input_class="form-input", kind="project", required=true, described_by='sp-move-target-error' if move_error else '') }}
+    {% if move_error %}
+    <div class="form-error" id="sp-move-target-error" role="alert" data-testid="move-target-error">{% trans %}No project matches what you typed. Pick one from the suggestions or type its key.{% endtrans %}</div>
+    {% endif %}
+    <input type="text" name="notes" class="form-input" placeholder="{{ _('Optional note') }}" aria-label="{{ _('Optional note') }}">
     <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Move issue{% endtrans %}</button>
   </form>
-  <p style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-top:var(--sp-space-xs);line-height:1.5;">
+  <p class="sp-move-hint">
     {% trans %}Version, sprint, category and tags are cleared. History and the old reference are kept.{% endtrans %}
   </p>
-  {% else %}
-  <span style="font-size:var(--sp-font-size-sm);color:var(--sp-text-muted);">{% trans %}No other projects available{% endtrans %}</span>
-  {% endif %}
 </div>
 
 {% endif %}

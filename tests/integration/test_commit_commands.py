@@ -135,6 +135,25 @@ class TestFixingKeyword:
         assert len(status_journal) == 1
         assert status_journal[0].user_id == world.dev.id
 
+    async def test_fixes_queues_one_live_status_update(self, client, db_session, world, queued, realtime_recorder):
+        from specivo.realtime.envelope import MessageType
+        from specivo.realtime.events import issue_topic, project_topic
+
+        integration = await _integration(db_session, world)
+        realtime_recorder.flush()
+        await _push(client, db_session, integration, [commit("f8", "Fixes CMD-1", email=DEV_EMAIL)], queued)
+
+        updated = [e for e in realtime_recorder.flush() if e.type == MessageType.ISSUE_UPDATED]
+        assert len(updated) == 1
+        (event,) = updated
+        assert event.topics == (project_topic(world.project.id), issue_topic(world.issue.id))
+        assert "status_id" in event.payload["changed"]
+        assert event.payload["status"] == {"from": world.new.id, "to": world.fixed.id}
+        assert event.payload["actor_id"] == world.dev.id
+        assert event.audience is not None
+        assert event.audience.project_id == world.project.id
+        assert event.audience.is_private is False
+
     async def test_fixes_on_a_feature_branch_does_nothing(self, client, db_session, world, queued):
         integration = await _integration(db_session, world)
         result = await _push(

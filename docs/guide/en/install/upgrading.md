@@ -68,6 +68,350 @@ docker compose up -d
 - Read the release notes for the version you are moving to before you pull.
 - After upgrading, do a quick smoke test: sign in, open an issue, run a search.
 
+## Upgrading to 0.16.0
+
+0.16.0 runs ten database migrations, `0092` to `0101`. They run on their own when the `api` container
+starts, as in every upgrade. Take the usual [backup](backup-restore.md) first: the first one deletes
+data (see below), and there is no way back to 0.15.0 without the dump.
+
+| Migrations | What they do |
+|---|---|
+| `0092` | Replaces the notification and notification preference tables (see below). Needs PostgreSQL 15 or later; the bundled image is PostgreSQL 18. |
+| `0093` | Adds two indexes on the history, so deleting a user is faster. |
+| `0094` | Records how each time entry was logged (`source`). Existing entries become `manual`. |
+| `0095`, `0096` | Store measured agent time and agent work activity. |
+| `0097` to `0101` | Add the agent sessions tables and fields. `0097` also reclassifies some existing connections and clears their client name and version; no rows are deleted. |
+
+### Notifications are rebuilt, and old ones are deleted
+
+Notifications now have a kind, a reason, and read and done states, and repeat events on one issue
+are grouped while unread. Migration `0092` **deletes all existing notifications and every person's
+notification preferences**. Everyone starts with the defaults and can set them again in
+[Notification settings](../notifications/settings.md). E-mail about status and field changes on
+watched issues is now **off** by default; other e-mail follows the new delay and grouping
+rules described in [Notifications](../notifications/index.md#e-mail).
+
+Read or done notifications are deleted 90 days after their last event, unread ones after twice that.
+Set `NOTIFICATION_RETENTION_DAYS` in `.env` to change it (`0` keeps everything).
+
+Comments and changes made through MCP, repository hooks, commit commands and sprint completion now
+send notifications like changes made in the browser, and an @mention in an issue description
+notifies the newly mentioned people.
+
+### Live updates need WebSockets through your proxy
+
+Signed-in pages now keep a WebSocket open at `/ws/` (after the `STEALTH_PREFIX`) for live updates.
+Take the new `nginx/default.conf` with the release; it has a block for that path. If you replaced it
+with your own file, or another proxy stands in front of Specivo, follow
+[Live updates (WebSockets)](configuration.md#live-updates-websockets): allow the upgrade on `/ws/`,
+keep idle connections open for well over 25 seconds, and pass `Host` on unchanged or set `APP_URL`
+to the address people use. Until then pages fall back to checking for notifications every minute.
+If you start uvicorn yourself, add `--ws-max-size 65536`. To switch the feature off, set
+`REALTIME_ENABLED=false`; the other `REALTIME_*` settings are optional limits, listed in
+[Configuration](configuration.md#live-updates-websockets).
+
+### Client addresses behind your own proxy
+
+The live updates limits count connections per client address, and the audit log and rate limits have
+always needed the real one. If a proxy of your own (nginx on the host, Caddy, Traefik, a CDN) sits in
+front of the bundled nginx, set `TRUSTED_PROXY_HOPS=2` in `.env`, keep `TRUSTED_PROXIES` as it is, and
+publish the bundled nginx on loopback only with `SPECIVO_PORT=127.0.0.1:9933`. The symptom of a
+missing setting is that every sign-in, audit log row and session shows one address from the bundled
+network. See
+[Client addresses behind a proxy](configuration.md#client-addresses-behind-a-proxy).
+
+### Agent sessions are rebuilt
+
+Agent sessions now list each conversation with its subagents and every issue it worked on. After the
+upgrade Specivo builds them from the data it already has, in the background, as long as the worker and
+scheduler containers run. The **Agent sessions** page says *Agent sessions are being rebuilt* until it
+has finished. Without a worker, run
+`docker compose exec api python -m specivo.cli.rebuild_agent_sessions --apply` once. See
+[Rebuilding agent sessions](../ai-agents/capabilities.md#rebuilding-agent-sessions-operators).
+
+Specivo no longer assigns usage to a session from overlapping times. A usage record belongs to a
+session only by the client's session id; records sent without one stay on the AI usage pages and show in
+no session. Connections without a session id are tied to a client session by the issues they marked.
+
+### Time entries logged by agents before 0.16.0
+
+Time entries written before 0.16.0 are all marked `manual`, also the ones agents logged with
+`specivo_log_time` or a timer under a person's account, so their hours still count as people's
+hours. To mark them as agent-logged, find the MCP call each one was written with in the
+[audit log](audit-log.md) and mark it where the match is unambiguous:
+
+```bash
+docker compose exec api python -m specivo.cli.backfill_time_entry_source            # dry run: counts only
+docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply    # mark the matched entries
+```
+
+The command never changes hours, dates, comments or authors, and is safe to run again. `--since` and
+`--until` (dates) limit the range. Entries whose audit rows have already been dropped by
+`AUDIT_LOG_RETENTION_MONTHS` stay `manual`.
+
+### The audit log records REST API writes
+
+Requests made with an API key or token through the REST API are now in the
+[security audit log](audit-log.md#rest-api-requests): each write, and a summary of the reads. Expect
+more rows, and keep an eye on the size if your agents are busy. The audit log's own filters now take
+the event type, user and project by search, and show times with seconds.
+
+### AI model prices
+
+The bundled price files are refreshed for the release. A model that had no price now gets one, and
+usage already stored for it is priced again the first time the workers start. Usage reported as
+`opencode-go/<model>` or `opencode/<model>` is priced at the model owner's list price. Prices an
+administrator set by hand are never touched. See [AI model prices](ai-model-prices.md).
+
+### `SECRET_KEY` now lives in `.env`
+
+Docker Compose has no built-in `SECRET_KEY` any more, and it reads settings from `.env` only; the
+`.env.local` file is gone. Before 0.16.0 the stack started with a public default key when `.env` had
+no `SECRET_KEY`, which is what happened on installs made with `make configure`: it wrote the key into
+`.env.local`, and a plain `docker compose up -d` never passed it to the containers. Anyone could then
+sign tokens for that stack. The application now also refuses to start with a placeholder or a key
+published in the source code.
+
+Keep the key you use today. Do not generate a new one: a different key signs everyone out and makes
+the secrets Specivo stores encrypted (single sign-on client secrets and the ID tokens kept on
+single sign-on sessions) unreadable. Specivo keeps running, and the provider list shows
+**Unreadable, re-enter it** until you enter each client secret again.
+
+If your stack ran with the old public default key, there is no key worth keeping: Specivo now
+refuses that key. Generate a new one (see [SECRET_KEY](configuration.md#secrets-secret_key)), put it in
+`.env`, and expect everyone to sign in again and to re-enter stored single sign-on client secrets.
+
+In the directory that holds `docker-compose.yml`, run these steps:
+
+1. **Find out where your key is.**
+
+    ```bash
+    grep -c '^SECRET_KEY=' .env
+    grep -c '^SECRET_KEY=' .env.local
+    ```
+
+    A `1` on the first line: the key is in `.env`, and nothing more is needed for it. If the
+    second command reports a `1` as well, the two files hold a key each. `make up` used the one in
+    `.env.local`, and a plain `docker compose` the one in `.env`; compare the hashes below to find
+    out which one the running stack uses, and keep that one in `.env`.
+
+2. **Move it, if it only lives in `.env.local`.** Copy the whole `SECRET_KEY=...` line into `.env`
+   with a text editor. Then move every other setting you need from `.env.local` into `.env` too, for
+   example SMTP or CAPTCHA values or a `SPECIVO_SSO_SECRET_*` variable, because nothing reads
+   `.env.local` now. Keep `.env` private, and delete `.env.local` when it is empty of anything you
+   need:
+
+    ```bash
+    chmod 600 .env
+    ```
+
+3. **Check the result without printing the key.**
+
+    ```bash
+    docker compose config > /dev/null && echo ok
+    ```
+
+    `ok` means compose found a key. Without one it stops and says that `SECRET_KEY` is not set. Add
+    the line to `.env` and try again.
+
+    If you cannot tell which key the running stack uses, ask the container, comparing hashes so the
+    key never appears on screen:
+
+    ```bash
+    docker compose exec api sh -c 'printf %s "$SECRET_KEY" | sha256sum'
+    docker compose run --rm --no-deps -T --entrypoint sh api -c 'printf %s "$SECRET_KEY" | sha256sum'
+    ```
+
+    The first command asks the running stack, the second asks what Compose now reads from `.env`.
+    Equal hashes: `.env` holds the key in use. Different hashes: the stack runs with another key
+    (`.env.local`, a shell variable, or the old default). Put the key you want to keep in `.env`.
+
+Installs started from a source checkout with `make dev-up` need nothing: the development stack
+carries its own key.
+
+### The bundled database and cache server get passwords
+
+Before 0.16.0 the bundled PostgreSQL had the fixed password `specivo`, written into the default
+`DATABASE_URL`, and the bundled Valkey (Redis before it) had no password at all. The `db` and `valkey`
+services publish no port, but on a host with other users anyone who can start a container, or reach
+Docker's bridge network, could connect. Both now have a random password that you set in `.env`:
+
+| Setting | What it does |
+|---|---|
+| `POSTGRES_PASSWORD` | The password of the bundled PostgreSQL. `docker-compose.yml` builds `DATABASE_URL` from it, and stops with "POSTGRES_PASSWORD is not set" when it is missing. |
+| `VALKEY_PASSWORD` | The password of the bundled Valkey. The server requires it, and `docker-compose.yml` builds `REDIS_URL` (`redis://:<password>@valkey:6379/0`) from it. |
+
+Use values of letters, digits and `-._~` only, because they go into URLs unencoded. The commands
+below generate such values and write them without showing them.
+
+PostgreSQL applies `POSTGRES_PASSWORD` only when it first creates its data directory. Your database
+already exists with the password `specivo`, so a new value in `.env` does nothing by itself: change the
+password inside the database too (step 5 of the Valkey steps below does that). Specivo refuses to start
+with `specivo` as the password of the bundled database, so it cannot stay. A new install has an empty data directory, and `make configure`
+generates both passwords. Valkey takes its password at every start, so changing `VALKEY_PASSWORD`
+later needs only a restart.
+
+A database or cache server of your own, named in `DATABASE_URL` or `REDIS_URL`, is not affected: those
+URLs win over the bundled defaults. If `.env` sets `DATABASE_URL` for your own database, you need no
+`POSTGRES_PASSWORD`. `VALKEY_PASSWORD` is still required while the `valkey` service is in
+`docker-compose.yml`; set it to any generated value, or remove the service.
+
+The same release refuses a weak `KILL_TOKEN`. The token is optional: unset, the token path of the
+kill switch is off. A value that is set must be at least 32 bytes and not a placeholder, or Specivo
+does not start. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+### The bundled cache server is now Valkey
+
+The bundled cache server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
+instead of Redis 7 (`redis:7-alpine`). Valkey is a BSD-3-licensed fork of Redis that speaks the same protocol, so
+Specivo works as before. The bundled service is also renamed: it is called `valkey` in
+`docker-compose.yml`, not `redis`, its data lives in `<SPECIVO_DATA_DIR>/valkey/` instead of
+`<SPECIVO_DATA_DIR>/redis/`, and the default `REDIS_URL` is now `redis://:<VALKEY_PASSWORD>@valkey:6379/0`
+(see [the passwords](#the-bundled-database-and-cache-server-get-passwords)). The setting itself is
+still called `REDIS_URL`.
+
+Valkey starts on a new, empty directory, so the data of the bundled Redis is not carried over. That
+data is temporary only: background tasks waiting in the queue, rate-limit counters, caches, MCP agent
+sessions, revocation markers and sign-ins in progress. Step 7 says what losing it means.
+
+If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it: in step 3 leave that line
+alone, and step 7 does not apply. Steps 2 and 6 still remove the bundled `redis` container and its data directory if
+your old stack started them. This release changes only the bundled server.
+
+Run these commands in the directory that holds `docker-compose.yml` and `.env`, in this order:
+
+1. **Stop the old stack**, still with the old `docker-compose.yml`. Note the time: step 7 counts
+   from it.
+
+    ```bash
+    docker compose stop
+    ```
+
+2. **Remove the old `redis` container.** The new `docker-compose.yml` no longer declares it, so
+   remove it now, while the old file still knows the service:
+
+    ```bash
+    docker compose rm -f redis
+    ```
+
+3. **Edit `.env`.** This one pass covers the three settings that changed: `REDIS_URL`, the
+   passwords and `SECRET_KEY`. Look at what the file has now, without printing the secrets:
+
+    ```bash
+    grep -nE '^(DATABASE_URL|REDIS_URL|POSTGRES_PASSWORD|VALKEY_PASSWORD|KILL_TOKEN)=' .env | sed -E 's/=.*/=.../'
+    ```
+
+    - **`REDIS_URL`.** If the line names the bundled server (`redis://redis:6379/0`, or
+      `redis://valkey:6379/0`), **delete it**: Compose now builds the URL, with the password, from
+      `VALKEY_PASSWORD`. Keep the line only when it points at your own server. If the old host
+      stays in a line you keep, the `api` container cannot reach the cache server and does not
+      start.
+    - **`DATABASE_URL`.** If the line is `postgresql+asyncpg://specivo:specivo@db:5432/specivo`
+      (what `make configure` wrote before 0.16.0), **delete it** as well, for the same reason. Keep
+      it only when it points at your own database.
+    - **`VALKEY_PASSWORD`.** Add a generated one. This command appends it without printing it:
+
+        ```bash
+        printf '\nVALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        ```
+
+    - **`POSTGRES_PASSWORD`**, for the bundled database. Delete the existing
+      `POSTGRES_PASSWORD=specivo` line if there is one (two lines with the same name are a
+      mistake), then append a generated one. Step 5 changes it inside the database:
+
+        ```bash
+        printf '\nPOSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        ```
+
+      With `DATABASE_URL` pointing at your own database you do not need it.
+    - **`KILL_TOKEN`.** If you set one, it must pass the new check (see above); otherwise remove it.
+
+    Do the `SECRET_KEY` and `.env.local` change in
+    [`SECRET_KEY` now lives in `.env`](#secret_key-now-lives-in-env) while the file is open. Then
+    check that Compose accepts the file:
+
+    ```bash
+    docker compose config > /dev/null && echo ok
+    ```
+
+4. **Take the new files and pull the images.** Update your clone to the release: it brings the new
+   `docker-compose.yml` and `nginx/default.conf`. If you pin the version, set
+   `SPECIVO_VERSION=0.16.0` in `.env` first. Then pull:
+
+    ```bash
+    git pull        # or, to stay on the release tag: git fetch --tags && git checkout v0.16.0
+    docker compose pull
+    ```
+
+    If you edited `docker-compose.yml`, `git pull` may stop on a conflict: carry your changes over to
+    the new file. On a host without internet, transfer and load the images as in
+    [Air-gapped install](air-gapped.md) instead of `docker compose pull`.
+
+5. **Start the new stack.** To close the revocation window described in step 7, wait until
+   `ACCESS_TOKEN_EXPIRE_MINUTES` minutes (default 15) have passed since step 1.
+
+    If you set a new `POSTGRES_PASSWORD` in step 3 for the bundled database, change it inside the
+    database first. Start only the database and wait until it is healthy (`--wait`), then set the
+    password from the container's own environment (the password is on no command line and not in
+    your shell history):
+
+    ```bash
+    docker compose up -d --wait db
+    docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    \getenv role POSTGRES_USER
+    \getenv pw POSTGRES_PASSWORD
+    SET log_min_error_statement = panic;
+    SET log_statement = 'none';
+    ALTER ROLE :"role" PASSWORD :'pw';
+    SQL
+    ```
+
+    It must print `ALTER ROLE`; an error stops it (`ON_ERROR_STOP`). The statement is kept out of the
+    database log. The password is read inside `psql` from the container's environment, so it is on
+    no command line you type or in your shell history. Skip this when you use your own database. The `psql`
+    inside the container signs in over the local socket, which needs no password, so this works even
+    though the old password is not the one in `.env`.
+
+    Then start everything. `--remove-orphans` also removes a `redis` container that is still there,
+    for example when you skipped step 2:
+
+    ```bash
+    docker compose up -d --remove-orphans
+    ```
+
+    Valkey starts on the new, empty `valkey/` directory, with the password. The `api` container
+    applies the migrations and becomes healthy as in every upgrade. If it does not, run
+    `docker compose logs api`: a database `password authentication failed` means `POSTGRES_PASSWORD`
+    and the password inside the database differ (repeat the `ALTER ROLE` above; the old
+    `specivo` cannot come back, Specivo refuses it), and a Valkey `Authentication required` means `REDIS_URL` in `.env` still names
+    the bundled server without a password (delete the line).
+
+6. **Delete the old Redis data.** Nothing reads `<SPECIVO_DATA_DIR>/redis/` any more. Its files
+   belong to the cache server's user, so you need `sudo`. With the default data directory:
+
+    ```bash
+    sudo rm -rf ./specivo-data/redis
+    ```
+
+7. **What the empty cache server means:**
+
+    - Web sign-ins are kept, because they are stored in the database. MCP agents start a new
+      session by themselves. Background tasks that were still waiting in the queue are dropped.
+    - Revocation markers and blocked access tokens are not carried over. A session you signed out
+      or revoked in the last `ACCESS_TOKEN_EXPIRE_MINUTES` minutes (default **15**) before step 1
+      may work again until its access token expires. Keeping the API stopped for
+      `ACCESS_TOKEN_EXPIRE_MINUTES` minutes, counted from step 1, before step 5 closes that window:
+      every access token issued before the revocation has then expired.
+    - Sign-ins that were in progress at the upgrade, such as single sign-on logins not yet
+      finished, must be started again.
+
+### Runtime versions
+
+The image now runs Python 3.14 on Node 24 at build time, and the bundled cache server is Valkey 9
+(`valkey/valkey:9-alpine`) instead of Redis 7. `docker compose pull && docker compose up -d` takes care of
+the image; follow the steps in the Valkey section above for the cache server. If you run Specivo from source, you need Python 3.14 or later. An
+external Redis can stay as it is.
+
 ## Upgrading to 0.13.0
 
 ### The pg_trgm and btree_gist extensions
@@ -218,7 +562,7 @@ the keys back on.
 
 - Set `APP_URL` first: the redirect and logout addresses are built from it.
 - Client secrets stored in Specivo are encrypted with a key derived from `SECRET_KEY`. If you rotate
-  `SECRET_KEY`, open each provider and enter its client secret again. Back up `.env.local` with the
+  `SECRET_KEY`, open each provider and enter its client secret again. Back up `.env` with the
   database dump; see [Backup & restore](backup-restore.md#what-depends-on-secret_key).
 - Register the redirect URI, and the back-channel logout URI if you use it, at your identity
   provider. See [Single sign-on](single-sign-on/index.md).
@@ -247,7 +591,7 @@ skip directories that already belong to the app.
 - It does not enter directories the app already owns. If it reports one that holds files of root,
   stop all app containers and run `docker compose run --rm init-data fix-permissions --all`.
 
-- The data directory itself stays with root (or with you), as do `logs/`, `postgresql/`, `redis/`
+- The data directory itself stays with root (or with you), as do `logs/`, `postgresql/`, `valkey/`
   and `logs/nginx/`: the app cannot change entries at the top of the data directory.
 - The app's log file moves from `logs/specivo.log` to `logs/app/specivo.log`. The old file is left
   where it is; delete it when you no longer need it.

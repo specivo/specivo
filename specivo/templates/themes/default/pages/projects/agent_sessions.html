@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs, pagination %}
-{% from "pages/agent_sessions/_macros.html" import session_state, account_cell, client_type_label with context %}
+{% from "pages/agent_sessions/_macros.html" import session_state, work_state, basis_badge, account_cell, issue_chips, work_cell, measured, about, breakdown_cell, member_name with context %}
 
 {% block title %}{% trans %}Agent sessions{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
@@ -11,7 +11,17 @@
   {"label": _("Agent sessions")}
 ]) }}
 
-<h1 class="sp-page-h1">{% trans %}Agent sessions{% endtrans %}</h1>
+<h1 class="sp-page-h1" id="as-title" tabindex="-1">{% trans %}Agent sessions{% endtrans %}</h1>
+
+{% if rebuilding %}
+<div class="flash flash-info" role="status" data-testid="as-rebuilding">{% trans %}Agent sessions are being rebuilt; the list may be incomplete.{% endtrans %}</div>
+{% endif %}
+{% if show_reporter_hint %}
+<div class="sp-asl-hint" x-data='agentSessionsHint({ user: {{ user.id | tojson }} })' x-show="!dismissed" data-testid="as-reporter-hint">
+  <span>{% trans %}Subagents and measured time come from the ai-usage reporter.{% endtrans %} <a href="{{ reporter_guide_url }}" target="_blank" rel="noopener">{% trans %}How to set it up{% endtrans %}</a></span>
+  <button type="button" class="sp-btn sp-btn-ghost sp-asl-hint-close" @click="dismiss()" hidden :hidden="dismissed" aria-label="{{ _('Dismiss hint') }}">&times;</button>
+</div>
+{% endif %}
 
 <form method="get" action="{{ base }}/projects/{{ project.key }}/agent-sessions/" class="sp-form-row sp-mb-md" data-testid="as-filters">
   <div class="sp-form-field">
@@ -30,55 +40,175 @@
       <option value="0" {{ 'selected' if filters.active == '0' else '' }}>{% trans %}Inactive only{% endtrans %}</option>
     </select>
   </div>
+  {% if can_inspect %}
+  <div class="sp-form-field">
+    <label class="filter-label" for="as-kind">{% trans %}Kind{% endtrans %}</label>
+    <select id="as-kind" name="kind" class="filter-select" data-testid="as-kind">
+      <option value="">{% trans %}Agents{% endtrans %}</option>
+      <option value="api" {{ 'selected' if filters.kind == 'api' else '' }}>{% trans %}API clients{% endtrans %}</option>
+    </select>
+  </div>
+  {% endif %}
+  {% if filters.session %}<input type="hidden" name="session" value="{{ filters.session }}">{% endif %}
   <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button>
-  {% if page_query %}<a class="sp-btn sp-btn-ghost" href="{{ base }}/projects/{{ project.key }}/agent-sessions/">{% trans %}Clear{% endtrans %}</a>{% endif %}
+  {% if page_query %}<a class="sp-btn sp-btn-ghost" href="{{ base }}/projects/{{ project.key }}/agent-sessions/" data-testid="as-clear">{% trans %}Clear filters{% endtrans %}</a>{% endif %}
 </form>
 
-{% if rows %}
+{% if api_kind and api_rows %}
 <div class="card">
   <div class="sp-table-scroll">
-  <table class="sp-table sp-as-table" data-testid="as-table">
+  <table class="sp-table sp-as-table" data-testid="as-api-table">
     <thead>
       <tr>
         <th>{% trans %}Account{% endtrans %}</th>
+        <th>{% trans %}API key{% endtrans %}</th>
         <th class="sp-as-hide-md">{% trans %}Client{% endtrans %}</th>
-        <th class="sp-as-hide-md">{% trans %}Type{% endtrans %}</th>
-        <th>{% trans %}Issue{% endtrans %}</th>
-        <th class="sp-as-hide-md">{% trans %}Started{% endtrans %}</th>
-        <th>{% trans %}Last activity{% endtrans %}</th>
-        <th class="sp-as-num">{% trans %}Tool calls{% endtrans %}</th>
-        <th class="sp-as-num sp-as-hide-md">{% trans %}AI usage{% endtrans %}</th>
+        <th class="sp-as-num">{% trans %}Calls{% endtrans %}</th>
+        <th class="sp-as-hide-md">{% trans %}First use{% endtrans %}</th>
+        <th>{% trans %}Last use{% endtrans %}</th>
       </tr>
     </thead>
     <tbody>
-      {% for s in rows %}
+      {% for s in api_rows %}
       <tr data-session-id="{{ s.id }}">
-        <td>
-          {{ account_cell(s) }}
-          {% if can_inspect %}<div><a href="{{ base }}/projects/{{ project.key }}/agent-sessions/{{ s.id }}/" class="sp-text-muted-xs" data-testid="as-open">{% trans id=s.id %}Session #{{ id }}{% endtrans %}</a></div>
-          {% else %}<div class="sp-text-muted-xs">{% trans id=s.id %}Session #{{ id }}{% endtrans %}</div>{% endif %}
-        </td>
+        <td>{{ account_cell(s) }}</td>
+        <td>{{ s.api_key_name or "–" }}</td>
         <td class="sp-as-hide-md">{{ s.client or "–" }}</td>
-        <td class="sp-as-hide-md">{{ client_type_label(s.client_type) }}</td>
-        <td>{% if s.issue_key %}<a class="issue-key" href="{{ base }}/issue/{{ s.issue_key }}/" title="{{ s.issue_subject }}">{{ s.issue_key }}</a>{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+        <td class="sp-as-num">{{ s.tool_calls }}</td>
         <td class="sp-as-hide-md sp-as-nowrap">{{ s.started_at | localdt(user.timezone) }}</td>
         <td class="sp-as-nowrap">{{ s.last_activity_at | timeago(user.timezone) }}<div>{{ session_state(s) }}</div></td>
-        <td class="sp-as-num">{{ s.tool_calls }}</td>
-        <td class="sp-as-num sp-as-hide-md">
-          {% if s.usage_entries %}{% trans count=s.usage_entries %}{{ count }} entry{% pluralize %}{{ count }} entries{% endtrans %}{% if s.spend %}<div class="sp-text-muted-xs">{{ s.spend }}</div>{% endif %}
-          {% else %}<span class="sp-text-muted">–</span>{% endif %}
-        </td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
 </div>
-{{ pagination(total, offset, limit, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
+{{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
+{% elif api_kind and paging.past_end(total) %}
+{{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
+{% elif api_kind %}
+<div class="card sp-as-empty" data-testid="as-empty">
+  {% trans %}No API client wrote in this project. Writes with an API key that carry no agent identity (curl, scripts, CI) are listed here.{% endtrans %}
+</div>
+{% elif rows %}
+<p class="sp-text-muted-xs sp-asl-count" data-testid="as-count">
+  {% trans count=total %}{{ count }} session{% pluralize %}{{ count }} sessions{% endtrans %}{% if subagent_total %} {% trans count=subagent_total %}and {{ count }} subagent{% pluralize %}and {{ count }} subagents{% endtrans %}{% endif %}
+</p>
+<div class="card sp-asl-card">
+  <table class="sp-table sp-asl-table" data-testid="as-table">
+    <thead>
+      <tr>
+        <th scope="col">{% trans %}Session{% endtrans %}</th>
+        <th scope="col">{% trans %}Issues{% endtrans %}</th>
+        <th scope="col" class="sp-as-hide-md">{% trans %}Started{% endtrans %}</th>
+        <th scope="col" class="sp-as-hide-md">{% trans %}Last activity{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>
+        <th scope="col" class="sp-as-hide-md">{% trans %}Work{% endtrans %}</th>
+        <th scope="col" class="sp-as-num sp-as-hide-md" title="{{ _('Steps are assigned to the thread that was active at that moment') }}">{% trans %}Specivo steps{% endtrans %}<span class="sp-visually-hidden"> ({% trans %}Steps are assigned to the thread that was active at that moment{% endtrans %})</span></th>
+        <th scope="col" class="sp-as-num sp-as-hide-md">{% trans %}Cost{% endtrans %}</th>
+      </tr>
+    </thead>
+    {% for s in rows %}
+    <tbody class="sp-asl-group{% if s.issue_filter %} sp-asl-filtered{% endif %}" data-group-id="{{ s.id }}"
+      {%- if s.children %} x-data='agentSessionTree({ id: {{ s.id | tojson }} })' :class="groupClass"{% endif %}>
+      <tr class="sp-asl-parent" data-session-id="{{ s.id }}">
+        <td class="sp-asl-session">
+          <div class="sp-asl-head">
+            {% if s.children %}
+            <button type="button" class="sp-asl-toggle" @click="toggle()" :aria-expanded="expanded" aria-expanded="true" hidden :hidden="false" data-testid="as-toggle"
+              aria-label="{% trans count=s.child_total, id=s.id %}{{ count }} subagent of session #{{ id }}{% pluralize %}{{ count }} subagents of session #{{ id }}{% endtrans %}">
+              <span class="sp-asl-caret" aria-hidden="true"></span><span class="sp-asl-child-count">{{ s.child_total }}</span>
+            </button>
+            {% endif %}
+            <div class="sp-asl-who">
+              <div>{{ account_cell(s) }}</div>
+              <div class="sp-text-muted-xs sp-asl-client">{% if s.stub %}{% trans %}Parent session{% endtrans %}{% else %}{{ s.client or s.tool or "–" }}{% endif %}</div>
+              <div class="sp-asl-badges">{{ work_state(s.state) }} {{ basis_badge(s.basis) }}</div>
+              {% if s.url %}<a href="{{ base }}{{ s.url }}" class="sp-text-muted-xs" data-testid="as-open">{% trans id=s.id %}Session #{{ id }}{% endtrans %}</a>
+              {% else %}<span class="sp-text-muted-xs">{% trans id=s.id %}Session #{{ id }}{% endtrans %}</span>{% endif %}
+            </div>
+          </div>
+        </td>
+        <td class="sp-asl-issues-cell">{{ issue_chips(s.issues) }}</td>
+        <td class="sp-as-hide-md sp-as-nowrap">{% if s.started_at %}{{ s.started_at | localdt(user.timezone) }}{% else %}–{% endif %}</td>
+        <td class="sp-as-hide-md sp-as-nowrap">{% if s.last_activity_at %}{{ s.last_activity_at | timeago(user.timezone) }}{% else %}–{% endif %}</td>
+        <td class="sp-as-num">{{ measured(s.measured) }}</td>
+        <td class="sp-as-hide-md">{{ work_cell(s.work) }}</td>
+        <td class="sp-as-num sp-as-hide-md" data-testid="as-steps">{% if s.steps_counted %}{% if s.url %}<a href="{{ base }}{{ s.url }}#as-steps">{{ s.steps }}{% if s.steps_truncated %}+{% endif %}</a>{% else %}{{ s.steps }}{% if s.steps_truncated %}+{% endif %}{% endif %}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+        <td class="sp-as-num sp-as-hide-md" data-testid="as-cost">
+          {% if s.usage_entries %}{% trans count=s.usage_entries %}{{ count }} entry{% pluralize %}{{ count }} entries{% endtrans %}{% if s.spend %}<div class="sp-text-muted-xs">{{ s.spend }}</div>{% endif %}
+          {% else %}<span class="sp-text-muted">–</span>{% endif %}
+        </td>
+        <td class="sp-asl-mobile-line">
+          {% if s.last_activity_at %}<span><span class="sp-visually-hidden">{% trans %}Last activity{% endtrans %}: </span>{{ s.last_activity_at | timeago(user.timezone) }}</span>{% endif %}
+          {% if s.work %}<span>{% trans count=s.work.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}</span>{% endif %}
+          {% if s.steps_counted %}<span>{% trans count=s.steps %}{{ count }} step{% pluralize %}{{ count }} steps{% endtrans %}</span>{% endif %}
+          {% if s.spend %}<span>{{ s.spend }}</span>{% endif %}
+        </td>
+      </tr>
+      {% for c in s.children %}
+      <tr class="sp-asl-child{% if loop.index > children_shown and not (s.issue_filter and c.matched) %} sp-asl-beyond{% endif %}{% if loop.index > 3 and not (s.issue_filter and c.matched) %} sp-asl-beyond-sm{% endif %}{% if s.issue_filter and not c.matched %} sp-asl-other{% endif %}{% if c.matched %} sp-asl-matched{% endif %}"
+        data-session-id="{{ c.id }}" data-depth="{{ c.depth }}" data-testid="as-child">
+        <td class="sp-asl-session">
+          <div class="sp-asl-child-who{% if c.depth > 1 %} sp-asl-depth-{{ c.depth }}{% endif %}">
+            <span class="sp-asl-name">{{ member_name(c) }}</span>
+            <div class="sp-asl-badges">{{ work_state(c.state) }}{% if c.matched %} <span class="sp-badge-info" data-testid="as-matched">{% trans %}On this issue{% endtrans %}</span>{% endif %}</div>
+            {% if c.url %}<a href="{{ base }}{{ c.url }}" class="sp-text-muted-xs" data-testid="as-child-open">{% trans id=c.id %}Session #{{ id }}{% endtrans %}</a>{% endif %}
+          </div>
+        </td>
+        <td class="sp-asl-issues-cell">{{ issue_chips(c.issues) }}</td>
+        <td class="sp-as-hide-md sp-as-nowrap">{{ c.started_at | localdt(user.timezone) }}</td>
+        <td class="sp-as-hide-md sp-as-nowrap">{{ c.last_activity_at | timeago(user.timezone) }}</td>
+        <td class="sp-as-num">{% if c.kind == "subagent" %}{{ about(c.about) }}{% else %}{{ measured(c.measured) }}{% endif %}</td>
+        <td class="sp-as-hide-md">{{ work_cell(c.work) }}</td>
+        <td class="sp-as-num sp-as-hide-md" data-testid="as-child-steps">{% if c.steps_counted %}{{ c.steps }}{% if c.steps_truncated %}+{% endif %}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+        <td class="sp-as-num sp-as-hide-md">{% if c.kind == "subagent" %}{{ breakdown_cell(c.breakdown) }}{% else %}<span class="sp-text-muted">–</span>{% endif %}</td>
+        <td class="sp-asl-mobile-line">
+          {% if c.work %}<span>{% trans count=c.work.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}</span>{% endif %}
+          <span><span class="sp-visually-hidden">{% trans %}Last activity{% endtrans %}: </span>{{ c.last_activity_at | timeago(user.timezone) }}</span>
+        </td>
+      </tr>
+      {% endfor %}
+      {% if s.children %}
+      {% if s.issue_filter and s.others_count %}
+      <tr class="sp-asl-more-row">
+        <td colspan="8">
+          <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="showMore()" hidden :hidden="moreHidden" data-testid="as-show-others">
+            {% trans count=s.others_count %}{{ count }} other subagent{% pluralize %}{{ count }} other subagents{% endtrans %}
+          </button>
+        </td>
+      </tr>
+      {% elif not s.issue_filter and (s.more_desktop or s.more_mobile) %}
+      <tr class="sp-asl-more-row{% if not s.more_desktop %} sp-asl-more-row--sm{% endif %}">
+        <td colspan="8">
+          <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="showMore()" hidden :hidden="moreHidden" data-testid="as-show-more">
+            <span class="sp-asl-more-lg">{% trans count=s.more_desktop %}Show {{ count }} more subagent{% pluralize %}Show {{ count }} more subagents{% endtrans %}</span>
+            <span class="sp-asl-more-sm">{% trans count=s.more_mobile %}Show {{ count }} more subagent{% pluralize %}Show {{ count }} more subagents{% endtrans %}</span>
+          </button>
+        </td>
+      </tr>
+      {% endif %}
+      {% if s.children_beyond %}
+      <tr class="sp-asl-more-row sp-asl-beyond-row">
+        <td colspan="8">
+          {% if s.url %}<a href="{{ base }}{{ s.url }}#as-subagents" data-testid="as-all-children">{% trans count=s.child_total %}All {{ count }} on the session page{% pluralize %}All {{ count }} on the session page{% endtrans %}</a>
+          {% else %}<span class="sp-text-muted-xs">{% trans count=s.children_beyond %}and {{ count }} more subagent{% pluralize %}and {{ count }} more subagents{% endtrans %}</span>{% endif %}
+        </td>
+      </tr>
+      {% endif %}
+      {% endif %}
+    </tbody>
+    {% endfor %}
+  </table>
+</div>
+{{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
+{% elif paging.past_end(total) %}
+{{ pagination(total, paging, base ~ "/projects/" ~ project.key ~ "/agent-sessions/", page_query) }}
 {% else %}
 <div class="card sp-as-empty" data-testid="as-empty">
   {% if page_query %}{% trans %}No agent sessions match these filters.{% endtrans %}
-  {% else %}{% trans %}No agent sessions yet. They appear when an AI agent works in this project with an API key.{% endtrans %}{% endif %}
+  <div><a class="sp-btn sp-btn-ghost sp-btn-sm" href="{{ base }}/projects/{{ project.key }}/agent-sessions/">{% trans %}Clear filters{% endtrans %}</a></div>
+  {% else %}{% trans %}No agent sessions yet. They appear when an AI agent works on an issue of this project.{% endtrans %}{% endif %}
 </div>
 {% endif %}
 {% endblock %}

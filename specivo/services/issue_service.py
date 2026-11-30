@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, delete, false, func, or_, select, tuple_, union_all, update
+from sqlalchemy import Select, and_, case, delete, false, func, literal, or_, select, tuple_, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -20,6 +21,7 @@ from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
+from specivo.models.notification import Notification
 from specivo.models.project import PROJECT_STATUS_ACTIVE, Project, ProjectKeyAlias
 from specivo.models.role import Role
 from specivo.models.tag import TagLink
@@ -27,6 +29,8 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import IssueCreate, IssueUpdate
+from specivo.services import domain_events
+from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
 from specivo.services.issue_list_filters import NO_VALUE
@@ -35,7 +39,6 @@ from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.nested_set_service import NestedSetService
 from specivo.services.watcher_service import WatcherService
-from specivo.services.webhook_events import emit_issue_created, emit_issue_deleted, emit_issue_updated
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +183,28 @@ def _issue_order_by(sort: str) -> list[Any]:
         order_clauses = [Issue.created_at.desc()]
     order_clauses.append(Issue.id.asc())
     return order_clauses
+
+
+@dataclass(slots=True)
+class BoardLanes:
+    """What :meth:`IssueService.board_lanes` returns: the cards of each lane's page and each lane's total."""
+
+    #: Status id -> how many listed issues have that status.
+    counts: dict[int, int]
+    #: Status id -> the page shown, for lanes past page 1 (pages past the end moved back).
+    pages: dict[int, int]
+    per_lane: int
+    #: Ids of every listed issue across all pages (only when asked for).
+    ids: list[int] = field(default_factory=list)
+    #: Status id -> the cards of the page shown, in the board's order.
+    cards: dict[int, list[Issue]] = field(default_factory=dict)
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+    def page_of(self, status_id: int) -> int:
+        return self.pages.get(status_id, 1)
 
 
 class IssueService:
@@ -475,34 +500,44 @@ class IssueService:
         return limit if clause is None else and_(clause, limit)
 
     async def _visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
-        """``visible_issues_clause`` before the API key project limit is applied."""
+        """``visible_issues_clause`` before the API key project limit is applied.
+
+        Built once per session and user (kept with the session's role cache,
+        so ``clear_role_cache`` forgets it): a page that filters relations,
+        issue references and agent sessions by it reads the memberships and
+        the instance switch once.
+        """
         if user.is_admin:
             return None
+        from specivo.services.permission_service import role_cache
+
+        cache = role_cache(session)
+        key = ("visible_issues", user.id, user.is_anonymous)
+        if key not in cache:
+            cache[key] = await self._build_visible_issues_clause(session, user)
+        clause: ColumnElement[bool] = cache[key]
+        return clause
+
+    async def _build_visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool]:
+        """The uncached body of ``_visible_issues_clause`` (never called for an admin)."""
 
         from specivo.services.anonymous_access_service import is_anonymous_access_enabled
         from specivo.services.permission_service import (
             Permission,
             get_non_member_role,
-            member_principal_clause,
-            role_grants,
+            user_memberships,
         )
 
         clauses: list[ColumnElement[bool]] = []
         member_project_ids: set[int] = set()
 
         if not user.is_anonymous:
-            rows = await session.execute(
-                select(Member.project_id, Role.issues_visibility, Role.permissions)
-                .select_from(Member)
-                .outerjoin(MemberRole, MemberRole.member_id == Member.id)
-                .outerjoin(Role, Role.id == MemberRole.role_id)
-                .where(member_principal_clause(user.id))
-            )
             visibilities_by_project: dict[int, set[str]] = defaultdict(set)
-            for project_id, visibility, permissions in rows:
+            for project_id, roles in (await user_memberships(session, user)).items():
                 member_project_ids.add(project_id)
-                if visibility is not None and role_grants(permissions, Permission.VIEW_ISSUES):
-                    visibilities_by_project[project_id].add(visibility)
+                for role in roles:
+                    if role.grants(Permission.VIEW_ISSUES):
+                        visibilities_by_project[project_id].add(role.issues_visibility)
 
             projects_by_level: dict[str, list[int]] = defaultdict(list)
             for project_id, visibilities in visibilities_by_project.items():
@@ -583,6 +618,25 @@ class IssueService:
         ids = list(dict.fromkeys(user_ids))
         if not ids:
             return []
+        users, visible = await self._resolve_viewers(session, [(issue, uid) for uid in ids])
+        return [users[uid] for uid in ids if (issue.id, uid) in visible]
+
+    async def visible_pairs(self, session: AsyncSession, pairs: Iterable[tuple[Issue, int]]) -> set[tuple[int, int]]:
+        """``(issue id, user id)`` for the pairs of *pairs* whose user may see the issue.
+
+        :meth:`users_who_can_view` over many issues at once (the e-mail
+        sweeper's batch): the same rules, in a number of queries that grows
+        with the public projects among the issues, not with the pairs.
+        """
+        _users, visible = await self._resolve_viewers(session, list(pairs))
+        return visible
+
+    async def _resolve_viewers(
+        self, session: AsyncSession, pairs: list[tuple[Issue, int]]
+    ) -> tuple[dict[int, User], set[tuple[int, int]]]:
+        """The active, real users among *pairs* by id, and the ``(issue id, user id)`` pairs that are visible."""
+        if not pairs:
+            return {}, set()
 
         from specivo.models.user_group import UserGroupMember
         from specivo.services.anonymous_user_service import real_users_clause
@@ -593,53 +647,62 @@ class IssueService:
             role_grants,
         )
 
+        user_ids = {uid for _, uid in pairs}
+        project_ids = {issue.project_id for issue, _ in pairs}
         result = await session.execute(
-            select(User).where(User.id.in_(ids), User.status == "active", real_users_clause())
+            select(User).where(User.id.in_(user_ids), User.status == "active", real_users_clause())
         )
         users = {user.id: user for user in result.scalars().all()}
         if not users:
-            return []
+            return {}, set()
 
-        direct = select(Member.user_id.label("user_id"), Member.id.label("member_id")).where(
-            Member.project_id == issue.project_id, Member.user_id.in_(users)
-        )
+        direct = select(
+            Member.user_id.label("user_id"), Member.project_id.label("project_id"), Member.id.label("member_id")
+        ).where(Member.project_id.in_(project_ids), Member.user_id.in_(users))
         via_group = (
-            select(UserGroupMember.user_id, Member.id)
+            select(UserGroupMember.user_id, Member.project_id, Member.id)
             .join(Member, Member.group_id == UserGroupMember.group_id)
-            .where(Member.project_id == issue.project_id, UserGroupMember.user_id.in_(users))
+            .where(Member.project_id.in_(project_ids), UserGroupMember.user_id.in_(users))
         )
         principals = union_all(direct, via_group).subquery()
         rows = await session.execute(
-            select(principals.c.user_id, Role.issues_visibility, Role.permissions)
+            select(principals.c.user_id, principals.c.project_id, Role.issues_visibility, Role.permissions)
             .select_from(principals)
             .outerjoin(MemberRole, MemberRole.member_id == principals.c.member_id)
             .outerjoin(Role, Role.id == MemberRole.role_id)
         )
         # A membership whose roles grant no view_issues shows nothing and is
         # not topped up by the Non member role, as in get_user_roles.
-        member_visibilities: dict[int, set[str]] = defaultdict(set)
-        for user_id, visibility, permissions in rows:
-            granted = member_visibilities[user_id]
+        member_visibilities: dict[tuple[int, int], set[str]] = defaultdict(set)
+        for user_id, project_id, visibility, permissions in rows:
+            granted = member_visibilities[(user_id, project_id)]
             if visibility is not None and role_grants(permissions, Permission.VIEW_ISSUES):
                 granted.add(visibility)
 
-        non_member_visibilities: set[str] = set()
-        project = await session.get(Project, issue.project_id)
-        if project is not None and project.is_public:
-            fallback = [await get_non_member_role(session), await anonymous_role(session, project)]
-            non_member_visibilities = {
+        projects = await session.execute(select(Project).where(Project.id.in_(project_ids)))
+        non_member_visibilities: dict[int, set[str]] = {}
+        non_member_role = None
+        for project in projects.scalars().all():
+            if not project.is_public:
+                continue
+            if non_member_role is None:
+                non_member_role = await get_non_member_role(session)
+            fallback = [non_member_role, await anonymous_role(session, project)]
+            non_member_visibilities[project.id] = {
                 role.issues_visibility for role in fallback if role is not None and role.grants(Permission.VIEW_ISSUES)
             }
 
-        visible: list[User] = []
-        for user_id in ids:
+        visible: set[tuple[int, int]] = set()
+        for issue, user_id in pairs:
             user = users.get(user_id)
             if user is None:
                 continue
-            visibilities = member_visibilities.get(user_id, non_member_visibilities)
+            visibilities = member_visibilities.get(
+                (user_id, issue.project_id), non_member_visibilities.get(issue.project_id, set())
+            )
             if user.is_admin or self._visible_at(issue, user, self._best_visibility(visibilities)):
-                visible.append(user)
-        return visible
+                visible.add((issue.id, user_id))
+        return users, visible
 
     async def list_visible_children(self, session: AsyncSession, issue: Issue, user: User) -> list[Issue]:
         """Return *issue*'s direct children that *user* may see, in nested-set order."""
@@ -835,7 +898,7 @@ class IssueService:
             data.parent_id,
         )
 
-        await emit_issue_created(session, issue, author)
+        await domain_events.issue_created(session, issue, author)
         return issue
 
     async def check_parent(self, session: AsyncSession, issue: Issue | None, parent: Issue) -> None:
@@ -874,8 +937,16 @@ class IssueService:
                     # Beyond the column's range the query itself would fail.
                     raise NotFoundError(f"Issue {display_key!r} not found")
 
+                from sqlalchemy.orm import joinedload
+
+                # The project comes along: the visibility check and the
+                # caller's permission checks read it from the identity map,
+                # which keeps it only while something refers to it.
                 result = await session.execute(
-                    select(Issue).where(Issue.project_key == project_key).where(Issue.sequence_number == seq)
+                    select(Issue)
+                    .where(Issue.project_key == project_key)
+                    .where(Issue.sequence_number == seq)
+                    .options(joinedload(Issue.project))
                 )
                 issue = result.scalar_one_or_none()
                 if issue is None:
@@ -935,6 +1006,11 @@ class IssueService:
                 joinedload(Issue.author),
                 joinedload(Issue.assigned_to),
                 joinedload(Issue.fixed_version),
+                # The project (for the visibility check, which reads it with
+                # ``session.get``) and the sprint come from the identity map
+                # afterwards, so the issue page does not fetch them again.
+                joinedload(Issue.project),
+                joinedload(Issue.sprint),
             )
         )
         issue = result.scalar_one_or_none()
@@ -980,6 +1056,8 @@ class IssueService:
                         joinedload(Issue.author),
                         joinedload(Issue.assigned_to),
                         joinedload(Issue.fixed_version),
+                        joinedload(Issue.project),
+                        joinedload(Issue.sprint),
                     )
                 )
                 issue = result.scalar_one_or_none()
@@ -1105,16 +1183,18 @@ class IssueService:
         for key, num in await session.execute(current):
             known.add(f"{key}-{num}")
 
-        aliases = select(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).where(
-            tuple_(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).in_(pairs)
-        )
-        if visibility is not None:
-            aliases = aliases.join(Issue, Issue.id == IssueRefAlias.issue_id).where(visibility)
-        alias_rows = await session.execute(aliases)
-        for key, num in alias_rows:
-            known.add(f"{key}-{num}")
-
+        # Only the refs no current issue answers can be retired ones.
         remaining = [(key, num) for key, num in pairs if f"{key}-{num}" not in known]
+        if remaining:
+            aliases = select(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).where(
+                tuple_(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).in_(remaining)
+            )
+            if visibility is not None:
+                aliases = aliases.join(Issue, Issue.id == IssueRefAlias.issue_id).where(visibility)
+            for key, num in await session.execute(aliases):
+                known.add(f"{key}-{num}")
+
+        remaining = [(key, num) for key, num in remaining if f"{key}-{num}" not in known]
         if remaining:
             renamed = (
                 select(ProjectKeyAlias.old_key, Issue.sequence_number)
@@ -1172,6 +1252,7 @@ class IssueService:
 
         # Snapshot current values BEFORE applying changes
         old_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
+        before = domain_events.IssueSnapshot.of(issue)
 
         # The fields are applied in this order, each validation right before
         # its field, as the queries they run flush what came before.
@@ -1188,7 +1269,7 @@ class IssueService:
         new_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
 
         # Record journal entry (returns None when nothing changed and no notes)
-        journal = await self._journal_service.record_change(
+        journal, changes = await self._journal_service.record_change_with_details(
             session=session,
             issue=issue,
             user=user,
@@ -1206,7 +1287,7 @@ class IssueService:
                 await self._watcher_service.auto_watch(session, issue, assignee)
 
         if journal is not None:
-            await emit_issue_updated(session, issue, journal, user, was_private=bool(old_attrs["is_private"]))
+            await domain_events.issue_updated(session, issue, journal, user, before, changes)
 
         logger.info(
             "Updated issue %s by user %d",
@@ -1356,6 +1437,7 @@ class IssueService:
 
         old_project_key = issue.project_key
         old_seq = issue.sequence_number
+        before = domain_events.IssueSnapshot.of(issue)
 
         # Keep the old display key resolvable after the move.
         session.add(
@@ -1391,6 +1473,9 @@ class IssueService:
         # Re-sync denormalized project_id on issue-attached rows.
         await session.execute(update(Journal).where(Journal.issue_id == issue.id).values(project_id=target_project.id))
         await session.execute(
+            update(Notification).where(Notification.issue_id == issue.id).values(project_id=target_project.id)
+        )
+        await session.execute(
             update(TimeEntry).where(TimeEntry.issue_id == issue.id).values(project_id=target_project.id)
         )
         await session.execute(
@@ -1401,13 +1486,15 @@ class IssueService:
         await session.execute(
             update(AiUsageEntry).where(AiUsageEntry.issue_id == issue.id).values(project_id=target_project.id)
         )
+        # So do the agent sessions' links to it.
+        await AgentWorkSessionService().issue_moved(session, issue.id, target_project.id)
 
         # Record the move in the issue history (notes-only journal entry).
         snapshot = {attr: getattr(issue, attr) for attr, _label in _JOURNALIZED_ATTRS}
         move_note = _("Moved from {old} to {new}.").format(old=f"{old_project_key}-{old_seq}", new=issue.display_key)
         if notes:
             move_note = f"{move_note}\n\n{notes}"
-        await self._journal_service.record_change(
+        journal = await self._journal_service.record_change(
             session=session,
             issue=issue,
             user=user,
@@ -1416,6 +1503,7 @@ class IssueService:
             notes=move_note,
             api_key_id=api_key_id,
         )
+        await domain_events.issue_moved(session, issue, journal, user, before)
 
         logger.info(
             "Moved issue id=%d from %s-%d to %s by user %d",
@@ -1451,7 +1539,7 @@ class IssueService:
         display_key = issue.display_key
         issue_id = issue.id
 
-        await emit_issue_deleted(session, issue, actor)
+        await domain_events.issue_deleted(session, issue, actor)
 
         await session.delete(issue)
         await session.flush()
@@ -1477,7 +1565,7 @@ class IssueService:
         """
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             pass
 
         name = str(value).strip()
@@ -1545,6 +1633,73 @@ class IssueService:
         stmt = stmt.order_by(*_issue_order_by(sort)).offset(offset).limit(limit)
         issues = list((await session.execute(stmt)).scalars().all())
         return issues, total_count
+
+    async def board_lanes(
+        self,
+        session: AsyncSession,
+        project_id: int | None,
+        filters: dict,
+        sort: str,
+        user: User,
+        *,
+        per_lane: int,
+        lane_pages: dict[int, int] | None = None,
+        where: Iterable[ColumnElement[bool]] = (),
+        with_ids: bool = False,
+    ) -> BoardLanes:
+        """One page of every status lane of a board, and each lane's total, in a constant number of queries.
+
+        The issues are the ones :meth:`list_issues` would list for *filters*
+        (and the extra *where* conditions, such as a sprint), split by status.
+        Each lane shows page ``lane_pages[status_id]`` (default 1) of
+        *per_lane* cards in the *sort* order; a page past the end of its lane
+        is moved back to the lane's last page. One grouped count, one ranked
+        query (``row_number()`` per status), and the eager loads of the cards;
+        *with_ids* adds one query for the ids of every listed issue (all pages).
+        """
+        stmt = select(Issue)
+        if project_id is not None:
+            stmt = stmt.where(Issue.project_id == project_id)
+        stmt = await self._visibility_where(session, stmt, project_id, user)
+        stmt = await self._apply_filters(session, stmt, filters)
+        stmt = stmt.where(*where)
+
+        listed = stmt.with_only_columns(Issue.id, Issue.status_id).subquery()
+        count_rows = await session.execute(select(listed.c.status_id, func.count()).group_by(listed.c.status_id))
+        counts = {int(sid): int(n) for sid, n in count_rows.all() if sid is not None}
+        ids = [int(i) for i in (await session.execute(select(listed.c.id))).scalars()] if with_ids else []
+
+        pages: dict[int, int] = {}
+        for sid, page in (lane_pages or {}).items():
+            last = max(1, -(-counts.get(sid, 0) // per_lane))
+            if page > 1:
+                pages[sid] = min(page, last)
+        lanes = BoardLanes(counts=counts, pages=pages, per_lane=per_lane, ids=ids)
+        if not counts:
+            return lanes
+
+        rank = func.row_number().over(partition_by=Issue.status_id, order_by=_issue_order_by(sort)).label("rank")
+        ranked = stmt.with_only_columns(Issue.id, Issue.status_id, rank).subquery()
+        skip = (
+            case({sid: (page - 1) * per_lane for sid, page in pages.items()}, value=ranked.c.status_id, else_=0)
+            if pages
+            else literal(0)
+        )
+        cards_stmt = (
+            select(Issue)
+            .join(ranked, ranked.c.id == Issue.id)
+            .where(ranked.c.rank > skip, ranked.c.rank <= skip + per_lane)
+            .order_by(ranked.c.status_id, ranked.c.rank)
+            .options(
+                selectinload(Issue.tracker),
+                selectinload(Issue.status),
+                selectinload(Issue.priority),
+                selectinload(Issue.assigned_to),
+            )
+        )
+        for issue in (await session.execute(cards_stmt)).scalars().all():
+            lanes.cards.setdefault(issue.status_id, []).append(issue)
+        return lanes
 
     async def _visibility_where(
         self, session: AsyncSession, stmt: Select[Any], project_id: int | None, user: User

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,10 +19,25 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.sprint_service import SprintService, count_done
+from specivo.web.boards import (
+    board_context,
+    board_moves,
+    change_chips,
+    live_config,
+    live_query,
+    sprint_board_empty,
+    sprint_lane_path,
+)
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
+from specivo.web.pagination import LIST_PAGING, Paging
 
 if TYPE_CHECKING:
-    pass
+    from specivo.models.project import Project
+    from specivo.models.sprint import Sprint
+    from specivo.models.user import User
+
+#: The sprint board's order within a lane: the oldest issue first.
+SPRINT_BOARD_SORT = "id:asc"
 
 router = APIRouter(tags=["web-sprints"], include_in_schema=False)
 
@@ -106,8 +121,7 @@ async def sprint_backlog(
     user: WebUser,
     project: ProjectForReader,
     db: AsyncSession = DB_SESSION,
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """Render the sprint backlog page."""
 
@@ -159,7 +173,9 @@ async def sprint_backlog(
     members = await _project_svc.list_members(db, project)
 
     # Load backlog issues (sprint_id IS NULL) with pagination
-    backlog_issues, backlog_total = await _sprint_svc.backlog_issues(db, project.id, user, offset=offset, limit=limit)
+    backlog_issues, backlog_total = await _sprint_svc.backlog_issues(
+        db, project.id, user, offset=paging.offset, limit=paging.limit
+    )
 
     # Collect all sprints available for the sprint picker (active + planned)
     all_available_sprints = []
@@ -194,8 +210,7 @@ async def sprint_backlog(
             "sprint_issue_counts": sprint_issue_counts,
             "backlog_issues": backlog_issues,
             "backlog_total": backlog_total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "members": members,
             "completed_count": completed_count,
             "total_count": total_count,
@@ -208,6 +223,65 @@ async def sprint_backlog(
     )
 
 
+async def sprint_for_board(db: AsyncSession, project: Project, sprint_id: int) -> Sprint:
+    """The sprint of a sprint board; 404 for one that does not exist or belongs to another project."""
+    try:
+        sprint = await _sprint_svc.get_by_id(db, sprint_id)
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="Sprint not found")  # noqa: B904
+    if sprint.project_id != project.id:
+        raise HTTPException(status_code=404, detail="Sprint not found in this project")
+    return sprint
+
+
+async def load_sprint_board(
+    db: AsyncSession,
+    request: Request,
+    project: Project,
+    user: User,
+    sprint_id: int,
+    board_per_col: int,
+    changed_ids: list[int] | None = None,
+    lane_pages: dict[int, int] | None = None,
+) -> tuple[Sprint, dict[str, Any]]:
+    """The sprint and the board context for the sprint board page and its fragment.
+
+    404 for a sprint that does not exist or belongs to another project. The
+    issues are the ones *user* may see, oldest first in each lane; each lane
+    shows its page (*lane_pages*, else the first). The live board's issue ids
+    are every issue of the sprint, so it knows a card on a lane page not shown.
+    """
+    sprint = await sprint_for_board(db, project, sprint_id)
+    statuses = list((await db.execute(select(IssueStatus).order_by(IssueStatus.position))).scalars().all())
+    lanes = await _issue_svc.board_lanes(
+        db,
+        None,
+        {"status": "all"},
+        SPRINT_BOARD_SORT,
+        user,
+        per_lane=board_per_col,
+        lane_pages=lane_pages,
+        where=[Issue.sprint_id == sprint.id],
+        with_ids=True,
+    )
+    shown = [issue for cards in lanes.cards.values() for issue in cards]
+    chips = await change_chips(db, user, project.id, shown, changed_ids, statuses) if changed_ids else None
+    context = {
+        **board_context(
+            lanes=lanes,
+            statuses=statuses,
+            board_per_col=board_per_col,
+            lane_path=sprint_lane_path(project.key, sprint.id),
+            query=live_query(request.query_params),
+            board_ids=lanes.ids,
+            chips=chips,
+            moves=await board_moves(db, user, project.id, lanes),
+        ),
+        **sprint_board_empty(),
+    }
+    return sprint, context
+
+
 @router.get("/projects/{project_key}/sprints/{sprint_id}/board/", response_class=HTMLResponse)
 async def sprint_board(
     sprint_id: int,
@@ -218,37 +292,7 @@ async def sprint_board(
     board_per_col: int = Query(10, ge=1, le=50),
 ) -> Response:
     """Render the sprint board page."""
-
-    try:
-        sprint = await _sprint_svc.get_by_id(db, sprint_id)
-    except NotFoundError:
-        raise HTTPException(status_code=404, detail="Sprint not found")  # noqa: B904
-
-    if sprint.project_id != project.id:
-        raise HTTPException(status_code=404, detail="Sprint not found in this project")
-
-    # Load statuses for column ordering
-    statuses = (await db.execute(select(IssueStatus).order_by(IssueStatus.position))).scalars().all()
-
-    # Load board data grouped by status name
-    board = await _sprint_svc.board_data(db, sprint, user)
-
-    # Parse per-column offsets from query params (col_<status_id>_offset=N)
-    col_offsets: dict[int, int] = {}
-    for st in statuses:
-        param = request.query_params.get(f"col_{st.id}_offset")
-        if param is not None:
-            try:  # noqa: SIM105
-                col_offsets[st.id] = max(0, int(param))
-            except ValueError:
-                pass
-
-    # Build base params string for column pagination URLs
-    base_parts = [f"board_per_col={board_per_col}"]
-    board_base_params = "&".join(base_parts)
-
-    # Count total issues across all columns
-    total_issues = sum(len(v) for v in board.values())
+    sprint, board = await load_sprint_board(db, request, project, user, sprint_id, board_per_col)
 
     # Load other sprints for the "move to" option on complete
     all_sprints = await _sprint_svc.list_for_project(db, project.id)
@@ -264,18 +308,19 @@ async def sprint_board(
             "active_project": project,
             "project": project,
             "sprint": sprint,
-            "statuses": list(statuses),
-            "board": board,
-            "done_count": count_done(board),
             "other_sprints": other_sprints,
-            "board_per_col": board_per_col,
-            "col_offsets": col_offsets,
-            "board_base_params": board_base_params,
-            "total_issues": total_issues,
             "can_manage_sprint": (
                 user.is_admin or await check_permission(user, project.id, Permission.MANAGE_SPRINTS, db)
             ),
             "active_sprint_id": sprint.id if sprint.status == "active" else None,
+            **board,
+            "live": live_config(
+                user,
+                project_key=project.key,
+                fragment_path=f"/partials/projects/{project.key}/sprints/{sprint.id}/board/",
+                query=live_query(request.query_params),
+                sprint_id=sprint.id,
+            ),
         },
     )
 

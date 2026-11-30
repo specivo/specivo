@@ -14,25 +14,23 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
-from specivo.models.sprint import Sprint
 from specivo.models.version import Version
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
 from specivo.services.issue_list_filters import (
+    ISSUE_LIST_VIEW_PREFERENCE,
+    ISSUE_LIST_VIEWS,
     ME,
     NO_VALUE,
+    issue_list_view_for,
     list_query_string,
-    normalize_assignee_param,
-    normalize_version_param,
-    parse_assignee,
-    parse_id,
-    parse_version,
     saved_filter_params,
 )
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from, is_plain_number, visible_issue_keys
 from specivo.services.journal_service import JournalService
+from specivo.services.notification_service import NotificationService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
@@ -40,21 +38,36 @@ from specivo.services.relation_service import RelationService
 from specivo.services.saved_filter_service import SavedFilterService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
-from specivo.services.version_service import order_versions
+from specivo.services.version_service import picker_order
+from specivo.web.boards import (
+    IssueListQuery,
+    board_context,
+    board_moves,
+    live_config,
+    live_query,
+    parse_lane_pages,
+    project_board_empty,
+    project_lane_path,
+)
+from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import (
     IssueForReader,
     ProjectForReader,
     WebUser,
     get_templates,
     get_web_reader,
+    header_notifications_read,
+    header_notifications_unread,
     readable_issue,
     redirect_to,
     refuse_anonymous_web,
 )
 from specivo.web.deps import get_active_sprint_id as _get_active_sprint_id
-from specivo.web.pages.ai_issue_usage import tab_entry_count as ai_usage_tab_entry_count
+from specivo.web.issue_activity import activity_window
+from specivo.web.live_issue import live_issue_config
+from specivo.web.pages.ai_issue_usage import can_open_ai_usage
 from specivo.web.pages.issue_agents import can_view_agents
-from specivo.web.pages.issue_agents import tab_session_count as agents_tab_session_count
+from specivo.web.pagination import LIST_PAGING, Paging
 from specivo.web.thread_tree import build_thread_tree
 
 if TYPE_CHECKING:
@@ -71,6 +84,7 @@ _attachment_svc = AttachmentService()
 _issue_svc = IssueService()
 _time_svc = TimeEntryService()
 _journal_svc = JournalService()
+_notification_svc = NotificationService()
 _project_svc = ProjectService()
 _reaction_svc = ReactionService()
 _relation_svc = RelationService()
@@ -107,7 +121,7 @@ async def _resolve_issue_project_for_reader(
     try:
         issue = await _issue_svc.get_by_display_key_with_relations(db, issue_ref, user=user)
         project = await _project_svc.get_readable_by_key(db, issue.project_key, user)
-    except (NotFoundError, AnonymousAccessDeniedError):
+    except NotFoundError, AnonymousAccessDeniedError:
         return None
     return project, issue
 
@@ -202,8 +216,25 @@ async def _filter_chips(db: AsyncSession, project: Project, user: User, params: 
     return chips
 
 
+async def _switch_issue_list_view(request: Request, db: AsyncSession, user: User, view: str) -> Response:
+    """Save *view* as a signed-in reader's issue list view; redirect to the URL with just that ``view``.
+
+    The form that sends ``view_set`` also carries the current ``view``, so the
+    redirect drops every ``view`` and ``view_set`` and writes the chosen one
+    once. The page number is dropped too: it belongs to the view being left.
+    """
+    # A link or image on another site may switch the view, never the saved choice.
+    cross_site = request.headers.get("sec-fetch-site") == "cross-site"
+    if not user.is_anonymous and not cross_site and (user.preferences or {}).get(ISSUE_LIST_VIEW_PREFERENCE) != view:
+        user.preferences = {**(user.preferences or {}), ISSUE_LIST_VIEW_PREFERENCE: view}
+        await db.flush()
+    pairs = [(k, v) for k, v in request.query_params.multi_items() if k not in ("view", "view_set", "page")]
+    pairs.append(("view", view))
+    return redirect_to(f"{request.url.path}?{urlencode(pairs)}", status_code=303)
+
+
 @router.get("/projects/{project_key}/issues/", response_class=HTMLResponse)
-async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
+async def issues_list(  # noqa: PLR0913
     project_key: str,
     request: Request,
     reader: object | None = Depends(get_web_reader, scope="function"),
@@ -215,13 +246,19 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
     tag_id: str = Query(""),
     fixed_version_id: str = Query(""),
     sort: str = Query("created_at:desc"),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(25, ge=1, le=100),
-    view: str = Query("list"),
+    paging: Paging = Depends(LIST_PAGING),
+    view: str | None = Query(None),
+    view_set: str | None = Query(None),
     board_per_col: int = Query(10, ge=5, le=50),
+    lanes: str = Query(""),
 ) -> Response:
-    """Render the issue list page for a project (list and board views)."""
-    from specivo.core.utils import safe_int
+    """Render the issue list page for a project (list and board views).
+
+    The view is ``view`` from the URL, else the reader's saved choice, else
+    List. The List/Board buttons send ``view_set``: the choice is saved for a
+    signed-in reader and the browser is sent to the same URL with that one
+    ``view`` and no ``view_set``. Opening a link with ``view`` saves nothing.
+    """
 
     if reader is None:
         return refuse_anonymous_web(request)
@@ -247,51 +284,36 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
             return refuse_anonymous_web(request)
         anon_can_view_wiki = await check_permission(user, project.id, Permission.VIEW_WIKI, db)
 
-    view = view if view in ("list", "board") else "list"
-    # The filters as they are written back into links (chips, pagination,
-    # saved filter tabs): canonical spellings, unparseable values dropped.
-    # "me" stays "me" so a shared link means "the reader", whoever that is.
-    params: dict[str, str] = {
-        "status": status,
-        "tracker_id": str(safe_int(tracker_id) or ""),
-        "assigned_to_id": normalize_assignee_param(assigned_to_id),
-        "priority_id": str(safe_int(priority_id) or ""),
-        "tag_id": str(parse_id(tag_id) or ""),
-        "fixed_version_id": normalize_version_param(fixed_version_id),
-        "sort": sort,
-        "limit": str(limit),
-        "view": view,
-        "board_per_col": str(board_per_col) if view == "board" else "",
-    }
-
-    filters: dict = {"status": status}
-    if safe_int(tracker_id) is not None:
-        filters["tracker_id"] = safe_int(tracker_id)
-    # "me" matches nothing for an anonymous visitor, who has no assignee filter.
-    assignee = parse_assignee(assigned_to_id, me_id=user.id)
-    if assignee is not None:
-        filters["assigned_to_id"] = assignee
-    if safe_int(priority_id) is not None:
-        filters["priority_id"] = safe_int(priority_id)
-    if parse_id(tag_id) is not None:
-        filters["tag_id"] = parse_id(tag_id)
-    version = parse_version(fixed_version_id)
-    if version is not None:
-        filters["version_id"] = version
-
-    # Board view loads more issues (up to 200) to fill columns
-    effective_limit = min(limit, 100) if view != "board" else 200
-    effective_offset = offset if view != "board" else 0
-
-    issues, total = await _issue_svc.list_issues(
-        db,
-        project_id=project.id,
-        filters=filters,
+    if view_set in ISSUE_LIST_VIEWS:
+        return await _switch_issue_list_view(request, db, user, view_set)
+    view = issue_list_view_for(user, view)
+    query = IssueListQuery(
+        status=status,
+        tracker_id=tracker_id,
+        assigned_to_id=assigned_to_id,
+        priority_id=priority_id,
+        tag_id=tag_id,
+        fixed_version_id=fixed_version_id,
         sort=sort,
-        offset=effective_offset,
-        limit=effective_limit,
-        user=user,
+        per_page=paging.per_page,
+        view=view,
+        board_per_col=board_per_col,
     )
+    params = query.params()
+    filters = query.filters(user)
+
+    issues: list[Issue] = []
+    total = 0
+    if view != "board":
+        issues, total = await _issue_svc.list_issues(
+            db,
+            project_id=project.id,
+            filters=filters,
+            sort=sort,
+            offset=paging.offset,
+            limit=paging.limit,
+            user=user,
+        )
 
     lookups = await _get_lookups(db)
 
@@ -304,10 +326,11 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
         chips: dict[str, dict] = {}
         has_tags = False
     else:
-        current_query = list_query_string(params)
         saved_filters = []
+        # A saved filter holds no view, so its tab is active in either view.
+        current_query = list_query_string(params, drop=("view", "board_per_col"))
         for sf in await _saved_filter_svc.list_for_project(db, user, project.id):
-            sf_query = list_query_string(saved_filter_params(sf.filter_definition))
+            sf_query = list_query_string(saved_filter_params(sf.filter_definition), drop=("view", "board_per_col"))
             saved_filters.append({"name": sf.name, "query_string": sf_query, "active": sf_query == current_query})
         chips = await _filter_chips(db, project, user, params)
         # Suggestions are fetched while typing; the page only needs to know
@@ -319,21 +342,37 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
             or "tag_id" in chips
         )
 
-    # Parse per-column offsets for board view: col_<status_id>_offset=N
-    col_offsets: dict[int, int] = {}
-    board_base_params = ""
+    board: dict[str, Any] = {}
     if view == "board":
-        non_col_parts = []
-        for k, v in request.query_params.items():
-            if not k.startswith("col_"):
-                non_col_parts.append(urlencode({k: v}))
-            elif k.endswith("_offset"):
-                try:
-                    sid = int(k[4:-7])
-                    col_offsets[sid] = max(0, int(v))
-                except (ValueError, TypeError):
-                    pass
-        board_base_params = "&".join(non_col_parts)
+        # Each lane loads its first page; its pager fetches the others in place. An
+        # anonymous reader may open no partial, so their lane links reload the page with ``lanes``.
+        board_lanes = await _issue_svc.board_lanes(
+            db,
+            project.id,
+            filters,
+            sort,
+            user,
+            per_lane=board_per_col,
+            lane_pages=parse_lane_pages(lanes) if anonymous else None,
+        )
+        board = {
+            **board_context(
+                lanes=board_lanes,
+                statuses=lookups["statuses"],
+                board_per_col=board_per_col,
+                lane_path=project_lane_path(project.key),
+                query=live_query(request.query_params),
+                page_path=f"/projects/{project.key}/issues/" if anonymous else None,
+                moves=await board_moves(db, user, project.id, board_lanes),
+            ),
+            **project_board_empty(anonymous),
+            "live": live_config(
+                user,
+                project_key=project.key,
+                fragment_path=f"/partials/projects/{project.key}/issues/board/",
+                query=live_query(request.query_params),
+            ),
+        }
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -352,20 +391,18 @@ async def issues_list(  # noqa: C901, PLR0912, PLR0913, PLR0915
             "saved_filters": saved_filters,
             "filter_chips": chips,
             "has_tags": has_tags,
-            # Pagination keeps the filters (never the offset).
-            "list_query": list_query_string(params, drop=("limit", "view", "board_per_col")),
-            "offset": offset,
-            "limit": limit,
+            # Pagination keeps the filters and the view (never the page or its size).
+            "list_query": list_query_string(params, drop=("per_page", "board_per_col")),
+            "paging": paging,
             "sort": sort,
             "view": view,
-            "col_offsets": col_offsets,
-            "board_base_params": board_base_params,
             "board_per_col": board_per_col,
             "filters": filters,
             # The sidebar turns this into a "Current Sprint" link, which is not
             # a page an anonymous visitor can open.
             "active_sprint_id": None if anonymous else await _get_active_sprint_id(db, project.id),
             **lookups,
+            **board,
         },
     )
 
@@ -386,7 +423,8 @@ async def issue_create_form(
     lookups = await _get_lookups(db)
     members = await _project_svc.list_members(db, project)
     versions_result = await db.execute(select(Version).where(Version.project_id == project.id))
-    versions = order_versions(versions_result.scalars().all())
+    # The target version select lists versions as every picker does.
+    versions = picker_order(versions_result.scalars().all())
 
     # Load metadata schemas for this project
     from specivo.schemas.metadata_schema import MetadataSchemaOut
@@ -481,10 +519,8 @@ async def _issue_page_permissions(db: AsyncSession, user: User, project: Project
     can_tag_issue = not anonymous and await check_permission(user, project.id, Permission.EDIT_ISSUES, db)
     # The AI usage tab is loaded when opened (/partials/issues/{key}/ai-usage/);
     # it is offered to those who may view or log AI usage in the project.
-    show_ai_usage_tab = not anonymous and (
-        await check_permission(user, project.id, Permission.VIEW_AI_USAGE, db)
-        or await check_permission(user, project.id, Permission.LOG_AI_USAGE, db)
-    )
+    # The Time tab's agent time block (/partials/issues/{key}/agent-time/) has the same gate.
+    show_ai_usage_tab = await can_open_ai_usage(db, user, project)
     # The Agents tab (/partials/issues/{key}/agents/) shows agent sessions'
     # audit rows, so it needs manage_project, as the agent session pages do.
     show_agents_tab = not anonymous and await can_view_agents(db, user, project)
@@ -499,15 +535,13 @@ async def _issue_page_permissions(db: AsyncSession, user: User, project: Project
     }
 
 
-async def _issue_sidebar(
-    db: AsyncSession, user: User, project: Project, issue: Issue, *, can_view_time_entries: bool
-) -> dict[str, Any]:
-    """Members, sprints, schemas, time entries, watchers and tags of the sidebar and tabs.
+async def _issue_sidebar(db: AsyncSession, user: User, project: Project, issue: Issue) -> dict[str, Any]:
+    """Members, the sprint, schemas, watchers and tags of the sidebar.
 
     Everything an anonymous visitor cannot see is not loaded at all, rather
     than loaded and hidden in the template: members and watchers name people,
-    time entries name people and hours, attachments are outside the anonymous
-    scope, and metadata schemas are project configuration.
+    and metadata schemas are project configuration. Time entries and
+    attachments are not loaded here: their tabs load them when opened.
     """
     from specivo.services.metadata_schema_service import MetadataSchemaService
     from specivo.services.watcher_service import WatcherService
@@ -516,98 +550,50 @@ async def _issue_sidebar(
         return {
             "members": [],
             "current_sprint": None,
-            "active_sprint_id": None,
             "issue_schemas": [],
-            "tab_ctx": {"time_entries": [], "time_entry_count": 0, "time_logged": 0},
             "watchers": [],
             "issue_tags": [],
         }
     members = await _project_svc.list_members(db, project)
-    # Load the current sprint (if any) for the sidebar autocomplete to pin it.
-    # Versions and sprints lists are no longer prefetched — the sidebar uses
-    # the /api/v1/projects/{key}/versions/search/ and /sprints/search/ endpoints
-    # for autocomplete.
-    current_sprint = None
-    if issue.sprint_id is not None:
-        current_sprint = await db.get(Sprint, issue.sprint_id)
-    # Derive the current active sprint for project-wide UI bits (e.g. sprint
-    # badge on activity) with a single targeted query.
-    active_sprint_id_result = await db.execute(
-        select(Sprint.id).where(Sprint.project_id == project.id, Sprint.status == "active")
-    )
-    active_sprint_id = active_sprint_id_result.scalar_one_or_none()
+    # The issue's sprint (pinned in the sidebar's sprint autocomplete) was
+    # loaded with the issue. Versions and sprints are not prefetched: the
+    # sidebar searches /api/v1/projects/{key}/versions/search/ and
+    # /sprints/search/ as the user types.
     issue_schemas = await MetadataSchemaService().list_for_project(db, project.id)
-    # Attachments are lazy-loaded via htmx when the Attachments tab is opened
-    # (see /partials/issues/{key}/attachments/). Time entries stay eager because
-    # the sidebar displays the time_logged sum derived from the list.
-    time_entries = await _time_svc.list_for_issue(db, issue.id, project, user) if can_view_time_entries else []
-    time_logged = sum((te.hours or 0) for te in time_entries)
     return {
         "members": members,
-        "current_sprint": current_sprint,
-        "active_sprint_id": active_sprint_id,
+        "current_sprint": issue.sprint if issue.sprint_id is not None else None,
         "issue_schemas": issue_schemas,
-        "tab_ctx": {
-            "time_entries": time_entries,
-            "time_entry_count": len(time_entries),
-            "time_logged": time_logged,
-        },
         "watchers": await WatcherService().list_watchers(db, issue, viewer=user),
         "issue_tags": _tags_to_dicts(await _tag_svc.tags_for_issue(db, issue.id)),
     }
 
 
-def _activity_window(user: User, all_journals: list[Any], activity_page: int | None) -> dict[str, Any]:
-    """The page of the activity feed to show, with the paging values the template needs."""
-    from specivo.core.constants import ACTIVITY_DEFAULT_PER_PAGE, ACTIVITY_PER_PAGE_OPTIONS
-
-    activity_per_page = user.preferences.get("activity_per_page", ACTIVITY_DEFAULT_PER_PAGE)
-    if activity_per_page not in ACTIVITY_PER_PAGE_OPTIONS:
-        activity_per_page = ACTIVITY_DEFAULT_PER_PAGE
-
-    activity_total = len(all_journals)
-    activity_total_pages = max(1, (activity_total + activity_per_page - 1) // activity_per_page)
-    # When the caller does not pin a page, default to the LAST one — that's
-    # where the newest journal entry lives in the ascending feed. The
-    # description editor's save() does window.location.reload() with no
-    # query params, so without this default the user would land on page 1
-    # (oldest entries) and conclude that history was not updated.
-    if activity_page is None or activity_page > activity_total_pages:
-        activity_page = activity_total_pages
-
-    activity_start = (activity_page - 1) * activity_per_page
-    return {
-        "journals": all_journals[activity_start : activity_start + activity_per_page],
-        "activity_page": activity_page,
-        "activity_per_page": activity_per_page,
-        "activity_total_pages": activity_total_pages,
-        "activity_total": activity_total,
-        "activity_per_page_options": ACTIVITY_PER_PAGE_OPTIONS,
-    }
-
-
-def _last_activity_at(issue: Issue, all_journals: list[Any]) -> Any:
+def _last_activity_at(issue: Issue, newest_journal_at: Any) -> Any:
     """The most recent of the issue's update and its last journal."""
     last_activity_at = issue.updated_at
-    last_journal_at = all_journals[-1].created_at if all_journals else None
-    if last_journal_at and (not last_activity_at or last_journal_at > last_activity_at):
-        last_activity_at = last_journal_at
+    if newest_journal_at and (not last_activity_at or newest_journal_at > last_activity_at):
+        last_activity_at = newest_journal_at
     return last_activity_at
 
 
 async def _member_controls(
     db: AsyncSession, user: User, issue: Issue, journals: list[Any], issue_schemas: list[Any]
 ) -> dict[str, Any]:
-    """Reactions, the issue's metadata schemas and the move targets: none of them for an anonymous visitor."""
+    """Reactions and the issue's metadata schemas: neither for an anonymous visitor.
+
+    The Move card's project field searches the projects as the user types
+    (``GET /api/v1/projects/?q=``), so no project list is loaded here.
+    """
     from specivo.schemas.metadata_schema import MetadataSchemaOut
 
     if user.is_anonymous:
         # Reactions are a control, not content: rendering the row would offer
         # a button that cannot be pressed.
-        return {"reactions_by_journal": {}, "metadata_schemas_data": [], "move_targets": []}
-    # Load emoji reactions for all journals (paginated subset)
+        return {"reactions_by_journal": {}, "metadata_schemas_data": []}
+    # Load emoji reactions for the journals on the page
     journal_ids = [j.id for j in journals]
-    reactions_by_journal_raw = await _reaction_svc.list_reactions_bulk(db, journal_ids, user.id)
+    reactions_by_journal_raw = await _reaction_svc.list_reactions_bulk(db, journal_ids, user.id) if journal_ids else {}
     reactions_by_journal = {
         jid: [{"emoji": r.emoji, "count": r.count, "reacted_by_me": r.reacted_by_me} for r in groups]
         for jid, groups in reactions_by_journal_raw.items()
@@ -615,20 +601,20 @@ async def _member_controls(
     # Filter to applicable schemas (project-wide + issue's tracker)
     applicable_schemas = [s for s in issue_schemas if s.tracker_id is None or s.tracker_id == issue.tracker_id]
     metadata_schemas_data = [MetadataSchemaOut.model_validate(s).model_dump(mode="json") for s in applicable_schemas]
-    # Candidate target projects for the "Move" action (visible to the user,
-    # excluding the issue's current project).
-    visible_projects, _total = await _project_svc.list_projects(db, user, limit=200)
     return {
         "reactions_by_journal": reactions_by_journal,
         "metadata_schemas_data": metadata_schemas_data,
-        "move_targets": [p for p in visible_projects if p.id != issue.project_id],
     }
 
 
 async def _issue_development(db: AsyncSession, user: User, project: Project, issue: Issue) -> dict[str, Any]:
-    """Branch name and development activity. Neither is shown to a visitor without an account:
-    commit authors and forge logins are not theirs to read."""
-    from specivo.web.issue_development import can_edit_development, development_context, load_development
+    """Branch name and who may edit development links. Neither is shown to a visitor without an account:
+    commit authors and forge logins are not theirs to read.
+
+    The Development tab's body is not built here: the tab loads it when opened
+    (``/partials/issues/{key}/development/``); the page only needs its count.
+    """
+    from specivo.web.issue_development import can_edit_development, development_context
 
     if user.is_anonymous:
         return {"branch_name": None, **development_context(None, can_edit=False)}
@@ -640,9 +626,8 @@ async def _issue_development(db: AsyncSession, user: User, project: Project, iss
         display_key=issue.display_key,
         subject=issue.subject,
     )
-    development = await load_development(db, issue)
     can_edit_dev = await can_edit_development(db, user, project.id)
-    return {"branch_name": branch_name, **development_context(development, can_edit=can_edit_dev)}
+    return {"branch_name": branch_name, **development_context(None, can_edit=can_edit_dev)}
 
 
 @short_router.get("/issue/{issue_ref}/", response_class=HTMLResponse)
@@ -651,9 +636,17 @@ async def issue_detail(
     request: Request,
     reader: object | None = Depends(get_web_reader, scope="function"),
     activity_page: int | None = Query(None, ge=1),
+    move_error: bool = Query(False),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """Render the issue detail page."""
+    """Render the issue detail page.
+
+    The tabs' contents load when a tab is opened (or straight away when the
+    address names it): the page reads only what is on screen and one query
+    with the count of every tab (``specivo.web.issue_tabs``).
+    """
+    from specivo.web.issue_tabs import issue_tab_counts
+
     if reader is None:
         return refuse_anonymous_web(request)
     user = cast("User", reader)
@@ -665,10 +658,25 @@ async def issue_detail(
     project, issue = resolved
     if redirect := _retired_ref_redirect(request, issue_ref, issue):
         return redirect
+    # Opening the issue marks the reader's unread notifications about it
+    # read; the store queues ``notification.changed`` for their other tabs.
+    # The header's badge, counted before this, drops them too. With nothing
+    # unread at all (the header counted 0) there is nothing to mark.
+    if not anonymous and header_notifications_unread(request) != 0:
+        header_notifications_read(request, await _notification_svc.mark_read_for_issue(db, user, issue.id))
 
     flags = await _issue_page_permissions(db, user, project)
-    ai_usage_count = await ai_usage_tab_entry_count(db, user, project, issue) if flags["show_ai_usage_tab"] else 0
-    agent_session_count = await agents_tab_session_count(db, user, project, issue) if flags["show_agents_tab"] else 0
+    counts = await issue_tab_counts(
+        db,
+        user,
+        project,
+        issue,
+        development=not anonymous,
+        time_entries=flags["can_view_time_entries"],
+        ai_usage=flags["show_ai_usage_tab"],
+        agents=flags["show_agents_tab"],
+        active_sprint=not anonymous,
+    )
 
     # NOTE: these awaits are sequential on purpose. They are logically
     # independent and we explored wrapping them in asyncio.gather() on
@@ -676,15 +684,10 @@ async def issue_detail(
     # uses a single rollback-based connection for isolation (see
     # _make_test_get_db in conftest_base). New sessions from the global
     # factory bypass that connection and cannot see uncommitted fixture
-    # state, so gather breaks integration tests. Left sequential; real
-    # wins come from the joinedload/JOIN collapses below and from
-    # htmx-deferred tabs.
-    all_journals = await _journal_svc.list_for_issue(
-        db,
-        issue.id,
-        include_private=await _journal_svc.can_view_private_notes(db, user, issue.project_id),
-        own_private_of=user.id,
-    )
+    # state, so gather breaks integration tests. Left sequential; the wins
+    # come from reading each thing once and from htmx-deferred tabs.
+    window = await activity_window(db, user, issue, activity_page)
+    journals = window["journals"]
     lookups = await _get_lookups(db)
 
     # Relations are visibility-filtered in the service, so one pointing at an
@@ -692,33 +695,35 @@ async def issue_detail(
     # list below that an anonymous visitor still gets.
     relations = await _relation_svc.list_for_issue(db, issue, user)
 
-    sidebar = await _issue_sidebar(db, user, project, issue, can_view_time_entries=flags["can_view_time_entries"])
+    sidebar = await _issue_sidebar(db, user, project, issue)
     members = sidebar["members"]
-    window = _activity_window(user, all_journals, activity_page)
-    journals = window["journals"]
     controls = await _member_controls(db, user, issue, journals, sidebar["issue_schemas"])
+    comment_files = await comment_files_context(db, user, issue.project_id, journals)
 
     # Resolve which KEY-123 references in the rendered text are issues the
     # reader may see (anonymous visitors by the anonymous rules), so the
     # markdown filter links only those; any other renders like an unknown key.
     known_issue_refs = await _issue_svc.resolve_known_issue_refs(
-        db, user, issue.description, *[j.notes for j in all_journals]
+        db, user, issue.description, *[j.notes for j in journals]
     )
 
     # Bare filenames in the description and comments resolve against this
     # issue's own attachments that the reader may open (none for anonymous).
-    attachment_map = await _attachment_svc.build_issue_attachment_map(db, issue.id, user)
+    # The reader was just shown the issue, so it is not checked again.
+    attachment_map = await _attachment_svc.build_issue_attachment_map(db, issue.id, user, issue_visible=True)
 
     # Anonymous visitors get it too: on an issue they may see, the number is no secret.
     issue_imported_from = await imported_from(db, issue.id)
 
     # Names for the ids the activity feed's field changes hold.
+    issue_schemas_here = [s for s in sidebar["issue_schemas"] if s.content_type == "issue"]
     lookup_maps = await activity_lookup_maps(
         db,
         user,
-        all_journals,
+        journals,
         members=members,
         sprint_id=issue.sprint_id,
+        schemas_by_project=None if anonymous else {project.id: issue_schemas_here},
     )
 
     # The people and versions the issue's user and version fields hold, named as history names them.
@@ -745,16 +750,20 @@ async def issue_detail(
             "members": members,
             "lookup_maps": lookup_maps,
             "imported_from": issue_imported_from,
-            **sidebar["tab_ctx"],
+            "time_entry_count": counts.time_entries,
+            "time_logged": counts.time_logged,
+            "agent_time_logged": counts.agent_time_logged,
             "relation_count": len(relations),
             **development,
+            "dev_count": counts.development,
             "current_sprint": sidebar["current_sprint"],
             "relations": relations,
             **flags,
-            "ai_usage_count": ai_usage_count,
-            "agent_session_count": agent_session_count,
+            "ai_usage_count": counts.ai_usage,
+            "agent_session_count": counts.agent_blocks,
             "issue_tags": sidebar["issue_tags"],
             **controls,
+            **comment_files,
             "metadata_value_names": value_names,
             # Computed metadata is derived from the project's configuration,
             # which is not part of what an anonymous visitor may read.
@@ -763,9 +772,13 @@ async def issue_detail(
             "attachment_map": attachment_map,
             "watchers": sidebar["watchers"],
             "is_watching": any(w.id == user.id for w in sidebar["watchers"]),
-            "last_activity_at": _last_activity_at(issue, all_journals),
+            "last_activity_at": _last_activity_at(issue, window["newest_journal_at"]),
             **window,
-            "active_sprint_id": sidebar["active_sprint_id"],
+            "active_sprint_id": counts.active_sprint_id,
+            # What was typed into the Move card when it named no project (see move_issue_form).
+            "move_error": move_error and not anonymous,
+            # The live indicator (pill, banner) for a signed-in reader; no query.
+            "live": live_issue_config(user, project, issue),
             **lookups,
         },
     )
@@ -778,8 +791,13 @@ async def issue_edit_form(
     user: WebUser,
     reader_issue: IssueForReader,
     db: AsyncSession = DB_SESSION,
+    status_id: int | None = Query(None),
 ) -> Response:
-    """Render the issue edit form."""
+    """Render the issue edit form.
+
+    ``status_id`` preselects a status: the board sends a card here when the
+    status it was dropped on needs fields the issue does not have yet.
+    """
     project, issue = reader_issue
     if redirect := _retired_ref_redirect(request, issue_ref, issue, "edit/"):
         return redirect
@@ -789,7 +807,8 @@ async def issue_edit_form(
     lookups = await _get_lookups(db)
     members = await _project_svc.list_members(db, project)
     versions_result = await db.execute(select(Version).where(Version.project_id == project.id))
-    versions = order_versions(versions_result.scalars().all())
+    # The target version select lists versions as every picker does.
+    versions = picker_order(versions_result.scalars().all())
 
     # Load metadata schemas for this project
     from specivo.schemas.metadata_schema import MetadataSchemaOut
@@ -821,6 +840,11 @@ async def issue_edit_form(
             "metadata_schemas_data": metadata_schemas_data,
             "issue_metadata": issue.issue_metadata or {},
             "issue_tags": issue_tags,
+            "preselect_status_id": (
+                status_id
+                if status_id != issue.status_id and any(s.id == status_id for s in lookups["statuses"])
+                else None
+            ),
             **lookups,
         },
     )
@@ -1039,8 +1063,17 @@ async def move_issue_form(
     if not await check_permission(user, issue.project_id, "edit_issues", db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    target = await _project_svc.get_by_key(db, target_project_key.upper())
-    await _project_svc.require_project_access(db, target, user)
+    # The field takes free text: a key (or a project's old key) picked from
+    # the suggestions or typed. Anything that names no project the user can
+    # reach goes back to the page with a message, the issue unchanged. The
+    # typed text is not carried in the URL: a crafted link could otherwise
+    # put arbitrary words into the page's error message.
+    typed = target_project_key.strip()
+    try:
+        target = await _project_svc.get_by_key(db, typed.upper())
+        await _project_svc.require_project_access(db, target, user)
+    except NotFoundError:
+        return redirect_to(f"/issue/{issue.display_key}/?move_error=1", status_code=303)
     if not await check_permission(user, target.id, "add_issues", db):
         raise HTTPException(status_code=403, detail="Permission denied in target project")
 

@@ -87,7 +87,11 @@ old start are re-priced. A history period added later for such a model
 overlaps the moved period and is skipped with a warning; enter the older price
 as an administrator price instead (admin prices win).
 
-**Refresh** (once per release):
+**Refresh** (a release step, before every release; see the `release-runbook`
+wiki page). Prices reach an install only with a release: Specivo never
+downloads prices, and no price data is hosted anywhere for installs to fetch.
+A release that skips the refresh ships every model released since the last
+one at no price, so its usage counts as 0.
 
 1. `uv run python scripts/refresh_ai_model_prices.py` downloads the newest
    source file, pins the commit that last changed it, and rewrites
@@ -96,10 +100,21 @@ as an administrator price instead (admin prices win).
    offline.
 2. Review the diff (one model per line): new models, changed prices, models
    gone. A model that disappears keeps its last price period.
-3. Run `uv run pytest tests/unit/test_ai_pricing_seed.py`.
-4. Nothing else: workers load the new snapshot when they start after the
-   upgrade (`specivo.tasks.ai_model_prices`), and administrators can load it
-   from **Admin → AI model prices**.
+3. Check that the models in recent real usage are priced: list the AI usage
+   report of a running install grouped by model (the admin AI usage page, or
+   the MCP `specivo_ai_usage_report` tool with `group_by="model"`) and look for
+   rows marked unpriced. For each model the new snapshot still lacks, add a
+   period to `ai_model_prices_history.json` (below) with a `note` citing the
+   provider's price page and the date it was read. Never guess a price; a
+   model without a citable price stays unpriced.
+4. Run `uv run pytest tests/unit/test_ai_pricing_seed.py
+   tests/integration/test_ai_model_prices.py`.
+5. Nothing else: workers load the new files when they start after the
+   upgrade (`specivo.tasks.ai_model_prices`), the loader re-prices the earlier
+   entries of a model that got its first price, and administrators can load
+   them by hand from **Admin → AI model prices**. Between releases,
+   administrators enter missing or changed prices themselves; those are never
+   touched by a later bundled load.
 
 ## ai_model_prices_history.json
 

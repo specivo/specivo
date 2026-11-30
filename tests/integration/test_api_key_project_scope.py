@@ -30,7 +30,6 @@ from specivo.models.auth import ApiKey
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.member import Member, MemberRole
-from specivo.models.notification import Notification
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.user import User
@@ -44,6 +43,7 @@ from specivo.services.api_key_scope import (
 from specivo.services.api_key_service import ApiKeyService
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
+from tests.factories.notification import NotificationFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.time_entry import TimeEntryActivityFactory
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
@@ -299,23 +299,19 @@ async def test_people_and_notifications_outside_the_limit_are_hidden(client: Asy
     w = await build_world(db_session, client, "KSN")
     db_session.add_all(
         [
-            Notification(
+            NotificationFactory.build(
                 user_id=w.owner.id,
-                event_type="issue_updated",
-                entity_type="Issue",
-                entity_id=w.b_issue["id"],
+                kind="issue_change",
+                issue_id=w.b_issue["id"],
                 project_id=w.b.id,
                 actor_id=w.b_only_user.id,
-                title="KSN beta changed",
             ),
-            Notification(
+            NotificationFactory.build(
                 user_id=w.owner.id,
-                event_type="issue_updated",
-                entity_type="Issue",
-                entity_id=w.a_issue["id"],
+                kind="issue_change",
+                issue_id=w.a_issue["id"],
                 project_id=w.a.id,
                 actor_id=w.b_only_user.id,
-                title="KSN alpha changed",
             ),
         ]
     )
@@ -324,15 +320,17 @@ async def test_people_and_notifications_outside_the_limit_are_hidden(client: Asy
     _auth(client, w.open_raw)
     people = (await client.get("/api/v1/users/autocomplete/", params={"q": "KSN"})).json()
     assert w.b_only_user.id in {p["id"] for p in people}
-    titles = {n["title"] for n in (await client.get("/api/v1/notifications/")).json()["items"]}
-    assert titles == {"KSN beta changed", "KSN alpha changed"}
+    refs = {n["subject"]["ref"] for n in (await client.get("/api/v1/notifications/")).json()["items"]}
+    assert refs == {w.b_issue["key"], w.a_issue["key"]}
 
     _auth(client, w.limited_raw)
     people = (await client.get("/api/v1/users/autocomplete/", params={"q": "KSN"})).json()
     assert w.b_only_user.id not in {p["id"] for p in people}
-    titles = {n["title"] for n in (await client.get("/api/v1/notifications/")).json()["items"]}
-    assert titles == {"KSN alpha changed"}
-    assert (await client.get("/api/v1/notifications/unread-count/")).json()["count"] == 1
+    items = (await client.get("/api/v1/notifications/")).json()["items"]
+    assert {n["subject"]["ref"] for n in items} == {w.a_issue["key"]}
+    # The actor is outside the key's projects: not named.
+    assert [a["name"] for a in items[0]["actors"]] == ["Someone"]
+    assert (await client.get("/api/v1/notifications/counts/")).json()["total"] == 1
 
 
 # ---------------------------------------------------------------------------

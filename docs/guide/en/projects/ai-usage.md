@@ -51,6 +51,10 @@ see:
   whether the plans pay off.
 - **Entries**: how many entries are counted, and how many excluded entries are left out.
 
+So an entry of cost type *Subscription* shows no spend here, only its API-equivalent value. The
+[spend report](ai-spend-reports.md#how-subscriptions-are-shown) shares each plan's fee out over the
+usage it covered, as seat cost.
+
 Amounts are shown in the project's [reporting currency](../install/currencies.md#reporting-currency).
 Amounts in other currencies are converted with the [exchange rate](../install/exchange-rates.md) of
 the day of the usage. An amount with no usable rate is never dropped and never counted as zero: it
@@ -110,7 +114,7 @@ opens the project's spend report at this issue. **Log AI usage** logs usage for 
 Each view of the tab also has its own address (`/issue/KEY/ai-usage/`), so the sub-issue switch
 and the pages work without JavaScript and can be shared.
 
-![The AI usage tab of an issue](../../assets/img/ai-usage-issue.webp)
+![The AI usage tab of an issue: spend, API-equivalent value, tokens, people, wall clock and agent time, then spend by person, tool and model](../../assets/img/ai-usage-issue.webp)
 
 If the tab says no usage is logged yet, usage has not been attributed to the issue. Usage counts
 for an issue when the reporter names it (for example with the `SPECIVO_ISSUE` environment

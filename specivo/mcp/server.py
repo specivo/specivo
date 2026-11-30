@@ -38,7 +38,7 @@ from specivo.mcp.client_context import (
 )
 from specivo.mcp.compact_server import SpecivoMCPServer
 from specivo.mcp.docs import generate_setup_guide
-from specivo.mcp.tools.agent_sessions import _agent_session
+from specivo.mcp.tools.agent_sessions import LIST_LIMIT, LIST_LIMIT_MAX, _agent_session
 from specivo.mcp.tools.comments import _add_comment, _list_comments
 from specivo.mcp.tools.issues import (
     _create_issue,
@@ -58,6 +58,7 @@ from specivo.mcp.tools.metadata import (
     _metadata,
     _update_metadata_schema,
 )
+from specivo.mcp.tools.notifications import _notifications
 from specivo.mcp.tools.recurring import (
     _create_recurring_pattern,
     _delete_recurring_pattern,
@@ -124,7 +125,7 @@ _agent_session_svc = AgentSessionService()
 
 
 @asynccontextmanager
-async def _get_session_and_user() -> AsyncGenerator[tuple, None]:
+async def _get_session_and_user() -> AsyncGenerator[tuple]:
     """Open a DB session, re-authenticate, and track AgentSession.
 
     The raw key was stashed by ``SpvTokenVerifier`` at transport level.
@@ -438,6 +439,11 @@ async def specivo_show_issue(
     hop or filters.
     A ``Development:`` line then sums up reviews, CI, deployments and releases
     when there are any; use specivo_issue_development for the details.
+    ``Agent time: 54 min wall clock, 1 h 12 min summed (measured)`` gives the
+    measured agent time of the issue and its sub-issues, from the AI usage
+    entries you may read: wall clock is the union of the active spans
+    (parallel agents count once), summed adds every agent; "partly measured"
+    when some entries have no measured time. Left out when nothing is measured.
     Use metadata_only=true to skip the description body and save tokens
     (tags, commits, pull requests and links are still included).
     Use search= to extract only the section containing specific text.
@@ -1186,11 +1192,13 @@ async def specivo_list_comments(
         Field(description="Also list field-change entries, each change with record names next to ids."),
     ] = False,
 ) -> str:
-    """List comments (notes-only journals) on an issue, paginated.
+    """List comments on an issue, paginated.
 
     Pure field-change journals are excluded; only real user comments are
-    returned. Use specivo_show_issue to see the total count first, then
-    page through with limit/offset. With include_changes=true the whole
+    returned, with text or with files. Each comment lists its attached files
+    you may open: name, size, type, attachment id and download URL. Use
+    specivo_show_issue to see the total count first, then page through with
+    limit/offset. With include_changes=true the whole
     history is listed: each field change as "status_id: New (id 1) ->
     In Progress (id 2)", naming only records you may see.
     """
@@ -1663,6 +1671,12 @@ async def specivo_log_time(
     """Log time against a project and optionally a specific issue.
 
     Call specivo_list_lookups first to get a valid activity_id.
+
+    For a person's own time, and for an agent whose client has no ai-usage
+    reporter. When a reporter measures your sessions, do not log your own
+    working time: it is measured and shown on the issue's Time tab and in the
+    reports. An entry an agent logs is marked as agent-logged, shown as an
+    estimate, and never counted in people's hours or added to measured time.
     """
     from datetime import date
     from decimal import Decimal
@@ -1724,6 +1738,10 @@ async def specivo_timer(
     with activity and comments); discard (drops the timer, logs nothing).
     start and stop require ``log_time`` on the project; a timer that can no
     longer be logged is discarded when stopped. Calls are audited.
+
+    Like specivo_log_time, this is for a person's own time and for agents whose
+    client has no ai-usage reporter; when a reporter measures your sessions, do
+    not time your own work.
     """
     async with _get_session_and_user() as (session, user):
         return await _timer(session, user, op, issue_ref, activity, comments)
@@ -1733,17 +1751,18 @@ async def specivo_timer(
     annotations=TOOL_ANNOTATIONS["specivo_agent_session"],
     summary=(
         "This connection's agent session: op get, or set (external_session_id = your client's session id, "
-        "parent_session_id, issue_ref you work on; '' clears it) so AI usage is attributed to it."
+        "parent_session_id, issue_ref you work on; '' clears it); op list (manage_project): the sessions and "
+        "subagents of issue_ref or project_key."
     ),
     params={
         "op": "",
         "external_session_id": "Your client's session id (1-200 chars of letters, digits, . _ : -).",
         "parent_session_id": "set: the parent session's id.",
-        "issue_ref": "set: the issue this session works on; '' clears it.",
+        "issue_ref": "set: the issue you work on ('' clears it); list: its sessions.",
     },
 )
 async def specivo_agent_session(
-    op: Annotated[Literal["set", "get"], Field(description="One of: set, get.")],
+    op: Annotated[Literal["set", "get", "list"], Field(description="One of: set, get, list.")],
     external_session_id: Annotated[
         str | None,
         Field(
@@ -1769,27 +1788,152 @@ async def specivo_agent_session(
         Field(
             description=(
                 "For 'set': the issue this session works on, e.g. ACME-12. Must be visible to you. "
-                "An empty string clears it."
+                "An empty string clears it. For 'list': list the agent sessions that worked on this issue "
+                "(its Agents tab), with only the members that worked on it, their time and the cost on it."
+            ),
+        ),
+    ] = None,
+    project_key: Annotated[
+        str | None,
+        Field(description="For 'list' without issue_ref: list this project's agent sessions, newest first."),
+    ] = None,
+    limit: Annotated[
+        int, Field(description="For 'list': sessions (parents) per page, 1-25.", ge=1, le=LIST_LIMIT_MAX)
+    ] = LIST_LIMIT,
+    offset: Annotated[int, Field(description="For 'list': sessions to skip, for the next page.", ge=0)] = 0,
+) -> str:
+    """Read or set this connection's own agent session, or list the agent sessions of an issue or a project.
+
+    An agent session is one conversation of an AI client (a client session),
+    with the subagents it started. Subagents are reported by the ai-usage
+    reporter from the client's own records; they share their parent's
+    connection and cannot declare themselves (and do not need to).
+
+    Ops: get (the session: id, client, client type, external and parent ids,
+    issue, start and last activity, how the connection is matched, the agent
+    session id and its issues); set (records your client's session id and its
+    parent's, and with issue_ref the issue you work on, so AI usage the
+    reporter sends with the same session_id is attributed by id instead of by
+    time; issue_ref="" clears the issue). Several client sessions can share
+    one connection: each external_session_id gets its own agent session, and
+    the one named by the last set is the one your later tool calls on this
+    connection count towards, so call set before each turn's work when your
+    client switches sessions. Only sessions of the connection you call on are
+    changed; a parent is linked only to a session of your own account.
+    Setting the same values again changes nothing. A change is audited.
+
+    list (needs manage_project in the project): with issue_ref, the sessions
+    that worked on the issue, one paragraph each with the members that worked
+    on it, their time, steps and work, and the cost on the issue; with
+    project_key, the project's sessions, newest first, each with its times,
+    measured time, Specivo steps, usage, issues and subagents. Issues you
+    cannot see are left out everywhere; a session you see only as the parent
+    of visible work is shown as an outline. Pages with limit and offset.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await _agent_session(
+            session, user, op, external_session_id, parent_session_id, issue_ref, project_key, limit, offset
+        )
+
+
+@mcp.tool(
+    annotations=TOOL_ANNOTATIONS["specivo_notifications"],
+    summary=(
+        "What needs your attention: your notifications (assigned, mentions, watched issues). op list (unread, "
+        "newest first), count, read or done (ids or issue_ref), read_all."
+    ),
+    params={
+        "op": "",
+        "state": "",
+        "kind": "list: mention, assignment, comment, status_change, issue_change, system.",
+        "project_key": "list, count, read_all: only this project.",
+        "issue_ref": "list, read, done: only this issue, e.g. ACME-12.",
+        "ids": "read, done: ids from op='list'.",
+        "limit": "",
+        "cursor": "list: next page, from the previous list.",
+    },
+)
+async def specivo_notifications(
+    op: Annotated[
+        Literal["list", "count", "read", "done", "read_all"],
+        Field(description="One of: list, count, read, done, read_all."),
+    ] = "list",
+    state: Annotated[
+        Literal["unread", "inbox", "done", "all"],
+        Field(
+            description=(
+                "For 'list': unread (default; not read and not done), inbox (everything not done), done, or all."
+            ),
+        ),
+    ] = "unread",
+    kind: Annotated[
+        str | list[str] | None,
+        Field(
+            description=(
+                "For 'list': one kind or a list of kinds: mention, assignment, comment, status_change, "
+                "issue_change, system. Omit for every kind."
+            ),
+        ),
+    ] = None,
+    project_key: Annotated[
+        str | None,
+        Field(
+            description=(
+                "For 'list', 'count' and 'read_all': only notifications of this project. A project you cannot "
+                "see is 'not found'."
+            ),
+        ),
+    ] = None,
+    issue_ref: Annotated[
+        str | None,
+        Field(
+            description=(
+                "For 'list': only this issue's notifications. For 'read' and 'done' (instead of ids): mark this "
+                "issue's notifications, e.g. after you handled it. An issue you cannot see is 'not found'."
+            ),
+        ),
+    ] = None,
+    ids: Annotated[
+        list[int] | None,
+        Field(
+            description=(
+                "For 'read' and 'done' (instead of issue_ref): notification ids from op='list', at most 500. Ids "
+                "that are not yours, or outside your API key's projects, are skipped."
+            ),
+        ),
+    ] = None,
+    limit: Annotated[
+        int,
+        Field(description="For 'list': how many notifications to return, 1-50.", ge=1, le=50),
+    ] = 10,
+    cursor: Annotated[
+        str | None,
+        Field(
+            description=(
+                "For 'list': the cursor a previous list printed ('More rows: ... cursor=...'), with the same "
+                "filters, for the next page."
             ),
         ),
     ] = None,
 ) -> str:
-    """Read or set this connection's own agent session: your client's session id, its parent and its issue.
+    """Your own notifications: what needs your attention, and marking it handled.
 
-    Ops: get (the session: id, client, client type, external and parent ids,
-    issue, start and last activity); set (records your client's session id
-    and its parent's, and with issue_ref the issue you work on, so AI usage
-    the reporter sends with the same session_id is attributed by id instead
-    of by time; issue_ref="" clears the issue). Several client sessions can
-    share one connection: each external_session_id gets its own agent
-    session, and the one named by the last set is the one your later tool
-    calls on this connection count towards, so call set before each turn's
-    work when your client switches sessions. Only sessions of the connection
-    you call on are changed; a parent is linked only to a session of your own
-    account. Setting the same values again changes nothing. A change is audited.
+    Ops: list (the default: unread notifications, newest first, one line each
+    with the id, state, kind and reason, the issue key and subject, the title
+    and the age; filter with state, kind, project_key, issue_ref and limit;
+    when more rows match, the last line gives the cursor for the next page);
+    count (unread in total and per kind, optionally in project_key); read and
+    done (with ids or issue_ref; done also marks read and removes the row from
+    the inbox); read_all (every unread notification, optionally only in
+    project_key). A notification about an issue you can no longer see is listed
+    as inaccessible, without its issue or names. Only your own notifications are
+    read or changed, and an API key limited to projects reaches only theirs.
+    Call op='list' when you start or resume work, and op='read' with the
+    issue_ref after handling an item. Repeating read or done changes nothing
+    more. Changes are audited.
     """
     async with _get_session_and_user() as (session, user):
-        return await _agent_session(session, user, op, external_session_id, parent_session_id, issue_ref)
+        return await _notifications(session, user, op, state, kind, project_key, issue_ref, ids, limit, cursor)
 
 
 _NO_COUNTERS = (
@@ -2083,7 +2227,10 @@ async def specivo_ai_usage(  # noqa: PLR0913
         " (date_from, date_to) or a preset: 7d, 30d (default), this_month, last_month. Each row: entries, "
         "tokens, spend (marginal spend plus seat cost: subscription fees spread over the entries that used "
         "them, weighted by API-equivalent value), API-equivalent value (the same tokens at pay-per-use "
-        "prices, not a bill) and leverage. Amounts without an exchange rate are listed apart, never dropped. "
+        "prices, not a bill) and leverage, and, where entries have measured agent time, agent_time (active "
+        "time summed over agent threads, hours) and wall (wall clock: the union of their active spans, so "
+        "parallel work counts once; not additive, the total's is computed over every entry). Amounts without "
+        "an exchange rate are listed apart, never dropped. "
         "Seat cost shows only to administrators and to whoever reads every entry of the project. Rows are "
         "sorted by the grouping key; sort='spend' orders by spend. issue_ref narrows the report to one issue "
         "(its project's report; include_sub_issues adds the issues below it), e.g. for the spend total of a "

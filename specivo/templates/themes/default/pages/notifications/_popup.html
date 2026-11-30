@@ -1,0 +1,17 @@
+{# The bell's popup list (GET /partials/notifications/popup/): the 8 newest inbox items, unread first,
+   in the compact variant, and the footer link. Context: notifications, notification_actors,
+   unread_count, user. The bell component swaps it into its dropdown; no inline styles or scripts. #}
+{% from "pages/notifications/_item.html" import notification_item %}
+{% set tz = user.timezone if user else 'UTC' %}
+<div class="sp-notif-popup" data-unread-count="{{ unread_count }}">
+  {% if notifications %}
+  <ul class="sp-notif-list sp-notif-list-compact" aria-label="{% trans %}Notifications{% endtrans %}">
+    {% for n in notifications %}{{ notification_item(n, notification_actors, tz, 'compact') }}{% endfor %}
+  </ul>
+  {% else %}
+  <p class="sp-notif-empty">{% trans %}You're all caught up{% endtrans %}</p>
+  {% endif %}
+  <div class="sp-notif-popup-footer">
+    <a href="{{ base }}/my/notifications/">{% trans %}View all notifications{% endtrans %}</a>
+  </div>
+</div>

@@ -19,6 +19,35 @@
   {"label": issue.display_key}
 ]) }}
 
+{# Live indicator (liveIssue, signed-in readers only): someone else's change
+   to this issue shows a banner here or a pill above the activity list; the
+   page itself never changes under the reader. data-journal-id and
+   data-lock-version are what the page's fields were rendered with: after a
+   reconnect the component asks whether they changed since. Without JavaScript or live
+   updates nothing below is shown and the page is exactly as before. #}
+<div class="sp-live-issue"{% if live %} x-data="liveIssue"
+     data-topic="{{ live.topic }}"
+     data-user-id="{{ user.id }}"
+     data-journal-id="{{ newest_journal_id or 0 }}"
+     data-lock-version="{{ issue.lock_version }}"
+     data-announce="{{ 'true' if live.announce else 'false' }}"
+     data-i18n='{{ live.i18n | tojson }}'{% endif %}>
+{% if live %}
+{% include "components/_live_status.html" %}
+<div class="sp-visually-hidden" aria-live="polite" x-text="liveAnnouncement"></div>
+<div class="sp-live-banner" data-testid="live-issue-changed" x-cloak x-show="liveChanged && !liveGone">
+  <svg class="sp-live-banner-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+  <span class="sp-live-banner-text">{% trans %}This issue was changed by someone else. Reload to see the latest version.{% endtrans %}</span>
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" @click="liveReload">{% trans %}Reload{% endtrans %}</button>
+</div>
+<div class="sp-live-banner sp-live-banner-gone" data-testid="live-issue-gone" tabindex="-1" x-cloak x-show="liveGone">
+  <svg class="sp-live-banner-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>
+  <span class="sp-live-banner-text">{% trans %}This issue is no longer available here.{% endtrans %}</span>
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" x-show="liveMoved" @click="liveReload">{% trans %}Reload{% endtrans %}</button>
+  <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}{{ live.project_url }}">{% trans %}Go to the project{% endtrans %}</a>
+</div>
+{% endif %}
+
 <div class="issue-detail-layout">
   {# Main content #}
   <div>
@@ -129,7 +158,10 @@
       "countFields": _("%(filled)s/%(total)s fields"),
       "saving": _("Saving..."),
       "saveMetadata": _("Save Metadata"),
-      "saveFailed": _("The metadata could not be saved.")
+      "saveFailed": _("The metadata could not be saved."),
+      "showAll": _("Show all (%(count)s)"),
+      "showLess": _("Show less"),
+      "moreValues": _("+%(count)s more")
     } | tojson }} })'>
       {# Toggle header (always visible) #}
       <button class="sp-metadata-toggle" :class="{ open: expanded }" @click="expanded = !expanded" type="button">
@@ -145,20 +177,25 @@
       </button>
 
       {# Summary chips (visible when collapsed). Array values render as separate
-         clickable tag-links to the metadata-filtered search. #}
+         clickable tag-links to the metadata-filtered search; a long list shows
+         its first few values and "+N more", which opens the panel. A long value
+         is cut short, with the whole value in its tooltip. #}
       <div class="sp-metadata-summary" x-show="!expanded">
         <template x-for="chip in summaryChips" :key="chip.key">
           <span class="sp-ms-chip" :class="chip.chipClass">
             <span class="sp-ms-key" x-text="chip.label + ':'"></span>
             <template x-for="(val, vi) in chip.values" :key="vi">
               <template x-if="val.href">
-                <a class="sp-ms-val sp-ms-val-link" :href="val.href" @click.stop x-text="val.text"></a>
+                <a class="sp-ms-val sp-ms-val-link" :href="val.href" :title="val.text" @click.stop x-text="val.text"></a>
               </template>
             </template>
             <template x-for="(val, vi) in chip.values" :key="'s' + vi">
               <template x-if="!val.href">
-                <span class="sp-ms-val" x-text="val.text"></span>
+                <span class="sp-ms-val" :title="val.text" x-text="val.text"></span>
               </template>
+            </template>
+            <template x-if="chip.more">
+              <button type="button" class="sp-ms-more" :aria-expanded="expanded ? 'true' : 'false'" @click.stop="expandField(chip.key)" x-text="chip.moreLabel"></button>
             </template>
           </span>
         </template>
@@ -210,21 +247,28 @@
                 </div>
               </template>
 
-              {# Tags #}
+              {# Tags. A list longer than ten shows its first ten and "Show all (N)";
+                 adding a value or Backspace on a cut list shows the whole list
+                 first, so no value changes out of sight. #}
               <template x-if="field.inputType === 'tags'">
                 <div>
-                  <div class="sp-meta-tags">
-                    <template x-for="(tag, i) in (metadata[field.key] || [])" :key="i">
+                  <div class="sp-meta-tags" :id="'sp-meta-tags-' + field.key">
+                    <template x-for="item in visibleTags(field.key)" :key="item.index">
                       <span class="sp-meta-tag">
-                        <span x-text="valueText(field.key, tag)"></span>
-                        <span class="sp-meta-tag-remove" @click.stop="metadata[field.key].splice(i, 1); dirty = true">
+                        <span class="sp-meta-tag-text" :title="valueText(field.key, item.tag)" x-text="valueText(field.key, item.tag)"></span>
+                        <span class="sp-meta-tag-remove" @click.stop="metadata[field.key].splice(item.index, 1); dirty = true">
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
                         </span>
                       </span>
                     </template>
                     <input type="text" :placeholder="(metadata[field.key] || []).length === 0 ? i18n.tagsPlaceholder : i18n.addMore" @keydown.enter.prevent="addTag(field.key, $event)" @keydown.comma.prevent="addTag(field.key, $event)" @keydown.backspace="removeLastTag(field.key, $event)">
                   </div>
-                  <div class="form-hint">{% trans %}Press Enter or comma to add{% endtrans %}</div>
+                  <div class="sp-meta-tags-footer">
+                    <span class="form-hint">{% trans %}Press Enter or comma to add{% endtrans %}</span>
+                    <template x-if="isLong(field.key)">
+                      <button type="button" class="sp-meta-tags-more" :aria-expanded="showAll[field.key] ? 'true' : 'false'" :aria-controls="'sp-meta-tags-' + field.key" @click="toggleShowAll(field.key)" x-text="showAllLabel(field.key)"></button>
+                    </template>
+                  </div>
                 </div>
               </template>
 
@@ -257,7 +301,7 @@
 
         {# Save bar #}
         <div class="sp-metadata-save" x-show="dirty || error">
-          <span class="sp-save-hint" x-show="!error" style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-right:auto">{% trans %}You have unsaved metadata changes{% endtrans %}</span>
+          <span class="sp-save-hint" x-show="!error">{% trans %}You have unsaved metadata changes{% endtrans %}</span>
           <span class="sp-metadata-error" x-show="error" x-text="error" role="alert"></span>
           <button class="sp-btn sp-btn-ghost sp-btn-sm" type="button" @click="revert()">{% trans %}Discard{% endtrans %}</button>
           <button class="sp-btn sp-btn-primary sp-btn-sm" type="button" :disabled="saving" @click="save()">
@@ -269,11 +313,19 @@
     </div>
     {% endif %}
 
-    {# Activity tabs. Development is there only for a signed-in reader
-       (``development`` is None for a visitor without an account) and only
-       when pull requests or commits are linked: a branch alone is not work
-       to show. ``#<tab>`` in the address opens a tab (issueTabs). #}
-    {% set dev_count = (development.pull_requests | length) + development.commit_count if development else 0 %}
+    {# Activity tabs. Development is there only for a signed-in reader and
+       only when pull requests or commits are linked (``dev_count``): a
+       branch alone is not work to show. The page renders the tabs' counts
+       only; each tab other than Activity and Relations loads its content
+       through its own partial when first opened. ``#<tab>`` (or
+       ``?tab=<tab>``) in the address opens a tab, and loads it, straight
+       away (issueTabs). #}
+    {% if live %}
+    {# Above the tabs, so it shows whichever tab is open; a click opens Activity. #}
+    <div class="sp-live-pill-inline" x-cloak x-show="livePillShown">
+      <button type="button" class="sp-live-pill" data-testid="live-issue-pill" @click="liveShowPending" x-text="livePillText"></button>
+    </div>
+    {% endif %}
     <div class="activity-tabs" x-data="issueTabs()">
       <div class="activity-tabs-header">
         <a class="activity-tab" data-tab="activity" :class="{ active: tab === 'activity' }" @click.prevent="show('activity')" href="#activity">{% trans %}Activity{% endtrans %} <span class="tab-count">{{ activity_total if activity_total is defined else (journals | length if journals is defined else 0) }}</span></a>
@@ -283,7 +335,7 @@
         {# Time entries name people and hours, and attachments are outside the
            anonymous scope, so neither tab exists for a visitor without an
            account. Relations stay: the list is visibility-filtered already. #}
-        {% if can_view_time_entries or can_log_time %}
+        {% if can_view_time_entries or can_log_time or show_ai_usage_tab %}
         <a class="activity-tab" data-tab="time" :class="{ active: tab === 'time' }" @click.prevent="show('time')" href="#time">{% trans %}Time{% endtrans %}{% if time_entry_count %} <span class="tab-count">{{ time_entry_count }}</span>{% endif %}</a>
         {% endif %}
         {% if show_ai_usage_tab %}
@@ -312,7 +364,7 @@
         </div>
         {% endif %}
 
-        <div id="issue-activity"
+        <div id="issue-activity"{% if live %} tabindex="-1"{% endif %}
              hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/activity/?activity_page={{ activity_page }}"
              hx-trigger="refresh-activity from:body"
              hx-swap="innerHTML">
@@ -338,8 +390,9 @@
         {% endif %}
       </div>
 
-      {# Development tab: a summary of the linked work and its timeline. The
-         body reloads itself (sp-dev-refresh) after a detach or move. #}
+      {# Development tab: a summary of the linked work and its timeline,
+         loaded when the tab is first opened. The body reloads itself
+         (sp-dev-refresh) after a detach or move. #}
       {% if dev_count %}
       <div x-show="tab === 'development'" x-cloak data-testid="development-tab-panel"
            x-data='issueDevelopment({ issueKey: {{ issue.display_key | tojson }}, i18n: {{ {
@@ -353,9 +406,9 @@
         <div class="flash flash-error sp-dev-error" role="alert" x-show="error" x-cloak data-testid="development-error"><span x-text="error"></span></div>
         <div id="issue-development" x-ref="body"
              hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/development/"
-             hx-trigger="sp-dev-refresh"
+             hx-trigger="sp-show-tab-development from:body once, sp-dev-refresh"
              hx-swap="innerHTML">
-          {% include "pages/issues/_development.html" %}
+          <div class="sp-tab-loading" data-testid="development-loading">{% trans %}Loading development activity…{% endtrans %}</div>
         </div>
         {% if can_edit_development %}
         <template x-if="move">
@@ -400,7 +453,7 @@
       {% endif %}
 
       {# Time entries tab #}
-      {% if can_view_time_entries or can_log_time %}
+      {% if can_view_time_entries or can_log_time or show_ai_usage_tab %}
       <div x-show="tab === 'time'">
         {% if can_log_time %}
         <div x-data='timeLogForm({ projectKey: "{{ project.key }}", issueId: {{ issue.id }}, i18n: {{ {
@@ -458,50 +511,28 @@
         </div>
         {% endif %}
 
-        {% if not can_view_time_entries %}
-        {# Logging time does not let one read the project's time entries. #}
-        {% elif time_entries %}
-        <table class="sp-table" style="width: 100%; margin-top: var(--sp-space-md);">
-          <thead>
-            <tr>
-              <th>{% trans %}Date{% endtrans %}</th>
-              <th>{% trans %}User{% endtrans %}</th>
-              <th>{% trans %}Hours{% endtrans %}</th>
-              <th>{% trans %}Activity{% endtrans %}</th>
-              <th>{% trans %}Comment{% endtrans %}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for te in time_entries %}
-            <tr>
-              <td style="font-size:var(--sp-font-size-sm);">{{ te.spent_on.strftime('%Y-%m-%d') if te.spent_on else '--' }}</td>
-              <td style="font-size:var(--sp-font-size-sm);">
-                <div style="display:flex;align-items:center;gap:var(--sp-space-xs);">
-                  {{ avatar(te.user.login if te.user else '?', size='xs', color=te.user.preferences.avatar_color|default('') if te.user else '', avatar_url=te.user.avatar_url|default('') if te.user else '', display_name=te.user.display_name|default('') if te.user else '') }}
-                  {{ te.user.login if te.user else _('Unknown') }}
-                </div>
-              </td>
-              <td style="font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);font-weight:600;">{{ te.hours }}h</td>
-              <td style="font-size:var(--sp-font-size-sm);">
-                {% if te.activity %}<span class="badge-status">{{ te.activity.name }}</span>{% else %}--{% endif %}
-              </td>
-              <td style="font-size:var(--sp-font-size-sm);color:var(--sp-text-muted);">{{ te.comments or '' }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td colspan="2" style="font-weight:600;font-size:var(--sp-font-size-sm);">{% trans %}Total{% endtrans %}</td>
-              <td style="font-family:var(--sp-font-mono);font-weight:600;font-size:var(--sp-font-size-sm);">{{ time_logged if time_logged is defined else '0.0' }}h / {{ '%.1f' | format(issue.estimated_hours) if issue.estimated_hours else '--' }}{% trans %}h est.{% endtrans %}
-                {%- if issue.original_estimate is not none %} · {{ '%.1f' | format(issue.original_estimate) }}{% trans %}h original{% endtrans %}{% endif %}
-                {%- if issue.remaining_estimate is not none %} · {{ '%.1f' | format(issue.remaining_estimate) }}{% trans %}h remaining{% endtrans %}{% endif %}</td>
-              <td colspan="2"></td>
-            </tr>
-          </tfoot>
-        </table>
-        {% else %}
-        <div style="text-align: center; padding: var(--sp-space-xl); color: var(--sp-text-muted); font-size: var(--sp-font-size-sm);">
-          {% trans %}No time entries logged.{% endtrans %}
+        {# Measured agent time, above the entries: AI usage entries, so the AI
+           usage tab's gate decides, not view_time_entries. Loaded when the tab
+           is first opened. #}
+        {% if show_ai_usage_tab %}
+        <div id="issue-agent-time"
+             data-testid="time-tab-agent-time"
+             hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/agent-time/"
+             hx-trigger="sp-show-tab-time from:body once"
+             hx-swap="innerHTML">
+          <div class="sp-tab-loading">{% trans %}Loading agent time…{% endtrans %}</div>
+        </div>
+        {% endif %}
+
+        {# Logging time does not let one read the project's time entries. The
+           list is loaded when the tab is first opened. #}
+        {% if can_view_time_entries %}
+        <div id="issue-time-entries"
+             data-testid="time-tab-entries"
+             hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/time/"
+             hx-trigger="sp-show-tab-time from:body once"
+             hx-swap="innerHTML">
+          <div class="sp-tab-loading">{% trans %}Loading time entries…{% endtrans %}</div>
         </div>
         {% endif %}
       </div>
@@ -677,17 +708,8 @@
 
     {# Comment form #}
     {% if not anonymous %}
-    <div class="comment-form" x-data='commentForm({ displayKey: {{ issue.display_key | tojson }} })'>
-      <textarea x-model="notes" placeholder="{{ _('Write a comment (Markdown supported)...') }}"></textarea>
-      <div class="comment-form-footer">
-        <span class="hint">{% trans %}Supports Markdown. Use @username to mention.{% endtrans %}</span>
-        <button class="sp-btn sp-btn-primary"
-                :disabled="!canSubmit"
-                @click="submit()">
-          {% trans %}Comment{% endtrans %}
-        </button>
-      </div>
-    </div>
+    {% from "components/attachments.html" import comment_composer %}
+    {{ comment_composer(issue, comment_limits, mode='create', user=user) }}
     {% endif %}
 
     {# Plugin slot for the issue detail page #}
@@ -698,5 +720,6 @@
   <div id="issue-sidebar">
     {% include "pages/issues/_sidebar.html" %}
   </div>
+</div>
 </div>
 {% endblock %}

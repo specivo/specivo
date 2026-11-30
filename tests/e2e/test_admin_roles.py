@@ -32,7 +32,7 @@ pytestmark = [pytest.mark.e2e]
 
 
 @pytest.fixture
-def member_api(e2e_server: str, _user_auth: tuple[str, list[dict]]) -> Generator[httpx.Client, None, None]:
+def member_api(e2e_server: str, _user_auth: tuple[str, list[dict]]) -> Generator[httpx.Client]:
     """The regular (non-admin) E2E user, for API calls made as the member."""
     token, _ = _user_auth
     client = httpx.Client(base_url=e2e_server, timeout=10)
@@ -42,7 +42,7 @@ def member_api(e2e_server: str, _user_auth: tuple[str, list[dict]]) -> Generator
 
 
 @pytest.fixture
-def member_page(browser, e2e_server: str, _user_auth: tuple[str, list[dict]]) -> Generator[Page, None, None]:
+def member_page(browser, e2e_server: str, _user_auth: tuple[str, list[dict]]) -> Generator[Page]:
     _, cookies = _user_auth
     context: BrowserContext = browser.new_context(base_url=e2e_server)
     context.add_cookies(cookies)
@@ -52,7 +52,7 @@ def member_page(browser, e2e_server: str, _user_auth: tuple[str, list[dict]]) ->
 
 
 @pytest.fixture
-def cleanup(api_client: httpx.Client) -> Generator[dict, None, None]:
+def cleanup(api_client: httpx.Client) -> Generator[dict]:
     """Collect what the test creates and delete it afterwards: the project first, then the role."""
     created: dict = {"project_key": None, "role_id": None}
     yield created

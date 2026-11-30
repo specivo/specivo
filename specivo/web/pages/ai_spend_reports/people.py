@@ -102,6 +102,7 @@ async def _people_view(
                 include_seat_cost=report.include_seat_cost,
                 filters=scope.filters,
                 sort=form.sort,
+                with_agent_time=False,
             )
         rows = [r for r in by_user.rows if r.key.get("user") is not None]
         if not rows:
@@ -159,7 +160,7 @@ async def _people_view(
         return {"cards": cards, "more": more}
 
     parts = await _cache_parts(db, user, project, report)
-    parts.update(sort=form.sort, level=form.query(offset="", limit="", bucket="", detail="", **NO_SHOWS))
+    parts.update(sort=form.sort, level=form.query(page="", per_page="", bucket="", detail="", **NO_SHOWS))
     prefix = f"aiu:spend-people:{report.scope}:{project.id if project is not None else 0}:{user.id}"
     return await cached_chart_payload(db, prefix, parts, _version_stmt(project), build)
 

@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.ai_pricing_seed import FIRST_PERIOD_START, Snapshot, load_history
@@ -361,6 +361,55 @@ async def test_recompute_prices_dotted_entries_once_a_price_lands(db_session: As
     assert entry.api_equivalent == Money("1.3", "USD")  # 1M x 1 + 0.1M x 3
 
 
+async def test_opencode_go_entries_get_the_owners_price(db_session: AsyncSession, w: World) -> None:
+    await _prices.create(
+        db_session,
+        PriceInput(
+            provider="deepseek",
+            model="deepseek-v4-pro",
+            currency="USD",
+            effective_from=utc(2026, 1, 1),
+            prices={"input": "2", "output": "4"},
+        ),
+        actor=w.admin,
+    )
+    entry = await _svc.log(
+        db_session,
+        w.alice,
+        usage(project_id=w.p.id, tool="opencode", provider="opencode", model="opencode-go/deepseek-v4-pro"),
+    )
+    assert (entry.provider, entry.model) == ("opencode", "deepseek-v4-pro")
+    assert entry.cost_basis == "calculated"
+    assert entry.api_equivalent == Money("2.4", "USD")  # 1M x 2 + 0.1M x 4
+
+
+async def test_recompute_prices_an_opencode_go_entry_stored_before_the_fix(db_session: AsyncSession, w: World) -> None:
+    entry = await _svc.log(db_session, w.alice, usage(project_id=w.p.id, tool="opencode", provider="opencode"))
+    await _prices.create(
+        db_session,
+        PriceInput(
+            provider="deepseek",
+            model="deepseek-v4-pro",
+            currency="USD",
+            effective_from=utc(2026, 1, 1),
+            prices={"input": "2", "output": "4"},
+        ),
+        actor=w.admin,
+    )
+    # Stored as the old ingest left it: prefix kept, no price.
+    entry.model = "opencode-go/deepseek-v4-pro"
+    entry.price_id = None
+    entry.cost_basis = "unpriced"
+    entry.api_equivalent_amount = None
+    entry.api_equivalent_currency = None
+    await db_session.flush()
+    # A range recompute without a model filter (the stored name is not the priced one) prices it.
+    outcome = await _svc.recompute_range(db_session, actor_id=w.admin.id, start=utc(2026, 3, 1), end=utc(2026, 4, 1))
+    assert outcome.changed >= 1
+    assert entry.cost_basis == "calculated"
+    assert entry.api_equivalent == Money("2.4", "USD")
+
+
 async def test_partial_when_a_class_with_tokens_has_no_price(db_session: AsyncSession, w: World) -> None:
     entry = await _svc.log(
         db_session,
@@ -460,6 +509,53 @@ async def test_a_seed_that_moves_a_first_period_back_prices_earlier_entries(db_s
     assert march.price_id == row.id and march.cost_basis != "unpriced"
     assert march.api_equivalent == Money(Decimal("2"), "USD")  # 1M in at 1 + 100k out at 10
     assert march.revision == 2
+
+
+async def test_an_upgrade_to_the_bundled_prices_prices_new_models_and_keeps_admin_prices(
+    db_session: AsyncSession, w: World
+) -> None:
+    """Two worker starts after an upgrade, with the bundled files as shipped."""
+    # As on an install of a release whose bundle had no price for the model yet.
+    await db_session.execute(
+        delete(AiModelPrice).where(AiModelPrice.provider == "anthropic", AiModelPrice.model == "claude-fable-5-2")
+    )
+    entry = await _svc.log(
+        db_session,
+        w.alice,
+        usage(project_id=w.p.id, provider="anthropic", model="claude-fable-5-2", cost_type="api", usage_date=MARCH),
+    )
+    assert entry.cost_basis == "unpriced" and entry.price_id is None
+    mine = await _prices.create(
+        db_session,
+        PriceInput(
+            provider="anthropic",
+            model="claude-opus-5-5",
+            currency="USD",
+            effective_from=utc(2026, 10, 1),
+            prices={"input": "3", "output": "15"},
+        ),
+        actor=w.admin,
+    )
+    await db_session.commit()
+
+    first = await _prices.load_seed(db_session, actor=w.admin)
+    assert first.changed
+    await db_session.refresh(entry)
+    assert entry.cost_basis != "unpriced" and entry.price_id is not None
+    assert entry.api_equivalent == Money(Decimal("12"), "USD")  # 1M in at 8 + 100k out at 40
+
+    second = await _prices.load_seed(db_session, actor=w.admin)
+    assert not second.changed
+    assert (second.inserted, second.closed, second.rebased) == (0, 0, 0)
+
+    await db_session.refresh(mine.price)
+    assert (mine.price.source, mine.price.effective_from, mine.price.effective_to, mine.price.input) == (
+        "admin",
+        utc(2026, 10, 1),
+        None,
+        Decimal("3"),
+    )
+    assert mine.price.is_active
 
 
 async def test_recompute_prices_each_entry_at_its_own_instant(db_session: AsyncSession, w: World) -> None:

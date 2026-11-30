@@ -102,17 +102,15 @@ def test_time_log_form_opens(admin_page: Page, api_client: httpx.Client) -> None
 
 
 def test_attachment_form_opens(admin_page: Page, api_client: httpx.Client) -> None:
-    """Clicking the Attachments tab then Upload should reveal a file input.
+    """Opening the Attachments tab shows its drop zone and file input straight away.
 
-    The Attachments tab is lazy-loaded via htmx on first click, so we wait
-    for the Upload button to appear before interacting with it.
+    The tab is lazy-loaded via htmx on first click; there is no Upload toggle.
     """
     project = _create_project(api_client)
     issue = _create_issue(api_client, project["key"], "Attach test")
     admin_page.goto(f"/issue/{issue['key']}/")
     admin_page.wait_for_load_state("networkidle")
     admin_page.locator(".activity-tab", has_text="Attachments").click()
-    upload_btn = admin_page.locator("button", has_text="Upload")
-    expect(upload_btn).to_be_visible()
-    upload_btn.click()
-    expect(admin_page.locator("input[type='file']")).to_be_attached()
+    expect(admin_page.get_by_test_id("attachments-upload-zone")).to_be_visible()
+    # The comment composer has a file input of its own; this one is the tab's.
+    expect(admin_page.locator("#issue-attachments-tab input[type='file']")).to_be_attached()

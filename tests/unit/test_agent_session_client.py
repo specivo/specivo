@@ -150,3 +150,30 @@ def test_the_mcp_server_runs_the_middleware() -> None:
     from specivo.mcp.server import mcp
 
     assert any(isinstance(m, ClientInfoMiddleware) for m in mcp.middleware)
+
+
+async def test_a_tool_call_without_a_connection_is_logged_once_per_process(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import specivo.mcp.client_context as client_context
+
+    monkeypatch.setattr(client_context, "_warned_no_connection", False)
+
+    async def call_next(_ctx: Any) -> str:
+        return "ok"
+
+    def tool_call(method: str = "tools/call") -> Any:
+        ctx = _ctx(client_info=("claude-code", "2.1.0"))
+        ctx.method = method
+        ctx.protocol_version = "2026-07-28"
+        ctx.request = SimpleNamespace(headers={}, query_params={})
+        return ctx
+
+    with caplog.at_level("WARNING", logger="specivo.mcp.client_context"):
+        await ClientInfoMiddleware()(tool_call("tools/list"), call_next)
+        assert caplog.records == []
+        await ClientInfoMiddleware()(tool_call(), call_next)
+        await ClientInfoMiddleware()(tool_call(), call_next)
+    [record] = caplog.records
+    assert "claude-code 2.1.0" in record.getMessage()
+    assert "2026-07-28" in record.getMessage()

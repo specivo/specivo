@@ -1,0 +1,273 @@
+"""Topics a client may subscribe to, the grants they resolve to, and the audience rule.
+
+Client topics name things by key; the hub routes by id:
+
+=====================  ===========================  ==========================================
+Client topic           Internal topic               Subscribe requires
+=====================  ===========================  ==========================================
+``project:<KEY>``      ``project:<project id>``     a role in the project granting ``view_issues``
+``issue:<KEY-N>``      ``issue:<issue id>``         the issue is visible to the user
+(implicit)             ``user:<user id>``           being the connection's user; never subscribed
+=====================  ===========================  ==========================================
+
+Subscribing resolves a :class:`Grant` (:func:`authorise`); a stale grant is
+resolved again by id (:func:`reauthorise`), so a renamed project or a moved
+issue keeps working. Both an unknown and a hidden target are refused with
+``not_found`` at subscribe time, as the REST API answers; a grant that is lost
+later is refused with ``forbidden``.
+
+:func:`audience_allows` is the delivery rule. It is ``IssueService._visibility_clause``
+applied to an event's :class:`~specivo.realtime.events.Audience`:
+
+* the audience's project must be the grant's project;
+* admin: always;
+* ``all`` (which covers the role setting ``default``): the issue is not
+  private, or the user is its author or assignee;
+* ``own``: only the issue's author or assignee;
+* a private note additionally needs ``private_notes`` or authorship of the note.
+
+The rule is evaluated for the state after the change and, when there is one,
+for the state before; the event is delivered if either passes, so a user who
+just lost sight of an issue still gets the signal to refetch.
+
+:class:`DatabaseAuthoriser` is the hub's default authoriser; each call opens
+its own session on the global engine.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Literal, Protocol
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.exceptions import NotFoundError
+from specivo.core.utils import utcnow
+from specivo.models.issue import Issue
+from specivo.models.project import Project
+from specivo.models.user import User
+from specivo.realtime.envelope import REASON_FORBIDDEN, REASON_NOT_FOUND
+from specivo.realtime.events import TOPIC_ISSUE, TOPIC_PROJECT, Audience, issue_topic, project_topic, split_topic
+
+Visibility = Literal["all", "own"]
+TopicKind = Literal["project", "issue"]
+
+_PROJECT_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,127}$")
+_ISSUE_KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,127})-([1-9][0-9]{0,9})$")
+_MAX_INT4 = 2**31 - 1
+
+
+class TopicError(ValueError):
+    """A client topic that is not well formed."""
+
+
+@dataclass(frozen=True, slots=True)
+class TopicRef:
+    """A parsed client topic: ``kind`` and the key as the client wrote it, upper-cased."""
+
+    kind: TopicKind
+    key: str
+
+    @property
+    def name(self) -> str:
+        return f"{self.kind}:{self.key}"
+
+
+def parse_topic(raw: object) -> TopicRef:
+    """Parse ``project:<KEY>`` or ``issue:<KEY-N>``; raises :class:`TopicError` otherwise."""
+    if not isinstance(raw, str) or len(raw) > 200:
+        raise TopicError("topic must be a short string")
+    kind, sep, key = raw.partition(":")
+    if not sep:
+        raise TopicError("topic has no kind")
+    if kind == TOPIC_PROJECT and _PROJECT_KEY_RE.match(key):
+        return TopicRef("project", key.upper())
+    if kind == TOPIC_ISSUE:
+        match = _ISSUE_KEY_RE.match(key)
+        if match and int(match.group(2)) <= _MAX_INT4:
+            return TopicRef("issue", key.upper())
+    raise TopicError(f"unknown or malformed topic {raw!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class Grant:
+    """What a subscription may receive, resolved with the permission service.
+
+    ``topic`` is the internal topic the subscription routes on
+    (``project:12`` or ``issue:345``); the other fields are the grant of the
+    design: ``project_id`` (of the topic, or of the issue), ``is_admin``,
+    ``visibility`` (``all`` or ``own``), ``private_notes``
+    (``JournalService.can_view_private_notes``) and ``resolved_at``.
+    """
+
+    topic: str
+    project_id: int
+    is_admin: bool
+    visibility: Visibility
+    private_notes: bool
+    resolved_at: datetime
+
+    def is_stale(self, now: datetime, max_age_seconds: float) -> bool:
+        return (now - self.resolved_at).total_seconds() > max_age_seconds
+
+    def expired(self) -> Grant:
+        """The same grant, marked for resolution before its next delivery."""
+        return replace(self, resolved_at=datetime.min.replace(tzinfo=self.resolved_at.tzinfo))
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    """A subscribe that is refused, or a grant that is lost: ``not_found`` or ``forbidden``."""
+
+    reason: str
+
+
+def _visible(user_id: int, visibility: Visibility, is_private: bool, user_ids: tuple[int, ...]) -> bool:
+    own = user_id in user_ids
+    if visibility == "all":
+        return not is_private or own
+    return own
+
+
+def audience_allows(grant: Grant, user_id: int, audience: Audience | None) -> bool:
+    """Whether the holder of *grant* (user *user_id*) may receive an event with *audience*."""
+    if audience is None:
+        return True
+    if audience.project_id != grant.project_id:
+        return False
+    if grant.is_admin:
+        return True
+    if audience.private_note and not (grant.private_notes or audience.note_author_id == user_id):
+        return False
+    if _visible(user_id, grant.visibility, audience.is_private, audience.user_ids):
+        return True
+    if audience.was_private is None and audience.was_user_ids is None:
+        return False
+    was_private = audience.is_private if audience.was_private is None else audience.was_private
+    was_user_ids = audience.user_ids if audience.was_user_ids is None else audience.was_user_ids
+    return _visible(user_id, grant.visibility, was_private, was_user_ids)
+
+
+# ---------------------------------------------------------------------------
+# Authorisers
+# ---------------------------------------------------------------------------
+
+
+async def _active_user(session: AsyncSession, user_id: int) -> User | None:
+    user = await session.get(User, user_id)
+    if user is None or user.status != "active" or user.is_anonymous:
+        return None
+    return user
+
+
+async def _grant_for(session: AsyncSession, user: User, project: Project, topic: str) -> Grant | None:
+    """The grant of *user* on *project*, or None without ``view_issues``."""
+    from specivo.services.issue_service import IssueService
+    from specivo.services.journal_service import JournalService
+
+    if user.is_admin:
+        visibility: Visibility = "all"
+    else:
+        best = await IssueService()._get_best_visibility(session, user, project)
+        if best is None:
+            return None
+        visibility = "own" if best == "own" else "all"
+    private_notes = await JournalService().can_view_private_notes(session, user, project.id)
+    return Grant(
+        topic=topic,
+        project_id=project.id,
+        is_admin=user.is_admin,
+        visibility=visibility,
+        private_notes=private_notes,
+        resolved_at=utcnow(),
+    )
+
+
+async def _issue_grant(session: AsyncSession, user: User, issue: Issue) -> Grant | None:
+    from specivo.services.issue_service import IssueService
+
+    if not await IssueService().is_visible(session, issue, user):
+        return None
+    project = await session.get(Project, issue.project_id)
+    if project is None:
+        return None
+    return await _grant_for(session, user, project, issue_topic(issue.id))
+
+
+async def authorise(session: AsyncSession, user_id: int, ref: TopicRef) -> Grant | Refusal:
+    """Resolve a client topic for *user_id*; unknown and hidden targets are both ``not_found``."""
+    from specivo.services.issue_service import IssueService
+    from specivo.services.project_service import ProjectService
+
+    user = await _active_user(session, user_id)
+    if user is None:
+        return Refusal(REASON_NOT_FOUND)
+    grant: Grant | None
+    try:
+        if ref.kind == TOPIC_PROJECT:
+            project = await ProjectService().get_by_key(session, ref.key)
+            grant = await _grant_for(session, user, project, project_topic(project.id))
+        else:
+            issue = await IssueService().get_by_display_key(session, ref.key, user)
+            grant = await _issue_grant(session, user, issue)
+    except NotFoundError:
+        return Refusal(REASON_NOT_FOUND)
+    return grant if grant is not None else Refusal(REASON_NOT_FOUND)
+
+
+async def reauthorise(session: AsyncSession, user_id: int, grant: Grant) -> Grant | Refusal:
+    """Resolve *grant* again by id; a target that is gone or hidden now is ``forbidden``."""
+    parsed = split_topic(grant.topic)
+    user = await _active_user(session, user_id)
+    if parsed is None or user is None:
+        return Refusal(REASON_FORBIDDEN)
+    kind, target_id = parsed
+    fresh: Grant | None = None
+    if kind == TOPIC_PROJECT:
+        project = await session.get(Project, target_id)
+        if project is not None:
+            fresh = await _grant_for(session, user, project, grant.topic)
+    elif kind == TOPIC_ISSUE:
+        issue = await session.get(Issue, target_id)
+        if issue is not None:
+            fresh = await _issue_grant(session, user, issue)
+    return fresh if fresh is not None else Refusal(REASON_FORBIDDEN)
+
+
+class Authoriser(Protocol):
+    """What the hub calls to resolve grants."""
+
+    async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal: ...
+
+    async def reauthorise(self, user_id: int, grant: Grant) -> Grant | Refusal: ...
+
+
+class DatabaseAuthoriser:
+    """Resolves grants in a short session of its own.
+
+    *open_session* returns an async context manager yielding a session; by
+    default a session from ``get_session_factory()`` on the global engine. The
+    WebSocket route passes one that honours the ``get_db`` override, so tests
+    see their own uncommitted rows.
+    """
+
+    def __init__(self, open_session: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None) -> None:
+        self._open_session = open_session or _factory_session
+
+    async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:
+        async with self._open_session() as session:
+            return await authorise(session, user_id, ref)
+
+    async def reauthorise(self, user_id: int, grant: Grant) -> Grant | Refusal:
+        async with self._open_session() as session:
+            return await reauthorise(session, user_id, grant)
+
+
+def _factory_session() -> AbstractAsyncContextManager[AsyncSession]:
+    from specivo.core.database import get_session_factory
+
+    return get_session_factory()()

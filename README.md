@@ -83,6 +83,7 @@ Specivo fixes this by letting agents work inside the tracker, not outside it. Us
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)   # unique secrets, in .env
 docker compose up -d
 ```
 
@@ -95,7 +96,11 @@ docker compose exec api python -m specivo.cli.admin create \
 
 Open http://localhost:9933 and sign in.
 
-For production, copy `.env.example` to `.env` and set a real `SECRET_KEY`.
+`docker compose` refuses to start until `.env` holds a `SECRET_KEY`, a `POSTGRES_PASSWORD` and a
+`VALKEY_PASSWORD`: there are no built-in defaults for them. Keep the key: it signs sign-in tokens and
+encrypts stored secrets, so a new one signs everyone out and makes them unreadable. For the
+other settings, copy the ones you need from `.env.example` into `.env`, or run `make configure`, which
+asks for them and writes the whole file.
 
 To track AI usage, install the reporter on each developer machine
 ([ai-usage-reporter](https://github.com/specivo/ai-usage-reporter)), point it at your Specivo with
@@ -112,7 +117,7 @@ Step-by-step self-hosting guide: [Self-host Specivo with Docker](https://specivo
 
 **AI usage and spend** — what each person, project and feature costs in AI, from Claude Code, Codex, Gemini CLI, OpenCode and Hermes Agent, with subscriptions, team seats and API keys, billing accounts that record who pays (the company or the employee), a drill-down from company to session, charts, CSV, REST API and MCP access. See [above](#ai-usage-and-spend-tracking).
 
-**Issues** — hierarchy up to 16 levels (nested set), workflow engine, time tracking, versions, relations (9 types), watchers, bulk operations, custom metadata schemas.
+**Issues** — hierarchy up to 10 levels (nested set), workflow engine, time tracking, versions, relations (9 types), watchers, bulk operations, custom metadata schemas.
 
 **Wiki** — Markdown, full version history, page hierarchy, one-click revert. Every edit tracked. Cross-linked with issues.
 
@@ -150,8 +155,8 @@ For any other system, [migration-sdk](https://github.com/specivo/migration-sdk) 
 
 ## Tech
 
-- Python 3.12, FastAPI, SQLAlchemy 2.0 async, Pydantic V2
-- PostgreSQL 18 with ltree and pgvector, Redis
+- Python 3.14, FastAPI, SQLAlchemy 2.0 async, Pydantic V2
+- PostgreSQL 18 with ltree and pgvector, Valkey (Redis protocol)
 - Celery for background jobs
 - Jinja2, Alpine.js, htmx on the frontend
 

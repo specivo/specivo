@@ -109,3 +109,9 @@
   .sp-aiu-s-actions { grid-area: actions; text-align: right !important; }
   .sp-drill .sp-aiu-s-table td:empty { display: block; }
 }
+
+/* Six tiles with the measured agent time (wall clock, agent time): three a row, two on phones. */
+.sp-drill-kpis.sp-aiu-issue-kpis--agent { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 720px) {
+  .sp-drill-kpis.sp-aiu-issue-kpis--agent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

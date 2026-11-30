@@ -457,12 +457,26 @@ async def test_dashboard_agent_activity_leaves_out_hidden_issues(
 # ---------------------------------------------------------------------------
 
 
-async def _agent_session(db: AsyncSession, user: User, issue: Issue | None) -> AgentSession:
+async def _agent_session(db: AsyncSession, user: User, issue: Issue | None) -> int:
+    """A connection window that marked *issue*, and its "connection only" session: returns the session's id."""
+    from specivo.core.utils import utcnow
+    from specivo.models.agent_work_session import AgentSessionMark
+    from specivo.services.agent_work_session_service import AgentWorkSessionService
+
     _key, _raw = await ApiKeyService().create_key(session=db, user_id=user.id, name=f"{user.login}-s")
     session = AgentSession(api_key_id=_key.id, user_id=user.id, issue_id=issue.id if issue else None)
     db.add(session)
+    await db.flush()
+    if issue is not None:
+        now = utcnow()
+        db.add(
+            AgentSessionMark(agent_session_id=session.id, issue_id=issue.id, first_marked_at=now, last_marked_at=now)
+        )
+        await db.flush()
+    row = await AgentWorkSessionService().rebuild_window(db, session.id)
     await db.commit()
-    return session
+    assert row is not None
+    return row.id
 
 
 async def test_agent_sessions_list_only_the_projects_visible_sessions(
@@ -479,16 +493,17 @@ async def test_agent_sessions_list_only_the_projects_visible_sessions(
         resp = await client.get(f"/api/v1/projects/{w.p.key}/agent-sessions/", headers=await _bearer(client, user))
         assert resp.status_code == 200, resp.text
         return {item["id"] for item in resp.json()["items"]} & {
-            on_public.id,
-            on_private.id,
-            on_other_project.id,
-            no_issue.id,
-            stranger.id,
+            on_public,
+            on_private,
+            on_other_project,
+            no_issue,
+            stranger,
         }
 
-    assert await listed(w.reporter) == {on_public.id, no_issue.id}
-    assert await listed(w.outsider) == {on_public.id, no_issue.id}
-    assert await listed(w.manager) == {on_public.id, on_private.id, no_issue.id}
+    # A session is listed by its issue links: one linked to nothing is listed nowhere.
+    assert await listed(w.reporter) == {on_public}
+    assert await listed(w.outsider) == {on_public}
+    assert await listed(w.manager) == {on_public, on_private}
 
 
 # ---------------------------------------------------------------------------

@@ -238,11 +238,11 @@ Things to know:
 - **The `celery-embeddings` worker must be running for semantic indexing.** The standard Compose
   file starts it. Without it, keyword search still finds everything, but new and edited content
   waits for the worker (or the backfill below) before semantic search finds it. The queued jobs are
-  kept in Redis and run when the worker comes back.
+  kept in Valkey and run when the worker comes back.
 - **Without the model files nothing is queued.** Chunks are still written, so keyword search is
   complete. When you add the files later, run the backfill once to embed what was written in the
   meantime. The embedding worker logs at startup whether semantic indexing is on.
-- If Redis cannot be reached when a change is saved, the change is still saved and keyword-searchable;
+- If Valkey cannot be reached when a change is saved, the change is still saved and keyword-searchable;
   the `api` logs a warning, and the backfill embeds the content later.
 - Indexing problems are logged at warning level, with the kind of content and its id. They never make
   the save itself fail.

@@ -28,10 +28,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, exists, func, or_, select, true
+from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select, true
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -39,6 +39,7 @@ from sqlalchemy.orm import aliased, selectinload
 from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
+from specivo.models.agent_work_session import ROLE_WORKED, AgentWorkSession, AgentWorkSessionIssue
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus
@@ -46,16 +47,17 @@ from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
 from specivo.models.repository import IssueCommitLink, RepositoryCommit
-from specivo.models.time_entry import ActiveTimer, TimeEntry
+from specivo.models.time_entry import AGENT_TIME_ENTRY_SOURCES, ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
+from specivo.services.agent_session_service import CLIENT_KIND_AGENT
 from specivo.services.ai_spend_report_service import AiSpendReportService, SpendReport
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, entry_visibility_projects, projects_granting
 from specivo.services.project_service import ProjectService
-from specivo.services.time_entry_service import TimeEntryService
+from specivo.services.time_entry_service import TimeEntryService, agent_logged_clause, split_hours_columns
 
 #: Spend periods of the dashboard switch: today, the last seven days, the running month (UTC days).
 SPEND_PERIODS: tuple[str, ...] = ("today", "7d", "month")
@@ -235,6 +237,7 @@ async def issue_flags(
                 select(AgentSession.issue_id)
                 .where(
                     AgentSession.issue_id.in_(ids),
+                    AgentSession.client_kind == CLIENT_KIND_AGENT,
                     AgentSession.ended_at.is_(None),
                     AgentSession.last_activity_at >= cutoff,
                 )
@@ -268,12 +271,15 @@ class ActiveSessionView:
     is_service_account: bool
     client_name: str | None
     client_version: str | None
-    started_at: datetime
-    last_activity_at: datetime
+    #: First and last work the viewer may see (the visible links of the tree); ``None`` without any.
+    started_at: datetime | None
+    last_activity_at: datetime | None
     issue_key: str | None = None
     issue_subject: str | None = None
     status_name: str | None = None
     timer_started_at: datetime | None = None
+    #: Visible subagents (rows below the parent) of the session.
+    subagents: int = 0
 
     @property
     def timer_elapsed(self) -> str | None:
@@ -298,93 +304,181 @@ def _agent_accounts(scope: DashboardScope) -> Any:
     return select(User.id).where(User.is_service_account.is_(True), member)
 
 
-def _sessions_visible(scope: DashboardScope) -> list[ColumnElement[bool]]:
-    """The sessions the viewer may see on the dashboard.
+def _link_visible(scope: DashboardScope, link: Any = AgentWorkSessionIssue) -> ColumnElement[bool]:
+    """A link of the read model the viewer may see: in a project they reach, to an issue they may see (or none).
 
-    Administrators see every session. Everyone else sees their own account's
-    sessions, and the sessions of the agents (service accounts) of the
-    projects they can reach, a session tied to an issue only when they can
-    see that issue, so nothing about hidden issues or other projects shows.
+    *link* is ``AgentWorkSessionIssue`` or an alias of it.
+    """
+    if scope.is_admin:
+        return true()
+    return and_(
+        link.project_id.in_(scope.project_ids),
+        or_(link.issue_id.is_(None), link.issue_id.in_(scope.visible_issue_ids())),
+    )
+
+
+def _active_view(
+    scope: DashboardScope,
+    row: AgentWorkSession,
+    login: str,
+    display_name: str | None,
+    is_sa: bool,
+    children: int | None,
+    has_own_link: bool,
+    first_seen: datetime | None,
+    last_seen: datetime | None,
+) -> ActiveSessionView:
+    """One active session as the dashboard shows it, under the session page's rules.
+
+    A root the viewer sees only for its visible members (a stub: no visible
+    link of its own) shows nothing of its own: no client, version or tool
+    (``agent_work_session_reads.own_fields``). The times shown are the first
+    and last evidence of the tree's visible links, never the row's own
+    columns, which include hidden work; an administrator falls back to the
+    row's times when the tree has no link.
+    """
+    from specivo.services.agent_work_session_reads import own_fields
+
+    # As on the session page, owning the session is no exemption: only an administrator sees every link.
+    sees_all = scope.is_admin
+    own = own_fields(row, stub=not (has_own_link or sees_all))
+    started, last = first_seen, last_seen
+    if sees_all and (started is None or last is None):
+        started, last = row.started_at, row.tree_last_activity_at
+    return ActiveSessionView(
+        id=row.id,
+        user_id=row.user_id,
+        account=login if is_sa else (display_name or login),
+        is_service_account=bool(is_sa),
+        client_name=own.client_name or own.tool_slug,
+        client_version=own.client_version if own.client_name else None,
+        started_at=started,
+        last_activity_at=last,
+        subagents=int(children or 0),
+    )
+
+
+def _trees_visible(scope: DashboardScope, root: Any) -> list[ColumnElement[bool]]:
+    """The session trees the viewer may see on the dashboard.
+
+    Administrators see every tree. Everyone else sees their own account's
+    trees, and the trees of the agents (service accounts) of the projects
+    they can reach that have a link to an issue they may see (or a
+    project-level link) there, so nothing about hidden issues or other
+    projects shows. A tree linked to nothing is listed nowhere.
     """
     if scope.is_admin:
         return []
     if not scope.project_ids:
-        return [AgentSession.user_id == scope.user.id]
-    agent_session = and_(
-        AgentSession.user_id.in_(_agent_accounts(scope)),
-        or_(AgentSession.issue_id.is_(None), AgentSession.issue_id.in_(scope.visible_issue_ids())),
-    )
-    return [or_(AgentSession.user_id == scope.user.id, agent_session)]
+        return [root.user_id == scope.user.id]
+    linked = exists().where(AgentWorkSessionIssue.root_id == root.id, _link_visible(scope))
+    return [or_(root.user_id == scope.user.id, and_(root.user_id.in_(_agent_accounts(scope)), linked))]
 
 
 async def active_sessions(
     session: AsyncSession, scope: DashboardScope, *, limit: int = SESSIONS_LIMIT
 ) -> tuple[list[ActiveSessionView], int]:
-    """The agent sessions active now that the viewer may see, and their count.
+    """The agent sessions active now that the viewer may see (parents, with their subagents), and their count.
 
-    Active: not ended, and last active within the session timeout.
-
-    Newest activity first. A session's running timer is its account's timer
-    when it runs on the session's issue.
+    A parent of the agent sessions read model is active when it has not
+    ended and a member of its tree was active within the session timeout.
+    API client windows are never in the read model. Newest activity first.
+    A session's issue is the most recently worked issue of its tree the
+    viewer may see; its running timer is its account's timer on that issue.
     """
     cutoff = utcnow() - timedelta(seconds=get_settings().agent_session_timeout)
-    conditions = [AgentSession.ended_at.is_(None), AgentSession.last_activity_at >= cutoff, *_sessions_visible(scope)]
-    total = (await session.execute(select(func.count()).select_from(AgentSession).where(*conditions))).scalar_one()
+    root = AgentWorkSession
+    conditions = [
+        root.id == root.root_id,
+        root.ended_at.is_(None),
+        root.tree_last_activity_at >= cutoff,
+        *_trees_visible(scope, root),
+    ]
+    total = (await session.execute(select(func.count()).select_from(root).where(*conditions))).scalar_one()
     if not total:
         return [], 0
+    member = aliased(AgentWorkSession, name="dash_member")
+    visible_children = (
+        select(func.count())
+        .select_from(member)
+        .where(
+            member.root_id == root.id,
+            member.id != root.id,
+            exists().where(AgentWorkSessionIssue.work_session_id == member.id, _link_visible(scope)),
+        )
+        .scalar_subquery()
+    )
+    tree_links = aliased(AgentWorkSessionIssue, name="dash_tree_link")
+    tree_visible = [tree_links.root_id == root.id, _link_visible(scope, tree_links)]
+    first_seen = select(func.min(tree_links.first_at)).where(*tree_visible).scalar_subquery()
+    last_seen = select(func.max(tree_links.last_at)).where(*tree_visible).scalar_subquery()
+    own_link = exists().where(AgentWorkSessionIssue.work_session_id == root.id, _link_visible(scope)).label("own_link")
     rows = (
         await session.execute(
-            select(AgentSession, User.login, User.display_name, User.is_service_account)
-            .join(User, User.id == AgentSession.user_id)
+            select(
+                root,
+                User.login,
+                User.display_name,
+                User.is_service_account,
+                visible_children,
+                own_link,
+                first_seen,
+                last_seen,
+            )
+            .join(User, User.id == root.user_id)
             .where(*conditions)
-            .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
+            .order_by(root.tree_last_activity_at.desc(), root.id.desc())
             .limit(limit)
         )
     ).all()
     views = [
-        ActiveSessionView(
-            id=s.id,
-            user_id=s.user_id,
-            account=login if is_sa else (display_name or login),
-            is_service_account=bool(is_sa),
-            client_name=s.client_name,
-            client_version=s.client_version,
-            started_at=s.started_at,
-            last_activity_at=s.last_activity_at,
-        )
-        for s, login, display_name, is_sa in rows
+        _active_view(scope, s, login, display_name, is_sa, children, has_own, first, last)
+        for s, login, display_name, is_sa, children, has_own, first, last in rows
     ]
-    issue_of = {s.id: s.issue_id for s, *_rest in rows if s.issue_id is not None}
-    if issue_of:
-        issue_rows = (
-            await session.execute(
-                select(Issue.id, Issue.project_key, Issue.sequence_number, Issue.subject, IssueStatus.name)
-                .join(IssueStatus, IssueStatus.id == Issue.status_id)
-                # An issue the viewer can no longer see is left off their session.
-                .where(Issue.id.in_(set(issue_of.values())), Issue.id.in_(scope.visible_issue_ids()))
+    issue_rows = (
+        await session.execute(
+            select(
+                AgentWorkSessionIssue.root_id,
+                Issue.id,
+                Issue.project_key,
+                Issue.sequence_number,
+                Issue.subject,
+                IssueStatus.name,
             )
-        ).all()
-        issues = {r[0]: r for r in issue_rows}
-        timers = {
-            (t.user_id, t.issue_id): t.started_at
-            for t in (
-                await session.execute(
-                    select(ActiveTimer).where(
-                        ActiveTimer.user_id.in_({v.user_id for v in views}),
-                        ActiveTimer.issue_id.in_(set(issue_of.values())),
-                    )
+            .join(Issue, Issue.id == AgentWorkSessionIssue.issue_id)
+            .join(IssueStatus, IssueStatus.id == Issue.status_id)
+            .where(
+                AgentWorkSessionIssue.root_id.in_([v.id for v in views]),
+                AgentWorkSessionIssue.role == ROLE_WORKED,
+                # An issue the viewer can no longer see is left off their session.
+                Issue.id.in_(scope.visible_issue_ids()),
+            )
+            .order_by(AgentWorkSessionIssue.root_id, AgentWorkSessionIssue.last_at.desc(), Issue.id.desc())
+            .ext(distinct_on(AgentWorkSessionIssue.root_id))
+        )
+    ).all()
+    issues = {r[0]: r for r in issue_rows}
+    if not issues:
+        return views, int(total)
+    timers = {
+        (t.user_id, t.issue_id): t.started_at
+        for t in (
+            await session.execute(
+                select(ActiveTimer).where(
+                    ActiveTimer.user_id.in_({v.user_id for v in views}),
+                    ActiveTimer.issue_id.in_({r[1] for r in issue_rows}),
                 )
-            ).scalars()
-        }
-        for view in views:
-            issue_id = issue_of.get(view.id)
-            row = issues.get(issue_id) if issue_id is not None else None
-            if row is None:
-                continue
-            view.issue_key = f"{row[1]}-{row[2]}"
-            view.issue_subject = row[3]
-            view.status_name = row[4]
-            view.timer_started_at = timers.get((view.user_id, issue_id))
+            )
+        ).scalars()
+    }
+    for view in views:
+        row = issues.get(view.id)
+        if row is None:
+            continue
+        view.issue_key = f"{row[2]}-{row[3]}"
+        view.issue_subject = row[4]
+        view.status_name = row[5]
+        view.timer_started_at = timers.get((view.user_id, row[1]))
     return views, int(total)
 
 
@@ -468,8 +562,19 @@ class SpendSummary:
     date_to: date
     by_project: SpendReport
     by_model: SpendReport
+    #: Measured agent time (summed) plus the agent-logged estimates that count (see :func:`agent_hours`).
     agent_hours: Decimal = Decimal(0)
     people_hours: Decimal = Decimal(0)
+    #: Whether some of ``agent_hours`` is measured, and whether some is estimated (hand-logged by agents).
+    agent_measured: bool = False
+    agent_estimated: bool = False
+
+    @property
+    def agent_basis(self) -> str:
+        """``measured``, ``partly_estimated``, ``estimated``, or ``""`` when there are no agent hours."""
+        if self.agent_measured:
+            return "partly_estimated" if self.agent_estimated else "measured"
+        return "estimated" if self.agent_estimated else ""
 
     @property
     def totals(self) -> Any:
@@ -488,44 +593,95 @@ async def spend_summary(
     """
     first, last = period_range(period, today)
     reports = AiSpendReportService()
-    common: dict[str, Any] = {"project": None, "projects": projects, "date_from": first, "date_to": last}
+    common: dict[str, Any] = {
+        "project": None,
+        "projects": projects,
+        "date_from": first,
+        "date_to": last,
+        "with_agent_time": False,
+    }
     by_project = await reports.report(session, scope.user, group_by=("project",), **common)
     by_model = await reports.report(session, scope.user, group_by=("model",), **common)
     hours_ids = scope.project_ids if projects is None else {p.id for p in projects}
-    agent_hours, people_hours = await logged_hours(session, scope, first, last, hours_ids)
+    _logged, people_hours = await logged_hours(session, scope, first, last, hours_ids)
+    agent = await agent_hours(session, scope, first, last, projects, hours_ids)
     return SpendSummary(
         period=period,
         date_from=first,
         date_to=last,
         by_project=by_project,
         by_model=by_model,
-        agent_hours=agent_hours,
+        agent_hours=agent.hours,
         people_hours=people_hours,
+        agent_measured=agent.measured,
+        agent_estimated=agent.estimated,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class AgentHours:
+    """The dashboard's agent hours: measured agent time plus the estimates that count."""
+
+    hours: Decimal = Decimal(0)
+    measured: bool = False
+    estimated: bool = False
+
+
+async def agent_hours(
+    session: AsyncSession,
+    scope: DashboardScope,
+    first: date,
+    last: date,
+    projects: list[Project] | None,
+    project_ids: set[int],
+) -> AgentHours:
+    """Agent hours from *first* to *last*: measured agent time, plus agent-logged time where nothing is measured.
+
+    Measured: the summed active time (``AgentTimeService``) of the AI usage
+    entries the spend block reports (*projects*, None for the instance, with
+    the report's visibility). Estimates: agent-logged time entries
+    (``agent_logged_clause``) in *project_ids* the viewer may read, counted
+    only on issues without measured time in the range, and those without an
+    issue only when their project has none in the range. Never both for one
+    issue, so nothing is counted twice.
+    """
+    from specivo.services.agent_time_service import AgentTimeService
+
+    times = AgentTimeService()
+    usage = await AiSpendReportService().report_conditions(
+        session, scope.user, project=None, projects=projects, date_from=first, date_to=last
+    )
+    measured = await times.totals(session, usage, wall=False)
+    counted = Decimal(0)
+    if project_ids:
+        entries: list[Any] = [TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids)]
+        visible = await TimeEntryService().visible_entries_clause_any(session, scope.user)
+        if visible is not None:
+            entries.append(visible)
+        _estimate, counted = await times.estimate_where_unmeasured(session, entries, usage)
+    hours = (Decimal(measured.active_seconds) / 3600 + counted).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return AgentHours(hours=hours, measured=measured.measured, estimated=counted > 0)
 
 
 async def logged_hours(
     session: AsyncSession, scope: DashboardScope, first: date, last: date, project_ids: set[int]
 ) -> tuple[Decimal, Decimal]:
-    """Hours logged in *project_ids* from *first* to *last* the viewer may see: ``(service accounts, people)``.
+    """Hours logged in *project_ids* from *first* to *last* the viewer may see: ``(agents, people)``.
 
-    Time entries do not record the API key they came through, so agent time
-    is the time of service accounts; time a person's agent logged under the
-    person's own account counts as the person's.
+    Agents' hours are the agent-logged entries (``agent_logged_clause``: over
+    MCP or REST with an API key, or by a service account); people's hours are
+    the rest, so time an agent logged under a person's account no longer
+    counts as the person's.
     """
     if not project_ids:
         return Decimal(0), Decimal(0)
-    stmt = (
-        select(User.is_service_account, func.coalesce(func.sum(TimeEntry.hours), 0))
-        .join(User, User.id == TimeEntry.user_id)
-        .where(TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids))
-        .group_by(User.is_service_account)
-    )
+    people, agents = split_hours_columns()
+    stmt = select(agents, people).where(TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids))
     visible = await TimeEntryService().visible_entries_clause_any(session, scope.user)
     if visible is not None:
         stmt = stmt.where(visible)
-    hours = {bool(sa): Decimal(total) for sa, total in (await session.execute(stmt)).all()}
-    return hours.get(True, Decimal(0)), hours.get(False, Decimal(0))
+    agent_hours, people_hours = (await session.execute(stmt)).one()
+    return Decimal(agent_hours), Decimal(people_hours)
 
 
 # ---------------------------------------------------------------------------
@@ -545,6 +701,8 @@ class ActivityEvent:
     text: str = ""
     hours: Decimal = Decimal(0)
     activity: str = ""
+    #: Written through an API key or MCP even when the key is gone (a time entry's ``source``).
+    via_agent: bool = False
 
 
 @dataclass
@@ -586,12 +744,22 @@ def _actor_filter(who: str, is_sa: Any, via_key: Any | None) -> list[ColumnEleme
     return []
 
 
+def _time_actor_filter(who: str) -> list[ColumnElement[bool]]:
+    """``_actor_filter`` for time entries: an agent's entry is an agent-logged one (``agent_logged_clause``)."""
+    if who == "agents":
+        return [agent_logged_clause()]
+    if who == "people":
+        return [not_(agent_logged_clause())]
+    return []
+
+
 async def activity_groups(
     session: AsyncSession,
     scope: DashboardScope,
     who: str = "all",
     *,
     groups_limit: int = ACTIVITY_GROUPS_LIMIT,
+    actor_id: int | None = None,
 ) -> list[ActivityGroup]:
     """The newest activity the viewer may see, consecutive events by one actor on one target folded into a group.
 
@@ -600,23 +768,24 @@ async def activity_groups(
     agent's when its account is a service account or it came through an API
     key (journals record the key). Each source is read up to
     :data:`ACTIVITY_SOURCE_LIMIT` rows; the merged feed keeps the newest
-    :data:`ACTIVITY_EVENTS_LIMIT` events.
+    :data:`ACTIVITY_EVENTS_LIMIT` events. With *actor_id* only that account's events
+    are read (what the viewer may see of them).
     """
     if not scope.project_ids:
         return []
     who = who if who in ACTIVITY_FILTERS else "all"
     visible_issues = scope.visible_issue_ids()
-    events = await _journal_events(session, scope, who, visible_issues)
-    events += await _time_events(session, scope, who, visible_issues)
-    events += await _created_events(session, who, visible_issues)
-    events += await _commit_events(session, who, visible_issues)
+    events = await _journal_events(session, scope, who, visible_issues, actor_id)
+    events += await _time_events(session, scope, who, visible_issues, actor_id)
+    events += await _created_events(session, who, visible_issues, actor_id)
+    events += await _commit_events(session, who, visible_issues, actor_id)
     events.sort(key=lambda e: e.ts, reverse=True)
     events = events[:ACTIVITY_EVENTS_LIMIT]
     return await _fold(session, scope, events, groups_limit)
 
 
 async def _journal_events(
-    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any
+    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any, actor_id: int | None = None
 ) -> list[ActivityEvent]:
     """Issue changes and comments, and wiki edits."""
     journal_stmt = (
@@ -630,6 +799,7 @@ async def _journal_events(
                 and_(Journal.wiki_page_id.is_not(None), Journal.project_id.in_(scope.wiki_project_ids or {0})),
             ),
             *_actor_filter(who, User.is_service_account, Journal.api_key_id),
+            *([Journal.user_id == actor_id] if actor_id is not None else []),
         )
         .order_by(Journal.created_at.desc(), Journal.id.desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
@@ -676,7 +846,7 @@ def _journal_to_events(j: Journal, finished: dict[str, str], status_names: dict[
 
 
 async def _time_events(
-    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any
+    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any, actor_id: int | None = None
 ) -> list[ActivityEvent]:
     """Time logged on visible issues, as far as the viewer may see time entries."""
     te_stmt = (
@@ -686,7 +856,8 @@ async def _time_events(
         .where(
             TimeEntry.project_id.in_(scope.project_ids),
             TimeEntry.issue_id.in_(visible_issues),
-            *_actor_filter(who, User.is_service_account, None),
+            *_time_actor_filter(who),
+            *([TimeEntry.user_id == actor_id] if actor_id is not None else []),
         )
         .order_by(TimeEntry.created_at.desc(), TimeEntry.id.desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
@@ -699,7 +870,8 @@ async def _time_events(
             ts=te.created_at,
             kind="time",
             user_id=te.user_id,
-            via_key=None,
+            via_key=te.api_key_id,
+            via_agent=te.source in AGENT_TIME_ENTRY_SOURCES,
             target=("issue", te.issue_id or 0),
             hours=Decimal(te.hours),
             activity=te.activity.name if te.activity else "",
@@ -708,12 +880,18 @@ async def _time_events(
     ]
 
 
-async def _created_events(session: AsyncSession, who: str, visible_issues: Any) -> list[ActivityEvent]:
+async def _created_events(
+    session: AsyncSession, who: str, visible_issues: Any, actor_id: int | None = None
+) -> list[ActivityEvent]:
     """Issues created."""
     created_stmt = (
         select(Issue.id, Issue.author_id, Issue.created_at)
         .join(User, User.id == Issue.author_id)
-        .where(Issue.id.in_(visible_issues), *_actor_filter(who, User.is_service_account, None))
+        .where(
+            Issue.id.in_(visible_issues),
+            *_actor_filter(who, User.is_service_account, None),
+            *([Issue.author_id == actor_id] if actor_id is not None else []),
+        )
         .order_by(Issue.created_at.desc(), Issue.id.desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
     )
@@ -723,7 +901,9 @@ async def _created_events(session: AsyncSession, who: str, visible_issues: Any) 
     ]
 
 
-async def _commit_events(session: AsyncSession, who: str, visible_issues: Any) -> list[ActivityEvent]:
+async def _commit_events(
+    session: AsyncSession, who: str, visible_issues: Any, actor_id: int | None = None
+) -> list[ActivityEvent]:
     """Commits linked to issues, by the account their author was matched to."""
     commit_stmt = (
         select(
@@ -735,7 +915,11 @@ async def _commit_events(session: AsyncSession, who: str, visible_issues: Any) -
         )
         .join(RepositoryCommit, RepositoryCommit.id == IssueCommitLink.commit_id)
         .join(User, User.id == RepositoryCommit.matched_user_id)
-        .where(IssueCommitLink.issue_id.in_(visible_issues), *_actor_filter(who, User.is_service_account, None))
+        .where(
+            IssueCommitLink.issue_id.in_(visible_issues),
+            *_actor_filter(who, User.is_service_account, None),
+            *([RepositoryCommit.matched_user_id == actor_id] if actor_id is not None else []),
+        )
         .order_by(func.coalesce(RepositoryCommit.committed_at, RepositoryCommit.created_at).desc())
         .limit(ACTIVITY_SOURCE_LIMIT)
     )
@@ -819,7 +1003,7 @@ def _runs(events: list[ActivityEvent], groups_limit: int) -> list[_Run]:
     """Consecutive events with one (user, keyed or not, target), at most *groups_limit* runs."""
     runs: list[_Run] = []
     for event in events:
-        key = (event.user_id, event.via_key is not None, event.target)
+        key = (event.user_id, event.via_key is not None or event.via_agent, event.target)
         if runs and runs[-1][0] == key:
             runs[-1][1].append(event)
         elif len(runs) < groups_limit:
@@ -903,6 +1087,7 @@ __all__ = [
     "attention_counts",
     "issue_flags",
     "load_scope",
+    "agent_hours",
     "logged_hours",
     "my_open_issues",
     "period_range",

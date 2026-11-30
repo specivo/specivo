@@ -107,6 +107,8 @@ _IDEMPOTENT = (
     "specivo_ai_usage",
     # Ops set, get: setting (or clearing) the same external id, parent and issue again changes nothing.
     "specivo_agent_session",
+    # Ops list, count, read, done, read_all: marking read or done again changes nothing more.
+    "specivo_notifications",
 )
 
 # Writes that add something or apply a relative change each time they run.

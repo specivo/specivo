@@ -33,6 +33,8 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-11-24 — recorded AI spend budgets, the viewer-less budget report and the once-per-month alert rule (§4), and the budget audit events (§18).
 **Revised:** 2026-11-25 — recorded the lean MCP tool listing and MCP toolsets (§4).
 **Revised:** 2026-11-25 — recorded short MCP tool descriptions with the full help on demand (§4).
+**Revised:** 2026-11-28 — recorded the REST request audit for API keys and tokens, and its place in the middleware stack (§8, §18).
+**Revised:** 2026-11-28 — recorded that ingest pushes open no agent session, that MCP and REST calls never share a window, and the window's `client_kind` (§4).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -379,6 +381,16 @@ their signatures, and both writes run in a savepoint so a failure never fails th
 range longest (ties: most recently active); it is an attribution hint, so callers still check they may log there.
 The id of the API key that authenticated a tool call is published the same way (`mcp_api_key_id_var`), for tools
 that record their reporting key (`specivo_log_ai_usage`).
+The current window is looked up by API key, connection and `client_type`, so an MCP tool call without a transport
+session id (a client on the single-exchange protocol revision 2026-07-28 sends no `Mcp-Session-Id`) gets an `mcp` row
+of its own per key and never joins the key's REST row. The ingest endpoints (`api_audit.INGEST_ROUTES`, push and
+discovery `GET`) open no window at all. A window also has a `client_kind`: `agent` for MCP and webhook windows and
+for REST windows with an agent identity (`X-Agent-Session-Id`, or a client name starting with a known AI tool slug or
+`hermes`, `classify_client_kind`), else `api` (curl, scripts, CI). It is set at creation and only raised to `agent`
+(a later client session id), never lowered. `api` windows are left out of the agent session lists (`_project_conditions`),
+the Agents tab, the dashboard and `issue_for`; `list_api_clients` lists them for `manage_project` (the list's
+`kind=api`), as a project's when they have an audit row there (a write; reads are summed without a project), with the
+calls, first and last use of those rows only. Time entries and audit rows keep their `agent_session_id`.
 A session also records how it was opened (`client_type`: `mcp`, `rest`, or `webhook` for an event receiver, the
 only kind that may have no API key) and, set by the client through `specivo_agent_session(op="set")`, its own session
 id (`external_session_id`, opaque text, never parsed) and its parent's (`parent_external_session_id`, kept raw;
@@ -717,6 +729,7 @@ All middleware uses **raw ASGI** (not `BaseHTTPMiddleware`) to avoid event loop 
 7. `LocaleMiddleware` -- detects language from cookie (`specivo_lang`) / `Accept-Language` header, activates per-request locale.
 8. `TrustedHostMiddleware` (Starlette) -- only added when `allowed_hosts != ["*"]`.
 9. `CORSMiddleware` -- standard FastAPI/Starlette CORS handling.
+10. `ApiRequestAuditMiddleware` -- registered first, so it is the innermost: it sees the status the application answered with, and after the response writes the audit rows of REST requests made with an API key or token (§18).
 
 ### 9. Rate Limiting
 
@@ -770,7 +783,7 @@ Single `Settings` class in `specivo.core.config` using `pydantic-settings`:
 ```python
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(".env", ".env.local"),  # .env.local overrides .env
+        env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -784,7 +797,7 @@ class Settings(BaseSettings):
 
 Accessed via `get_settings()` which is `@lru_cache`-decorated (singleton). Tests call `get_settings.cache_clear()` after overriding env vars.
 
-Validation rules are strict: `secret_key` must be at least 32 bytes; `cors_origins` with `"*"` and `cors_allow_credentials=True` is rejected; `search_fts_language` is validated against a frozen set of allowed PostgreSQL FTS languages.
+Validation rules are strict: `secret_key` must be at least 32 bytes and not a placeholder or a key published in the source (`ALLOW_INSECURE_SECRET_KEY=true`, set by the dev overlay and the test suites only, lets only the shipped development and CI keys through); settings live in one `.env` file (there is no `.env.local`); no secret has a fixed default: Compose requires `POSTGRES_PASSWORD` and `VALKEY_PASSWORD` and builds `DATABASE_URL` and `REDIS_URL` from them (a URL you set wins), a URL that names the bundled `db` or `valkey` host with no, a published or a short (under 16 characters) password is refused (the same flag allows only the dev overlay's two), and a `KILL_TOKEN` that is set must be at least 32 bytes and not a placeholder; `cors_origins` with `"*"` and `cors_allow_credentials=True` is rejected; `search_fts_language` is validated against a frozen set of allowed PostgreSQL FTS languages.
 
 Comma-separated list fields (`cors_origins`, `allowed_hosts`) have `mode="before"` validators that split strings.
 
@@ -893,8 +906,8 @@ Operational detail — how to run the suite, the `DATABASE_URL` override the Mak
 ### 17. Code Style
 
 **Tooling:**
-- `ruff` -- linter and formatter, `target-version = "py312"`, `line-length = 120`, rules: `["E", "F", "I", "N", "W", "UP"]`.
-- `mypy` -- `python_version = "3.12"`, `strict = false`, `warn_return_any = true`.
+- `ruff` -- linter and formatter, `target-version = "py314"`, `line-length = 120`, rules: `["E", "F", "I", "N", "W", "UP"]`.
+- `mypy` -- `python_version = "3.14"`, `strict = false`, `warn_return_any = true`.
 - Tests relax `F841` (unused variables) and `N806` (PascalCase locals).
 
 **Naming:**
@@ -944,8 +957,8 @@ await audit.log_member_change(session=db, action="added", ...)
 - `log_event` fills `ip_address`, `request_id` and `user_agent` from `request`, or from the bound audit
   context, when not given.
 
-**Scope.** Security and administrative events, and everything agents do through MCP. People's ordinary
-edits to issues and wiki pages are not audit events: they live in issue and wiki history.
+**Scope.** Security and administrative events, and everything agents do through MCP or through the REST API with a key or token.
+People's ordinary edits to issues and wiki pages in the browser are not audit events: they live in issue and wiki history.
 
 **Agent sessions.** An MCP tool call's row names its agent session in the `agent_session_id` column
 (`_log_tool`, from `agent_session_id_var`; no foreign key, as for `user_id` and `project_id`, because audit
@@ -956,6 +969,25 @@ projectless_tools=PROJECT_FREE_TOOLS)`): other project-less rows can name issues
 see. It is for `manage_project` only, and its parent ids and related sessions pass the same visibility rule as
 the session list; opening it writes `RESOURCE_ACCESS` with `resource_type` `agent_session`. Other write
 paths leave the column empty.
+
+**REST requests with a key or token.** `ApiRequestAuditMiddleware` (`specivo/core/api_audit.py`, the innermost
+middleware) audits every request under `/api/v1/` whose caller authenticated with an API key or a bearer token
+(`request.state.api_audit_actor`, set by `get_current_user`; browser cookies are never covered), once, for all
+routes; an endpoint never writes these rows itself. It reads the route template of the matched route (never
+the raw path) and the path parameters that name an object (`project_key`, `key`, `issue_ref`, `slug`, `code`,
+`*_id`; never `token` or `session_id`), no body, no query string, no header. A write writes `API_REQUEST`
+(method, route, status, auth, `api_key_id`/`api_key_name`, `params`; `project_id` when the route names a
+project and the answer was not 404; `agent_session_id`, and the session's `tool_call_count` goes up in the
+same transaction), refused ones too. A write below 400 always gets its own row. Refused writes (400 and up) get
+their own rows up to `REFUSED_ROWS_PER_MINUTE` a key and minute (the counter holds refusals only, so junk
+requests cannot keep a real write out of the log); the rest are summed in Redis and written at the end of the
+minute as one `API_REQUEST` row with `summary: true` (count, `METHOD route` counts, status split). Reads are
+summed per key and five minutes the same way and written as one `API_KEY_USED` row by the process that opened
+the window. Both summary windows record every distinct client address and user agent with counts (bounded, the
+overflow counted), because the row's own address is the first request's. Windows are flushed at shutdown;
+without Redis they live in the process. Rows are written after the response, in a session of their own with a timeout; a failure is
+logged and never fails the request. An endpoint that audits itself once per batch is listed in
+`SELF_AUDITED_ROUTES` so it is not logged twice. Category: API requests.
 
 **Noise rules.** Each of these was one row per routine request, so it is not written:
 - `access_granted` (the enum value stays so old rows read). `access_denied` is written, only where the

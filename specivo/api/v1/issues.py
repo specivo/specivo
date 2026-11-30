@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, cast
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile, status
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from specivo.api.v1.tags import _log_tag as log_tag_event
+from specivo.core.app_url import prefixed
 from specivo.core.constants import (
     DEVELOPMENT_TIMELINE_DEFAULT_LIMIT,
     DEVELOPMENT_TIMELINE_MAX_LIMIT,
@@ -24,18 +26,23 @@ from specivo.core.exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
+from specivo.core.i18n import gettext as _
 from specivo.core.rate_limit import enforce_rate_limit, rate_limit
 from specivo.core.security import get_current_user, get_reader
+from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
-from specivo.schemas.agent_session import AgentSessionCostOut, IssueAgentSessionOut
+from specivo.schemas.agent_session import IssueAgentSessionOut
+from specivo.schemas.agent_session_views import issue_agent_session_out
+from specivo.schemas.ai_usage import IssueAgentTimeOut
 from specivo.schemas.attachment import AttachmentOut
 from specivo.schemas.bulk import BulkDeleteRequest, BulkResult, BulkUpdateRequest
 from specivo.schemas.common import IdName, PaginatedResponse
 from specivo.schemas.issue import (
     IssueCreate,
     IssueListResponse,
+    IssueLiveStateOut,
     IssueMove,
     IssueOut,
     IssueUpdate,
@@ -45,24 +52,32 @@ from specivo.schemas.issue import (
     SimilarIssueOut,
     issue_out,
 )
-from specivo.schemas.journal import AddCommentRequest, JournalDetailOut, JournalOut, ResolveThreadRequest
-from specivo.schemas.money import MoneyOut
+from specivo.schemas.journal import (
+    AddCommentRequest,
+    JournalAttachmentOut,
+    JournalDetailOut,
+    JournalOut,
+    ResolveThreadRequest,
+)
 from specivo.schemas.repository import DevelopmentKind, IssueDevelopmentOut, MoveDevelopmentItemIn
 from specivo.schemas.saved_filter import SavedFilterDefinition
 from specivo.schemas.watcher import WatcherOut
 from specivo.schemas.workflow import AllowedStatusesOut
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, metadata_value_names
-from specivo.services.agent_timeline_service import BLOCKS_PER_PAGE, AgentBlock, AgentPage, AgentTimelineService
+from specivo.services.agent_time_service import AgentTimeService
+from specivo.services.agent_timeline_service import (
+    BLOCKS_PER_PAGE,
+    AgentTimelineService,
+)
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
+from specivo.services.comment_service import CommentService
 from specivo.services.computed_metadata_service import computed_values, load_project_settings
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version, time_bound
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from
 from specivo.services.journal_service import JournalService
-from specivo.services.mention_service import MentionService
 from specivo.services.metadata_fields import field_labels, humanise, issue_schemas
-from specivo.services.notification_service import NotificationService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
@@ -82,13 +97,13 @@ _tag_service = TagService()
 _journal_service = JournalService()
 _watcher_service = WatcherService()
 _attachment_service = AttachmentService()
+_comment_service = CommentService()
 _saved_filter_service = SavedFilterService()
 _workflow_service = WorkflowService()
-_notification_service = NotificationService()
-_mention_service = MentionService()
 _reaction_svc = ReactionService()
 _similar_service = SimilarIssueService()
 _agent_timeline = AgentTimelineService()
+_agent_time = AgentTimeService()
 
 # Per user: the new issue form asks at most once a second while someone types.
 _SIMILAR_ISSUES_RATE_LIMIT = ("similar_issues", 60, 60)
@@ -517,12 +532,14 @@ async def get_issue(
             for u in user_result.scalars().all():
                 resolved_by_map[u.id] = u
         names = await _journal_names(db, current_user, raw_journals)
+        files = await _attachment_service.comment_attachments(db, raw_journals, current_user)
         journals_out = [
             _journal_out(
                 j,
                 names,
                 anonymous=anonymous,
                 resolved_by_user=resolved_by_map.get(j.resolved_by_id) if j.resolved_by_id else None,
+                attachments=files.get(j.id),
             )
             for j in raw_journals
         ]
@@ -610,17 +627,8 @@ async def update_issue(
     if data.is_private is not None and data.is_private != issue.is_private:  # noqa: SIM102
         if not await check_permission(current_user, issue.project_id, "set_issues_private", db):
             raise PermissionDeniedError("You do not have permission to change issue privacy")
-    old_assignee_id = issue.assigned_to_id
+    # The service emits the domain event that notifies the people concerned.
     issue, journal = await _service.update_with_journal(db, issue, data, current_user)
-
-    await _notification_service.notify_issue_updated(
-        db,
-        issue,
-        current_user,
-        old_assignee_id=old_assignee_id,
-        assigned_to_id=data.assigned_to_id,
-        status_given=data.status_id is not None,
-    )
 
     # Reload with relationships
     issue = await _service.get_with_relations(db, issue.id)
@@ -705,45 +713,91 @@ async def get_issue_development(
     return await development_for_issue(db, issue.id, kinds=kinds, offset=offset, limit=limit)
 
 
-def _agent_session_out(page: AgentPage, block: AgentBlock) -> IssueAgentSessionOut:
-    """One block of an issue's agent sessions as the REST list returns it."""
-    root = block.root
-    primary = root.primary
-    counters = page.counters[root.key]
-    account = page.users.get(primary.user_id)
-    cost = (page.costs or {}).get(root.key)
-    cost_out = None
-    if cost is not None:
-        spend = cost.marginal.total if cost.marginal is not None else None
-        api = cost.api_equivalent.total if cost.api_equivalent is not None else None
-        cost_out = AgentSessionCostOut(
-            entries=cost.entries,
-            tokens=cost.tokens,
-            currency=cost.currency,
-            spend=MoneyOut.from_money(spend) if spend is not None else None,
-            api_equivalent=MoneyOut.from_money(api) if api is not None else None,
-            profiles=cost.profiles,
-            unattended=cost.unattended,
-        )
-    return IssueAgentSessionOut(
-        id=primary.id,
-        session_ids=sorted(root.ids),
-        user_id=primary.user_id,
-        user_login=account.login if account else "",
-        service_account=bool(account and account.is_service_account),
-        client_name=primary.client_name,
-        client_version=primary.client_version,
-        client_types=sorted({row.client_type for row in root.rows if row.client_type}),
-        external_session_id=primary.external_session_id,
-        started_at=root.started_at,
-        last_activity_at=root.last_activity_at,
-        ended_at=root.ended_at,
-        state=_agent_timeline.state_of(root, counters),
-        tool_calls=counters.tool_calls,
-        approvals_requested=counters.approvals_requested,
-        approvals_resolved=counters.approvals_resolved,
-        children=[child.primary.id for child in block.child_nodes()],
-        cost=cost_out,
+# Journal and issue ids are int4 columns.
+_MAX_ID = 2**31 - 1
+
+
+@router.get("/issues/{issue_ref}/live-state/", response_model=IssueLiveStateOut)
+async def get_issue_live_state(
+    issue_ref: str,
+    response: Response,
+    since: int = Query(0, ge=0, le=_MAX_ID, description="The newest history entry the page shows (0 for none)."),
+    lock_version: int | None = Query(
+        None, ge=0, le=_MAX_ID, description="The issue's lock_version when the page was rendered."
+    ),
+    fields_since: int | None = Query(
+        None, ge=0, le=_MAX_ID, description="The newest history entry when the page was rendered (since if omitted)."
+    ),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> IssueLiveStateOut:
+    """What changed on the issue since a page showed history entry ``since`` and ``lock_version``.
+
+    ``since`` is the newest entry the activity shows, ``fields_since`` the
+    newest when the page and its fields were rendered: field changes are
+    judged from it.
+
+    The issue page asks once after its live updates reconnect, when events
+    may have been missed, and shows the "new updates" pill or the "changed"
+    banner only if something did change. The answer holds numbers and ids,
+    no content: the history entries newer than ``since`` that the caller may
+    read (private notes as on the page) and did not write, whether someone
+    else changed a field or the description, and the newest entry the
+    caller may read.
+
+    Needs ``view_issues`` and an issue the caller may see; anything else is 404.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    if not await check_permission(current_user, issue.project_id, Permission.VIEW_ISSUES, db):
+        raise NotFoundError(f"Issue {issue_ref} not found")
+    state = await _journal_service.live_state(
+        db, issue, current_user, since=since, lock_version=lock_version, fields_since=fields_since
+    )
+    # The answer is only true now.
+    response.headers["Cache-Control"] = "no-store"
+    return IssueLiveStateOut(**state._asdict())
+
+
+@router.get(
+    "/issues/{issue_ref}/agent-time/",
+    response_model=IssueAgentTimeOut,
+    tags=["ai-usage"],
+)
+async def get_issue_agent_time(
+    issue_ref: str,
+    include_subissues: bool = Query(True, description="Count the sub-issues the caller may see too."),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> IssueAgentTimeOut:
+    """Measured agent time of the issue: wall clock (union of the spans) and agent time (their sum).
+
+    Counted from the issue's AI usage entries the caller may read, with the
+    AI usage rules (``view_ai_usage`` and the role's AI usage visibility; the
+    caller's own entries always), never from entries of issues the caller
+    cannot see. Without ``view_ai_usage`` and without own entries the answer
+    is zeros. ``estimate_hours`` are the agent-logged time entries the caller
+    may read; they count as agent time only on issues without measured time.
+    An issue the caller cannot see is 404.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    if issue.project_id is None:
+        raise NotFoundError(f"Issue {issue_ref} not found")
+    project = await _project_service.get_by_key(db, issue.project_key)
+    await _project_service.require_project_access(db, project, current_user)
+    agent = await _agent_time.for_issue(db, current_user, project, issue, include_subissues=include_subissues)
+    return IssueAgentTimeOut(
+        issue=issue.display_key,
+        include_subissues=include_subissues,
+        wall_seconds=agent.wall_seconds,
+        active_seconds=agent.active_seconds,
+        measured_entries=agent.measured_entries,
+        unmeasured_entries=agent.unmeasured_entries,
+        versions=list(agent.versions),
+        sessions=agent.sessions,
+        partial_view=agent.partial_view,
+        estimate_hours=float(agent.estimate_hours),
+        estimate_counted_hours=float(agent.estimate_counted_hours),
+        estimate_counted=agent.estimate_counted,
     )
 
 
@@ -761,14 +815,22 @@ async def list_issue_agent_sessions(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[IssueAgentSessionOut]:
-    """The agent sessions that worked on the issue, one per lineage root, most recently active first.
+    """The agent session trees that worked on the issue, newest work on the issue first.
 
-    A session belongs to the issue when it is on the issue (or, with ``sub``,
-    on a visible sub-issue) or its client session id is on a usage entry of
-    the issue; its parents and subagents join it, flattened to one level
-    (``children``). Rows of one account with the same client session id (the
-    MCP and webhook halves of one run) are one session. ``cost`` sums the
-    session's AI usage in the project that the caller may read.
+    A tree belongs to the issue when one of its members (the main session, a
+    subagent or a child client session) has a link with role ``worked`` to the
+    issue (or, with ``sub``, to a visible sub-issue) that the caller may see:
+    reporter usage or work activity there, or an issue mark of its
+    connection. ``members`` are those members, with their time, work and
+    steps on the issue; ``other_members`` counts the tree's other members the
+    caller could see on the session page. The visibility rules are the
+    session page's: a root seen only for its members (``stub``) returns none
+    of its own fields, and a subagent of such a root no client session time.
+    ``tool_calls`` and the approvals count the steps of the members'
+    connections that name the issue or no issue. ``cost`` is the usage of the
+    members' client sessions **on the issue** (``cost_scope: "issue"``) that
+    the caller may read; ``work_activity`` the reporter's summary of the
+    members' work anchored on the issue.
 
     An issue the caller cannot see is 404; without ``manage_project`` in its
     project (or an administrator) the answer is 403, as for the project's
@@ -789,7 +851,7 @@ async def list_issue_agent_sessions(
         total_count=page.total,
         offset=page.offset,
         limit=limit,
-        items=[_agent_session_out(page, block) for block in page.blocks],
+        items=[issue_agent_session_out(page, block) for block in page.blocks],
     )
 
 
@@ -958,8 +1020,30 @@ async def _journal_names(db: AsyncSession, user: User, journals: list[Journal]) 
     return await activity_lookup_maps(db, user, journals, people_by_login=False)
 
 
+def _journal_attachment_out(attachment: Attachment) -> JournalAttachmentOut:
+    """One file of a comment, with the URLs that serve it and its thumbnail."""
+    return JournalAttachmentOut(
+        id=attachment.id,
+        filename=attachment.filename,
+        content_type=attachment.content_type,
+        filesize=attachment.filesize,
+        created_at=attachment.created_at,
+        download_url=prefixed(AttachmentService.download_url(attachment.id)),
+        thumbnail_url=(
+            prefixed(AttachmentService.thumbnail_url(attachment.id))
+            if AttachmentService.has_thumbnail(attachment)
+            else None
+        ),
+    )
+
+
 def _journal_out(
-    j: Journal, names: ActivityLookups, *, anonymous: bool = False, resolved_by_user: User | None = None
+    j: Journal,
+    names: ActivityLookups,
+    *,
+    anonymous: bool = False,
+    resolved_by_user: User | None = None,
+    attachments: list[Attachment] | None = None,
 ) -> JournalOut:
     """Build a JournalOut from a Journal with eagerly-loaded relationships.
 
@@ -997,6 +1081,9 @@ def _journal_out(
         resolved_by=resolved_by,
         resolved_at=j.resolved_at,
         resolved_summary=j.resolved_summary,
+        attachments=[_journal_attachment_out(a) for a in attachments or []],
+        edited_at=j.edited_at,
+        edited_by_id=j.edited_by_id,
         created_at=j.created_at,
         updated_at=j.updated_at,
     )
@@ -1034,33 +1121,194 @@ async def add_comment(
         api_key_id=api_key_id,
         reply_to_id=data.reply_to_id,
     )
-    # Reload with user relationship (journal was just flushed, needs full load)
-    result = await db.execute(
-        select(Journal)
-        .where(Journal.id == journal.id)
-        .options(selectinload(Journal.user), selectinload(Journal.details))
-    )
-    journal = result.scalar_one()
-
-    # Record the @mentions, then notify the mentioned people, the assignee and
-    # the watchers in one pass, so nobody hears about this comment twice.
-    mentions = await _mention_service.process_mentions(
-        session=db,
-        journal=journal,
-        text=data.notes,
-        actor=current_user,
-        notify=False,
-    )
-    await _notification_service.notify_comment(
-        session=db,
-        issue=issue,
-        journal=journal,
-        actor=current_user,
-        mentioned_user_ids=[mention.user_id for mention in mentions],
-    )
-
+    journal = await _reload_journal(db, journal.id)
     await db.commit()  # commit before response to avoid reload race condition
     return _journal_out(journal, await _journal_names(db, current_user, [journal]))
+
+
+async def _reload_journal(db: AsyncSession, journal_id: int) -> Journal:
+    """The journal with its author and field changes loaded (populated afresh after a flush)."""
+    result = await db.execute(
+        select(Journal)
+        .where(Journal.id == journal_id)
+        .options(selectinload(Journal.user), selectinload(Journal.details))
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one()
+
+
+async def _comment_files_form(request: Request) -> tuple[list[UploadFile], list[int]]:
+    """The ``files`` and ``remove_attachment_ids`` fields of a multipart comment save."""
+    form = await request.form()
+    files = [f for f in form.getlist("files") if isinstance(f, StarletteUploadFile)]
+    remove_ids: list[int] = []
+    for raw in form.getlist("remove_attachment_ids"):
+        if not isinstance(raw, str) or not raw.strip().isdigit():
+            raise ValidationError(_("remove_attachment_ids must hold attachment ids."), field="remove_attachment_ids")
+        remove_ids.append(int(raw))
+    return cast("list[UploadFile]", files), remove_ids
+
+
+@router.post(
+    "/issues/{issue_ref}/journals/with-files/",
+    response_model=JournalOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["journals"],
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "notes": {"type": "string"},
+                            "reply_to_id": {"type": "integer"},
+                            "files": {"type": "array", "items": {"type": "string", "format": "binary"}},
+                        },
+                    }
+                }
+            },
+            "required": True,
+        }
+    },
+)
+async def add_comment_with_files(
+    issue_ref: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> JournalOut:
+    """Add a comment with files to an issue (``multipart/form-data``).
+
+    Fields: ``notes`` (Markdown, may be empty when files are sent),
+    ``reply_to_id`` (optional) and ``files`` (repeated, up to 20). Takes
+    ``add_issue_notes``. The comment and its files are saved together: a file
+    refused by size or type fails the whole request (422) and nothing is
+    kept. Each file is recorded in the comment's history entry.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    if not await check_permission(current_user, issue.project_id, "add_issue_notes", db):
+        raise PermissionDeniedError("You do not have permission to comment on issues in this project")
+
+    form = await request.form()
+    notes = form.get("notes")
+    notes = notes if isinstance(notes, str) else ""
+    raw_reply = form.get("reply_to_id")
+    reply_to_id: int | None = None
+    if isinstance(raw_reply, str) and raw_reply.strip():
+        if not raw_reply.strip().isdigit():
+            raise ValidationError(_("reply_to_id must be a comment id."), field="reply_to_id")
+        reply_to_id = int(raw_reply)
+    files, _remove = await _comment_files_form(request)
+
+    save = None
+    try:
+        save = await _comment_service.create(
+            db, issue, current_user, notes, files, reply_to_id=reply_to_id, request=request
+        )
+        journal = await _reload_journal(db, save.journal.id)
+        await db.commit()
+    except BaseException:
+        if save is not None:
+            _comment_service.discard_files(save.added)
+        raise
+    return _journal_out(journal, await _journal_names(db, current_user, [journal]), attachments=save.added)
+
+
+@router.get(
+    "/issues/{issue_ref}/journals/{journal_id}/",
+    response_model=JournalOut,
+    tags=["journals"],
+)
+async def get_comment(
+    issue_ref: str,
+    journal_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> JournalOut:
+    """Get one comment of an issue, with its text as written and its files.
+
+    A comment you may not read, or an entry that records field changes only,
+    is 404. The comment editor loads the text it edits from here.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    journal = await _comment_service.get_comment(db, issue, journal_id, current_user)
+    journal = await _reload_journal(db, journal.id)
+    files = await _attachment_service.comment_attachments(db, [journal], current_user)
+    return _journal_out(journal, await _journal_names(db, current_user, [journal]), attachments=files.get(journal.id))
+
+
+@router.patch(
+    "/issues/{issue_ref}/journals/{journal_id}/",
+    response_model=JournalOut,
+    tags=["journals"],
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "notes": {"type": "string"},
+                            "files": {"type": "array", "items": {"type": "string", "format": "binary"}},
+                            "remove_attachment_ids": {"type": "array", "items": {"type": "integer"}},
+                        },
+                    }
+                }
+            },
+            "required": True,
+        }
+    },
+)
+async def edit_comment(
+    issue_ref: str,
+    journal_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> JournalOut:
+    """Edit a comment: its text, and the files attached to it (``multipart/form-data``).
+
+    Fields, all optional: ``notes`` (the new text; leave it out to keep the
+    text), ``files`` (files to add, repeated) and ``remove_attachment_ids``
+    (repeated). Takes ``edit_notes``, or ``edit_own_notes`` on your own
+    comment (403 otherwise); removing a file someone else attached takes
+    ``edit_notes``. A comment you may not read is 404. The comment must keep
+    text or a file (422). Added and removed files are recorded in the
+    issue's history under their names.
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    journal = await _comment_service.get_comment(db, issue, journal_id, current_user)
+    if not await _comment_service.can_edit(db, current_user, journal):
+        raise PermissionDeniedError(_("You do not have permission to edit this comment."))
+
+    form = await request.form()
+    raw_notes = form.get("notes")
+    notes = raw_notes if isinstance(raw_notes, str) else None
+    files, remove_ids = await _comment_files_form(request)
+
+    save = None
+    try:
+        save = await _comment_service.edit(
+            db,
+            issue,
+            journal,
+            current_user,
+            notes=notes,
+            files=files,
+            remove_attachment_ids=remove_ids,
+            request=request,
+        )
+        await db.commit()
+    except BaseException:
+        if save is not None:
+            _comment_service.discard_files(save.added)
+        raise
+    journal = await _reload_journal(db, journal_id)
+    files_now = await _attachment_service.comment_attachments(db, [journal], current_user)
+    return _journal_out(
+        journal, await _journal_names(db, current_user, [journal]), attachments=files_now.get(journal.id)
+    )
 
 
 @router.post(

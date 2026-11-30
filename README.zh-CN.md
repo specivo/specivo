@@ -1,9 +1,9 @@
 # Specivo
 
-[English](README.md) | **简体中文**
+**English** | [简体中文](README.zh-CN.md)
 
 <p align="center">
-  <a href="https://specivo.io"><img src="https://specivo.io/static/img/og/cover-zh-cn-v2.jpg" alt="Specivo：团队的知识，终于找得到了" width="820"></a>
+  <a href="https://specivo.io"><img src="https://specivo.io/static/img/og/cover-en-v2.jpg" alt="Specivo：团队的知识，终于找得到了" width="820"></a>
 </p>
 
 **看清 AI 预算到底花在了哪里。** Specivo 是一个自托管（私有化部署）的项目管理工具、维基（Wiki）和知识库，还能告诉你团队的 AI 智能体（AI agent）花了多少钱：细到每个人、每个功能，直至每一次智能体会话。
@@ -60,6 +60,7 @@ Specivo 的解法是让智能体在追踪系统内部工作，而不是游离在
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)   # unique secrets, in .env
 docker compose up -d
 ```
 
@@ -72,7 +73,7 @@ docker compose exec api python -m specivo.cli.admin create \
 
 打开 http://localhost:9933 并登录。
 
-用于生产环境时，把 `.env.example` 复制为 `.env`，并设置一个真实的 `SECRET_KEY`。
+`.env` 中没有 `SECRET_KEY`、`POSTGRES_PASSWORD` 和 `VALKEY_PASSWORD` 时，`docker compose` 会拒绝启动：它们没有内置默认值。请保管好这个密钥：它用于签名登录令牌并加密已存储的机密，换成新密钥会让所有人退出登录，并使这些机密无法读取。其他设置，把需要的项从 `.env.example` 复制到 `.env`，或者运行 `make configure`，它会逐项询问并写出完整的文件。
 
 要追踪 AI 使用，在每台开发者机器上安装上报工具（[ai-usage-reporter](https://github.com/specivo/ai-usage-reporter)），用个人 API 密钥把它指向你的 Specivo，然后安装它的钩子：
 
@@ -87,7 +88,7 @@ ai-usage hooks install --tool all
 
 **AI 使用与支出**：每个人、每个项目、每个功能的 AI 成本，数据来自 Claude Code、Codex、Gemini CLI、OpenCode 和 Hermes Agent，涵盖订阅、团队席位和 API 密钥；计费账户记录由谁付费（公司或员工）；可从公司一路下钻到会话；提供图表、CSV、REST API 和 MCP 访问。详见[上文](#ai-usage-and-spend-tracking)。
 
-**工作项**：最多 16 层的层级结构（嵌套集，nested set）、工作流引擎、工时记录、版本、关联（9 种类型）、关注者、批量操作、自定义元数据架构。
+**工作项**：最多 10 层的层级结构（嵌套集，nested set）、工作流引擎、工时记录、版本、关联（9 种类型）、关注者、批量操作、自定义元数据架构。
 
 **维基**：Markdown、完整的版本历史、页面层级、一键回滚。每次编辑都有记录。与工作项相互链接。
 
@@ -121,8 +122,8 @@ ai-usage hooks install --tool all
 
 ## 技术栈
 
-- Python 3.12、FastAPI、SQLAlchemy 2.0 async、Pydantic V2
-- PostgreSQL 18（含 ltree 和 pgvector）、Redis
+- Python 3.14、FastAPI、SQLAlchemy 2.0 async、Pydantic V2
+- PostgreSQL 18（含 ltree 和 pgvector）、Valkey（Redis 协议）
 - Celery 处理后台任务
 - 前端使用 Jinja2、Alpine.js、htmx
 

@@ -34,6 +34,7 @@ function spAttachmentsComponent(initial, defaultContainerType) {
             msgConnectFailed: 'Unable to connect.',
             msgFileLabel: 'FILE',
             msgUploadedBy: 'Uploaded by %(name)s, %(date)s',
+            msgOnComment: 'On comment #%(number)s',
 
             init() {
                 // Translated strings arrive as data-msg-* attributes on the
@@ -45,6 +46,13 @@ function spAttachmentsComponent(initial, defaultContainerType) {
                 this.msgConnectFailed = d.msgConnectFailed || this.msgConnectFailed;
                 this.msgFileLabel = d.msgFileLabel || this.msgFileLabel;
                 this.msgUploadedBy = d.msgUploadedBy || this.msgUploadedBy;
+                this.msgOnComment = d.msgOnComment || this.msgOnComment;
+            },
+
+            /* "On comment #N" for a file attached to one of the issue's comments. */
+            commentLabel(att) {
+                if (!att.comment) return '';
+                return this.msgOnComment.replace('%(number)s', att.comment.sequence || '');
             },
 
             get images() {

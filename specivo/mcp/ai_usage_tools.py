@@ -106,6 +106,33 @@ def _session(entry: AiUsageEntry, viewer: User) -> str | None:
     return entry.external_session_id if entry.user_id == viewer.id else None
 
 
+#: Active spans listed on one entry's details; the rest are counted.
+_MAX_LISTED_SPANS = 20
+
+
+def _active(entry: AiUsageEntry) -> str | None:
+    """The measured active time as ``1310s (v1)``; ``None`` when not measured."""
+    if entry.active_seconds is None:
+        return None
+    return f"{entry.active_seconds}s (v{entry.active_time_version})"
+
+
+def _active_lines(entry: AiUsageEntry) -> list[str]:
+    """The measured active time of one entry with its spans (UTC); nothing when not measured."""
+    active = _active(entry)
+    pairs = entry.active_span_pairs()
+    if active is None or pairs is None:
+        return []
+    lines = [f"Active time (measured): {active}, {len(pairs)} span(s)"]
+    lines.extend(
+        f"  {start.isoformat().replace('+00:00', 'Z')} to {end.isoformat().replace('+00:00', 'Z')}"
+        for start, end in pairs[:_MAX_LISTED_SPANS]
+    )
+    if len(pairs) > _MAX_LISTED_SPANS:
+        lines.append(f"  ... and {len(pairs) - _MAX_LISTED_SPANS} more")
+    return lines
+
+
 def _line(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
     flags = []
     if entry.is_excluded:
@@ -121,6 +148,7 @@ def _line(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
         f" payer={entry.payer}"
         + (f" session={session_id}" if (session_id := _session(entry, viewer)) else "")
         + (f" profile={entry.profile}" if entry.profile else "")
+        + (f" active={active}" if (active := _active(entry)) else "")
         + (f" [{', '.join(flags)}]" if flags else "")
     )
 
@@ -162,6 +190,7 @@ def _details(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
         lines.insert(3, f"Session: {session_id}" + (f" (parent {parent})" if parent else ""))
     run = "unattended (nobody in the loop)" if entry.unattended else "attended"
     lines.append(f"Run: {run}" + (f"  Profile: {entry.profile}" if entry.profile else ""))
+    lines.extend(_active_lines(entry))
     long = " ".join(f"{k}={v}" for k, v in entry.long_context_tokens().items() if v)
     if long:
         lines.append(f"Long-context tokens (included above): {long}")
@@ -685,6 +714,21 @@ def _report_amount(summary: Any) -> str:
     return text + (f" (+ not converted: {', '.join(extra)})" if extra else "")
 
 
+def _report_time(row: Any) -> list[str]:
+    """``agent_time=1.20h wall=0.90h`` (and ``measured=3/5`` when some entries are not measured); none unmeasured.
+
+    A row summing other rows has no wall clock (a union does not add up).
+    """
+    if row.agent_hours is None:
+        return []
+    parts = [f"agent_time={format_decimal_plain(row.agent_hours)}h"]
+    if row.wall_hours is not None:
+        parts.append(f"wall={format_decimal_plain(row.wall_hours)}h")
+    if row.measured_entries < row.entries:
+        parts.append(f"measured={row.measured_entries}/{row.entries}")
+    return parts
+
+
 def _report_line(row: Any, report: Any) -> str:
     from specivo.services.ai_spend_report_service import HIDDEN_ISSUE
 
@@ -715,6 +759,8 @@ def _report_line(row: Any, report: Any) -> str:
             measures.insert(4, f"unallocated_seat={_report_amount(row.seat_unallocated)}")
         if row.leverage is not None:
             measures.append(f"leverage={format_decimal_plain(row.leverage)}x")
+    # Right after the token measures.
+    measures[2:2] = _report_time(row)
     if report.reimbursable_shown:
         measures.append(f"reimbursable={_report_amount(row.reimbursable)}")
     if row.unpriced_entries:
@@ -819,6 +865,12 @@ def _report_text(
         "spend = marginal spend + seat cost (subscription fees spread over the entries that used them); "
         "api_equivalent = the same tokens at pay-per-use prices, not a bill.",
     ]
+    if report.agent_time_shown:
+        lines.append(
+            "agent_time = measured active time summed over agent threads; wall = wall clock, the union of their "
+            "active spans (parallel work counts once), so rows' wall clocks do not add up to the total's; "
+            "measured=n/m = entries with measured time of the row's entries. Rows without measured time have neither."
+        )
     if report.seat_cost_hidden:
         lines.append("Seat cost is left out: you do not read every entry of this project in the period.")
     elif not report.include_seat_cost:

@@ -43,6 +43,7 @@ from specivo.web.pages.ai_spend_reports._common import _issues, _projects
 from specivo.web.pages.ai_usage._common import NONE_VALUE, _parse_date
 from specivo.web.pages.ai_usage.charts import BREAKDOWNS
 from specivo.web.pages.ai_usage.rows import _tool_names
+from specivo.web.pagination import Paging, paging_from_text
 
 #: The query parameter of each breakdown chart's "Show" choice: show_user, show_project, ...
 SHOW_PARAMS = {name: f"show_{name}" for name in BREAKDOWNS}
@@ -135,7 +136,7 @@ class ReportForm:
     ``version`` and ``sprint`` (an id, ``-`` for none),
     ``issue`` (a key, ``-`` for none), ``branch`` (``-`` for none),
     ``provider``, the grouping ``group`` (``sessions``: the entries), the
-    sessions page (``offset``, ``limit``) and ``detail`` (every amount column).
+    sessions page (``page``, ``per_page``) and ``detail`` (every amount column).
     ``attended`` is ``attended`` or ``unattended``; ``profile`` an agent
     profile, ``-`` for none. ``payer`` is ``employer``, ``employee`` or
     ``unknown``; ``billing_account`` an account id (``-``: none); ``route`` a
@@ -174,8 +175,8 @@ class ReportForm:
     billing_account: str = ""
     route: str = ""
     scope: str = ""
-    offset: int = 0
-    limit: int = 25
+    page: int = 1
+    per_page: int = 25
     detail: str = ""
     #: Groups each breakdown chart shows by name (``BREAKDOWN_SHOWS``), by chart (``BREAKDOWNS``).
     show: dict[str, int] = field(default_factory=dict)
@@ -189,7 +190,7 @@ class ReportForm:
 
         group_raw = raw.get("group")
         group = (group_raw or "").strip()
-        offset, limit = text("offset"), text("limit")
+        sessions_paging = paging_from_text(text("page"), text("per_page"), default=25, sizes=SESSION_LIMITS)
         form = cls(
             preset=text("preset") if text("preset") in PRESETS else "",
             from_date=text("from_date") if _parse_date(text("from_date")) else "",
@@ -219,8 +220,8 @@ class ReportForm:
             billing_account=_account_value(text("billing_account")),
             route=text("route")[:100],
             scope=scope_text_value(text("scope")),
-            offset=int(offset) if offset.isdigit() and int(offset) < 10_000_000 else 0,
-            limit=int(limit) if limit.isdigit() and int(limit) in SESSION_LIMITS else 25,
+            page=sessions_paging.page,
+            per_page=sessions_paging.per_page,
             detail="1" if text("detail") == "1" else "",
             show={
                 name: int(text(param))
@@ -260,6 +261,11 @@ class ReportForm:
             return ["model"]
         return [g for g in (self.group, self.group2) if g]
 
+    @property
+    def paging(self) -> Paging:
+        """The sessions table's page."""
+        return Paging(page=self.page, per_page=self.per_page, default_per_page=25, sizes=SESSION_LIMITS)
+
     def filtered(self) -> list[str]:
         """The drill filters set, in breadcrumb order."""
         return [d for d in DRILL_ORDER if getattr(self, FILTER_FIELD[d])]
@@ -294,15 +300,15 @@ class ReportForm:
             "scope": self.scope,
             "bucket": self.bucket,
             "detail": self.detail,
-            "offset": str(self.offset) if self.offset else "",
-            "limit": str(self.limit) if self.limit != 25 else "",
+            "page": str(self.page) if self.page > 1 else "",
+            "per_page": str(self.per_page) if self.per_page != 25 else "",
             **{param: str(n) for name, param in SHOW_PARAMS.items() if (n := self.show.get(name, TOP_N)) != TOP_N},
             **override,
         }
         # An unknown login typed into the person filter stays in the links, to be named again.
         values["user"] = self.user if values.get("user_id") == "0" else ""
         if values.get("group") != SESSIONS:
-            values["offset"] = values["limit"] = ""
+            values["page"] = values["per_page"] = ""
         return urlencode({k: v for k, v in values.items() if v})
 
     def shows(self) -> dict[str, int]:
@@ -311,7 +317,7 @@ class ReportForm:
 
     def level_query(self, group: str, **override: Any) -> str:
         """The query of another level: *group*, without "then by", period bucket or page."""
-        return self.query(group=group, group2="", period="", offset="", limit="", **override)
+        return self.query(group=group, group2="", period="", page="", per_page="", **override)
 
     def api_query(self, report: SpendReport) -> str:
         """The REST query of the same report (for the CSV link)."""
@@ -374,8 +380,8 @@ def _form_params(  # noqa: PLR0913
     billing_account: str = Query(""),
     route: str = Query(""),
     scope: str = Query(""),
-    offset: str = Query(""),
-    limit: str = Query(""),
+    page: str = Query(""),
+    per_page: str = Query(""),
     detail: str = Query(""),
     show_user: str = Query(""),
     show_project: str = Query(""),
@@ -411,8 +417,8 @@ def _form_params(  # noqa: PLR0913
         billing_account=billing_account,
         route=route,
         scope=scope,
-        offset=offset,
-        limit=limit,
+        page=page,
+        per_page=per_page,
         detail=detail,
         show_user=show_user,
         show_project=show_project,

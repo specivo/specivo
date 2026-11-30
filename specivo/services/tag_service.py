@@ -12,6 +12,7 @@ import logging
 from typing import Literal
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
@@ -157,7 +158,7 @@ class TagService:
             stmt = stmt.where(Tag.name.ilike(f"%{q}%"))
         # DISTINCT ON (lower(name)) collapses the same name across projects; the
         # leading ORDER BY lower(name) is required for DISTINCT ON.
-        stmt = stmt.distinct(func.lower(Tag.name)).order_by(func.lower(Tag.name), Tag.id).limit(limit)
+        stmt = stmt.ext(distinct_on(func.lower(Tag.name))).order_by(func.lower(Tag.name), Tag.id).limit(limit)
         result = await session.execute(stmt)
         return [{"id": t.id, "name": t.name, "color": t.color} for t in result.scalars().all()]
 

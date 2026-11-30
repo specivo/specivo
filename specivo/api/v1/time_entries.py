@@ -12,6 +12,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.security import get_current_user
 from specivo.core.utils import utcnow
+from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
 from specivo.schemas.common import IdName
 from specivo.schemas.time_entry import (
@@ -20,6 +21,7 @@ from specivo.schemas.time_entry import (
     TimeEntryCreate,
     TimeEntryListResponse,
     TimeEntryOut,
+    TimeEntrySource,
     TimeEntryUpdate,
     TimerOut,
     TimerStartOut,
@@ -29,7 +31,7 @@ from specivo.schemas.time_entry import (
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-from specivo.services.time_entry_service import TimeEntryService
+from specivo.services.time_entry_service import TimeEntryOrigin, TimeEntryService
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +46,8 @@ _audit = SecurityAuditService()
 # ---------------------------------------------------------------------------
 
 
-def _entry_out(entry) -> TimeEntryOut:
-    """Build a TimeEntryOut from a TimeEntry with loaded relationships."""
+def _entry_out(entry: TimeEntry) -> TimeEntryOut:
+    """Build a TimeEntryOut from a TimeEntry with user, activity and agent session loaded."""
     return TimeEntryOut(
         id=entry.id,
         project_id=entry.project_id,
@@ -56,6 +58,9 @@ def _entry_out(entry) -> TimeEntryOut:
         comments=entry.comments,
         spent_on=entry.spent_on,
         is_billable=entry.is_billable,
+        source=entry.source,
+        agent_logged=entry.is_agent_logged,
+        client_name=entry.agent_session.client_name if entry.agent_session is not None else None,
         created_at=entry.created_at,
         updated_at=entry.updated_at,
     )
@@ -114,11 +119,12 @@ async def create_time_entry(
     """Create a time entry in the given project.
 
     Requires ``log_time`` there (403), and an ``issue_id`` must name an issue
-    of that project the caller can see.
+    of that project the caller can see. The entry's ``source`` is ``api``
+    under an API key and ``manual`` for a signed-in session.
     """
     project = await _project_service.get_by_key(db, project_key.upper())
     await _service.require_can_log(db, current_user, project, data.issue_id, request=request)
-    entry = await _service.create(db, project.id, data, current_user)
+    entry = await _service.create(db, project.id, data, current_user, origin=TimeEntryOrigin.from_request(request))
     entry = await _service.get_by_id(db, entry.id)
     return _entry_out(entry)
 
@@ -127,12 +133,18 @@ async def create_time_entry(
     "/projects/{project_key}/time-entries/",
     response_model=TimeEntryListResponse,
 )
-async def list_time_entries(
+async def list_time_entries(  # noqa: PLR0913
     project_key: str,
     request: Request,
     user_id: int | None = Query(default=None),
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
+    source: TimeEntrySource | None = Query(default=None, description="Only entries written this way."),
+    agent_logged: bool | None = Query(
+        default=None,
+        description="true: only entries agents logged (source api or mcp, or a service account's not imported); "
+        "false: only people's entries.",
+    ),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=200),
     current_user: User = Depends(get_current_user),
@@ -155,6 +167,8 @@ async def list_time_entries(
         user_id=user_id,
         from_date=from_date,
         to_date=to_date,
+        source=source,
+        agent_logged=agent_logged,
         offset=offset,
         limit=limit,
     )
@@ -268,6 +282,7 @@ async def start_timer(
         issue_id=data.issue_id,
         comments=data.comments,
         request=request,
+        origin=TimeEntryOrigin.from_request(request),
     )
     replaced_out = None
     if replaced is not None:
@@ -299,7 +314,9 @@ async def stop_timer(
     Permissions are checked again: a timer the caller may no longer log is
     discarded and the request refused (404 or 403).
     """
-    entry = await _service.stop_timer(db, current_user, data.activity_id, data.comments, request=request)
+    entry = await _service.stop_timer(
+        db, current_user, data.activity_id, data.comments, request=request, origin=TimeEntryOrigin.from_request(request)
+    )
     entry = await _service.get_by_id(db, entry.id)
     await db.commit()  # commit before response to avoid reload race condition
     return _entry_out(entry)

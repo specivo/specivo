@@ -85,8 +85,8 @@ review what's waiting, decide what fits the next iteration, and assign issues to
 
 The **sprint board** shows the active sprint's issues as cards in columns by status — New, In
 Progress, Resolved, and so on — so the team can see the state of the iteration and move work along.
-The columns follow the status categories (backlog, active, done), the same ones that drive the
-[issue board](../issues/index.md).
+It works like the project [board](../issues/board.md): lanes page on their own, you can move cards by
+dragging them or with **Move to…**, and the board updates when others change issues.
 
 ![The sprint board](../../assets/img/sprint-board.webp)
 

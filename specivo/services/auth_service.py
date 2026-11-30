@@ -744,6 +744,10 @@ class AuthService:
         # user, which no one may take over — no enumeration
         if user is None or user.is_system_principal or user.status not in ("active", "locked"):
             return None
+        # A service account signs in with API keys only; a reset link to its
+        # address (which an admin may set directly) must not give it a password.
+        if user.is_service_account:
+            return None
         # An SSO-only account must not get a local password by email: it would
         # bypass every rule tied to signing in through the IdP. Same silent
         # answer as an unknown email; an admin can still set one deliberately.
@@ -833,8 +837,8 @@ class AuthService:
         user = user_result.scalar_one_or_none()
         # An SSO-only account (a token issued before its identity was
         # connected) is refused like an invalid link: email reset never gives
-        # it a local password.
-        if user is None or user.is_system_principal or await is_sso_only_user(session, user):
+        # it a local password. Nor does a service account (API keys only).
+        if user is None or user.is_system_principal or user.is_service_account or await is_sso_only_user(session, user):
             raise AppError(
                 code="password_reset_invalid",
                 message=_("Invalid or expired password reset link"),

@@ -50,7 +50,7 @@ else is optional and can be filled in later.
 | **% done** | Progress from 0 to 100 |
 | **Parent issue** | Makes this a [subtask](subtasks.md) of another issue |
 | **Private** | Hides the issue from everyone except its author, its assignee and administrators |
-| **Watchers** | People notified of changes even if they aren't the assignee, as long as they can see the issue |
+| **Watchers** | People [notified](../notifications/index.md#who-is-notified-and-why) of changes even if they aren't the assignee, as long as they can see the issue. You watch an issue automatically when you create it or it is assigned to you. |
 | **Metadata** | Structured, typed fields beyond the core set — see below |
 
 **Metadata** is extra typed data (story points, a git branch, a severity level) defined by reusable

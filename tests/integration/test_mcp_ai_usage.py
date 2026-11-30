@@ -542,9 +542,9 @@ async def test_update_sets_and_clears_a_billing_override(db_session: AsyncSessio
     overridden = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(
-                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_BILLING_OVERRIDDEN.value
-                )
+                select(SecurityAuditLog)
+                .where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_BILLING_OVERRIDDEN.value)
+                .order_by(SecurityAuditLog.id)
             )
         )
         .scalars()

@@ -12,13 +12,16 @@ watches:
 - ``locked`` is a member whose account is locked and gets nothing;
 - ``actor`` makes every change and never hears about their own action.
 
-Every check covers the in-app notification and the queued email.
+Every check covers the in-app notification and the queued email. The events
+go through the notification writer (``domain_events.write_notifications``);
+everyone here asked for e-mail about field changes, which is off by default.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -29,19 +32,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.member import Member, MemberRole
-from specivo.models.notification import Notification
+from specivo.models.notification import Notification, NotificationPreference
 from specivo.models.project import Project
 from specivo.models.role import Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.watcher import Watcher
 from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
+from specivo.services.domain_events import IssueEvent, IssueSnapshot
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
-from specivo.services.mention_service import MentionService
-from specivo.services.notification_service import NotificationService
+from specivo.services.notification_writer import write_for_event
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.watcher_service import WatcherService
+from specivo.testing.notification_email import sweep_mail
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -49,7 +53,6 @@ from tests.factories.user import AdminUserFactory, UserFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-_notifications = NotificationService()
 _issues = IssueService()
 _watchers = WatcherService()
 
@@ -80,14 +83,20 @@ class World:
         self.users = users
         self.lookups = lookups
 
-    async def issue(self, db: AsyncSession, *, private: bool, watchers: tuple[str, ...] = WATCHERS) -> Issue:
+    async def issue(
+        self, db: AsyncSession, *, private: bool, watchers: tuple[str, ...] = WATCHERS, assigned: bool = True
+    ) -> Issue:
+        """An issue of ``author``, assigned to ``assignee`` unless *assigned* is false.
+
+        The assignee hears about changes and comments too, watching or not.
+        """
         issue: Issue = IssueFactory.build(
             project_id=self.project.id,
             project_key=self.project.key,
             subject="Nrv secret subject" if private else "Nrv public subject",
             is_private=private,
             author_id=self.users["author"].id,
-            assigned_to_id=self.users["assignee"].id,
+            assigned_to_id=self.users["assignee"].id if assigned else None,
             **self.lookups,
         )
         db.add(issue)
@@ -121,6 +130,9 @@ async def world(db_session: AsyncSession) -> World:
     }
     for name in ("author", "assignee", "member", "locked", "actor"):
         await _member(db_session, project, users[name], role)
+    for user in users.values():
+        db_session.add(NotificationPreference(user_id=user.id, project_id=None, category="changes", email=True))
+    await db_session.flush()
     lookups = {"tracker_id": tracker.id, "status_id": status.id, "priority_id": priority.id}
     return World(project, role, users, lookups)
 
@@ -131,14 +143,15 @@ def _emails() -> Iterator[MagicMock]:
         yield delay
 
 
-def _emailed(delay: MagicMock) -> set[str]:
+async def _emailed(db: AsyncSession, delay: MagicMock) -> set[str]:
+    """Send the due mail, every delay passed; the addresses mailed."""
+    with patch("specivo.tasks.notifications.send_notification_email.delay", delay):
+        await sweep_mail(db, later=timedelta(hours=1))
     return {call.args[0] for call in delay.call_args_list}
 
 
 async def _notified(db: AsyncSession, issue: Issue) -> set[int]:
-    rows = await db.execute(
-        select(Notification.user_id).where(Notification.entity_type == "issue", Notification.entity_id == issue.id)
-    )
+    rows = await db.execute(select(Notification.user_id).where(Notification.issue_id == issue.id))
     return set(rows.scalars().all())
 
 
@@ -151,7 +164,25 @@ def _addresses(world: World, *names: str) -> set[str]:
 
 
 async def _comment(db: AsyncSession, issue: Issue, actor: User, notes: str = "Nrv a comment") -> Journal:
-    return await JournalService().add_comment(session=db, issue=issue, user=actor, notes=notes)
+    """Comment through the service (which notifies) and commit, so the mail is handed over."""
+    journal = await JournalService().add_comment(session=db, issue=issue, user=actor, notes=notes)
+    await db.commit()
+    return journal
+
+
+async def _updated(db: AsyncSession, issue: Issue, actor: User, *changes: tuple[str, str, str | None, str | None]):
+    """Run the notification writer for an update of *issue* with *changes*, then commit."""
+    await write_for_event(db, IssueEvent("updated", issue, actor, None, IssueSnapshot.of(issue), tuple(changes)))
+    await db.commit()
+
+
+async def _status_change(db: AsyncSession, issue: Issue, actor: User) -> None:
+    await _updated(db, issue, actor, ("attr", "status_id", "1", "2"))
+
+
+async def _assigned(db: AsyncSession, issue: Issue, actor: User, old: int | None) -> None:
+    old_value = None if old is None else str(old)
+    await _updated(db, issue, actor, ("attr", "assigned_to_id", old_value, str(issue.assigned_to_id)))
 
 
 # ---------------------------------------------------------------------------
@@ -163,21 +194,20 @@ async def test_update_on_private_issue_skips_watchers_who_cannot_see_it(db_sessi
     issue = await world.issue(db_session, private=True)
 
     with _emails() as delay:
-        await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+        await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == _ids(world, "author", "assignee", "admin")
-    assert _emailed(delay) == _addresses(world, "author", "assignee", "admin")
+    assert await _emailed(db_session, delay) == _addresses(world, "author", "assignee", "admin")
 
 
 async def test_comment_on_private_issue_skips_watchers_who_cannot_see_it(db_session: AsyncSession, world: World):
     issue = await world.issue(db_session, private=True)
-    journal = await _comment(db_session, issue, world.users["actor"])
 
     with _emails() as delay:
-        await _notifications.notify_comment(db_session, issue, journal, world.users["actor"])
+        await _comment(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == _ids(world, "author", "assignee", "admin")
-    assert _emailed(delay) == _addresses(world, "author", "assignee", "admin")
+    assert await _emailed(db_session, delay) == _addresses(world, "author", "assignee", "admin")
 
 
 async def test_assignment_to_user_who_cannot_see_the_issue_is_not_notified(db_session: AsyncSession, world: World):
@@ -186,12 +216,10 @@ async def test_assignment_to_user_who_cannot_see_the_issue_is_not_notified(db_se
     await db_session.flush()
 
     with _emails() as delay:
-        await _notifications.notify_assignment(
-            db_session, issue, world.users["assignee"].id, world.users["outsider"].id, world.users["actor"]
-        )
+        await _assigned(db_session, issue, world.users["actor"], world.users["assignee"].id)
 
     assert await _notified(db_session, issue) == set()
-    assert _emailed(delay) == set()
+    assert await _emailed(db_session, delay) == set()
 
 
 async def test_assignment_to_member_who_can_see_the_issue_is_notified(db_session: AsyncSession, world: World):
@@ -200,12 +228,10 @@ async def test_assignment_to_member_who_can_see_the_issue_is_notified(db_session
     await db_session.flush()
 
     with _emails() as delay:
-        await _notifications.notify_assignment(
-            db_session, issue, world.users["assignee"].id, world.users["member"].id, world.users["actor"]
-        )
+        await _assigned(db_session, issue, world.users["actor"], world.users["assignee"].id)
 
     assert await _notified(db_session, issue) == _ids(world, "member")
-    assert _emailed(delay) == _addresses(world, "member")
+    assert await _emailed(db_session, delay) == _addresses(world, "member")
 
 
 async def test_assignee_who_lost_membership_gets_no_assignment_or_comment(db_session: AsyncSession, world: World):
@@ -214,16 +240,13 @@ async def test_assignee_who_lost_membership_gets_no_assignment_or_comment(db_ses
         delete(Member).where(Member.project_id == world.project.id, Member.user_id == world.users["assignee"].id)
     )
     clear_role_cache(db_session)
-    journal = await _comment(db_session, issue, world.users["actor"])
 
     with _emails() as delay:
-        await _notifications.notify_assignment(
-            db_session, issue, None, world.users["assignee"].id, world.users["actor"]
-        )
-        await _notifications.notify_comment(db_session, issue, journal, world.users["actor"])
+        await _assigned(db_session, issue, world.users["actor"], None)
+        await _comment(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == set()
-    assert _emailed(delay) == set()
+    assert await _emailed(db_session, delay) == set()
 
 
 # ---------------------------------------------------------------------------
@@ -234,31 +257,31 @@ async def test_assignee_who_lost_membership_gets_no_assignment_or_comment(db_ses
 async def test_watcher_who_lost_membership_is_skipped_and_notified_again_once_back(
     db_session: AsyncSession, world: World
 ):
-    issue = await world.issue(db_session, private=False, watchers=("member",))
+    issue = await world.issue(db_session, private=False, watchers=("member",), assigned=False)
     await db_session.execute(
         delete(Member).where(Member.project_id == world.project.id, Member.user_id == world.users["member"].id)
     )
     clear_role_cache(db_session)
 
     with _emails() as delay:
-        await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+        await _status_change(db_session, issue, world.users["actor"])
     assert await _notified(db_session, issue) == set()
-    assert _emailed(delay) == set()
+    assert await _emailed(db_session, delay) == set()
     # Still a watcher, so access coming back restores the notifications.
     assert [u.id for u in await _watchers.list_watchers(db_session, issue)] == [world.users["member"].id]
 
     await _member(db_session, world.project, world.users["member"], world.role)
     clear_role_cache(db_session)
     with _emails() as delay:
-        await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+        await _status_change(db_session, issue, world.users["actor"])
     assert await _notified(db_session, issue) == _ids(world, "member")
-    assert _emailed(delay) == _addresses(world, "member")
+    assert await _emailed(db_session, delay) == _addresses(world, "member")
 
 
 async def test_watchers_without_access_stay_in_the_watcher_list(db_session: AsyncSession, world: World):
     issue = await world.issue(db_session, private=True)
 
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
 
     listed = {u.id for u in await _watchers.list_watchers(db_session, issue)}
     assert listed == _ids(world, *WATCHERS)
@@ -275,37 +298,37 @@ async def test_public_issue_notifies_every_member_and_admin_but_not_outsider_loc
     issue = await world.issue(db_session, private=False)
 
     with _emails() as delay:
-        await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+        await _status_change(db_session, issue, world.users["actor"])
 
     expected = ("author", "assignee", "member", "admin")
     assert await _notified(db_session, issue) == _ids(world, *expected)
-    assert _emailed(delay) == _addresses(world, *expected)
+    assert await _emailed(db_session, delay) == _addresses(world, *expected)
 
 
 async def test_locked_admin_gets_nothing(db_session: AsyncSession, world: World):
-    issue = await world.issue(db_session, private=False, watchers=("admin",))
+    issue = await world.issue(db_session, private=False, watchers=("admin",), assigned=False)
     world.users["admin"].status = "locked"
     await db_session.flush()
 
     with _emails() as delay:
-        await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+        await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == set()
-    assert _emailed(delay) == set()
+    assert await _emailed(db_session, delay) == set()
 
 
 async def test_deactivated_member_gets_nothing(db_session: AsyncSession, world: World):
-    issue = await world.issue(db_session, private=False, watchers=("member",))
+    issue = await world.issue(db_session, private=False, watchers=("member",), assigned=False)
     world.users["member"].status = "deactivated"
     await db_session.flush()
 
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == set()
 
 
 async def test_role_without_view_issues_gets_nothing(db_session: AsyncSession, world: World):
-    issue = await world.issue(db_session, private=False, watchers=("member",))
+    issue = await world.issue(db_session, private=False, watchers=("member",), assigned=False)
     blind = Role(name="Nrv Blind", permissions=["edit_issues"], builtin=0, issues_visibility="all")
     db_session.add(blind)
     await db_session.flush()
@@ -321,7 +344,7 @@ async def test_role_without_view_issues_gets_nothing(db_session: AsyncSession, w
         .values(role_id=blind.id)
     )
 
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == set()
 
@@ -331,13 +354,13 @@ async def test_own_visibility_notifies_only_author_and_assignee(db_session: Asyn
     await db_session.flush()
     issue = await world.issue(db_session, private=False, watchers=("author", "assignee", "member"))
 
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == _ids(world, "author", "assignee")
 
 
 async def test_group_membership_counts(db_session: AsyncSession, world: World):
-    issue = await world.issue(db_session, private=False, watchers=("outsider",))
+    issue = await world.issue(db_session, private=False, watchers=("outsider",), assigned=False)
     group = UserGroup(name="nrv-group")
     db_session.add(group)
     await db_session.flush()
@@ -348,7 +371,7 @@ async def test_group_membership_counts(db_session: AsyncSession, world: World):
     db_session.add(MemberRole(member_id=member.id, role_id=world.role.id))
     await db_session.flush()
 
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == _ids(world, "outsider")
 
@@ -356,28 +379,28 @@ async def test_group_membership_counts(db_session: AsyncSession, world: World):
 async def test_public_project_non_member_follows_the_non_member_role(db_session: AsyncSession, world: World):
     world.project.is_public = True
     await db_session.flush()
-    issue = await world.issue(db_session, private=False, watchers=("outsider",))
+    issue = await world.issue(db_session, private=False, watchers=("outsider",), assigned=False)
     non_member = Role.builtin == RoleBuiltin.NON_MEMBER
 
     await db_session.execute(update(Role).where(non_member).values(permissions=[], issues_visibility="all"))
     clear_role_cache(db_session)
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
     assert await _notified(db_session, issue) == set()
 
     await db_session.execute(update(Role).where(non_member).values(permissions=["view_issues"]))
     clear_role_cache(db_session)
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
     assert await _notified(db_session, issue) == _ids(world, "outsider")
 
 
 async def test_public_project_non_member_follows_anonymous_access(db_session: AsyncSession, world: World):
     world.project.is_public = True
     await db_session.flush()
-    issue = await world.issue(db_session, private=False, watchers=("outsider",))
+    issue = await world.issue(db_session, private=False, watchers=("outsider",), assigned=False)
     await db_session.execute(update(Role).where(Role.builtin == RoleBuiltin.NON_MEMBER).values(permissions=[]))
     clear_role_cache(db_session)
 
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
     assert await _notified(db_session, issue) == set()
 
     await set_anonymous_permissions(db_session, world.project, ["view_issues"], world.users["admin"])
@@ -385,7 +408,7 @@ async def test_public_project_non_member_follows_anonymous_access(db_session: As
     clear_role_cache(db_session)
 
     assert await _issues.is_visible(db_session, issue, world.users["outsider"])
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
     assert await _notified(db_session, issue) == _ids(world, "outsider")
 
 
@@ -394,7 +417,7 @@ async def test_membership_without_view_issues_is_not_topped_up_by_the_non_member
 ):
     world.project.is_public = True
     await db_session.flush()
-    issue = await world.issue(db_session, private=False, watchers=("member", "outsider"))
+    issue = await world.issue(db_session, private=False, watchers=("member", "outsider"), assigned=False)
     await db_session.execute(
         update(Role)
         .where(Role.builtin == RoleBuiltin.NON_MEMBER)
@@ -417,15 +440,15 @@ async def test_membership_without_view_issues_is_not_topped_up_by_the_non_member
     clear_role_cache(db_session)
 
     assert not await _issues.is_visible(db_session, issue, world.users["member"])
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["actor"])
+    await _status_change(db_session, issue, world.users["actor"])
 
     assert await _notified(db_session, issue) == _ids(world, "outsider")
 
 
 async def test_actor_is_never_notified_even_as_admin_watcher(db_session: AsyncSession, world: World):
-    issue = await world.issue(db_session, private=False, watchers=("admin",))
+    issue = await world.issue(db_session, private=False, watchers=("admin",), assigned=False)
 
-    await _notifications.notify_watchers(db_session, issue, "status_change", world.users["admin"])
+    await _status_change(db_session, issue, world.users["admin"])
 
     assert await _notified(db_session, issue) == set()
 
@@ -485,7 +508,6 @@ async def test_one_visibility_check_per_event(db_session: AsyncSession, world: W
         await _member(db_session, world.project, user, world.role)
         db_session.add(Watcher(issue_id=issue.id, user_id=user.id))
     await db_session.flush()
-    journal = await _comment(db_session, issue, world.users["actor"])
 
     original = IssueService.users_who_can_view
     calls: list[list[int]] = []
@@ -495,7 +517,7 @@ async def test_one_visibility_check_per_event(db_session: AsyncSession, world: W
         return await original(self, session, issue, user_ids)
 
     with patch.object(IssueService, "users_who_can_view", spy):
-        await _notifications.notify_comment(db_session, issue, journal, world.users["actor"])
+        await _comment(db_session, issue, world.users["actor"])
 
     assert len(calls) == 1
     assert await _notified(db_session, issue) == {u.id for u in extra} | _ids(world, "assignee")
@@ -509,8 +531,8 @@ async def test_one_visibility_check_per_event(db_session: AsyncSession, world: W
 async def test_mention_of_user_who_cannot_see_the_issue_is_not_notified(db_session: AsyncSession, world: World):
     issue = await world.issue(db_session, private=True, watchers=())
     text = "Nrv ping @nrv_member @nrv_author @nrv_outsider @nrv_admin"
-    journal = await _comment(db_session, issue, world.users["actor"], notes=text)
 
-    await MentionService().process_mentions(db_session, journal, text, world.users["actor"])
+    await _comment(db_session, issue, world.users["actor"], notes=text)
 
-    assert await _notified(db_session, issue) == _ids(world, "author", "admin")
+    # The assignee hears about the comment; of the people mentioned, only those who can see the issue.
+    assert await _notified(db_session, issue) == _ids(world, "author", "admin", "assignee")

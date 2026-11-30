@@ -17,7 +17,7 @@ docker compose exec db pg_dump -U specivo specivo > backup.sql
 ```
 
 This writes a plain-SQL dump of the whole database to `backup.sql` on the host. If you changed
-`POSTGRES_USER` or `POSTGRES_DB` in your `.env`, use those values instead of `specivo`.
+`POSTGRES_USER` or `POSTGRES_DB` in your `.env`, use those values instead of `specivo`. The command needs no password: `psql` and `pg_dump` inside the `db` container sign in over its local socket.
 
 ### 2. Back up the data directory
 
@@ -33,8 +33,8 @@ name so you can tell snapshots apart.
 
 ### 3. Keep `SECRET_KEY` with the backup
 
-Keep a copy of `.env.local`, where `SECRET_KEY` lives, with the dump, in a place as protected as the
-dump itself. Specivo encrypts some secrets in the database with a key derived from `SECRET_KEY`: the
+Keep a copy of `.env`, where `SECRET_KEY` and the database and cache passwords live, with the dump,
+in a place as protected as the dump itself. Specivo encrypts some secrets in the database with a key derived from `SECRET_KEY`: the
 client secrets of [single sign-on](single-sign-on/index.md#the-client-secret) providers, and the ID
 tokens kept on single sign-on sessions. Signed-in sessions and tokens depend on it too.
 

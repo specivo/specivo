@@ -5,7 +5,7 @@
 - Docker 24+ with Docker Compose V2
 - 2 GB RAM minimum (4 GB recommended)
 - PostgreSQL 14+ with `ltree` and `pgvector` extensions (bundled or external, tested on 16 and 18)
-- Redis 7+ (bundled or external)
+- Redis 7+ or Valkey 9 (bundled or external; the bundled image is Valkey 9)
 
 ## Quick Start (Online)
 
@@ -24,7 +24,7 @@ make up
 open http://localhost:9933
 ```
 
-The setup wizard creates `.env` and `.env.local` files, initializes the data directory, and configures the admin account.
+The setup wizard creates the `.env` file (with a generated `SECRET_KEY`), initializes the data directory, and configures the admin account.
 
 ## Quick Start (Docker Hub or GHCR)
 
@@ -39,7 +39,7 @@ make up
 Pin to a specific version:
 
 ```bash
-# In .env or .env.local:
+# In .env:
 SPECIVO_VERSION=0.8.0
 ```
 
@@ -91,7 +91,7 @@ The bundle includes:
 ```
 [Browser] → :9933 → [Nginx] → :8000 → [FastAPI API]
                                             ↕
-                                    [PostgreSQL] [Redis]
+                                    [PostgreSQL] [Valkey]
                                             ↕
                                     [Celery Worker] [Celery Beat]
 ```
@@ -107,20 +107,22 @@ The bundle includes:
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
 | **db** | pgvector/pgvector:pg18 | PostgreSQL with pgvector (optional — use external) |
-| **redis** | redis:7-alpine | Cache, task broker, pub/sub (optional — use external) |
+| **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
 
 ## Configuration
 
 ### Environment Variables
 
-All configuration is via environment variables. Set in `.env` (committed) or `.env.local` (secrets, gitignored).
+All configuration is via environment variables. Set them in `.env` (gitignored; it holds secrets). It is the only file Docker Compose reads.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `COMPOSE_PROJECT_NAME` | No | `specivo` | Instance name (prefix for containers, networks, volumes) |
-| `SECRET_KEY` | Yes | — | JWT signing key (min 32 bytes) |
-| `DATABASE_URL` | Yes | — | PostgreSQL connection string |
-| `REDIS_URL` | Yes | — | Redis connection string |
+| `SECRET_KEY` | Yes | — | JWT signing key and root of the key that encrypts stored secrets (min 32 bytes; placeholders are refused). Compose will not start without it. Never change it on a running install |
+| `POSTGRES_PASSWORD` | Yes (bundled `db`) | — | Password of the bundled PostgreSQL; Compose builds `DATABASE_URL` from it and stops without it. Random, letters, digits and `-._~`. PostgreSQL applies it only when it first creates the data directory |
+| `DATABASE_URL` | No | built from `POSTGRES_PASSWORD` | PostgreSQL connection string. Set it to use your own database; it then wins over the bundled default |
+| `VALKEY_PASSWORD` | Yes | — | Password of the bundled Valkey; Compose builds `REDIS_URL` from it and starts Valkey with it |
+| `REDIS_URL` | No | `redis://:<VALKEY_PASSWORD>@valkey:6379/0` | Cache and Celery broker (Redis protocol); the default is the bundled Valkey. Set it in `.env` to use your own server |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |
@@ -130,7 +132,7 @@ All configuration is via environment variables. Set in `.env` (committed) or `.e
 | `SMTP_HOST` | No | `localhost` | Email server |
 | `SMTP_PORT` | No | `587` | Email server port |
 | `SMTP_FROM` | No | `noreply@specivo.dev` | Sender address |
-| `KILL_TOKEN` | No | — | Emergency kill switch token |
+| `KILL_TOKEN` | No | — | Emergency kill switch token. Unset: the token path is off. When set it must be at least 32 bytes and not a placeholder, or Specivo does not start |
 | `EMBEDDING_ONNX_THREADS` | No | `2` | CPU threads for the embedding model (`0` = all cores) |
 | `EMBEDDING_WORKER_CONCURRENCY` | No | `1` | Processes in `celery-embeddings`; each loads its own copy of the model |
 | `EMBEDDING_QUEUE` | No | `embeddings` | Celery queue for embedding jobs; `celery` runs them in `celery-worker` instead |
@@ -171,10 +173,10 @@ application files in the image are read-only for that user. In the data director
 | `logs/app/` | `specivo.log` and its rotations (earlier versions wrote `logs/specivo.log`) |
 | `state/` | The one-time admin bootstrap file (mode 0700) |
 
-The data directory itself, `logs/`, `postgresql/`, `redis/` and `logs/nginx/` are **not** the
+The data directory itself, `logs/`, `postgresql/`, `valkey/` and `logs/nginx/` are **not** the
 app's. The data directory stays with root, or with the user who created it, and the app cannot
 create, rename or replace entries in it. That matters because Docker mounts the host paths of
-`postgresql/`, `redis/` and `logs/nginx/` into other containers. Celery beat keeps its schedule in
+`postgresql/`, `valkey/` and `logs/nginx/` into other containers. Celery beat keeps its schedule in
 the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 
 - **Ownership is set on start.** The one-shot `init-data` service runs as root before `api`. It
@@ -249,22 +251,32 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 To use your own PostgreSQL instead of the bundled one:
 
 1. Ensure extensions are installed: `CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS vector;`
-2. Set `DATABASE_URL` in `.env.local`
-3. Remove `bundled-db` from `COMPOSE_PROFILES`
+2. Set `DATABASE_URL` in `.env` (the only file `docker-compose.yml` reads; without it Compose builds
+   the URL for the bundled database from `POSTGRES_PASSWORD`). Your URL wins, and `POSTGRES_PASSWORD`
+   is not needed. A password with characters other than letters, digits and `-._~` goes into the URL
+   percent-encoded (`@` is `%40`)
+3. Remove the `db` service from `docker-compose.yml`. The `api` container lists it as an optional
+   dependency (`required: false`), so the stack starts without it. Left in without a
+   `POSTGRES_PASSWORD`, it refuses to start and does no harm
 
 ```env
-# .env.local
+# .env
 DATABASE_URL=postgresql+asyncpg://specivo:password@your-db-host:5432/specivo
 ```
 
 ### Using External Redis
 
+Any Redis 7+ or Valkey server works:
+
 ```env
-# .env.local
+# .env
 REDIS_URL=redis://your-redis-host:6379/0
 ```
 
-Remove `bundled-redis` from `COMPOSE_PROFILES`.
+Set it in `.env`, like `DATABASE_URL`, with the password in it if the server has one
+(`redis://:password@your-redis-host:6379/0`). Remove the `valkey` service from `docker-compose.yml`.
+Like `db`, it is an optional dependency of the `api` container. While the service stays in the file,
+Compose asks for a `VALKEY_PASSWORD` (any generated value) and starts it with that password.
 
 ## Multiple instances on one host
 
@@ -293,41 +305,44 @@ Each instance gets its own `.env`:
 ```env
 COMPOSE_PROJECT_NAME=specivo-eng
 SPECIVO_PORT=9933
-DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_eng
 POSTGRES_DB=specivo_eng
-REDIS_URL=redis://redis:6379/0
+SECRET_KEY=<its own key>
+POSTGRES_PASSWORD=<its own password>
+VALKEY_PASSWORD=<its own password>
 ```
 
 **specivo-marketing/.env:**
 ```env
 COMPOSE_PROJECT_NAME=specivo-mkt
 SPECIVO_PORT=9934
-DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_mkt
 POSTGRES_DB=specivo_mkt
-REDIS_URL=redis://redis:6379/0
+SECRET_KEY=<its own key>
+POSTGRES_PASSWORD=<its own password>
+VALKEY_PASSWORD=<its own password>
 ```
 
 **specivo-staging/.env:**
 ```env
 COMPOSE_PROJECT_NAME=specivo-stg
 SPECIVO_PORT=9935
-DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_stg
 POSTGRES_DB=specivo_stg
-REDIS_URL=redis://redis:6379/0
+SECRET_KEY=<its own key>
+POSTGRES_PASSWORD=<its own password>
+VALKEY_PASSWORD=<its own password>
 ```
 
 Start each:
 ```bash
-cd specivo-engineering && docker compose --profile bundled-db --profile bundled-redis up -d
-cd specivo-marketing  && docker compose --profile bundled-db --profile bundled-redis up -d
-cd specivo-staging    && docker compose --profile bundled-db --profile bundled-redis up -d
+cd specivo-engineering && docker compose up -d
+cd specivo-marketing  && docker compose up -d
+cd specivo-staging    && docker compose up -d
 ```
 
 Each instance gets isolated containers:
 ```
-specivo-eng-api-1, specivo-eng-nginx-1, specivo-eng-redis-1, ...
-specivo-mkt-api-1, specivo-mkt-nginx-1, specivo-mkt-redis-1, ...
-specivo-stg-api-1, specivo-stg-nginx-1, specivo-stg-redis-1, ...
+specivo-eng-api-1, specivo-eng-nginx-1, specivo-eng-valkey-1, ...
+specivo-mkt-api-1, specivo-mkt-nginx-1, specivo-mkt-valkey-1, ...
+specivo-stg-api-1, specivo-stg-nginx-1, specivo-stg-valkey-1, ...
 ```
 
 ### Shared external database
@@ -346,7 +361,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 -- repeat for other databases
 ```
 
-Then point each instance's `DATABASE_URL` to its database, and remove `bundled-db` from `COMPOSE_PROFILES`.
+Then point each instance's `DATABASE_URL` to its database, and remove the `db` service from each instance's `docker-compose.yml` (left in without a `POSTGRES_PASSWORD`, it refuses to start, which does no harm).
 
 ### Shared external Redis
 
@@ -363,7 +378,7 @@ REDIS_URL=redis://redis-host:6379/1
 REDIS_URL=redis://redis-host:6379/2
 ```
 
-Remove `bundled-redis` from `COMPOSE_PROFILES` for all instances.
+Remove the `valkey` service from each instance's `docker-compose.yml` (left in, it needs its own `VALKEY_PASSWORD`).
 
 ### Reverse proxy for multiple instances
 
@@ -410,13 +425,19 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        # WebSocket support
+        # WebSocket support (live updates at /ws/)
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_read_timeout 120s;
     }
 }
 ```
+
+Browsers keep a WebSocket open at `/ws/` (after `STEALTH_PREFIX`) for live updates. Whatever proxy
+you use must let it upgrade, keep it open well past the 25 second heartbeat, and either pass `Host`
+on unchanged or have `APP_URL` set to the public address. See "Live updates (WebSockets)" in the
+[configuration guide](guide/en/install/configuration.md#live-updates-websockets).
 
 ### Option 2: Caddy (auto-HTTPS)
 
@@ -511,6 +532,32 @@ docker compose exec api python -m specivo.cli.admin legacy-passwords
 # Make them use password recovery from now on
 docker compose exec api python -m specivo.cli.admin legacy-passwords expire --yes
 ```
+
+### Marking past agent-logged time entries
+
+Time entries record how they were written (web, REST with an API key, MCP, import). Entries
+written before an instance had that column are all marked as manual, also the ones agents logged
+through MCP under a person's account, so they still count as people's hours. A one-off command
+finds the MCP audit row each such entry was written with and, where exactly one fits (same user,
+created in the same second, same hours, project and issue), marks the entry as logged through MCP.
+Hours, dates, comments and authors are never changed. Entries whose audit rows are past the audit
+retention, or that cannot be told apart, stay as they are.
+
+```bash
+# Dry run (the default): prints counts only and changes nothing
+docker compose exec api python -m specivo.cli.backfill_time_entry_source
+
+# Mark the matched entries; safe to run again
+docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply
+
+# Optionally limit the run to entries created in a date range (UTC)
+docker compose exec api python -m specivo.cli.backfill_time_entry_source --since 2026-11-01 --until 2026-11-27
+```
+
+The run reads one group of audit rows at a time and only the time entries created near them. On an
+instance with millions of time entries, a temporary index makes it faster:
+`CREATE INDEX CONCURRENTLY tmp_time_entries_user_created ON time_entries (user_id, created_at);`
+before the run, and `DROP INDEX CONCURRENTLY tmp_time_entries_user_created;` after it.
 
 ## Troubleshooting
 

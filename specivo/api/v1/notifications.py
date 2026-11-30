@@ -1,230 +1,171 @@
-"""Notification preferences and in-app notifications API."""
+"""Notification preferences and the in-app notification inbox API.
+
+The inbox routes are account-wide: each answers for the caller's own rows
+only, narrowed to a project-limited API key's projects, and a row that is not
+the caller's answers 404. Items are rendered in the request's language. Every
+state change queues ``notification.changed`` on the caller's user topic after
+commit; the store does that, so the routes never publish themselves.
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Annotated
 
-from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import NotFoundError
+from fastapi import APIRouter, Depends, Path, Query
+
+from specivo.core.database import DbSession
 from specivo.core.security import get_current_user
-from specivo.models.notification import NotificationPreference
 from specivo.models.user import User
 from specivo.schemas.notification import (
-    MarkAllReadOut,
+    MAX_NOTIFICATION_ID,
+    NotificationBulkIn,
+    NotificationBulkOut,
+    NotificationCountsOut,
     NotificationListOut,
     NotificationOut,
-    NotificationPreferenceOut,
-    NotificationPreferenceUpdate,
-    UnreadCountOut,
+    NotificationPreferencesIn,
+    NotificationPreferencesOut,
+    NotificationStateIn,
 )
-from specivo.services.api_key_scope import project_in_scope, scope_clause
+from specivo.services import notification_preferences
 from specivo.services.notification_service import NotificationService
+from specivo.services.notification_store import DEFAULT_LIMIT, MAX_LIMIT
 
 router = APIRouter(tags=["notifications"])
 
 _notification_service = NotificationService()
 
 
-@router.get(
-    "/notification-preferences/",
-    response_model=list[NotificationPreferenceOut],
-)
-async def list_notification_preferences(
-    project_key: str | None = Query(default=None),
+@router.get("/notification-preferences/", response_model=NotificationPreferencesOut)
+async def get_notification_preferences(
+    db: DbSession,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
-) -> list[NotificationPreferenceOut]:
-    """List the current user's notification preferences.
+) -> NotificationPreferencesOut:
+    """The caller's effective notification preferences, defaults filled in.
 
-    Optionally filter by project_key.
+    ``projects`` lists the per-project overrides (only the categories each
+    overrides) of the projects the caller may reach; a project-limited API key
+    sees its projects only.
     """
-    stmt = select(NotificationPreference).where(NotificationPreference.user_id == current_user.id)
-    # A project-limited API key reads the preferences of its projects only.
-    limit = scope_clause(NotificationPreference.project_id)
-    if limit is not None:
-        stmt = stmt.where(limit)
-
-    if project_key is not None:
-        from specivo.models.project import Project
-
-        proj_result = await db.execute(select(Project.id).where(Project.key == project_key.upper()))
-        project_id = proj_result.scalar_one_or_none()
-        if project_id is not None:
-            stmt = stmt.where(NotificationPreference.project_id == project_id)
-        else:
-            return []
-
-    stmt = stmt.order_by(NotificationPreference.event_type)
-    result = await db.execute(stmt)
-    prefs = list(result.scalars().all())
-
-    return [
-        NotificationPreferenceOut(
-            id=p.id,
-            user_id=p.user_id,
-            project_id=p.project_id,
-            event_type=p.event_type,
-            channels=p.channels,
-            created_at=p.created_at,
-            updated_at=p.updated_at,
-        )
-        for p in prefs
-    ]
+    return await notification_preferences.read_preferences(db, current_user)
 
 
-@router.patch(
-    "/notification-preferences/",
-    response_model=NotificationPreferenceOut,
-)
-async def update_notification_preference(
-    data: NotificationPreferenceUpdate,
+@router.put("/notification-preferences/", response_model=NotificationPreferencesOut)
+async def put_notification_preferences(
+    data: NotificationPreferencesIn,
+    db: DbSession,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
-) -> NotificationPreferenceOut:
-    """Create or update a notification preference for the current user.
+) -> NotificationPreferencesOut:
+    """Change the caller's notification preferences; answers the new effective document.
 
-    Upserts based on (user_id, project_id, event_type). A project-limited API
-    key may set preferences for its projects only, not the global ones.
+    Keys left out are unchanged. ``categories`` sets the global choice per
+    category; a ``projects`` entry replaces that project's overrides (``null``
+    removes them). An unknown category or channel, or ``direct.in_app`` false,
+    is a 422; a project the caller cannot see is a 404. A project-limited API
+    key may change only its projects' overrides (403 for the rest).
     """
-    if not project_in_scope(data.project_id):
-        raise NotFoundError("Project not found")
-    stmt = select(NotificationPreference).where(
-        NotificationPreference.user_id == current_user.id,
-        NotificationPreference.event_type == data.event_type,
-    )
-    if data.project_id is not None:
-        stmt = stmt.where(NotificationPreference.project_id == data.project_id)
-    else:
-        stmt = stmt.where(NotificationPreference.project_id.is_(None))
-
-    result = await db.execute(stmt)
-    pref = result.scalar_one_or_none()
-
-    if pref is None:
-        pref = NotificationPreference(
-            user_id=current_user.id,
-            project_id=data.project_id,
-            event_type=data.event_type,
-            channels=data.channels,
-        )
-        db.add(pref)
-    else:
-        pref.channels = data.channels
-
-    await db.flush()
-    await db.refresh(pref)
-
-    return NotificationPreferenceOut(
-        id=pref.id,
-        user_id=pref.user_id,
-        project_id=pref.project_id,
-        event_type=pref.event_type,
-        channels=pref.channels,
-        created_at=pref.created_at,
-        updated_at=pref.updated_at,
-    )
+    return await notification_preferences.update_preferences(db, current_user, data)
 
 
 # ---------------------------------------------------------------------------
-# In-app notification inbox endpoints
+# In-app notification inbox
 # ---------------------------------------------------------------------------
 
+#: A notification id in the path, refused (422) outside the BIGINT range like the bulk ids.
+NotificationId = Annotated[int, Path(ge=1, le=MAX_NOTIFICATION_ID)]
 
-@router.get(
-    "/notifications/",
-    response_model=NotificationListOut,
-)
+
+@router.get("/notifications/", response_model=NotificationListOut)
 async def list_notifications(
-    unread_only: bool = Query(default=False),
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=25, ge=1, le=100),
+    db: DbSession,
+    state: str = Query(default="inbox", description="inbox (not done), unread, done or all"),
+    kind: list[str] = Query(default_factory=list, description="One or more kinds; all when absent"),
+    project_key: str | None = Query(default=None, max_length=50),
+    issue_ref: str | None = Query(default=None, max_length=80),
+    cursor: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
 ) -> NotificationListOut:
-    """List the current user's in-app notifications (newest first)."""
-    items, total = await _notification_service.list_notifications(
-        db,
-        user_id=current_user.id,
-        unread_only=unread_only,
-        offset=offset,
-        limit=limit,
+    """List the caller's notifications, newest first, one page per cursor.
+
+    Filters combine. An unknown state or kind is a 422; a project or issue the
+    caller cannot see is a 404.
+    """
+    filters = await _notification_service.build_filter(
+        db, current_user, state=state, kinds=kind, project_key=project_key, issue_ref=issue_ref
     )
+    page = await _notification_service.list_page(db, current_user, filters, cursor=cursor, limit=limit)
     return NotificationListOut(
-        items=[
-            NotificationOut(
-                id=n.id,
-                user_id=n.user_id,
-                event_type=n.event_type,
-                entity_type=n.entity_type,
-                entity_id=n.entity_id,
-                project_id=n.project_id,
-                actor_id=n.actor_id,
-                title=n.title,
-                body=n.body,
-                is_read=n.is_read,
-                read_at=n.read_at,
-                created_at=n.created_at,
-            )
-            for n in items
-        ],
-        total=total,
-        offset=offset,
-        limit=limit,
+        items=[NotificationOut.model_validate(v) for v in page.items],
+        next_cursor=page.next_cursor,
+        unread_count=page.unread_count,
     )
 
 
-@router.get(
-    "/notifications/unread-count/",
-    response_model=UnreadCountOut,
-)
-async def get_unread_count(
+@router.get("/notifications/counts/", response_model=NotificationCountsOut)
+async def notification_counts(
+    db: DbSession,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
-) -> UnreadCountOut:
-    """Return the number of unread notifications for the current user."""
-    count = await _notification_service.get_unread_count(db, current_user.id)
-    return UnreadCountOut(count=count)
+    project_key: str | None = Query(None, max_length=50),
+) -> NotificationCountsOut:
+    """Unread notifications in total and per kind (every kind listed, zero included).
+
+    With ``project_key``, only that project's (a project the caller cannot see is a 404).
+    """
+    project_ids = None
+    if project_key:
+        project_ids = (await _notification_service.build_filter(db, current_user, project_key=project_key)).project_ids
+    counts = await _notification_service.counts(db, current_user, project_ids)
+    return NotificationCountsOut(total=counts.total, by_kind=counts.by_kind)
 
 
-@router.patch(
-    "/notifications/{notification_id}/read/",
-    response_model=NotificationOut,
-)
-async def mark_notification_read(
-    notification_id: int,
+@router.post("/notifications/bulk/", response_model=NotificationBulkOut)
+async def bulk_change_notifications(
+    data: NotificationBulkIn,
+    db: DbSession,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+) -> NotificationBulkOut:
+    """Read, unread, done or undone on many rows: the ``ids`` given or the rows ``filter`` selects.
+
+    "Mark all read" is ``{"action": "read", "filter": {"state": "unread"}}``.
+    Ids that are not the caller's are skipped. Answers how many rows changed
+    and the caller's new unread count.
+    """
+    filters = None
+    if data.filter is not None:
+        filters = await _notification_service.build_filter(
+            db,
+            current_user,
+            state=data.filter.state,
+            kinds=data.filter.kind,
+            project_key=data.filter.project_key,
+            issue_ref=data.filter.issue_ref,
+        )
+    updated, unread = await _notification_service.bulk(db, current_user, data.action, ids=data.ids, filters=filters)
+    return NotificationBulkOut(updated=updated, unread_count=unread)
+
+
+@router.get("/notifications/{notification_id}/", response_model=NotificationOut)
+async def get_notification(
+    notification_id: NotificationId,
+    db: DbSession,
+    current_user: User = Depends(get_current_user),
 ) -> NotificationOut:
-    """Mark a single notification as read."""
-    notif = await _notification_service.mark_read(db, notification_id, current_user.id)
-    if notif is None:
-        raise HTTPException(status_code=404, detail="Notification not found")
-    return NotificationOut(
-        id=notif.id,
-        user_id=notif.user_id,
-        event_type=notif.event_type,
-        entity_type=notif.entity_type,
-        entity_id=notif.entity_id,
-        project_id=notif.project_id,
-        actor_id=notif.actor_id,
-        title=notif.title,
-        body=notif.body,
-        is_read=notif.is_read,
-        read_at=notif.read_at,
-        created_at=notif.created_at,
-    )
+    """One of the caller's notifications."""
+    return NotificationOut.model_validate(await _notification_service.get(db, current_user, notification_id))
 
 
-@router.post(
-    "/notifications/mark-all-read/",
-    response_model=MarkAllReadOut,
-)
-async def mark_all_notifications_read(
+@router.patch("/notifications/{notification_id}/", response_model=NotificationOut)
+async def change_notification_state(
+    notification_id: NotificationId,
+    data: NotificationStateIn,
+    db: DbSession,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
-) -> MarkAllReadOut:
-    """Mark all of the current user's notifications as read."""
-    count = await _notification_service.mark_all_read(db, current_user.id)
-    return MarkAllReadOut(marked=count)
+) -> NotificationOut:
+    """Set ``read`` and/or ``done``. ``done: true`` implies read.
+
+    Marking unread (or undone) can merge the row into another unread row of
+    its group; the item returned is then the surviving row, with its own id.
+    """
+    view = await _notification_service.change_state(db, current_user, notification_id, read=data.read, done=data.done)
+    return NotificationOut.model_validate(view)

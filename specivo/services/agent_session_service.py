@@ -13,13 +13,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, and_, func, not_, or_, select, update
+from sqlalchemy import ColumnElement, and_, false, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
+from specivo.services.agent_work_session_service import AgentWorkSessionService
 
 if TYPE_CHECKING:
     from specivo.models.issue import Issue
@@ -46,6 +47,11 @@ CLIENT_TYPE_REST = "rest"
 CLIENT_TYPE_WEBHOOK = "webhook"
 CLIENT_TYPES = (CLIENT_TYPE_MCP, CLIENT_TYPE_REST, CLIENT_TYPE_WEBHOOK)
 
+#: What a window is: agent work, or other use of an API key (curl, a script, CI).
+CLIENT_KIND_AGENT = "agent"
+CLIENT_KIND_API = "api"
+CLIENT_KINDS = (CLIENT_KIND_AGENT, CLIENT_KIND_API)
+
 #: A client's own session id: opaque, never parsed, only checked against this shape.
 EXTERNAL_SESSION_ID_MAX = 200
 _EXTERNAL_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
@@ -62,6 +68,36 @@ LINEAGE_MAX_DEPTH = 10
 
 _CLIENT_NAME_MAX = 100
 _CLIENT_VERSION_MAX = 50
+
+#: AI tools recognised by the client name of their MCP connection: a client name that
+#: starts with the tool's slug belongs to that tool ("claude-code", "codex-mcp-client",
+#: "gemini-cli-mcp-client", "cursor-vscode", "opencode").
+TOOL_CLIENT_PREFIXES = ("claude-code", "codex", "gemini-cli", "cursor", "copilot", "opencode")
+#: Client names of REST callers that are agents: the AI tools and the Hermes agent.
+_AGENT_CLIENT_PREFIXES = (*TOOL_CLIENT_PREFIXES, "hermes")
+
+
+def classify_client_kind(client_type: str, client: ClientInfo | None, external_id: str | None = None) -> str:
+    """The ``client_kind`` of a new window: ``agent`` unless it is REST key use with no agent identity.
+
+    MCP and webhook windows are agents. A REST window is one when it names a
+    client session id (``X-Agent-Session-Id``) or its client name starts with
+    the slug of a known AI tool (or ``hermes``); any other REST window
+    (curl, ``python-httpx``, CI, a script) is ``api``.
+    """
+    if client_type != CLIENT_TYPE_REST or external_id:
+        return CLIENT_KIND_AGENT
+    if client is not None and client.name.lower().startswith(_AGENT_CLIENT_PREFIXES):
+        return CLIENT_KIND_AGENT
+    return CLIENT_KIND_API
+
+
+def _other_tool_client(tool: str) -> ColumnElement[bool]:
+    """Whether a session's client is a recognised AI tool other than *tool*."""
+    name = func.lower(AgentSession.client_name)
+    others = [name.startswith(prefix) for prefix in TOOL_CLIENT_PREFIXES if not tool.lower().startswith(prefix)]
+    return and_(AgentSession.client_name.is_not(None), or_(*others)) if others else false()
+
 
 # The first product token of a User-Agent: ``name`` or ``name/version``.
 # Examples:
@@ -138,6 +174,31 @@ class AgentSessionFilters:
     external_session_id: str | None = None
 
 
+@dataclass(frozen=True)
+class ApiClientWindow:
+    """A window of REST key use without an agent identity (``client_kind = 'api'``), as a manager sees it."""
+
+    session: AgentSession
+    account_login: str
+    account_name: str
+    is_service_account: bool
+    api_key_name: str | None
+    #: The window's audit rows in the project, and the first and last of them.
+    calls: int
+    first_use: datetime
+    last_use: datetime
+
+    def active(self, now: datetime | None = None) -> bool:
+        """Whether the window was used in the project within the session timeout and has not ended."""
+        if self.session.ended_at is not None:
+            return False
+        last = self.last_use if self.last_use.tzinfo else self.last_use.replace(tzinfo=UTC)
+        return ((now or utcnow()) - last).total_seconds() < _get_session_timeout()
+
+
+_work_session_svc = AgentWorkSessionService()
+
+
 class AgentSessionService:
     """Stateless service for agent session management."""
 
@@ -179,19 +240,28 @@ class AgentSessionService:
 
         *client_type* is recorded on a new session (``mcp`` for an MCP tool
         call, ``rest`` for a plain REST call); without it a session with a
-        connection is ``mcp``, one without is ``rest``.
+        connection is ``mcp``, one without is ``rest``. The current row must
+        have the same client type, so an MCP call without a transport session
+        id gets an ``mcp`` row of its own (per key) and never joins the key's
+        REST row, nor a REST call an MCP row.
+
+        A new row's ``client_kind`` comes from ``classify_client_kind``. A REST
+        row of kind ``api`` is raised to ``agent`` when a later call on it
+        comes from a known AI tool; it is never lowered.
         """
         now = utcnow()
         client = client or parse_user_agent(user_agent)
         conn_hash = connection_hash(connection) if connection else None
         if external_id is not None and conn_hash is None:
             return await self._rest_in_client_session(session, api_key_id, user_id, client, external_id)
+        kind_of_call = client_type or (CLIENT_TYPE_MCP if conn_hash is not None else CLIENT_TYPE_REST)
 
-        # The most recent session of this connection, or of the key's plain REST calls.
+        # The most recent session of this connection, or of the key's plain calls of this client type.
         stmt = (
             select(AgentSession)
             .where(
                 AgentSession.api_key_id == api_key_id,
+                AgentSession.client_type == kind_of_call,
                 AgentSession.connection_hash == conn_hash
                 if conn_hash is not None
                 else and_(AgentSession.connection_hash.is_(None), AgentSession.external_session_id.is_(None)),
@@ -209,6 +279,14 @@ class AgentSessionService:
                 if existing.client_name is None and client is not None:
                     existing.client_name = client.name
                     existing.client_version = client.version
+                if (
+                    existing.client_kind != CLIENT_KIND_AGENT
+                    and classify_client_kind(kind_of_call, client) == CLIENT_KIND_AGENT
+                ):
+                    # An AI tool calling on the key's REST window makes it agent work; never lowered.
+                    existing.client_kind = CLIENT_KIND_AGENT
+                    await session.flush()
+                    await self._open_connection_row(session, existing)
                 await session.flush()
                 return existing
 
@@ -216,7 +294,8 @@ class AgentSessionService:
             api_key_id=api_key_id,
             user_id=user_id,
             connection_hash=conn_hash,
-            client_type=client_type or (CLIENT_TYPE_MCP if conn_hash is not None else CLIENT_TYPE_REST),
+            client_type=kind_of_call,
+            client_kind=classify_client_kind(kind_of_call, client),
             client_name=client.name if client else None,
             client_version=client.version if client else None,
             started_at=now,
@@ -224,6 +303,8 @@ class AgentSessionService:
         )
         session.add(agent_session)
         await session.flush()
+        # An agent's new window is an agent session of its own until it is matched to a client session.
+        await self._open_connection_row(session, agent_session)
 
         logger.debug(
             "Created agent session %d for api_key_id=%d client=%s connection=%s",
@@ -233,6 +314,40 @@ class AgentSessionService:
             "yes" if conn_hash else "no",
         )
         return agent_session
+
+    async def _open_connection_row(self, session: AsyncSession, window: AgentSession) -> None:
+        """Write *window*'s "connection only" row; a failure is logged and never fails the call.
+
+        In a savepoint of its own, so a failed insert cannot abort the
+        caller's transaction (the REST path has no savepoint around session
+        tracking). It runs only when a window is created or raised to agent.
+        """
+        savepoint = await session.begin_nested()
+        try:
+            await _work_session_svc.open_connection_row(session, window)
+            await savepoint.commit()
+        except Exception:
+            if savepoint.is_active:
+                await savepoint.rollback()
+            logger.warning("Writing the agent session row of window %d failed", window.id, exc_info=True)
+
+    async def _rebuild_client_session(self, session: AsyncSession, user_id: int, external_id: str) -> None:
+        """Rebuild client session *external_id*'s read model rows inline; a failure is logged, never raised.
+
+        In a savepoint of its own, so a failed rebuild leaves the caller's
+        transaction usable; the next rebuild (after ingest, or the periodic
+        refresh) catches up.
+        """
+        savepoint = await session.begin_nested()
+        try:
+            await _work_session_svc.rebuild(session, user_id, external_id)
+            await savepoint.commit()
+        except Exception:
+            if savepoint.is_active:
+                await savepoint.rollback()
+            logger.warning(
+                "Rebuilding the agent session rows of a client session of user %d failed", user_id, exc_info=True
+            )
 
     async def _rest_in_client_session(
         self, session: AsyncSession, api_key_id: int, user_id: int, client: ClientInfo | None, external_id: str
@@ -256,6 +371,8 @@ class AgentSessionService:
         ).scalar_one_or_none()
         if existing is not None:
             existing.last_activity_at = now
+            # It carries the client's session id: agent work, whatever opened it.
+            existing.client_kind = CLIENT_KIND_AGENT
             await session.flush()
             return existing
         row = AgentSession(
@@ -263,6 +380,7 @@ class AgentSessionService:
             user_id=user_id,
             connection_hash=None,
             client_type=CLIENT_TYPE_REST,
+            client_kind=CLIENT_KIND_AGENT,
             client_name=client.name if client else None,
             client_version=client.version if client else None,
             external_session_id=external_id,
@@ -271,6 +389,8 @@ class AgentSessionService:
         )
         session.add(row)
         await session.flush()
+        # A new window of the client session: its main row and the declared connection, inline.
+        await self._rebuild_client_session(session, user_id, external_id)
         return row
 
     async def record_issue(self, session: AsyncSession, agent_session_id: int, user: User, issue: Issue) -> bool:
@@ -283,6 +403,12 @@ class AgentSessionService:
         wins. Nothing is recorded (and ``False`` returned)
         when the session is not *user*'s or *user* may not see *issue*, so a
         session never names an issue its account cannot see.
+
+        Every such mark is also kept (``agent_session_marks``) and links the
+        window's agent session to *issue* (``AgentWorkSessionService.record_mark``):
+        two statements in the caller's transaction. The current issue, the
+        mark and the link are written or lost together (the caller's
+        savepoint), so the window's issue never runs ahead of its marks.
         """
         from specivo.services.issue_service import IssueService
 
@@ -294,6 +420,7 @@ class AgentSessionService:
         if agent_session.issue_id != issue.id:
             agent_session.issue_id = issue.id
             await session.flush()
+        await _work_session_svc.record_mark(session, agent_session.id, issue)
         return True
 
     async def clear_issue(self, session: AsyncSession, agent_session_id: int, user: User) -> int | None:
@@ -391,6 +518,7 @@ class AgentSessionService:
             webhook.api_key_id = current.api_key_id
             webhook.connection_hash = current.connection_hash
             webhook.client_type = current.client_type
+            webhook.client_kind = CLIENT_KIND_AGENT
             webhook.client_name = current.client_name or webhook.client_name
             webhook.client_version = current.client_version or webhook.client_version
             webhook.last_activity_at = now
@@ -401,6 +529,7 @@ class AgentSessionService:
             user_id=user.id,
             connection_hash=current.connection_hash,
             client_type=current.client_type,
+            client_kind=CLIENT_KIND_AGENT,
             client_name=current.client_name,
             client_version=current.client_version,
             started_at=now,
@@ -431,7 +560,7 @@ class AgentSessionService:
     async def _absorb(self, session: AsyncSession, into: AgentSession, source: AgentSession) -> None:
         """Fold session *source* into *into* (same account) and delete *source*.
 
-        Its audit rows and child sessions move to *into*; *into* keeps the
+        Its audit rows, issue marks and child sessions move to *into*; *into* keeps the
         earlier start, adds the tool calls and takes the receiver, the parent
         and the issue when it has none of its own.
         """
@@ -449,6 +578,7 @@ class AgentSessionService:
             .values(parent_session_id=into.id)
             .execution_options(synchronize_session="fetch")
         )
+        await _work_session_svc.move_marks(session, source.id, into.id)
         if source.started_at < into.started_at:
             into.started_at = source.started_at
         into.tool_call_count += source.tool_call_count
@@ -467,6 +597,7 @@ class AgentSessionService:
         user_id: int,
         started_at: datetime,
         ended_at: datetime,
+        tool: str | None = None,
     ) -> int | None:
         """Return the issue of *user_id*'s agent session overlapping ``[started_at, ended_at]``.
 
@@ -476,20 +607,32 @@ class AgentSessionService:
         touching at a single instant counts as overlapping. ``None`` when no
         session overlaps. The caller still checks that the user may log to
         the issue: this is an attribution hint, not a permission.
+
+        Time only links usage to a session that nothing else identifies, so
+        two kinds of session never match: one that carries its client's own
+        session id (usage with that id is booked by the id), and, given the usage's *tool*,
+        one whose client is a different AI tool (a Codex run in one repository
+        is not the Claude Code session working on an issue in another).
+        API client windows (``client_kind = 'api'``) never match either.
         """
         if ended_at < started_at:
             started_at, ended_at = ended_at, started_at
         overlap = func.least(AgentSession.last_activity_at, ended_at) - func.greatest(
             AgentSession.started_at, started_at
         )
+        conditions: list[ColumnElement[bool]] = [
+            AgentSession.user_id == user_id,
+            AgentSession.client_kind == CLIENT_KIND_AGENT,
+            AgentSession.issue_id.is_not(None),
+            AgentSession.external_session_id.is_(None),
+            AgentSession.started_at <= ended_at,
+            AgentSession.last_activity_at >= started_at,
+        ]
+        if tool:
+            conditions.append(not_(_other_tool_client(tool)))
         stmt = (
             select(AgentSession.issue_id)
-            .where(
-                AgentSession.user_id == user_id,
-                AgentSession.issue_id.is_not(None),
-                AgentSession.started_at <= ended_at,
-                AgentSession.last_activity_at >= started_at,
-            )
+            .where(*conditions)
             .order_by(overlap.desc(), AgentSession.last_activity_at.desc(), AgentSession.id.desc())
             .limit(1)
         )
@@ -539,6 +682,10 @@ class AgentSessionService:
         if new_external != old_external:
             agent_session.external_session_id = new_external
             changed = True
+        if new_external is not None and agent_session.client_kind != CLIENT_KIND_AGENT:
+            # A client session id is an agent identity: the window is raised, never lowered.
+            agent_session.client_kind = CLIENT_KIND_AGENT
+            changed = True
         if new_parent != agent_session.parent_external_session_id:
             agent_session.parent_external_session_id = new_parent
             changed = True
@@ -550,7 +697,8 @@ class AgentSessionService:
             agent_session.parent_session_id = parent_row_id
             changed = True
         await session.flush()
-
+        if old_external is None and new_external is not None:
+            await self._declared_on_read_model(session, agent_session)
         if old_external is not None and old_external != new_external:
             # Children linked through the old id go to the newest other row that still has it.
             replacement = await self._newest_id(session, user.id, old_external, exclude=agent_session.id)
@@ -579,7 +727,28 @@ class AgentSessionService:
                 .execution_options(synchronize_session="fetch")
             )
         await session.flush()
+        if changed:
+            # The windows of a client session are one of its rebuild's sources: both ids, inline.
+            # Sorted, so two rebuilds take their locks in one order.
+            for affected in sorted({value for value in (new_external, old_external) if value is not None}):
+                await self._rebuild_client_session(session, user.id, affected)
         return changed
+
+    async def _declared_on_read_model(self, session: AsyncSession, window: AgentSession) -> None:
+        """Window *window* declared its client session id: its "connection only" row no longer stands for it.
+
+        It becomes the declared client session's row, or joins it
+        (``window_declared``), in a savepoint: a failure is logged and the
+        declaration stands; the client session's rebuild catches up.
+        """
+        savepoint = await session.begin_nested()
+        try:
+            await _work_session_svc.window_declared(session, window)
+            await savepoint.commit()
+        except Exception:
+            if savepoint.is_active:
+                await savepoint.rollback()
+            logger.warning("Moving the agent session row of window %d failed", window.id, exc_info=True)
 
     async def _newest_id(
         self, session: AsyncSession, user_id: int, external_id: str, *, exclude: int | None = None
@@ -802,7 +971,8 @@ class AgentSessionService:
         project (directly or through a group). A session tied to an issue is
         the project's only when that issue is in the project and *user* may
         see it, as in the issue list, so nothing about other projects or
-        hidden issues is revealed.
+        hidden issues is revealed. API client windows (``client_kind = 'api'``)
+        are never agent sessions; ``list_api_clients`` lists them.
         """
         from specivo.models.issue import Issue
         from specivo.models.member import Member
@@ -823,6 +993,7 @@ class AgentSessionService:
         if visibility is not None:
             visible_issues = visible_issues.where(visibility)
         return [
+            AgentSession.client_kind == CLIENT_KIND_AGENT,
             account_is_member,
             or_(AgentSession.issue_id.is_(None), AgentSession.issue_id.in_(visible_issues)),
         ]
@@ -831,59 +1002,90 @@ class AgentSessionService:
         """The conditions keeping *project_id*'s sessions that *user* may see, for queries of other services."""
         return await self._project_conditions(session, project_id, user)
 
-    async def list_for_project(
+    async def list_api_clients(
         self,
         session: AsyncSession,
         project_id: int,
-        user: User,
         filters: AgentSessionFilters | None = None,
         offset: int = 0,
         limit: int = 25,
-    ) -> tuple[list[AgentSession], int]:
-        """List the agent sessions of a project that *user* may see, most recently active first.
+    ) -> tuple[list[ApiClientWindow], int]:
+        """List the project's API client windows (``client_kind = 'api'``), most recently used first.
 
-        Returns ``(page, total)``. *filters* narrows the list (see
-        :class:`AgentSessionFilters`); which sessions count as the project's
-        is decided by ``_project_conditions``.
+        A window is the project's when the security audit log has a row of it
+        in the project: a write that named the project (reads are summed per
+        key without a project, so a client that only reads is not listed).
+        The calls, first and last use are those of its rows in the project,
+        never of its use elsewhere. Callers check ``manage_project`` first:
+        the rows name accounts and API keys. Of *filters*, the account and the
+        active state (used in the project within the session timeout) apply;
+        API client windows name no issue and carry no client session id.
+        Returns ``(page, total)``.
         """
-        conditions = await self._project_conditions(session, project_id, user)
+        from specivo.models.auth import ApiKey
+        from specivo.models.security_audit import SecurityAuditLog
+        from specivo.models.user import User as UserModel
+
         filters = filters or AgentSessionFilters()
+        if filters.issue_id is not None or filters.external_session_id is not None:
+            return [], 0
+        # Driven from the audit side: the project's rows that name a window.
+        in_project = (
+            select(
+                SecurityAuditLog.agent_session_id.label("session_id"),
+                func.count().label("calls"),
+                func.min(SecurityAuditLog.created_at).label("first_use"),
+                func.max(SecurityAuditLog.created_at).label("last_use"),
+            )
+            .where(SecurityAuditLog.project_id == project_id, SecurityAuditLog.agent_session_id.is_not(None))
+            .group_by(SecurityAuditLog.agent_session_id)
+            .subquery()
+        )
+        conditions: list[ColumnElement[bool]] = [AgentSession.client_kind == CLIENT_KIND_API]
         if filters.user_id is not None:
             conditions.append(AgentSession.user_id == filters.user_id)
-        if filters.issue_id is not None:
-            conditions.append(AgentSession.issue_id == filters.issue_id)
-        if filters.external_session_id is not None:
-            conditions.append(AgentSession.external_session_id == filters.external_session_id)
         if filters.active is not None:
             since = utcnow() - timedelta(seconds=_get_session_timeout())
-            open_now = and_(AgentSession.ended_at.is_(None), AgentSession.last_activity_at >= since)
+            open_now = and_(AgentSession.ended_at.is_(None), in_project.c.last_use >= since)
             conditions.append(open_now if filters.active else not_(open_now))
 
-        total = await session.scalar(select(func.count()).select_from(AgentSession).where(*conditions)) or 0
+        base = select(AgentSession.id).join(in_project, in_project.c.session_id == AgentSession.id).where(*conditions)
+        total = await session.scalar(select(func.count()).select_from(base.subquery())) or 0
+        if not total:
+            return [], 0
         stmt = (
-            select(AgentSession)
+            select(
+                AgentSession,
+                UserModel.login,
+                UserModel.display_name,
+                UserModel.is_service_account,
+                ApiKey.name,
+                in_project.c.calls,
+                in_project.c.first_use,
+                in_project.c.last_use,
+            )
+            .join(in_project, in_project.c.session_id == AgentSession.id)
+            .join(UserModel, UserModel.id == AgentSession.user_id)
+            .outerjoin(ApiKey, ApiKey.id == AgentSession.api_key_id)
             .where(*conditions)
-            .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
+            .order_by(in_project.c.last_use.desc(), AgentSession.id.desc())
             .offset(offset)
             .limit(limit)
         )
-        result = await session.execute(stmt)
-        return list(result.scalars().all()), int(total)
-
-    async def get_for_project(
-        self, session: AsyncSession, project_id: int, agent_session_id: int, user: User
-    ) -> AgentSession:
-        """Return agent session *agent_session_id* if it is one of *project_id*'s that *user* may see.
-
-        Raises ``NotFoundError`` otherwise: a session of another project and
-        one tied to a hidden issue look the same as a missing one.
-        """
-        conditions = await self._project_conditions(session, project_id, user)
-        stmt = select(AgentSession).where(AgentSession.id == agent_session_id, *conditions)
-        agent_session = (await session.execute(stmt)).scalar_one_or_none()
-        if agent_session is None:
-            raise NotFoundError("Agent session not found")
-        return agent_session
+        rows = (await session.execute(stmt)).all()
+        return [
+            ApiClientWindow(
+                session=row,
+                account_login=login,
+                account_name=display_name or login,
+                is_service_account=bool(is_service_account),
+                api_key_name=key_name,
+                calls=int(calls),
+                first_use=first_use,
+                last_use=last_use,
+            )
+            for row, login, display_name, is_service_account, key_name, calls, first_use, last_use in rows
+        ], int(total)
 
     async def filters_for(
         self,
@@ -924,33 +1126,3 @@ class AgentSessionService:
             issue_id = issue.id
         external = external_session_id.strip() if external_session_id and external_session_id.strip() else None
         return AgentSessionFilters(user_id=user_id, issue_id=issue_id, active=active, external_session_id=external)
-
-    async def visible_ids(self, session: AsyncSession, project_id: int, user: User, ids: set[int]) -> set[int]:
-        """The ids among *ids* of *project_id*'s sessions that *user* may see (``get_for_project``'s rule)."""
-        if not ids:
-            return set()
-        conditions = await self._project_conditions(session, project_id, user)
-        stmt = select(AgentSession.id).where(AgentSession.id.in_(ids), *conditions)
-        return set((await session.execute(stmt)).scalars().all())
-
-    async def visible_lineage(
-        self, session: AsyncSession, project_id: int, agent_session: AgentSession, user: User
-    ) -> list[AgentSession]:
-        """``lineage`` of *agent_session*, keeping only the sessions *user* may see in *project_id*."""
-        lineage = await self.lineage(session, agent_session)
-        visible = await self.visible_ids(session, project_id, user, {s.id for s in lineage})
-        return [s for s in lineage if s.id in visible]
-
-    async def hidden_parents(
-        self, session: AsyncSession, project_id: int, user: User, sessions: list[AgentSession]
-    ) -> set[int]:
-        """The ids of the *sessions* whose linked parent *user* may not see in *project_id*.
-
-        Their ``parent_session_id`` and ``parent_external_session_id`` are
-        left out of what *user* is shown: the parent's id names a session
-        working in another project or on a hidden issue. A parent id the
-        client reported but no session row matches names nothing and stays.
-        """
-        parents = {s.parent_session_id for s in sessions if s.parent_session_id is not None}
-        visible = await self.visible_ids(session, project_id, user, parents)
-        return {s.id for s in sessions if s.parent_session_id is not None and s.parent_session_id not in visible}

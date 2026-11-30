@@ -1,0 +1,22 @@
+/* ============================================================
+   Live updates connection indicator (components/_live_status.html).
+
+   A small line of text next to a live component (board, issue
+   page), shown only while the connection is reconnecting or has
+   fallen back to polling. Text plus an icon, never colour alone.
+   ============================================================ */
+
+.sp-live-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-space-xs);
+    margin: 0 0 var(--sp-space-sm);
+    color: var(--sp-text-muted);
+    font-size: var(--sp-font-size-sm);
+}
+
+.sp-live-status-icon {
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+}

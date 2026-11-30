@@ -27,7 +27,7 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 from sqlalchemy import ColumnElement, and_, func, or_, select
@@ -35,6 +35,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.client_ip import get_client_ip
 from specivo.models.security_audit import SecurityAuditLog
+
+if TYPE_CHECKING:
+    from specivo.models.project import Project
+    from specivo.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +90,9 @@ class AuditEvent(StrEnum):
     # issue on its agent session (details: ``external_session_id``,
     # ``parent_external_session_id``, ``issue`` as a key only).
     AGENT_SESSION_LINKED = "agent_session_linked"
+    # An MCP client marked its own notifications read or done (details: ``op``,
+    # ``ids``, ``issue_ref`` or ``project_key``, and ``updated``, the rows changed).
+    NOTIFICATIONS_UPDATED = "notifications_updated"
     VERSIONS_LISTED = "versions_listed"
     VERSION_CREATED = "version_created"
     VERSION_UPDATED = "version_updated"
@@ -296,6 +303,12 @@ class AuditEvent(StrEnum):
     AI_USAGE_INCLUDED = "ai_usage_included"
     AI_USAGE_DELETED = "ai_usage_deleted"
     AI_USAGE_COSTS_RECOMPUTED = "ai_usage_costs_recomputed"
+    # An agent work activity summary stored or changed through the activity
+    # ingest for someone else (``on_behalf_of``): ``resource_type``
+    # ``agent_work_activity``, the anchor entry's project, and in ``details``
+    # the activity and anchor entry ids, the target, tool, usage date, level,
+    # thread kind and revision. Never the summary's content.
+    AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER = "agent_activity_reported_for_other"
     # MCP tool calls on AI usage (every MCP call is audited): logging, and editing, excluding or including.
     AI_USAGE_LOGGED = "ai_usage_logged"
     AI_USAGE_CHANGED = "ai_usage_changed"
@@ -322,6 +335,14 @@ class AuditEvent(StrEnum):
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
     # are written at most once a minute per client address.
     HERMES_EVENT_REJECTED = "hermes_event_rejected"
+    # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
+    # bearer token, refused ones included: ``method``, the route template (never the raw
+    # path or query), ``status``, the key's id and name. Written by
+    # :mod:`specivo.core.api_audit`.
+    API_REQUEST = "api_request"
+    # The reads (GET, HEAD) a key or token made in one five-minute window, as one row:
+    # ``reads`` and the ``routes`` it read, with how often.
+    API_KEY_USED = "api_key_used"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -415,6 +436,7 @@ _AI_USAGE_EVENTS = frozenset(
         AuditEvent.AI_USAGE_INCLUDED,
         AuditEvent.AI_USAGE_DELETED,
         AuditEvent.AI_USAGE_COSTS_RECOMPUTED,
+        AuditEvent.AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER,
     }
 )
 
@@ -431,6 +453,7 @@ class AuditCategory(StrEnum):
     PROVISIONING = "provisioning"
     SESSIONS = "sessions"
     AI_USAGE = "ai_usage"
+    API_REQUESTS = "api_requests"
 
 
 #: The category of each event. "Agents" holds the events only MCP tools and the
@@ -488,6 +511,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.TIME_LOGGED,
             AuditEvent.TIMER_STARTED,
             AuditEvent.AGENT_SESSION_LINKED,
+            AuditEvent.NOTIFICATIONS_UPDATED,
             AuditEvent.VERSIONS_LISTED,
             AuditEvent.VERSION_CREATED,
             AuditEvent.VERSION_UPDATED,
@@ -630,12 +654,20 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AI_USAGE_INCLUDED,
             AuditEvent.AI_USAGE_DELETED,
             AuditEvent.AI_USAGE_COSTS_RECOMPUTED,
+            AuditEvent.AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER,
             AuditEvent.AI_USAGE_LOGGED,
             AuditEvent.AI_USAGE_CHANGED,
             *_AI_REIMBURSEMENT_CLAIM_EVENTS,
             AuditEvent.AI_SPEND_BUDGET_ALERT_SENT,
         ],
         AuditCategory.AI_USAGE,
+    ),
+    **dict.fromkeys(
+        [
+            AuditEvent.API_REQUEST,
+            AuditEvent.API_KEY_USED,
+        ],
+        AuditCategory.API_REQUESTS,
     ),
 }
 
@@ -648,6 +680,19 @@ def events_in(category: AuditCategory) -> list[str]:
 def is_audit_event(value: str) -> bool:
     """Whether *value* is an :class:`AuditEvent` value."""
     return value in _VALID_EVENTS
+
+
+def matching_events(query: str = "", category: AuditCategory | None = None) -> list[AuditEvent]:
+    """The event types containing *query* (case-insensitive), sorted, optionally of one *category* only."""
+    needle = query.strip().lower().replace(" ", "_")
+    return sorted(
+        (
+            event
+            for event in AuditEvent
+            if needle in event.value and (category is None or EVENT_CATEGORIES.get(event) is category)
+        ),
+        key=lambda event: event.value,
+    )
 
 
 #: Widths of the ``security_audit_logs`` columns a client's headers end up in.
@@ -865,6 +910,22 @@ def project_rows_clause(
     if not extra:
         return in_project
     return or_(in_project, and_(SecurityAuditLog.project_id.is_(None), or_(*extra)))
+
+
+def _names_login_clause(login: str) -> ColumnElement[bool]:
+    """The rows whose details name *login* (case-insensitive): an admin action's target or a failed sign-in.
+
+    ``login_hint`` is only written on ``login_failure`` rows; naming the event
+    type lets PostgreSQL use the event type index for that half.
+    """
+    wanted = login.strip().lower()
+    return or_(
+        func.lower(SecurityAuditLog.details["target_login"].astext) == wanted,
+        and_(
+            SecurityAuditLog.event_type == AuditEvent.LOGIN_FAILURE.value,
+            func.lower(SecurityAuditLog.details["login_hint"].astext) == wanted,
+        ),
+    )
 
 
 class SecurityAuditService:
@@ -1337,10 +1398,12 @@ class SecurityAuditService:
         resource_id: int | None = None,
         project_id: int | None = None,
         request: Request | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> SecurityAuditLog:
-        """Log a resource view (issue, wiki page)."""
+        """Log a resource view (issue, wiki page); *extra* adds details (ids, never content)."""
         info = self.request_info(request)
         details: dict[str, Any] = {
+            **(extra or {}),
             "resource": resource,
             "resource_key": resource_key,
         }
@@ -1828,8 +1891,11 @@ class SecurityAuditService:
         resource_id: int | None = None,
         project_id: int | None = None,
         request: Request | None = None,
+        resource_type: str = "ai_usage_entry",
     ) -> SecurityAuditLog:
         """Log an AI usage entry written for someone else, changed, excluded or deleted, or a cost recompute.
+
+        Also an agent work activity reported for someone else (*resource_type* ``agent_work_activity``).
 
         Written in the caller's transaction, in a savepoint, like
         :meth:`log_exchange_rate_change`.
@@ -1842,7 +1908,7 @@ class SecurityAuditService:
             savepoint=True,
             event_type=event_type,
             user_id=user_id,
-            resource_type="ai_usage_entry",
+            resource_type=resource_type,
             resource_id=resource_id,
             project_id=project_id,
             ip_address=info["ip_address"],
@@ -1903,8 +1969,14 @@ class SecurityAuditService:
         agent_session_ids: Sequence[int] | None = None,
         projectless_tools: Sequence[str] | None = None,
         projectless_sources: Sequence[str] | None = None,
+        project_ids: Sequence[int] | None = None,
+        names_login: str | None = None,
+        user_ids: Sequence[int] | None = None,
+        extra_conditions: Sequence[ColumnElement[bool]] = (),
     ) -> tuple[list[SecurityAuditLog], int]:
         """Query audit logs with optional filters, newest first. Returns (items, total_count).
+
+        *extra_conditions* are added as they are (a caller's visibility rule).
 
         ``event_type`` and ``event_types`` both narrow the event type (a row
         must match each one given); an empty ``event_types`` matches nothing.
@@ -1919,8 +1991,15 @@ class SecurityAuditService:
         ``projectless_sources`` keeps the project-less rows whose
         ``details.source`` is listed too: event receivers (``hermes``) whose
         rows hold metadata only and never name an issue or page.
+        ``project_ids`` keeps the rows of any of several projects (an empty
+        list matches nothing): a key a deleted or renamed project had.
+        ``names_login`` keeps the rows whose details name that login
+        (case-insensitive) as the target of an admin action or as the account
+        a failed sign-in named: how a login no user has any more is found.
+        ``user_ids`` widens ``names_login`` with the rows those users acted in
+        (the account that had the login before a rename).
         """
-        conditions: list[ColumnElement[bool]] = []
+        conditions: list[ColumnElement[bool]] = list(extra_conditions)
         if event_type is not None:
             conditions.append(SecurityAuditLog.event_type == event_type)
         if event_types is not None:
@@ -1933,6 +2012,11 @@ class SecurityAuditService:
             conditions.append(SecurityAuditLog.agent_session_id.in_(list(agent_session_ids)))
         if project_id is not None:
             conditions.append(project_rows_clause(project_id, projectless_tools, projectless_sources))
+        if project_ids is not None:
+            conditions.append(SecurityAuditLog.project_id.in_(list(project_ids)))
+        if names_login is not None:
+            named = _names_login_clause(names_login)
+            conditions.append(or_(named, SecurityAuditLog.user_id.in_(list(user_ids))) if user_ids else named)
         if ip_address is not None:
             conditions.append(SecurityAuditLog.ip_address == ip_address)
         if after is not None:
@@ -1959,6 +2043,65 @@ class SecurityAuditService:
         from specivo.models.user import User
 
         return await session.scalar(select(User.id).where(func.lower(User.login) == login.strip().lower()))
+
+    @staticmethod
+    async def user_for_login(session: AsyncSession, login: str) -> User | None:
+        """The user with *login* (case-insensitive), or ``None``."""
+        from specivo.models.user import User
+
+        return await session.scalar(select(User).where(func.lower(User.login) == login.strip().lower()))
+
+    @staticmethod
+    async def project_for_key(session: AsyncSession, key: str) -> Project | None:
+        """The project with *key* (case-insensitive), archived ones included, or ``None``."""
+        from specivo.models.project import Project
+
+        return await session.scalar(select(Project).where(func.upper(Project.key) == key.strip().upper()))
+
+    @staticmethod
+    async def login_is_named(session: AsyncSession, login: str) -> bool:
+        """Whether any audit row names *login* in its details (see ``list_events``' ``names_login``)."""
+        stmt = select(SecurityAuditLog.id).where(_names_login_clause(login)).limit(1)
+        return (await session.scalar(stmt)) is not None
+
+    @staticmethod
+    async def former_user_ids(session: AsyncSession, login: str) -> list[int]:
+        """The ids of the accounts admin actions recorded under *login* (``target_user_id``), e.g. before a rename."""
+        wanted = login.strip().lower()
+        stmt = (
+            select(SecurityAuditLog.details["target_user_id"].astext)
+            .where(func.lower(SecurityAuditLog.details["target_login"].astext) == wanted)
+            .distinct()
+        )
+        ids = {int(v) for v in (await session.execute(stmt)).scalars().all() if v is not None and v.isdigit()}
+        return sorted(ids)
+
+    @staticmethod
+    async def former_project_ids(session: AsyncSession, key: str) -> list[int]:
+        """The ids of the projects that had *key* (case-insensitive) before they were deleted or renamed.
+
+        Audit rows keep a project's id only, so a key no project has now is
+        looked up in the deletion and key change events that recorded it.
+        """
+        wanted = key.strip().upper()
+        stmt = (
+            select(SecurityAuditLog.project_id)
+            .where(
+                SecurityAuditLog.project_id.is_not(None),
+                or_(
+                    and_(
+                        SecurityAuditLog.event_type == AuditEvent.PROJECT_DELETED.value,
+                        func.upper(SecurityAuditLog.details["project_key"].astext) == wanted,
+                    ),
+                    and_(
+                        SecurityAuditLog.event_type == AuditEvent.PROJECT_KEY_RENAMED.value,
+                        func.upper(SecurityAuditLog.details["old_key"].astext) == wanted,
+                    ),
+                ),
+            )
+            .distinct()
+        )
+        return sorted(pid for pid in (await session.execute(stmt)).scalars().all() if pid is not None)
 
     @staticmethod
     async def names_for(

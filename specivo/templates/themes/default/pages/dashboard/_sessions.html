@@ -20,6 +20,7 @@
         <span class="sp-dash-strong">{{ s.account }}</span>
         {% if s.is_service_account %}<span class="sp-dash-tag">{% trans %}Service account{% endtrans %}</span>{% endif %}
         <div class="sp-dash-mono-muted">{% if s.client_name %}{{ s.client_name }}{% if s.client_version %} {{ s.client_version }}{% endif %}{% else %}{% trans %}Unknown client{% endtrans %}{% endif %}</div>
+        {% if s.subagents %}<div class="sp-dash-muted" data-testid="dash-session-subagents">{% trans count=s.subagents %}with {{ count }} subagent{% pluralize %}with {{ count }} subagents{% endtrans %}</div>{% endif %}
       </div>
       <div class="sp-dash-session-issue">
         {% if s.issue_key %}
@@ -33,8 +34,8 @@
         {% endif %}
       </div>
       <div class="sp-dash-session-time">
-        <span>{% trans when=s.started_at | timeago(tz, 'relative') %}Started {{ when }}{% endtrans %}</span>
-        <span class="sp-dash-text-success">{% trans when=s.last_activity_at | timeago(tz, 'relative') %}Last active {{ when }}{% endtrans %}</span>
+        {% if s.started_at %}<span>{% trans when=s.started_at | timeago(tz, 'relative') %}Started {{ when }}{% endtrans %}</span>{% endif %}
+        {% if s.last_activity_at %}<span class="sp-dash-text-success">{% trans when=s.last_activity_at | timeago(tz, 'relative') %}Last active {{ when }}{% endtrans %}</span>{% endif %}
       </div>
     </li>
     {% endfor %}

@@ -499,9 +499,11 @@ class ProviderService:
         )
         memberships_removed = removed.rowcount or 0
         if memberships_removed:
+            from specivo.realtime.control import access_changed
             from specivo.services.permission_service import clear_role_cache
 
             clear_role_cache(session)
+            access_changed(session)
 
         slug = provider.slug
         await replace_auto_redirect_provider(session, slug, None)

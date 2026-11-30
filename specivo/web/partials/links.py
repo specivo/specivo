@@ -63,7 +63,7 @@ async def _render(request: Request, db: AsyncSession, ref: str, empty_text: str)
     user = cast("User", user_obj)
     try:
         root = await resolve_root(db, user, ref)
-    except (NotFoundError, PermissionDeniedError, ValueError):
+    except NotFoundError, PermissionDeniedError, ValueError:
         return HTMLResponse("<p>Not found</p>", status_code=404)
 
     graph = await _service.get_links(
@@ -131,7 +131,7 @@ async def _render_suggestions(
 
     try:
         root = await resolve_root(db, user, ref)
-    except (NotFoundError, PermissionDeniedError, ValueError):
+    except NotFoundError, PermissionDeniedError, ValueError:
         return HTMLResponse("<p>Not found</p>", status_code=404)
     graph = await _service.get_links(
         db, user, root, direction="both", kinds=[KIND_SIMILAR], limit=ENTITY_LINKS_MAX_LIMIT
@@ -229,7 +229,7 @@ async def decide_suggestion_partial(request: Request, db: AsyncSession = DB_SESS
         return HTMLResponse("<p>Bad request</p>", status_code=400)
     try:
         source = await resolve_root(db, user, ref)
-    except (NotFoundError, PermissionDeniedError, ValueError):
+    except NotFoundError, PermissionDeniedError, ValueError:
         return HTMLResponse("<p>Not found</p>", status_code=404)
     # A savepoint, so a refusal half-way leaves nothing behind when the page answers normally.
     savepoint = await db.begin_nested()

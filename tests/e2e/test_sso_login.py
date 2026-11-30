@@ -270,7 +270,7 @@ def idp_provider(e2e_server: str, _admin_auth: tuple[str, list[dict]], e2e_idp: 
 
 
 @pytest.fixture
-def sso_context(browser: Browser, idp_provider: dict) -> Generator[BrowserContext, None, None]:
+def sso_context(browser: Browser, idp_provider: dict) -> Generator[BrowserContext]:
     """A fresh browser (no Specivo or IdP cookies) on the host the IdPs redirect to."""
     context = browser.new_context(base_url=E2E_SSO_BASE_URL)
     yield context
@@ -278,7 +278,7 @@ def sso_context(browser: Browser, idp_provider: dict) -> Generator[BrowserContex
 
 
 @pytest.fixture
-def sso_page(sso_context: BrowserContext) -> Generator[Page, None, None]:
+def sso_page(sso_context: BrowserContext) -> Generator[Page]:
     page = sso_context.new_page()
     yield page
     page.close()

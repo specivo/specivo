@@ -70,6 +70,13 @@ re-resolution keep (only the cost type follows the account's default);
 clearing the override resolves the entry again by the other rules. Every
 change of an override is audited (``ai_usage_billing_overridden``).
 
+Measured active time
+--------------------
+Only reporter records carry it (``AiUsageInput.active_time``); other sources
+refuse it. An upsert writes the three columns with the totals, compares them
+when deciding ``unchanged``, and clears them when a record for the bucket
+comes without them.
+
 Audit: logging for another user, an edit by someone other than the entry's
 user, a billing override, excluding and including, deleting, and recomputing
 costs.
@@ -85,7 +92,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, exists, false, func, literal, or_, select
+from sqlalchemy import Select, and_, exists, false, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -117,6 +125,7 @@ from specivo.core.ai_usage import (
     token_counts,
     utc_midnight,
 )
+from specivo.core.ai_usage_ingest import ActiveTime
 from specivo.core.constants import MAX_HIERARCHY_DEPTH
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.money import Money, MoneyError, format_decimal_plain
@@ -138,6 +147,7 @@ from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.role import AI_USAGE_VISIBILITY_ALL
 from specivo.models.user import User
+from specivo.services.agent_work_session_rebuilds import queue_rebuild
 from specivo.services.ai_billing_account_service import AiBillingAccountService
 from specivo.services.ai_billing_resolution import (
     BillingLookups,
@@ -238,14 +248,12 @@ def _invalid(message: str, field_name: str, code: str = "ai_usage_invalid") -> A
 ON_BEHALF_REFUSED = "You cannot log AI usage for this user here"
 
 
-def issue_subtree_clause(issue_id: int) -> ColumnElement[bool]:
-    """Entries on issue *issue_id* or on any issue below it (sub-issues, their sub-issues, ...).
+def issue_subtree_ids(issue_id: int) -> Select[tuple[int]]:
+    """The ids of issue *issue_id* and of every issue below it (sub-issues, their sub-issues, ...).
 
     One recursive CTE down ``parent_id`` (the nested-set columns are not
     trusted for this), stopped at ``MAX_HIERARCHY_DEPTH`` levels so a corrupted
-    cycle cannot run forever. Visibility is not part of it: callers add the
-    usual visibility conditions, so entries on sub-issues the reader cannot see
-    stay hidden.
+    cycle cannot run forever. Visibility is not part of it.
     """
     child = aliased(Issue)
     tree = (
@@ -256,7 +264,16 @@ def issue_subtree_clause(issue_id: int) -> ColumnElement[bool]:
     tree = tree.union_all(
         select(child.id, tree.c.level + 1).where(child.parent_id == tree.c.id, tree.c.level < MAX_HIERARCHY_DEPTH)
     )
-    return AiUsageEntry.issue_id.in_(select(tree.c.id))
+    return select(tree.c.id)
+
+
+def issue_subtree_clause(issue_id: int) -> ColumnElement[bool]:
+    """Entries on issue *issue_id* or on any issue below it (:func:`issue_subtree_ids`).
+
+    Visibility is not part of it: callers add the usual visibility
+    conditions, so entries on sub-issues the reader cannot see stay hidden.
+    """
+    return AiUsageEntry.issue_id.in_(issue_subtree_ids(issue_id))
 
 
 def on_behalf_refused() -> PermissionDeniedError:
@@ -309,6 +326,8 @@ class AiUsageInput:
     unattended: bool = False
     #: The agent profile or home the usage came from.
     profile: str | None = None
+    #: The measured active time of the bucket; reporter records only (``None``: not measured).
+    active_time: ActiveTime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -633,6 +652,9 @@ class AiUsageService:
             billing=billing,
         )
         total = await session.scalar(select(func.count()).select_from(AiUsageEntry).where(*conditions)) or 0
+        if limit == 0 or not total:
+            # Only the count was asked for, or there is nothing to page through.
+            return [], int(total)
         rows = (
             (
                 await session.execute(
@@ -735,6 +757,14 @@ class AiUsageService:
             items = [(Money(total, code), day) for day, code, total in (await session.execute(stmt)).all()]
             setattr(summary, name, items)
         return summary
+
+    async def entry_conditions(self, session: AsyncSession, viewer: User, **filters: Any) -> list[ColumnElement[bool]]:
+        """The WHERE conditions ``list_entries`` would use for *filters*, visibility included.
+
+        For a caller that counts entries inside a query of its own (the issue
+        page's tab counts) instead of running ``list_entries``.
+        """
+        return await self._list_conditions(session, viewer, **filters)
 
     async def _list_conditions(  # noqa: C901, PLR0912, PLR0913
         self,
@@ -1142,7 +1172,29 @@ class AiUsageService:
         values |= self._validate_timing(data)
         values |= await self._validate_counts(session, data)
         values |= self._validate_meta(data)
+        values |= self._validate_active_time(data, source=source)
         return values
+
+    @staticmethod
+    def _validate_active_time(data: AiUsageInput, *, source: str) -> dict[str, Any]:
+        """The measured active time columns: all ``None`` without it; only reporter records may carry it.
+
+        The contract rules (span order and window, the length against the
+        seconds) are checked when the record is parsed
+        (:func:`specivo.core.ai_usage_ingest.parse_record`).
+        """
+        active = data.active_time
+        if active is None:
+            return {"active_seconds": None, "active_spans": None, "active_time_version": None}
+        if source != "reporter":
+            raise _invalid("Measured active time is only accepted from the reporter ingest", "active_seconds")
+        if isinstance(active.seconds, bool) or not isinstance(active.seconds, int) or active.seconds < 0:
+            raise _invalid("active_seconds must be a whole number of seconds, 0 or more", "active_seconds")
+        return {
+            "active_seconds": active.seconds,
+            "active_spans": [Range(start, end, bounds="[)") for start, end in active.spans],
+            "active_time_version": active.version,
+        }
 
     @staticmethod
     async def _validate_identity(session: AsyncSession, data: AiUsageInput, *, source: str) -> dict[str, Any]:
@@ -1568,6 +1620,7 @@ class AiUsageService:
         await self.apply_costs(session, entry)
         session.add(entry)
         await session.flush()
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         if target.id != actor.id:
             details = await self._details(session, entry, target)
             details["reporter_api_key_id"] = api_key_id
@@ -1652,11 +1705,14 @@ class AiUsageService:
         changed = {name: value for name, value in incoming.items() if getattr(entry, name) != value}
         if not changed:
             return UpsertResult(entry, "unchanged", billing.slug_unknown)
+        # A resend may name another client session: the one the entry leaves is rebuilt too.
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         for name, value in changed.items():
             setattr(entry, name, value)
         await self.apply_costs(session, entry)
         entry.revision += 1
         await session.flush()
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         if actor.id != entry.user_id:
             details = await self._details(session, entry, target)
             details["reporter_api_key_id"] = entry.reporter_api_key_id
@@ -1706,6 +1762,8 @@ class AiUsageService:
         )
 
         before = self._editable_state(entry)
+        # The client session it leaves (when its id changes) and the one it is in are rebuilt after commit.
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         project_id = changes.get("project_id", entry.project_id)
         issue_id = changes.get("issue_id", entry.issue_id if project_id == entry.project_id else None)
         if "project_id" in changes or "issue_id" in changes:
@@ -1764,6 +1822,8 @@ class AiUsageService:
                 await self.apply_costs(session, entry)
 
         after = self._editable_state(entry)
+        if entry.external_session_id != before["external_session_id"]:
+            queue_rebuild(session, entry.user_id, entry.external_session_id)
         diff = {name: {"old": before[name], "new": after[name]} for name in before if before[name] != after[name]}
         if not diff:
             return entry
@@ -1978,6 +2038,7 @@ class AiUsageService:
         entry.excluded_at = utcnow() if excluded else None
         entry.excluded_by_id = actor.id if excluded else None
         await session.flush()
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         target = await session.get(User, entry.user_id)
         event = AuditEvent.AI_USAGE_EXCLUDED if excluded else AuditEvent.AI_USAGE_INCLUDED
         await self._audit(session, event, actor, entry, await self._details(session, entry, target), request)
@@ -2003,6 +2064,7 @@ class AiUsageService:
         details["cost_type"] = entry.cost_type
         await session.delete(entry)
         await session.flush()
+        queue_rebuild(session, entry.user_id, entry.external_session_id)
         await self._audit(session, AuditEvent.AI_USAGE_DELETED, actor, entry, details, request)
 
     # -- REST and MCP surfaces ------------------------------------------------------
@@ -2436,5 +2498,5 @@ def money_from(amount: object, currency: object) -> Money:
     """A ``Money`` from client values (amount as a decimal string), or a 422 on ``reported_cost``."""
     try:
         return Money(amount, str(currency).strip().upper())  # type: ignore[arg-type]
-    except (MoneyError, TypeError, ValueError):
+    except MoneyError, TypeError, ValueError:
         raise _invalid("reported_cost needs a decimal amount and a currency code", "reported_cost") from None

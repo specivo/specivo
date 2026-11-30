@@ -6,12 +6,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from urllib.parse import urlencode
 
-from babel.numbers import format_compact_decimal
+from babel.numbers import format_compact_decimal, format_decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, PermissionDeniedError
-from specivo.core.i18n import get_locale
+from specivo.core.i18n import format_duration, get_locale
 from specivo.core.i18n import gettext as _
 from specivo.core.money import currency_display_name
 from specivo.models.ai_subscription import AiSubscription
@@ -160,6 +160,36 @@ def _row_view(report: SpendReport, row: ReportRow, form: ReportForm, locale: str
         "leverage": f"{row.leverage}×" if row.leverage is not None else "",
         "reimbursable": _money_view(row.reimbursable, locale) if row.reimbursable else None,
         "drill": _drill(report, row, form),
+        **_time_view(row, locale),
+    }
+
+
+def _hours_text(hours: Decimal | None, locale: str) -> str:
+    """Decimal hours with two places in the reader's locale (``1.20``); empty for None."""
+    if hours is None:
+        return ""
+    try:
+        return str(format_decimal(hours, format="#,##0.00", locale=locale))
+    except ValueError, LookupError:
+        return f"{hours:.2f}"
+
+
+def _time_view(row: ReportRow, locale: str) -> dict[str, Any]:
+    """A row's measured agent time: decimal hours for the table, durations for the tiles, and how much is measured.
+
+    ``agent_hours`` / ``wall_hours`` are empty when nothing in the row is
+    measured (unknown, not zero); a row summing other rows has no wall clock.
+    """
+    return {
+        "measured": row.measured,
+        "partly_measured": row.measured and row.measured_entries < row.entries,
+        "measured_entries": row.measured_entries,
+        "agent_hours": _hours_text(row.agent_hours, locale),
+        "wall_hours": _hours_text(row.wall_hours, locale),
+        "agent_duration": format_duration(row.active_seconds, locale) if row.measured else "",
+        "wall_duration": format_duration(row.wall_seconds, locale)
+        if row.measured and row.wall_seconds is not None
+        else "",
     }
 
 
@@ -169,7 +199,7 @@ def _short_int(value: int, locale: str) -> str:
         return _fmt_int(value, locale)
     try:
         return str(format_compact_decimal(value, format_type="short", locale=locale, fraction_digits=1))
-    except (ValueError, LookupError):
+    except ValueError, LookupError:
         return _fmt_int(value, locale)
 
 

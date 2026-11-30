@@ -17,14 +17,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
 
 NO_VALUE: Literal["none"] = "none"
 ME = "me"
 
 # Query parameters of the issue list page that describe *what* is listed, in
-# the order they are written back into links. ``offset`` is never kept: a link
+# the order they are written back into links. ``page`` is never kept: a link
 # built from these starts at the first page.
 LIST_FILTER_PARAMS: tuple[str, ...] = (
     "status",
@@ -34,7 +37,7 @@ LIST_FILTER_PARAMS: tuple[str, ...] = (
     "tag_id",
     "fixed_version_id",
     "sort",
-    "limit",
+    "per_page",
     "view",
     "board_per_col",
 )
@@ -43,13 +46,36 @@ LIST_FILTER_PARAMS: tuple[str, ...] = (
 _DEFAULTS: dict[str, str] = {
     "status": "open",
     "sort": "created_at:desc",
-    "limit": "25",
-    "view": "list",
+    "per_page": "25",
     "board_per_col": "10",
 }
+# ``view`` is not among them: without it the page opens the reader's saved
+# view (see :func:`issue_list_view_for`), so a link that means List says so.
 
-# Saved filter definitions may spell the target version either way.
-_SAVED_FILTER_ALIASES: dict[str, str] = {"version_id": "fixed_version_id"}
+#: The issue list's two views; the first is the default.
+ISSUE_LIST_VIEWS: tuple[str, ...] = ("list", "board")
+#: ``User.preferences`` key of the view the issue list opens in (one setting for all projects).
+ISSUE_LIST_VIEW_PREFERENCE = "issue_list_view"
+
+
+def issue_list_view_for(user: User, requested: str | None = None) -> str:
+    """Pick the issue list view: an explicit ``view`` in the URL, else the saved preference, else ``"list"``.
+
+    An anonymous visitor has no preference to read; an unknown value, asked
+    for or stored, is ignored.
+    """
+    if requested in ISSUE_LIST_VIEWS:
+        return requested
+    if not user.is_anonymous:
+        saved = (user.preferences or {}).get(ISSUE_LIST_VIEW_PREFERENCE)
+        if saved in ISSUE_LIST_VIEWS:
+            return str(saved)
+    return ISSUE_LIST_VIEWS[0]
+
+
+# Saved filter definitions may spell the target version either way, and older
+# ones name the page size ``limit``.
+_SAVED_FILTER_ALIASES: dict[str, str] = {"version_id": "fixed_version_id", "limit": "per_page"}
 
 
 def parse_id(raw: object) -> int | None:
@@ -58,7 +84,7 @@ def parse_id(raw: object) -> int | None:
         return None
     try:
         value = int(str(raw).strip())
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return value if value > 0 else None
 

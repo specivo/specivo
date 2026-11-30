@@ -16,7 +16,7 @@ Open your team's Specivo URL and sign in with the username (or email) and passwo
 After signing in you land on your **dashboard** — a personal overview of what needs you, what your
 agents are doing, and recent activity across your projects.
 
-![The dashboard after signing in](../../assets/img/dashboard.webp)
+![The dashboard after signing in: the attention tiles, the Agents working now card with three active sessions, and the top of the AI spend and agent time card with the Agent hours tile](../../assets/img/dashboard.webp)
 
 From the top, the dashboard shows:
 
@@ -24,17 +24,21 @@ From the top, the dashboard shows:
   and blocked and overdue issues. Select **My open issues** to jump to the list further down.
 - **AI spend & agent time** — shown to administrators and to people who can see everyone's AI usage in a
   project. Switch between **Today**, **7 days** and **This month** to see actual spend next to the
-  API-equivalent value, leverage, tokens, and the hours logged by agents and by people. **Full spend
-  report** opens the [spend report](../projects/ai-spend-reports.md). See [AI usage](../projects/ai-usage.md).
-- **Agents working now** — the active sessions of your own API keys (administrators see every session):
-  the account, the client, the issue it works on, when it started and its last activity. Agent accounts
+  API-equivalent value, leverage, tokens, **agent hours** and people's hours. Agent hours are the
+  [measured agent time](../projects/ai-spend-reports.md#agent-hours-and-wall-clock), plus the time agents
+  logged on issues that have no measured time (*partly estimated*); people's hours leave out time that
+  agents logged. **Full spend report** opens the [spend report](../projects/ai-spend-reports.md). See
+  [AI usage](../projects/ai-usage.md).
+- **Agents working now** — the active [agent sessions](../ai-agents/capabilities.md#agent-sessions) of your
+  own API keys (administrators see every session): the account, the client, how many subagents it has,
+  the issue it works on, when it started and its last activity. Agent accounts
   that are members of a project you can open are listed too, and a session's issue is shown only when you
   can see that issue. A session closes after a period without activity, and a session that has ended is
   no longer counted or listed. Under **Assigned to agents** the card lists the open issues assigned to
   agent accounts, most recently updated first, each linking to the issue's **Agents** tab.
 - **My open issues**, **Release tracking**, **Sprint**, **Projects** and **Recent wiki**.
 - **Recent activity** — consecutive events by the same person or agent on the same issue are grouped into
-  one row that you can expand. Filter the feed by **All**, **Agents** or **People**.
+  one row that you can expand. Filter the feed by **All**, **Agents** or **People**. An administrator can open the feed of one account from **Admin → Users**; **Show everyone** clears that.
 
 ![The Agents working now card with Assigned to agents](../../assets/img/dashboard-agents.webp)
 

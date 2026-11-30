@@ -1,5 +1,5 @@
 ---
-description: What you need to run Specivo — a host with Docker, the bundled Postgres, Redis, nginx, and Celery, and the two supported install paths.
+description: What you need to run Specivo — a host with Docker, the bundled Postgres, Valkey, nginx, and Celery, and the two supported install paths.
 ---
 
 # Overview & requirements
@@ -28,7 +28,7 @@ when you clone the repo:
 | nginx | `nginx:1-alpine` | Front door. Listens on `SPECIVO_PORT` (default **9933**) and proxies to the API. |
 | api | `specivo/specivo` | The application. Listens on port **8000** inside the network, behind nginx. |
 | db | `pgvector/pgvector:pg18` | **PostgreSQL 18** with pgvector for full-text and semantic search. |
-| redis | `redis:7-alpine` | Cache and Celery broker. |
+| valkey | `valkey/valkey:9-alpine` | Cache and Celery broker. Valkey, a Redis-compatible server. |
 | celery-worker / celery-beat | `specivo/specivo` | Background jobs and scheduled tasks. |
 | celery-embeddings | `specivo/specivo` | Embeds content for semantic search, in one process so the model is loaded once. |
 

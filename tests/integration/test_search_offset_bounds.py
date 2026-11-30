@@ -37,13 +37,23 @@ class TestRestApi:
 
 
 class TestWebPage:
-    async def test_offset_over_cap_renders(self, auth_client: AsyncClient) -> None:
+    async def test_deep_page_renders_clamped(self, auth_client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        from specivo.web.pages import search as search_page
+
+        seen: dict[str, Any] = {}
+
+        async def _spy(session: AsyncSession, query: str, **kwargs: Any) -> tuple[list, int, dict]:
+            seen.update(kwargs)
+            return [], 0, {}
+
+        monkeypatch.setattr(search_page._search_svc, "search", _spy)
         resp = await auth_client.get(
             "/search/",
-            params={"q": "budget", "mode": "keyword", "offset": 10_000_000},
+            params={"q": "budget", "mode": "keyword", "page": 99_999},
             cookies={"access_token": auth_client.state.token},
         )
         assert resp.status_code == 200
+        assert seen["offset"] <= MAX_SEARCH_OFFSET
 
 
 class TestMcpTool:

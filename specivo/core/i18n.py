@@ -6,6 +6,7 @@ Provides:
 - ``gettext_lazy()`` / ``LazyString`` for deferred translation (module-level constants).
 - Translation catalog loading and caching with multi-package merging.
 - ``format_date()`` / ``format_datetime()`` for dates in the active locale.
+- ``format_duration()`` for measured durations (hours and minutes, decimal hours from ten hours).
 
 Usage::
 
@@ -152,6 +153,37 @@ def format_date(value: date | datetime, skeleton: str = "yMMMd", locale: str | N
         return format_skeleton(skeleton, value, locale="en")
 
 
+#: Durations from this many seconds up are shown as decimal hours (``12.5 h``), below as hours and minutes.
+DURATION_DECIMAL_FROM_SECONDS = 10 * 3600
+
+
+def format_duration(seconds: int | float, locale: str | None = None) -> str:
+    """A measured duration for people: ``1 h 12 min`` under ten hours, ``12.5 h`` from ten hours up.
+
+    Minutes are rounded to the nearest one; a duration above zero that rounds
+    to none is ``< 1 min``. The units are translated (``gettext``) and the
+    decimal hours use the locale's number format (default: the active locale).
+    """
+    from babel.numbers import format_decimal
+
+    seconds = max(float(seconds), 0.0)
+    if seconds >= DURATION_DECIMAL_FROM_SECONDS:
+        try:
+            hours = format_decimal(round(seconds / 3600, 1), format="#,##0.0", locale=locale or get_locale())
+        except Exception:  # noqa: BLE001
+            hours = f"{seconds / 3600:.1f}"
+        return gettext("%(hours)s h") % {"hours": hours}
+    minutes_total = int(seconds / 60 + 0.5)
+    if minutes_total == 0:
+        return gettext("0 min") if seconds == 0 else gettext("< 1 min")
+    hours_part, minutes = divmod(minutes_total, 60)
+    if not hours_part:
+        return gettext("%(minutes)s min") % {"minutes": minutes}
+    if not minutes:
+        return gettext("%(hours)s h") % {"hours": hours_part}
+    return gettext("%(hours)s h %(minutes)s min") % {"hours": hours_part, "minutes": minutes}
+
+
 def format_datetime(value: datetime, locale: str | None = None) -> str:
     """Format *value* as a medium date plus a 24-hour time in *locale*.
 
@@ -293,7 +325,7 @@ def recipient_timezone(name: object) -> tzinfo:
     if isinstance(name, str) and name:
         try:
             return ZoneInfo(name)
-        except (ValueError, KeyError, OSError):
+        except ValueError, KeyError, OSError:
             logger.debug("Unknown timezone %r, using UTC", name)
     return UTC
 

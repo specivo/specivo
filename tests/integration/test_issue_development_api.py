@@ -157,6 +157,15 @@ async def _page(client: AsyncClient, db: AsyncSession, project, ref: str, login:
     return resp.text
 
 
+async def _panel(client: AsyncClient, db: AsyncSession, project, ref: str, login: str) -> str:
+    """The Development tab's body, which the page loads from its partial when the tab is opened."""
+    headers = await _headers(client, db, login, project)
+    token = headers["Authorization"].removeprefix("Bearer ")
+    resp = await client.get(f"/partials/issues/{ref}/development/", cookies={"access_token": token})
+    assert resp.status_code == 200, resp.text
+    return resp.text
+
+
 def _dev_tab(page: str) -> str | None:
     """The Development tab's link in the tab row, or None when there is no such tab."""
     match = re.search(r'<a [^>]*data-testid="development-tab"[^>]*>(.*?)</a>', page, re.S)
@@ -164,7 +173,7 @@ def _dev_tab(page: str) -> str | None:
 
 
 async def test_tab_renders_pull_requests_and_commits(client, db_session, seeded):
-    page = await _page(client, db_session, seeded["project"], "DEVA-1", "dev_page_member")
+    page = await _panel(client, db_session, seeded["project"], "DEVA-1", "dev_page_member")
     assert 'data-testid="development-panel"' in page
     assert 'href="https://forge.example.com/example-org/widgets/pull/7"' in page
     assert "Add the login form" in page
@@ -187,7 +196,7 @@ async def test_tabs_keep_their_order(client, db_session, seeded):
 
 
 async def test_branches_section_is_gone_but_commit_branches_link_to_the_forge(client, db_session, seeded):
-    page = await _page(client, db_session, seeded["project"], "DEVA-1", "dev_page_branches")
+    page = await _panel(client, db_session, seeded["project"], "DEVA-1", "dev_page_branches")
     assert ">Branches<" not in page
     # Each commit's branch, the default branch too, links to the forge's branch page.
     assert 'href="https://forge.example.com/example-org/widgets/tree/feat/DEVA-1-login"' in page
@@ -209,7 +218,7 @@ async def test_commit_branch_is_plain_text_without_a_web_url(client, db_session,
     integration = (await db_session.execute(select(RepositoryIntegration))).scalars().first()
     integration.repo_url = "git@forge.example.com:example-org/widgets.git"
     await db_session.commit()
-    page = await _page(client, db_session, seeded["project"], "DEVA-1", "dev_page_ssh")
+    page = await _panel(client, db_session, seeded["project"], "DEVA-1", "dev_page_ssh")
     assert "<code>feat/DEVA-1-login</code>" in page
     assert "/tree/feat/DEVA-1-login" not in page
 

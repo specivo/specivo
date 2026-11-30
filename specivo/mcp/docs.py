@@ -70,11 +70,16 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_list_relations": "List relations for an issue",
     "specivo_add_relation": "Create a relation between two issues",
     "specivo_remove_relation": "Remove a relation by ID",
-    "specivo_log_time": "Log time against a project or issue",
+    "specivo_log_time": "Log time against a project or issue (people, or agents without a reporter: an estimate)",
     "specivo_timer": "Your own timer: op='get', 'start' (issue_ref), 'stop' (activity, comments) or 'discard'",
     "specivo_agent_session": (
         "This connection's agent session: op='set' (your client's session id, which selects its own session on "
-        "a shared connection, parent id, issue_ref; '' clears it) or 'get'"
+        "a shared connection, parent id, issue_ref; '' clears it) or 'get'; op='list' (manage_project): the "
+        "agent sessions and subagents of an issue or a project"
+    ),
+    "specivo_notifications": (
+        "What needs your attention: your notifications; op='list' (unread by default), 'count', 'read' or "
+        "'done' (ids or issue_ref), 'read_all'"
     ),
     "specivo_log_ai_usage": (
         "Log AI tokens an AI tool used (from a hook, the reporter or /cost output -- never estimated)"
@@ -156,6 +161,17 @@ def generate_setup_guide(fmt: str = "generic", mcp_server: MCPServer | None = No
 
 ## Standard workflows
 
+### What needs my attention
+Agents get no push: ask when you start or resume a session.
+1. `specivo_notifications()` -- your unread notifications, newest first: issues assigned to you,
+   mentions, replies and activity on issues you watch. Each line has the notification id, its kind and
+   reason, the issue key and subject, a title and its age. `op="count"` gives just the numbers;
+   `state="inbox"` also lists what you read but did not mark done.
+2. Handle the item (read the issue, do the work, reply).
+3. `specivo_notifications(op="read", issue_ref="ACME-12")` -- marks that issue's notifications read
+   (`op="done"` also clears them from the inbox; `ids=[...]` marks single rows;
+   `op="read_all"` marks everything, or one `project_key`).
+
 ### Find context before coding
 1. `specivo_search(query, project_key)` -- relevant issues/wiki (default `mode="hybrid"`)
 2. `specivo_show_issue(issue_ref)` -- read issue details (includes `Parent:`, `Children:`, `Tags:` and
@@ -164,6 +180,9 @@ def generate_setup_guide(fmt: str = "generic", mcp_server: MCPServer | None = No
    and `specivo_search` finds it by that number: `RT #123`, `#123`, or a key such as `PROJ-7`)
    For builds, deployments and releases call `specivo_issue_development(issue_ref)` (filter with
    `kinds=["ci", "deployment"]`); `specivo_show_issue` only sums them up on its `Development:` line.
+   When agents' time was measured, `Agent time: 54 min wall clock, 1 h 12 min summed (measured)` gives
+   how long the issue (with its sub-issues) was worked on and the time of every agent added up;
+   `GET /api/v1/issues/{{ref}}/agent-time/` has the numbers.
 3. `specivo_list_comments(issue_ref)` -- page through comment history when `Comments: N` > 0
 4. `specivo_read_wiki(project_key, slug)` -- read knowledge base
 5. Follow the links: `specivo_show_issue` and `specivo_read_wiki` list `Links to:`, `Linked from:`
@@ -264,9 +283,20 @@ Tags are flat labels shared by a project's issues and wiki pages; agents and peo
 ### Update issue when done
 1. `specivo_list_lookups()` -- get status_id for resolved/closed
 2. `specivo_update_issue(issue_ref, status_id=N, done_ratio=100, notes="...")`
-3. `specivo_log_time(project_key, hours, activity_id, issue_ref)`
+3. Time: do **not** log your own working time when the ai-usage reporter measures your sessions
+   (see "Time work with the timer"); otherwise `specivo_log_time(project_key, hours, activity_id, issue_ref)`
 
 ### Time work with the timer
+Three kinds of time are kept apart: people's hours (time entries a person logs), **measured agent
+time** (the ai-usage reporter reads your client's logs and sends how long you really worked, shown
+on the issue's Time tab and in the reports) and **agent-logged time entries** (what an agent logs
+with these tools; shown as an estimate and never added to people's hours or to measured time).
+If the reporter measures your sessions, do not log or time your own work: your guess is worse
+than the measurement and only has to be kept out of the totals. You can check with
+`specivo_ai_usage(op="list")`: your entries from the reporter show `active=<seconds>s (v<N>)`.
+Use `specivo_log_time` and the timer for a person's own time, and from a client that has no
+reporter (a remote agent, for example); the entry then counts as agent time only on an issue that
+has no measured time. The tools stay available to everyone; nothing is blocked.
 1. `specivo_timer(op="start", issue_ref="ACME-12")` -- one timer per user; a running one is stopped
    and logged first (the reply gives its entry ID)
 2. `specivo_timer(op="get")` -- what runs and for how long
@@ -298,6 +328,10 @@ and corrections.
    e.g. for the spend line of a closing note; `release="1.0"` or `sprint="Sprint 4"` totals one release or
    sprint (an issue counts towards its own, else its nearest parent's), and `group_by="version"` or
    `"sprint"` compares them
+   Rows with measured agent time (from the ai-usage reporter) add `agent_time=1.20h wall=0.90h`:
+   agent time is summed over agent threads, wall clock is the union of their active spans (parallel
+   work counts once), so the rows' wall clocks do not add up to the total's; `measured=3/5` says how
+   many of the row's entries are measured
 
 ### Link your client's sessions
 A client with its own session ids (Hermes, for example) names them, so AI usage the reporter sends with
@@ -312,7 +346,21 @@ the same `session_id` and events from its webhook join the right agent session b
 3. `specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref="")` -- forget the issue
    when the session stops working on it (done, or switched by hand); a change is audited
 4. `specivo_agent_session(op="get", external_session_id="sess_abc")` -- that session's issue and ids
-   (without `external_session_id`: the current one)
+   (without `external_session_id`: the current one), how the connection is matched, its agent session id
+   and the issues it worked on
+5. Subagents (Claude Code's Task agents, for example) need nothing of their own: they share the parent's
+   connection and the ai-usage reporter reports them from the client's records. A subagent cannot declare
+   itself with `set`
+
+### See which agent sessions worked on an issue (project managers)
+An agent session is one conversation of an AI client, with the subagents it started:
+1. `specivo_agent_session(op="list", issue_ref="ACME-12")` -- the sessions that worked on the issue, with
+   the members that worked there (main thread, subagents), their time, steps and work, and the cost on
+   the issue
+2. `specivo_agent_session(op="list", project_key="ACME")` -- the project's sessions, newest first, with
+   times, measured time, steps, usage, issues and subagents; `limit` (1-25) and `offset` page them
+Needs **Manage project** in the project. Issues you cannot see are left out; a session you see only as the
+parent of visible work is an outline with nothing of its own
 
 ### Register AI subscriptions from invoices
 When a person hands you their AI plan invoices (Claude, ChatGPT, Cursor, Copilot, Google AI):
@@ -483,7 +531,9 @@ the security audit log. Notable cases:
 - Issue and wiki mutations require the matching `add_*` / `edit_*`
   permission and emit `ISSUE_*` / `WIKI_*` audit events.
 - `specivo_log_time` and `specivo_timer` (`start`, `stop`) require **`log_time`** on the project.
-  Reading logged time needs **`view_time_entries`**; the seeded Agent role has both.
+  Reading logged time needs **`view_time_entries`**; the seeded Agent role has both. Time logged
+  through MCP is marked `source = mcp` with your API key and agent session: it shows as an
+  agent-logged estimate and is not counted in people's spent hours.
 - `specivo_log_ai_usage` requires **`log_ai_usage`** on the project (nothing for unassigned usage in
   your own name); `on_behalf_of` requires **`log_ai_usage_for_others`** and an active member as the
   target, and gives the same refusal for every login otherwise. `specivo_ai_usage` changes entries
@@ -510,6 +560,8 @@ the security audit log. Notable cases:
   anyone else sees and changes the budgets on their own accounts (with self-service on). Budgets on company
   accounts, on a payer and administrators' changes to somebody else's write `ai_spend_budget_*`
   events; every change over MCP writes `ai_spend_budgets_changed`.
+- `specivo_notifications` reads and changes only the caller's own notifications, within the API
+  key's project limit; `read`, `done` and `read_all` write `notifications_updated`.
 - `specivo_create_issue` follows the tracker's private-by-default setting
   unless `is_private` is passed, which needs **`set_issues_private`**.
 
@@ -531,8 +583,8 @@ on them for approvals and retries:
   `specivo_ai_subscriptions` (its `delete` and `remove_member` ops),
   `specivo_ai_reimbursement_claims` and `specivo_ai_spend_budgets` (their `delete` ops).
 - **idempotentHint: true** -- updates by key, deletes, `specivo_add_relation`,
-  `specivo_tag` and `specivo_ai_usage`: a repeat with the same arguments
-  changes nothing more.
+  `specivo_tag`, `specivo_ai_usage` and `specivo_notifications`: a repeat with
+  the same arguments changes nothing more.
 - Creates, comments, appends, `specivo_edit_description`, `specivo_edit_wiki`,
   `specivo_log_time`, `specivo_log_ai_usage`, `specivo_timer`,
   `specivo_metadata` and `specivo_ai_billing_accounts` are not idempotent: do not blindly retry them after a
@@ -546,6 +598,8 @@ on them for approvals and retries:
 - Do NOT assume tracker/status/priority IDs -- call `specivo_list_lookups` first.
 - Do NOT replace full description via `update_issue` -- use `edit_description` for patches.
 - Do NOT call `log_time` without a valid `activity_id` from `list_lookups`.
+- Do NOT log or time your own working time when the ai-usage reporter measures your sessions: use
+  `specivo_log_time` only for a person's time or when your client has no reporter.
 - Do NOT invent or estimate token counts for `specivo_log_ai_usage` -- you cannot see them; use a
   hook, the reporter or `/cost` output.
 - Do NOT use `X-Api-Key` or `?key=` for REST API auth -- only `Authorization: Bearer spv_...` works.

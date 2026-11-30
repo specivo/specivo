@@ -1,5 +1,6 @@
 """Application configuration via pydantic-settings."""
 
+import logging
 import re
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -73,23 +74,172 @@ _ALLOWED_FTS_LANGUAGES: frozenset[str] = frozenset(
 SSO_MAX_CLOCK_SKEW_SECONDS = 300
 
 
+# Keys that ship in the repository, the compose files, the examples or the
+# test suites. Anyone can read them, so a stack that signs tokens with one of
+# them is open to forged sign-ins. Matched on the lower-cased value.
+_PUBLIC_SECRET_KEY_PREFIXES = (
+    "dev-insecure",
+    "dev-secret-key",
+    "change-me",
+    "changeme",
+    "ci-test-secret",
+    "a-long-random-string",
+    "any-string-of-at-least",
+)
+# The only public keys ``allow_insecure_secret_key`` lets through: the ones the
+# dev overlay and the test suites use. Any other placeholder stays refused.
+DEV_SECRET_KEYS = frozenset(
+    {
+        "dev-secret-key-minimum-32-bytes-for-hs256-signing",
+        "ci-test-secret-key-minimum-32-bytes-for-hs256",
+    }
+)
+
+
+def is_public_secret_key(value: str) -> bool:
+    """True for a SECRET_KEY that is a placeholder or published in the source."""
+    return value.strip().lower().startswith(_PUBLIC_SECRET_KEY_PREFIXES)
+
+
+# Passwords of the bundled PostgreSQL and Valkey. A value this short, or one of these
+# published ones, is refused when DATABASE_URL or REDIS_URL names the bundled
+# service (host ``db`` or ``valkey``). scripts/configure.py keeps its own copy of
+# the list (it runs without the package); a test keeps the two equal.
+MIN_SERVICE_PASSWORD_CHARS = 16
+PUBLISHED_SERVICE_PASSWORDS = frozenset(
+    {
+        "specivo",
+        "dev",
+        "dev-valkey-password",
+        "password",
+        "passw0rd",
+        "changeme",
+        "change-me",
+        "postgres",
+        "valkey",
+        "redis",
+        "secret",
+        "test",
+        "admin",
+        "123456",
+    }
+)
+# The only weak passwords ``allow_insecure_secret_key`` lets through: the ones the dev
+# overlay uses for its db and valkey services.
+DEV_SERVICE_PASSWORDS = frozenset({"specivo", "dev-valkey-password"})
+_BUNDLED_SERVICE_HOSTS = {"db": "DATABASE_URL", "valkey": "REDIS_URL"}
+
+
+def _hosts_of(value: object) -> list[str]:
+    """Every host in a driver's ``host`` option: a string, or a list or tuple of them.
+
+    A string may hold several hosts separated by commas, each with a port (``db:5432``)
+    or in brackets (``[::1]:5432``). Hosts come back lower-cased, without port or brackets.
+    """
+    if value is None:
+        return []
+    items = list(value) if isinstance(value, list | tuple | set | frozenset) else [value]
+    hosts: list[str] = []
+    for item in items:
+        for part in str(item).split(","):
+            host = part.strip().lower()
+            if host.startswith("["):
+                host = host[1 : host.find("]")] if "]" in host else host[1:]
+            elif host.count(":") == 1:
+                host = host.split(":", 1)[0]
+            if host:
+                hosts.append(host)
+    return hosts
+
+
+def _hosts_and_passwords(setting: str, url: str) -> tuple[list[str], list[str]]:
+    """The hosts and decoded passwords a client would really connect with for ``url``.
+
+    The client libraries' own parsers are used, not ``urlsplit``: SQLAlchemy and redis-py
+    accept characters in a password that end the address for ``urlsplit``, query
+    arguments (``?host=...``, ``?password=...``) override the authority part, and a driver
+    may take several hosts. For the database that is the driver's ``create_connect_args``.
+    A URL that cannot be parsed but names a bundled service (``@db`` or ``@valkey``) is
+    returned as that service with no password, so it is refused rather than skipped.
+    """
+    try:
+        if setting == "DATABASE_URL":
+            from sqlalchemy.engine import make_url
+
+            parsed = make_url(url)
+            _, options = parsed.get_dialect()().create_connect_args(parsed)
+        else:
+            from redis.connection import parse_url
+
+            options = parse_url(url)
+        password = options.get("password")
+        passwords = [str(p) for p in password] if isinstance(password, list | tuple) else [str(password or "")]
+        return _hosts_of(options.get("host")), passwords
+    except Exception:  # noqa: BLE001 - any parse failure is handled the same way
+        import re
+
+        named = re.search(r"(?:@|host=|,)\s*(db|valkey)(?=[:,/?&#\s]|$)", url, re.IGNORECASE)
+        return ([named.group(1).lower()], [""]) if named else ([], [""])
+
+
+def is_weak_service_password(value: str) -> bool:
+    """True for a password that is empty, shorter than 16 characters or a published value."""
+    return len(value) < MIN_SERVICE_PASSWORD_CHARS or value.lower() in PUBLISHED_SERVICE_PASSWORDS
+
+
+# KILL_TOKEN is optional (empty: the token path of the kill switch is off), but
+# a value that is set must be strong: it is a bearer token that revokes agent
+# access without any other sign-in.
+MIN_KILL_TOKEN_BYTES = 32
+_MIN_DISTINCT_KILL_TOKEN_CHARS = 8
+_PUBLIC_KILL_TOKEN_PREFIXES = (
+    *_PUBLIC_SECRET_KEY_PREFIXES,
+    "test-kill-token",
+    "kill-token",
+    "your-",
+    "secret",
+    "password",
+    "token",
+)
+
+
+def kill_token_problem(value: str) -> str:
+    """Why a KILL_TOKEN is refused, or "" when it is acceptable (or unset)."""
+    if not value:
+        return ""
+    if len(value.encode()) < MIN_KILL_TOKEN_BYTES:
+        return f"it is shorter than {MIN_KILL_TOKEN_BYTES} bytes"
+    if value.strip().lower().startswith(_PUBLIC_KILL_TOKEN_PREFIXES):
+        return "it is a placeholder or a value published in the source code"
+    if len(set(value)) < _MIN_DISTINCT_KILL_TOKEN_CHARS:
+        return "it repeats too few distinct characters"
+    return ""
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(".env", ".env.local"),  # .env.local overrides .env (secrets)
+        env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        # A rejected value (SECRET_KEY above all) must not be echoed back in the
+        # error text, which ends up in logs.
+        hide_input_in_errors=True,
     )
 
-    # Database — no defaults, MUST be set via .env or .env.local
-    database_url: str
+    # Database — no defaults, MUST be set via .env or the environment
+    database_url: str = Field(repr=False)
 
-    # Redis — no default, MUST be set via .env or .env.local
-    redis_url: str
+    # Redis — no default, MUST be set via .env or the environment
+    redis_url: str = Field(repr=False)
     # Celery broker — defaults to redis_url. Override to isolate Celery from cache.
-    celery_broker_url: str = ""
+    celery_broker_url: str = Field(default="", repr=False)
 
-    # Auth — no default for secret_key, MUST be set
-    secret_key: str
+    # Auth — no default for secret_key, MUST be set. It signs tokens and derives
+    # the key that encrypts stored secrets. Known public keys are refused unless
+    # ``allow_insecure_secret_key`` is set, which only the dev overlay and the
+    # test suites do.
+    secret_key: str = Field(repr=False)
+    allow_insecure_secret_key: bool = False
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
     bcrypt_rounds: int = 12
@@ -155,7 +305,7 @@ class Settings(BaseSettings):
     smtp_host: str = "localhost"
     smtp_port: int = 587
     smtp_user: str = ""
-    smtp_password: str = ""
+    smtp_password: str = Field(default="", repr=False)
     smtp_from: str = "noreply@specivo.dev"
     smtp_tls: bool = True
     # Domain in the Message-ID and List-Id of outgoing mail. Empty: the
@@ -163,7 +313,7 @@ class Settings(BaseSettings):
     smtp_message_id_domain: str = ""
 
     # Kill switch — emergency token for mobile/unauthenticated kill
-    kill_token: str = ""
+    kill_token: str = Field(default="", repr=False)
 
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.
@@ -210,6 +360,11 @@ class Settings(BaseSettings):
     # deletes it for good, with its history, comments and attachments. 0 keeps
     # the trash forever.
     wiki_trash_retention_days: int = Field(default=90, ge=0)
+
+    # Notifications: read or done ones are deleted this many days after their
+    # last event, unread ones after twice that (daily, ``purge_old_notifications``).
+    # 0 keeps them all.
+    notification_retention_days: int = Field(default=90, ge=0)
 
     # MCP Streamable HTTP sessions.
     # How long a session may go unused before it expires: the Redis entry's
@@ -301,6 +456,33 @@ class Settings(BaseSettings):
     smtp_timeout: int = 30
     webhook_timeout: int = 30
 
+    # Live updates over WebSockets (``specivo.realtime``). Off: the ticket
+    # endpoint answers 404 and browsers poll the notification counts instead.
+    realtime_enabled: bool = True
+    # Connections one API process accepts; more handshakes are closed with 1013.
+    realtime_max_connections: int = Field(default=1000, ge=1)
+    # Connections per user; the oldest is closed with 4409 when another opens.
+    realtime_max_connections_per_user: int = Field(default=10, ge=1)
+    # Sockets per client address that have not authenticated yet.
+    realtime_max_unauthenticated_per_ip: int = Field(default=20, ge=1)
+    # Subscriptions one connection may hold; more are refused with ``limit``.
+    realtime_max_subscriptions: int = Field(default=50, ge=1)
+    # Largest inbound message in bytes; a bigger one closes the socket with 4400.
+    realtime_max_message_bytes: int = Field(default=4096, ge=256)
+    # Inbound messages allowed per window; more close the socket with 4429.
+    realtime_inbound_messages: int = Field(default=20, ge=1)
+    realtime_inbound_window_seconds: int = Field(default=10, ge=1)
+    # Envelopes waiting for one connection; a full queue closes it with 4408.
+    realtime_send_queue_size: int = Field(default=100, ge=1)
+    # Ticket requests per user and minute; more get 429.
+    realtime_ticket_rate_limit_per_minute: int = Field(default=30, ge=1)
+    # Seconds between pings; a connection that misses two pongs is closed.
+    realtime_heartbeat_seconds: float = Field(default=25.0, gt=0)
+    # A subscription's grant older than this is resolved again before delivery.
+    realtime_grant_ttl_seconds: float = Field(default=300.0, gt=0)
+    # Grant re-resolutions one process runs at once (each holds a database connection).
+    realtime_grant_refresh_concurrency: int = Field(default=8, ge=1)
+
     # Incoming repository webhooks (``/hooks/{provider}/{public_id}/``): the
     # largest body accepted, and requests per minute per integration and, for
     # hook URLs that match no integration, per client address.
@@ -388,6 +570,67 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must be at least 32 bytes (64 hex chars recommended)")
         return v
 
+    @model_validator(mode="after")
+    def refuse_public_secret_key(self) -> Settings:
+        if is_public_secret_key(self.secret_key):
+            if self.allow_insecure_secret_key and self.secret_key.strip() in DEV_SECRET_KEYS:
+                logging.getLogger(__name__).critical(
+                    "ALLOW_INSECURE_SECRET_KEY is set: running with a public development SECRET_KEY. "
+                    "Never do this on a stack other people can reach."
+                )
+                return self
+            raise ValueError(
+                "SECRET_KEY is a placeholder or a key published in the source code. "
+                "Run 'make configure', or set a unique value in .env "
+                '(python -c "import secrets; print(secrets.token_hex(64))").'
+            )
+        return self
+
+    @model_validator(mode="after")
+    def refuse_weak_bundled_passwords(self) -> Settings:
+        """A URL that names the bundled ``db`` or ``valkey`` needs a strong password in it.
+
+        Your own database or cache server (any other host) is not checked.
+        """
+        urls = [("DATABASE_URL", self.database_url), ("REDIS_URL", self.redis_url)]
+        if self.celery_broker_url:
+            urls.append(("CELERY_BROKER_URL", self.celery_broker_url))
+        for setting, url in urls:
+            hosts, passwords = _hosts_and_passwords(setting, url)
+            bundled = [h for h in hosts if h in _BUNDLED_SERVICE_HOSTS]
+            weak = [p for p in passwords if is_weak_service_password(p)]
+            if not bundled or not weak:
+                continue
+            host = bundled[0]
+            # Only with the whole dev profile (the dev SECRET_KEY), so a production key plus the
+            # flag never lets the old `specivo` database password through.
+            if (
+                self.allow_insecure_secret_key
+                and self.secret_key.strip() in DEV_SECRET_KEYS
+                and all(p in DEV_SERVICE_PASSWORDS for p in weak)
+            ):
+                logging.getLogger(__name__).critical(
+                    "ALLOW_INSECURE_SECRET_KEY is set: the bundled %s service uses a public development password.", host
+                )
+                continue
+            raise ValueError(
+                f"{setting} names the bundled {host} service with no password, a published one or one shorter "
+                f"than {MIN_SERVICE_PASSWORD_CHARS} characters. Set a generated password in .env "
+                "(run 'make configure'; see 'Upgrading to 0.16.0' in the upgrade guide)."
+            )
+        return self
+
+    @field_validator("kill_token")
+    @classmethod
+    def refuse_weak_kill_token(cls, v: str) -> str:
+        problem = kill_token_problem(v)
+        if problem:
+            raise ValueError(
+                f"KILL_TOKEN is refused: {problem}. Leave it unset to turn the token path off, or set "
+                '`python -c "import secrets; print(secrets.token_urlsafe(48))"` in .env.'
+            )
+        return v
+
     @field_validator("password_min_length")
     @classmethod
     def validate_password_min_length(cls, v: int) -> int:
@@ -434,7 +677,7 @@ class Settings(BaseSettings):
         return v
 
     @model_validator(mode="after")
-    def validate_cors_credentials_no_wildcard(self) -> "Settings":
+    def validate_cors_credentials_no_wildcard(self) -> Settings:
         """Reject CORS wildcard origin (``"*"``) when credentials are enabled.
 
         Browsers ignore ``Access-Control-Allow-Credentials: true`` if the

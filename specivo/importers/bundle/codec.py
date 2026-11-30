@@ -182,7 +182,7 @@ def _value_problems(hint: Any, value: Any, pointer: str) -> list[str]:
             date.fromisoformat(value)
         elif hint is Decimal and not Decimal(str(value)).is_finite():
             return [f"{pointer}: {value!r} is not a finite number"]
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         kind = "timestamp" if hint is datetime else "date" if hint is date else "number"
         return [f"{pointer}: {value!r} is not a valid {kind}"]
     return []

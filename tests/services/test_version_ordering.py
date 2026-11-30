@@ -96,10 +96,10 @@ async def test_list_all_orders_each_project_naturally(db_session: AsyncSession):
 
 
 async def test_search_for_project_picker_order(db_session: AsyncSession):
-    """The picker puts assignable versions first, then closed ones most recent first."""
+    """The picker orders by version number: open ascending, then closed newest first, whatever the due dates."""
     project = await _project(db_session, "VORDE")
     names = [v.name for v in await _svc.search_for_project(db_session, project.id)]
-    assert names == ["0.12.0", "0.11.0", "0.10.0", "0.8.0", "0.7.0", "0.2.0", "0.1.10", "0.1.8", "0.9.0", "0.3.0"]
+    assert names == ["0.11.0", "0.12.0", "0.10.0", "0.9.0", "0.8.0", "0.7.0", "0.3.0", "0.2.0", "0.1.10", "0.1.9"]
 
     matched = [v.name for v in await _svc.search_for_project(db_session, project.id, "0.1")]
-    assert matched == ["0.12.0", "0.11.0", "0.10.0", "0.1.10", "0.1.8", "0.1.9"]
+    assert matched == ["0.11.0", "0.12.0", "0.10.0", "0.1.10", "0.1.9", "0.1.8"]

@@ -10,7 +10,7 @@ from fastapi import Request
 from sqlalchemy import CursorResult, and_, delete, exists, false, func, or_, select, text, union
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import (
@@ -30,6 +30,7 @@ from specivo.models.role import Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
+from specivo.realtime.control import access_changed
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
@@ -40,7 +41,9 @@ from specivo.services.permission_service import (
     Permission,
     anonymous_role,
     check_permission,
+    clear_role_cache,
     member_principal_clause,
+    membership_roles,
     projects_granting,
 )
 from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
@@ -368,16 +371,9 @@ class ProjectService:
             return
         if project.is_public:
             return
-        stmt = (
-            select(Member.id)
-            .where(
-                Member.project_id == project.id,
-                member_principal_clause(user.id),
-            )
-            .limit(1)
-        )
-        result = await session.execute(stmt)
-        if result.scalar_one_or_none() is None:
+        # The membership rows the permission checks resolve (and cache for the
+        # session): a page that has checked a permission here asks nothing again.
+        if await membership_roles(session, user, project) is None:
             raise NotFoundError(f"Project '{project.key}' not found")
 
     async def get_readable_by_key(self, session: AsyncSession, key: str, user: User) -> Project:
@@ -440,14 +436,25 @@ class ProjectService:
         user: User,
         offset: int = 0,
         limit: int = 50,
+        query: str | None = None,
     ) -> tuple[list[Project], int]:
-        """List the projects ``require_project_access`` admits for *user*."""
+        """List the projects ``require_project_access`` admits for *user*.
+
+        A non-empty *query* is a case-insensitive substring match on the key or
+        the name (the project filter fields search with it).
+        """
         count_stmt = select(func.count()).select_from(Project)
-        stmt = select(Project).order_by(Project.name).offset(offset).limit(limit)
+        stmt = select(Project).order_by(Project.name, Project.id).offset(offset).limit(limit)
         accessible = await self.accessible_projects_clause(session, user)
         if accessible is not None:
             count_stmt = count_stmt.where(accessible)
             stmt = stmt.where(accessible)
+        q = (query or "").strip()
+        if q:
+            pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            matches = or_(Project.key.ilike(pattern, escape="\\"), Project.name.ilike(pattern, escape="\\"))
+            count_stmt = count_stmt.where(matches)
+            stmt = stmt.where(matches)
 
         total = (await session.execute(count_stmt)).scalar_one()
         projects = (await session.execute(stmt)).scalars().all()
@@ -525,7 +532,11 @@ class ProjectService:
                 from specivo.services.anonymous_access_service import clear_anonymous_permissions_for_private
 
                 await clear_anonymous_permissions_for_private(session, project, actor, request=request)
+            if project.is_public != data.is_public:
+                access_changed(session, project_id=project.id)
             project.is_public = data.is_public
+            # Cached roles and visibility in this session follow the change.
+            clear_role_cache(session)
         if data.status is not None and data.status != project.status:
             # Archiving is reversible only through the admin archive and
             # unarchive actions; an update moves between active and closed.
@@ -580,7 +591,7 @@ class ProjectService:
             raise not_found
         try:
             await self.require_project_access(session, parent, actor)
-        except (NotFoundError, AnonymousAccessDeniedError):
+        except NotFoundError, AnonymousAccessDeniedError:
             raise not_found from None
         if not await check_permission(actor, parent.id, Permission.MANAGE_PROJECT, session):
             raise PermissionDeniedError("You do not have the 'manage_project' permission in the new parent project")
@@ -751,8 +762,10 @@ class ProjectService:
             raise ConflictError(
                 message=f"Project '{project.key}' has subprojects; delete or move them before deleting it"
             )
+        access_changed(session, project_id=project.id)
         await session.delete(project)
         await session.flush()
+        clear_role_cache(session)
 
     # -----------------------------------------------------------------------
     # Membership
@@ -838,6 +851,9 @@ class ProjectService:
                 session.add(MemberRole(member_id=member.id, role_id=role_id))
 
         await session.flush()
+        # Memberships and the visibility filter are cached per session.
+        clear_role_cache(session)
+        access_changed(session, project_id=project.id, user_id=principal.user_id)
         return member
 
     async def update_member_roles(
@@ -860,6 +876,9 @@ class ProjectService:
             session.add(MemberRole(member_id=member.id, role_id=role_id))
 
         await session.flush()
+        # Memberships and the visibility filter are cached per session.
+        clear_role_cache(session)
+        access_changed(session, project_id=project.id, user_id=principal.user_id)
         return member
 
     async def remove_member(
@@ -875,6 +894,9 @@ class ProjectService:
 
         await session.delete(member)
         await session.flush()
+        # Memberships and the visibility filter are cached per session.
+        clear_role_cache(session)
+        access_changed(session, project_id=project.id, user_id=principal.user_id)
 
     async def count_membership_rows(self, session: AsyncSession, project: Project) -> int:
         """Return the number of membership rows on a project — its access grants.
@@ -952,7 +974,8 @@ class ProjectService:
             select(Member)
             .where(Member.project_id == project.id)
             .options(
-                selectinload(Member.user),
+                # Many-to-one: joined in the same query (group-held rows join no user).
+                joinedload(Member.user),
                 selectinload(Member.member_roles).joinedload(MemberRole.role),
             )
         )

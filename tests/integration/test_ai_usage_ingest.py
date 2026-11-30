@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.ai_usage import MAX_TOKENS_PER_CLASS
+from specivo.core.ai_usage_ingest import ActiveTime
+from specivo.core.exceptions import AppError
+from specivo.mcp.ai_usage_tools import _ai_usage
 from specivo.models.agent_session import AgentSession
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_usage_entry import AiUsageEntry
@@ -42,7 +45,7 @@ from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.ai_model_price_service import AiModelPriceService, PriceInput
-from specivo.services.ai_usage_service import AiUsageService
+from specivo.services.ai_usage_service import AiUsageInput, AiUsageService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
@@ -227,7 +230,16 @@ async def test_info_lists_versions_limits_tools_and_currencies(client: AsyncClie
     assert "claude-code" in body["tools"]
     assert {"USD", "THB"} <= set(body["currencies"])
     assert body["issue_ref_sources"] == ["explicit", "env", "agent_log"]
-    assert body["optional_fields"] == ["route", "billing_account", "parent_session_id", "unattended", "profile"]
+    assert body["optional_fields"] == [
+        "route",
+        "billing_account",
+        "parent_session_id",
+        "unattended",
+        "profile",
+        "active_time_version",
+        "active_seconds",
+        "active_spans",
+    ]
     assert datetime.fromisoformat(body["server_time"]).tzinfo is not None
 
     assert (await client.get(URL + "/", headers=w.auth("bot"))).status_code == 200
@@ -558,7 +570,7 @@ async def test_env_issue_is_recorded_as_env(client: AsyncClient, w: World) -> No
 
 
 async def _session(
-    db: AsyncSession, w: World, key: str, user: str, issue: Issue, start: datetime, end: datetime
+    db: AsyncSession, w: World, key: str, user: str, issue: Issue, start: datetime, end: datetime, **kw: Any
 ) -> None:
     db.add(
         AgentSession(
@@ -567,6 +579,7 @@ async def _session(
             issue_id=issue.id,
             started_at=start,
             last_activity_at=end,
+            **kw,
         )
     )
     await db.commit()
@@ -607,6 +620,63 @@ async def test_mcp_session_issue_overlapping_the_window(
     assert results[0]["attribution"] == {"method": "mcp_session", "project_key": "INGX", "issue_ref": "INGX-7"}
     assert results[1]["attribution"]["method"] == "commit"
     assert results[2]["attribution"]["method"] == "none"
+
+
+async def test_mcp_session_overlap_skips_sessions_of_another_ai_tool(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    # A Claude Code session works on INGX-7 while a Codex run happens in another repository.
+    await _session(
+        db_session,
+        w,
+        "bot_mcp",
+        "bot",
+        w.issues[7],
+        datetime(2026, 11, 5, 1, 0, tzinfo=UTC),
+        datetime(2026, 11, 5, 2, 0, tzinfo=UTC),
+        client_type="mcp",
+        client_name="claude-code",
+    )
+    window = {"started_at": "2026-11-05T01:10:00Z", "ended_at": "2026-11-05T01:20:00Z"}
+
+    codex, claude = await post(
+        client,
+        w,
+        "bot",
+        record("k-tool-codex", tool="codex", model="gpt-5", session_id="codex-run-1", **window),
+        record("k-tool-claude", session_id="claude-run-1", **window),
+    )
+
+    assert codex["attribution"]["method"] == "none"
+    assert codex["attribution"]["issue_ref"] is None
+    # The same tool still matches by time.
+    assert claude["attribution"] == {"method": "mcp_session", "project_key": "INGX", "issue_ref": "INGX-7"}
+
+
+async def test_mcp_session_overlap_skips_sessions_with_their_own_client_session_id(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    # This session is identified by its client's session id: only that id links usage to it.
+    await _session(
+        db_session,
+        w,
+        "bot_mcp",
+        "bot",
+        w.issues[7],
+        datetime(2026, 11, 5, 1, 0, tzinfo=UTC),
+        datetime(2026, 11, 5, 2, 0, tzinfo=UTC),
+        client_type="mcp",
+        external_session_id="hermes-conv-1",
+    )
+
+    [result] = await post(
+        client,
+        w,
+        "bot",
+        record("k-own-id", session_id="other-run", started_at="2026-11-05T01:10:00Z", ended_at="2026-11-05T01:20:00Z"),
+    )
+
+    assert result["attribution"]["method"] == "none"
 
 
 async def _external_session(
@@ -1380,6 +1450,257 @@ async def test_requires_authentication(client: AsyncClient) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Measured active time
+# ---------------------------------------------------------------------------
+
+SPANS = [["2026-11-05T08:00:04Z", "2026-11-05T08:14:40Z"], ["2026-11-05T15:31:02+07:00", "2026-11-05T15:38:16+07:00"]]
+SPANS_UTC = [
+    (datetime(2026, 11, 5, 8, 0, 4, tzinfo=UTC), datetime(2026, 11, 5, 8, 14, 40, tzinfo=UTC)),
+    (datetime(2026, 11, 5, 8, 31, 2, tzinfo=UTC), datetime(2026, 11, 5, 8, 38, 16, tzinfo=UTC)),
+]
+
+
+def active(seconds: int = 1310, spans: list[list[str]] | None = None, version: int = 1) -> dict[str, Any]:
+    return {
+        "active_time_version": version,
+        "active_seconds": seconds,
+        "active_spans": SPANS if spans is None else spans,
+    }
+
+
+async def test_active_time_is_stored_compared_and_cleared(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    rec = record("k-active", **active())
+    [created] = await post(client, w, "bot", rec)
+    assert created["status"] == "created", created
+    stored = await entry(db_session, created["entry_id"])
+    assert (stored.active_seconds, stored.active_time_version) == (1310, 1)
+    # The multirange comes back from asyncpg as half-open ranges, in order.
+    assert stored.active_spans is not None
+    assert [(r.lower, r.upper, r.bounds) for r in stored.active_spans] == [(a, b, "[)") for a, b in SPANS_UTC]
+    assert stored.active_span_pairs() == SPANS_UTC
+
+    [same] = await post(client, w, "bot", rec)
+    assert (same["status"], same["revision"]) == ("unchanged", 1)
+
+    longer = [*SPANS, ["2026-11-05T09:00:00Z", "2026-11-05T09:10:00Z"]]
+    [grown] = await post(client, w, "bot", record("k-active", **active(seconds=1910, spans=longer)))
+    assert (grown["status"], grown["revision"]) == ("updated", 2)
+    stored = await entry(db_session, created["entry_id"])
+    assert stored.active_seconds == 1910
+    assert len(stored.active_span_pairs() or []) == 3
+
+    [same_again] = await post(client, w, "bot", record("k-active", **active(seconds=1910, spans=longer)))
+    assert same_again["status"] == "unchanged"
+    [new_version] = await post(client, w, "bot", record("k-active", **active(seconds=1910, spans=longer, version=7)))
+    assert (new_version["status"], new_version["revision"]) == ("updated", 3)
+    stored = await entry(db_session, created["entry_id"])
+    assert stored.active_time_version == 7  # an unknown later version is stored as is
+
+    # A record without the properties is the complete state of the bucket: not measured.
+    [cleared] = await post(client, w, "bot", record("k-active"))
+    assert (cleared["status"], cleared["revision"]) == ("updated", 4)
+    stored = await entry(db_session, created["entry_id"])
+    assert (stored.active_seconds, stored.active_spans, stored.active_time_version) == (None, None, None)
+    [still] = await post(client, w, "bot", record("k-active"))
+    assert still["status"] == "unchanged"
+
+
+async def test_measured_with_nothing_active_round_trips(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    [created] = await post(client, w, "bot", record("k-idle", **active(seconds=0, spans=[])))
+    assert created["status"] == "created", created
+    stored = await entry(db_session, created["entry_id"])
+    assert (stored.active_seconds, stored.active_time_version) == (0, 1)
+    assert stored.active_spans == []
+    assert stored.active_span_pairs() == []
+    [same] = await post(client, w, "bot", record("k-idle", **active(seconds=0, spans=[])))
+    assert same["status"] == "unchanged"
+
+
+async def test_the_same_spans_in_another_offset_are_unchanged(client: AsyncClient, w: World) -> None:
+    utc = [["2026-11-05T08:00:04.250000Z", "2026-11-05T08:14:40Z"], ["2026-11-05T08:31:02Z", "2026-11-05T08:38:16.5Z"]]
+    local = [
+        ["2026-11-05T15:00:04.25+07:00", "2026-11-05T15:14:40+07:00"],
+        ["2026-11-05T15:31:02+07:00", "2026-11-05T15:38:16.500000+07:00"],
+    ]
+    [created] = await post(client, w, "bot", record("k-a-offset", **active(spans=utc)))
+    assert created["status"] == "created", created
+    [same] = await post(client, w, "bot", record("k-a-offset", **active(spans=local)))
+    assert (same["status"], same["revision"]) == ("unchanged", 1)
+
+
+async def test_old_clients_without_active_time_keep_working(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    [created] = await post(client, w, "bot", record("k-old"))
+    assert (created["status"], created["warnings"]) == ("created", [])
+    stored = await entry(db_session, created["entry_id"])
+    assert (stored.active_seconds, stored.active_spans, stored.active_time_version) == (None, None, None)
+
+
+async def test_active_time_rules_reject_the_record(client: AsyncClient, w: World) -> None:
+    def without(name: str) -> dict[str, Any]:
+        return record(f"k-a-no-{name}", **{k: v for k, v in active().items() if k != name})
+
+    results = await post(
+        client,
+        w,
+        "bot",
+        without("active_time_version"),
+        without("active_seconds"),
+        without("active_spans"),
+        record("k-a-neg", **active(seconds=-1)),
+        record("k-a-version", **active(version=0)),
+        record("k-a-unsorted", **active(seconds=600, spans=list(reversed(SPANS)))),
+        record(
+            "k-a-overlap",
+            **active(
+                seconds=600,
+                spans=[
+                    ["2026-11-05T08:00:00Z", "2026-11-05T08:05:00Z"],
+                    ["2026-11-05T08:04:00Z", "2026-11-05T08:06:00Z"],
+                ],
+            ),
+        ),
+        record(
+            "k-a-touch",
+            **active(
+                seconds=600,
+                spans=[
+                    ["2026-11-05T08:00:00Z", "2026-11-05T08:05:00Z"],
+                    ["2026-11-05T08:05:00Z", "2026-11-05T08:06:00Z"],
+                ],
+            ),
+        ),
+        record("k-a-early", **active(seconds=60, spans=[["2026-11-03T23:59:00Z", "2026-11-04T00:00:00Z"]])),
+        record("k-a-future", **active(seconds=600, spans=[["2026-11-06T12:00:00Z", "2026-11-06T12:10:01Z"]])),
+        record("k-a-long", **active(seconds=1000)),
+        record("k-a-ok", **active()),
+    )
+    assert [(r["status"], r["error"] and r["error"]["code"], r["error"] and r["error"]["field"]) for r in results] == [
+        ("rejected", "invalid_record", "active_time_version"),
+        ("rejected", "invalid_record", "active_seconds"),
+        ("rejected", "invalid_record", "active_spans"),
+        ("rejected", "invalid_record", "active_seconds"),
+        ("rejected", "invalid_record", "active_time_version"),
+        ("rejected", "invalid_record", "active_spans"),
+        ("rejected", "invalid_record", "active_spans"),
+        ("rejected", "invalid_record", "active_spans"),
+        ("rejected", "invalid_record", "active_spans"),
+        ("rejected", "invalid_record", "active_spans"),
+        ("rejected", "invalid_record", "active_spans"),
+        ("created", None, None),
+    ]
+
+
+async def test_too_many_spans_are_rejected(client: AsyncClient, w: World) -> None:
+    start = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+    spans = [
+        [
+            (start + timedelta(seconds=60 * i)).isoformat().replace("+00:00", "Z"),
+            (start + timedelta(seconds=60 * i + 30)).isoformat().replace("+00:00", "Z"),
+        ]
+        for i in range(1001)
+    ]
+    [over] = await post(client, w, "bot", record("k-a-many", **active(seconds=30_030, spans=spans)))
+    assert (over["status"], over["error"]["field"]) == ("rejected", "active_spans")
+    [ok] = await post(client, w, "bot", record("k-a-max", **active(seconds=30_000, spans=spans[:1000])))
+    assert ok["status"] == "created", ok
+
+
+async def test_moved_and_excluded_entries_take_new_active_time_and_stay_moved(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    [first] = await post(client, w, "bot", record("k-a-moved", attribution={"project_key": "INGX"}, **active()))
+    stored = await entry(db_session, first["entry_id"])
+    await AiUsageService().update(db_session, w.users["bot"], stored, {"issue_id": w.issues[12].id})
+    stored = await entry(db_session, first["entry_id"])
+    await AiUsageService().set_excluded(db_session, w.users["bot"], stored, True)
+    await db_session.commit()
+
+    longer = [*SPANS, ["2026-11-05T09:00:00Z", "2026-11-05T09:10:00Z"]]
+    [updated] = await post(client, w, "bot", record("k-a-moved", **active(seconds=1910, spans=longer)))
+    assert updated["status"] == "updated"
+    stored = await entry(db_session, first["entry_id"])
+    assert stored.active_seconds == 1910
+    assert (stored.issue_id, stored.attribution_method) == (w.issues[12].id, "manual")
+    assert stored.excluded_at is not None
+
+
+async def test_other_sources_refuse_active_time(db_session: AsyncSession, w: World) -> None:
+    data = AiUsageInput(
+        tool="claude-code",
+        model="claude-sonnet-4-5",
+        usage_date=datetime(2026, 11, 5, tzinfo=UTC).date(),
+        tokens={"input": 1},
+        project_id=w.p.id,
+        active_time=ActiveTime(seconds=60, spans=(), version=1),
+    )
+    for source in ("manual", "api", "mcp"):
+        with pytest.raises(AppError) as caught:
+            await AiUsageService().log(db_session, w.users["teammate"], data, source=source)
+        assert caught.value.field == "active_seconds"
+
+
+async def test_rest_entry_output_has_active_time_and_the_single_read_its_spans(client: AsyncClient, w: World) -> None:
+    [created] = await post(client, w, "bot", record("k-a-rest", attribution={"project_key": "INGX"}, **active()))
+    [plain] = await post(client, w, "bot", record("k-a-rest-plain", attribution={"project_key": "INGX"}))
+
+    one = await client.get(f"/api/v1/ai-usage/{created['entry_id']}/", headers=w.auth("bot"))
+    assert one.status_code == 200, one.text
+    body = one.json()
+    assert (body["active_seconds"], body["active_time_version"]) == (1310, 1)
+    assert [[datetime.fromisoformat(a), datetime.fromisoformat(b)] for a, b in body["active_spans"]] == [
+        [a, b] for a, b in SPANS_UTC
+    ]
+    other = (await client.get(f"/api/v1/ai-usage/{plain['entry_id']}/", headers=w.auth("bot"))).json()
+    assert (other["active_seconds"], other["active_time_version"], other["active_spans"]) == (None, None, None)
+
+    listed = await client.get("/api/v1/projects/INGX/ai-usage/", headers=w.auth("bot"))
+    assert listed.status_code == 200, listed.text
+    items = {item["id"]: item for item in listed.json()["items"]}
+    assert (items[created["entry_id"]]["active_seconds"], items[created["entry_id"]]["active_time_version"]) == (
+        1310,
+        1,
+    )
+    assert items[plain["entry_id"]]["active_seconds"] is None
+    assert all("active_spans" not in item for item in items.values())
+
+    # Visibility is unchanged: a member without AI usage permissions still gets a 404.
+    hidden = await client.get(f"/api/v1/ai-usage/{created['entry_id']}/", headers=w.auth("reader"))
+    assert hidden.status_code == 404
+
+
+async def test_rest_input_does_not_accept_active_time(client: AsyncClient, w: World) -> None:
+    resp = await client.post(
+        "/api/v1/projects/INGX/ai-usage/",
+        json={
+            "tool": "claude-code",
+            "model": "claude-sonnet-4-5",
+            "usage_date": DAY,
+            "tokens": {"input": 1},
+            "active_seconds": 60,
+        },
+        headers=w.auth("teammate"),
+    )
+    assert resp.status_code == 422, resp.text
+
+
+async def test_mcp_entry_output_has_active_time(db_session: AsyncSession, client: AsyncClient, w: World) -> None:
+    [created] = await post(client, w, "bot", record("k-a-mcp", attribution={"project_key": "INGX"}, **active()))
+    text = await _ai_usage(db_session, w.users["bot"], "get", entry_id=created["entry_id"])
+    assert "Active time (measured): 1310s (v1), 2 span(s)" in text
+    assert "2026-11-05T08:00:04Z to 2026-11-05T08:14:40Z" in text
+    assert "2026-11-05T08:31:02Z to 2026-11-05T08:38:16Z" in text
+    listed = await _ai_usage(db_session, w.users["bot"], "list", project_key="INGX")
+    assert "active=1310s (v1)" in listed
+    assert "08:00:04" not in listed
+
+
+# ---------------------------------------------------------------------------
 # The published examples
 # ---------------------------------------------------------------------------
 
@@ -1455,3 +1776,41 @@ async def test_invalid_examples_get_the_documented_answers(client: AsyncClient, 
         assert [(r["error"]["code"], r["error"]["field"]) for r in results] == [
             (o["code"], o["field"]) for o in outcome["records"]
         ], name
+
+
+# ---------------------------------------------------------------------------
+# A push is no agent work: it opens no agent session
+# ---------------------------------------------------------------------------
+
+
+async def test_a_push_opens_no_agent_session_and_is_still_audited(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    for url in (URL, URL + "/"):
+        assert (await client.get(url, headers={**w.auth("bot"), "User-Agent": "ai-usage-reporter/0.9.0"})).status_code
+    resp = await client.post(
+        URL + "/",
+        json=batch(record("k-nosess", on_behalf_of="ingx-teammate", attribution={"issue_ref": "INGX-3"})),
+        headers={**w.auth("bot"), "User-Agent": "ai-usage-reporter/0.9.0"},
+    )
+    assert resp.status_code == 200, resp.text
+    [result] = resp.json()["results"]
+    assert result["status"] == "created"
+    [pushed] = await post(client, w, "bot", record("k-nosess-2", attribution={"issue_ref": "INGX-3"}))
+    assert pushed["status"] == "created"
+
+    rows = (await db_session.execute(select(AgentSession).where(AgentSession.user_id == w.users["bot"].id))).all()
+    assert rows == []
+    [event] = (
+        (
+            await db_session.execute(
+                select(SecurityAuditLog).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED_FOR_OTHER.value
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert event.agent_session_id is None
+    assert event.user_id == w.users["bot"].id

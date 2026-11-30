@@ -133,7 +133,7 @@ Pick one source:
   keep the current one.
 - **Read it from an environment variable.** Enter a name that starts with `SPECIVO_SSO_SECRET_`,
   followed by capital letters, digits and underscores, for example `SPECIVO_SSO_SECRET_KEYCLOAK`.
-  Set it in `.env.local` and recreate the containers. Set it for every Specivo container that
+  Set it in `.env` and recreate the containers. Set it for every Specivo container that
   serves requests. Other names are refused, so a provider setting can never be used to read
   `SECRET_KEY` or `DATABASE_URL`. This keeps the secret out of the database and out of database
   backups.
@@ -437,7 +437,7 @@ it. Test connection shows whether the IdP advertises it.
 
 Specivo answers a valid logout request with 200 whether or not a session matched. It answers 400 to
 a missing, invalid or replayed token, 404 when the provider is unknown, disabled or has back-channel
-logout off, and 503 when it cannot check the token right now, so the IdP can retry: Redis or the
+logout off, and 503 when it cannot check the token right now, so the IdP can retry: Valkey or the
 IdP's keys are unreachable, or the token is signed with a key Specivo has not seen and it re-read
 the IdP's keys less than a minute ago (right after a key rotation). It answers 429 to more than
 60 requests a minute for one provider from one sender address (for IPv6, from one /64 network).
@@ -577,7 +577,7 @@ To see them: `docker compose logs api | grep specivo.sso`. Logs never contain to
 | `sso_discovery_invalid` | "Single sign-on is not configured correctly." | The discovery document or keys are unusable: the issuer in the document is not the one you entered, an endpoint is `http://`, or there are no usable signing keys. Press **Test connection**. |
 | `sso_provider_misconfigured` | "Single sign-on is not configured correctly." | The client secret cannot be read or is missing. Re-enter it, or check the environment variable name and that the variable is set in the containers. |
 | `sso_token_invalid` | "Single sign-on failed. Please try again." | The ID token failed a check. See the reason in the log: a wrong issuer or audience (the issuer or client ID does not match), a bad signature, an expired token (clock drift between servers), a missing `nonce` or `sub`, a token signed with an algorithm Specivo does not accept (such as `HS256`), or a missing or too old `auth_time` when `max_age` was sent (always for **Connect**: the IdP did not make the person sign in again). |
-| `sso_unavailable` | "Single sign-on is temporarily unavailable." | Specivo could not reach Redis, which it needs to store sign-in state. Local sign-in keeps working. Check the `redis` container. |
+| `sso_unavailable` | "Single sign-on is temporarily unavailable." | Specivo could not reach Valkey, which it needs to store sign-in state. Local sign-in keeps working. Check the `valkey` container. |
 | `sso_account_not_provisioned` | "No account here is connected to your identity provider account." | No account is connected, automatic linking did not apply and JIT creation is off. Turn on **Create an account on first sign-in**, connect the account from the person's profile, or check the [linking conditions](#linking-an-existing-account). |
 | `sso_account_disabled` | "This account is disabled." | The connected user is deactivated, locked by an administrator, has not verified their email address yet, or is a service account. Check **Administration → Users**. |
 | `sso_email_missing` | "The identity provider did not send an email address." | JIT needs an email. Add the `email` scope and claim at the IdP, or set the **Email claim** to the right name. For Entra ID, add the `email` optional claim. |

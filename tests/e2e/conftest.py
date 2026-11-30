@@ -3,8 +3,11 @@
 Re-exports shared Playwright fixtures from specivo.testing.e2e_base.
 """
 
+import asyncio
 import json
+import os
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -37,7 +40,7 @@ from specivo.testing.e2e_base import (  # noqa: F401
 
 
 @pytest.fixture
-def signout_page(browser, e2e_server, e2e_seed_data) -> Generator[Page, None, None]:  # noqa: F811
+def signout_page(browser, e2e_server, e2e_seed_data) -> Generator[Page]:  # noqa: F811
     """Page signed in with a fresh login of the regular user.
 
     Signing out revokes the session on the server, so a test that signs out
@@ -55,6 +58,36 @@ def signout_page(browser, e2e_server, e2e_seed_data) -> Generator[Page, None, No
 # ---------------------------------------------------------------------------
 # Palette setting — ensure the E2E DB has a multi-color palette
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# The saved List/Board choice of the issue list
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def forget_issue_list_view() -> Generator[None]:
+    """Clear every user's saved issue list view after the test.
+
+    Clicking List or Board on the issue list saves the choice, and the E2E
+    users are shared by the whole session: a saved Board would open the board
+    for every later test that loads the list without ``view``.
+    """
+    yield
+    url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+
+    async def _run() -> None:
+        import asyncpg
+
+        conn = await asyncpg.connect(url)
+        try:
+            await conn.execute("UPDATE users SET preferences = preferences - 'issue_list_view'")
+        finally:
+            await conn.close()
+
+    # pytest-playwright runs an event loop of its own; use a fresh one elsewhere.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(asyncio.run, _run()).result()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -205,7 +238,7 @@ def responsive_page(
     e2e_server,  # noqa: F811
     _admin_auth,  # noqa: F811
     viewport_name: str,
-) -> Generator[Page, None, None]:
+) -> Generator[Page]:
     """Authenticated page (admin) at the parametrized viewport size."""
     _, cookies = _admin_auth
     size = VIEWPORTS[viewport_name]

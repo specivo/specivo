@@ -28,6 +28,7 @@ from specivo.services.ai_usage_service import AiUsageService
 from specivo.services.currency_service import CurrencyService
 from specivo.web.deps import get_templates, redirect_to
 from specivo.web.pages.admin import require_admin
+from specivo.web.pagination import TABLE_PAGING, Paging
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 _service = AiModelPriceService()
@@ -144,7 +145,7 @@ async def _currency_choices(db: AsyncSession) -> list[dict[str, str]]:
 def _snapshot_info() -> dict[str, Any]:
     try:
         snapshot = load_snapshot()
-    except (OSError, SeedFormatError, ValueError):
+    except OSError, SeedFormatError, ValueError:
         return {"ok": False}
     return {
         "ok": True,
@@ -164,8 +165,7 @@ async def admin_ai_model_prices(  # noqa: PLR0913
     source: str = Query(""),
     status: str = Query("active"),
     current: str = Query("1"),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=500),
+    paging: Paging = Depends(TABLE_PAGING),
     notice: str = Query(""),
     error: str = Query(""),
     inserted: int = Query(0, ge=0),
@@ -194,8 +194,8 @@ async def admin_ai_model_prices(  # noqa: PLR0913
         source=filters["source"] or None,
         status=filters["status"],
         valid_at=now if filters["current"] == "1" else None,
-        offset=offset,
-        limit=limit,
+        offset=paging.offset,
+        limit=paging.limit,
     )
     return get_templates().TemplateResponse(
         request,
@@ -205,8 +205,7 @@ async def admin_ai_model_prices(  # noqa: PLR0913
             "active_page": "admin",
             "prices": [price_row(r, now) for r in rows],
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "filters": filters,
             "page_query": urlencode({k: v for k, v in filters.items() if v}),
             "providers": await _service.providers(db),
@@ -550,7 +549,7 @@ async def admin_ai_model_price_seed(
     """Load the prices bundled with this version."""
     try:
         outcome = await _service.load_seed(db, actor=user, request=request)
-    except (SeedFormatError, OSError):
+    except SeedFormatError, OSError:
         return _redirect(_BASE_URL, {"error": "seed_invalid"}, anchor="bundled")
     if not outcome.changed:
         return _redirect(_BASE_URL, {"notice": "seed_unchanged"}, anchor="bundled")

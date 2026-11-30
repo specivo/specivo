@@ -23,15 +23,26 @@ class AgentSession(Base, TimestampMixin):
 
     ``issue_id`` is the issue the account was last seen starting work on in
     this window through MCP (moving it to an ``active`` status, assigning it to
-    itself, starting a timer on it). It is an attribution hint for AI usage
-    ingest, not a permission.
+    itself, starting a timer on it): the window's *current* issue. It is only
+    an attribution hint for AI usage ingest, not a permission, and not the
+    list of issues the window worked on: every issue it marked is kept in
+    ``agent_session_marks``, and the agent sessions read model
+    (``agent_work_sessions``, ``agent_work_session_issues``) links the
+    session to each of them.
 
-    ``tool_call_count`` counts the MCP tool calls written to the security
+    ``tool_call_count`` counts the MCP tool calls and REST writes of the session's key written to the security
     audit log for this session (``security_audit_logs.agent_session_id``), so
     the session list needs no join to the partitioned audit table.
 
     ``receiver_id`` names the Hermes event receiver that opened the session
     (``client_type = "webhook"``, no API key); ``NULL`` for every other session.
+
+    ``client_kind`` tells agent work from other key use: ``agent`` for MCP and
+    webhook windows and for REST windows with an agent identity (a client
+    session id, or a client name of a known AI tool); ``api`` for any other REST
+    window (curl, a script, CI). It is set when the window is created and only
+    ever raised from ``api`` to ``agent``. ``api`` windows are left out of the
+    agent session lists, the Agents tab, the dashboard and usage attribution.
     """
 
     __tablename__ = "agent_sessions"
@@ -47,6 +58,8 @@ class AgentSession(Base, TimestampMixin):
         Index("ix_agent_sessions_user_external", "user_id", "external_session_id"),
         Index("ix_agent_sessions_parent_session_id", "parent_session_id"),
         Index("ix_agent_sessions_receiver_id", "receiver_id"),
+        Index("ix_agent_sessions_client_kind_last_activity", "client_kind", "last_activity_at"),
+        CheckConstraint("client_kind IN ('agent', 'api')", name="ck_agent_sessions_client_kind"),
         CheckConstraint("client_type IN ('mcp', 'rest', 'webhook')", name="ck_agent_sessions_client_type"),
         CheckConstraint(
             "api_key_id IS NOT NULL OR client_type = 'webhook'", name="ck_agent_sessions_api_key_unless_webhook"
@@ -69,6 +82,7 @@ class AgentSession(Base, TimestampMixin):
         nullable=True,
     )
     client_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    client_kind: Mapped[str] = mapped_column(String(8), nullable=False, default="agent", server_default="agent")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     last_activity_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

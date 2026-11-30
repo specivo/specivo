@@ -1,7 +1,11 @@
 {#
-  What agents did for an issue (issue_agents.py): one block per agent session, its subagents, its newest
-  steps from the audit log and the AI cost of the block. Loaded by htmx into the issue page's tab
-  (#issue-agents-tab), and the body of the page /issue/{key}/agents/.
+  What agents did for an issue (issue_agents.py): one block per agent session tree, the members that
+  worked on this issue (with their time, work and steps here), one line for the tree's other members,
+  the newest steps of the members' connections that name this issue or none, and the AI cost on this
+  issue; with work activity from the reporter, the steps become the section "In Specivo" and the
+  activity follows as "On the agent's machine" (_agent_activity.html). Loaded by htmx into the issue
+  page's tab (#issue-agents-tab), and the body of the page /issue/{key}/agents/. Every session link goes
+  to the session page, which applies the same visibility rules.
 
   Every link of the tab has an href (the page, works without JavaScript) and an hx-get (this partial),
   swapped into #issue-agents-tab.
@@ -9,7 +13,7 @@
   Context: issue, project, state (AgentsTabState), blocks, total, first, last, prev, next, sub_links,
   sessions_url.
 #}
-{% from "pages/agent_sessions/_macros.html" import account_cell, client_type_label with context %}
+{% from "pages/agent_sessions/_macros.html" import account_cell, client_type_label, member_name, measured, about, work_cell with context %}
 
 {% macro tab_link(link, cls="", current=False, testid="", label="") -%}
 <a class="{{ cls }}" href="{{ link.href | prefixed }}" hx-get="{{ link.hx | prefixed }}" hx-push-url="false"
@@ -53,17 +57,19 @@
       <div class="sp-agent-block-who">
         <h3 class="sp-agent-block-title" id="agent-block-{{ b.id }}">{{ account_cell(b) }}</h3>
         <span class="sp-agent-block-client">
-          {% if b.clients %}{{ b.clients | join(", ") }}{% else %}{% trans %}Unknown client{% endtrans %}{% endif %}
-          · {{ types_label(b.client_types) }}
+          {% if b.stub %}<span data-testid="agent-parent-stub">{% trans %}Parent session{% endtrans %}</span>
+          {% else %}
+          {% if b.client %}{{ b.client }}{% else %}{% trans %}Unknown client{% endtrans %}{% endif %}
+          {% if b.client_types %}· {{ types_label(b.client_types) }}{% endif %}
+          {% endif %}
           {% if b.cost and b.cost.profiles %}· <span data-testid="agent-profile">{% trans %}profile{% endtrans %} {{ b.cost.profiles | join(", ") }}</span>{% endif %}
           {% if b.cost and b.cost.unattended %}· <span class="sp-aiu-badge" data-testid="aiu-unattended-badge" title="{{ _('A run with nobody in the loop, such as a cron or scheduled job') }}">{% trans %}unattended{% endtrans %}</span>{% endif %}
         </span>
       </div>
       <div class="sp-agent-block-when">
         {{ state_badge(b.state) }}
-        <span class="sp-text-muted-xs">
-          {{ b.started_at | localdt(user.timezone) }} –
-          {% if b.ended_at %}{{ b.ended_at | localdt(user.timezone) }}{% else %}{{ b.last_activity_at | localdt(user.timezone) }}{% endif %}
+        <span class="sp-text-muted-xs" title="{{ _('First and last work on this issue') }}" data-testid="agent-block-times">
+          {{ b.started_at | localdt(user.timezone) }} – {{ b.last_activity_at | localdt(user.timezone) }}
           · {{ b.duration }}
         </span>
       </div>
@@ -73,39 +79,69 @@
       <li data-testid="agent-tool-calls"><span class="sp-agent-counter-value">{{ b.tool_calls }}</span> {% trans count=b.tool_calls %}tool call{% pluralize %}tool calls{% endtrans %}</li>
       <li data-testid="agent-approvals"><span class="sp-agent-counter-value">{{ b.approvals_requested }}</span> {% trans count=b.approvals_requested %}approval asked{% pluralize %}approvals asked{% endtrans %}
         {%- if b.approvals_resolved %} ({% for choice, n in b.approvals_resolved %}{{ choice or _("no answer") }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}</li>
-      <li data-testid="agent-subagents"><span class="sp-agent-counter-value">{{ b.children | length }}</span> {% trans count=b.children | length %}subagent{% pluralize %}subagents{% endtrans %}</li>
+      <li data-testid="agent-members-count"><span class="sp-agent-counter-value">{{ b.member_total }}</span> {% trans count=b.member_total %}session on this issue{% pluralize %}sessions on this issue{% endtrans %}</li>
     </ul>
 
     {% if b.cost_visible %}
     <div class="sp-agent-cost" data-testid="agent-cost">
+      <span class="sp-agent-cost-label" title="{{ _('The usage of these sessions on this issue, not their whole cost') }}">{% trans %}Cost on this issue{% endtrans %}</span>
       {% if b.cost %}
-      <span class="sp-agent-cost-label">{% trans %}AI cost{% endtrans %}</span>
       <span class="sp-agent-cost-value" data-testid="agent-cost-spend">{{ b.cost.spend or "–" }}</span>
       {% if b.cost.api %}<span class="sp-text-muted-xs">{% trans value=b.cost.api %}API value {{ value }}{% endtrans %}</span>{% endif %}
       <span class="sp-text-muted-xs" title="{{ b.cost.tokens }}">{% trans tokens=b.cost.tokens_short %}{{ tokens }} tokens{% endtrans %}</span>
       <span class="sp-text-muted-xs">{% trans count=b.cost.entries %}{{ count }} usage entry{% pluralize %}{{ count }} usage entries{% endtrans %}</span>
       {% if b.cost.spend_unconverted %}<span class="sp-text-muted-xs">{% trans %}plus amounts without an exchange rate{% endtrans %}</span>{% endif %}
+      {% if b.cost.truncated %}<span class="sp-text-muted-xs" data-testid="agent-cost-truncated">{% trans %}newest entries only{% endtrans %}</span>{% endif %}
       {% else %}
-      <span class="sp-agent-cost-label">{% trans %}AI cost{% endtrans %}</span>
       <span class="sp-text-muted-xs" data-testid="agent-cost-pending">{% trans %}Not reported yet. The reporter sends usage every 30 minutes.{% endtrans %}</span>
       {% endif %}
     </div>
     {% endif %}
 
-    {% if b.children %}
-    <ul class="sp-agent-children" data-testid="agent-children">
-      {% for c in b.children %}
-      <li class="sp-agent-child" data-testid="agent-child" data-session-id="{{ c.id }}">
-        <a href="{{ base }}{{ c.detail_url }}">#{{ c.id }}</a>
-        <span>{% if c.clients %}{{ c.clients | join(", ") }}{% else %}{{ types_label(c.client_types) }}{% endif %}</span>
-        {{ state_badge(c.state) }}
-        <span class="sp-text-muted-xs">{{ c.started_at | localdt(user.timezone) }} · {{ c.duration }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
+    <div class="sp-agent-members" data-testid="agent-members">
+      <table class="sp-table sp-asd-table" aria-label="{{ _('Sessions that worked on this issue') }}">
+        <thead><tr>
+          <th scope="col">{% trans %}Worked on this issue{% endtrans %}</th>
+          <th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>
+          <th scope="col" class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
+          <th scope="col" class="sp-as-num">{% trans %}Files{% endtrans %}</th>
+          <th scope="col" class="sp-as-num">{% trans %}Specivo steps{% endtrans %}</th>
+        </tr></thead>
+        <tbody>
+          {% for m in b.members %}
+          <tr data-testid="agent-member" data-session-id="{{ m.id }}" data-kind="{{ m.kind }}">
+            <td class="sp-asd-main"><a href="{{ base }}{{ m.url }}" data-testid="agent-member-link">{{ member_name(m) }}</a> {{ state_badge(m.state) }}</td>
+            <td data-label="{{ _('Agent time') }}" class="sp-as-num">{% if m.kind == "subagent" %}{{ about(m.about) }}{% else %}{{ measured(m.measured) }}{% endif %}</td>
+            <td data-label="{{ _('Tool runs') }}" class="sp-as-num">{{ m.work.runs if m.work else "–" }}</td>
+            <td data-label="{{ _('Files') }}" class="sp-as-num">{{ m.work.files if m.work else "–" }}</td>
+            <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if m.steps_counted %}{{ m.steps }}{% else %}–{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if b.members_beyond %}
+      <p class="sp-agent-others" data-testid="agent-members-beyond">{% trans count=b.members_beyond %}and {{ count }} more on this issue{% pluralize %}and {{ count }} more on this issue{% endtrans %} · <a href="{{ base }}{{ b.detail_url }}">{% trans %}see the session page{% endtrans %}</a></p>
+      {% endif %}
+      {% if b.other_members %}
+      <p class="sp-agent-others" data-testid="agent-other-members"><a href="{{ base }}{{ b.detail_url }}" data-testid="agent-other-members-link">{% trans count=b.other_members %}Part of a session with {{ count }} other subagent{% pluralize %}Part of a session with {{ count }} other subagents{% endtrans %}</a></p>
+      {% endif %}
+    </div>
 
+    {% if b.has_connection or not b.activity %}
+    {% if b.activity %}
+    {# Two sources, never merged: steps the server witnessed, and the summary a client reported. #}
+    <section class="sp-agent-source" data-testid="agent-steps" aria-labelledby="agent-steps-{{ b.id }}">
+      <div class="sp-agent-source-head">
+        <h4 class="sp-agent-source-title" id="agent-steps-{{ b.id }}">{% trans %}In Specivo{% endtrans %}</h4>
+        <span class="sp-text-muted-xs">{% trans %}calls the agent made to Specivo on this issue, from the audit log{% endtrans %}</span>
+      </div>
+      {% with timeline = b.timeline %}{% include "pages/agent_sessions/_timeline.html" %}{% endwith %}
+    </section>
+    {% else %}
     {% with timeline = b.timeline %}{% include "pages/agent_sessions/_timeline.html" %}{% endwith %}
+    {% endif %}
+    {% endif %}
+    {% if b.activity %}{% with a = b.activity %}{% include "pages/issues/_agent_activity.html" %}{% endwith %}{% endif %}
 
     <div class="sp-agent-block-foot">
       <a href="{{ base }}{{ b.detail_url }}" data-testid="agent-open">{% trans %}Open session{% endtrans %} &raquo;</a>

@@ -14,7 +14,7 @@ Three role permissions control time tracking in a project:
 
 | Permission | Allows |
 |---|---|
-| **View time entries** | Reading time: the project's Time area, an issue's time tab and logged total, a version's logged total and billable-time reports. Without it you see no entries, not even your own. |
+| **View time entries** | Reading time: the project's Time area, an issue's time tab and logged total, a version's logged total. Without it you see no entries, not even your own. |
 | **Log time** | Logging time, by hand or with a timer, and editing or deleting your own entries (as long as you can see them). |
 | **Edit any time entry** | Editing or deleting anyone's entries in the project. |
 
@@ -23,10 +23,6 @@ Out of the box, **Manager** has all three, **Developer** and **Agent** can view 
 you can still edit or delete your own entries, as long as you have *Log time* in the project. Administrators
 can do everything. Buttons you can't use (*Log Time*, the log-time form on an issue, edit controls)
 are hidden.
-
-Project **billing rates**, used by the billable-time report, are managed through the REST API. Creating,
-changing or deleting a rate takes the **Manage project settings** permission, and listing the rates takes
-**View time entries**. There is no separate billing permission.
 
 ## Log time against an issue
 
@@ -87,6 +83,96 @@ the same line; zero is ignored, and more than 24 hours for one issue in one comm
 See
 [Commit commands](../integrations/repositories.md#commit-commands).
 
+## Time logged by agents
+
+Every time entry records how it was written, and that never changes when the entry is edited:
+
+| How | Marked as |
+|---|---|
+| In the web UI: the log-time form, a timer stopped there, a commit command | Logged by a person |
+| By an [importer](../install/importing.md) | Logged by a person (imported) |
+| Through the REST API with an API key | **API** |
+| Through an MCP tool (`specivo_log_time`, `specivo_timer`) | **Agent** |
+
+An entry is **logged by an agent** when it came through MCP or an API key, or when its user is a
+service account, even though agents usually work under a person's account. Imported entries are
+always people's time, also those the import attributes to its own account because the original
+author is unknown. Such entries carry a
+badge in the time lists and on the issue's **Time** tab: **Agent**, or **API** for a person's own
+API key, followed by the client that sent it when Specivo knows it (for example *Agent ·
+claude-code*). A timer belongs to whoever stops it: started by an agent and stopped by you in the web
+UI, it is yours. Deleting an API key keeps the mark; only the client name goes.
+
+**Spent hours are people's hours.** The issue sidebar's *Time Logged*, the **Time** tab total and the
+totals of a version and a sprint leave out the hours agents logged and show them separately as
+*agents (logged)*: agents' own estimates of their time are often far off and must not inflate the
+work people did.
+
+The **Logged by** filter on the time lists shows everyone, only people or only agents. The total at
+the top shows people's and agents' hours separately when both are present.
+
+Entries written before Specivo recorded their source all count as `manual`, also the ones agents logged
+with `specivo_log_time` or a timer under a person's account. Administrators can mark those from the
+[security audit log](../install/audit-log.md): see
+[Upgrading to 0.16.0](../install/upgrading.md#time-entries-logged-by-agents-before-0160). Hours, dates,
+comments and authors are never changed.
+
+Over the REST API every time entry has `source` (`manual`, `api`, `mcp` or `import`), `agent_logged`
+and `client_name`, and a project's list takes the filters `source` and `agent_logged=true|false`.
+
+### Which number is which
+
+Three kinds of time are kept apart. People's hours are never mixed with agent time, and an estimate is never added to measured time on the same issue:
+
+| Kind | Where it comes from | Shown as |
+|---|---|---|
+| **People's hours** | Time entries a person logs: the form, a timer, a commit command, an import | *Time Logged*, the Time tab total, version and sprint totals, the dashboard's people hours |
+| **Measured agent time** | The [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time) (0.6.0 or later) reads the agent's own logs and sends how long it worked | The **Agent time (measured)** block on the Time tab, *Agent time* on the AI usage tab, *agent hours* and *wall clock* in the spend reports |
+| **Agent-logged estimates** | Time entries an agent wrote itself with `specivo_log_time` or `specivo_timer`, through an API key, or under a service account | *Logged by agents (estimate)*, and *agents (logged)* beside people's hours |
+
+An agent session's page shows more figures; only one of them is the agent's working time:
+
+| On the session page | What it is |
+|---|---|
+| **Started**, **Last activity**, **Ended** | The first and last work of the session on the issues you can see, and when its connections to Specivo ended: not how long the agent worked |
+| **Agent time (measured)**: **Wall clock** and **Agent time** | The measured agent time of the session's usage, by the rules above |
+| **Tool time**, and the chips and times under *On the agent's machine* | Time inside tool runs only, without the model's thinking and writing |
+| **Outside tool runs, roughly** | The rest of the agent time: mostly the model thinking and writing |
+| The timeline bar | The reported active spans, thinking included |
+| A subagent's **Agent time** | *about N min*: the length of its reported spans; its measured active time with [reporter 0.10.0](../ai-agents/capabilities.md#time-tokens-and-cost-of-a-subagent) |
+
+An agent cannot see a clock, so what it logs by hand is a guess. When the reporter measures an
+agent, the agent does not need to log its time at all. An agent without a reporter, such as a remote
+agent, can still log time: those hours stay visible as estimates and count as agent time only where
+there is no measured time: on the issue, or in the project for an entry without an issue.
+
+### Measured agent time on the Time tab
+
+![The Time tab of an issue with the Agent time (measured) block, entries logged by an agent and the People and Agents (logged) totals](../../assets/img/issue-time-agent.webp)
+
+When agents report their usage with the [AI usage reporter](../ai-agents/reporting-ai-usage.md#measured-agent-time),
+Specivo also knows how long they actually worked, and the issue's **Time** tab shows it in an
+**Agent time (measured)** block above the entries:
+
+- **Wall clock**: how long the issue was worked on. Time when several agents worked at once counts
+  once.
+- **Agent time**: the time of every agent added up. Two agents working in parallel for an hour are
+  two hours.
+- **Sessions**: how many agent sessions the measured time comes from.
+
+An issue with sub-issues counts the sub-issues you can see too; **This issue only** switches that
+off. *Partly measured* means some of the usage has no measured time (for example from a tool that
+does not measure it yet); that usage is never counted as zero. *Of the usage you can see* means
+other people's usage is on the issue that your role does not show you.
+
+Below, **Logged by agents (estimate)** lists the hours agents logged as time entries on the issue.
+They count as agent time only on issues without any measured time (*counted, no measured time*);
+where measured time exists they are shown but *not counted*, so nothing is counted twice.
+
+Measured time is part of AI usage, so the block follows the AI usage permissions, not the time-entry
+ones: you see it when you may view or log AI usage in the project, and it counts only the AI usage
+entries you may read. The same two numbers are on the issue's **AI usage** tab.
+
 ## Estimate versus spent
 
 Issues carry an **estimate** — estimated hours, with an original and a remaining estimate — alongside the
@@ -109,7 +195,7 @@ button that opens this page for the project. The **Issue** column shows the issu
 links to it. The total at the top covers every entry that matches the filters, not only the page you
 are on, and long lists are paged.
 
-![The Time Entries page](../../assets/img/time-entries-all.webp)
+![The Time Entries page listing entries of all projects, with the project, user, issue, date and Logged by filters, split totals for people and agents, and an Agent badge on entries logged by an agent](../../assets/img/time-entries-all.webp)
 
 ## The project Time area
 
@@ -124,8 +210,8 @@ across the project.
     the widest setting among them.
 
     Time logged on an issue you cannot see, such as someone else's private issue, is left out
-    everywhere: from the lists, from every total and from billable-time reports, so the numbers never
+    everywhere: from the lists, and from every total, so the numbers never
     reveal work on hidden issues. Time logged on the project itself, without an issue, is not
     affected. Your own entries always stay visible to you, even on an issue you can no longer see.
 
-![The project time entries](../../assets/img/time-entries.webp)
+![The time entries of a project with the total split into people and agents (logged), the Logged by filter and an Agent badge on agent entries](../../assets/img/time-entries.webp)

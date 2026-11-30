@@ -15,6 +15,12 @@ every new entry written on a user's behalf, timers included, and
 ``can_edit`` (``manage_time_entries``, or one's own entry with ``log_time``)
 for edits and deletes. ``create`` itself checks nothing, because the
 importer writes entries for their original authors.
+
+How an entry was written is the writer's to say: every write takes a
+``TimeEntryOrigin`` (source, API key, agent session), stored at insert and
+never changed by an edit. ``agent_logged_clause`` is the one SQL definition of
+an agent-logged entry; spent-hour sums keep those hours apart from people's
+(``HoursSplit``).
 """
 
 from __future__ import annotations
@@ -25,7 +31,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import Request
-from sqlalchemy import and_, false, func, or_, select
+from sqlalchemy import and_, false, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -36,7 +42,15 @@ from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.role import TIME_ENTRIES_VISIBILITY_OWN
-from specivo.models.time_entry import ActiveTimer, TimeEntry, TimeEntryActivity
+from specivo.models.time_entry import (
+    AGENT_TIME_ENTRY_SOURCES,
+    TIME_ENTRY_SOURCE_API,
+    TIME_ENTRY_SOURCE_IMPORT,
+    TIME_ENTRY_SOURCE_MANUAL,
+    ActiveTimer,
+    TimeEntry,
+    TimeEntryActivity,
+)
 from specivo.models.user import User
 from specivo.schemas.time_entry import TimeEntryCreate, TimeEntryUpdate
 from specivo.services.api_key_scope import admin_reaches, project_in_scope, scope_clause
@@ -71,6 +85,89 @@ def _compute_elapsed_hours(started_at: datetime, now: datetime) -> Decimal:
         return _get_max_timer_hours()
 
     return hours
+
+
+@dataclass(frozen=True, slots=True)
+class TimeEntryOrigin:
+    """How a time entry is being written: its ``source`` and the API key and agent session it comes through.
+
+    The writer decides: a timer started over MCP and stopped in the web UI is
+    ``manual``, one started in the UI and stopped over MCP is ``mcp``.
+    """
+
+    source: str = TIME_ENTRY_SOURCE_MANUAL
+    api_key_id: int | None = None
+    agent_session_id: int | None = None
+
+    @classmethod
+    def from_request(cls, request: Request | None) -> TimeEntryOrigin:
+        """The origin of a REST call: ``api`` with its key and agent session under an API key, else ``manual``.
+
+        ``get_current_user`` sets ``request.state.api_key_id`` (and
+        ``agent_session_id`` when the call opened or extended one) for API key
+        authentication only; a cookie or JWT session is the web UI.
+        """
+        state = getattr(request, "state", None)
+        api_key_id = getattr(state, "api_key_id", None)
+        if api_key_id is None:
+            return MANUAL_ORIGIN
+        return cls(TIME_ENTRY_SOURCE_API, api_key_id, getattr(state, "agent_session_id", None))
+
+
+MANUAL_ORIGIN = TimeEntryOrigin()
+IMPORT_ORIGIN = TimeEntryOrigin(TIME_ENTRY_SOURCE_IMPORT)
+
+
+def agent_logged_clause() -> ColumnElement[bool]:
+    """SQL for "an agent logged this entry": source ``api`` or ``mcp``, or a service account's entry not imported.
+
+    Imported entries stay people's hours even when they belong to the import
+    service account: they are the source tracker's history. The service
+    account part covers entries written before ``source`` existed.
+
+    The single SQL definition (``TimeEntry.is_agent_logged`` is the Python
+    one); every sum that separates people's hours from agents' uses it.
+    """
+    return or_(
+        TimeEntry.source.in_(AGENT_TIME_ENTRY_SOURCES),
+        and_(
+            TimeEntry.source != TIME_ENTRY_SOURCE_IMPORT,
+            TimeEntry.user_id.in_(select(User.id).where(User.is_service_account.is_(True))),
+        ),
+    )
+
+
+#: The values of the "logged by" filter.
+LOGGED_BY_VALUES: tuple[str, ...] = ("people", "agents")
+
+
+def logged_by_clause(logged_by: str | None) -> ColumnElement[bool] | None:
+    """The filter for *logged_by*: ``people`` (not agent-logged), ``agents`` (agent-logged), else None (everyone)."""
+    if logged_by == "agents":
+        return agent_logged_clause()
+    if logged_by == "people":
+        return not_(agent_logged_clause())
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class HoursSplit:
+    """Hours of a set of time entries: people's (spent hours) and agent-logged ones, never added together in views."""
+
+    people: Decimal = Decimal(0)
+    agents: Decimal = Decimal(0)
+
+    @property
+    def total(self) -> Decimal:
+        return self.people + self.agents
+
+
+def split_hours_columns() -> tuple[ColumnElement[Decimal], ColumnElement[Decimal]]:
+    """``(people, agents)`` SUM columns over ``TimeEntry.hours`` for a SELECT that reads time entries."""
+    agent = agent_logged_clause()
+    people = func.coalesce(func.sum(TimeEntry.hours).filter(not_(agent)), 0)
+    agents = func.coalesce(func.sum(TimeEntry.hours).filter(agent), 0)
+    return people, agents
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,7 +381,11 @@ class TimeEntryService:
         stmt = (
             select(TimeEntry)
             .where(TimeEntry.issue_id == issue_id)
-            .options(selectinload(TimeEntry.user), selectinload(TimeEntry.activity))
+            .options(
+                selectinload(TimeEntry.user),
+                selectinload(TimeEntry.activity),
+                selectinload(TimeEntry.agent_session),
+            )
             .order_by(TimeEntry.spent_on.desc(), TimeEntry.id.desc())
         )
         clause = await self.visible_entries_clause(session, user, project)
@@ -294,15 +395,16 @@ class TimeEntryService:
 
     async def sum_hours_for_issues(
         self, session: AsyncSession, issue_ids: list[int], project: Project, user: User
-    ) -> Decimal:
-        """Return the hours logged on *issue_ids* (all in *project*) that *user* may read."""
+    ) -> HoursSplit:
+        """Return the hours logged on *issue_ids* (all in *project*) that *user* may read, people's and agents'."""
         if not issue_ids:
-            return Decimal(0)
-        stmt = select(func.coalesce(func.sum(TimeEntry.hours), 0)).where(TimeEntry.issue_id.in_(issue_ids))
+            return HoursSplit()
+        stmt = select(*split_hours_columns()).where(TimeEntry.issue_id.in_(issue_ids))
         clause = await self.visible_entries_clause(session, user, project)
         if clause is not None:
             stmt = stmt.where(clause)
-        return Decimal(str((await session.execute(stmt)).scalar_one()))
+        people, agents = (await session.execute(stmt)).one()
+        return HoursSplit(Decimal(str(people)), Decimal(str(agents)))
 
     # -------------------------------------------------------------------
     # Time entry CRUD
@@ -315,9 +417,10 @@ class TimeEntryService:
         data: TimeEntryCreate,
         user: User,
         *,
+        origin: TimeEntryOrigin = MANUAL_ORIGIN,
         allow_inactive_activity: bool = False,
     ) -> TimeEntry:
-        """Create a time entry.
+        """Create a time entry written the way *origin* says.
 
         The activity must exist and, unless *allow_inactive_activity*, be
         active. Only the importer passes that flag: time a source logged
@@ -339,6 +442,9 @@ class TimeEntryService:
             comments=data.comments,
             spent_on=data.spent_on,
             is_billable=data.is_billable,
+            source=origin.source,
+            api_key_id=origin.api_key_id,
+            agent_session_id=origin.agent_session_id,
         )
         session.add(entry)
         await session.flush()
@@ -353,6 +459,7 @@ class TimeEntryService:
             .options(
                 selectinload(TimeEntry.user),
                 selectinload(TimeEntry.activity),
+                selectinload(TimeEntry.agent_session),
             )
         )
         result = await session.execute(stmt)
@@ -395,14 +502,18 @@ class TimeEntryService:
         issue_id: int | None = None,
         from_date: date | None = None,
         to_date: date | None = None,
+        logged_by: str | None = None,
         offset: int = 0,
         limit: int = 25,
-    ) -> tuple[list[TimeEntry], int, Decimal]:
-        """A page of the time entries *viewer* may read, newest first, their count and their total hours.
+    ) -> tuple[list[TimeEntry], int, HoursSplit]:
+        """A page of the time entries *viewer* may read, newest first, their count and their hours.
 
         *project* None lists every project the viewer can read time entries
-        of. The count and the hours cover every matching entry, not the page.
-        Entries come with their user, activity, project and issue loaded.
+        of. *logged_by* (``people`` or ``agents``) keeps only the entries
+        people or agents logged (``logged_by_clause``). The count and the
+        hours cover every matching entry, not the page; the hours are split
+        into people's and agents'. Entries come with their user, activity,
+        project, issue and agent session loaded.
         """
         conditions = await self.scope_conditions(session, viewer, project)
         if user_id is not None:
@@ -413,15 +524,16 @@ class TimeEntryService:
             conditions.append(TimeEntry.spent_on >= from_date)
         if to_date is not None:
             conditions.append(TimeEntry.spent_on <= to_date)
-        total, hours = (
+        by = logged_by_clause(logged_by)
+        if by is not None:
+            conditions.append(by)
+        total, people, agents = (
             await session.execute(
-                select(func.count(), func.coalesce(func.sum(TimeEntry.hours), 0))
-                .select_from(TimeEntry)
-                .where(*conditions)
+                select(func.count(), *split_hours_columns()).select_from(TimeEntry).where(*conditions)
             )
         ).one()
         if not total:
-            return [], 0, Decimal(0)
+            return [], 0, HoursSplit()
         stmt = (
             select(TimeEntry)
             .where(*conditions)
@@ -430,13 +542,14 @@ class TimeEntryService:
                 selectinload(TimeEntry.activity),
                 selectinload(TimeEntry.project),
                 selectinload(TimeEntry.issue),
+                selectinload(TimeEntry.agent_session),
             )
             .order_by(TimeEntry.spent_on.desc(), TimeEntry.id.desc())
             .offset(offset)
             .limit(limit)
         )
         entries = list((await session.execute(stmt)).scalars().all())
-        return entries, int(total), Decimal(hours)
+        return entries, int(total), HoursSplit(Decimal(people), Decimal(agents))
 
     async def search_people(
         self,
@@ -497,12 +610,27 @@ class TimeEntryService:
         user_id: int | None = None,
         from_date: date | None = None,
         to_date: date | None = None,
+        source: str | None = None,
+        agent_logged: bool | None = None,
         offset: int = 0,
         limit: int = 25,
     ) -> tuple[list[TimeEntry], int]:
-        """List the time entries of *project* that *viewer* may read, with optional filters."""
+        """List the time entries of *project* that *viewer* may read, with optional filters.
+
+        *source* keeps one source; *agent_logged* True keeps the agent-logged
+        entries, False the people's (``agent_logged_clause``).
+        """
         base = select(TimeEntry).where(TimeEntry.project_id == project.id)
         count_base = select(func.count()).select_from(TimeEntry).where(TimeEntry.project_id == project.id)
+
+        if source is not None:
+            base = base.where(TimeEntry.source == source)
+            count_base = count_base.where(TimeEntry.source == source)
+
+        if agent_logged is not None:
+            by = agent_logged_clause() if agent_logged else not_(agent_logged_clause())
+            base = base.where(by)
+            count_base = count_base.where(by)
 
         visible = await self.visible_entries_clause(session, viewer, project)
         if visible is not None:
@@ -527,6 +655,7 @@ class TimeEntryService:
             base.options(
                 selectinload(TimeEntry.user),
                 selectinload(TimeEntry.activity),
+                selectinload(TimeEntry.agent_session),
             )
             .order_by(TimeEntry.spent_on.desc(), TimeEntry.id.desc())
             .offset(offset)
@@ -666,16 +795,18 @@ class TimeEntryService:
         comments: str | None = None,
         *,
         request: Request | None = None,
+        origin: TimeEntryOrigin = MANUAL_ORIGIN,
     ) -> ActiveTimer:
         """Start a timer on *project_id* (and *issue_id*). Auto-stops existing timer if any.
 
         The user must be able to log time there (``require_can_log``). A
-        running timer is stopped first and its time logged, unless the user
-        may no longer log time where it runs; then it is discarded.
+        running timer is stopped first and its time logged (written the way
+        *origin* says, since this call stops it), unless the user may no
+        longer log time where it runs; then it is discarded.
         ``start_timer_replacing`` also says which of the two happened.
         """
         timer, _replaced = await self.start_timer_replacing(
-            session, user, project_id, issue_id, comments, request=request
+            session, user, project_id, issue_id, comments, request=request, origin=origin
         )
         return timer
 
@@ -688,6 +819,7 @@ class TimeEntryService:
         comments: str | None = None,
         *,
         request: Request | None = None,
+        origin: TimeEntryOrigin = MANUAL_ORIGIN,
     ) -> tuple[ActiveTimer, ReplacedTimer | None]:
         """``start_timer``, also returning what became of the timer that was running, if any."""
         project = await session.get(Project, project_id)
@@ -708,7 +840,7 @@ class TimeEntryService:
             old_project_id, old_issue_id = existing.project_id, existing.issue_id
             entry: TimeEntry | None = None
             if await self._timer_still_allowed(session, user, existing):
-                entry = await self._stop_timer_internal(session, user, existing)
+                entry = await self._stop_timer_internal(session, user, existing, origin=origin)
             else:
                 await session.delete(existing)
                 await session.flush()
@@ -740,10 +872,13 @@ class TimeEntryService:
         comments: str | None = None,
         *,
         request: Request | None = None,
+        origin: TimeEntryOrigin = MANUAL_ORIGIN,
     ) -> TimeEntry:
-        """Stop the current timer and create a time entry.
+        """Stop the current timer and create a time entry written the way *origin* says.
 
         *comments*, when given, replace the comment the timer was started with.
+        The stopping call is the writer: where the timer was started does not
+        matter.
         Raises NotFoundError if no active timer. Permissions may have changed
         since the timer started, so they are checked again before anything is
         written: when the user may no longer log time on the timer's project
@@ -770,7 +905,9 @@ class TimeEntryService:
             exc.message = f"{exc.message}. The timer was discarded without logging time."
             raise
 
-        return await self._stop_timer_internal(session, user, timer, activity_id=activity_id, comments=comments)
+        return await self._stop_timer_internal(
+            session, user, timer, activity_id=activity_id, comments=comments, origin=origin
+        )
 
     async def discard_timer(self, session: AsyncSession, user: User) -> ActiveTimer:
         """Delete *user*'s running timer without logging time, and return it.
@@ -826,6 +963,8 @@ class TimeEntryService:
         timer: ActiveTimer,
         activity_id: int | None = None,
         comments: str | None = None,
+        *,
+        origin: TimeEntryOrigin = MANUAL_ORIGIN,
     ) -> TimeEntry:
         """Internal: stop a timer, create time entry, delete timer."""
         now = utcnow()
@@ -855,6 +994,9 @@ class TimeEntryService:
             comments=comments,
             spent_on=now.date(),
             is_billable=False,
+            source=origin.source,
+            api_key_id=origin.api_key_id,
+            agent_session_id=origin.agent_session_id,
         )
         session.add(entry)
 

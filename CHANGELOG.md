@@ -3,6 +3,59 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
+## [0.16.0] - 2026-11-30
+
+### Added
+- Added in-app notifications: a header bell with a live unread badge, a notifications page with kind filters, read and done states and bulk actions, per-project preferences, and coalesced e-mail
+- Added live updates over WebSockets: boards move cards when issues change, and an open issue page shows new activity and field changes without a reload
+- Added drag and drop of issue cards between board lanes, with each lane paged in place
+- Added the `specivo_notifications` MCP tool, so agents see what needs their attention
+- Added file attachments on issue comments, with image thumbnails under the comment
+- Added measured agent time: the ai-usage reporter sends active time, and Specivo shows agent time and wall clock on the issue, the agent session page, the dashboard, AI spend reports, REST and `specivo_show_issue`
+- Added the agent's local work activity (tool runs, files, tests, commands) to the issue Agents tab and the agent session page, through a new activity ingest endpoint
+- Added subagents as agent sessions of their own: a session tree per agent run, nested subagents, links to every issue a session worked on, and per-subagent time, tokens and cost with reporter 0.10.0
+- Added Specivo steps per subagent, with a thread filter and honest labels for steps that cannot be assigned
+- Added the agent session tree over REST and `specivo_agent_session op=list` for an issue or a project (project managers)
+- Added a source on time entries (manual, API, MCP, import) and kept agents' own logged hours out of people's spent hours
+- Added an audit row for every REST request made with an API key or token
+- Added audit log filters by event type, user and project, and links from an account's last login and last API call to its activity
+- Added an "API clients" view of plain API-key use on the agent sessions page, for project managers
+- Added page numbers in list URLs, a Show page-size choice, and a remembered List/Board choice on the issue list
+- Added changing a service account's e-mail address for admins
+- Added guide pages for notifications, live updates and the board, in English and Chinese
+
+### Changed
+- Changed the bundled cache server from Redis to Valkey 9 (BSD-3, same protocol); the compose service is now `valkey`, `REDIS_URL` keeps its name, and the cache starts empty after the upgrade
+- Changed `.env` to the only settings file: `.env.local` is no longer read, so move its settings into `.env`
+- Changed the stack to require `SECRET_KEY`, `POSTGRES_PASSWORD` and `VALKEY_PASSWORD` in `.env` (`make configure` generates them); the app refuses short, placeholder or published secrets and weak passwords for the bundled services
+- Changed the reverse proxy setup: live updates need the `/ws/` WebSocket block, and two proxies in a row need `TRUSTED_PROXY_HOPS=2`
+- Changed the image to Python 3.14, and Celery, kombu and redis-py to their current versions
+- Changed agent sessions: reporter pushes and plain API clients no longer open sessions, and usage is tied to a session only by its client session id or issue marks, no longer by overlapping time
+- Changed an unattended run that created one issue and marked none to record its usage on that issue
+- Changed notifications to a new model: notifications and preferences from earlier versions are removed on upgrade, and status e-mail on watched issues is off by default
+- Changed web lists to a `page` parameter instead of offset and limit
+- Refreshed the bundled AI model prices and priced OpenCode Zen and Go usage at the model owner's list price
+
+### Fixed
+- Fixed the issue page announcing new updates after every reconnect when nothing had changed
+- Fixed MCP calls without a transport session id joining the REST session of the same API key
+- Fixed the API worker running out of memory when an agent declared a session id on a large account
+- Fixed password reset tokens being accepted for service accounts
+- Fixed `make configure` writing `CORS_ORIGINS` in a form the app could not start with
+- Fixed version pickers ordered by due date instead of version number
+- Fixed long metadata lists overflowing; they show ten values and a Show all button
+
+### Security
+- Removed the built-in default `SECRET_KEY` and the fixed default passwords for the bundled PostgreSQL and Valkey; Valkey now requires a password
+- Added a strength check for `KILL_TOKEN`
+- Tightened what agent sessions, subagents and the Agents tab show to readers who see only part of a session tree
+
+### Internal
+- Added migrations 0092 to 0102: notifications, journal indexes, time entry source, active time, work activity, agent session kinds, the agent sessions read model and its steps, thread fields and the created-issue attribution method
+- Added the commands `python -m specivo.cli.rebuild_agent_sessions`, `python -m specivo.cli.backfill_time_entry_source` and `python -m specivo.cli.attribute_unattended_usage`; the agent sessions rebuild also runs by itself after the upgrade
+- Added the setting `NOTIFICATION_RETENTION_DAYS` and the `REALTIME_*` settings
+- Bounded the DEBUG SQL profiler and loaded issue page tabs only when opened
+
 ## [0.15.0] - 2026-11-26
 
 ### Added

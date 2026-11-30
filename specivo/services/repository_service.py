@@ -551,6 +551,7 @@ class _DevelopmentRows:
     deployments: list[Any]
     deployment_count: int
     releases: list[Any]  # (RepositoryRelease, source, version_id, version_name)
+    counts: dict[str, int]  # every kind's total (``repository_activity.kind_counts``)
 
     def integration_ids(self) -> set[int]:
         ids = {c.integration_id for c in self.commits}
@@ -571,73 +572,106 @@ async def _development_rows(session: AsyncSession, issue_id: int) -> _Developmen
     from specivo.models.repository import CiRun, Deployment, PullRequestReview
     from specivo.services import repository_activity as activity
 
-    commits, total = await commits_for_issue(session, issue_id, DEVELOPMENT_COMMIT_LIMIT)
-    pr_rows = (
-        await session.execute(
-            select(PullRequest, IssuePullRequestLink.closing)
-            .join(IssuePullRequestLink, IssuePullRequestLink.pull_request_id == PullRequest.id)
-            .where(IssuePullRequestLink.issue_id == issue_id)
-            .order_by(
-                PullRequest.state.in_(("open", "draft")).desc(),
-                PullRequest.provider_updated_at.desc().nulls_last(),
-                PullRequest.id.desc(),
-            )
-            .limit(DEVELOPMENT_PULL_REQUEST_LIMIT)
+    counts = await activity.kind_counts(session, issue_id)
+    commits = (
+        list(
+            (
+                await session.execute(
+                    select(RepositoryCommit)
+                    .join(IssueCommitLink, IssueCommitLink.commit_id == RepositoryCommit.id)
+                    .where(IssueCommitLink.issue_id == issue_id)
+                    .order_by(
+                        RepositoryCommit.committed_at.desc().nulls_last(),
+                        RepositoryCommit.created_at.desc(),
+                        RepositoryCommit.id.desc(),
+                    )
+                    .limit(DEVELOPMENT_COMMIT_LIMIT)
+                )
+            ).scalars()
         )
-    ).all()
-    pr_count = await session.scalar(
-        select(func.count()).select_from(IssuePullRequestLink).where(IssuePullRequestLink.issue_id == issue_id)
+        if counts["commit"]
+        else []
+    )
+    pr_rows = (
+        (
+            await session.execute(
+                select(PullRequest, IssuePullRequestLink.closing)
+                .join(IssuePullRequestLink, IssuePullRequestLink.pull_request_id == PullRequest.id)
+                .where(IssuePullRequestLink.issue_id == issue_id)
+                .order_by(
+                    PullRequest.state.in_(("open", "draft")).desc(),
+                    PullRequest.provider_updated_at.desc().nulls_last(),
+                    PullRequest.id.desc(),
+                )
+                .limit(DEVELOPMENT_PULL_REQUEST_LIMIT)
+            )
+        ).all()
+        if counts["pull_request"]
+        else []
     )
     review_rows = (
-        await session.execute(
-            activity.reviews_query(issue_id).order_by(
-                PullRequestReview.submitted_at.desc(), PullRequestReview.id.desc()
-            )
-        )
-    ).all()
-    ci_clause = activity.ci_runs_clause(issue_id)
-    ci_rows = list(
         (
             await session.execute(
-                select(CiRun)
-                .where(ci_clause)
-                .order_by(CiRun.occurred_at.desc(), CiRun.id.desc())
-                .limit(DEVELOPMENT_ACTIVITY_PER_ISSUE)
+                activity.reviews_query(issue_id).order_by(
+                    PullRequestReview.submitted_at.desc(), PullRequestReview.id.desc()
+                )
             )
-        ).scalars()
+        ).all()
+        if counts["review"]
+        else []
     )
-    deploy_clause = activity.deployments_clause(issue_id)
-    deploy_rows = list(
-        (
-            await session.execute(
-                select(Deployment)
-                .where(deploy_clause)
-                .order_by(Deployment.occurred_at.desc(), Deployment.id.desc())
-                .limit(DEVELOPMENT_ACTIVITY_PER_ISSUE)
-            )
-        ).scalars()
+    ci_rows = (
+        list(
+            (
+                await session.execute(
+                    select(CiRun)
+                    .where(activity.ci_runs_clause(issue_id))
+                    .order_by(CiRun.occurred_at.desc(), CiRun.id.desc())
+                    .limit(DEVELOPMENT_ACTIVITY_PER_ISSUE)
+                )
+            ).scalars()
+        )
+        if counts["ci"]
+        else []
+    )
+    deploy_rows = (
+        list(
+            (
+                await session.execute(
+                    select(Deployment)
+                    .where(activity.deployments_clause(issue_id))
+                    .order_by(Deployment.occurred_at.desc(), Deployment.id.desc())
+                    .limit(DEVELOPMENT_ACTIVITY_PER_ISSUE)
+                )
+            ).scalars()
+        )
+        if counts["deployment"]
+        else []
     )
     release_rows = (
-        await session.execute(
-            activity.releases_query(issue_id).order_by(
-                func.coalesce(RepositoryRelease.released_at, RepositoryRelease.occurred_at).desc(),
-                RepositoryRelease.id.desc(),
+        (
+            await session.execute(
+                activity.releases_query(issue_id).order_by(
+                    func.coalesce(RepositoryRelease.released_at, RepositoryRelease.occurred_at).desc(),
+                    RepositoryRelease.id.desc(),
+                )
             )
-        )
-    ).all()
-    ci_count = await session.scalar(select(func.count()).select_from(CiRun).where(ci_clause))
-    deploy_count = await session.scalar(select(func.count()).select_from(Deployment).where(deploy_clause))
+        ).all()
+        if counts["release"]
+        else []
+    )
     return _DevelopmentRows(
         commits=commits,
-        commit_total=total,
+        commit_total=counts["commit"],
         pull_requests=list(pr_rows),
-        pull_request_count=int(pr_count or 0),
+        pull_request_count=counts["pull_request"],
         reviews=list(review_rows),
         ci_runs=ci_rows,
-        ci_count=int(ci_count or 0),
+        ci_count=counts["ci"],
         deployments=deploy_rows,
-        deployment_count=int(deploy_count or 0),
+        deployment_count=counts["deployment"],
         releases=list(release_rows),
+        counts=counts,
     )
 
 
@@ -914,7 +948,19 @@ async def development_for_issue(
     rows = await _development_rows(session, issue_id)
     selected_kinds = [k for k in DEVELOPMENT_KINDS if kinds is None or k in kinds]
     page_limit = limit if limit is not None else DEVELOPMENT_TIMELINE_DEFAULT_LIMIT
-    timeline_total, timeline_rows = await activity.timeline(session, issue_id, selected_kinds, offset, page_limit)
+    # The summary has read every kind already, and all of it for most issues:
+    # the timeline reuses those rows and the counts instead of reading again.
+    loaded = {
+        "commit": [activity.commit_row(c) for c in rows.commits],
+        "pull_request": [activity.pull_request_row(pr) for pr, _closing in rows.pull_requests],
+        "review": [activity.review_row(review, pr) for review, pr in rows.reviews],
+        "ci": [activity.ci_row(run) for run in rows.ci_runs],
+        "deployment": [activity.deployment_row(d) for d in rows.deployments],
+        "release": [activity.release_row(release) for release, *_rest in rows.releases],
+    }
+    timeline_total, timeline_rows = await activity.timeline(
+        session, issue_id, selected_kinds, offset, page_limit, counts=rows.counts, loaded=loaded
+    )
     integration_ids = rows.integration_ids() | {row.integration_id for row in timeline_rows}
     integrations = await _integrations_by_id(session, integration_ids)
 

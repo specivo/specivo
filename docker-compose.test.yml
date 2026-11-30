@@ -1,7 +1,12 @@
+# Throwaway test stack: data lives in RAM and is wiped on stop, and both ports are
+# published on 127.0.0.1 only. Postgres uses the fixed password `specivo` and
+# Valkey has none, so DATABASE_URL and REDIS_URL in the test environment need no
+# secrets. Never point real data at this stack. SPECIVO_TEST_DB_PORT and
+# SPECIVO_TEST_VALKEY_PORT move the ports, for a second stack on the same host.
 services:
   test-db:
     image: pgvector/pgvector:pg18
-    ports: ["5433:5432"]
+    ports: ["127.0.0.1:${SPECIVO_TEST_DB_PORT:-5433}:5432"]
     environment:
       POSTGRES_DB: specivo_test
       POSTGRES_USER: specivo
@@ -18,11 +23,11 @@ services:
       retries: 15
       start_period: 3s
 
-  test-redis:
-    image: redis:7-alpine
-    ports: ["6380:6379"]
+  test-valkey:
+    image: valkey/valkey:9-alpine
+    ports: ["127.0.0.1:${SPECIVO_TEST_VALKEY_PORT:-6380}:6379"]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 2s
       timeout: 1s
       retries: 10

@@ -44,6 +44,7 @@ from specivo.web.pages.ai_subscriptions import (
     _tool_names,
     subscription_row,
 )
+from specivo.web.pagination import TABLE_PAGING, Paging, table_first_page
 
 router = APIRouter(tags=["web-ai-company-plans"], include_in_schema=False)
 _service = AiSubscriptionService()
@@ -100,14 +101,14 @@ async def _render_list(
     user: User,
     *,
     form: dict[str, Any],
-    offset: int = 0,
-    limit: int = 50,
+    paging: Paging | None = None,
     notice: str = "",
     error: dict[str, str] | None = None,
     status_code: int = 200,
 ) -> Response:
     today = utcnow().date()
-    rows, total = await _service.list_subscriptions(db, company=True, offset=offset, limit=limit)
+    paging = paging or table_first_page()
+    rows, total = await _service.list_subscriptions(db, company=True, offset=paging.offset, limit=paging.limit)
     names = await _tool_names(db)
     accounts = await _accounts.by_ids(db, (r.billing_account_id for r in rows))
     members = await _service.members_of(db, (r.id for r in rows))
@@ -125,8 +126,7 @@ async def _render_list(
             "active_page": "admin",
             "plans": plans,
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "form": form,
             "form_action": PLANS_URL,
             "show_seats": True,
@@ -143,14 +143,11 @@ async def admin_ai_company_plans(
     request: Request,
     user: Annotated[User, Depends(require_admin)],
     db: AsyncSession = DB_SESSION,
-    offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=200),
+    paging: Paging = Depends(TABLE_PAGING),
     notice: str = Query(""),
 ) -> Response:
     """The company seat plans and the add form."""
-    return await _render_list(
-        request, db, user, form=_company_form(utcnow().date()), offset=offset, limit=limit, notice=notice
-    )
+    return await _render_list(request, db, user, form=_company_form(utcnow().date()), paging=paging, notice=notice)
 
 
 @router.post(PLANS_URL, response_model=None)

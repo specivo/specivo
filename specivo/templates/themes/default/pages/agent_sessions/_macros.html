@@ -1,9 +1,24 @@
 {# Shared pieces of the agent session pages (list, detail). Import "with context" for `base`. #}
 
+{# The live state of an API client window (the kind=api list). #}
 {% macro session_state(s) -%}
 {% if s.ended_at %}<span class="sp-as-state" data-testid="as-state">{% trans %}Ended{% endtrans %}</span>
 {% elif s.active %}<span class="sp-as-state sp-as-state--active" data-testid="as-state">{% trans %}Active{% endtrans %}</span>
 {% else %}<span class="sp-as-state" data-testid="as-state">{% trans %}Inactive{% endtrans %}</span>{% endif %}
+{%- endmacro %}
+
+{# The state of an agent session or subagent: running, completed or idle. #}
+{% macro work_state(state) -%}
+{% if state == "running" %}<span class="sp-as-state sp-as-state--active" data-testid="as-state">{% trans %}Running{% endtrans %}</span>
+{% elif state == "completed" %}<span class="sp-as-state sp-agent-state--completed" data-testid="as-state">{% trans %}Completed{% endtrans %}</span>
+{% else %}<span class="sp-as-state" data-testid="as-state">{% trans %}Idle{% endtrans %}</span>{% endif %}
+{%- endmacro %}
+
+{# What a session is known from, when that is not both reporter data and a connection. #}
+{% macro basis_badge(basis) -%}
+{% if basis == "connection" %}<span class="sp-badge-warning" data-testid="as-basis" data-basis="connection" title="{{ _('No reporter data matched this connection yet. Usage, time and subagents appear when the ai-usage reporter sends them.') }}">{% trans %}Connection only{% endtrans %}<span class="sp-visually-hidden">: {% trans %}No reporter data matched this connection yet. Usage, time and subagents appear when the ai-usage reporter sends them.{% endtrans %}</span></span>
+{% elif basis == "reporter" %}<span class="sp-badge-info" data-testid="as-basis" data-basis="reporter" title="{{ _('No Specivo connection matched') }}">{% trans %}Reporter only{% endtrans %}<span class="sp-visually-hidden">: {% trans %}No Specivo connection matched{% endtrans %}</span></span>
+{% elif basis == "declared" %}<span class="sp-badge-info" data-testid="as-basis" data-basis="declared" title="{{ _('The agent declared its session; usage and time appear when the ai-usage reporter sends them.') }}">{% trans %}Waiting for the reporter{% endtrans %}<span class="sp-visually-hidden">: {% trans %}The agent declared its session; usage and time appear when the ai-usage reporter sends them.{% endtrans %}</span></span>{% endif %}
 {%- endmacro %}
 
 {% macro account_cell(s) -%}
@@ -13,4 +28,44 @@
 
 {% macro client_type_label(value) -%}
 {% if value == "mcp" %}MCP{% elif value == "rest" %}REST{% elif value == "webhook" %}{% trans %}Webhook{% endtrans %}{% else %}–{% endif %}
+{%- endmacro %}
+
+{# Up to three issue chips and "+N" (the rest in its tooltip). i: {shown, more, all}. #}
+{% macro issue_chips(i) -%}
+{% if i.shown %}<span class="sp-asl-issues" data-testid="as-issues">
+  {%- for chip in i.shown %}<a class="issue-key sp-asl-chip" href="{{ base }}/issue/{{ chip.key }}/" title="{{ chip.subject }}">{{ chip.key }}</a>{% endfor -%}
+  {%- if i.more %}<span class="sp-asl-chip sp-asl-chip--more" title="{{ i.all[3:] | map(attribute='key') | join(', ') }}" data-testid="as-issues-more">+{{ i.more }}<span class="sp-visually-hidden">: {{ i.all[3:] | map(attribute='key') | join(', ') }}</span></span>{% endif -%}
+</span>{% else %}<span class="sp-text-muted">–</span>{% endif %}
+{%- endmacro %}
+
+{# Tool runs and files changed from the reporter's work activity. w: {runs, files, tests, tests_failed} or none. #}
+{% macro work_cell(w) -%}
+{% if w %}<span class="sp-asl-work" data-testid="as-work">{% trans count=w.runs %}{{ count }} tool run{% pluralize %}{{ count }} tool runs{% endtrans %}{% if w.files %}<span class="sp-text-muted-xs">{% trans count=w.files %}{{ count }} file{% pluralize %}{{ count }} files{% endtrans %}</span>{% endif %}{% if w.truncated %}<span class="sp-text-muted-xs">{% trans %}newest days only{% endtrans %}</span>{% endif %}</span>
+{%- else %}<span class="sp-text-muted">–</span>{% endif %}
+{%- endmacro %}
+
+{# Measured agent time: the wall clock, the summed agent time below it. m: measured_cell or none. #}
+{% macro measured(m) -%}
+{% if m %}<span class="sp-asl-time" data-testid="as-time" title="{{ _('Wall clock; agent time adds up every agent working in parallel') }}">{{ m.wall }}{% if m.sum != m.wall %}<span class="sp-text-muted-xs">{% trans sum=m.sum %}agent time {{ sum }}{% endtrans %}</span>{% endif %}{% if m.partly %}<span class="sp-text-muted-xs">{% trans %}partly measured{% endtrans %}</span>{% endif %}</span>
+{%- else %}<span class="sp-text-muted">–</span>{% endif %}
+{%- endmacro %}
+
+{# A subagent's time: measured (a.exact) or "about", the length of its reported active spans. a: {text, seconds, exact} or none. #}
+{% macro about(a) -%}
+{% if a and a.exact %}<span class="sp-asl-time" data-testid="as-thread-time" title="{{ _("This subagent's active time, as the reporter measured it") }}">{{ a.text }}</span>
+{%- elif a %}<span class="sp-asl-time" data-testid="as-about" title="{{ _("The length of this subagent's active spans, as reported") }}">{% trans time=a.text %}about {{ time }}{% endtrans %}</span>
+{%- else %}<span class="sp-text-muted">–</span>{% endif %}
+{%- endmacro %}
+
+{# A subagent's tokens and cost: its breakdown of the session's usage. b: {tokens, tokens_short, spend, api_equivalent} or none. #}
+{% macro breakdown_cell(b) -%}
+{% if b %}<span class="sp-asl-breakdown" data-testid="as-breakdown" title="{{ _("Breakdown of the session's usage: this subagent's share, not added to the session's total") }}">{% trans tokens=b.tokens_short %}{{ tokens }} tokens{% endtrans %}{% if b.spend %}<span class="sp-text-muted-xs">{{ b.spend }}</span>{% endif %}</span>
+{%- else %}<span class="sp-text-muted-xs" title="{{ _('Usage is reported per session; the reporter sent no tokens for this subagent') }}">{% trans %}in parent{% endtrans %}</span>{% endif %}
+{%- endmacro %}
+
+{# How a subagent or child session names itself. c: {kind, agent_type, thread, client}. #}
+{% macro member_name(c) -%}
+{% if c.kind == "subagent" %}{% if c.agent_type %}<span class="sp-asl-agent-type">{{ c.agent_type }}</span>{% else %}{% trans thread=c.thread %}Subagent {{ thread }}{% endtrans %}{% endif %}
+{%- elif c.kind == "main" %}{% trans %}Main thread{% endtrans %}
+{%- else %}{% trans %}Session{% endtrans %}{% if c.client %} <span class="sp-text-muted-xs">{{ c.client }}</span>{% endif %}{% endif %}
 {%- endmacro %}

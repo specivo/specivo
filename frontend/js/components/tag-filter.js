@@ -133,7 +133,7 @@ export function tagFilter(initial) {
                 var scope = (b.scope === 'issues' || b.scope === 'wiki') ? b.scope : 'all';
                 p.set('scope', scope);
                 if (b.project_key) p.set('project_key', b.project_key);
-                p.set('limit', b.limit ? String(b.limit) : '25');
+                if (b.per_page && String(b.per_page) !== '25') p.set('per_page', String(b.per_page));
                 this.tags.forEach(function (t) { p.append('tag', t.name); });
                 window.location.assign(spUrl('/search/?' + p.toString()));
             }

@@ -3,15 +3,22 @@
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
-       install sync lock help download-model backfill-embeddings rebuild-links reindex-fts import-data \
+       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
        build bundle frontend-build frontend-watch \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
-# Load environment from .env and .env.local (if they exist).
-# .env.local overrides .env. Shell env overrides both.
+# Load environment from .env (if it exists). The shell environment overrides it.
+# .env is the only settings file: docker compose reads it for substitution and
+# passes it to the containers, and the app reads it when run from a checkout.
 -include .env
--include .env.local
 export
+# Make keeps quotes and cuts at '#', so it could export a different key than compose
+# reads from .env. Compose and the app read SECRET_KEY from .env themselves.
+unexport SECRET_KEY
+
+ifneq ($(wildcard .env.local),)
+$(warning .env.local is no longer read. Move its lines into .env and remove the file; see "Upgrading to 0.16.0" in the upgrade guide.)
+endif
 
 # =============================================================================
 # Specivo Makefile
@@ -45,8 +52,12 @@ SPECIVO_PORT ?= 9933
 # has docker-compose.dev.yml and talks to the dev stack; a release bundle has
 # only docker-compose.yml and talks to the production stack. PROD=1 uses the
 # production stack in a checkout too.
+# docker-compose.yml refuses to start without SECRET_KEY, POSTGRES_PASSWORD and
+# VALKEY_PASSWORD; the dev overlay sets its own, so the dev commands pass
+# placeholders for the substitution (no container ever gets them).
+DEV_COMPOSE = SECRET_KEY=dev POSTGRES_PASSWORD=dev VALKEY_PASSWORD=dev docker compose -f docker-compose.yml -f docker-compose.dev.yml
 ifeq ($(PROD)$(wildcard docker-compose.dev.yml),docker-compose.dev.yml)
-APP_COMPOSE = docker compose -f docker-compose.yml -f docker-compose.dev.yml
+APP_COMPOSE = $(DEV_COMPOSE)
 else
 APP_COMPOSE = docker compose
 endif
@@ -61,7 +72,7 @@ help:  ## List the documented targets
 # Setup & Lifecycle
 # -----------------------------------------------------------------------------
 
-configure:  ## Interactive setup wizard (writes .env and .env.local)
+configure:  ## Interactive setup wizard (writes .env, with a generated SECRET_KEY)
 	python3 scripts/configure.py
 
 up:  ## Start all services (production compose file)
@@ -80,12 +91,12 @@ status:  ## Show the state of all services
 # The overlay's `frontend` service rebuilds the esbuild bundles into
 # ./specivo/static/dist on every change; api waits for its first build.
 dev-up:  ## Build from source and start the dev stack with hot-reload (checkout only)
-	docker compose -f docker-compose.yml -f docker-compose.dev.yml build api
-	GIT_COMMIT=$$(git rev-parse --short HEAD) docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+	$(DEV_COMPOSE) build api
+	GIT_COMMIT=$$(git rev-parse --short HEAD) $(DEV_COMPOSE) up -d
 
 # Include the dev overlay so its extra services (the frontend watcher) stop too.
 dev-down:  ## Stop the dev stack (checkout only)
-	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+	$(DEV_COMPOSE) down
 
 # -----------------------------------------------------------------------------
 # Admin Management
@@ -167,7 +178,7 @@ playwright-install:
 # Node container (force the container with FRONTEND_BUILD=docker).
 # -----------------------------------------------------------------------------
 
-FRONTEND_NODE_IMAGE ?= node:22-slim
+FRONTEND_NODE_IMAGE ?= node:24-slim
 
 frontend-build:
 	@if [ "$(FRONTEND_BUILD)" != "docker" ] && command -v npm >/dev/null 2>&1; then \
@@ -252,30 +263,46 @@ seed:
 # Test infrastructure
 # -----------------------------------------------------------------------------
 
+# The test stack shares its Compose project name with the dev stack of the
+# same checkout, so --remove-orphans would delete the dev containers. Remove
+# only a test-redis container from before the rename to test-valkey, which
+# would otherwise keep port 6380.
+TEST_COMPOSE = docker compose -f docker-compose.test.yml
+define remove-old-test-redis
+	@project=$$($(TEST_COMPOSE) config 2>/dev/null | sed -n 's/^name: //p'); \
+	old=$$(docker ps -aq --filter "label=com.docker.compose.project=$$project" \
+		--filter label=com.docker.compose.service=test-redis); \
+	if [ -n "$$old" ]; then echo "Removing the old test-redis container"; docker rm -f $$old >/dev/null; fi
+endef
+
 test-db-up:
-	docker compose -f docker-compose.test.yml up -d --wait
+	$(remove-old-test-redis)
+	$(TEST_COMPOSE) up -d --wait
 
 test-db-down:
-	docker compose -f docker-compose.test.yml down
+	$(TEST_COMPOSE) down
+	$(remove-old-test-redis)
 
 # Reset test DB: destroy and recreate (clears all leftover data)
 test-db-reset:
-	docker compose -f docker-compose.test.yml down -v
-	docker compose -f docker-compose.test.yml up -d --wait
+	$(TEST_COMPOSE) down -v
+	$(remove-old-test-redis)
+	$(TEST_COMPOSE) up -d --wait
 	$(RUN) alembic upgrade head
 
 # CI: start test DB, run tests, stop DB
 test-ci:
-	docker compose -f docker-compose.test.yml up -d --wait
-	$(RUN) pytest -m 'not e2e' || (docker compose -f docker-compose.test.yml down; exit 1)
-	docker compose -f docker-compose.test.yml down
+	$(remove-old-test-redis)
+	$(TEST_COMPOSE) up -d --wait
+	$(RUN) pytest -m 'not e2e' || ($(TEST_COMPOSE) down; exit 1)
+	$(TEST_COMPOSE) down
 
 # -----------------------------------------------------------------------------
 # i18n / Translations
 # -----------------------------------------------------------------------------
 
 messages-extract:
-	$(RUN) pybabel extract --sort-by-file -F babel.cfg -k _l -k gettext_lazy -o specivo/locale/specivo.pot .
+	$(RUN) pybabel extract --sort-by-file -F babel.cfg -k _l -k gettext_lazy -k ngettext_lazy:1,2 -o specivo/locale/specivo.pot .
 
 messages-update:
 	$(RUN) pybabel update -i specivo/locale/specivo.pot -d specivo/locale -D specivo
@@ -301,7 +328,6 @@ bundle:
 	cp specivo-image.tar _bundle/; \
 	cp docker-compose.yml _bundle/; \
 	cp .env.example _bundle/; \
-	cp .env.local.example _bundle/ 2>/dev/null || true; \
 	cp Makefile _bundle/; \
 	cp -r nginx/* _bundle/nginx/; \
 	cp scripts/configure.py _bundle/scripts/; \
@@ -328,6 +354,12 @@ backfill-embeddings:  ## Rebuild search chunks and embed them (ARGS='--reembed -
 
 rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (optionally PROJECT=KEY)
 	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_links $(if $(PROJECT),--project $(PROJECT),)
+
+rebuild-agent-sessions:  ## Build agent sessions from stored usage and windows (dry run; ARGS='--apply [--user LOGIN] [--since DATE]')
+	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_agent_sessions $(ARGS)
+
+attribute-unattended-usage:  ## Give stored unattended usage the one issue its session created (dry run; ARGS='--apply [--since DATE]')
+	$(APP_COMPOSE) exec api python -m specivo.cli.attribute_unattended_usage $(ARGS)
 
 reindex-fts:  ## Rebuild FTS vectors (optionally PROJECT=KEY) after a language change
 	$(APP_COMPOSE) exec api python -m specivo.cli.reindex_fts $(if $(PROJECT),--project $(PROJECT),)

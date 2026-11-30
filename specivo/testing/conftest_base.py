@@ -11,6 +11,7 @@ Usage in tests/conftest.py::
 from __future__ import annotations
 
 import os
+import secrets
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 
@@ -42,12 +43,14 @@ if _xdist_worker.startswith("gw") and _xdist_worker[2:].isdigit():
     _redis_db = 1 + int(_xdist_worker[2:]) % 15
     os.environ["REDIS_URL"] = urlunsplit(urlsplit(os.environ["REDIS_URL"])._replace(path=f"/{_redis_db}"))
 os.environ.setdefault("SECRET_KEY", "dev-secret-key-minimum-32-bytes-for-hs256-signing")
+os.environ.setdefault("ALLOW_INSECURE_SECRET_KEY", "true")
 os.environ["DEBUG"] = "false"  # Always disable debug in tests (Makefile exports .env)
 # Test users sign in through the real login endpoint on every client fixture; bcrypt at
 # the production cost (12) is ~0.2 s per sign-in, which dominated the runtime of the suite.
 # 4 is bcrypt's minimum. Tests that care about the cost set bcrypt_rounds themselves.
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
-os.environ.setdefault("KILL_TOKEN", "test-kill-token-secret")
+# A random token per run: the app refuses a short or published KILL_TOKEN.
+os.environ.setdefault("KILL_TOKEN", secrets.token_urlsafe(48))
 
 # Default to core-only mode (no plugins). Plugin repos set INSTALLED_PLUGINS
 # in their own conftest.py *before* importing this module.
@@ -86,7 +89,7 @@ _test_app = _create_test_app()
 
 
 @pytest_asyncio.fixture
-async def db_engine() -> AsyncGenerator[AsyncEngine, None]:
+async def db_engine() -> AsyncGenerator[AsyncEngine]:
     """Per-test async engine on pytest's event loop."""
     from specivo.core.database import _register_ltree_codec
 
@@ -145,7 +148,7 @@ def tool_engine(db_engine: AsyncEngine) -> Iterator[AsyncEngine]:
 
 
 @pytest_asyncio.fixture
-async def _test_connection(db_engine: AsyncEngine) -> AsyncGenerator[AsyncConnection, None]:
+async def _test_connection(db_engine: AsyncEngine) -> AsyncGenerator[AsyncConnection]:
     """Per-test connection with a transaction that will be rolled back."""
     async with db_engine.connect() as conn:
         transaction = await conn.begin()
@@ -159,26 +162,20 @@ async def _test_connection(db_engine: AsyncEngine) -> AsyncGenerator[AsyncConnec
 
 
 @pytest_asyncio.fixture
-async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) -> AsyncGenerator[AsyncSession, None]:
+async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) -> AsyncGenerator[AsyncSession]:
     """Per-test session bound to the rollback connection.
 
-    ``session.commit()`` is intercepted — it actually creates a savepoint
-    so the outer transaction stays open. This means test code can call
-    ``commit()`` freely (and data is visible within the same connection)
-    but everything is rolled back after the test.
+    The connection is already inside a savepoint, so the session (in the
+    default ``conservative_savepoint`` join mode) runs each of its
+    transactions in a savepoint of its own: ``session.commit()`` releases
+    that savepoint and the outer transaction stays open. Test code can call
+    ``commit()`` freely (and data is visible within the same connection),
+    service code can use ``begin_nested()`` as in production, and everything
+    is rolled back after the test.
     """
-    # Start a nested transaction (savepoint) so commit() restarts it
-    # instead of committing the outer transaction.
     await _test_connection.begin_nested()
 
     session = AsyncSession(bind=_test_connection, expire_on_commit=False)
-
-    # When the session commits (i.e. the savepoint is released),
-    # immediately start a new savepoint so the outer txn stays open.
-    @sa_event.listens_for(session.sync_session, "after_transaction_end")
-    def _restart_savepoint(session_sync, transaction):
-        if transaction.nested and not transaction._parent.nested:
-            session_sync.begin_nested()
 
     yield session
     await session.close()
@@ -191,6 +188,14 @@ async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) 
 
         async with db_engine.begin() as _cleanup_conn:
             await _cleanup_conn.execute(_text("DELETE FROM security_audit_logs"))
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+    # Read windows of the REST request audit live in the process; drop them with the rows.
+    try:
+        from specivo.core.api_audit import _reset_for_tests as _reset_api_audit
+
+        _reset_api_audit()
     except Exception:  # noqa: BLE001, S110
         pass
 
@@ -210,6 +215,99 @@ async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) 
 
 
 # ---------------------------------------------------------------------------
+# Live events
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _no_realtime_redis():
+    """Keep committed live events away from Redis unless a test asks for them (autouse where imported).
+
+    The services queue live events on every issue change, and the rollback
+    fixture's ``commit()`` dispatches them, so without this every such test
+    would publish on the shared test Redis. A ``RecordingPublisher`` takes
+    them instead and nothing reads it. ``realtime_recorder`` and a test that
+    installs a ``RedisPublisher`` itself (``set_publisher``) replace it for
+    their own duration.
+    """
+    from specivo.realtime.publisher import RecordingPublisher, set_publisher
+
+    previous = set_publisher(RecordingPublisher())
+    try:
+        yield
+    finally:
+        set_publisher(previous)
+
+
+@pytest.fixture(autouse=True)
+def _no_notification_mail_queue():
+    """Keep notification mail off the Celery broker unless a test patches the task itself (autouse where imported).
+
+    The notification writer hands every committed mention, assignment or
+    reply that reaches someone to ``deliver_notification_emails`` after
+    commit, and the rollback fixture's ``commit()`` triggers that, so without
+    this such tests would push tasks to the shared test Redis. Mail sent by
+    other code goes through ``send_notification_email.delay``. A test that
+    patches either itself takes precedence inside its patch.
+    """
+    from unittest.mock import MagicMock, patch
+
+    from specivo.services.notification_email import wait_for_hand_offs
+
+    with (
+        patch("specivo.tasks.notifications.send_notification_email.delay", MagicMock()),
+        patch("specivo.tasks.notifications.deliver_notification_emails.delay", MagicMock()),
+    ):
+        try:
+            yield
+        finally:
+            # The hand-off runs on a thread: let it finish while the patch is still in place.
+            wait_for_hand_offs()
+
+
+@pytest.fixture(autouse=True)
+def _no_agent_session_rebuild_queue():
+    """Keep agent session rebuilds off the Celery broker (autouse where imported).
+
+    Usage and activity writes queue ``rebuild_agent_work_sessions`` after
+    commit, and the rollback fixture's ``commit()`` triggers that. The task's
+    ``apply_async`` is a ``MagicMock`` for the test (yielded, so a test can
+    read its calls after ``wait_for_hand_offs()``); the hand-off runs on a
+    thread and is awaited before the patch ends.
+    """
+    from unittest.mock import MagicMock, patch
+
+    from specivo.services.agent_work_session_rebuilds import wait_for_hand_offs
+
+    mock = MagicMock()
+    with patch("specivo.tasks.agent_sessions.rebuild_agent_work_sessions.apply_async", mock):
+        try:
+            yield mock
+        finally:
+            wait_for_hand_offs()
+
+
+@pytest.fixture
+def realtime_recorder():
+    """Record live events instead of publishing them to Redis.
+
+    Installs a ``RecordingPublisher`` (``specivo.realtime.publisher``) for the
+    test and restores the previous publisher afterwards. Events queued with
+    ``publish`` land in ``recorder.pending`` when the session commits;
+    ``recorder.flush()`` stands in for the send and returns them.
+    ``publish_now`` records straight into ``recorder.published``.
+    """
+    from specivo.realtime.publisher import RecordingPublisher, set_publisher
+
+    recorder = RecordingPublisher()
+    previous = set_publisher(recorder)
+    try:
+        yield recorder
+    finally:
+        set_publisher(previous)
+
+
+# ---------------------------------------------------------------------------
 # HTTP clients
 # ---------------------------------------------------------------------------
 
@@ -221,7 +319,7 @@ def _make_test_get_db(connection: AsyncConnection):
     This ensures the app sees all data written by the test fixtures.
     """
 
-    async def _override() -> AsyncGenerator[AsyncSession, None]:
+    async def _override() -> AsyncGenerator[AsyncSession]:
         await connection.begin_nested()
         session = AsyncSession(bind=connection, expire_on_commit=False)
         try:
@@ -241,7 +339,7 @@ async def client(
     db_engine: AsyncEngine,
     _test_connection: AsyncConnection,
     db_session: AsyncSession,  # noqa: ARG001
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """Async HTTP client (unauthenticated).
 
     Injects the test connection so get_db() returns sessions on the
@@ -260,7 +358,7 @@ async def client(
 
 
 @pytest_asyncio.fixture
-async def unauth_client() -> AsyncGenerator[AsyncClient, None]:
+async def unauth_client() -> AsyncGenerator[AsyncClient]:
     """HTTP client with no DB override — for testing public endpoints."""
     transport = ASGITransport(app=_test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -277,7 +375,7 @@ async def auth_client(
     db_engine: AsyncEngine,  # noqa: ARG001
     _test_connection: AsyncConnection,
     db_session: AsyncSession,
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """Client pre-authenticated as a regular active user via JWT.
 
     Creates a user, logs in via the API, and attaches the resulting
@@ -315,7 +413,7 @@ async def admin_client(
     db_engine: AsyncEngine,  # noqa: ARG001
     _test_connection: AsyncConnection,
     db_session: AsyncSession,
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """Client pre-authenticated as an admin user via JWT."""
     from specivo.testing.factories.user import TEST_PASSWORD, AdminUserFactory
 
@@ -347,7 +445,7 @@ async def agent_client(
     db_engine: AsyncEngine,  # noqa: ARG001
     _test_connection: AsyncConnection,
     db_session: AsyncSession,
-) -> AsyncGenerator[AsyncClient, None]:
+) -> AsyncGenerator[AsyncClient]:
     """Client pre-authenticated as a service account via API key."""
     from specivo.services.api_key_service import ApiKeyService
     from specivo.testing.factories.user import ServiceAccountFactory

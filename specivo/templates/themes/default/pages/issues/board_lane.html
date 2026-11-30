@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{#- One lane of an issue board as a page of its own: where a lane's pager leads without JavaScript.
+    With JavaScript the same endpoint answers the bare lane, swapped in place on the board. -#}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "pages/issues/_board_lane.html" import board_lane with context %}
+
+{% block title %}{{ lane_status.name }} - {{ board_title }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": lane_status.name}
+]) }}
+<div class="page-header">
+  <h1>{{ lane_status.name }}</h1>
+  <div class="page-header-actions">
+    <a href="{{ board_url | prefixed }}" class="sp-btn sp-btn-ghost">{% trans %}Back to the board{% endtrans %}</a>
+  </div>
+</div>
+<div class="kanban-board kanban-board-single">
+  {{ board_lane(lane_status) }}
+</div>
+{% endblock %}

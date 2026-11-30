@@ -305,6 +305,25 @@ async def test_a_gateway_provider_does_not_restrict_the_match(db_session: AsyncS
     assert await _service.resolve(db_session, "spv-test-opus-5.1", T1, provider="custom") is None
 
 
+async def test_opencode_bundles_are_priced_at_the_owners_list_price(db_session: AsyncSession) -> None:
+    # Two providers serve the model under its owner's name; admin rows outrank the bundled seed.
+    other = await _add(db_session, provider="dashscope", model="deepseek-v4-pro", start=T0, source="admin", input="9")
+    owner = await _add(db_session, provider="deepseek", model="deepseek-v4-pro", start=T0, source="admin", input="2")
+    for reported, provider in (
+        ("opencode-go/deepseek-v4-pro", "opencode"),
+        ("opencode-go/deepseek-v4-pro", "opencode-go"),
+        ("opencode-go/deepseek-v4-pro", None),
+        ("opencode/deepseek-v4-pro", "opencode"),
+        ("deepseek-v4-pro", "openrouter"),
+    ):
+        resolved = await _service.resolve(db_session, reported, T1, provider=provider)
+        assert resolved is not None and resolved.price.id == owner.id, (reported, provider)
+        assert resolved.model == "deepseek-v4-pro"
+    # A first-party provider still restricts to its own rows.
+    resolved = await _service.resolve(db_session, "deepseek-v4-pro", T1, provider="dashscope")
+    assert resolved is not None and resolved.price.id == other.id
+
+
 async def test_nous_names_resolve_to_nous_rows(db_session: AsyncSession) -> None:
     row = await _add(db_session, provider="nous", model="spv-test-hermes-9-70b", start=T0)
     for reported, provider in (

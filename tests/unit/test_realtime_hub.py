@@ -1,0 +1,528 @@
+"""The realtime hub with fake connections and a fake authoriser: routing, limits, back-pressure, control."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from specivo.realtime.envelope import Envelope, MessageType
+from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_topic, user_topic
+from specivo.realtime.hub import Hub, HubAtCapacity, HubLimits, UnknownConnection
+from specivo.realtime.topics import Grant, Refusal, TopicRef
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.unit]
+
+ALICE = 1
+BOB = 2
+ACME = 10  # project id of ACME
+SECRET = 20  # project id of SECRET
+
+
+class FakeConnection:
+    def __init__(self, *, blocked: bool = False) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.closed_with: int | None = None
+        self.gate = asyncio.Event()
+        if not blocked:
+            self.gate.set()
+
+    async def send_json(self, data: Any) -> None:
+        await self.gate.wait()
+        self.sent.append(data)
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        self.closed_with = code
+
+    def types(self) -> list[str]:
+        return [m["type"] for m in self.sent]
+
+    def events(self) -> list[dict[str, Any]]:
+        return [m for m in self.sent if "." in m["type"]]
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+class FakeAuthoriser:
+    """ACME (id 10) is visible to everyone with visibility ``all``; SECRET (20) to nobody; ACME-1 is issue 100."""
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.visibility: dict[int, str] = {}
+        self.revoked: set[int] = set()
+        self.reauthorised = 0
+
+    def _grant(self, user_id: int, topic: str, project_id: int) -> Grant:
+        return Grant(
+            topic=topic,
+            project_id=project_id,
+            is_admin=False,
+            visibility=self.visibility.get(user_id, "all"),  # type: ignore[arg-type]
+            private_notes=False,
+            resolved_at=self.clock(),
+        )
+
+    async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:
+        if user_id in self.revoked:
+            return Refusal("not_found")
+        if ref.name == "project:ACME":
+            return self._grant(user_id, project_topic(ACME), ACME)
+        if ref.name in ("issue:ACME-1", "issue:OLD-1"):
+            return self._grant(user_id, issue_topic(100), ACME)
+        return Refusal("not_found")
+
+    async def reauthorise(self, user_id: int, grant: Grant) -> Grant | Refusal:
+        self.reauthorised += 1
+        if user_id in self.revoked:
+            return Refusal("forbidden")
+        return self._grant(user_id, grant.topic, grant.project_id)
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def authoriser(clock) -> FakeAuthoriser:
+    return FakeAuthoriser(clock)
+
+
+def make_hub(authoriser, clock, **limits) -> Hub:
+    return Hub(authoriser=authoriser, limits=HubLimits(**limits), now=clock)
+
+
+@pytest.fixture
+async def hub(authoriser, clock):
+    h = make_hub(authoriser, clock)
+    yield h
+    await h.close()
+
+
+async def settle(hub: Hub) -> None:
+    """Let writer tasks drain their queues."""
+    for _ in range(20):
+        await asyncio.sleep(0)
+    await hub.wait_idle()
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+def issue_event(issue_id: int = 100, *, project_id: int = ACME, private: bool = False, users=(ALICE,), **payload):
+    return LiveEvent(
+        MessageType.ISSUE_UPDATED,
+        (project_topic(project_id), issue_topic(issue_id)),
+        {"issue_id": issue_id, **payload},
+        Audience(project_id=project_id, is_private=private, user_ids=users),
+    ).to_channel_message()
+
+
+class TestRegistration:
+    async def test_register_and_unregister(self, hub):
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s1")
+        assert hub.connection_count == 1
+        assert hub.connections_of(ALICE) == [cid]
+        await hub.unregister(cid)
+        assert hub.connection_count == 0
+        assert conn.closed_with is None
+        await hub.unregister(cid)  # twice is harmless
+
+    async def test_process_limit_refuses_new_connections(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, max_connections=2)
+        hub.register(FakeConnection(), user_id=ALICE, session_id="a")
+        hub.register(FakeConnection(), user_id=BOB, session_id="b")
+        with pytest.raises(HubAtCapacity):
+            hub.register(FakeConnection(), user_id=BOB, session_id="b")
+        await hub.close()
+
+    async def test_user_limit_replaces_the_oldest(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, max_connections_per_user=2)
+        first, second, third = FakeConnection(), FakeConnection(), FakeConnection()
+        c1 = hub.register(first, user_id=ALICE, session_id="s")
+        c2 = hub.register(second, user_id=ALICE, session_id="s")
+        c3 = hub.register(third, user_id=ALICE, session_id="s")
+        await settle(hub)
+        assert first.closed_with == 4409
+        assert second.closed_with is None
+        assert hub.connections_of(ALICE) == [c2, c3]
+        with pytest.raises(UnknownConnection):
+            hub.send(c1, Envelope(MessageType.PING))
+        await hub.close()
+
+    async def test_close_shuts_every_connection(self, authoriser, clock):
+        hub = make_hub(authoriser, clock)
+        conns = [FakeConnection() for _ in range(3)]
+        for i, conn in enumerate(conns):
+            hub.register(conn, user_id=i, session_id=None)
+        await hub.close()
+        assert [c.closed_with for c in conns] == [1001, 1001, 1001]
+        assert hub.connection_count == 0
+
+
+class TestSubscribe:
+    async def test_subscribe_replies_and_routes_by_id(self, hub):
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        result = await hub.subscribe(cid, "project:acme")
+        assert result.ok
+        hub.dispatch(issue_event())
+        await settle(hub)
+        assert conn.sent[0]["type"] == "subscribed"
+        assert conn.sent[0]["payload"] == {"topic": "project:acme"}
+        assert conn.events()[0]["topic"] == "project:acme"
+        assert conn.events()[0]["payload"]["issue_id"] == 100
+
+    async def test_unknown_and_hidden_are_both_not_found(self, hub):
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        hidden = await hub.subscribe(cid, "project:SECRET")
+        unknown = await hub.subscribe(cid, "project:NOPE")
+        malformed = await hub.subscribe(cid, "wiki:ACME")
+        assert (hidden.reason, unknown.reason, malformed.reason) == ("not_found", "not_found", "not_found")
+        await settle(hub)
+        assert [m["payload"]["reason"] for m in conn.sent] == ["not_found"] * 3
+
+    async def test_subscription_limit(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, max_subscriptions=1)
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        assert (await hub.subscribe(cid, "project:ACME")).ok
+        assert (await hub.subscribe(cid, "project:ACME")).ok  # already held, not counted twice
+        refused = await hub.subscribe(cid, "issue:ACME-1")
+        assert refused.reason == "limit"
+        await hub.close()
+
+    async def test_two_keys_for_one_target_share_a_subscription(self, hub):
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        await hub.subscribe(cid, "issue:ACME-1")
+        await hub.subscribe(cid, "issue:OLD-1")
+        assert hub.subscription_count() == 1
+        hub.dispatch(issue_event())
+        await settle(hub)
+        assert len(conn.events()) == 1
+
+    async def test_unsubscribe_stops_delivery(self, hub):
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        await hub.subscribe(cid, "project:ACME")
+        assert hub.unsubscribe(cid, "project:ACME") is True
+        assert hub.unsubscribe(cid, "project:ACME") is False
+        hub.dispatch(issue_event())
+        await settle(hub)
+        assert conn.types() == ["subscribed", "unsubscribed", "unsubscribed"]
+
+
+class TestRouting:
+    async def test_only_matching_topics_are_delivered(self, hub):
+        on_project, on_issue, idle = FakeConnection(), FakeConnection(), FakeConnection()
+        await hub.subscribe(hub.register(on_project, user_id=ALICE, session_id="a"), "project:ACME")
+        await hub.subscribe(hub.register(on_issue, user_id=BOB, session_id="b"), "issue:ACME-1")
+        hub.register(idle, user_id=3, session_id="c")
+        hub.dispatch(issue_event(issue_id=101, users=(ALICE, BOB)))
+        await settle(hub)
+        assert len(on_project.events()) == 1
+        assert on_issue.events() == []
+        assert idle.sent == []
+
+    async def test_same_event_id_everywhere(self, hub):
+        a, b = FakeConnection(), FakeConnection()
+        await hub.subscribe(hub.register(a, user_id=ALICE, session_id="a"), "project:ACME")
+        await hub.subscribe(hub.register(b, user_id=BOB, session_id="b"), "issue:ACME-1")
+        message = issue_event(users=(ALICE, BOB))
+        hub.dispatch(message)
+        await settle(hub)
+        assert a.events()[0]["id"] == b.events()[0]["id"] == message["id"]
+        assert "topics" not in a.events()[0] and "audience" not in a.events()[0]
+
+    async def test_private_issue_reaches_only_its_people(self, hub):
+        alice, bob = FakeConnection(), FakeConnection()
+        await hub.subscribe(hub.register(alice, user_id=ALICE, session_id="a"), "project:ACME")
+        await hub.subscribe(hub.register(bob, user_id=BOB, session_id="b"), "project:ACME")
+        hub.dispatch(issue_event(private=True, users=(ALICE,)))
+        await settle(hub)
+        assert len(alice.events()) == 1
+        assert bob.events() == []
+        assert hub.counters["dropped_audience"] == 1
+
+    async def test_own_visibility(self, hub, authoriser):
+        authoriser.visibility[BOB] = "own"
+        bob = FakeConnection()
+        await hub.subscribe(hub.register(bob, user_id=BOB, session_id="b"), "project:ACME")
+        hub.dispatch(issue_event(issue_id=1, users=(ALICE,)))
+        hub.dispatch(issue_event(issue_id=2, users=(ALICE, BOB)))
+        await settle(hub)
+        assert [e["payload"]["issue_id"] for e in bob.events()] == [2]
+
+    async def test_user_topic_reaches_every_connection_of_the_user(self, hub):
+        a1, a2, b = FakeConnection(), FakeConnection(), FakeConnection()
+        hub.register(a1, user_id=ALICE, session_id="x")
+        hub.register(a2, user_id=ALICE, session_id="y")
+        hub.register(b, user_id=BOB, session_id="z")
+        event = LiveEvent(MessageType.NOTIFICATION_CHANGED, (user_topic(ALICE),), {"reason": "created"})
+        hub.dispatch(event.to_channel_message())
+        await settle(hub)
+        assert a1.types() == a2.types() == ["notification.changed"]
+        assert "topic" not in a1.sent[0]
+        assert b.sent == []
+
+    async def test_malformed_message_is_ignored(self, hub):
+        hub.dispatch({"topics": "nope"})
+        assert hub.counters["malformed"] == 1
+
+
+class TestBackPressure:
+    async def test_duplicate_waiting_in_the_queue_is_dropped(self, hub):
+        slow = FakeConnection(blocked=True)
+        await hub.subscribe(hub.register(slow, user_id=ALICE, session_id="s"), "project:ACME")
+        for _ in range(5):
+            hub.dispatch(issue_event())
+        hub.dispatch(issue_event(issue_id=101))
+        slow.gate.set()
+        await settle(hub)
+        assert [e["payload"]["issue_id"] for e in slow.events()] == [100, 101]
+        assert hub.counters["dropped_duplicate"] == 4
+
+    async def test_full_queue_closes_only_that_connection(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, send_queue_size=3)
+        slow, fast = FakeConnection(blocked=True), FakeConnection()
+        await hub.subscribe(hub.register(slow, user_id=ALICE, session_id="s"), "project:ACME")
+        await hub.subscribe(hub.register(fast, user_id=BOB, session_id="f"), "project:ACME")
+        for issue_id in range(1, 8):
+            hub.dispatch(issue_event(issue_id=issue_id, users=(ALICE, BOB)))
+            await asyncio.sleep(0)
+        await settle(hub)
+        assert slow.closed_with == 4408
+        assert fast.closed_with is None
+        assert [e["payload"]["issue_id"] for e in fast.events()] == list(range(1, 8))
+        assert hub.connection_count == 1
+        await hub.close()
+
+    async def test_failed_send_drops_the_connection(self, hub):
+        class Broken(FakeConnection):
+            async def send_json(self, data: Any) -> None:
+                raise ConnectionError("gone")
+
+        cid = hub.register(Broken(), user_id=ALICE, session_id="s")
+        hub.send(cid, Envelope(MessageType.READY))
+        await settle(hub)
+        assert hub.connection_count == 0
+
+
+class TestGrants:
+    async def test_stale_grant_is_resolved_again_before_delivery(self, hub, authoriser, clock):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        clock.now += timedelta(minutes=3)  # under the shortest jittered age (225 s)
+        hub.dispatch(issue_event(issue_id=1))
+        await settle(hub)
+        assert authoriser.reauthorised == 0
+        clock.now += timedelta(minutes=3)  # over the setting (300 s)
+        hub.dispatch(issue_event(issue_id=2))
+        await settle(hub)
+        assert authoriser.reauthorised == 1
+        assert [e["payload"]["issue_id"] for e in conn.events()] == [1, 2]
+
+    async def test_lost_grant_removes_the_subscription_and_says_so(self, hub, authoriser, clock):
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        await hub.subscribe(cid, "project:ACME")
+        authoriser.revoked.add(ALICE)
+        clock.now += timedelta(minutes=6)
+        hub.dispatch(issue_event())
+        await settle(hub)
+        assert conn.events() == []
+        assert conn.sent[-1]["type"] == "unsubscribed"
+        assert conn.sent[-1]["payload"] == {"topic": "project:ACME", "reason": "forbidden"}
+        assert hub.topics_of(cid) == {}
+
+    async def test_access_changed_rechecks_at_once(self, hub, authoriser):
+        alice, bob = FakeConnection(), FakeConnection()
+        a = hub.register(alice, user_id=ALICE, session_id="a")
+        b = hub.register(bob, user_id=BOB, session_id="b")
+        await hub.subscribe(a, "project:ACME")
+        await hub.subscribe(b, "project:ACME")
+        authoriser.revoked.add(ALICE)
+        hub.dispatch(LiveEvent(MessageType.CONTROL_ACCESS_CHANGED, payload={"project_id": ACME}).to_channel_message())
+        await settle(hub)
+        assert alice.sent[-1]["payload"] == {"topic": "project:ACME", "reason": "forbidden"}
+        assert bob.types() == ["subscribed"]
+        assert authoriser.reauthorised == 2
+        hub.dispatch(issue_event(users=(ALICE, BOB)))
+        await settle(hub)
+        assert alice.events() == []
+        assert len(bob.events()) == 1
+
+    async def test_access_changed_for_another_project_touches_nothing(self, hub, authoriser):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="a"), "project:ACME")
+        hub.dispatch(LiveEvent(MessageType.CONTROL_ACCESS_CHANGED, payload={"project_id": SECRET}).to_channel_message())
+        await settle(hub)
+        assert authoriser.reauthorised == 0
+
+
+class TestControl:
+    async def test_session_revoked_closes_that_session_only(self, hub):
+        s1, s1b, s2 = FakeConnection(), FakeConnection(), FakeConnection()
+        hub.register(s1, user_id=ALICE, session_id="one")
+        hub.register(s1b, user_id=ALICE, session_id="one")
+        hub.register(s2, user_id=ALICE, session_id="two")
+        hub.dispatch(
+            LiveEvent(
+                MessageType.CONTROL_SESSION_REVOKED, payload={"user_id": ALICE, "session_id": "one"}
+            ).to_channel_message()
+        )
+        await settle(hub)
+        assert (s1.closed_with, s1b.closed_with, s2.closed_with) == (4401, 4401, None)
+        assert s1.sent == []  # control messages are never forwarded
+
+    async def test_user_disabled_closes_every_connection_of_the_user(self, hub):
+        a1, a2, b = FakeConnection(), FakeConnection(), FakeConnection()
+        hub.register(a1, user_id=ALICE, session_id="x")
+        hub.register(a2, user_id=ALICE, session_id="y")
+        hub.register(b, user_id=BOB, session_id="z")
+        hub.dispatch(LiveEvent(MessageType.CONTROL_USER_DISABLED, payload={"user_id": ALICE}).to_channel_message())
+        await settle(hub)
+        assert (a1.closed_with, a2.closed_with, b.closed_with) == (4401, 4401, None)
+        assert hub.connections_of(ALICE) == []
+
+    async def test_resync_all(self, hub):
+        a, b = FakeConnection(), FakeConnection()
+        hub.register(a, user_id=ALICE, session_id="x")
+        hub.register(b, user_id=BOB, session_id="y")
+        hub.resync_all()
+        await settle(hub)
+        assert a.types() == b.types() == ["resync"]
+
+
+class TestHeartbeat:
+    async def test_ping_then_close_after_two_missed_pongs(self, hub):
+        quiet, alive = FakeConnection(), FakeConnection()
+        hub.register(quiet, user_id=ALICE, session_id="q")
+        a = hub.register(alive, user_id=BOB, session_id="a")
+        for _ in range(3):
+            hub.heartbeat()
+            await settle(hub)
+            hub.pong(a)
+        assert quiet.types() == ["ping", "ping"]
+        assert quiet.closed_with == 4408
+        assert alive.types() == ["ping", "ping", "ping"]
+        assert alive.closed_with is None
+
+    async def test_counters_are_logged_and_reset(self, hub, caplog):
+        hub.register(FakeConnection(), user_id=ALICE, session_id="s")
+        with caplog.at_level("INFO", logger="specivo.realtime.hub"):
+            hub.log_counters()
+        assert "connected=1" in caplog.text
+        assert not any(hub.counters.values())
+
+
+class TestGrantRefresh:
+    async def test_refreshes_are_bounded_per_process(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, grant_refresh_concurrency=2)
+        gate = asyncio.Event()
+        running = 0
+        peak = 0
+        plain = authoriser.reauthorise
+
+        async def slow_reauthorise(user_id, grant):
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            await gate.wait()
+            running -= 1
+            return await plain(user_id, grant)
+
+        authoriser.reauthorise = slow_reauthorise
+        conns = [FakeConnection() for _ in range(6)]
+        for i, conn in enumerate(conns):
+            await hub.subscribe(hub.register(conn, user_id=100 + i, session_id=str(i)), "project:ACME")
+        clock.now += timedelta(minutes=6)
+        hub.dispatch(issue_event())
+        for _ in range(50):
+            await asyncio.sleep(0)
+        assert peak == 2
+        gate.set()
+        await settle(hub)
+        assert all(len(c.events()) == 1 for c in conns)
+        await hub.close()
+
+    async def test_grant_ages_are_jittered(self, hub):
+        ttls = set()
+        for i in range(10):
+            cid = hub.register(FakeConnection(), user_id=100 + i, session_id=str(i))
+            await hub.subscribe(cid, "project:ACME")
+            ttls.add(hub._get(cid).subs[project_topic(ACME)].ttl)
+        assert len(ttls) > 1
+        assert all(225 <= t <= 300 for t in ttls)
+
+    async def test_failed_refresh_delivers_nothing_then_retries_and_resyncs(self, hub, authoriser, clock):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        plain = authoriser.reauthorise
+        calls = 0
+
+        async def flaky(user_id, grant):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise ConnectionError("database is down")
+            return await plain(user_id, grant)
+
+        authoriser.reauthorise = flaky
+        clock.now += timedelta(minutes=6)
+        hub.dispatch(issue_event(issue_id=1))
+        await settle(hub)
+        # Fail closed: the connection stays open, but the event is not sent on
+        # a grant that could not be confirmed.
+        assert conn.closed_with is None
+        assert hub.connection_count == 1
+        assert conn.events() == []
+        assert hub.counters["grant_refresh_failed"] == 1
+
+        hub.dispatch(issue_event(issue_id=2))
+        await settle(hub)
+        assert calls == 2
+        assert [e["payload"]["issue_id"] for e in conn.events()] == [2]
+        # The client missed an event, so it is told to refetch.
+        assert any(m.get("type") == "resync" for m in conn.sent)
+
+
+class TestAudienceGuard:
+    async def test_issue_event_without_audience_is_dropped(self, hub, caplog):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        bare = LiveEvent(MessageType.ISSUE_UPDATED, (project_topic(ACME),), {"issue_id": 1})
+        with caplog.at_level("ERROR", logger="specivo.realtime.hub"):
+            hub.dispatch(bare.to_channel_message())
+        await settle(hub)
+        assert conn.events() == []
+        assert hub.counters["dropped_no_audience"] == 1
+        assert "without an audience" in caplog.text
+
+    async def test_project_changed_needs_none(self, hub):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        changed = LiveEvent(MessageType.PROJECT_CHANGED, (project_topic(ACME),), {"project_id": ACME, "count": 25})
+        hub.dispatch(changed.to_channel_message())
+        await settle(hub)
+        assert [e["type"] for e in conn.events()] == ["project.changed"]
+
+
+async def test_publisher_failures_are_in_the_counter_log(hub, caplog):
+    from specivo.realtime.publisher import stats
+
+    stats["publish_failed"] += 3
+    with caplog.at_level("INFO", logger="specivo.realtime.hub"):
+        hub.log_counters()
+    assert "publish_failed=3" in caplog.text
+    assert stats["publish_failed"] == 0

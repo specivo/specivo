@@ -12,7 +12,8 @@ generation, issue move, imports run outside the pipeline) is covered:
   can now resolve). Deletes need nothing: the rows go with their source
   (``ON DELETE CASCADE``) and links to a deleted target become unresolved
   (``ON DELETE SET NULL``).
-* ``after_commit`` queues one ``rebuild_entity_links`` task for everything the
+* ``after_commit`` of the outermost transaction (not a released savepoint)
+  queues one ``rebuild_entity_links`` task for everything the
   transaction touched. A rollback queues nothing, and the task reads the
   committed text, so it never sees a half-written change.
 
@@ -119,6 +120,9 @@ def _after_flush(session: Session, _flush_context: Any) -> None:
 
 @event.listens_for(Session, "after_commit")
 def _after_commit(session: Session) -> None:
+    if session.in_nested_transaction():
+        # A savepoint was released: nothing is committed yet.
+        return
     pending: set[SourceKey] | None = session.info.pop(_PENDING_KEY, None)
     if pending:
         dispatch_entity_links(pending)

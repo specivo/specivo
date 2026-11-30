@@ -82,10 +82,10 @@ Other Hermes events are accepted and ignored. Sessions created this way show **W
 type and `hermes-agent` as their client. Hermes events that carry no session id (some approvals in
 gateway mode) are ignored.
 
-Events appear on a project's **Agent sessions** page when the session works on an issue of that
-project: when the agent tells Specivo, over MCP, which Hermes session it is in and which issue it is
-working on, the Hermes session takes that issue. Events of a session on no issue are kept in the
-security audit log only.
+Events appear on a project's **Agent sessions** page when the session is linked to an issue of that
+project: when the agent tells Specivo, over MCP, which Hermes session it is in and marks the issue it is
+working on, or when the reporter sends usage for that Hermes session on an issue. Events of a session
+linked to no issue are kept in the security audit log only.
 
 On the issue itself, the [Agents tab](capabilities.md#the-agents-tab-on-an-issue) shows each Hermes
 run as one block: its tool calls, the approvals it asked for and how they were answered, its

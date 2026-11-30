@@ -5,7 +5,7 @@ description: Specivo's default issue statuses and their categories, the typical 
 # Statuses & workflow
 
 An issue's **status** says where it sits in its lifecycle. Specivo ships with a set of sensible
-defaults, and each status belongs to a **category** that drives the board columns and reports.
+defaults, and each status belongs to a **category** that drives reports and groups statuses.
 
 ![The issues board](../../assets/img/issues-board.webp)
 
@@ -35,9 +35,9 @@ when it won't be done at all.
 
 ## How status drives the board
 
-The board view shows columns by status category, so an issue moves across the board as its status
-changes: from the backlog column, into the active column when you start, and into done/closed when you
-finish. See [Finding issues](finding.md) for the board and list views, and
+The board has one lane for each status, so an issue moves across the board as its status changes: from
+**New**, into **In Progress** when you start, and into **Resolved** or **Closed** when you finish. You can
+also drag a card to another lane to change its status. See [Working with the board](board.md), and
 [Sprints](../projects/sprints.md) for the sprint board.
 
 ## Customizing the workflow

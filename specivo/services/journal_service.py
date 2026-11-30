@@ -4,23 +4,32 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import Select, and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import aliased, joinedload, selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
-from specivo.models.journal import ATTACHMENT_DETAIL, SPRINT_DETAIL, SPRINT_EVENTS, Journal, JournalDetail
+from specivo.models.journal import (
+    ATTACHMENT_DETAIL,
+    FIELD_DETAILS,
+    SPRINT_DETAIL,
+    SPRINT_EVENTS,
+    Journal,
+    JournalDetail,
+)
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
+from specivo.services import domain_events
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission, check_permission
-from specivo.services.webhook_events import emit_issue_commented
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +99,53 @@ def _truncate_for_storage(value: str | None) -> str | None:
     return value[: _STRUCTURED_VALUE_MAX_CHARS - 3] + "..."
 
 
+def comment_clause() -> ColumnElement[bool]:
+    """SQL condition on ``Journal`` for an entry that is a comment.
+
+    A comment has a non-blank ``notes`` body, or files attached to it (a
+    comment may consist of files alone). An entry recording only field
+    changes is not one.
+    """
+    from specivo.models.attachment import Attachment
+
+    has_files = (
+        select(Attachment.id)
+        .where(Attachment.container_type == "Journal", Attachment.container_id == Journal.id)
+        .exists()
+    )
+    return or_(and_(Journal.notes.is_not(None), func.length(func.trim(Journal.notes)) > 0), has_files)
+
+
+class JournalPage(NamedTuple):
+    """One page of an issue's activity feed (see ``JournalService.page_for_issue``)."""
+
+    journals: list[Journal]
+    total: int
+    page: int
+    total_pages: int
+    newest_at: datetime | None
+    newest_id: int | None = None
+
+
+class IssueLiveState(NamedTuple):
+    """What changed on an issue since a reader's page was rendered (see ``JournalService.live_state``)."""
+
+    lock_version: int
+    newest_journal_id: int | None
+    new_journal_ids: list[int]
+    new_journals: int
+    fields_changed: bool
+
+
+# At most this many new journal ids in a live state; ``new_journals`` still counts them all.
+LIVE_STATE_MAX_IDS = 100
+
+
+def _pages(total: int, per_page: int) -> int:
+    """How many pages of *per_page* a feed of *total* entries fills (at least one)."""
+    return max(1, (total + per_page - 1) // per_page)
+
+
 class JournalService:
     """Service layer for creating and listing journals."""
 
@@ -105,6 +161,10 @@ class JournalService:
             text("SELECT pg_advisory_xact_lock(:issue_id)"),
             {"issue_id": issue_id},
         )
+
+    async def lock_issue(self, session: AsyncSession, issue_id: int) -> None:
+        """Take the per-issue journal lock (see :meth:`_lock_issue`) for a caller outside this service."""
+        await self._lock_issue(session, issue_id)
 
     async def _next_sequence(self, session: AsyncSession, issue_id: int) -> int:
         """Return the next sequence number for this issue's journals.
@@ -131,7 +191,27 @@ class JournalService:
         notes: str | None = None,
         api_key_id: int | None = None,
     ) -> Journal | None:
+        """Diff old vs new issue attributes and create a journal entry; see :meth:`record_change_with_details`."""
+        journal, _details = await self.record_change_with_details(
+            session, issue, user, old_attrs, new_attrs, notes, api_key_id
+        )
+        return journal
+
+    async def record_change_with_details(
+        self,
+        session: AsyncSession,
+        issue: Issue,
+        user: User,
+        old_attrs: dict,
+        new_attrs: dict,
+        notes: str | None = None,
+        api_key_id: int | None = None,
+    ) -> tuple[Journal | None, tuple[tuple[str, str, str | None, str | None], ...]]:
         """Diff old vs new issue attributes and create a journal entry.
+
+        Also returns the details written, as ``(property, prop_key, old, new)``
+        in the order they were added, so a caller (the domain events) need
+        not read them back.
 
         Creates ``JournalDetail`` rows for each field that changed.
         For description changes, stores the FULL old and new text (not a diff).
@@ -160,7 +240,7 @@ class JournalService:
                 details.append(("attr", prop_key, _truncate_for_storage(old_str), _truncate_for_storage(new_str)))
 
         if not details and not notes:
-            return None
+            return None, ()
 
         sequence = await self._next_sequence(session, issue.id)
 
@@ -195,7 +275,7 @@ class JournalService:
             len(details),
             notes,
         )
-        return journal
+        return journal, tuple(details)
 
     async def record_relation_change(
         self,
@@ -248,6 +328,7 @@ class JournalService:
             relation_type,
             other_issue_key,
         )
+        await domain_events.issue_history_added(session, issue, journal, user, "relation")
         return journal
 
     async def record_attachment_added(
@@ -288,6 +369,7 @@ class JournalService:
                 new_value=filename,
             )
         )
+        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL)
         return journal
 
     async def upload_journal(self, session: AsyncSession, issue: Issue, user: User, journal_id: int) -> Journal | None:
@@ -324,24 +406,26 @@ class JournalService:
         user: User,
         attachment_id: int,
         filename: str,
+        journal: Journal | None = None,
     ) -> Journal:
-        """Record that a file was removed from *issue*.
+        """Record that a file was removed from *issue* (or one of its comments), in *journal* or a new one.
 
         The attachment row goes with the file, so the detail keeps the file
         name (``old_value``) for history to show; ``prop_key`` keeps the id.
+        Pass *journal* to record several changes saved together in one entry.
         """
-        sequence = await self._next_sequence(session, issue.id)
-        journal = Journal(
-            issue_id=issue.id,
-            wiki_page_id=None,
-            project_id=issue.project_id,
-            user_id=user.id,
-            notes=None,
-            is_private=False,
-            sequence=sequence,
-        )
-        session.add(journal)
-        await session.flush()
+        if journal is None:
+            journal = Journal(
+                issue_id=issue.id,
+                wiki_page_id=None,
+                project_id=issue.project_id,
+                user_id=user.id,
+                notes=None,
+                is_private=False,
+                sequence=await self._next_sequence(session, issue.id),
+            )
+            session.add(journal)
+            await session.flush()
 
         session.add(
             JournalDetail(
@@ -352,6 +436,7 @@ class JournalService:
                 new_value=None,
             )
         )
+        await domain_events.issue_history_added(session, issue, journal, user, ATTACHMENT_DETAIL)
         return journal
 
     async def record_recurring_source(
@@ -491,7 +576,31 @@ class JournalService:
             sequence,
             issue.display_key,
         )
-        await emit_issue_commented(session, issue, journal, user)
+        from specivo.services.mention_service import MentionService  # it imports this module
+
+        # Every caller records the @mentions; the notification writer notifies them.
+        mentions = (
+            []
+            if domain_events.is_suppressed(session)
+            else await MentionService().process_mentions(session, journal, notes, user)
+        )
+        await domain_events.issue_commented(session, issue, journal, user, [m.user_id for m in mentions])
+        return journal
+
+    async def edit_comment(self, session: AsyncSession, journal: Journal, user: User, notes: str) -> Journal:
+        """Replace the text of comment *journal*, marking it edited by *user*.
+
+        The caller checks the right to edit it. Unchanged text leaves the
+        comment as it was, so saving only file changes does not mark the text
+        edited.
+        """
+        check_markdown_length(notes, "notes")
+        if (journal.notes or "") == notes:
+            return journal
+        journal.notes = notes
+        journal.edited_at = utcnow()
+        journal.edited_by_id = user.id
+        await session.flush()
         return journal
 
     async def can_view_private_notes(self, session: AsyncSession, user: User, project_id: int) -> bool:
@@ -589,15 +698,14 @@ class JournalService:
         return journal
 
     async def count_comments(self, session: AsyncSession, issue_id: int) -> int:
-        """Count journals for an issue that have a non-empty ``notes`` body.
+        """Count the comments of an issue (see :func:`comment_clause`).
 
-        Pure field-change journals (``notes`` NULL or empty) are excluded —
-        only real user comments are counted.
+        Pure field-change journals are excluded — only real user comments,
+        with text or with files, are counted.
         """
         stmt = select(func.count(Journal.id)).where(
             Journal.issue_id == issue_id,
-            Journal.notes.is_not(None),
-            func.length(func.trim(Journal.notes)) > 0,
+            comment_clause(),
             Journal.is_private.is_(False),
         )
         result = await session.execute(stmt)
@@ -614,8 +722,8 @@ class JournalService:
     ) -> tuple[list[Journal], int]:
         """Return a page of comment journals for an issue plus total count.
 
-        Filters to journals with a non-empty ``notes`` body (real comments,
-        not pure field-change entries), or with *include_changes* to every
+        Filters to comments (:func:`comment_clause`: a non-empty ``notes``
+        body or files attached, not pure field-change entries), or with *include_changes* to every
         entry that is not private, field changes included. Eagerly loads the
         author, and the field changes with *include_changes*.
 
@@ -626,7 +734,7 @@ class JournalService:
 
         base_where: tuple[Any, ...] = (Journal.issue_id == issue_id, Journal.is_private.is_(False))
         if not include_changes:
-            base_where += (Journal.notes.is_not(None), func.length(func.trim(Journal.notes)) > 0)
+            base_where += (comment_clause(),)
 
         total_stmt = select(func.count(Journal.id)).where(*base_where)
         total = int((await session.execute(total_stmt)).scalar_one())
@@ -642,6 +750,168 @@ class JournalService:
         )
         result = await session.execute(stmt)
         return list(result.scalars().all()), total
+
+    @staticmethod
+    def _issue_journals_stmt(issue_id: int, include_private: bool, own_private_of: int | None) -> Select:
+        """Journals of *issue_id* the reader may see, with their authors and details (see ``list_for_issue``)."""
+        stmt = (
+            select(Journal)
+            .where(Journal.issue_id == issue_id)
+            .options(
+                joinedload(Journal.user),
+                joinedload(Journal.resolved_by),
+                selectinload(Journal.details),
+            )
+        )
+        if not include_private:
+            if own_private_of is not None:
+                stmt = stmt.where(or_(Journal.is_private.is_(False), Journal.user_id == own_private_of))
+            else:
+                stmt = stmt.where(Journal.is_private.is_(False))
+        return stmt
+
+    async def page_for_issue(
+        self,
+        session: AsyncSession,
+        issue_id: int,
+        *,
+        per_page: int,
+        page: int | None = None,
+        include_private: bool = False,
+        own_private_of: int | None = None,
+    ) -> JournalPage:
+        """One page of the issue's activity feed (oldest first), with the total, in one query plus the details.
+
+        The feed is paged from its start, ``per_page`` entries a page, the
+        way ``list_for_issue`` sliced would. Without *page*, or past the
+        end, the last page: read newest first, so the default view costs the
+        same as any other page and never loads the whole history. The total
+        and the newest entry's time come from window functions on the same
+        rows.
+        """
+        base = self._issue_journals_stmt(issue_id, include_private, own_private_of).add_columns(
+            func.count().over().label("total"),
+            func.max(Journal.created_at).over().label("newest"),
+            func.max(Journal.id).over().label("newest_id"),
+        )
+        if page is not None:
+            rows = (
+                await session.execute(
+                    base.order_by(Journal.created_at.asc(), Journal.id.asc())
+                    .offset((page - 1) * per_page)
+                    .limit(per_page)
+                )
+            ).all()
+            if rows:
+                total = int(rows[0].total)
+                return JournalPage(
+                    [row[0] for row in rows], total, page, _pages(total, per_page), rows[0].newest, rows[0].newest_id
+                )
+        rows = (
+            await session.execute(base.order_by(Journal.created_at.desc(), Journal.id.desc()).limit(per_page))
+        ).all()
+        total = int(rows[0].total) if rows else 0
+        pages = _pages(total, per_page)
+        on_last = total - (pages - 1) * per_page
+        journals = [row[0] for row in rows[:on_last]]
+        journals.reverse()
+        return JournalPage(
+            journals,
+            total,
+            pages,
+            pages,
+            rows[0].newest if rows else None,
+            rows[0].newest_id if rows else None,
+        )
+
+    async def live_state(
+        self,
+        session: AsyncSession,
+        issue: Issue,
+        user: User,
+        *,
+        since: int,
+        lock_version: int | None,
+        fields_since: int | None = None,
+    ) -> IssueLiveState:
+        """What changed on *issue* for *user* since their page showed journal *since* and *lock_version*.
+
+        *since* is the newest entry the activity shows (it moves on when the
+        activity is reloaded); *fields_since* the newest entry when the page,
+        with its fields, was rendered (*since* when not given). Field changes
+        are judged from *fields_since*, since reloading the activity does not
+        reload the fields.
+
+        For the issue page's live indicator after a reconnect, when events may
+        have been missed. It reports what those events would have reported,
+        and nothing the page could not show the reader:
+
+        - ``new_journal_ids`` / ``new_journals``: entries newer than *since*
+          that *user* may read (private notes as on the page) and did not
+          write themselves; the ids are capped at :data:`LIVE_STATE_MAX_IDS`.
+        - ``fields_changed``: an entry newer than *fields_since* by someone
+          else changed a field or the description (:data:`FIELD_DETAILS`;
+          not files, relations or sprint events),
+          as ``issue.updated`` reports it to every reader of the issue,
+          private note or not; or the issue's ``lock_version`` is no longer
+          *lock_version* and no field change at all (the reader's own
+          included) is newer than *fields_since*: a change that left no history,
+          such as a parent's dates following its sub-issues.
+        - ``newest_journal_id``: the newest entry *user* may read.
+
+        Only field changes, which every reader of the issue is told about,
+        explain a new ``lock_version`` (comments, files and relations do not
+        touch the issue row). So the answer reveals nothing about entries
+        *user* may not read, whatever *since* and *lock_version* the caller
+        makes up. The caller has checked that *user* may see the issue. Two
+        queries (plus the private notes permission), whatever the history's
+        length.
+        """
+        readable = await self.readable_clause(session, user, issue.project_id)
+        fields_from = since if fields_since is None else fields_since
+
+        def field_changes(by_others: bool) -> Any:
+            # Its own alias: a subquery on Journal itself would be correlated to the outer rows.
+            entry = aliased(Journal)
+            stmt = (
+                select(JournalDetail.id)
+                .join(entry, entry.id == JournalDetail.journal_id)
+                .where(
+                    entry.issue_id == issue.id,
+                    entry.id > fields_from,
+                    JournalDetail.property.in_(FIELD_DETAILS),
+                )
+            )
+            if by_others:
+                stmt = stmt.where(entry.user_id != user.id)
+            return stmt.exists()
+
+        summary = (
+            await session.execute(
+                select(
+                    select(func.max(Journal.id)).where(Journal.issue_id == issue.id, readable).scalar_subquery(),
+                    field_changes(by_others=True),
+                    field_changes(by_others=False),
+                )
+            )
+        ).one()
+        newest_id, by_others, any_field_change = summary
+        rows = (
+            await session.execute(
+                select(Journal.id, func.count().over().label("total"))
+                .where(Journal.issue_id == issue.id, Journal.id > since, Journal.user_id != user.id, readable)
+                .order_by(Journal.id.asc())
+                .limit(LIVE_STATE_MAX_IDS)
+            )
+        ).all()
+        unexplained = lock_version is not None and lock_version != issue.lock_version and not any_field_change
+        return IssueLiveState(
+            lock_version=issue.lock_version,
+            newest_journal_id=newest_id,
+            new_journal_ids=[row.id for row in rows],
+            new_journals=int(rows[0].total) if rows else 0,
+            fields_changed=bool(by_others) or unexplained,
+        )
 
     async def list_for_issue(
         self,
@@ -660,27 +930,11 @@ class JournalService:
         same server-side timestamp) are broken by id, so the order — and the
         activity pages sliced from it — is deterministic.
 
-        Eagerly loads ``user`` and ``details`` relationships.
+        Eagerly loads ``user`` and ``details`` relationships (authors joined
+        into the main SELECT, details in one more query).
         """
-        stmt = (
-            select(Journal)
-            .where(Journal.issue_id == issue_id)
-            .options(
-                # joinedload collapses 1:1 author load into the main SELECT
-                # (saves one round-trip vs. selectinload).
-                joinedload(Journal.user),
-                joinedload(Journal.resolved_by),
-                # details is a collection — keep as selectinload (one extra query).
-                selectinload(Journal.details),
-            )
-            .order_by(Journal.created_at.asc(), Journal.id.asc())
+        stmt = self._issue_journals_stmt(issue_id, include_private, own_private_of).order_by(
+            Journal.created_at.asc(), Journal.id.asc()
         )
-
-        if not include_private:
-            if own_private_of is not None:
-                stmt = stmt.where(or_(Journal.is_private.is_(False), Journal.user_id == own_private_of))
-            else:
-                stmt = stmt.where(Journal.is_private.is_(False))
-
         result = await session.execute(stmt)
         return list(result.scalars().all())

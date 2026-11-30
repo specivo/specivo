@@ -43,15 +43,22 @@
 
    name      query parameter, e.g. "assigned_to_id"
    label     accessible name of the field, e.g. "Assignee"
-   kind      "user" | "tag" | "version" | "model"
+   kind      "user" | "tag" | "version" | "model" | "project" (GET /api/v1/projects/?q=, the key is the value)
    chip      None, or {value, label, clear_url, [login, display_name, avatar_url, avatar_color], [color]}
    specials  fixed options listed first: [{value, label, [user]}]
    text_name when set, the text field is submitted under this name too, so the
              field works without JS: the server reads it (e.g. a login) when
              no suggestion was picked
    input_id  id of the text field, for a visible <label for>
+   text_value the text field's starting text (e.g. what was typed and matched nothing)
+   described_by id of an element describing the field (e.g. that message)
+   scope_field  name of another field of the same form whose value is sent
+                with each search (suggestions follow it)
+   scope_param  the query parameter scope_field is sent as (default "project")
+   value_key    kind "user": the user field submitted (default "id"; "login"
+                keeps readable logins in the URL)
 #}
-{% macro filter_combobox(name, label, placeholder, endpoint, kind, chip=none, specials=[], project_key='', text_name='', input_id='') %}
+{% macro filter_combobox(name, label, placeholder, endpoint, kind, chip=none, specials=[], project_key='', text_name='', input_id='', text_value='', described_by='', scope_field='', scope_param='', value_key='') %}
 {% set list_id = "sp-filter-" ~ name ~ "-list" %}
 {% if chip %}
 <span class="sp-filter-chip" data-filter-chip="{{ name }}">
@@ -76,10 +83,14 @@
        kind: {{ kind | tojson }},
        listId: {{ list_id | tojson }},
        specials: {{ specials | tojson }},
-       projectKey: {{ project_key | tojson }}
+       projectKey: {{ project_key | tojson }}{% if text_value %},
+       value: {{ text_value | tojson }}{% endif %}{% if scope_field %},
+       scopeField: {{ scope_field | tojson }},
+       scopeParam: {{ (scope_param or 'project') | tojson }}{% endif %}{% if value_key %},
+       valueKey: {{ value_key | tojson }}{% endif %}
      })'>
   <input type="text"
-         {% if text_name %}name="{{ text_name }}" {% endif %}{% if input_id %}id="{{ input_id }}" {% endif %}class="filter-select sp-filter-combo-input"
+         {% if text_name %}name="{{ text_name }}" {% endif %}{% if input_id %}id="{{ input_id }}" {% endif %}{% if text_value %}value="{{ text_value }}" {% endif %}{% if described_by %}aria-describedby="{{ described_by }}" aria-invalid="true" {% endif %}class="filter-select sp-filter-combo-input"
          role="combobox"
          aria-autocomplete="list"
          aria-haspopup="listbox"
@@ -120,14 +131,18 @@
    value        the field's current value
    input_class  class of the text input: "filter-input" in filter rows,
                 "form-input" in a stacked form
+   kind         "issue", or "project" for a project key field (GET
+                /api/v1/projects/?q=: the name is shown, the key filled in)
+   required     whether the field must be filled before the form submits
+   described_by id of an error message for the field: marks it invalid too
 #}
-{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input') %}
+{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false, described_by='') %}
 {% set list_id = "sp-issue-" ~ input_id ~ "-list" %}
 <div class="sp-filter-combo sp-issue-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
      data-issue-combo="{{ name }}"
      x-data='filterCombobox({
        endpoint: {{ endpoint | tojson }},
-       kind: "issue",
+       kind: {{ kind | tojson }},
        listId: {{ list_id | tojson }},
        freeText: true,
        value: {{ value | tojson }},
@@ -147,6 +162,53 @@
          placeholder="{{ placeholder }}"
          maxlength="{{ maxlength }}"
          value="{{ value }}"
+         {% if required %}required {% endif %}{% if described_by %}aria-describedby="{{ described_by }}" aria-invalid="true" {% endif %}autocomplete="off"
+         spellcheck="false"
+         {% if testid %}data-testid="{{ testid }}"{% endif %}
+         x-model="query"
+         @focus="onFocus()"
+         @blur="onBlur()"
+         @keydown.down.prevent="moveDown()"
+         @keydown.up.prevent="moveUp()"
+         @keydown.enter="onEnter($event)"
+         @keydown.escape.prevent="onEscape()">
+  {{ _combo_menu(list_id, label) }}
+</div>
+{% endmacro %}
+
+{# --- Picker that adds to a list (filterCombobox with pickEvent) ---
+   A field whose suggestions are added to a list an enclosing Alpine component
+   keeps (e.g. the projects with notification overrides). Picking one
+   dispatches `event` with {value, label, secondary}, clears the field and
+   never submits the form. The field has no name, so it sends nothing.
+
+   input_id     id of the text input, for the <label for>
+   label        accessible name of the suggestion list
+   endpoint     search URL (see filterCombobox)
+   kind         row shape, e.g. "project"
+   event        name of the event dispatched on a pick
+   input_class  "form-input" in a stacked form, "filter-input" in a filter row
+#}
+{% macro pick_combobox(input_id, label, placeholder, endpoint, kind, event, input_class='form-input', testid='') %}
+{% set list_id = "sp-pick-" ~ input_id ~ "-list" %}
+<div class="sp-filter-combo sp-pick-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
+     x-data='filterCombobox({
+       endpoint: {{ endpoint | tojson }},
+       kind: {{ kind | tojson }},
+       listId: {{ list_id | tojson }},
+       pickEvent: {{ event | tojson }}
+     })'>
+  <input type="text"
+         id="{{ input_id }}"
+         class="{{ input_class }} sp-filter-combo-input"
+         role="combobox"
+         aria-autocomplete="list"
+         aria-haspopup="listbox"
+         aria-expanded="false"
+         :aria-expanded="expanded()"
+         aria-controls="{{ list_id }}"
+         :aria-activedescendant="activeId()"
+         placeholder="{{ placeholder }}"
          autocomplete="off"
          spellcheck="false"
          {% if testid %}data-testid="{{ testid }}"{% endif %}

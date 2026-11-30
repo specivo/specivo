@@ -86,22 +86,31 @@
   position: relative;
   width: 34px; height: 34px;
   display: flex; align-items: center; justify-content: center;
+  padding: 0;
+  border: none;
   border-radius: var(--sp-border-radius);
+  background: transparent;
   cursor: pointer;
   color: #e8e4f0;
 }
 .header-icon-btn:hover { background: rgba(255, 255, 255, 0.06); }
+.header-icon-btn:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
 .header-icon-btn svg { width: 18px; height: 18px; }
-.header-icon-btn .notif-badge {
-  position: absolute; top: 4px; right: 4px;
-  width: 16px; height: 16px;
+/* The bell's unread badge: a pill, so "99+" fits. */
+.sp-notif-badge {
+  position: absolute; top: 2px; right: 0;
+  min-width: 16px; height: 16px;
+  padding: 0 4px;
   background: var(--sp-danger);
   color: white;
   font-size: 10px;
   font-weight: 600;
-  border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
+  line-height: 16px;
+  text-align: center;
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px var(--sp-bg-header);
 }
+.sp-notif-badge[hidden] { display: none; }
 .header-user {
   display: flex;
   align-items: center;
@@ -168,27 +177,108 @@ button.user-dropdown-item { width: 100%; border: none; background: none; font-fa
 .sp-timer-error { margin-top: var(--sp-space-sm); font-size: var(--sp-font-size-xs); color: var(--sp-danger); }
 
 /* ============================================================
-   NOTIFICATION DROPDOWN
+   NOTIFICATIONS: the bell's popup and the notification item
+
+   The item (.sp-notif-item, macro pages/notifications/_item.html) is
+   shared with the notifications page: the rules below without
+   .sp-notif-item-compact are the common base, the -compact ones are the
+   popup's form. Kind colours are the --sp-notif-* tokens (tokens.css).
    ============================================================ */
-.notif-dropdown { width: 380px; padding: 0; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg); box-shadow: var(--sp-shadow-lg); background: var(--sp-bg-surface); overflow: hidden; margin-top: 8px !important; }
-.notif-header { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-space-md) var(--sp-space-lg); border-bottom: 1px solid var(--sp-border); }
-.notif-title { font-weight: 600; font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); }
-.notif-mark-all { background: none; border: none; font-family: var(--sp-font-body); font-size: var(--sp-font-size-xs); color: var(--sp-accent); cursor: pointer; font-weight: 500; padding: 0; }
-.notif-mark-all:hover { text-decoration: underline; }
-.notif-list { max-height: 360px; overflow-y: auto; }
-.notif-item { display: flex; gap: var(--sp-space-md); padding: var(--sp-space-md) var(--sp-space-lg); border-bottom: 1px solid var(--sp-border); transition: background 0.15s; cursor: pointer; align-items: flex-start; position: relative; }
-.notif-item:last-child { border-bottom: none; }
-.notif-item:hover { background: var(--sp-bg-input); }
-.notif-item.unread { background: rgba(196, 154, 60, 0.04); }
-.notif-item.unread::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--sp-accent); }
-.notif-body { flex: 1; min-width: 0; }
-.notif-text { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); line-height: 1.4; }
-.notif-text strong { color: var(--sp-text-primary); font-weight: 600; }
-.notif-text a { color: var(--sp-text-link); font-weight: 500; }
-.notif-text code, .notif-meta code { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); background: var(--sp-bg-input); padding: 1px 4px; border-radius: 3px; }
-.notif-meta { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-top: 2px; }
-.notif-footer { padding: var(--sp-space-md) var(--sp-space-lg); border-top: 1px solid var(--sp-border); text-align: center; }
-.notif-footer a { font-size: var(--sp-font-size-sm); color: var(--sp-accent); font-weight: 500; }
+.sp-notif-dropdown {
+  width: 400px;
+  max-width: calc(100vw - 16px);
+  padding: 0;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-border-radius-lg);
+  box-shadow: var(--sp-shadow-lg);
+  background: var(--sp-bg-surface);
+  overflow: hidden;
+  margin-top: 8px !important;
+}
+.sp-notif-popup-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-space-md); padding: var(--sp-space-md) var(--sp-space-lg); border-bottom: 1px solid var(--sp-border); }
+.sp-notif-popup-title { margin: 0; font-family: var(--sp-font-body); font-weight: 600; font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); }
+.sp-notif-mark-all { background: none; border: none; border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-xs); color: var(--sp-text-link); cursor: pointer; font-weight: 500; padding: 2px 4px; }
+.sp-notif-mark-all:hover { text-decoration: underline; }
+.sp-notif-mark-all:disabled { opacity: 0.6; cursor: default; }
+.sp-notif-mark-all:focus-visible,
+.sp-notif-link:focus-visible,
+.sp-notif-popup-footer a:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-notif-status,
+.sp-notif-error { margin: 0; padding: var(--sp-space-lg); font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); text-align: center; }
+.sp-notif-error { color: var(--sp-danger); }
+.sp-notif-popup-body .sp-notif-list-compact { max-height: min(440px, 65vh); overflow-y: auto; }
+.sp-notif-empty { margin: 0; padding: var(--sp-space-xl) var(--sp-space-lg); text-align: center; color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); }
+.sp-notif-popup-footer { padding: var(--sp-space-md) var(--sp-space-lg); border-top: 1px solid var(--sp-border); text-align: center; }
+.sp-notif-popup-footer a { font-size: var(--sp-font-size-sm); color: var(--sp-text-link); font-weight: 500; }
+
+/* The item: kind marker, actors, text, actions. */
+.sp-notif-list { list-style: none; margin: 0; padding: 0; }
+.sp-notif-item {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-space-sm) var(--sp-space-md);
+  padding: var(--sp-space-md) var(--sp-space-lg);
+  border-bottom: 1px solid var(--sp-border);
+  position: relative;
+  --sp-notif-color: var(--sp-notif-system);
+}
+.sp-notif-item:last-child { border-bottom: none; }
+.sp-notif-item:hover { background: var(--sp-bg-hover, var(--sp-bg-input)); }
+.sp-notif-item.sp-notif-unread { background: var(--sp-accent-subtle); }
+.sp-notif-item.sp-notif-unread::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--sp-accent); }
+
+/* Kind marker (the item's kind class sets --sp-notif-color): shape (icon) first, colour second. Direct kinds (mention,
+   assignment) are filled, the others outlined, so the two levels differ in
+   greyscale too. */
+.sp-notif-kind {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--sp-notif-color);
+  color: var(--sp-notif-color);
+  background: var(--sp-bg-surface);
+  flex-shrink: 0;
+}
+.sp-notif-kind-icon { width: 15px; height: 15px; }
+.sp-notif-direct .sp-notif-kind { background: var(--sp-notif-color); color: #fff; }
+.sp-notif-kind-mention { --sp-notif-color: var(--sp-notif-mention); }
+.sp-notif-kind-assignment { --sp-notif-color: var(--sp-notif-assignment); }
+.sp-notif-kind-comment { --sp-notif-color: var(--sp-notif-comment); }
+.sp-notif-kind-status-change { --sp-notif-color: var(--sp-notif-status); }
+.sp-notif-kind-issue-change { --sp-notif-color: var(--sp-notif-change); }
+.sp-notif-kind-system { --sp-notif-color: var(--sp-notif-system); }
+/* The marker's label is hidden text in the compact form. */
+.sp-notif-item-compact .sp-notif-kind-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+.sp-notif-actors { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; max-width: 64px; }
+.sp-notif-actors .avatar-sm { width: 24px; height: 24px; box-shadow: 0 0 0 2px var(--sp-bg-surface); }
+.sp-notif-actors .avatar-sm + .avatar-sm { margin-left: -10px; }
+.sp-notif-agent-tag { display: inline-block; padding: 0 4px; border-radius: 4px; background: var(--sp-bg-input); color: var(--sp-text-secondary); font-size: 10px; font-weight: 600; line-height: 16px; white-space: nowrap; }
+
+.sp-notif-body { min-width: 0; }
+.sp-notif-sentence { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); line-height: 1.4; overflow-wrap: anywhere; }
+.sp-notif-unread .sp-notif-sentence { color: var(--sp-text-primary); font-weight: 600; }
+.sp-notif-link { color: inherit; text-decoration: none; }
+.sp-notif-link:hover { color: var(--sp-text-link); text-decoration: underline; }
+.sp-notif-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--sp-accent); vertical-align: 1px; }
+.sp-notif-subject { margin-top: 2px; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-notif-ref { font-family: var(--sp-font-mono); color: var(--sp-text-muted); }
+.sp-notif-meta { display: flex; flex-wrap: wrap; gap: 0 var(--sp-space-sm); margin-top: 2px; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+.sp-notif-meta > * + *::before { content: '\00B7'; margin-right: var(--sp-space-sm); }
+.sp-notif-actions { display: flex; align-items: center; gap: var(--sp-space-xs); }
+.sp-notif-item-compact .sp-notif-action { white-space: nowrap; }
+.sp-notif-inaccessible .sp-notif-sentence { color: var(--sp-text-muted); font-style: italic; }
+
+/* Phones: the actors give their width to the text. */
+@media (max-width: 480px) {
+  .sp-notif-item { grid-template-columns: auto minmax(0, 1fr) auto; padding: var(--sp-space-md); }
+  .sp-notif-item-compact .sp-notif-actors { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-notif-item { transition: none; }
+}
 
 /* ============================================================
    MODAL FORM ELEMENTS
@@ -198,5 +288,3 @@ button.user-dropdown-item { width: 100%; border: none; background: none; font-fa
 .modal-input:focus { border-color: var(--sp-accent); box-shadow: 0 0 0 3px rgba(196, 154, 60, 0.2); }
 textarea.modal-input { font-family: var(--sp-font-body); }
 
-.notif-avatar { flex-shrink: 0; }
-.notif-avatar > .avatar-sm { width: 28px; height: 28px; font-size: 10px; }

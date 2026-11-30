@@ -18,6 +18,7 @@ from specivo.core.ai_pricing import (
     is_gateway_provider,
     is_long_context_request,
     model_name_variants,
+    model_owner,
     normalize_model_name,
     normalize_provider,
     price_usage,
@@ -317,6 +318,11 @@ def test_token_counts_from_a_mapping() -> None:
         ("openrouter/nousresearch/hermes-4-405b", ("nous", "hermes-4-405b")),
         ("openrouter/anthropic/claude-sonnet-4.6", ("anthropic", "claude-sonnet-4.6")),
         ("vertex_ai/lab-model-7", ("gemini", "lab-model-7")),
+        ("opencode-go/deepseek-v4-pro", (None, "deepseek-v4-pro")),
+        ("opencode/lab-model-8", (None, "lab-model-8")),
+        ("OpenCode-Go/anthropic/lab-model-9", ("anthropic", "lab-model-9")),
+        # Only known routers are stripped, never any segment before a slash.
+        ("opencode-max/lab-model-10", (None, "opencode-max/lab-model-10")),
         ("accounts/acme/models/x", (None, "accounts/acme/models/x")),
         ("anthropic/", (None, "anthropic/")),
     ],
@@ -338,6 +344,8 @@ def test_normalize_model_name(raw: str, expected: tuple[str | None, str]) -> Non
         ("NousResearch", "nous"),
         ("nous-portal", "nous"),
         ("openai-codex", "openai"),
+        ("opencode", "opencode"),
+        ("OpenCode-Go", "opencode-go"),
         ("vertex", "gemini"),
         ("vertex_ai", "gemini"),
         ("vertexai", "gemini"),
@@ -370,6 +378,7 @@ def test_normalize_provider(raw: str | None, expected: str | None) -> None:
             ("qwen3.6-plus:nitro", "qwen3-6-plus:nitro", "qwen3.6-plus", "qwen3-6-plus"),
         ),
         ("nousresearch/hermes-4-405b", ("hermes-4-405b", "hermes-4.405b")),
+        ("opencode-go/deepseek-v4-pro", ("deepseek-v4-pro",)),
         ("gpt-5", ("gpt-5",)),
         # "-fast" is a different price, never stripped.
         ("claude-opus-4-1-fast", ("claude-opus-4-1-fast", "claude-opus-4.1-fast")),
@@ -392,7 +401,27 @@ def test_dotted_and_dashed_spellings_share_a_variant() -> None:
 @pytest.mark.parametrize(
     ("provider", "expected"),
     [("openrouter", True), ("OpenRouter", True), ("litellm", True), ("nous-portal", True), ("nous", True)]
+    + [("opencode", True), ("opencode-go", True), ("OpenCode-Go", True)]
     + [("anthropic", False), ("openai-codex", False), ("custom", False), ("", False), (None, False)],
 )
 def test_gateway_providers(provider: str | None, expected: bool) -> None:
     assert is_gateway_provider(provider) is expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("deepseek-v4-pro", "deepseek"),
+        ("Mistral-Large-3", "mistral"),
+        ("qwen-max", "dashscope"),
+        ("gemini-2.5-pro", "gemini"),
+        # No dash, an unknown first word, or a router: no owner.
+        ("deepseek", None),
+        ("claude-sonnet-4-6", None),
+        ("glm-5", None),
+        ("openrouter-auto", None),
+        ("", None),
+    ],
+)
+def test_model_owner(name: str, expected: str | None) -> None:
+    assert model_owner(name) == expected

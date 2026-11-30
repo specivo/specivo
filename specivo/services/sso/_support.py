@@ -52,7 +52,7 @@ def parse_json_object(content: bytes) -> dict[str, Any] | None:
     """The body as a JSON object, or ``None`` when it is not one."""
     try:
         value = json.loads(content)
-    except (ValueError, UnicodeDecodeError, RecursionError):
+    except ValueError, UnicodeDecodeError, RecursionError:
         return None
     return value if isinstance(value, dict) else None
 

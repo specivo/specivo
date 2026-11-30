@@ -19,7 +19,6 @@ scan:
   skip-files:
     # Local environment files are gitignored and hold real local secrets.
     - .env
-    - .env.local
 
 
 # Accepted findings go in .trivyignore (Trivy's default, read when present),

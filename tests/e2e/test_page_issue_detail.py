@@ -6,6 +6,8 @@ and attachments tab visibility.
 
 from __future__ import annotations
 
+from datetime import date
+
 import httpx
 import pytest
 from playwright.sync_api import Page, expect
@@ -138,3 +140,49 @@ def test_attachments_tab(admin_page: Page, issue_ref: str) -> None:
     detail.expect_loaded()
     expect(detail.attachments_tab).to_be_visible()
     detail.attachments_tab.click()
+
+
+def test_time_tab_loads_its_entries_when_opened(admin_page: Page, api_client: httpx.Client) -> None:
+    """The page carries the Time tab's count only; the entries arrive when the tab is opened."""
+    proj = create_project(api_client, prefix="PT")
+    issue = create_issue(api_client, proj["key"], "Time tab issue")
+    activities = api_client.get("/api/v1/time-entries/activities/")
+    assert activities.status_code == 200, activities.text
+    resp = api_client.post(
+        f"/api/v1/projects/{proj['key']}/time-entries/",
+        json={
+            "issue_id": issue["id"],
+            "activity_id": activities.json()[0]["id"],
+            "hours": 1.25,
+            "spent_on": date.today().isoformat(),
+            "comments": "Calibrated the widget",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/issue/{issue['key']}/")
+    tab = admin_page.locator('.activity-tabs-header [data-tab="time"]')
+    expect(tab.locator(".tab-count")).to_have_text("1")
+    entries = admin_page.get_by_test_id("time-tab-entries")
+    expect(entries.get_by_test_id("time-tab-table")).to_have_count(0)
+
+    tab.click()
+    expect(entries.get_by_test_id("time-tab-table")).to_be_visible()
+    expect(entries).to_contain_text("Calibrated the widget")
+    expect(entries).to_contain_text("1.25h")
+    tracker.assert_no_errors()
+
+
+def test_tab_query_parameter_opens_and_loads_the_tab(admin_page: Page, api_client: httpx.Client) -> None:
+    """``?tab=attachments`` opens the tab on load and fetches its content straight away."""
+    proj = create_project(api_client, prefix="PQ")
+    issue = create_issue(api_client, proj["key"], "Deep link issue")
+    admin_page.goto(f"/issue/{issue['key']}/?tab=attachments")
+    panel = admin_page.locator("#issue-attachments-tab")
+    expect(panel).to_be_visible()
+    expect(panel).not_to_contain_text("Loading attachments")
+    # Switching tabs puts the hash in the address and drops the query parameter.
+    admin_page.locator('.activity-tabs-header [data-tab="activity"]').click()
+    expect(panel).to_be_hidden()
+    assert "tab=" not in admin_page.url

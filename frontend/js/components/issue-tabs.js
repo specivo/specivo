@@ -3,8 +3,9 @@
  * Relations, Attachments.
  *
  * A tab can be opened by link: ``#development`` (or any other tab's name)
- * opens it on load and on a hash change, and opening a tab puts its name in
- * the address so the link can be copied. Activity is the default and keeps a
+ * opens it on load and on a hash change, and so does ``?tab=development``
+ * on load; opening a tab puts its name in the address so the link can be
+ * copied. Activity is the default and keeps a
  * bare address. A hash that names no tab here (``#journal-12``, or a tab this
  * reader does not have) is left alone. Opening a tab dispatches
  * ``sp-show-tab-<name>``, which the lazily loaded tabs fetch on.
@@ -22,7 +23,11 @@ export function issueTabs() {
         /* Open *name* and record it in the address. */
         show(name) {
             this._open(name, true);
-            var url = window.location.pathname + window.location.search + (name === 'activity' ? '' : '#' + name);
+            // The hash names the tab from now on; a ``?tab=`` the page was opened with would contradict it.
+            var params = new URLSearchParams(window.location.search);
+            params.delete('tab');
+            var search = params.toString() ? '?' + params.toString() : '';
+            var url = window.location.pathname + search + (name === 'activity' ? '' : '#' + name);
             history.replaceState(history.state, '', url);
         },
 
@@ -41,6 +46,7 @@ export function issueTabs() {
             } catch (_e) {
                 return;
             }
+            if (!name && !ready) name = new URLSearchParams(window.location.search).get('tab') || '';
             if (!this._has(name)) return;
             this._open(name, ready);
             this.$el.scrollIntoView({ block: 'start' });

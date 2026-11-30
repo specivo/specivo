@@ -1,5 +1,10 @@
 import { resolveSchemaFields } from '../lib/metadata-fields';
 
+// A list field shows this many values until "Show all" is pressed.
+export const LIST_LIMIT = 10;
+// The collapsed summary shows this many values of a list, then "+N more".
+export const SUMMARY_LIMIT = 3;
+
 export function issueMetadataPanel(initial) {
         var i18n = Object.assign({
             tagsPlaceholder: 'Type and press Enter...',
@@ -9,7 +14,10 @@ export function issueMetadataPanel(initial) {
             countFields: '%(filled)s/%(total)s fields',
             saving: 'Saving...',
             saveMetadata: 'Save Metadata',
-            saveFailed: 'The metadata could not be saved.'
+            saveFailed: 'The metadata could not be saved.',
+            showAll: 'Show all (%(count)s)',
+            showLess: 'Show less',
+            moreValues: '+%(count)s more'
         }, initial.i18n || {});
 
         // {key: {id: name}}: the people and versions user and version fields hold, named
@@ -25,6 +33,8 @@ export function issueMetadataPanel(initial) {
             saving: false,
             // The server's reason for refusing the last save; the panel stays editable.
             error: '',
+            // {key: true} for the list fields showing every value.
+            showAll: {},
             fields: resolved.fields,
             schemaNames: resolved.schemaNames,
             metadata: metadataObj,
@@ -56,6 +66,39 @@ export function issueMetadataPanel(initial) {
                 return name !== undefined ? name : String(value);
             },
 
+            /** True when the list in *key* is longer than the limit (it gets a Show all button). */
+            isLong(key) {
+                var v = this.metadata[key];
+                return Array.isArray(v) && v.length > LIST_LIMIT;
+            },
+
+            /** True when the list in *key* is cut to the limit right now. */
+            isTruncated(key) {
+                return this.isLong(key) && !this.showAll[key];
+            },
+
+            /** The values of the list in *key* to show, each with its index in the full list. */
+            visibleTags(key) {
+                var v = this.metadata[key] || [];
+                var shown = this.isTruncated(key) ? v.slice(0, LIST_LIMIT) : v;
+                return shown.map(function (tag, i) { return { tag: tag, index: i }; });
+            },
+
+            toggleShowAll(key) {
+                this.showAll[key] = !this.showAll[key];
+            },
+
+            showAllLabel(key) {
+                if (this.showAll[key]) return i18n.showLess;
+                return i18n.showAll.replace('%(count)s', (this.metadata[key] || []).length);
+            },
+
+            /** "+N more" in the summary opens the panel with the whole list on show. */
+            expandField(key) {
+                this.showAll[key] = true;
+                this.expanded = true;
+            },
+
             metadataSearchUrl(slug, value, isArray) {
                 return spUrl('/search/?scope=issues&mf=' + encodeURIComponent(slug) +
                     '&mv=' + encodeURIComponent(value) + '&ma=' + (isArray ? '1' : '0'));
@@ -70,10 +113,15 @@ export function issueMetadataPanel(initial) {
                     if (Array.isArray(v) && v.length === 0) continue;
                     var cls = '';
                     var values = [];
+                    var more = 0;
                     if (Array.isArray(v)) {
-                        // Each array element renders as its own clickable tag-link.
+                        // Each array element renders as its own clickable tag-link;
+                        // a long list shows its first few and "+N more" ("+1 more"
+                        // would take the room of the one value it hides).
                         cls = 'sp-ms-tag';
-                        for (var j = 0; j < v.length; j++) {
+                        var n = v.length > SUMMARY_LIMIT + 1 ? SUMMARY_LIMIT : v.length;
+                        more = v.length - n;
+                        for (var j = 0; j < n; j++) {
                             values.push({ text: this.valueText(f.key, v[j]), href: this.metadataSearchUrl(f.key, v[j], true) });
                         }
                     } else if (typeof v === 'boolean') {
@@ -84,7 +132,10 @@ export function issueMetadataPanel(initial) {
                     } else {
                         values.push({ text: this.valueText(f.key, v), href: this.metadataSearchUrl(f.key, v, false) });
                     }
-                    chips.push({ key: f.key, label: f.label, values: values, chipClass: cls });
+                    chips.push({
+                        key: f.key, label: f.label, values: values, chipClass: cls, more: more,
+                        moreLabel: more ? i18n.moreValues.replace('%(count)s', more) : ''
+                    });
                 }
                 return chips;
             },
@@ -94,12 +145,21 @@ export function issueMetadataPanel(initial) {
                 if (!val) return;
                 if (!this.metadata[key]) this.metadata[key] = [];
                 if (this.metadata[key].indexOf(val) === -1) this.metadata[key].push(val);
+                // A new value goes to the end: show the whole list so it is seen.
+                if (this.isLong(key)) this.showAll[key] = true;
                 event.target.value = '';
                 this.dirty = true;
             },
 
             removeLastTag(key, event) {
-                if (event.target.value === '' && this.metadata[key] && this.metadata[key].length > 0) {
+                if (event.target.value !== '') return;
+                // Never remove a value the reader cannot see: the first Backspace
+                // on a cut list shows the whole list instead.
+                if (this.isTruncated(key)) {
+                    this.showAll[key] = true;
+                    return;
+                }
+                if (this.metadata[key] && this.metadata[key].length > 0) {
                     this.metadata[key].pop();
                     this.dirty = true;
                 }

@@ -4,7 +4,7 @@ A second server runs with ``STEALTH_PREFIX=/hidden-ui`` (``e2e_prefixed_server``
 The smoke tests walk the main flows; the crawler signs in as an admin, collects
 every same-origin link of the main pages and follows them. Every link must stay
 under the prefix and none may answer 404, and no asset or API request a page
-makes may fail.
+makes may fail. The live-updates socket connects below the prefix too.
 """
 
 from __future__ import annotations
@@ -58,6 +58,9 @@ def _watch(page: Page) -> _Problems:
             problems.requests.append(f"{response.status} {response.url} (on {page.url})")
 
     def on_failed(request) -> None:
+        # Leaving a page cancels the live updates ticket it was still asking for; that is no fault.
+        if "/api/v1/realtime/ticket/" in request.url and request.failure == "net::ERR_ABORTED":
+            return
         if request.url.startswith(E2E_PREFIXED_ORIGIN):
             problems.requests.append(f"failed {request.url}: {request.failure} (on {page.url})")
 
@@ -150,6 +153,24 @@ def test_main_flows_under_the_prefix(prefixed_admin_page: Page, e2e_prefixed_ser
     wait_for_alpine(page)
     expect(page.locator("h1").first).to_be_visible()
 
+    problems.assert_none()
+
+
+def test_the_live_updates_socket_connects_under_the_prefix(prefixed_admin_page: Page, e2e_prefixed_server: str) -> None:
+    """The socket URL carries the prefix, and the page's CSP (connect-src 'self') lets it through."""
+    page = prefixed_admin_page
+    problems = _watch(page)
+    sockets: list[str] = []
+    page.on("websocket", lambda ws: sockets.append(ws.url))
+
+    page.goto(f"{e2e_prefixed_server}/projects/")
+
+    expect(page.locator("html")).to_have_attribute("data-sp-realtime", "online", timeout=15000)
+    expected = E2E_PREFIXED_ORIGIN.replace("http", "ws", 1) + f"{E2E_STEALTH_PREFIX}/ws/"
+    assert sockets
+    assert set(sockets) == {expected}
+    csp = page.request.get(f"{e2e_prefixed_server}/projects/").headers["content-security-policy"]
+    assert "connect-src 'self'" in csp
     problems.assert_none()
 
 

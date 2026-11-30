@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, time, timedelta
 from typing import Annotated, Any
 from urllib.parse import urlencode
@@ -27,11 +28,13 @@ from specivo.services.security_audit_service import (
     SecurityAuditService,
     events_in,
     is_audit_event,
+    matching_events,
 )
 from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.services.workflow_service import WorkflowService
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
+from specivo.web.pagination import LIST_PAGING, Paging
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 
@@ -199,10 +202,25 @@ async def admin_user_detail(
         "display_name": target_user.display_name,
         "is_admin": target_user.is_admin,
         "is_service_account": target_user.is_service_account,
+        "is_system": target_user.is_system_principal,
         "must_change_password": target_user.must_change_password,
         "status": target_user.status,
         "created_at": target_user.created_at.isoformat() if target_user.created_at else None,
         "last_login_at": target_user.last_login_at.isoformat() if target_user.last_login_at else None,
+        # A link only when there is a timestamp to land on.
+        "last_login_url": (
+            user_audit_link(
+                target_user,
+                target_user.last_login_at,
+                user,
+                # A person's time can come from a password or SSO sign-in or from a key: no category.
+                category=AuditCategory.API_REQUESTS if target_user.is_service_account else None,
+            )
+            if target_user.last_login_at
+            else None
+        ),
+        "last_login_title": _timestamp_title(target_user.last_login_at, user) if target_user.last_login_at else None,
+        "activity_url": user_activity_link(target_user),
         "avatar_color": target_user.preferences.get("avatar_color", "#c49a3c"),
     }
 
@@ -242,6 +260,9 @@ def _account_messages() -> dict[str, str]:
             "activate them again or create new ones."
         ),
         "email_changed": _("Email address changed. A notice went to the old and the new address."),
+        "email_changed_new_only": _(
+            "Email address changed. A notice went to the new address; the old one cannot receive mail."
+        ),
         "works_for_set": _("Saved. The agent's AI usage is now billed through that person's accounts and plans."),
         "works_for_cleared": _("Saved. The agent's AI usage is billed through its own accounts again."),
     }
@@ -256,6 +277,7 @@ def _account_errors() -> dict[str, str]:
         "email_invalid": _("Enter a valid email address."),
         "email_same": _("This is already the user's email address."),
         "email_taken": _("A user with this email already exists"),
+        "email_system": _("This system account is reserved and cannot be changed."),
         "works_for_invalid": _("Choose an active person (not a service account) for the agent to work for."),
     }
 
@@ -320,18 +342,22 @@ async def admin_change_user_email(
     Session-only like the API route: the address receives password reset links.
     """
     from specivo.core.exceptions import AppError, ConflictError
-    from specivo.services.email_change_service import EmailChangeService
+    from specivo.services.anonymous_user_service import AnonymousUserProtectedError
+    from specivo.services.email_change_service import EmailChangeService, can_receive_mail
 
     target = await _target_or_404(db, user_id)
     try:
-        await EmailChangeService().admin_set_email(db, target, email, admin=user)
+        old_email, _new_email = await EmailChangeService().admin_set_email(db, target, email, admin=user)
     except ConflictError:
         return _user_page_redirect(user_id, "email_taken")
+    except AnonymousUserProtectedError:
+        return _user_page_redirect(user_id, "email_system")
     except AppError as exc:
         same = exc.code == "email_change_same_address"
         return _user_page_redirect(user_id, "email_same" if same else "email_invalid")
     await db.commit()
-    return _user_page_redirect(user_id, "email_changed")
+    # A service account often starts with a placeholder address that gets no notice.
+    return _user_page_redirect(user_id, "email_changed" if can_receive_mail(old_email) else "email_changed_new_only")
 
 
 @router.post("/admin/users/{user_id}/works-for/", response_model=None)
@@ -1120,14 +1146,27 @@ def audit_category_labels() -> dict[AuditCategory, str]:
         AuditCategory.PROVISIONING: _("Provisioning"),
         AuditCategory.SESSIONS: _("Sessions"),
         AuditCategory.AI_USAGE: _("AI usage"),
+        AuditCategory.API_REQUESTS: _("API requests"),
     }
+
+
+def _api_route_label(details: dict) -> str | None:
+    """``METHOD /route/template`` of a REST request row, shown in the Resource column."""
+    route = details.get("route")
+    if not isinstance(route, str) or not route:
+        return None
+    method = details.get("method")
+    return f"{method} {route}" if isinstance(method, str) and method else route
 
 
 def _viewer_zone(user: User) -> ZoneInfo:
     try:
         return ZoneInfo(user.timezone or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
+    except ZoneInfoNotFoundError, ValueError:
         return ZoneInfo("UTC")
+
+
+_TIME_OF_DAY = re.compile(r"\d{2}:\d{2}(:\d{2})?")
 
 
 def _parse_day(value: str) -> date | None:
@@ -1137,8 +1176,106 @@ def _parse_day(value: str) -> date | None:
         return None
 
 
+def _parse_time(value: str) -> tuple[time, timedelta] | None:
+    """A time of day (``HH:MM`` or ``HH:MM:SS``) and the span it names, or ``None`` if malformed.
+
+    The span is a minute without seconds and a second with them: To includes it whole.
+    """
+    match = _TIME_OF_DAY.fullmatch(value)
+    if match is None:
+        return None
+    try:
+        at = time.fromisoformat(value)
+    except ValueError:
+        return None
+    return at, timedelta(seconds=1) if match.group(1) else timedelta(minutes=1)
+
+
+def _split_bound(day_text: str, time_text: str) -> tuple[str, str]:
+    """The day and time fields of a bound given as ``date_from=YYYY-MM-DDTHH:MM:SS``."""
+    if "T" in day_text:
+        day_text, _, embedded = day_text.partition("T")
+        return day_text, embedded
+    return day_text, time_text
+
+
+#: The audit log filter parameters, in the order the form and its links list them.
+_AUDIT_FILTER_KEYS = (
+    "category",
+    "event_type",
+    "login",
+    "project",
+    "date_from",
+    "time_from",
+    "date_to",
+    "time_to",
+    "ip",
+)
+
+
+def _audit_query(filters: dict[str, str], paging: Paging, *, without: str = "") -> str:
+    """The query string of the audit log with *filters*, leaving out *without*.
+
+    An empty ``date_from`` is kept: it means "no lower bound", unlike a missing one.
+    """
+    params = {k: filters[k] for k in _AUDIT_FILTER_KEYS if k != without and (filters[k] or k == "date_from")}
+    if paging.per_page != paging.default_per_page:
+        params["per_page"] = str(paging.per_page)
+    return urlencode(params)
+
+
+def user_audit_link(target: User, at: datetime, viewer: User, *, category: AuditCategory | None) -> str:
+    """The audit log link of an account's last sign-in or API call.
+
+    Filtered by the account's login and *category* (none: every event of the account), from an
+    hour before *at* in the viewer's timezone, so the entry is in view when the page opens.
+    Built from ``_AUDIT_FILTER_KEYS`` like every link of the viewer.
+    """
+    # Subtract in UTC, then show in the viewer's zone: a DST change must not shift the hour.
+    start = (at - timedelta(hours=1)).astimezone(_viewer_zone(viewer))
+    filters = dict.fromkeys(_AUDIT_FILTER_KEYS, "") | {
+        "login": target.login,
+        "category": category.value if category is not None else "",
+        "date_from": start.date().isoformat(),
+        "time_from": start.strftime("%H:%M:%S"),
+    }
+    return prefixed("/admin/audit-log/?" + _audit_query(filters, Paging()))
+
+
+def user_activity_link(target: User) -> str:
+    """The dashboard's activity feed narrowed to one account (agents' feed for a service account)."""
+    who = "agents" if target.is_service_account else "all"
+    return prefixed("/?" + urlencode({"who": who, "actor": target.login}) + "#sp-dash-activity")
+
+
+def _timestamp_title(at: datetime, viewer: User) -> str:
+    """Full time of *at* in the viewer's timezone, with the zone name and the UTC time."""
+    zone = _viewer_zone(viewer)
+    local = at.astimezone(zone)
+    utc = at.astimezone(ZoneInfo("UTC"))
+    return f"{local:%Y-%m-%d %H:%M:%S} {zone.key} ({utc:%H:%M:%S} UTC)"
+
+
+@router.get("/admin/audit-log/event-types/")
+async def admin_audit_event_types(
+    user: Annotated[User, Depends(require_admin)],
+    q: str = Query("", max_length=100),
+    category: str = Query("", max_length=50),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+) -> list[dict[str, str]]:
+    """Search the audit event types for the event type filter: ``[{value, category}]``.
+
+    With a known *category* only its types are suggested.
+    """
+    labels = audit_category_labels()
+    chosen = AuditCategory(category) if category in AuditCategory.__members__.values() else None
+    events = matching_events(q, chosen)[offset : offset + limit]
+    return [{"value": event.value, "category": labels[EVENT_CATEGORIES[event]]} for event in events]
+
+
 @router.get("/admin/audit-log/", response_class=HTMLResponse)
-async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913
+async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
     request: Request,
     user: Annotated[User, Depends(require_admin)],
     db: AsyncSession = DB_SESSION,
@@ -1147,35 +1284,54 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913
     login: str = "",
     project: str = "",
     date_from: str | None = None,
+    time_from: str = "",
     date_to: str = "",
+    time_to: str = "",
     ip: str = "",
-    offset: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """Render the security audit log with its filters (a plain GET form).
 
-    Dates are days in the viewer's timezone; ``date_to`` is inclusive.
-    Without ``date_from`` in the query the last 30 days are shown; an empty
-    ``date_from`` (the field cleared) means no lower bound.
+    From and To are a day with an optional time of day (seconds included) in
+    the viewer's timezone, given as ``date_from`` plus ``time_from`` or as one
+    ``date_from=YYYY-MM-DDTHH:MM:SS``. A day alone runs from 00:00:00 (From)
+    to the end of the day (To); a time is exact, and To includes its whole
+    second. Without ``date_from`` in the query the last 30 days are shown; an
+    empty ``date_from`` (the field cleared) means no lower bound.
+
+    ``login`` and ``project`` are the readable login and key, so links stay
+    shareable. A login no user has any more finds the rows that name it; a
+    key no project has any more finds the rows of the projects that had it
+    before they were deleted or renamed.
     """
     from specivo.core.i18n import gettext as _
-    from specivo.models.project import Project
 
     zone = _viewer_zone(user)
     labels = audit_category_labels()
     if date_from is None:
-        date_from = (datetime.now(zone).date() - timedelta(days=AUDIT_LOG_DEFAULT_DAYS)).isoformat()
+        # A From time needs its own date; it never applies to the default day.
+        date_from = (
+            ""
+            if time_from.strip()
+            else (datetime.now(zone).date() - timedelta(days=AUDIT_LOG_DEFAULT_DAYS)).isoformat()
+        )
+    from_day, from_time = _split_bound(date_from.strip(), time_from.strip())
+    to_day, to_time = _split_bound(date_to.strip(), time_to.strip())
     filters = {
         "category": category.strip(),
         "event_type": event_type.strip(),
         "login": login.strip(),
         "project": project.strip(),
-        "date_from": date_from.strip(),
-        "date_to": date_to.strip(),
+        "date_from": from_day,
+        "time_from": from_time,
+        "date_to": to_day,
+        "time_to": to_time,
         "ip": ip.strip(),
     }
 
     errors: list[str] = []
+    field_errors: list[str] = []
+    notices: list[str] = []
     event_types: list[str] | None = None
     if filters["category"]:
         if filters["category"] in AuditCategory.__members__.values():
@@ -1184,46 +1340,110 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913
             errors.append(_("Unknown category."))
     if filters["event_type"] and not is_audit_event(filters["event_type"]):
         errors.append(_("Unknown event type."))
+
     user_id: int | None = None
+    user_ids: list[int] | None = None
+    names_login: str | None = None
+    user_chip: dict[str, Any] | None = None
+    unmatched_login = ""
     if filters["login"]:
-        user_id = await _audit_svc.user_id_for_login(db, filters["login"])
-        if user_id is None:
-            errors.append(_("No user has this login."))
+        person = await _audit_svc.user_for_login(db, filters["login"])
+        if person is not None:
+            user_id = person.id
+            user_chip = {
+                "value": person.login,
+                "label": person.display_name or person.login,
+                "login": person.login,
+                "display_name": person.display_name,
+                "avatar_url": person.avatar_url,
+                "avatar_color": str((person.preferences or {}).get("avatar_color") or ""),
+            }
+        elif await _audit_svc.login_is_named(db, filters["login"]):
+            names_login = filters["login"]
+            user_ids = await _audit_svc.former_user_ids(db, filters["login"])
+            notices.append(_("No user has this login now. Showing the events that name it."))
+            user_chip = {"value": filters["login"], "label": filters["login"]}
+        else:
+            # Shown under the field (unmatched_login), not as a flash message.
+            field_errors.append(_("No user has this login."))
+            unmatched_login = filters["login"]
+        if user_chip is not None:
+            user_chip["clear_url"] = "/admin/audit-log/?" + _audit_query(filters, paging, without="login")
+
     project_id: int | None = None
+    project_ids: list[int] | None = None
+    project_chip: dict[str, Any] | None = None
+    unmatched_project = ""
     if filters["project"]:
-        project_id = await db.scalar(select(Project.id).where(func.upper(Project.key) == filters["project"].upper()))
-        if project_id is None:
-            errors.append(_("No project has this key."))
+        found = await _audit_svc.project_for_key(db, filters["project"])
+        if found is not None:
+            project_id = found.id
+            project_chip = {"value": found.key, "label": f"{found.name} ({found.key})"}
+        else:
+            project_ids = await _audit_svc.former_project_ids(db, filters["project"])
+            if project_ids:
+                notices.append(_("No project has this key now. Showing the events of the project that had it."))
+                project_chip = {"value": filters["project"], "label": filters["project"].upper()}
+            else:
+                field_errors.append(_("No project has this key."))
+                unmatched_project = filters["project"]
+        if project_chip is not None:
+            project_chip["clear_url"] = "/admin/audit-log/?" + _audit_query(filters, paging, without="project")
+
+    event_chip: dict[str, Any] | None = None
+    if filters["event_type"] and is_audit_event(filters["event_type"]):
+        event_chip = {
+            "value": filters["event_type"],
+            "label": filters["event_type"],
+            "clear_url": "/admin/audit-log/?" + _audit_query(filters, paging, without="event_type"),
+        }
+
     after = before = None
+    from_at = _parse_time(filters["time_from"]) if filters["time_from"] else None
+    to_at = _parse_time(filters["time_to"]) if filters["time_to"] else None
+    if filters["time_from"] and from_at is None:
+        errors.append(_("The from time is not a valid time."))
+    if filters["time_to"] and to_at is None:
+        errors.append(_("The to time is not a valid time."))
     if filters["date_from"]:
         day = _parse_day(filters["date_from"])
         if day is None:
             errors.append(_("The from date is not a valid date."))
         else:
-            after = datetime.combine(day, time.min, tzinfo=zone)
+            after = datetime.combine(day, from_at[0] if from_at else time.min, tzinfo=zone)
+    elif filters["time_from"]:
+        errors.append(_("Enter a from date for the from time."))
     if filters["date_to"]:
         day = _parse_day(filters["date_to"])
         if day is None:
             errors.append(_("The to date is not a valid date."))
-        else:
+        elif to_at is None:
             before = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
+        else:
+            # Exclusive end after the whole To second (or minute, without seconds).
+            before = datetime.combine(day, to_at[0], tzinfo=zone) + to_at[1]
+    elif filters["time_to"]:
+        errors.append(_("Enter a to date for the to time."))
     if len(filters["ip"]) > 45:
         errors.append(_("The IP address is too long."))
 
     rows: list[dict[str, Any]] = []
     total = 0
-    if not errors:
+    if not errors and not field_errors:
         items, total = await _audit_svc.list_events(
             db,
             event_type=filters["event_type"] or None,
             event_types=event_types,
             user_id=user_id,
+            user_ids=user_ids,
             project_id=project_id,
+            project_ids=project_ids,
+            names_login=names_login,
             ip_address=filters["ip"] or None,
             after=after,
             before=before,
-            offset=offset,
-            limit=limit,
+            offset=paging.offset,
+            limit=paging.limit,
         )
         logins, keys = await _audit_svc.names_for(db, items)
         for item in items:
@@ -1244,6 +1464,10 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913
                     "user_agent": item.user_agent,
                     "request_id": item.request_id,
                     "from_agent": (item.details or {}).get("source") == "mcp",
+                    "from_api": item.event_type in (AuditEvent.API_REQUEST, AuditEvent.API_KEY_USED),
+                    "api_route": _api_route_label(item.details or {})
+                    if item.event_type == AuditEvent.API_REQUEST
+                    else None,
                     # Rendered escaped in a <pre>, never as Markdown or HTML.
                     "details_json": json.dumps(item.details or {}, indent=2, ensure_ascii=False, sort_keys=True),
                 }
@@ -1258,13 +1482,18 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913
             "active_page": "admin",
             "filters": filters,
             "errors": errors,
+            "field_errors": field_errors,
+            "notices": notices,
             "categories": list(labels.items()),
-            "event_types": sorted(e.value for e in AuditEvent),
+            "event_chip": event_chip,
+            "user_chip": user_chip,
+            "project_chip": project_chip,
+            "unmatched_project": unmatched_project,
+            "unmatched_login": unmatched_login,
             "rows": rows,
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "zone": zone.key,
-            "page_query": urlencode({k: v for k, v in filters.items() if v or k == "date_from"}),
+            "page_query": urlencode({k: filters[k] for k in _AUDIT_FILTER_KEYS if filters[k] or k == "date_from"}),
         },
     )

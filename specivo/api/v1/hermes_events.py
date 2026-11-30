@@ -184,7 +184,7 @@ async def receive_event(token: str, request: Request, response: Response, db: Db
 
     try:
         payload: Any = json.loads(body)
-    except (ValueError, UnicodeDecodeError, RecursionError):
+    except ValueError, UnicodeDecodeError, RecursionError:
         raise _bad_payload("The body is not valid JSON", code="invalid_json") from None
     if not isinstance(payload, dict):
         raise _bad_payload("The body is not a JSON object")

@@ -325,6 +325,8 @@ async def test_a_page_outside_the_allowlist_is_never_served(client: AsyncClient,
         f"/projects/{live.both.key}/wiki/{live.wiki_slug}/history/",
         f"/issue/{live.public_issue.display_key}/edit/",
         "/my/notifications/",
+        "/partials/notifications/popup/",
+        "/partials/notifications/list/",
         "/admin/",
     ):
         resp = await client.get(path, follow_redirects=False)
@@ -535,6 +537,25 @@ async def test_the_issue_list_ignores_me_and_names_no_one_for_an_anonymous_visit
     assert live.public_issue.subject not in resp.text
 
 
+async def test_the_list_board_switch_saves_nothing_for_an_anonymous_visitor(
+    client: AsyncClient, db_session: AsyncSession, live: World
+) -> None:
+    """An anonymous visitor switches views by URL only; no preference is written."""
+    anonymous = (await db_session.execute(select(User).where(User.is_anonymous.is_(True)))).scalar_one()
+    before = dict(anonymous.preferences or {})
+
+    resp = await client.get(_pages(live)["issues"] + "?view=list&view_set=board")
+    assert resp.status_code == 303
+    assert resp.headers["location"].endswith("/issues/?view=board")
+
+    await db_session.refresh(anonymous)
+    assert dict(anonymous.preferences or {}) == before
+    # Without a view in the URL the list opens, whatever was clicked before.
+    resp = await client.get(_pages(live)["issues"])
+    assert resp.status_code == 200
+    assert 'value="list" class="view-toggle-btn active"' in resp.text
+
+
 async def test_the_wiki_page_is_readable_and_carries_no_controls(client: AsyncClient, live: World) -> None:
     resp = await client.get(_pages(live)["wiki"])
     assert resp.status_code == 200
@@ -723,12 +744,12 @@ async def test_the_search_page_refuses_a_project_filter_it_may_not_read(client: 
 
 async def test_the_search_page_stays_inside_the_anonymous_bounds(client: AsyncClient, live: World) -> None:
     """Long pages are brought back to the API's limits; the mode is the visitor's to pick."""
-    resp = await client.get(f"/search/?q={TERM}&mode=hybrid&limit=100")
+    resp = await client.get(f"/search/?q={TERM}&mode=hybrid&per_page=100")
     assert resp.status_code == 200
     # Hybrid is served (and metered per address), so the mode toggle is offered.
     assert "mode-toggle-btn" in resp.text
     # A page of at most 25 results: the pager links never ask for more.
-    assert "limit=100" not in resp.text
+    assert "per_page=100" not in resp.text
 
 
 # ---------------------------------------------------------------------------

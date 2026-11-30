@@ -39,11 +39,17 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     # ternaries, no property negation).  'unsafe-inline' needed for
     # style-src (inline style= attributes) and script-src (inline handlers
     # in a few legacy templates).
+    #
+    # connect-src is spelled out although default-src covers it: fetch, the
+    # live-updates WebSocket (``{prefix}/ws/``, same origin) and nothing else.
+    # CSP Level 3 makes 'self' match ws: and wss: on the page's own host and
+    # port; Chromium, Firefox and WebKit (Safari 16 and later) follow it. Older
+    # Safari refuses the socket, and the realtime client then polls instead.
     (
         b"content-security-policy",
         b"default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline';"
         b" style-src 'self' 'unsafe-inline';"
-        b" img-src 'self' data:; font-src 'self'; frame-ancestors 'none'",
+        b" img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     ),
 ]
 
@@ -818,14 +824,43 @@ def _build_auth_cookie_headers(
 _sql_debug_logger = logging.getLogger("sql_debug")
 
 
-@dataclasses.dataclass
+#: Queries of one request kept with their text (the first ones). Later ones are only counted and
+#: timed: a request that runs thousands of queries must not hold them all, and an MCP session
+#: or a background task started inside a request keeps that request's list for its whole life.
+SQL_DEBUG_MAX_QUERIES = 200
+#: Characters of a query's text kept (the log line shows as many).
+SQL_DEBUG_MAX_SQL_CHARS = 200
+
+
+@dataclasses.dataclass(slots=True)
 class _QueryRecord:
     sql: str
     duration_ms: float = 0.0
-    _start: float = 0.0
 
 
-_sql_debug_queries: contextvars.ContextVar[list[_QueryRecord] | None] = contextvars.ContextVar(
+class _QueryLog(list[_QueryRecord]):
+    """The first :data:`SQL_DEBUG_MAX_QUERIES` queries of one request, and the count and time of all of them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.total = 0
+        self.total_ms = 0.0
+
+    def started(self, statement: str) -> int | None:
+        """Count a query; returns the index of its record, or ``None`` when it is not kept."""
+        self.total += 1
+        if len(self) >= SQL_DEBUG_MAX_QUERIES:
+            return None
+        self.append(_QueryRecord(sql=statement[:SQL_DEBUG_MAX_SQL_CHARS]))
+        return len(self) - 1
+
+    def finished(self, index: int | None, duration_ms: float) -> None:
+        self.total_ms += duration_ms
+        if index is not None:
+            self[index].duration_ms = duration_ms
+
+
+_sql_debug_queries: contextvars.ContextVar[_QueryLog | None] = contextvars.ContextVar(
     "_sql_debug_queries", default=None
 )
 
@@ -841,21 +876,21 @@ def install_sql_debug_hooks(engine: object) -> None:
 
     sync_engine = engine.sync_engine  # type: ignore[attr-defined]
 
+    # The start of each statement is kept on its own execution context: tasks of one request that
+    # run queries at once share the request's log, and must not time each other's statements.
     @_event.listens_for(sync_engine, "before_cursor_execute")
     def _before_cursor_execute(conn, cursor, statement, parameters, context, executemany):  # noqa: ARG001
         queries = _sql_debug_queries.get()
-        if queries is None:
-            return
-        record = _QueryRecord(sql=statement, _start=time.perf_counter())
-        queries.append(record)
+        if queries is not None and context is not None:
+            context._sql_debug = (queries, queries.started(statement), time.perf_counter())
 
     @_event.listens_for(sync_engine, "after_cursor_execute")
     def _after_cursor_execute(conn, cursor, statement, parameters, context, executemany):  # noqa: ARG001
-        queries = _sql_debug_queries.get()
-        if queries is None or not queries:
-            return
-        record = queries[-1]
-        record.duration_ms = (time.perf_counter() - record._start) * 1000.0
+        started = getattr(context, "_sql_debug", None)
+        if started is not None:
+            queries, index, start = started
+            queries.finished(index, (time.perf_counter() - start) * 1000.0)
+            context._sql_debug = None
 
 
 class SQLDebugMiddleware:
@@ -879,7 +914,7 @@ class SQLDebugMiddleware:
             await self.app(scope, receive, send)
             return
 
-        queries: list[_QueryRecord] = []
+        queries = _QueryLog()
         token = _sql_debug_queries.set(queries)
         request_start = time.perf_counter()
 
@@ -893,10 +928,9 @@ class SQLDebugMiddleware:
             async def send_with_debug_headers(message: Message) -> None:
                 if message["type"] == "http.response.start":
                     request_ms = (time.perf_counter() - request_start) * 1000.0
-                    sql_ms = sum(q.duration_ms for q in queries)
                     resp_headers = list(message.get("headers", []))
-                    resp_headers.append((b"x-sql-query-count", str(len(queries)).encode()))
-                    resp_headers.append((b"x-sql-time-ms", f"{sql_ms:.1f}".encode()))
+                    resp_headers.append((b"x-sql-query-count", str(queries.total).encode()))
+                    resp_headers.append((b"x-sql-time-ms", f"{queries.total_ms:.1f}".encode()))
                     resp_headers.append((b"x-request-time-ms", f"{request_ms:.1f}".encode()))
                     message["headers"] = resp_headers
                 await send(message)
@@ -904,19 +938,19 @@ class SQLDebugMiddleware:
             await self.app(scope, receive, send_with_debug_headers)
 
             # Log query summary (only when queries were actually executed)
-            if queries:
+            if queries.total:
                 request_ms = (time.perf_counter() - request_start) * 1000.0
-                sql_ms = sum(q.duration_ms for q in queries)
                 method = scope.get("method", "?")
                 path = scope.get("path", "?")
 
                 lines = [
                     f"{method} {path}",
-                    f"Queries: {len(queries)} | Total: {request_ms:.1f}ms | SQL: {sql_ms:.1f}ms",
+                    f"Queries: {queries.total} | Total: {request_ms:.1f}ms | SQL: {queries.total_ms:.1f}ms",
                 ]
                 for idx, q in enumerate(queries, 1):
-                    truncated = q.sql[:200]
-                    lines.append(f"  [{idx}] {q.duration_ms:.1f}ms  {truncated}")
+                    lines.append(f"  [{idx}] {q.duration_ms:.1f}ms  {q.sql}")
+                if queries.total > len(queries):
+                    lines.append(f"  ... {queries.total - len(queries)} more not kept")
                 _sql_debug_logger.debug("\n".join(lines))
         finally:
             _sql_debug_queries.reset(token)

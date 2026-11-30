@@ -136,7 +136,7 @@ async def admin_settings_authentication(
     try:
         data = AuthSettingsUpdate(**flags, auto_redirect_provider=auto_redirect_provider.strip() or None)
         await update_auth_settings(db, data, actor=user)
-    except (AppError, PydanticValidationError):
+    except AppError, PydanticValidationError:
         # The select only offers existing providers: a stale or forged choice
         # is dropped and the rest of the card is still saved.
         await update_auth_settings(db, AuthSettingsUpdate(**flags), actor=user)

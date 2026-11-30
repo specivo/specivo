@@ -59,6 +59,7 @@ from specivo.models.scim import ScimResource
 from specivo.models.sso import SsoProvider, UserIdentity
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
+from specivo.realtime.control import access_changed
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.scim import events
@@ -591,6 +592,7 @@ class ScimUserService:
         memberships = len(removed.all())
         if memberships:
             clear_role_cache(db)
+            access_changed(db, user_id=user.id)
         res.deleted_at = utcnow()
         await db.flush()
         events.user_changed(

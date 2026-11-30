@@ -14,6 +14,11 @@
 .sp-as-header { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-space-2xl); }
 .sp-as-header .sp-info-row { align-items: flex-start; gap: var(--sp-space-md); }
 .sp-as-header .sp-info-value { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+/* The header's times are the connection's: a note under them says so, and when the work ran beyond them. */
+.sp-as-connection-note { margin: var(--sp-space-xs) 0 var(--sp-space-sm); }
+.sp-as-connection-note > span { display: block; margin-top: 2px; }
+.sp-as-agent-time .sp-agent-time-notes { margin: 0; }
+.sp-as-agent-time .sp-agent-time-notes > span, .sp-as-agent-time .sp-agent-time-notes > a { margin-left: 0.25em; }
 
 .sp-as-section-title { font-size: var(--sp-font-size-md); font-weight: 600; margin: var(--sp-space-2xl) 0 var(--sp-space-md); }
 .sp-as-lineage { list-style: none; margin: 0; padding: 0; }
@@ -28,6 +33,14 @@
 .sp-as-pager { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-space-md); padding: var(--sp-space-md) var(--sp-space-lg); font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); }
 .sp-as-pager-links { display: flex; gap: var(--sp-space-sm); }
 .sp-as-empty { padding: var(--sp-space-xl); text-align: center; color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); }
+/* Steps by thread: a row of links that swap the timeline (htmx) or reload the page without JS. */
+.sp-as-thread-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs); padding: var(--sp-space-md) var(--sp-space-lg) 0; }
+.sp-as-thread-filter-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-right: var(--sp-space-xs); }
+.sp-as-thread-option { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border); border-radius: 999px; background: var(--sp-bg-surface); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); text-decoration: none; overflow-wrap: anywhere; }
+.sp-as-thread-option:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
+.sp-as-thread-option:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-as-thread-option--on { border-color: var(--sp-accent); color: var(--sp-text-primary); font-weight: 600; }
+.sp-as-steps-note { margin: 0; padding: var(--sp-space-sm) var(--sp-space-lg) 0; }
 
 /* ADR-0005: secondary columns go at the 768px breakpoint, the header stacks. */
 @media (max-width: 768px) {
@@ -55,9 +68,54 @@
 .sp-agent-cost { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-md); border-radius: 6px; background: var(--sp-bg-page); }
 .sp-agent-cost-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .sp-agent-cost-value { font-weight: 600; color: var(--sp-text-primary); font-variant-numeric: tabular-nums; }
-.sp-agent-children { list-style: none; margin: 0; padding: 0 0 0 var(--sp-space-lg); border-left: 2px solid var(--sp-border); display: flex; flex-direction: column; gap: var(--sp-space-xs); }
-.sp-agent-child { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-md); font-size: var(--sp-font-size-sm); }
+/* The members of a block that worked on this issue (the session page's table, stacked below 768 px),
+   then one line for the tree's other members. */
+.sp-agent-members { display: flex; flex-direction: column; gap: var(--sp-space-xs); min-width: 0; border-left: 2px solid var(--sp-border); padding-left: var(--sp-space-md); }
+.sp-agent-members .sp-asd-table { margin: 0; }
+.sp-agent-others { margin: 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-agent-block-foot { font-size: var(--sp-font-size-sm); }
+
+/* Issue > Agents tab: the two sources of a block, the audit steps ("In Specivo") and the reporter's work
+   activity ("On the agent's machine"). Category colours come from the theme's chart and status palette. */
+.sp-agent-source { display: flex; flex-direction: column; gap: var(--sp-space-sm); min-width: 0; }
+.sp-agent-source-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-md); }
+.sp-agent-source-title { font-size: var(--sp-font-size-sm); font-weight: 600; margin: 0; text-transform: uppercase; letter-spacing: 0.04em; color: var(--sp-text-secondary); }
+.sp-agent-activity { padding-top: var(--sp-space-md); border-top: 1px dashed var(--sp-border-strong); }
+/* On the session page the section has a card of its own: no separator from the steps above it. */
+.sp-as-activity .sp-agent-activity { padding-top: 0; border-top: 0; }
+.sp-agent-activity-issue { font-weight: normal; text-align: start; }
+.sp-agent-activity-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); list-style: none; margin: 0; padding: 0; }
+.sp-agent-activity-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--sp-space-sm); border-radius: 999px; background: var(--sp-bg-page); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-agent-activity-swatch { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.sp-agent-activity-added { color: var(--sp-success); font-variant-numeric: tabular-nums; }
+.sp-agent-activity-removed { color: var(--sp-danger); font-variant-numeric: tabular-nums; }
+.sp-agent-activity-failed { color: var(--sp-danger); }
+.sp-agent-activity-bar { position: relative; height: 8px; border-radius: 4px; background: var(--sp-bg-page); border: 1px solid var(--sp-border); overflow: hidden; }
+.sp-agent-activity-seg { position: absolute; top: 0; bottom: 0; }
+.sp-agent-activity-more > summary { cursor: pointer; font-size: var(--sp-font-size-sm); color: var(--sp-text-link); }
+.sp-agent-activity-spans { margin: var(--sp-space-xs) 0 0; padding-left: var(--sp-space-xl); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); max-height: 16rem; overflow-y: auto; }
+.sp-agent-activity-list { min-width: 0; }
+.sp-agent-activity-list-title { font-size: var(--sp-font-size-xs); font-weight: 600; margin: 0 0 2px; color: var(--sp-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.sp-agent-activity-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--sp-font-size-sm); }
+.sp-agent-activity-name, .sp-agent-activity-path { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); overflow-wrap: anywhere; word-break: break-word; }
+.sp-agent-activity-branch { font-size: var(--sp-font-size-xs); padding: 0 6px; border-radius: 4px; background: var(--sp-bg-page); overflow-wrap: anywhere; }
+.sp-agent-activity-subject { overflow-wrap: anywhere; }
+.sp-agent-threads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-space-xs); }
+.sp-agent-thread { border: 1px solid var(--sp-border); border-radius: 6px; padding: var(--sp-space-xs) var(--sp-space-sm); }
+.sp-agent-thread > summary, .sp-agent-thread-line { font-size: var(--sp-font-size-sm); overflow-wrap: anywhere; }
+.sp-agent-thread > summary { cursor: pointer; }
+.sp-agent-thread-body { display: flex; flex-direction: column; gap: var(--sp-space-sm); padding: var(--sp-space-sm) 0 var(--sp-space-xs); }
+.sp-agent-thread-days td, .sp-agent-thread-days th { font-size: var(--sp-font-size-xs); }
+.sp-agent-cat--read { background: var(--sp-chart-2); }
+.sp-agent-cat--search { background: var(--sp-chart-6); }
+.sp-agent-cat--edit { background: var(--sp-chart-1); }
+.sp-agent-cat--shell { background: var(--sp-chart-4); }
+.sp-agent-cat--test { background: var(--sp-chart-3); }
+.sp-agent-cat--git { background: var(--sp-chart-5); }
+.sp-agent-cat--web { background: var(--sp-chart-7); }
+.sp-agent-cat--subagent { background: var(--sp-status-new); }
+.sp-agent-cat--mcp { background: var(--sp-notif-change); }
+.sp-agent-cat--other { background: var(--sp-chart-8); }
 
 /* ADR-0005: at 768px and below the block header stacks. */
 @media (max-width: 768px) {
@@ -67,3 +125,94 @@
 }
 .sp-as-pager-size { display: inline-flex; align-items: center; gap: var(--sp-space-xs); margin-left: var(--sp-space-sm); }
 .sp-as-pager-size select { padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border); border-radius: 6px; background: var(--sp-bg-input); color: var(--sp-text); font-size: var(--sp-font-size-sm); }
+
+/* Project > Agent sessions list: one tbody per parent session, its subagents indented under it.
+   Without JavaScript every loaded child shows; with it (.sp-asl-js) the first five do (three on a
+   phone, or only the issue filter's matches) until "Show more" (.sp-asl-all). */
+.sp-asl-count { margin: 0 0 var(--sp-space-sm); }
+.sp-asl-card { overflow: hidden; }
+.sp-asl-table { width: 100%; }
+.sp-asl-table td { vertical-align: top; }
+.sp-asl-group + .sp-asl-group > tr:first-child > td { border-top: 2px solid var(--sp-border); }
+.sp-asl-head { display: flex; align-items: flex-start; gap: var(--sp-space-sm); min-width: 0; }
+.sp-asl-who, .sp-asl-child-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sp-asl-client { overflow-wrap: anywhere; }
+.sp-asl-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs); }
+.sp-asl-toggle { display: inline-flex; align-items: center; gap: 4px; flex: none; min-height: 28px; padding: 2px 6px; border: 1px solid var(--sp-border); border-radius: 6px; background: var(--sp-bg-surface); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
+.sp-asl-toggle:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
+.sp-asl-toggle:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-asl-caret { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid currentColor; transition: transform 0.15s; }
+.sp-asl-folded .sp-asl-caret { transform: rotate(-90deg); }
+.sp-asl-child > td { background: var(--sp-bg-page); font-size: var(--sp-font-size-sm); }
+.sp-asl-child > td:first-child { padding-left: calc(var(--sp-space-lg) + 24px); box-shadow: inset 3px 0 0 var(--sp-border); }
+.sp-asl-matched > td:first-child { box-shadow: inset 3px 0 0 var(--sp-accent); }
+.sp-asl-name { font-weight: 500; color: var(--sp-text-primary); overflow-wrap: anywhere; }
+.sp-asl-agent-type { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); }
+.sp-asl-issues { display: flex; flex-wrap: wrap; gap: 4px; }
+.sp-asl-chip { display: inline-flex; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--sp-border); background: var(--sp-bg-surface); font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); white-space: nowrap; }
+.sp-asl-chip--more { color: var(--sp-text-muted); cursor: default; }
+.sp-asl-time, .sp-asl-work { display: inline-flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sp-asl-time { align-items: flex-end; }
+/* A subagent's tokens and cost: its breakdown of the session's usage. */
+.sp-asl-breakdown { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A subagent another subagent started: indented under it (the list caps the depth at three). */
+.sp-asl-child-who.sp-asl-depth-2 { padding-left: var(--sp-space-lg); }
+.sp-asl-child-who.sp-asl-depth-3 { padding-left: calc(var(--sp-space-lg) * 2); }
+.sp-asl-more-row > td { padding-top: var(--sp-space-xs); padding-bottom: var(--sp-space-sm); padding-left: calc(var(--sp-space-lg) + 24px); background: var(--sp-bg-page); }
+.sp-asl-more-sm { display: none; }
+.sp-asl-mobile-line { display: none; }
+/* Small secondary text in the list sits on the light page background: the darker secondary tone keeps 4.5:1. */
+.sp-asl-group .sp-text-muted-xs, .sp-asl-chip--more { color: var(--sp-text-secondary); }
+.sp-asl-hint { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-lg); margin-bottom: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-info-subtle); color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); }
+.sp-asl-hint-close { flex: none; min-width: 28px; padding: 0 var(--sp-space-sm); font-size: var(--sp-font-size-md); line-height: 1; }
+
+.sp-asl-js.sp-asl-folded > .sp-asl-child,
+.sp-asl-js.sp-asl-folded > .sp-asl-more-row { display: none; }
+.sp-asl-js:not(.sp-asl-all) > .sp-asl-beyond,
+.sp-asl-js:not(.sp-asl-all) > .sp-asl-other { display: none; }
+.sp-asl-more-row--sm { display: none; }
+
+/* ADR-0005, below 768px: each parent is a card (Session, Issues, Agent time; the rest in one line under
+   them), its subagents stacked inside with a left border, three before "Show more". No horizontal scroll. */
+@media (max-width: 768px) {
+  .sp-asl-card { background: transparent; border: 0; box-shadow: none; }
+  .sp-asl-table, .sp-asl-table tbody { display: block; }
+  .sp-asl-table thead { display: none; }
+  .sp-asl-group { margin-bottom: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm); overflow: hidden; }
+  .sp-asl-group + .sp-asl-group > tr:first-child > td { border-top: 0; }
+  .sp-asl-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-md); }
+  .sp-asl-table td { display: block; padding: 2px 0; border: 0; min-width: 0; }
+  .sp-asl-table td.sp-as-hide-md { display: none; }
+  .sp-asl-session { grid-column: 1; grid-row: 1; }
+  .sp-asl-table td.sp-as-num { grid-column: 2; grid-row: 1; }
+  .sp-asl-issues-cell { grid-column: 1 / -1; }
+  .sp-asl-mobile-line { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-sm); grid-column: 1 / -1; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+  .sp-asl-mobile-line > span + span::before { content: "·"; margin-right: var(--sp-space-sm); }
+  .sp-asl-child { margin: 0 var(--sp-space-md) var(--sp-space-xs); border-left: 3px solid var(--sp-border); background: var(--sp-bg-page); border-radius: 0 4px 4px 0; }
+  .sp-asl-matched { border-left-color: var(--sp-accent); }
+  .sp-asl-child > td, .sp-asl-more-row > td { background: transparent; }
+  .sp-asl-child > td:first-child { padding-left: 0; box-shadow: none; }
+  .sp-asl-more-row { padding-top: 0; }
+  .sp-asl-more-row > td { padding-left: 0; }
+  .sp-asl-more-row--sm { display: grid; }
+  .sp-asl-js.sp-asl-folded > .sp-asl-more-row { display: none; }
+  .sp-asl-js:not(.sp-asl-all) > .sp-asl-beyond-sm { display: none; }
+  .sp-asl-more-lg { display: none; }
+  .sp-asl-more-sm { display: inline; }
+}
+
+/* Session page: the Issues, Subagents and Connections tables; on a phone each row is a short list. */
+.sp-asd-table td { vertical-align: top; }
+.sp-asd-threads { display: flex; flex-wrap: wrap; gap: 4px; }
+.sp-asd-thread { display: inline-flex; padding: 0 6px; border-radius: 4px; background: var(--sp-bg-page); font-size: var(--sp-font-size-xs); overflow-wrap: anywhere; }
+.sp-asd-note { margin: 0 0 var(--sp-space-sm); }
+.sp-asd-hint { margin-bottom: var(--sp-space-md); }
+@media (max-width: 768px) {
+  .sp-asd-table, .sp-asd-table tbody, .sp-asd-table tr, .sp-asd-table td { display: block; }
+  .sp-asd-table thead { display: none; }
+  .sp-asd-table tr { padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border); }
+  .sp-asd-table td { display: flex; justify-content: space-between; gap: var(--sp-space-md); padding: 2px 0; border: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+  .sp-asd-table td::before { content: attr(data-label); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); text-align: left; flex: none; }
+  .sp-asd-table td.sp-asd-main { display: block; text-align: left; font-weight: 500; }
+  .sp-asd-table td.sp-asd-main::before { content: none; }
+}

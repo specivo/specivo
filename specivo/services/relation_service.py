@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TypedDict
 
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
@@ -273,36 +273,30 @@ class RelationService:
 
         The returned dicts conform to the ``RelationOut`` schema.
         """
-        result = await session.execute(
-            select(IssueRelation).where(
-                or_(
-                    IssueRelation.issue_from_id == issue.id,
-                    IssueRelation.issue_to_id == issue.id,
-                )
-            )
+        # The relations with the other issue's key, in one query: joined to
+        # the issue at the other end, which also applies its visibility.
+        other_id = case(
+            (IssueRelation.issue_from_id == issue.id, IssueRelation.issue_to_id),
+            else_=IssueRelation.issue_from_id,
         )
-        relations = list(result.scalars().all())
-
-        if relations and not is_global_admin(user):
+        stmt = (
+            select(IssueRelation, Issue.project_key, Issue.sequence_number)
+            .join(Issue, Issue.id == other_id)
+            .where(or_(IssueRelation.issue_from_id == issue.id, IssueRelation.issue_to_id == issue.id))
+            .order_by(IssueRelation.id)
+        )
+        if not is_global_admin(user):
             from specivo.services.issue_service import IssueService
 
-            def counterpart(relation: IssueRelation) -> int:
-                return relation.issue_to_id if relation.issue_from_id == issue.id else relation.issue_from_id
-
-            visible_stmt = select(Issue.id).where(Issue.id.in_({counterpart(r) for r in relations}))
             visibility = await IssueService().visible_issues_clause(session, user)
             if visibility is not None:
-                visible_stmt = visible_stmt.where(visibility)
-            visible_ids = set((await session.execute(visible_stmt)).scalars().all())
-            relations = [r for r in relations if counterpart(r) in visible_ids]
-
-        # Bulk-load all referenced issue keys in two queries
-        related_ids: set[int] = set()
-        for r in relations:
-            related_ids.add(r.issue_from_id)
-            related_ids.add(r.issue_to_id)
-
-        key_map = await self._load_display_keys(session, related_ids)
+                stmt = stmt.where(visibility)
+        relations: list[IssueRelation] = []
+        key_map: dict[int, str] = {issue.id: issue.display_key}
+        for relation, project_key, sequence_number in (await session.execute(stmt)).all():
+            relations.append(relation)
+            other = relation.issue_to_id if relation.issue_from_id == issue.id else relation.issue_from_id
+            key_map[other] = f"{project_key}-{sequence_number}"
 
         out: list[dict] = []
         for r in relations:
@@ -371,15 +365,6 @@ class RelationService:
                     queue.append(next_id)
 
         return False
-
-    async def _load_display_keys(self, session: AsyncSession, issue_ids: set[int]) -> dict[int, str]:
-        """Load display keys (project_key-sequence_number) for a set of issue IDs."""
-        if not issue_ids:
-            return {}
-        result = await session.execute(
-            select(Issue.id, Issue.project_key, Issue.sequence_number).where(Issue.id.in_(issue_ids))
-        )
-        return {row.id: f"{row.project_key}-{row.sequence_number}" for row in result.all()}
 
     async def _reschedule_successor(
         self,

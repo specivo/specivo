@@ -95,7 +95,7 @@ async def _last_result(db: AsyncSession, project_id: int | None) -> dict | None:
         return None
     try:
         result: dict = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         return None
     return result
 

@@ -145,7 +145,13 @@ Specivo tries these hints in order and records which one it used:
    the agent's own Specivo MCP calls sends it with `"issue_ref_source": "agent_log"`; such an
    issue is tried before the steps below but is skipped, not rejected, when it cannot be used.
 2. **The agent's MCP session**: if an agent connected to Specivo's MCP server was working on an
-   issue between `started_at` and `ended_at`, that issue.
+   issue between `started_at` and `ended_at`, that issue. An **unattended** run (the record sends
+   `"unattended": true`, or a [Hermes event](hermes-events.md) says the session started from
+   `cron`) that marked no issue but created exactly one through MCP counts as working on the issue
+   it created, for the whole run (method `mcp_created`). A run that created several issues, marked
+   one, or had a person in the loop is not changed by this. If usage was sent before the run marked
+   an issue or created a second one, the next send moves it to the marked issue, or back to the
+   project.
 3. **`attribution.commits`**: the issue your commits from the session are linked to.
 4. **`attribution.git_branch`**: an issue key in the branch name, such as
    `feat/acme-12-login`.
@@ -166,9 +172,136 @@ precision:
 - An issue that Specivo inferred (from the MCP session, commits or the branch), or an earlier
   issue from the agent's log, is replaced by the issue from the agent's log.
 
+Usage of unattended runs stored before Specivo 0.16.0 stays on the project without an issue, and
+the reporter does not send it again. An operator gives it the issue its run created with
+`docker compose exec api python -m specivo.cli.attribute_unattended_usage` (a dry run that only
+counts; add `--apply` to write, and `--since YYYY-MM-DD` for recent entries only). It changes only
+entries with a project and no issue that nobody moved, and only to an issue of the same project.
+It reads the audit log, so runs older than the audit log's retention are left as they are.
+Running it again changes nothing.
+
 A send that names a different issue or project is rejected with `attribution_conflict`; move the
 entry in Specivo instead. An entry a person moved in Specivo shows the method `manual`, and later
 sends never change it.
+
+## Measured agent time
+
+A record can also say how long the agents of its bucket actually worked: `active_time_version`,
+`active_seconds` (the active time of every agent thread added up) and `active_spans` (the
+half-open `[start, end)` periods in which any of them was active). All three or none. The AI
+usage reporter sends them for Claude Code and Codex sessions (Codex from reporter 0.6.0), and from
+reporter 0.8.0 for OpenCode 2 and, more coarsely, Gemini CLI. Other tools (Hermes, OpenCode 1,
+imported ccusage reports) and entries logged by hand, over REST or with `specivo_log_ai_usage`,
+have none and are shown as *not measured*, never as zero.
+
+From these Specivo shows two numbers for an issue, on its **Time** tab (see
+[Time tracking](../projects/time-tracking.md#measured-agent-time-on-the-time-tab)) and its
+**AI usage** tab:
+
+| Number | What it is |
+|---|---|
+| **Wall clock** | The length of all spans put together: time when several agents worked at once counts once. |
+| **Agent time** | `active_seconds` added up: parallel agents add up. |
+
+Both include the sub-issues you can see unless you choose **This issue only**. A wall clock is
+never the sum of other wall clocks: the wall clock of a parent with two sub-issues worked on at
+the same time is less than the two added together. Excluded entries do not count; an entry moved to
+another issue takes its time with it. Who sees the numbers follows the AI usage rules: everyone
+counts only the entries they may read, and never entries of issues they cannot see.
+
+`GET /api/v1/issues/{issue_ref}/agent-time/` returns them (`include_subissues`, default `true`):
+`wall_seconds`, `active_seconds`, `measured_entries`, `unmeasured_entries`, `versions`,
+`sessions`, `partial_view`, and the agent-logged time entries as `estimate_hours`,
+`estimate_counted_hours` and `estimate_counted`. `specivo_show_issue` adds a line such as
+`Agent time: 54 min wall clock, 1 h 12 min summed (measured)`. The
+[AI spend reports](../projects/ai-spend-reports.md#agent-hours-and-wall-clock) show both numbers
+for every row and the totals.
+
+Because the reporter (0.6.0 or later) measures this, an agent whose sessions are reported does not need to log its
+own time with `specivo_log_time`. Time an agent logs by hand is kept apart as an estimate; see
+[Which number is which](../projects/time-tracking.md#which-number-is-which).
+
+## Work activity
+
+Next to usage, the reporter can send a summary of what the agent did on its own machine: tool runs
+and their time by kind (read, search, edit, shell, tests, git, web, subagents, MCP, other), files
+and lines changed, test runs and failures, subagents started and a timeline of the active spans,
+one record per session, thread, UTC day and issue. Specivo shows it on the issue's
+[Agents tab](capabilities.md#work-on-the-agents-machine), in the block of the session, and on the
+[agent session's page](capabilities.md#a-sessions-page), split by issue, and nowhere else: not on the
+Time or AI usage tabs, not in spend reports. It is not part of measured agent time.
+
+Each record names its **privacy level**, which the reporter's configuration chooses per repository:
+
+| Level | Adds |
+|---|---|
+| `counts` (the reporter's default) | Counts, durations, line totals and the labelled timeline. No names. |
+| `names` | Command names without arguments, MCP server names, repository-relative file paths, the subagent type. |
+| `commits` | SHAs, branches and subject lines of the commits made in the record's time. |
+
+`names` and `commits` are opt-in, per repository. The reporter's `config.toml` sets the default
+(`[activity] level`) and a level for each repository pattern; keep client repositories at `counts` or
+`off`:
+
+```toml
+[activity]
+level = "counts"
+extra_commands = ["mytool"]      # optional: more command names the reporter may send at `names`
+
+[activity.repos]
+"github.com/acme/*" = "commits"
+"github.com/client-x/*" = "counts"
+"github.com/secret/*" = "off"
+```
+
+A session whose repository is unknown, and a session with git off, never gets more than `counts`; a
+group that spans several repositories takes the lowest level, and a session that moves into another
+repository takes that repository's level. Both levels need git. Files with secret-looking names are
+counted but not named, and branches and commit subjects that look like credentials are left out. A
+server that takes fewer levels receives each record at the highest level it accepts.
+`ai-usage doctor` prints the level of each pattern and warns when a pattern grants more than the global
+level, and `ai-usage show-payload` prints the new fields exactly as they are sent. In Specivo the
+commands and files show in each thread's detail on the Agents tab, and the commits at `commits`.
+
+Prompts, model output, file contents, diffs, command arguments, environment variables, absolute
+paths and tool output are never sent at any level. Specivo rejects a record that carries anything
+above its level.
+
+The records go to `POST /api/v1/agent-activity/ingest` with the same key as the usage, after the
+usage: each one names, as `usage_key`, the `idempotency_key` of a usage record of the same session
+and day, and is deleted with that entry. Who may read a record follows that entry: the activity of
+an entry you may not read, or of an issue you cannot see, is never shown to you. Commit SHAs stay
+on the Agents tab and the session page; they are not written to the issue's `commits` metadata. The published contract,
+with schemas and examples, is in the repository under `docs/contracts/agent-activity/v1/`; a server
+that answers `GET /api/v1/agent-activity/ingest` with 404 takes no activity.
+
+### Subagents and agent sessions
+
+Work activity is also where Specivo's [agent sessions](capabilities.md#agent-sessions) get their
+subagents from. Each record names its thread (the main thread or one subagent), so every subagent
+thread becomes a session of its own under its parent, linked to the issues of its activity. At the
+`names` or `commits` level the subagent is named by its agent type; at `counts` it is **Subagent** with a short
+thread id. Without work activity a session has no subagents. While no session of the project has any
+reporter data, the list says *Subagents and measured time come from the ai-usage reporter*.
+
+From [reporter 0.10.0](https://github.com/specivo/ai-usage-reporter/releases/tag/v0.10.0), each
+record can carry three optional fields, all allowed at the `counts` level:
+
+| Field | What Specivo does with it |
+|---|---|
+| `active_seconds` | The thread's own active seconds. When every record of a subagent has it (and none was left out), the subagent shows its measured time instead of "about", the length of its spans. |
+| `models` | The thread's requests and tokens per model (at most 20). The subagent shows its tokens and cost as a breakdown of its session's usage, never more than the session's totals. |
+| `parent_thread` | The thread that started this one. A subagent started by another subagent is listed under it. An unknown parent, or a loop, hangs it under the main thread. |
+
+The server lists the fields it takes in `optional_fields` of `GET /api/v1/agent-activity/ingest`
+(Specivo 0.16.0 and later list all three, with `limits.models` 20). The reporter sends them only then,
+so an older server gets the same records as before. The tokens of a `models` item may not exceed the
+usage the same account reported for that session, day and model; a record that breaks this is rejected
+with `invalid_record` on `models.<index>`, so push the usage before the activity. The reporter then
+sends the record again without `models`.
+
+The reporter's own pushes are not agent work: Specivo opens no agent session for the ingest calls, and
+reporter 0.10.0 also marks every request with `X-Agent-Background: 1`.
 
 ## Reporting for teammates
 
@@ -192,8 +325,21 @@ account with **Log AI usage for others** in that project, or an administrator, g
 Send tokens; Specivo computes the cost from its [AI model prices](../install/ai-model-prices.md).
 
 - `cost_type` says how the usage is paid: `api`, `subscription`, `local`, `free` or `unknown`.
-  Leave it out and Specivo uses `subscription` when the person has an
-  [AI subscription](../install/ai-subscriptions.md) covering the tool, otherwise `unknown`.
+  Leave it out and Specivo takes the default cost type of the
+  [billing account](../install/ai-billing-accounts.md#how-usage-finds-its-account) the usage is
+  paid through (for example `api` for a company gateway); an account without a default gives
+  `unknown`. With no account, it uses `subscription` when the person has an
+  [AI subscription](../install/ai-subscriptions.md) covering the tool, otherwise `unknown`. A cost
+  type you send always wins.
+- `route` names the backend the requests went through, as the tool names it: a gateway host, a
+  provider id such as `openrouter` or a company provider profile (up to 100 characters). It decides
+  who pays through the billing accounts' route patterns and never changes the price. `provider`
+  stays the model's maker.
+- `billing_account` names a billing account by its slug: one of the person's own or a company
+  account. A slug that names nothing the person may use is ignored, and Specivo looks for the
+  account as usual. The result of each record says which `payer` and `billing_account` it got.
+  When you report for yourself, or as an administrator, an ignored slug adds the warning
+  `billing_account_unknown`; when you report for someone else, their personal account is not named.
 - When the tool knows what the provider charged, send it as `reported_cost`
   (`{"amount": "1.2345", "currency": "USD"}`). For `api` usage it is the spend.
 - `input` tokens must not include cache reads or writes; send those in `cache_read`,

@@ -32,10 +32,12 @@ from specivo.mcp.tool_help import (
     tool_listing_var,
 )
 from specivo.mcp.tools.agent_sessions import AGENT_SESSION_OPS
+from specivo.mcp.tools.notifications import NOTIFICATION_OPS
 from specivo.mcp.tools.time_tracking import _TIMER_OPS
 from specivo.mcp.toolsets import TOOLSETS, mcp_toolsets_var, toolset_of
 from specivo.schemas.relation import VALID_RELATION_TYPES
 from specivo.services.link_suggestion_service import OPS as LINK_SUGGESTION_OPS
+from specivo.services.notification_store import STATES
 
 pytestmark = pytest.mark.unit
 
@@ -196,6 +198,8 @@ def _literal(tool: str, param: str) -> set[str]:
     [
         ("specivo_agent_session", "op", AGENT_SESSION_OPS),
         ("specivo_timer", "op", _TIMER_OPS),
+        ("specivo_notifications", "op", NOTIFICATION_OPS),
+        ("specivo_notifications", "state", STATES),
         ("specivo_link_suggestion", "op", LINK_SUGGESTION_OPS),
         ("specivo_add_relation", "relation_type", VALID_RELATION_TYPES),
         ("specivo_ai_usage", "op", AI_USAGE_OPS),

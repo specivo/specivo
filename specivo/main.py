@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from specivo.api.v1.router import api_router
+from specivo.core.api_audit import ApiRequestAuditMiddleware, flush_open_windows
 from specivo.core.app_url import base_path
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION, get_engine
@@ -52,7 +53,7 @@ from specivo.web.router import web_router
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):  # noqa: ARG001
+async def lifespan(app: FastAPI):
     settings = get_settings()
     setup_logging(debug=settings.debug)
 
@@ -89,7 +90,7 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
         logging.getLogger(__name__).warning(
             "Redis AOF persistence is disabled (appendonly=no). "
             "MCP session metadata will not survive a Redis restart. "
-            "Enable AOF with 'redis-server --appendonly yes' to keep "
+            "Enable AOF with 'valkey-server --appendonly yes' to keep "
             "attribution and telemetry intact across restarts."
         )
 
@@ -119,17 +120,39 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
         if default_lang and default_lang in get_available_locales():
             set_default_language_override(default_lang)
 
+    # Agent sessions read model built by older code (or never): queue its backfill once.
+    from specivo.services.agent_work_session_backfill import enqueue_backfill_if_behind
+
+    async with AsyncSession(bind=engine, expire_on_commit=False) as session:
+        await enqueue_backfill_if_behind(session)
+
     # Start the MCP session manager (Streamable HTTP transport needs an
     # active task group).  Must be entered before ``yield`` so it is live
     # when requests arrive, and torn down after ``yield`` on shutdown.
     from specivo.mcp.mount import get_mcp_session_manager
 
     mcp_sm = get_mcp_session_manager()
-    if mcp_sm is not None:
-        async with mcp_sm.run():
+    # Live updates: the hub, its Redis subscriber and the session re-check.
+    # On shutdown every socket is closed with 1001 (the client reconnects).
+    realtime = None
+    if settings.realtime_enabled:
+        from specivo.realtime.router import create_runtime
+
+        realtime = create_runtime()
+        await realtime.start()
+    app.state.realtime = realtime
+    try:
+        if mcp_sm is not None:
+            async with mcp_sm.run():
+                yield
+        else:
             yield
-    else:
-        yield
+    finally:
+        app.state.realtime = None
+        if realtime is not None:
+            await realtime.stop()
+        # Write the read windows that are still open, so a restart loses no row.
+        await flush_open_windows()
 
     await close_redis()
     await engine.dispose()
@@ -173,6 +196,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     _openapi_url = f"{sp}{settings.api_v1_prefix}/openapi.json"
     _docs_url = f"{sp}/docs"
     _redoc_url = f"{sp}/redoc"
+
+    # REST request audit — innermost, so it sees the status the application answered
+    # with; writes its rows after the response (specivo.core.api_audit).
+    application.add_middleware(ApiRequestAuditMiddleware)
 
     # CSRF — double-submit cookie pattern for state-changing requests.
     application.add_middleware(CSRFMiddleware)
@@ -248,11 +275,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     get_metadata_target_registry()
 
     # Register notification channels
-    from specivo.services.channels.email_channel import EmailChannel
-    from specivo.services.channels.registry import get_channel, register_channel
+    from specivo.services.channels.registry import register_core_channels
 
-    if get_channel("email") is None:
-        register_channel(EmailChannel())
+    register_core_channels()
 
     _plugin_manager = pm
 
@@ -339,6 +364,12 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         for router_entry in plugin.get_routers(prefix=api_v1_prefix):
             plugin_router, kwargs = router_entry
             application.include_router(plugin_router, **kwargs)
+
+    # Live updates: the WebSocket at {prefix}/ws/ (the ticket endpoint is in
+    # the API router). The lifespan starts the hub it serves.
+    from specivo.realtime.router import router as realtime_ws_router
+
+    application.include_router(realtime_ws_router, prefix=sp)
 
     # Incoming webhooks — behind stealth prefix
     application.include_router(hooks_router, prefix=sp)

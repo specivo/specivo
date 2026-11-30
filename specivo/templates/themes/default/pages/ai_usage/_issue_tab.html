@@ -8,7 +8,7 @@
   there is a chart (data-sp-chart-src).
 
   Context: issue, project, state (TabState), summary (None without usage), sessions, excluded,
-  can_log, log_url, list_url, excluded_url, report_url, sub_links, guide_url.
+  can_log, log_url, list_url, excluded_url, report_url, sub_links, guide_url, agent_time_guide_url.
 #}
 {% from "pages/ai_usage/_macros.html" import money_total, cost_type_label, unpriced_note with context %}
 
@@ -62,7 +62,7 @@
   {% endif %}
 
   {% if summary %}
-  <div class="sp-drill-kpis sp-aiu-issue-kpis" data-testid="aiu-issue-kpis">
+  <div class="sp-drill-kpis sp-aiu-issue-kpis sp-aiu-issue-kpis--agent" data-testid="aiu-issue-kpis">
     <div class="sp-drill-kpi sp-drill-kpi--spend">
       <span class="sp-drill-kpi-label">{% trans %}Spend{% endtrans %}</span>
       <span class="sp-drill-kpi-value" data-testid="aiu-issue-spend">{% if summary.spend %}{{ money_total(summary.spend) }}{% else %}–{% endif %}</span>
@@ -82,6 +82,17 @@
       <span class="sp-drill-kpi-label">{% trans %}People{% endtrans %}</span>
       <span class="sp-drill-kpi-value" data-testid="aiu-issue-people-count">{{ summary.people_count }}</span>
       <span class="sp-text-muted-xs" data-testid="aiu-issue-days">{% if summary.first == summary.last %}{{ summary.first_text }}{% else %}{% trans first=summary.first_text, last=summary.last_text %}{{ first }} to {{ last }}{% endtrans %}{% endif %}</span>
+    </div>
+    {% set agent = summary.agent_time %}
+    <div class="sp-drill-kpi" data-testid="aiu-issue-wall-kpi">
+      <span class="sp-drill-kpi-label">{% trans %}Wall clock{% endtrans %}</span>
+      <span class="sp-drill-kpi-value" data-testid="aiu-issue-wall">{% if agent.measured %}{{ agent.wall }}{% else %}{% trans %}Not measured{% endtrans %}{% endif %}</span>
+      <span class="sp-text-muted-xs">{% if agent.partly %}{% trans %}Agent time, partly measured{% endtrans %}{% elif agent.measured %}{% trans %}Agent time, measured{% endtrans %}{% else %}<a href="{{ agent_time_guide_url }}" target="_blank" rel="noopener" data-testid="aiu-issue-agent-guide">{% trans %}How agent time is measured{% endtrans %}</a>{% endif %}</span>
+    </div>
+    <div class="sp-drill-kpi" data-testid="aiu-issue-agent-kpi">
+      <span class="sp-drill-kpi-label">{% trans %}Agent time{% endtrans %}</span>
+      <span class="sp-drill-kpi-value" data-testid="aiu-issue-agent-sum">{% if agent.measured %}{{ agent.sum }}{% else %}{% trans %}Not measured{% endtrans %}{% endif %}</span>
+      <span class="sp-text-muted-xs">{% if agent.measured %}{% trans count=agent.sessions %}Summed over agents, {{ count }} session{% pluralize %}Summed over agents, {{ count }} sessions{% endtrans %}{% else %}{% trans %}Summed over agents{% endtrans %}{% endif %}</span>
     </div>
   </div>
   <p class="sp-text-muted-xs sp-aiu-issue-notes" data-testid="aiu-issue-notes">

@@ -1,23 +1,70 @@
-"""Notification message templates -- single source of truth for all notification text.
+"""Notification message templates: the single source of truth for all notification text.
 
-They are lazy: ``NotificationService`` formats them once per recipient, inside
-``recipient_locale``, so each person reads them in their own language rather
-than the actor's.
+Every string here is lazy: it is translated when it is formatted, in the
+locale active at that moment. The renderer formats in-app sentences in the
+reader's language; :mod:`specivo.services.notification_email` formats mail once
+per recipient inside ``recipient_locale``.
 
-Use str.format() with named placeholders. Keys:
-- issue_key: e.g. "ACME-15"
-- issue_subject: e.g. "Fix login bug"
-- actor_name: e.g. "John Doe"
-- comment_text: journal notes (for comment notifications)
+Placeholders are named and always stand for a whole value (a name, a list of
+names, a number), never for a piece of a sentence, so translators can reorder
+them freely.
+
+In-app sentences (:mod:`specivo.services.notification_render`):
+
+- ``{actor}``: one person, ``{actors}``: a list of names already joined for the
+  locale ("Maya, Ivan and Release bot"), ``{count}``: a number, ``{status}``:
+  a status name.
+
+Mail (:mod:`specivo.services.notification_email`):
+
+- ``issue_key``: e.g. "ACME-15", ``issue_subject``: e.g. "Fix login bug",
+  ``actor_name``: e.g. "John Doe".
 """
 
 from __future__ import annotations
 
+from typing import Any
+
+from specivo.core.i18n import LazyString, ngettext
 from specivo.core.i18n import gettext_lazy as _l
+
+
+class LazyPlural:
+    """A singular/plural pair translated with ``ngettext`` when it is formatted.
+
+    ``format(count=n, ...)`` picks the form for *n* in the active locale and
+    fills the named placeholders, ``count`` included.
+    """
+
+    __slots__ = ("singular", "plural")
+
+    def __init__(self, singular: str, plural: str) -> None:
+        self.singular = singular
+        self.plural = plural
+
+    def format(self, *, count: int, **kwargs: Any) -> str:
+        return ngettext(self.singular, self.plural, count).format(count=count, **kwargs)
+
+    def __repr__(self) -> str:
+        return f"LazyPlural({self.singular!r}, {self.plural!r})"
+
+
+def ngettext_lazy(singular: str, plural: str) -> LazyPlural:
+    """A :class:`LazyPlural`; extracted for translation with the ``ngettext_lazy:1,2`` keyword."""
+    return LazyPlural(singular, plural)
+
+
+# ---------------------------------------------------------------------------
+# Mail
+# ---------------------------------------------------------------------------
 
 # Issue email subjects are always "[{issue_key}] {issue_subject}" (see
 # specivo.core.mail_headers), so a mail client threads every mail about one
 # issue together; the *_EMAIL_LEAD line says what happened, first in the body.
+# The *_IN_APP_TITLE strings are the payload title the e-mail channel falls
+# back to; in-app items are rendered from the sentences below. A mail that
+# covers several events of one notification starts with its *_GROUPED
+# sentence below and lists each event with its *_EMAIL_LEAD line.
 
 # --- Assignment ---
 ASSIGNMENT_EMAIL_LEAD = _l("Assigned to you by {actor_name}")
@@ -38,6 +85,126 @@ MENTION_IN_APP_TITLE = _l("[{issue_key}] {actor_name} mentioned you")
 # --- Link at the end of every issue mail ---
 EMAIL_VIEW_ISSUE = _l("View issue")
 EMAIL_VIEW_COMMENT = _l("View comment")
+# Heads the list of files sent with a comment.
+EMAIL_ATTACHED_FILES = _l("Attached files:")
+# Closes a mail that covers more events than the notification still keeps.
+EMAIL_EARLIER_EVENTS = ngettext_lazy(
+    "{count} earlier event is not shown here.", "{count} earlier events are not shown here."
+)
 
 # --- Password reset ---
 PASSWORD_RESET_EMAIL_SUBJECT = _l("Password reset request")
+
+
+# ---------------------------------------------------------------------------
+# In-app sentences: one event
+# ---------------------------------------------------------------------------
+
+MENTION_SINGLE = _l("{actor} mentioned you")
+ASSIGNMENT_SINGLE = _l("{actor} assigned this to you")
+COMMENT_SINGLE = _l("{actor} commented")
+REPLY_SINGLE = _l("{actor} replied to your comment")
+STATUS_CHANGE_SINGLE = _l("{actor} changed the status to {status}")
+# A status change whose new status the reader cannot be shown by name.
+STATUS_CHANGE_SINGLE_UNNAMED = _l("{actor} changed the status")
+ISSUE_CHANGE_SINGLE = _l("{actor} updated the issue")
+SYSTEM_SINGLE = _l("System notice")
+
+# ---------------------------------------------------------------------------
+# In-app sentences: several events merged into one row
+# ---------------------------------------------------------------------------
+
+MENTION_GROUPED = ngettext_lazy("{count} mention by {actors}", "{count} mentions by {actors}")
+ASSIGNMENT_GROUPED = ngettext_lazy(
+    "Assigned to you {count} time by {actors}", "Assigned to you {count} times by {actors}"
+)
+COMMENT_GROUPED = ngettext_lazy("{count} comment by {actors}", "{count} comments by {actors}")
+REPLY_GROUPED = ngettext_lazy(
+    "{count} reply to your comment by {actors}", "{count} replies to your comment by {actors}"
+)
+STATUS_CHANGE_GROUPED = ngettext_lazy("{count} status change by {actors}", "{count} status changes by {actors}")
+ISSUE_CHANGE_GROUPED = ngettext_lazy("{count} change by {actors}", "{count} changes by {actors}")
+SYSTEM_GROUPED = ngettext_lazy("{count} system notice", "{count} system notices")
+
+# ---------------------------------------------------------------------------
+# People
+# ---------------------------------------------------------------------------
+
+# An actor the reader may not see, or one that no longer exists.
+SOMEONE = _l("Someone")
+# The last item of a list of actors longer than the names shown, joined with
+# them for the locale: "Maya, Lee and 2 others".
+OTHER_ACTORS = ngettext_lazy("{count} other", "{count} others")
+# Labels next to an actor that is not a person.
+AGENT_LABEL = _l("AI agent")
+AUTOMATION_LABEL = _l("Automation")
+
+# ---------------------------------------------------------------------------
+# A row the reader may no longer open
+# ---------------------------------------------------------------------------
+
+INACCESSIBLE_TITLE = _l("An item you can no longer access")
+
+# ---------------------------------------------------------------------------
+# Kinds and reasons
+# ---------------------------------------------------------------------------
+
+KIND_LABELS: dict[str, LazyString] = {
+    "mention": _l("Mention"),
+    "assignment": _l("Assignment"),
+    "comment": _l("Comment"),
+    "status_change": _l("Status change"),
+    "issue_change": _l("Issue change"),
+    "system": _l("System"),
+}
+
+REASON_LABELS: dict[str, LazyString] = {
+    "mentioned": _l("You were mentioned"),
+    "assigned": _l("You are the assignee"),
+    "reply": _l("Reply to your comment"),
+    "author": _l("You created it"),
+    "watching": _l("You are watching"),
+}
+
+# ---------------------------------------------------------------------------
+# Field names in ``changes``
+# ---------------------------------------------------------------------------
+
+FIELD_LABELS: dict[str, LazyString] = {
+    "status_id": _l("Status"),
+    "assigned_to_id": _l("Assignee"),
+    "priority_id": _l("Priority"),
+    "tracker_id": _l("Tracker"),
+    "category_id": _l("Category"),
+    "fixed_version_id": _l("Version"),
+    "sprint_id": _l("Sprint"),
+    "project_id": _l("Project"),
+    "parent_id": _l("Parent issue"),
+    "subject": _l("Subject"),
+    "description": _l("Description"),
+    "is_private": _l("Private"),
+    "start_date": _l("Start date"),
+    "due_date": _l("Due date"),
+    "done_ratio": _l("% Done"),
+    "estimated_hours": _l("Estimated time"),
+}
+
+#: The one-event sentence of each kind.
+SINGLE: dict[str, LazyString] = {
+    "mention": MENTION_SINGLE,
+    "assignment": ASSIGNMENT_SINGLE,
+    "comment": COMMENT_SINGLE,
+    "status_change": STATUS_CHANGE_SINGLE,
+    "issue_change": ISSUE_CHANGE_SINGLE,
+    "system": SYSTEM_SINGLE,
+}
+
+#: The merged-row sentence of each kind.
+GROUPED: dict[str, LazyPlural] = {
+    "mention": MENTION_GROUPED,
+    "assignment": ASSIGNMENT_GROUPED,
+    "comment": COMMENT_GROUPED,
+    "status_change": STATUS_CHANGE_GROUPED,
+    "issue_change": ISSUE_CHANGE_GROUPED,
+    "system": SYSTEM_GROUPED,
+}

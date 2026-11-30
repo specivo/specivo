@@ -238,6 +238,33 @@ class TestPush:
         assert await _count(db_session, IssueCommitLink) == 1
 
 
+class TestNotifications:
+    async def test_a_commit_comment_notifies_the_watchers_as_automation(self, client, db_session, world, queued):
+        from specivo.models.notification import Notification
+        from specivo.models.watcher import Watcher
+
+        issue = world.issues["RHOOK-1"]
+        follows = AdminUserFactory.build(login="rhook_follows", status="active")
+        quiet = AdminUserFactory.build(
+            login="rhook_quiet", status="active", preferences={"notifications": {"agent_activity": "none"}}
+        )
+        db_session.add_all([follows, quiet])
+        await db_session.flush()
+        db_session.add_all([Watcher(issue_id=issue.id, user_id=u.id) for u in (follows, quiet)])
+        await db_session.commit()
+
+        integration = await make_integration(db_session, world.project)
+        c = commit("note", "Tidy the login form\n\nrefs #RHOOK-1")
+        await _push_and_process(client, db_session, integration, push_payload("github", [c]), queued)
+
+        rows = (await db_session.execute(select(Notification).where(Notification.issue_id == issue.id))).scalars().all()
+        git = await _git_user(db_session)
+        # The author cannot see this private project's issue; the watcher who turned automation off hears nothing.
+        assert [(r.user_id, r.kind, r.reason, r.actor_id) for r in rows] == [
+            (follows.id, "comment", "watching", git.id)
+        ]
+
+
 class TestIdempotency:
     async def test_same_delivery_twice(self, client, db_session, world, queued):
         integration = await make_integration(db_session, world.project)

@@ -14,26 +14,27 @@ function go(base, params) {
 export function initPageSize() {
     /* Pagination page-size select */
     (function () {
-        var sel = document.querySelector('[data-pagination-limit]');
+        var sel = document.querySelector('[data-pagination-per-page]');
         if (!sel) return;
         sel.addEventListener('change', function () {
-            var limit = pageSize(sel.value);
-            if (limit === null) return;
+            var perPage = pageSize(sel.value);
+            if (perPage === null) return;
+            /* The base carries the filters but no page: a new size starts at page one. */
             var base = sel.getAttribute('data-base-url') || window.location.pathname;
-            go(base, {offset: 0, limit: limit});
+            go(base, {per_page: perPage});
         });
     })();
 
     /* Dashboard My Issues page-size select — uses htmx to swap the container */
     (function () {
         document.addEventListener('change', function (e) {
-            var sel = e.target.closest('[data-my-issues-limit]');
+            var sel = e.target.closest('[data-my-issues-per-page]');
             if (!sel) return;
             var limit = pageSize(sel.value);
             if (limit === null) return;
             var container = document.getElementById('my-issues-container');
             if (!container || typeof htmx === 'undefined') return;
-            htmx.ajax('GET', spUrl('/partials/dashboard/my-issues/?offset=0&limit=' + limit), {target: container, swap: 'innerHTML'});
+            htmx.ajax('GET', spUrl('/partials/dashboard/my-issues/?per_page=' + limit), {target: container, swap: 'innerHTML'});
         });
     })();
 
@@ -51,25 +52,15 @@ export function initPageSize() {
         });
     })();
 
-    /* Board per-column selector — updates URL query param */
+    /* Board per-column selector — updates URL query param. Delegated, so it
+       also works after a live board swapped its content. */
     (function () {
-        document.querySelectorAll('[data-board-per-col]').forEach(function (sel) {
-            sel.addEventListener('change', function () {
-                var perCol = pageSize(sel.value);
-                if (perCol === null) return;
-                go(window.location.href, {board_per_col: perCol});
-            });
-        });
-    })();
-
-    /* Search page size selector */
-    (function () {
-        var sel = document.querySelector('[data-search-limit]');
-        if (!sel) return;
-        sel.addEventListener('change', function () {
-            var limit = pageSize(sel.value);
-            if (limit === null) return;
-            go(sel.getAttribute('data-search-limit'), {offset: 0, limit: limit});
+        document.addEventListener('change', function (e) {
+            var sel = e.target.closest && e.target.closest('[data-board-per-col]');
+            if (!sel) return;
+            var perCol = pageSize(sel.value);
+            if (perCol === null) return;
+            go(window.location.href, {board_per_col: perCol});
         });
     })();
 }

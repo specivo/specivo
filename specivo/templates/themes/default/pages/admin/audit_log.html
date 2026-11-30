@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs, pagination, empty_state %}
+{% from "components/filter_combobox.html" import filter_combobox %}
 
 {% block title %}{% trans %}Audit log{% endtrans %} - {% trans %}Admin{% endtrans %} - {{ brand_name }}{% endblock %}
 
@@ -19,52 +20,67 @@
   {% trans zone=zone %}Times are shown in your timezone (%(zone)s).{% endtrans %}
 </p>
 
-<form method="get" action="{{ base }}/admin/audit-log/" class="card sp-audit-filters">
-  <label class="sp-audit-field">
-    <span class="form-label">{% trans %}Category{% endtrans %}</span>
-    <select name="category" class="filter-select">
+<form method="get" action="{{ base }}/admin/audit-log/" class="card sp-audit-filters" data-testid="audit-filters">
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-audit-category">{% trans %}Category{% endtrans %}</label>
+    <select id="sp-audit-category" name="category" class="filter-select">
       <option value="">{% trans %}All categories{% endtrans %}</option>
       {% for value, label in categories %}
       <option value="{{ value }}"{% if filters.category == value %} selected{% endif %}>{{ label }}</option>
       {% endfor %}
     </select>
-  </label>
-  <label class="sp-audit-field">
-    <span class="form-label">{% trans %}Event type{% endtrans %}</span>
-    <select name="event_type" class="filter-select">
-      <option value="">{% trans %}All event types{% endtrans %}</option>
-      {% for value in event_types %}
-      <option value="{{ value }}"{% if filters.event_type == value %} selected{% endif %}>{{ value }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <label class="sp-audit-field">
-    <span class="form-label">{% trans %}User login{% endtrans %}</span>
-    <input type="text" name="login" value="{{ filters.login }}" class="filter-input" autocomplete="off">
-  </label>
-  <label class="sp-audit-field">
-    <span class="form-label">{% trans %}Project key{% endtrans %}</span>
-    <input type="text" name="project" value="{{ filters.project }}" class="filter-input" autocomplete="off">
-  </label>
-  <label class="sp-audit-field">
-    <span class="form-label">{% trans %}From{% endtrans %}</span>
-    <input type="date" name="date_from" value="{{ filters.date_from }}" class="filter-input">
-  </label>
-  <label class="sp-audit-field">
-    <span class="form-label">{% trans %}To{% endtrans %}</span>
-    <input type="date" name="date_to" value="{{ filters.date_to }}" class="filter-input">
-  </label>
-  <label class="sp-audit-field">
-    <span class="form-label">{% trans %}IP address{% endtrans %}</span>
-    <input type="text" name="ip" value="{{ filters.ip }}" class="filter-input" maxlength="45" autocomplete="off">
-  </label>
-  <input type="hidden" name="limit" value="{{ limit }}">
+  </div>
+  <div class="sp-form-field">
+    {% if event_chip %}<span class="filter-label">{% trans %}Event type{% endtrans %}</span>
+    {% else %}<label class="filter-label" for="sp-audit-event">{% trans %}Event type{% endtrans %}</label>{% endif %}
+    {{ filter_combobox("event_type", _("Event type"), _("All event types"), base ~ "/admin/audit-log/event-types/", "event",
+         chip=event_chip, text_name="event_type", input_id="sp-audit-event",
+         text_value=filters.event_type if not event_chip else '', scope_field="category", scope_param="category") }}
+  </div>
+  <div class="sp-form-field">
+    {% if user_chip %}<span class="filter-label">{% trans %}User{% endtrans %}</span>
+    {% else %}<label class="filter-label" for="sp-audit-user">{% trans %}User{% endtrans %}</label>{% endif %}
+    {{ filter_combobox("login", _("User"), _("All users"), base ~ "/api/v1/admin/users/", "user",
+         chip=user_chip, text_name="login", input_id="sp-audit-user", value_key="login", text_value=unmatched_login,
+         described_by='sp-audit-login-nomatch' if unmatched_login else '') }}
+  </div>
+  <div class="sp-form-field">
+    {% if project_chip %}<span class="filter-label">{% trans %}Project{% endtrans %}</span>
+    {% else %}<label class="filter-label" for="sp-audit-project">{% trans %}Project{% endtrans %}</label>{% endif %}
+    {{ filter_combobox("project", _("Project"), _("All projects"), base ~ "/api/v1/projects/", "project",
+         chip=project_chip, text_name="project", input_id="sp-audit-project", text_value=unmatched_project,
+         described_by='sp-audit-project-nomatch' if unmatched_project else '') }}
+  </div>
+  <div class="sp-form-field sp-audit-when" role="group" aria-labelledby="sp-audit-from-label">
+    <span class="filter-label" id="sp-audit-from-label">{% trans %}From{% endtrans %}</span>
+    <div class="sp-audit-when-inputs">
+      <input type="date" name="date_from" value="{{ filters.date_from }}" class="filter-input" aria-label="{% trans %}From date{% endtrans %}" data-testid="audit-date-from">
+      <input type="time" name="time_from" value="{{ filters.time_from }}" step="1" class="filter-input" aria-label="{% trans %}From time (optional){% endtrans %}" data-testid="audit-time-from">
+    </div>
+  </div>
+  <div class="sp-form-field sp-audit-when" role="group" aria-labelledby="sp-audit-to-label">
+    <span class="filter-label" id="sp-audit-to-label">{% trans %}To{% endtrans %}</span>
+    <div class="sp-audit-when-inputs">
+      <input type="date" name="date_to" value="{{ filters.date_to }}" class="filter-input" aria-label="{% trans %}To date{% endtrans %}" data-testid="audit-date-to">
+      <input type="time" name="time_to" value="{{ filters.time_to }}" step="1" class="filter-input" aria-label="{% trans %}To time (optional){% endtrans %}" data-testid="audit-time-to">
+    </div>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-audit-ip">{% trans %}IP address{% endtrans %}</label>
+    <input type="text" id="sp-audit-ip" name="ip" value="{{ filters.ip }}" class="filter-input" maxlength="45" autocomplete="off">
+  </div>
+  {% if paging.per_page != paging.default_per_page %}<input type="hidden" name="per_page" value="{{ paging.per_page }}">{% endif %}
   <div class="sp-audit-actions">
     <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Filter{% endtrans %}</button>
     <a href="{{ base }}/admin/audit-log/" class="sp-btn sp-btn-ghost">{% trans %}Reset{% endtrans %}</a>
   </div>
+  {% if unmatched_login %}<p class="form-error sp-audit-nomatch" id="sp-audit-login-nomatch">{% trans %}No user has this login.{% endtrans %}</p>{% endif %}
+  {% if unmatched_project %}<p class="form-error sp-audit-nomatch" id="sp-audit-project-nomatch">{% trans %}No project has this key.{% endtrans %}</p>{% endif %}
 </form>
 
+{% for message in notices %}
+<div class="flash flash-info" data-testid="audit-notice">{{ message }}</div>
+{% endfor %}
 {% for message in errors %}
 <div class="flash flash-error">{{ message }}</div>
 {% endfor %}
@@ -87,10 +103,11 @@
       <tbody>
         {% for row in rows %}
         <tr>
-          <td class="sp-audit-time">{{ row.created_at | localtime(user.timezone) }}</td>
+          <td class="sp-audit-time"><time datetime="{{ row.created_at.isoformat() }}" title="{{ row.created_at | localtime('UTC', seconds=true) }} UTC">{{ row.created_at | localtime(user.timezone, seconds=true) }}</time></td>
           <td>
             <code class="sp-audit-code">{{ row.event_type }}</code>
             {% if row.from_agent %}<span class="sp-badge-info">MCP</span>{% endif %}
+            {% if row.from_api %}<span class="sp-badge-info">API</span>{% endif %}
             {% if row.category %}<div class="sp-audit-sub">{{ row.category }}</div>{% endif %}
           </td>
           <td>
@@ -104,7 +121,8 @@
             {% else %}<span class="sp-audit-missing">&mdash;</span>{% endif %}
           </td>
           <td>
-            {% if row.resource_type %}{{ row.resource_type }}{% if row.resource_id is not none %} #{{ row.resource_id }}{% endif %}
+            {% if row.api_route %}<code class="sp-audit-code">{{ row.api_route }}</code>
+            {% elif row.resource_type %}{{ row.resource_type }}{% if row.resource_id is not none %} #{{ row.resource_id }}{% endif %}
             {% elif row.permission %}{{ row.permission }}
             {% else %}<span class="sp-audit-missing">&mdash;</span>{% endif %}
           </td>
@@ -123,8 +141,10 @@
     </table>
   </div>
 </div>
-{{ pagination(total, offset, limit, base ~ "/admin/audit-log/", page_query) }}
-{% elif not errors %}
+{{ pagination(total, paging, base ~ "/admin/audit-log/", page_query) }}
+{% elif not errors and not field_errors and paging.past_end(total) %}
+{{ pagination(total, paging, base ~ "/admin/audit-log/", page_query) }}
+{% elif not errors and not field_errors %}
 <div class="card">
   {{ empty_state(_("No events match these filters"), _("Widen the dates or clear a filter.")) }}
 </div>

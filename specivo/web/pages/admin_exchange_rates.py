@@ -40,6 +40,7 @@ from specivo.services.exchange_rate_service import (
 )
 from specivo.web.deps import get_templates, redirect_to
 from specivo.web.pages.admin import require_admin
+from specivo.web.pagination import TABLE_PAGING, Paging, table_first_page
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 _service = ExchangeRateService()
@@ -88,8 +89,7 @@ async def _render(  # noqa: PLR0913
     db: AsyncSession,
     *,
     filters: dict[str, str],
-    offset: int,
-    limit: int,
+    paging: Paging,
     notice: str = "",
     error: str = "",
     import_result: CsvImportResult | None = None,
@@ -105,8 +105,8 @@ async def _render(  # noqa: PLR0913
         source=filters.get("source") or None,
         date_from=_parse_day(filters.get("date_from", "")),
         date_to=_parse_day(filters.get("date_to", "")),
-        offset=offset,
-        limit=limit,
+        offset=paging.offset,
+        limit=paging.limit,
     )
     return get_templates().TemplateResponse(
         request,
@@ -128,8 +128,7 @@ async def _render(  # noqa: PLR0913
             ],
             "locale": locale,
             "total": total,
-            "offset": offset,
-            "limit": limit,
+            "paging": paging,
             "filters": filters,
             "page_query": urlencode({k: v for k, v in filters.items() if v}),
             "sources": _SOURCES,
@@ -156,8 +155,7 @@ async def admin_exchange_rates(  # noqa: PLR0913
     source: str = Query(""),
     date_from: str = Query(""),
     date_to: str = Query(""),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=500),
+    paging: Paging = Depends(TABLE_PAGING),
     notice: str = Query(""),
     error: str = Query(""),
     # Conversion preview
@@ -177,9 +175,7 @@ async def admin_exchange_rates(  # noqa: PLR0913
     preview = None
     if amount or from_currency or to:
         preview = await _preview(db, amount, from_currency, to, on, policy)
-    return await _render(
-        request, user, db, filters=filters, offset=offset, limit=limit, notice=notice, error=error, preview=preview
-    )
+    return await _render(request, user, db, filters=filters, paging=paging, notice=notice, error=error, preview=preview)
 
 
 async def _preview(
@@ -338,8 +334,7 @@ async def admin_exchange_rate_import(
         user,
         db,
         filters={},
-        offset=0,
-        limit=50,
+        paging=table_first_page(),
         import_result=result,
         import_text=text if len(text) <= 200_000 else "",
         status_code=422 if result.errors and not dry_run else 200,

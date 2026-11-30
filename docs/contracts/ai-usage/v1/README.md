@@ -28,14 +28,15 @@ Where this page and a schema disagree, one of them has a bug. Please report it.
 3. [The record](#the-record)
 4. [Buckets and upserts](#buckets-and-upserts)
 5. [Time](#time)
-6. [Costs](#costs)
-7. [Reporting for someone else](#reporting-for-someone-else)
-8. [Issue attribution](#issue-attribution)
-9. [The response](#the-response)
-10. [Limits](#limits)
-11. [Compatibility rules](#compatibility-rules)
-12. [Examples](#examples)
-13. [Open decisions](#open-decisions)
+6. [Active time](#active-time)
+7. [Costs](#costs)
+8. [Reporting for someone else](#reporting-for-someone-else)
+9. [Issue attribution](#issue-attribution)
+10. [The response](#the-response)
+11. [Limits](#limits)
+12. [Compatibility rules](#compatibility-rules)
+13. [Examples](#examples)
+14. [Open decisions](#open-decisions)
 
 ## Endpoints and authentication
 
@@ -72,7 +73,10 @@ works (the web app's cookie), but reporters should use a key.
   "tools": ["claude-code", "codex", "gemini-cli"],
   "currencies": ["EUR", "THB", "USD"],
   "issue_ref_sources": ["explicit", "env", "agent_log"],
-  "optional_fields": ["route", "billing_account", "parent_session_id", "unattended", "profile"]
+  "optional_fields": [
+    "route", "billing_account", "parent_session_id", "unattended", "profile",
+    "active_time_version", "active_seconds", "active_spans"
+  ]
 }
 ```
 
@@ -127,6 +131,7 @@ Only five properties are required. Everything else may be left out or set to `nu
 | `parent_session_id` | no | Opaque id of the session this one continues or was started from (1 to 200 characters): a subagent's parent, a branch, a continuation after context compression. See [Optional fields](#optional-fields). |
 | `unattended` | no | `true` for a run with nobody in the loop (a cron job, a scheduled agent run). Default `false`. See [Optional fields](#optional-fields). |
 | `profile` | no | The agent profile or home the usage came from, e.g. `research` (1 to 100 characters, no control characters). See [Optional fields](#optional-fields). |
+| `active_time_version`, `active_seconds`, `active_spans` | no | The agent time the reporter measured in the bucket, sent together or not at all. See [Active time](#active-time). |
 | `on_behalf_of` | no | Login of the person the usage belongs to. See [Reporting for someone else](#reporting-for-someone-else). |
 | `attribution` | no | Hints for the issue and project. See [Issue attribution](#issue-attribution). |
 
@@ -158,6 +163,12 @@ lost without an error.
 | `parent_session_id` | The session this one belongs under: a subagent's parent, a branch, a continuation after context compression. Sent by clients that report each session on its own; a reporter that rolls child sessions up into their root does not send it. Stored as is, never parsed. |
 | `unattended` | Usage of a run with nobody in the loop: a cron job, a scheduled or triggered agent run. A session is either attended or not. Spend reports split attended from unattended usage. |
 | `profile` | The agent profile or home the usage came from, e.g. `research`, for agents that run several profiles with their own configuration. Stored as is; spend reports group and filter by it. |
+| `active_time_version` | The version of the active time definition the two values below were computed with. See [Active time](#active-time). |
+| `active_seconds` | Summed active seconds of all agent threads in the bucket. See [Active time](#active-time). |
+| `active_spans` | The union of the bucket's active intervals, for the wall clock of a set of entries. See [Active time](#active-time). |
+
+The three active time properties go together: a reporter sends them only to a server that lists
+**all three**, and otherwise none of them.
 
 All are optional; `unattended` is a boolean and may be left out (it means `false`), the others
 may be `null`. A value that breaks its format rejects the record with `invalid_record` and
@@ -245,6 +256,42 @@ It is stable across resends, distinct per bucket, and reveals nothing about the 
 - Reports in Specivo show days in each viewer's time zone. Because buckets are UTC days, a local
   day can differ from the UTC day by a few hours at its edges.
 
+## Active time
+
+A reporter that reads the agent's own events can measure how long the agent was active in a
+bucket and send it with the record. Three properties carry it, **all three or none**:
+
+| Property | Type | Meaning |
+|---|---|---|
+| `active_time_version` | integer, 1 to 32767 | The version of the active time definition the reporter used. The server stores it as is and does not interpret it, so a later version is accepted unchanged. |
+| `active_seconds` | integer, 0 to 10,000,000 | Summed active seconds of all agent threads in the bucket (two threads active in the same minute count it twice), rounded to the nearest second. |
+| `active_spans` | array of at most 1000 pairs `[start, end]` | The union of the threads' active intervals. Each pair is two RFC 3339 timestamps with an offset (the format of `started_at`; reporters send whole seconds) and means the half-open interval `[start, end)`. |
+
+Rules (a broken one rejects the record with `invalid_record`, `field` naming the property):
+
+- All three, or none. With only some of them, `field` names the first one missing, in the order
+  `active_time_version`, `active_seconds`, `active_spans`.
+- Each span: `start` before `end`. The spans are sorted by `start`, do not overlap and do not
+  touch (the next one starts after the previous one ends): send them merged.
+- Each span starts no earlier than 24 hours before `00:00:00Z` of `usage_date` and ends no later
+  than 24 hours after the end of that day, and does not end in the future (the same 10 minutes of
+  clock allowance as `started_at`).
+- The spans' total length is at most `active_seconds + 2 * (number of spans) + 1` seconds: the
+  union cannot be longer than the sum, and the allowance covers rounding to whole seconds.
+- `active_seconds: 0` with `active_spans: []` is valid and means "measured, nothing active".
+  Leaving the three out means "not measured"; `null` is not allowed.
+
+The server stores the values on the entry and returns `active_seconds` and
+`active_time_version` with every entry, and the spans with a single entry. They are part of the
+bucket like its tokens: a resend with other values is `updated`, the same values are
+`unchanged`, and a resend **without** them clears them (a record is the complete state of its
+bucket). An entry a person moved or excluded keeps the move or the exclusion. Only this endpoint
+accepts active time; entries logged by hand, over the entries API or through MCP have none.
+
+From these values Specivo computes two numbers for any set of entries: the agent time (the sum
+of `active_seconds`) and the wall clock (the length of the union of all spans, so parallel
+agents and overlapping buckets count once).
+
 ## Costs
 
 The reporter sends tokens. The **server** computes costs from its own price table, so that
@@ -263,9 +310,10 @@ everyone is priced the same way.
 | `free` | 0 |
 | `unknown` | Unknown |
 
-- Leave `cost_type` out (or `null`) to let the server decide: if the user has an AI subscription
-  covering the tool (or its provider) at `priced_at`, it is `subscription`, otherwise
-  `unknown`.
+- Leave `cost_type` out (or `null`) to let the server decide: the default cost type of the
+  billing account found (see above; an account without one gives `unknown`); with no account, if
+  the user has an AI subscription covering the tool (or its provider) at `priced_at`, it is
+  `subscription`, otherwise `unknown`.
 - `reported_cost` is stored for every cost type, but it is the spend only for `api`.
 - The server also stores what the usage would have cost at API prices (the "API equivalent"),
   whatever the cost type.
@@ -311,7 +359,9 @@ stored with the entry as its `attribution_method`.
 |---|---|---|---|
 | 1 | `attribution.issue_ref`, e.g. `ACME-12` | `explicit`, or `env` when `issue_ref_source` is `env` | explicit |
 | 1a | `attribution.issue_ref` with `issue_ref_source` `agent_log` | `agent_log` | inferred |
-| 2 | The issue of a Specivo MCP agent session that overlaps `[started_at, ended_at]` | `mcp_session` | inferred |
+| 2 | The issue of a Specivo MCP agent session that carries `session_id` (or `parent_session_id`) | `mcp_session` | inferred |
+| 2a | The one issue an unattended session that marked none created over MCP | `mcp_created` | inferred |
+| 2b | The issue of a Specivo MCP agent session that overlaps `[started_at, ended_at]` | `mcp_session` | inferred |
 | 3 | `attribution.commits` linked to an issue in Specivo | `commit` | inferred |
 | 4 | An issue key in `attribution.git_branch`, e.g. `feat/acme-12-login` | `branch` | inferred |
 | 5a | `attribution.project_key`, e.g. `ACME` (project only) | `explicit` | explicit |
@@ -334,7 +384,19 @@ Details of each step:
    longest part of the window wins. Before the time overlap, the server looks for a session
    that carries the record's `session_id` as its own client session id, and then one that
    carries `parent_session_id`: a subagent's usage goes to the issue its parent session works
-   on. Either match needs no time window.
+   on. Either match needs no time window. The time overlap leaves out sessions that carry a
+   client session id of their own (they match only by that id) and sessions whose MCP client
+   is a different AI tool than the record's `tool` (a Claude Code session is never matched to a
+   `codex` record). Usage from a repository mapped to a project (`attribution.project_key`)
+   also drops an overlapping session's issue in another project, as for every inferred issue.
+
+   2a. An unattended run is matched by its `session_id` even when it marked nothing: when the
+   record is `unattended` (or a Hermes event receiver saw the session start with platform
+   `cron`), none of the sessions of that id (with their parent and subagent sessions) marked an
+   issue, and they created exactly one issue over MCP, that issue is the run's issue
+   (`mcp_created`). Attended runs, runs that created several issues and runs with a mark are
+   not changed. Only the reporting account's sessions are read, or the target user's when the
+   reporting account has none with that id.
 3. `commits` are full SHAs (40 or 64 hex digits) of commits made during the session. The issue
    most of them are linked to wins (links come from commit messages and branch names pushed
    to a connected repository). A tie goes to the older issue.
@@ -377,7 +439,9 @@ person in Specivo), its attribution mostly stays. A later send may only add prec
 | Project only, from `repo` | `agent_log` issue in another project | replaced by the `agent_log` issue |
 | Project only, from `project_key` | `agent_log` issue in another project | kept; `attribution_dropped` |
 | Project only | inferred issue in another project | kept; `attribution_dropped` |
-| Issue from `agent_log` or inferred (`mcp_session`, `commit`, `branch`) | another `agent_log` issue | replaced by the `agent_log` issue |
+| Issue from `agent_log` or inferred (`mcp_session`, `mcp_created`, `commit`, `branch`) | another `agent_log` issue | replaced by the `agent_log` issue |
+| Issue from `mcp_created` | the issue of a session carrying the record's ids (a mark made later in the run), in the same project | replaced by that issue (`mcp_session`) |
+| Issue from `mcp_created` | no issue, only the stored project (the run created a second issue) | back to the project only |
 | Issue (any other case) | explicit hint naming another issue or project | rejected, `attribution_conflict` |
 | Issue (any other case) | another `agent_log` or inferred issue | kept; `attribution_dropped` |
 
@@ -533,7 +597,8 @@ the record was rejected; an unknown warning code means it was stored.
   `route` and `billing_account` and the `GET` property `optional_fields` that lists them, with
   the result properties `payer` and `billing_account` and the warning `billing_account_unknown`;
   the record properties `parent_session_id`, `unattended` and `profile`, listed in
-  `optional_fields` too.
+  `optional_fields` too; the record properties `active_time_version`, `active_seconds` and
+  `active_spans` (measured active time, sent all three or none), listed in `optional_fields`.
 - **Clarifications** within v1 make explicit what the contract always meant and how Specivo
   has always processed it; they do not change the format. One so far: `tokens` and
   `long_context_tokens` are disjoint buckets whose sum is the usage (see

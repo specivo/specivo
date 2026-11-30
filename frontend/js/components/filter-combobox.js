@@ -9,7 +9,9 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
 
    Config (from the template):
      endpoint   search URL; receives q, offset and limit, answers a JSON list
-     kind       'user' | 'tag' | 'version' | 'model' — how a row is shaped and drawn
+     kind       'user' | 'tag' | 'version' | 'model' | 'project' | 'event' — how
+                a row is shaped and drawn ('event': an audit event type from
+                [{value, category}], the category beside it)
      listId     id of the listbox element (option ids derive from it)
      specials   fixed options listed first, e.g. Unassigned / Me / No release:
                 [{value, label, user?}]
@@ -19,9 +21,17 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
                 input itself carries the form value (so typing a value works
                 without JS), and picking a suggestion fills it in instead of
                 submitting the form. Used by the issue picker.
-     value      freeText only: the field's current value
+     value      the text field's starting text (freeText: the field's current value)
      scopeField name of another field of the same form whose value is sent as
                 `project`, so the suggestions follow e.g. a project select.
+     scopeParam the query parameter the scopeField value is sent as (default
+                `project`), e.g. `category` for the audit event type filter
+     valueKey   for kind 'user': the user field submitted as the value (default
+                `id`), e.g. `login` for a filter that keeps logins in the URL
+     pickEvent  for a field that adds to a list kept by an enclosing component
+                (e.g. "Add project"): picking a suggestion dispatches this
+                event with {value, label, secondary}, clears the text and never
+                submits the form.
 
    Kind 'issue' rows come from an issue search answering
    [{key, subject, project_key, status}]: the key is the value. */
@@ -36,9 +46,13 @@ export function filterCombobox(config) {
         pageSize: cfg.pageSize || 20,
         freeText: !!cfg.freeText,
         scopeField: cfg.scopeField || '',
+        scopeParam: cfg.scopeParam || 'project',
+        valueKey: cfg.valueKey || 'id',
+        pickEvent: cfg.pickEvent || '',
 
         // A free-text field starts with the value the server rendered into it.
-        query: cfg.freeText && cfg.value ? String(cfg.value) : '',
+        // A filter field can also start with text (what was typed and matched nothing).
+        query: cfg.value ? String(cfg.value) : '',
         items: [],
         open: false,
         loading: false,
@@ -120,19 +134,27 @@ export function filterCombobox(config) {
             };
         },
 
+        /* A row whose value is a text key: project (the key, named by the
+           project), issue (the key, its subject beside it) or audit event
+           type (the type, its category beside it). */
+        _keyedRow(value, label, secondary) {
+            return {
+                key: 'v-' + value,
+                value: String(value),
+                label: label,
+                secondary: secondary || '',
+                isUser: false,
+                color: '',
+                special: false
+            };
+        },
+
         _row(item) {
-            if (this.kind === 'user') return this._userRow(item, item.id, '');
-            if (this.kind === 'issue') {
-                return {
-                    key: 'v-' + item.key,
-                    value: String(item.key),
-                    label: item.key,
-                    secondary: item.subject || '',
-                    isUser: false,
-                    color: '',
-                    special: false
-                };
-            }
+            if (this.kind === 'user') return this._userRow(item, item[this.valueKey], '');
+            // GET /api/v1/projects/?q=: the key is the value, the name the label.
+            if (this.kind === 'project') return this._keyedRow(item.key, item.name, item.key);
+            if (this.kind === 'issue') return this._keyedRow(item.key, item.key, item.subject);
+            if (this.kind === 'event') return this._keyedRow(item.value, item.value, item.category);
             var row = {
                 key: 'v-' + item.id,
                 value: String(item.id),
@@ -190,7 +212,7 @@ export function filterCombobox(config) {
             var url = this.endpoint + sep + 'limit=' + this.pageSize + '&offset=' + offset;
             if (q) url += '&q=' + encodeURIComponent(q);
             var scope = this._scope();
-            if (scope) url += '&project=' + encodeURIComponent(scope);
+            if (scope) url += '&' + this.scopeParam + '=' + encodeURIComponent(scope);
             return url;
         },
 
@@ -315,6 +337,15 @@ export function filterCombobox(config) {
         },
 
         choose(item) {
+            if (this.pickEvent) {
+                this.$dispatch(this.pickEvent, { value: item.value, label: item.label, secondary: item.secondary });
+                // Clearing the text is not a new search.
+                this._picked = this.query !== '';
+                this.query = '';
+                this._lastQuery = null;
+                this.close();
+                return;
+            }
             if (this.freeText) {
                 this._picked = this.query !== item.value;
                 this.query = item.value;

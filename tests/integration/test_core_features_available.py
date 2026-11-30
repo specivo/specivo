@@ -381,7 +381,7 @@ async def test_a_mention_notifies_the_mentioned_user(
     result = await db_session.execute(
         select(Notification).where(
             Notification.user_id == second_user.id,
-            Notification.event_type == "mention",
+            Notification.kind == "mention",
         )
     )
     notif = result.scalar_one_or_none()
@@ -433,7 +433,7 @@ async def test_assignment_creates_an_in_app_notification(
     result = await db_session.execute(
         select(Notification).where(
             Notification.user_id == second_user.id,
-            Notification.event_type == "assignment",
+            Notification.kind == "assignment",
         )
     )
     notif = result.scalar_one_or_none()

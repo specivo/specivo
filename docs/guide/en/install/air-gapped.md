@@ -25,7 +25,7 @@ TAG=0.1.10   # the Specivo release you want
 
 docker pull specivo/specivo:$TAG        # or ghcr.io/specivo/specivo:$TAG, the same image
 docker pull pgvector/pgvector:pg18
-docker pull redis:7-alpine
+docker pull valkey/valkey:9-alpine
 docker pull nginx:1-alpine
 ```
 
@@ -35,7 +35,7 @@ Save them all into one archive:
 docker save \
   specivo/specivo:$TAG \
   pgvector/pgvector:pg18 \
-  redis:7-alpine \
+  valkey/valkey:9-alpine \
   nginx:1-alpine \
   -o images.tar
 ```
@@ -57,8 +57,9 @@ use to cross the air gap (removable media, an internal file share, and so on).
 docker load -i images.tar
 ```
 
-In the repo directory, pin the version you transferred so Compose uses your local image instead of
-trying to pull:
+In the repo directory, create `.env` with its secrets as in [Docker install](docker.md) (a
+`SECRET_KEY`, a `POSTGRES_PASSWORD` and a `VALKEY_PASSWORD`; Compose will not start without them),
+and pin the version you transferred so Compose uses your local image instead of trying to pull:
 
 ```bash
 # .env

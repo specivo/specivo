@@ -10,8 +10,8 @@
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-make configure
-make up
+make configure     # writes .env, with a generated SECRET_KEY
+make up            # docker compose up -d
 ```
 
 Open http://localhost:9933
@@ -36,14 +36,23 @@ docker compose up -d
 
 Open http://localhost:9933
 
-`configure.py` (and `make configure`) creates `.env` and `.env.local` readable only by their owner
-(mode `0600`), because they hold the database password and `SECRET_KEY`. Docker Compose reads them
-as the user who runs it, so run `configure.py` and `docker compose` / `make up` as the same user, or
-both with `sudo`.
+`configure.py` (and `make configure`) creates `.env` readable only by its owner (mode `0600`),
+because it holds the database and cache passwords and `SECRET_KEY`. Docker Compose reads it as the user who runs
+it, so run `configure.py` and `docker compose` / `make up` as the same user, or both with `sudo`.
+
+`.env` is the only settings file. `docker compose` will not start without a `SECRET_KEY`, a
+`POSTGRES_PASSWORD` and a `VALKEY_PASSWORD` in it, and the application refuses placeholder keys and
+weak passwords for the bundled services. `configure.py` generates all three. Keep the key and never
+change it on a running install: a new key signs everyone out and makes the secrets Specivo stores
+(single sign-on client secrets) unreadable. Re-running `configure.py` keeps the key already in `.env`.
+PostgreSQL applies `POSTGRES_PASSWORD` only when it first creates the data directory
+(`<data dir>/postgresql`), so `configure.py` generates a new one only while that directory is empty,
+and keeps the one in `.env` afterwards; to change it later, see
+[Upgrading to 0.16.0](guide/en/install/upgrading.md#the-bundled-database-and-cache-server-get-passwords).
 
 ## What happens on first start
 
-1. PostgreSQL and Redis start
+1. PostgreSQL and Valkey start
 2. `init-data` creates the app's folders in the data directory (`attachments`, `avatars`, `models`,
    `state`, `logs/app`), gives them to the app user (UID/GID `10001`) and exits; the data directory
    itself stays yours. The app containers then run as that user, not root
@@ -73,7 +82,7 @@ echo "SPECIVO_PORT=9935" >> .env
 echo "POSTGRES_DB=specivo_marketing" >> .env
 
 # Start
-docker compose --profile bundled-db --profile bundled-redis up -d
+docker compose up -d
 ```
 
 Each instance uses its own:
@@ -82,17 +91,24 @@ Each instance uses its own:
 - Data volumes (separate databases)
 - External port
 
-## Using an external database
+## Using an external database or cache server
 
-To use an existing PostgreSQL server instead of the bundled one:
+The bundled `db` (PostgreSQL) and `valkey` (cache and Celery broker) services are optional. To use
+your own servers instead, set the URLs in `.env` (`make configure` asks for them too). Set them in
+`.env`, the only file `docker-compose.yml` reads.
 
 ```bash
-# In .env — remove bundled-db from profiles
-COMPOSE_PROFILES=bundled-redis
-
-# In .env.local — set your database URL
+# In .env
 DATABASE_URL=postgresql+asyncpg://user:password@dbhost:5432/specivo
+REDIS_URL=redis://cachehost:6379/0
 ```
+
+Then remove the `db` and/or `valkey` service from `docker-compose.yml`. The `api` container lists
+both as optional dependencies (`required: false`), so the stack starts without them. If you leave
+`valkey` in, set a `VALKEY_PASSWORD` anyway (Compose asks for it, and the server uses it); leave
+`db` in without a `POSTGRES_PASSWORD` and it refuses to start, which does no harm when no URL points
+at it. Put a password with characters other than letters, digits and `-._~` into the URL
+percent-encoded (`@` is `%40`).
 
 Make sure the database has the `ltree` and `vector` extensions:
 ```sql
@@ -146,4 +162,4 @@ Full details: https://specivo.io/docs/specivo/install/semantic-search/
 
 - See [docs/deployment.md](deployment.md) for full configuration reference
 - Change the port: edit `SPECIVO_PORT` in `.env`
-- Enable email: set `SMTP_*` variables in `.env.local`
+- Enable email: set `SMTP_*` variables in `.env`

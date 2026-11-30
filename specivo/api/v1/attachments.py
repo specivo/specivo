@@ -151,6 +151,33 @@ async def download_attachment(
     )
 
 
+@router.get(
+    "/attachments/{attachment_id}/thumbnail/",
+    response_class=FileResponse,
+    responses={200: {"content": {"image/webp": {}}, "description": "A WebP preview of the image."}},
+)
+async def attachment_thumbnail(
+    attachment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> FileResponse:
+    """Return a small WebP preview of an image attachment.
+
+    The longest side is at most 320 pixels. It is made on first request and
+    cached. Answers 404 for a file you may not open, for one that is not a
+    PNG, JPEG, GIF or WebP image, and for an image that cannot be decoded or
+    is too large to preview.
+    """
+    attachment = await _service.get_visible(db, attachment_id, current_user)
+    path = await _service.thumbnail(attachment)
+    # A preview Specivo itself encoded, so it is safe to show inline.
+    return FileResponse(
+        path=str(path),
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
 @router.delete("/attachments/{attachment_id}/", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_attachment(
     request: Request,

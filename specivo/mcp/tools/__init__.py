@@ -15,7 +15,6 @@ from specivo.mcp.tools._common import (
     _journal_svc,
     _link_svc,
     _log_tool,
-    _notification_svc,
     _project_svc,
     _recurring_pattern_svc,
     _relation_svc,
@@ -75,6 +74,10 @@ from specivo.mcp.tools.metadata import (
     _list_metadata_schemas,
     _metadata,
     _update_metadata_schema,
+)
+from specivo.mcp.tools.notifications import (
+    NOTIFICATION_OPS,
+    _notifications,
 )
 from specivo.mcp.tools.recurring import (
     _create_recurring_pattern,
@@ -148,7 +151,6 @@ __all__ = [
     "_journal_svc",
     "_link_svc",
     "_log_tool",
-    "_notification_svc",
     "_project_svc",
     "_recurring_pattern_svc",
     "_relation_svc",
@@ -210,6 +212,8 @@ __all__ = [
     "_list_metadata_schemas",
     "_metadata",
     "_update_metadata_schema",
+    "NOTIFICATION_OPS",
+    "_notifications",
     "_add_relation",
     "_list_relations",
     "_remove_relation",

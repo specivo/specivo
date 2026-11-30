@@ -56,6 +56,24 @@ def test_the_guide_teaches_the_timer() -> None:
         assert f'op="{op}"' in guide
 
 
+def test_the_guide_says_when_not_to_log_time() -> None:
+    guide = generate_setup_guide(fmt="generic", mcp_server=mcp)
+    section = " ".join(guide.split("### Time work with the timer", 1)[1].split("\n### ", 1)[0].split())
+    assert "**measured agent time**" in section
+    assert "do not log or time your own work" in section
+    assert "has no reporter" in section
+    anti_patterns = " ".join(guide.split("## Anti-patterns", 1)[1].split())
+    assert "Do NOT log or time your own working time" in anti_patterns
+
+
+def test_the_guide_teaches_what_needs_my_attention() -> None:
+    guide = generate_setup_guide(fmt="generic", mcp_server=mcp)
+    assert "| `specivo_notifications` |" in guide
+    workflow = guide.split("### What needs my attention", 1)[1].split("\n### ", 1)[0]
+    assert "`specivo_notifications()`" in workflow
+    assert 'specivo_notifications(op="read", issue_ref="ACME-12")' in workflow
+
+
 @pytest.mark.parametrize("fmt", ["claude", "cursor", "generic"])
 def test_the_guide_teaches_mermaid_diagrams(fmt: str) -> None:
     guide = generate_setup_guide(fmt=fmt, mcp_server=mcp)

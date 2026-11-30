@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs, tag_badge, tag_field_input %}
 {% from "pages/_link_graph.html" import link_graph %}
+{% from "components/attachments.html" import attachment_lightbox %}
 
 {% block title %}{{ wiki_page.title }} - Wiki - {{ project.name }} - {{ brand_name }}{% endblock %}
 
@@ -191,7 +192,7 @@
         <div class="attachment-images">
           <template x-for="att in images" :key="att.id">
             <div class="attachment-thumb" @click="openLightbox(att)">
-              <img :src="'{{ base }}/api/v1/attachments/' + att.id + '/download/'" :alt="att.filename">
+              <img :src="'{{ base }}/api/v1/attachments/' + att.id + '/thumbnail/'" :alt="att.filename" loading="lazy">
               <div class="attachment-thumb-overlay">
                 <span class="attachment-thumb-name" x-text="att.filename"></span>
               </div>
@@ -257,15 +258,7 @@
       </template>
 
       {# Lightbox overlay #}
-      <template x-if="lightbox">
-        <div class="lightbox" @click="lightbox = null" @keydown.escape.window="lightbox = null">
-          <button class="lightbox-close" @click="lightbox = null">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
-          </button>
-          <img :src="lightbox.url" :alt="lightbox.name" @click.stop>
-          <div class="lightbox-info" x-text="lightbox.name + '  ·  ' + lightbox.size"></div>
-        </div>
-      </template>
+      {{ attachment_lightbox() }}
 
       {# Delete confirmation modal #}
       <template x-if="deleteTarget">

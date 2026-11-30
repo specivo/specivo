@@ -1,0 +1,408 @@
+"""Domain events: the one place an issue change fans out to webhooks, notifications and live events.
+
+The services call one function here where they change an issue, so every
+writer (web UI, REST, MCP, Celery tasks, repository hooks, recurring
+generation) produces the same side effects:
+
+==========================  ===================================================
+Function                    Called from
+==========================  ===================================================
+:func:`issue_created`       ``IssueService.create``
+:func:`issue_updated`       ``IssueService.update_with_journal``,
+                            ``SprintService.complete_sprint`` (issues moved on)
+:func:`issue_commented`     ``JournalService.add_comment``
+:func:`issue_deleted`       ``IssueService.delete``, before the delete
+:func:`issue_moved`         ``IssueService.move``
+:func:`issue_history_added` ``JournalService`` when it records a relation or a
+                            file in the history (live event only)
+==========================  ===================================================
+
+Each issue function does three things, in this order:
+
+1. calls the existing webhook emit function in
+   :mod:`specivo.services.webhook_events` (payloads and behaviour unchanged;
+   a move and a relation or file history entry never had a webhook event and
+   still have none);
+2. calls :func:`write_notifications` with an :class:`IssueEvent`, in the same
+   transaction: the notification writer
+   (:mod:`specivo.services.notification_writer`) writes the rows;
+3. queues the live event(s) with :func:`specivo.realtime.publisher.publish`,
+   sent after the outermost commit.
+
+Live events are thin: ids and field names, never a subject, text or a user
+name. Each carries an :class:`~specivo.realtime.events.Audience` built from
+the issue as it is after the change and, for an update or a move, as it was
+before (:class:`IssueSnapshot`), so a user who just lost sight of the issue
+still gets the signal to refetch.
+
+A session with ``webhook_events.SUPPRESS_KEY`` set (the import pipeline)
+emits nothing at all.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from sqlalchemy import event as sa_event
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+
+from specivo.models.issue import Issue
+from specivo.models.journal import Journal
+from specivo.models.user import User
+from specivo.realtime.envelope import MessageType
+from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_topic
+from specivo.realtime.publisher import publish
+from specivo.services import webhook_events
+from specivo.services.webhook_events import SUPPRESS_KEY
+
+logger = logging.getLogger(__name__)
+
+#: ``session.info`` key: journal id -> queued ``issue.updated`` payload (None for other events), for this transaction.
+_ANNOUNCED_KEY = "domain_events_announced_journals"
+
+#: ``JournalDetail.property`` of a plain issue attribute; its ``prop_key`` is the field name.
+_ATTR = "attr"
+
+EventKind = Literal["created", "updated", "commented", "deleted", "moved"]
+#: ``(property, prop_key, old_value, new_value)`` of one journal detail.
+Change = tuple[str, str, str | None, str | None]
+
+
+@dataclass(frozen=True, slots=True)
+class IssueSnapshot:
+    """The fields of an issue that decide who sees it and which board lane it is in, taken before a change.
+
+    ``description`` is the full text before the change, for the notification
+    writer to find mentions added by an edit (the journal detail is cut at
+    500 characters). It never goes into a live event or a webhook payload.
+    """
+
+    project_id: int
+    is_private: bool
+    author_id: int | None
+    assigned_to_id: int | None
+    status_id: int | None
+    sprint_id: int | None
+    description: str | None = field(default=None, repr=False, compare=False)
+
+    @classmethod
+    def of(cls, issue: Issue) -> IssueSnapshot:
+        return cls(
+            project_id=issue.project_id,
+            is_private=bool(issue.is_private),
+            author_id=issue.author_id,
+            assigned_to_id=issue.assigned_to_id,
+            status_id=issue.status_id,
+            sprint_id=issue.sprint_id,
+            description=issue.description,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class IssueEvent:
+    """What the notification writer receives for one domain event.
+
+    * ``kind``: ``created``, ``updated``, ``commented``, ``deleted`` or ``moved``.
+    * ``issue``: the issue after the change (for ``deleted``: before the delete,
+      still in the session).
+    * ``actor``: who made the change; None when nobody is known.
+    * ``journal``: the history entry of the change (``updated``, ``commented``,
+      ``moved``).
+    * ``before``: the issue before the change (``updated``, ``moved``).
+    * ``changes``: the journal details of ``updated``, as
+      ``(property, prop_key, old, new)`` with raw ids, in recording order.
+    * ``mentioned_user_ids``: active users named with ``@login`` in a comment,
+      without the actor (``commented``).
+    """
+
+    kind: EventKind
+    issue: Issue
+    actor: User | None
+    journal: Journal | None = None
+    before: IssueSnapshot | None = None
+    changes: tuple[Change, ...] = ()
+    mentioned_user_ids: tuple[int, ...] = field(default=())
+
+
+async def write_notifications(session: AsyncSession, event: IssueEvent) -> None:
+    """Write the notification rows for *event* in the caller's transaction.
+
+    The hook of the notification writer
+    (:func:`specivo.services.notification_writer.write_for_event`): it runs
+    inside the transaction of the change, after the webhook rows and before
+    the live event is queued, for every writer. It never raises: a problem
+    with a recipient is logged and does not fail the change.
+    """
+    from specivo.services.notification_writer import write_for_event  # it imports the services that import this
+
+    await write_for_event(session, event)
+
+
+# ---------------------------------------------------------------------------
+# Emit points
+# ---------------------------------------------------------------------------
+
+
+async def issue_created(session: AsyncSession, issue: Issue, actor: User | None) -> None:
+    """``issue.created`` on the project topic."""
+    if is_suppressed(session):
+        return
+    await webhook_events.emit_issue_created(session, issue, actor)
+    await write_notifications(session, IssueEvent("created", issue, actor))
+    publish(
+        session,
+        LiveEvent(
+            MessageType.ISSUE_CREATED,
+            topics=(project_topic(issue.project_id),),
+            payload={
+                "issue_id": issue.id,
+                "issue_ref": issue.display_key,
+                "status_id": issue.status_id,
+                "sprint_id": issue.sprint_id,
+                "actor_id": _actor_id(actor),
+            },
+            audience=_audience(issue),
+        ),
+    )
+
+
+async def issue_updated(
+    session: AsyncSession,
+    issue: Issue,
+    journal: Journal,
+    actor: User | None,
+    before: IssueSnapshot,
+    changes: Sequence[Change],
+) -> None:
+    """``issue.updated`` on the project and the issue topic.
+
+    *before* is the issue as it was before the update (its ``description``,
+    the full old text, is for the notification writer only); *changes* are the
+    details the journal recorded (``JournalService.record_change_with_details``
+    returns them, so nothing is read back). ``changed`` lists the journal's
+    field names (``status_id``, ``assigned_to_id``, ...); a file recorded in
+    the same entry later in the transaction adds ``attachment``
+    (:func:`issue_history_added`). ``status`` and ``sprint`` carry ``from``
+    and ``to`` when they changed.
+    """
+    if is_suppressed(session):
+        return
+    await webhook_events.emit_issue_updated(session, issue, journal, actor, was_private=before.is_private)
+    changes = tuple(changes)
+    await write_notifications(session, IssueEvent("updated", issue, actor, journal, before, changes))
+    payload: dict[str, Any] = {
+        "issue_id": issue.id,
+        "issue_ref": issue.display_key,
+        "journal_id": journal.id,
+        "changed": changed_fields(changes),
+        "actor_id": _actor_id(actor),
+    }
+    if before.status_id != issue.status_id:
+        payload["status"] = {"from": before.status_id, "to": issue.status_id}
+    if before.sprint_id != issue.sprint_id:
+        payload["sprint"] = {"from": before.sprint_id, "to": issue.sprint_id}
+    _announce(session, journal, payload)
+    publish(
+        session,
+        LiveEvent(
+            MessageType.ISSUE_UPDATED,
+            topics=(project_topic(issue.project_id), issue_topic(issue.id)),
+            payload=payload,
+            audience=_audience(issue, before),
+        ),
+    )
+
+
+async def issue_commented(
+    session: AsyncSession,
+    issue: Issue,
+    journal: Journal,
+    actor: User,
+    mentioned_user_ids: Iterable[int] = (),
+) -> None:
+    """``issue.commented`` on the issue topic only: boards and lists do not show comments.
+
+    A private note sets ``private_note`` and ``note_author_id`` in the
+    audience, so only readers of private notes and the note's author get it.
+    """
+    if is_suppressed(session):
+        return
+    await webhook_events.emit_issue_commented(session, issue, journal, actor)
+    mentioned = tuple(dict.fromkeys(int(uid) for uid in mentioned_user_ids))
+    await write_notifications(session, IssueEvent("commented", issue, actor, journal, mentioned_user_ids=mentioned))
+    _announce(session, journal)
+    publish(
+        session,
+        LiveEvent(
+            MessageType.ISSUE_COMMENTED,
+            topics=(issue_topic(issue.id),),
+            payload={
+                "issue_id": issue.id,
+                "issue_ref": issue.display_key,
+                "journal_id": journal.id,
+                "actor_id": _actor_id(actor),
+            },
+            audience=_audience(issue, private_note=bool(journal.is_private), note_author_id=journal.user_id),
+        ),
+    )
+
+
+async def issue_deleted(session: AsyncSession, issue: Issue, actor: User | None) -> None:
+    """``issue.deleted`` on the project and the issue topic. Call before the delete."""
+    if is_suppressed(session):
+        return
+    await webhook_events.emit_issue_deleted(session, issue, actor)
+    await write_notifications(session, IssueEvent("deleted", issue, actor))
+    publish(
+        session,
+        LiveEvent(
+            MessageType.ISSUE_DELETED,
+            topics=(project_topic(issue.project_id), issue_topic(issue.id)),
+            payload={"issue_id": issue.id, "issue_ref": issue.display_key, "actor_id": _actor_id(actor)},
+            audience=_audience(issue),
+        ),
+    )
+
+
+async def issue_moved(
+    session: AsyncSession, issue: Issue, journal: Journal | None, actor: User | None, before: IssueSnapshot
+) -> None:
+    """``issue.moved``, published once per project, each with that project's audience.
+
+    The old project's topic gets the event with the old project as audience
+    (and the issue's visibility before the move), the new project's topic
+    with the new one. Both also carry the issue topic: a subscription to the
+    issue holds a grant for one of the two projects, so it receives exactly
+    one of them. There is no webhook event for a move.
+    """
+    if is_suppressed(session):
+        return
+    await write_notifications(session, IssueEvent("moved", issue, actor, journal, before))
+    if journal is not None:
+        _announce(session, journal)
+    actor_id = _actor_id(actor)
+    # Each side learns only what it could already see: the old project neither
+    # the new key nor the target project, the new project not where it came from.
+    leaving = LiveEvent(
+        MessageType.ISSUE_MOVED,
+        topics=(project_topic(before.project_id), issue_topic(issue.id)),
+        payload={"issue_id": issue.id, "from_project_id": before.project_id, "actor_id": actor_id},
+        audience=Audience(
+            project_id=before.project_id,
+            is_private=before.is_private,
+            user_ids=_people(before.author_id, before.assigned_to_id),
+        ),
+    )
+    arriving = LiveEvent(
+        MessageType.ISSUE_MOVED,
+        topics=(project_topic(issue.project_id), issue_topic(issue.id)),
+        payload={
+            "issue_id": issue.id,
+            "issue_ref": issue.display_key,
+            "to_project_id": issue.project_id,
+            "actor_id": actor_id,
+        },
+        audience=_audience(issue),
+    )
+    publish(session, leaving)
+    publish(session, arriving)
+
+
+async def issue_history_added(
+    session: AsyncSession, issue: Issue, journal: Journal, actor: User | None, kind: str
+) -> None:
+    """``issue.updated`` for a relation or a file recorded in the issue's history (*kind*: the detail property).
+
+    Live event only: these entries never had a webhook event, and the
+    notification rules do not notify about them. A history entry that this
+    transaction already announced is not announced again: when it was an
+    update (files sent with an edit), *kind* is added to that event's
+    ``changed``, which is still queued; a comment's files and the second file
+    of an upload add nothing.
+
+    A comment's mail names its files from the history entry when it is
+    sent, after commit.
+    """
+    if is_suppressed(session):
+        return
+    announced: dict[int, dict[str, Any] | None] = session.info.get(_ANNOUNCED_KEY, {})
+    if journal.id in announced:
+        queued = announced[journal.id]
+        if queued is not None and kind not in queued["changed"]:
+            queued["changed"].append(kind)
+        return
+    payload: dict[str, Any] = {
+        "issue_id": issue.id,
+        "issue_ref": issue.display_key,
+        "journal_id": journal.id,
+        "changed": [kind],
+        "actor_id": _actor_id(actor),
+    }
+    _announce(session, journal, payload)
+    publish(
+        session,
+        LiveEvent(
+            MessageType.ISSUE_UPDATED,
+            topics=(project_topic(issue.project_id), issue_topic(issue.id)),
+            payload=payload,
+            audience=_audience(issue),
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def changed_fields(changes: Sequence[Change]) -> list[str]:
+    """Field names for ``changed``: an attribute's name, else the detail kind (``attachment``, ``relation``)."""
+    return list(dict.fromkeys(prop_key if prop == _ATTR else prop for prop, prop_key, _old, _new in changes))
+
+
+def is_suppressed(session: AsyncSession) -> bool:
+    """Whether *session* emits no domain events (the import pipeline sets ``SUPPRESS_KEY``)."""
+    return bool(session.info.get(SUPPRESS_KEY))
+
+
+def _actor_id(actor: User | None) -> int | None:
+    return actor.id if actor is not None else None
+
+
+def _people(*user_ids: int | None) -> tuple[int, ...]:
+    return tuple(uid for uid in user_ids if uid is not None)
+
+
+def _audience(
+    issue: Issue,
+    before: IssueSnapshot | None = None,
+    *,
+    private_note: bool = False,
+    note_author_id: int | None = None,
+) -> Audience:
+    return Audience(
+        project_id=issue.project_id,
+        is_private=bool(issue.is_private),
+        was_private=None if before is None else before.is_private,
+        user_ids=_people(issue.author_id, issue.assigned_to_id),
+        was_user_ids=None if before is None else _people(before.author_id, before.assigned_to_id),
+        private_note=private_note,
+        note_author_id=note_author_id if private_note else None,
+    )
+
+
+def _announce(session: AsyncSession, journal: Journal, payload: dict[str, Any] | None = None) -> None:
+    """Remember that *journal* was announced in this transaction, with its queued ``issue.updated`` payload if any."""
+    session.info.setdefault(_ANNOUNCED_KEY, {})[journal.id] = payload
+
+
+@sa_event.listens_for(Session, "after_transaction_end")
+def _forget_announced(session: Session, transaction: Any) -> None:
+    # The set only guards one transaction: a later one may add files to an
+    # entry announced earlier, and that is news again.
+    if transaction.parent is None:
+        session.info.pop(_ANNOUNCED_KEY, None)

@@ -1,0 +1,105 @@
+{# One notification, shared by the bell's popup (variant "compact") and the inbox list (variant "full").
+
+   n: a NotificationView (specivo.services.notification_render); actors: {user id: User} for avatars;
+   tz: the reader's timezone. No inline styles or scripts (ADR 0001): the bell and the inbox page
+   wire the controls through their data-notif-* attributes; the CSS belongs to those UI items.
+   An inaccessible item shows its kind, the generic sentence and the time only.
+
+   The full variant renders the controls of every state (read and unread, done and undone) plus the
+   unread dot, and the item's state classes (sp-notif-unread, sp-notif-done) decide in CSS which are
+   shown, so the inbox page changes an item's state by toggling a class (pages/notifications.css). Its
+   checkboxes belong to the form #sp-notif-bulk (name "ids"), which the select-all module works on. #}
+{% from "components/macros.html" import avatar, status_badge %}
+
+{% macro kind_icon(kind) -%}
+<svg class="sp-notif-kind-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
+{%- if kind == 'mention' -%}
+<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>
+{%- elif kind == 'assignment' -%}
+<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/>
+{%- elif kind == 'comment' -%}
+<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+{%- elif kind == 'status_change' -%}
+<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+{%- elif kind == 'issue_change' -%}
+<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>
+{%- else -%}
+<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
+{% macro notification_item(n, actors={}, tz='UTC', variant='full') %}
+{% set compact = variant == 'compact' %}
+{% set direct = n.kind in ('mention', 'assignment') %}
+<li class="sp-notif-item sp-notif-item-{{ variant }} sp-notif-kind-{{ n.kind | replace('_', '-') }}{% if direct %} sp-notif-direct{% endif %}{% if n.is_unread %} sp-notif-unread{% endif %}{% if n.is_done %} sp-notif-done{% endif %}{% if not n.accessible %} sp-notif-inaccessible{% endif %}"
+    data-notif-id="{{ n.id }}" data-notif-kind="{{ n.kind }}"{% if n.subject %} data-notif-issue="{{ n.subject.ref }}"{% endif %}>
+  {% if not compact %}
+  <input type="checkbox" class="sp-notif-select" name="ids" form="sp-notif-bulk" value="{{ n.id }}" aria-label="{% trans %}Select notification{% endtrans %}" aria-describedby="sp-notif-{{ n.id }}-title">
+  {% endif %}
+  <span class="sp-notif-kind" title="{{ n.kind_label }}">
+    {{ kind_icon(n.kind) }}<span class="sp-notif-kind-label">{{ n.kind_label }}</span>
+  </span>
+  {% if n.accessible and n.actors %}
+  <span class="sp-notif-actors">
+    {% for a in n.actors[:3] %}
+    {% set u = actors.get(a.id) if a.id is not none else none %}
+    {% if u %}{{ avatar(u.login, 'sm', avatar_url=u.avatar_url|default(''), display_name=u.display_name|default('')) }}{% else %}{{ avatar('', 'sm') }}{% endif %}
+    {% endfor %}
+    {% for a in n.actors if a.agent_label %}{% if loop.first %}<span class="sp-notif-agent-tag">{{ a.agent_label }}</span>{% endif %}{% endfor %}
+  </span>
+  {% endif %}
+  <div class="sp-notif-body">
+    <div class="sp-notif-sentence"{% if not compact %} id="sp-notif-{{ n.id }}-title"{% endif %}>
+      {% if n.is_unread or not compact %}<span class="sp-notif-dot" aria-hidden="true"></span><span class="sp-visually-hidden sp-notif-unread-text">{% trans %}Unread:{% endtrans %} </span>{% endif %}
+      {%- if n.url -%}
+      <a class="sp-notif-link" href="{{ base }}{{ n.url }}" data-notif-open="{{ n.id }}">{{ n.title }}</a>
+      {%- else -%}
+      <span class="sp-notif-title">{{ n.title }}</span>
+      {%- endif %}
+    </div>
+    {% if n.subject %}
+    <div class="sp-notif-subject"><span class="sp-notif-ref">{{ n.subject.ref }}</span> {{ n.subject.title }}</div>
+    {% endif %}
+    {% if not compact %}
+    {% if n.changes %}
+    <ul class="sp-notif-changes">
+      {% for c in n.changes %}
+      <li class="sp-notif-change"><span class="sp-notif-change-label">{{ c.label }}:</span>
+        {% if c.old is not none or c.new is not none %}
+        {%- if c.field == 'status_id' -%}
+        <span class="sp-notif-change-old">{% if c.old is not none %}{{ status_badge(c.old) }}{% else %}—{% endif %}</span> <span class="sp-notif-change-arrow" aria-hidden="true">→</span><span class="sp-visually-hidden">{% trans %}to{% endtrans %}</span> <span class="sp-notif-change-new">{% if c.new is not none %}{{ status_badge(c.new) }}{% else %}—{% endif %}</span>
+        {%- else -%}
+        <span class="sp-notif-change-old">{{ c.old if c.old is not none else '—' }}</span> <span class="sp-notif-change-arrow" aria-hidden="true">→</span><span class="sp-visually-hidden">{% trans %}to{% endtrans %}</span> <span class="sp-notif-change-new">{{ c.new if c.new is not none else '—' }}</span>
+        {%- endif %}
+        {% else %}<span class="sp-notif-change-edited">{% trans %}changed{% endtrans %}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if n.excerpt %}<p class="sp-notif-excerpt">{{ n.excerpt }}</p>{% endif %}
+    {% endif %}
+    <div class="sp-notif-meta">
+      {% if n.accessible %}<span class="sp-notif-reason">{{ n.reason_label }}</span>{% endif %}
+      {% if n.project and not compact %}<span class="sp-notif-project">{{ n.project.key }}</span>{% endif %}
+      <time class="sp-notif-time" datetime="{{ n.last_event_at.isoformat() }}" title="{{ n.last_event_at | localdt(tz) }}">{{ n.last_event_at | timeago(tz) }}</time>
+    </div>
+  </div>
+  <div class="sp-notif-actions">
+    {% if compact %}
+    {% if n.is_unread %}
+    <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm sp-notif-action" data-notif-action="read" data-notif-id="{{ n.id }}">{% trans %}Mark read{% endtrans %}</button>
+    {% endif %}
+    {% else %}
+    {% set described = 'sp-notif-' ~ n.id ~ '-title' %}
+    <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm sp-notif-action" data-notif-action="read" data-notif-id="{{ n.id }}" aria-describedby="{{ described }}">{% trans %}Mark read{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm sp-notif-action" data-notif-action="unread" data-notif-id="{{ n.id }}" aria-describedby="{{ described }}">{% trans %}Mark unread{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm sp-notif-action" data-notif-action="done" data-notif-id="{{ n.id }}" aria-describedby="{{ described }}">{% trans %}Done{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm sp-notif-action" data-notif-action="undone" data-notif-id="{{ n.id }}" aria-describedby="{{ described }}">{% trans %}Move to inbox{% endtrans %}</button>
+    {% if n.reason == 'watching' and n.subject %}
+    <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm sp-notif-action" data-notif-action="unwatch" data-notif-issue="{{ n.subject.ref }}" aria-describedby="{{ described }}">{% trans %}Unwatch{% endtrans %}</button>
+    {% endif %}
+    {% endif %}
+  </div>
+</li>
+{% endmacro %}

@@ -91,7 +91,7 @@ class TokenLock:
         Redis fails.
         """
         try:
-            result = await self.redis.eval(  # type: ignore[misc]
+            result = await self.redis.eval(
                 _ACQUIRE_UNLESS_SCRIPT, 1 + len(blockers), self.key, *blockers, token, str(ttl)
             )
         except RedisError as exc:
@@ -111,7 +111,7 @@ class TokenLock:
     async def refresh(self, token: str, ttl: int) -> bool:
         """Extend the lock to *ttl* seconds if *token* still holds it; never raises."""
         try:
-            return bool(await self.redis.eval(_REFRESH_SCRIPT, 1, self.key, token, str(ttl)))  # type: ignore[misc]
+            return bool(await self.redis.eval(_REFRESH_SCRIPT, 1, self.key, token, str(ttl)))
         except RedisError as exc:
             logger.warning("Could not refresh lock %s: %s", self.key, type(exc).__name__)
             return False
@@ -131,7 +131,7 @@ class TokenLock:
     async def release(self, token: str) -> bool:
         """Delete the lock if *token* still holds it; never raises."""
         try:
-            return bool(await self.redis.eval(_RELEASE_SCRIPT, 1, self.key, token))  # type: ignore[misc]
+            return bool(await self.redis.eval(_RELEASE_SCRIPT, 1, self.key, token))
         except RedisError as exc:
             logger.warning("Could not release lock %s: %s", self.key, type(exc).__name__)
             return False
