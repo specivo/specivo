@@ -307,23 +307,25 @@ async def backfill_unattended_entries(
     counts.candidates = len(ids)
     for entry_id in ids:
         async with factory() as session:
-            entry = await session.get(AiUsageEntry, entry_id, with_for_update=True)
-            issue_id = await attribute_entry(session, entry) if entry is not None else None
-            if entry is None or issue_id is None:
-                counts.skipped += 1
-                await session.rollback()
-                continue
-            if not apply:
-                counts.attributed += 1
-                await session.rollback()
-                continue
             try:
+                entry = await session.get(AiUsageEntry, entry_id, with_for_update=True)
+                issue_id = await attribute_entry(session, entry) if entry is not None else None
+                if entry is None or issue_id is None:
+                    counts.skipped += 1
+                    await session.rollback()
+                    continue
+                if not apply:
+                    counts.attributed += 1
+                    await session.rollback()
+                    continue
                 await AgentWorkSessionService().rebuild(session, entry.user_id, str(entry.external_session_id))
                 await session.commit()
-            except Exception:
+            except Exception as exc:
                 await session.rollback()
                 counts.failed += 1
-                logger.warning("Attributing AI usage entry %s failed; it is left as it was", entry_id, exc_info=True)
+                # The error's type only: a database error's text can quote the statement and its ids.
+                logger.warning("AI usage entry %s left as it was: %s", entry_id, type(exc).__name__)
+                logger.debug("Details", exc_info=True)
                 continue
             counts.attributed += 1
     return counts

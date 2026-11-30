@@ -440,7 +440,7 @@ person in Specivo), its attribution mostly stays. A later send may only add prec
 | Project only, from `project_key` | `agent_log` issue in another project | kept; `attribution_dropped` |
 | Project only | inferred issue in another project | kept; `attribution_dropped` |
 | Issue from `agent_log` or inferred (`mcp_session`, `mcp_created`, `commit`, `branch`) | another `agent_log` issue | replaced by the `agent_log` issue |
-| Issue from `mcp_created` | the issue of a session carrying the record's ids (a mark made later in the run) | replaced by that issue (`mcp_session`) |
+| Issue from `mcp_created` | the issue of a session carrying the record's ids (a mark made later in the run), in the same project | replaced by that issue (`mcp_session`) |
 | Issue from `mcp_created` | no issue, only the stored project (the run created a second issue) | back to the project only |
 | Issue (any other case) | explicit hint naming another issue or project | rejected, `attribution_conflict` |
 | Issue (any other case) | another `agent_log` or inferred issue | kept; `attribution_dropped` |

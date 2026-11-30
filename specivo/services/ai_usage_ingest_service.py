@@ -69,8 +69,8 @@ its attribution. What a replay may change (see :func:`_replaces`):
   ``branch``) or an earlier ``agent_log`` one (the reporter may learn of a
   mark later);
 - an ``mcp_created`` issue stands in for a mark the session never made: an
-  ``mcp_session`` issue of a session carrying the record's ids (a mark made
-  later in the run) replaces it too, and when the rule no longer holds (a
+  ``mcp_session`` issue of the same project from a session carrying the
+  record's ids (a mark made later in the run) replaces it too, and when the rule no longer holds (a
   second created issue) and nothing else names an issue, the entry goes back
   to the project the record names, when that is its project;
 - otherwise an explicit hint naming something else rejects the record
@@ -788,8 +788,14 @@ class AiUsageIngestService:
             ("commit", self._commit_issues, False),
             ("branch", self._branch_issues, False),
         )
+        named_by_id = False
         for method, finder, by_session_id in steps:
-            for issue_id in await finder(session, batch, record, target):
+            if method == CREATED_METHOD and named_by_id:
+                # The session named an issue (a mark), even one that cannot be used: the created one never counts.
+                continue
+            candidates = await finder(session, batch, record, target)
+            named_by_id = named_by_id or (by_session_id and bool(candidates))
+            for issue_id in candidates:
                 if issue_id in tried:
                     continue
                 tried.add(issue_id)
@@ -970,13 +976,9 @@ def _replaces(stored: AiUsageEntry, found: _Target) -> bool:
     """Whether a replay's attribution *found* replaces the *stored* one (see the module docstring)."""
     if stored.attribution_method == MANUAL_ATTRIBUTION or found.project is None:
         return False
-    if stored.attribution_method == CREATED_METHOD and found.issue is None:
-        # The created issue no longer holds (a second one, or a mark the step could not use): back to the
-        # project the record names, when it is the stored one.
-        return stored.issue_id is not None and found.project.id == stored.project_id
-    if found.issue is None:
-        return False
-    if found.issue.id == stored.issue_id:
+    if stored.attribution_method == CREATED_METHOD and stored.issue_id is not None:
+        return _replaces_created(stored, found)
+    if found.issue is None or found.issue.id == stored.issue_id:
         return False
     if stored.issue_id is None:
         # A project-only entry: refined by an issue of its project; an agent_log issue
@@ -984,12 +986,27 @@ def _replaces(stored: AiUsageEntry, found: _Target) -> bool:
         if found.project.id == stored.project_id:
             return True
         return found.method == "agent_log" and stored.attribution_method in _REPLACEABLE
-    if stored.attribution_method == CREATED_METHOD:
-        # The issue an unattended session created stands in for a mark: a real one replaces it.
-        return found.method == "agent_log" or (found.method == "mcp_session" and found.by_session_id)
     # An entry with an issue keeps it, unless it was inferred (or from the agent's log) and the
     # agent's log names another.
     return found.method == "agent_log" and stored.attribution_method in _REPLACEABLE_BY_AGENT_LOG
+
+
+def _replaces_created(stored: AiUsageEntry, found: _Target) -> bool:
+    """:func:`_replaces` for an entry on the issue its unattended session created, which stands in for a mark.
+
+    A real one replaces it: the agent's log anywhere, a session match within the entry's project. When the
+    rule no longer holds (a second created issue, or a mark the step could not use) and the record names
+    the entry's project only, the entry goes back to that project.
+    """
+    if found.project is None:
+        return False
+    if found.issue is None:
+        return found.project.id == stored.project_id
+    if found.issue.id == stored.issue_id:
+        return False
+    if found.method == "agent_log":
+        return True
+    return found.method == "mcp_session" and found.by_session_id and found.project.id == stored.project_id
 
 
 _METHOD_LABELS: dict[str, str] = {
