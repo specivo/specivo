@@ -119,8 +119,10 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 |----------|----------|---------|-------------|
 | `COMPOSE_PROJECT_NAME` | No | `specivo` | Instance name (prefix for containers, networks, volumes) |
 | `SECRET_KEY` | Yes | — | JWT signing key and root of the key that encrypts stored secrets (min 32 bytes; placeholders are refused). Compose will not start without it. Never change it on a running install |
-| `DATABASE_URL` | Yes | — | PostgreSQL connection string |
-| `REDIS_URL` | No | `redis://valkey:6379/0` | Cache and Celery broker (Redis protocol); the default is the bundled Valkey. Set it in `.env` |
+| `POSTGRES_PASSWORD` | Yes (bundled `db`) | — | Password of the bundled PostgreSQL; Compose builds `DATABASE_URL` from it and stops without it. Random, letters, digits and `-._~`. PostgreSQL applies it only when it first creates the data directory |
+| `DATABASE_URL` | No | built from `POSTGRES_PASSWORD` | PostgreSQL connection string. Set it to use your own database; it then wins over the bundled default |
+| `VALKEY_PASSWORD` | Yes | — | Password of the bundled Valkey; Compose builds `REDIS_URL` from it and starts Valkey with it |
+| `REDIS_URL` | No | `redis://:<VALKEY_PASSWORD>@valkey:6379/0` | Cache and Celery broker (Redis protocol); the default is the bundled Valkey. Set it in `.env` to use your own server |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |
@@ -130,7 +132,7 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `SMTP_HOST` | No | `localhost` | Email server |
 | `SMTP_PORT` | No | `587` | Email server port |
 | `SMTP_FROM` | No | `noreply@specivo.dev` | Sender address |
-| `KILL_TOKEN` | No | — | Emergency kill switch token |
+| `KILL_TOKEN` | No | — | Emergency kill switch token. Unset: the token path is off. When set it must be at least 32 bytes and not a placeholder, or Specivo does not start |
 | `EMBEDDING_ONNX_THREADS` | No | `2` | CPU threads for the embedding model (`0` = all cores) |
 | `EMBEDDING_WORKER_CONCURRENCY` | No | `1` | Processes in `celery-embeddings`; each loads its own copy of the model |
 | `EMBEDDING_QUEUE` | No | `embeddings` | Celery queue for embedding jobs; `celery` runs them in `celery-worker` instead |
@@ -249,10 +251,13 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 To use your own PostgreSQL instead of the bundled one:
 
 1. Ensure extensions are installed: `CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS vector;`
-2. Set `DATABASE_URL` in `.env` (the only file `docker-compose.yml` reads; without it the bundled
-   default applies)
-3. Remove the `db` service from `docker-compose.yml`, or leave it in and ignore it. The `api`
-   container lists it as an optional dependency (`required: false`), so the stack starts without it
+2. Set `DATABASE_URL` in `.env` (the only file `docker-compose.yml` reads; without it Compose builds
+   the URL for the bundled database from `POSTGRES_PASSWORD`). Your URL wins, and `POSTGRES_PASSWORD`
+   is not needed. A password with characters other than letters, digits and `-._~` goes into the URL
+   percent-encoded (`@` is `%40`)
+3. Remove the `db` service from `docker-compose.yml`. The `api` container lists it as an optional
+   dependency (`required: false`), so the stack starts without it. Left in without a
+   `POSTGRES_PASSWORD`, it refuses to start and does no harm
 
 ```env
 # .env
@@ -268,8 +273,10 @@ Any Redis 7+ or Valkey server works:
 REDIS_URL=redis://your-redis-host:6379/0
 ```
 
-Set it in `.env`, like `DATABASE_URL`. Remove the `valkey` service from `docker-compose.yml`, or
-leave it in and ignore it. Like `db`, it is an optional dependency of the `api` container.
+Set it in `.env`, like `DATABASE_URL`, with the password in it if the server has one
+(`redis://:password@your-redis-host:6379/0`). Remove the `valkey` service from `docker-compose.yml`.
+Like `db`, it is an optional dependency of the `api` container. While the service stays in the file,
+Compose asks for a `VALKEY_PASSWORD` (any generated value) and starts it with that password.
 
 ## Multiple instances on one host
 
@@ -298,27 +305,30 @@ Each instance gets its own `.env`:
 ```env
 COMPOSE_PROJECT_NAME=specivo-eng
 SPECIVO_PORT=9933
-DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_eng
 POSTGRES_DB=specivo_eng
-REDIS_URL=redis://valkey:6379/0
+SECRET_KEY=<its own key>
+POSTGRES_PASSWORD=<its own password>
+VALKEY_PASSWORD=<its own password>
 ```
 
 **specivo-marketing/.env:**
 ```env
 COMPOSE_PROJECT_NAME=specivo-mkt
 SPECIVO_PORT=9934
-DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_mkt
 POSTGRES_DB=specivo_mkt
-REDIS_URL=redis://valkey:6379/0
+SECRET_KEY=<its own key>
+POSTGRES_PASSWORD=<its own password>
+VALKEY_PASSWORD=<its own password>
 ```
 
 **specivo-staging/.env:**
 ```env
 COMPOSE_PROJECT_NAME=specivo-stg
 SPECIVO_PORT=9935
-DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_stg
 POSTGRES_DB=specivo_stg
-REDIS_URL=redis://valkey:6379/0
+SECRET_KEY=<its own key>
+POSTGRES_PASSWORD=<its own password>
+VALKEY_PASSWORD=<its own password>
 ```
 
 Start each:
@@ -351,7 +361,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 -- repeat for other databases
 ```
 
-Then point each instance's `DATABASE_URL` to its database, and remove the `db` service from each instance's `docker-compose.yml` (or leave it in and ignore it).
+Then point each instance's `DATABASE_URL` to its database, and remove the `db` service from each instance's `docker-compose.yml` (left in without a `POSTGRES_PASSWORD`, it refuses to start, which does no harm).
 
 ### Shared external Redis
 
@@ -368,7 +378,7 @@ REDIS_URL=redis://redis-host:6379/1
 REDIS_URL=redis://redis-host:6379/2
 ```
 
-Remove the `valkey` service from each instance's `docker-compose.yml` (or leave it in and ignore it).
+Remove the `valkey` service from each instance's `docker-compose.yml` (left in, it needs its own `VALKEY_PASSWORD`).
 
 ### Reverse proxy for multiple instances
 

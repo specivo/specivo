@@ -176,9 +176,12 @@ def test_each_run_on_a_fresh_directory_makes_new_passwords(configure, tmp_path):
     assert second["VALKEY_PASSWORD"] != first["VALKEY_PASSWORD"]
 
 
-def test_rerun_keeps_both_passwords(configure, tmp_path):
+def test_rerun_keeps_both_passwords_once_the_database_exists(configure, tmp_path):
     configure.main()
     first = _env_values(tmp_path / ".env")
+    pg = tmp_path / "specivo-data" / "postgresql" / "18" / "docker"  # Postgres has initialised it
+    pg.mkdir(parents=True)
+    (pg / "PG_VERSION").write_text("18\n")
 
     configure.main()
 
@@ -207,16 +210,17 @@ def test_existing_data_directory_keeps_the_password_env_has(configure, tmp_path)
     data = tmp_path / "specivo-data" / "postgresql" / "18" / "docker"
     data.mkdir(parents=True)
     (data / "PG_VERSION").write_text("18\n")
-    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=specivo\n")
+    strong = "Kq7-strong_existing.password~42"
+    (tmp_path / ".env").write_text(f"POSTGRES_PASSWORD={strong}\n")
 
     configure.main()
 
-    assert _env_values(tmp_path / ".env")["POSTGRES_PASSWORD"] == "specivo"
+    assert _env_values(tmp_path / ".env")["POSTGRES_PASSWORD"] == strong
 
 
 def test_empty_data_directory_replaces_an_unsafe_password(configure, tmp_path):
     (tmp_path / "specivo-data" / "postgresql").mkdir(parents=True)
-    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=p@ss:w/rd#1\nVALKEY_PASSWORD=a b\n")
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=p@ss:w/rd#1\nVALKEY_PASSWORD=a b\n")  # unsafe in a URL
 
     configure.main()
 
@@ -285,3 +289,118 @@ def test_data_dir_is_empty_helper(configure, tmp_path):
     assert configure.data_dir_is_empty(tmp_path / "empty")
     (tmp_path / "empty" / "x").write_text("1")
     assert not configure.data_dir_is_empty(tmp_path / "empty")
+
+
+# ---------------------------------------------------------------------------
+# Weak and published passwords
+# ---------------------------------------------------------------------------
+
+STRONG = "Zq8-strong_password.value~123"
+WEAK = ["specivo", "dev", "dev-valkey-password", "Specivo", "short-pass", "123456789012345"]
+
+
+def _existing_database(tmp_path):
+    data = tmp_path / "specivo-data" / "postgresql" / "18" / "docker"
+    data.mkdir(parents=True)
+    (data / "PG_VERSION").write_text("18\n")
+
+
+@pytest.mark.parametrize("weak", WEAK)
+def test_empty_data_directory_replaces_a_weak_postgres_password(configure, tmp_path, weak):
+    (tmp_path / ".env").write_text(f"POSTGRES_PASSWORD={weak}\n")
+
+    configure.main()
+
+    new = _env_values(tmp_path / ".env")["POSTGRES_PASSWORD"]
+    assert new != weak
+    assert not configure.is_weak_service_password(new)
+
+
+def test_empty_data_directory_replaces_even_a_strong_postgres_password(configure, tmp_path):
+    """No database exists yet, so nothing depends on the old value."""
+    (tmp_path / ".env").write_text(f"POSTGRES_PASSWORD={STRONG}\n")
+
+    configure.main()
+
+    assert _env_values(tmp_path / ".env")["POSTGRES_PASSWORD"] != STRONG
+
+
+@pytest.mark.parametrize("weak", WEAK)
+def test_valkey_always_replaces_a_weak_password(configure, tmp_path, weak):
+    (tmp_path / ".env").write_text(f"VALKEY_PASSWORD={weak}\n")
+
+    configure.main()
+
+    new = _env_values(tmp_path / ".env")["VALKEY_PASSWORD"]
+    assert new != weak
+    assert not configure.is_weak_service_password(new)
+
+
+def test_valkey_keeps_a_strong_password(configure, tmp_path):
+    (tmp_path / ".env").write_text(f"VALKEY_PASSWORD={STRONG}\n")
+
+    configure.main()
+
+    assert _env_values(tmp_path / ".env")["VALKEY_PASSWORD"] == STRONG
+
+
+def test_weak_password_of_an_existing_database_stops_a_non_interactive_run(configure, tmp_path, monkeypatch, capsys):
+    _existing_database(tmp_path)
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=specivo\n")
+    monkeypatch.setattr(configure, "is_interactive", lambda: False)
+
+    with pytest.raises(SystemExit) as stop:
+        configure.main()
+
+    assert stop.value.code == 1
+    out = capsys.readouterr().out
+    assert "ALTER USER" in out
+    assert "weak or published" in out
+    assert (tmp_path / ".env").read_text() == "POSTGRES_PASSWORD=specivo\n"  # nothing was rewritten
+
+
+def test_weak_password_of_an_existing_database_is_kept_only_when_confirmed(configure, tmp_path, monkeypatch, capsys):
+    _existing_database(tmp_path)
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=specivo\n")
+    monkeypatch.setattr(configure, "is_interactive", lambda: True)
+    answers = {"  Keep the weak password for now?": True}
+    monkeypatch.setattr(configure, "ask_yes_no", lambda prompt, default=True: answers.get(prompt, True))
+
+    configure.main()
+
+    assert _env_values(tmp_path / ".env")["POSTGRES_PASSWORD"] == "specivo"
+    assert "ALTER USER" in capsys.readouterr().out
+
+
+def test_declining_to_keep_a_weak_password_leaves_it_unset(configure, tmp_path, monkeypatch):
+    _existing_database(tmp_path)
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=specivo\n")
+    monkeypatch.setattr(configure, "is_interactive", lambda: True)
+    monkeypatch.setattr(
+        configure, "ask_yes_no", lambda prompt, default=True: not prompt.startswith("  Keep the weak password")
+    )
+
+    configure.main()
+
+    values = _env_values(tmp_path / ".env")
+    assert "POSTGRES_PASSWORD" not in values
+    assert "# POSTGRES_PASSWORD=" in (tmp_path / ".env").read_text()
+
+
+def test_configure_and_config_agree_on_the_weak_password_list(configure):
+    from specivo.core import config
+
+    assert configure.PUBLISHED_SERVICE_PASSWORDS == config.PUBLISHED_SERVICE_PASSWORDS
+    assert configure.MIN_SERVICE_PASSWORD_CHARS == config.MIN_SERVICE_PASSWORD_CHARS
+    assert config.DEV_SERVICE_PASSWORDS <= config.PUBLISHED_SERVICE_PASSWORDS
+
+
+def test_rerun_before_the_database_exists_makes_a_new_postgres_password(configure, tmp_path):
+    configure.main()
+    first = _env_values(tmp_path / ".env")
+
+    configure.main()
+
+    second = _env_values(tmp_path / ".env")
+    assert second["POSTGRES_PASSWORD"] != first["POSTGRES_PASSWORD"]
+    assert second["VALKEY_PASSWORD"] == first["VALKEY_PASSWORD"]

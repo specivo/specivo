@@ -19,6 +19,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 GOOD_KEY = "0123456789abcdef" * 8
+DEV_KEY = "dev-secret-key-minimum-32-bytes-for-hs256-signing"
 GOOD_KILL_TOKEN = "Zk3-x9QpL7vTn2WcRb8YhJ4mGd6FsA1e0UoIiXyBqNw"
 APP_SERVICES = ("api", "celery-worker", "celery-embeddings", "celery-beat")
 
@@ -27,6 +28,7 @@ APP_SERVICES = ("api", "celery-worker", "celery-embeddings", "celery-beat")
 def _no_ambient_kill_token(monkeypatch):
     """The test suite sets a random KILL_TOKEN; these tests start from none."""
     monkeypatch.delenv("KILL_TOKEN", raising=False)
+    monkeypatch.delenv("ALLOW_INSECURE_SECRET_KEY", raising=False)
 
 
 def _settings(**overrides) -> Settings:
@@ -113,6 +115,80 @@ def test_the_published_kill_token_is_not_anywhere_in_the_repo():
         and "test-kill-token-secret" in (ROOT / name).read_text(errors="ignore")
     ]
     assert not hits
+
+
+# ---------------------------------------------------------------------------
+# Passwords inside DATABASE_URL and REDIS_URL
+# ---------------------------------------------------------------------------
+
+STRONG_PASSWORD = "Zq8-strong_password.value~123"
+
+
+@pytest.mark.parametrize("password", ["specivo", "dev", "dev-valkey-password", "short-pass", "Password"])
+def test_a_weak_password_for_the_bundled_db_is_refused(password):
+    with pytest.raises(ValidationError, match="DATABASE_URL names the bundled db"):
+        _settings(database_url=f"postgresql+asyncpg://specivo:{password}@db:5432/specivo")
+
+
+@pytest.mark.parametrize("password", ["dev-valkey-password", "dev", "short"])
+def test_a_weak_password_for_the_bundled_valkey_is_refused(password):
+    with pytest.raises(ValidationError, match="REDIS_URL names the bundled valkey"):
+        _settings(redis_url=f"redis://:{password}@valkey:6379/0")
+
+
+def test_the_bundled_valkey_without_a_password_is_refused():
+    with pytest.raises(ValidationError, match="REDIS_URL names the bundled valkey"):
+        _settings(redis_url="redis://valkey:6379/0")
+
+
+def test_the_refusal_does_not_echo_the_password():
+    with pytest.raises(ValidationError) as exc:
+        _settings(redis_url="redis://:shortpw@valkey:6379/0")
+    assert "shortpw" not in str(exc.value)
+
+
+def test_strong_passwords_for_the_bundled_services_are_accepted():
+    settings = _settings(
+        database_url=f"postgresql+asyncpg://specivo:{STRONG_PASSWORD}@db:5432/specivo",
+        redis_url=f"redis://:{STRONG_PASSWORD}@valkey:6379/0",
+    )
+    assert settings.redis_url.endswith("@valkey:6379/0")
+
+
+def test_the_check_decodes_a_percent_encoded_password():
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        _settings(database_url="postgresql+asyncpg://specivo:%73pecivo@db:5432/specivo")
+
+
+@pytest.mark.parametrize(
+    ("database_url", "redis_url"),
+    [
+        ("postgresql+asyncpg://me:specivo@db.example.com:5432/specivo", "redis://cache.example.com:6379/0"),
+        ("postgresql+asyncpg://me:x@host.docker.internal:5432/mine", "redis://localhost:6380/0"),
+        ("postgresql+asyncpg://specivo:specivo@localhost:5433/specivo_test", "redis://:pw@redis:6379/0"),
+    ],
+)
+def test_your_own_database_and_cache_server_are_not_checked(database_url, redis_url):
+    assert _settings(database_url=database_url, redis_url=redis_url)
+
+
+def test_the_dev_overlay_passwords_pass_only_with_the_insecure_flag():
+    urls = {
+        "database_url": "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev",
+        "redis_url": "redis://:dev-valkey-password@valkey:6379/0",
+    }
+    assert _settings(allow_insecure_secret_key=True, secret_key=DEV_KEY, **urls)
+    with pytest.raises(ValidationError):
+        _settings(**urls)
+
+
+def test_the_flag_does_not_let_other_weak_passwords_through():
+    with pytest.raises(ValidationError):
+        _settings(
+            allow_insecure_secret_key=True,
+            secret_key=DEV_KEY,
+            redis_url="redis://:password@valkey:6379/0",
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -5,31 +5,32 @@ description: Configure Specivo — the .env file, the key environment variables,
 # Configuration
 
 Specivo is configured with environment variables. The Docker stack reads one file from the repo
-root, `.env`. Only `SECRET_KEY` is required; sensible defaults apply to everything else until you
-override them.
+root, `.env`. Three secrets are required, `SECRET_KEY`, `POSTGRES_PASSWORD` and `VALKEY_PASSWORD`;
+sensible defaults apply to everything else until you override them.
 
 ## The `.env` file
 
 `.env` holds every setting and secret: ports, the image version, the data directory, registration
-mode, the database URL and password, and `SECRET_KEY`. There is one file for a reason: Docker Compose
+mode, the database and cache passwords, and `SECRET_KEY`. There is one file for a reason: Docker Compose
 reads `.env` for the `${...}` values in `docker-compose.yml` and passes the same file to the
 containers, and it reads no other file. A value in any other file, such as the `.env.local` of
 earlier releases, never reaches the containers. Treat `.env` as a secret: keep it out of version
 control (the repo's `.gitignore` already does) and back it up with the database.
 
-Start from the example file and fill in `SECRET_KEY`:
+Start from the example file and fill in `SECRET_KEY`, `POSTGRES_PASSWORD` and `VALKEY_PASSWORD`:
 
 ```bash
 cp .env.example .env
 ```
 
-Or let the helper write the whole file, with a strong generated `SECRET_KEY`:
+Or let the helper write the whole file, with strong generated secrets:
 
 ```bash
 make configure          # or: python scripts/configure.py
 ```
 
-If `.env` already has a `SECRET_KEY`, running `make configure` again keeps it.
+If `.env` already has a `SECRET_KEY`, running `make configure` again keeps it. The same holds for the
+passwords, with the one exception described under [Secrets](#secrets-secret_key).
 
 !!! note "Run `configure.py` and Docker Compose as the same user"
     `configure.py` creates `.env` readable and writable by its owner only (mode `0600`). Docker
@@ -53,9 +54,12 @@ docker compose up -d
 | `SPECIVO_DATA_DIR` | Persistent data directory: database files, logs, attachments, themes. Default `./specivo-data`. |
 | `SPECIVO_VERSION` | Image tag — `latest`, or a pinned release like `0.12.0`. |
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
-| `DATABASE_URL` | `postgresql+asyncpg://specivo:specivo@db:5432/specivo`. Point it at an external database to use your own. |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Credentials for the bundled Postgres. |
-| `REDIS_URL` | `redis://valkey:6379/0`, the bundled Valkey. Point it at an external Redis-compatible server if you prefer. Where this guide says Valkey, it means the server in `REDIS_URL`. |
+| `POSTGRES_PASSWORD` | **Required** while the bundled `db` service is in use. The password of the bundled PostgreSQL, random, with letters, digits and `-._~` only. Compose builds `DATABASE_URL` from it and stops with a message when it is missing. See [Secrets](#secrets-secret_key). |
+| `POSTGRES_DB` / `POSTGRES_USER` | Database name and user of the bundled Postgres. Default `specivo`. |
+| `DATABASE_URL` | Not set by default: Compose builds `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`. Set it to use your own database; it then wins, and no `POSTGRES_PASSWORD` is needed. |
+| `VALKEY_PASSWORD` | **Required.** The password of the bundled Valkey: the server starts with it and refuses clients without it. Same character rules as `POSTGRES_PASSWORD`. |
+| `REDIS_URL` | Not set by default: Compose builds `redis://:<VALKEY_PASSWORD>@valkey:6379/0`, the bundled Valkey. Set it to use an external Redis-compatible server; it then wins. Where this guide says Valkey, it means the server in `REDIS_URL`. |
+| `KILL_TOKEN` | Optional emergency token for the kill switch. Unset, the token path is off. A value that is set must be at least 32 bytes and not a placeholder, or Specivo does not start. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. |
 | `APP_URL` | The public address of Specivo, for example `https://specivo.example.com`. Links in emails, repository webhook URLs and [single sign-on](single-sign-on/index.md) addresses are built from it. See [Public address (`APP_URL`)](#public-address-app_url). |
 | `STEALTH_PREFIX` | A secret path the whole instance is served under, for example `/x7k2-tracker`. Unset by default. See [Path prefix (`STEALTH_PREFIX`)](#path-prefix-stealth_prefix). |
 | `SECRET_KEY` | **Required.** Signs sessions and tokens and derives the key that encrypts stored secrets. A unique random value of at least 32 bytes, in `.env`. Docker Compose stops with a message when it is missing, and Specivo refuses placeholder and published keys. See [Secrets](#secrets-secret_key). |
@@ -77,7 +81,7 @@ docker compose up -d
 | `MARKDOWN_RENDER_REQUEST_BUDGET_SECONDS` | CPU seconds all the Markdown fields on one page or API response may use together (a description, its comments and its history). Once spent, the remaining fields are shown as plain text. Default `5`, scaled by `MARKDOWN_RENDER_SPEED_FACTOR`. |
 | `MARKDOWN_RENDER_SPEED_FACTOR` | The two settings above are for a fast current machine. Specivo measures how much slower this host renders Markdown, once per process at first use (logged at INFO as "Markdown render speed factor"), and multiplies both limits by that factor, between 1 and 20, so large pages still render on slow or low-power hardware. Set a fixed value to override the measurement, e.g. `1` to turn scaling off. Default: measured. |
 
-## Secrets (`SECRET_KEY`) {#secrets-secret_key}
+## Secrets (`SECRET_KEY` and the service passwords) {#secrets-secret_key}
 
 `SECRET_KEY` is the one value Specivo cannot start without. There is no default: `docker compose`
 stops with "SECRET_KEY is not set" until `.env` has one, and the application itself refuses to start
@@ -101,6 +105,45 @@ python3 -c "import secrets; print(secrets.token_hex(64))"
     provider and enter its client secret again. Back the key up with the database; see
     [Backup & restore](backup-restore.md#what-depends-on-secret_key).
 
+### Database and cache passwords
+
+The bundled PostgreSQL and Valkey have no built-in password either. Compose stops with "POSTGRES_PASSWORD
+is not set" or "VALKEY_PASSWORD is not set" until `.env` has them, and Specivo refuses to start when
+`DATABASE_URL` or `REDIS_URL` names the bundled `db` or `valkey` service with no password, a published
+one such as `specivo`, or one shorter than 16 characters. `make configure` generates both. By hand:
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Use letters, digits and `-._~` only: the passwords go into URLs unencoded. Compose then builds
+`DATABASE_URL` and `REDIS_URL` from them. A URL you set yourself wins over the built one, so with your
+own database or cache server see [External database and Redis](#external-database-and-redis).
+
+- **Valkey** reads its password at every start. The password is on no command line: the container
+  hands it to the server on standard input, so `ps` and `docker inspect` show only the variable name
+  in the command. The health check passes it through the environment. Changing `VALKEY_PASSWORD` needs
+  only `docker compose up -d`. Valkey holds only temporary data.
+- **PostgreSQL** applies `POSTGRES_PASSWORD` only when it first creates its data directory
+  (`<SPECIVO_DATA_DIR>/postgresql`). Editing it in `.env` later does not change the database, and the
+  application then fails with "password authentication failed". `make configure` therefore generates
+  a new password only while that directory is empty or missing, and keeps the one in `.env` after
+  that. To change it on a running install, set it inside the database first:
+
+    ```bash
+    docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"' <<'SQL'
+    ALTER USER :"role" PASSWORD :'pw';
+    SQL
+    ```
+
+    Run it after you put the new value in `.env` and recreated the database container with
+    `docker compose up -d db`, then `docker compose up -d` again. `psql` signs in over the
+    container's local socket, so the old password is not needed.
+- **Existing data directory, unknown password.** When `make configure` finds a database in the data
+  directory and no strong `POSTGRES_PASSWORD` in `.env`, it writes none (a new one would not match)
+  and tells you to set it. A weak or published one, such as the `specivo` of earlier releases, is kept
+  only after you confirm, and a run without a terminal stops with an error.
+
 !!! warning "Review registration"
     Also review `REGISTRATION_MODE`. With `open`, anyone who can reach the URL can create an
     account. For a private deployment, switch to a closed mode and invite people instead.
@@ -108,20 +151,26 @@ python3 -c "import secrets; print(secrets.token_hex(64))"
 ## External database and Redis
 
 The bundled `db` and `valkey` services are convenient but optional. To use managed services instead,
-point the URLs at them:
+point the URLs at them. A URL you set wins over the one Compose builds from `POSTGRES_PASSWORD` and
+`VALKEY_PASSWORD`, so for your own database you need no `POSTGRES_PASSWORD`:
 
 ```bash
 # .env
 DATABASE_URL=postgresql+asyncpg://user:pass@db.example.com:5432/specivo
-REDIS_URL=redis://cache.example.com:6379/0
+REDIS_URL=redis://:pass@cache.example.com:6379/0
 ```
+
+Put a password with characters other than letters, digits and `-._~` into the URL percent-encoded
+(`@` is `%40`, `/` is `%2F`). Specivo checks the password only when the URL names the bundled `db` or
+`valkey` host.
 
 Your PostgreSQL must have the **pgvector** extension available, since search relies on it. Use
 pgvector **0.8 or later**: semantic search only uses its vector index with 0.8's iterative index
 scans, and compares every embedding on older releases (the bundled `pgvector/pgvector:pg18` image
 ships 0.8). Once you
 point the URLs elsewhere, you can remove the `db` and `valkey` services from `docker-compose.yml` —
-they are declared as optional dependencies, so the app starts without them.
+they are declared as optional dependencies, so the app starts without them. If you leave the `valkey`
+service in, keep a `VALKEY_PASSWORD` in `.env` (any generated value): Compose still asks for it.
 
 It also needs the **pg_trgm** extension, which the similar issue suggestions use, and
 **btree_gist**, which keeps the periods of an [AI model price](ai-model-prices.md) from

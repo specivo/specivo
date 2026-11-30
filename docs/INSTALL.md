@@ -37,13 +37,18 @@ docker compose up -d
 Open http://localhost:9933
 
 `configure.py` (and `make configure`) creates `.env` readable only by its owner (mode `0600`),
-because it holds the database password and `SECRET_KEY`. Docker Compose reads it as the user who runs
+because it holds the database and cache passwords and `SECRET_KEY`. Docker Compose reads it as the user who runs
 it, so run `configure.py` and `docker compose` / `make up` as the same user, or both with `sudo`.
 
-`.env` is the only settings file. `docker compose` will not start without a `SECRET_KEY` in it, and
-the application refuses placeholder keys. Keep the key and never change it on a running install: a
-new key signs everyone out and makes the secrets Specivo stores (single sign-on client secrets)
-unreadable. Re-running `configure.py` keeps the key already in `.env`.
+`.env` is the only settings file. `docker compose` will not start without a `SECRET_KEY`, a
+`POSTGRES_PASSWORD` and a `VALKEY_PASSWORD` in it, and the application refuses placeholder keys and
+weak passwords for the bundled services. `configure.py` generates all three. Keep the key and never
+change it on a running install: a new key signs everyone out and makes the secrets Specivo stores
+(single sign-on client secrets) unreadable. Re-running `configure.py` keeps the key already in `.env`.
+PostgreSQL applies `POSTGRES_PASSWORD` only when it first creates the data directory
+(`<data dir>/postgresql`), so `configure.py` generates a new one only while that directory is empty,
+and keeps the one in `.env` afterwards; to change it later, see
+[Upgrading to 0.16.0](guide/en/install/upgrading.md#the-bundled-database-and-cache-server-get-passwords).
 
 ## What happens on first start
 
@@ -98,9 +103,12 @@ DATABASE_URL=postgresql+asyncpg://user:password@dbhost:5432/specivo
 REDIS_URL=redis://cachehost:6379/0
 ```
 
-Then remove the `db` and/or `valkey` service from `docker-compose.yml`, or leave it in and ignore
-it. The `api` container lists both as optional dependencies (`required: false`), so the stack
-starts without them, and nothing connects to a bundled service that no URL points at.
+Then remove the `db` and/or `valkey` service from `docker-compose.yml`. The `api` container lists
+both as optional dependencies (`required: false`), so the stack starts without them. If you leave
+`valkey` in, set a `VALKEY_PASSWORD` anyway (Compose asks for it, and the server uses it); leave
+`db` in without a `POSTGRES_PASSWORD` and it refuses to start, which does no harm when no URL points
+at it. Put a password with characters other than letters, digits and `-._~` into the URL
+percent-encoded (`@` is `%40`).
 
 Make sure the database has the `ltree` and `vector` extensions:
 ```sql

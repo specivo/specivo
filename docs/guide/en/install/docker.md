@@ -13,13 +13,15 @@ Docker Hub (or from the GitHub Container Registry, see below), so there is nothi
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
 docker compose up -d
 ```
 
-The second line writes a new, random `SECRET_KEY` into `.env`. Compose refuses to start without one:
-the key signs sign-in tokens and encrypts the secrets Specivo stores, and there is no built-in
-default. Keep the file; see [Configuration](configuration.md#secrets-secret_key). Prefer questions
+The second line writes three new, random secrets into `.env`: `SECRET_KEY`, the password of the
+bundled PostgreSQL (`POSTGRES_PASSWORD`) and the password of the bundled Valkey (`VALKEY_PASSWORD`).
+Compose refuses to start without them: there are no built-in defaults. The key signs sign-in tokens
+and encrypts the secrets Specivo stores; the database and cache server accept only their password.
+Keep the file; see [Configuration](configuration.md#secrets-secret_key). Prefer questions
 to commands? `make configure` asks for the port, the data directory and the first admin, and writes
 the whole `.env` for you.
 
@@ -76,7 +78,9 @@ The defaults are tuned for a quick local start, not for a public deployment. Two
 
 !!! warning "Keep your SECRET_KEY safe"
     There is no default key: the stack starts only with the `SECRET_KEY` in your `.env`. Do not
-    share it, back it up with the database, and never change it on a running install. See
+    share it, back it up with the database, and never change it on a running install. The same goes
+    for `POSTGRES_PASSWORD`, which PostgreSQL applies only when it first creates the database: do
+    not edit it afterwards without changing it inside the database too. See
     [Configuration](configuration.md#secrets-secret_key).
 
 !!! tip "Pin your version"

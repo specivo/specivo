@@ -57,8 +57,9 @@ use to cross the air gap (removable media, an internal file share, and so on).
 docker load -i images.tar
 ```
 
-In the repo directory, pin the version you transferred so Compose uses your local image instead of
-trying to pull:
+In the repo directory, create `.env` with its secrets as in [Docker install](docker.md) (a
+`SECRET_KEY`, a `POSTGRES_PASSWORD` and a `VALKEY_PASSWORD`; Compose will not start without them),
+and pin the version you transferred so Compose uses your local image instead of trying to pull:
 
 ```bash
 # .env

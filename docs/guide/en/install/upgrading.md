@@ -229,21 +229,53 @@ In the directory that holds `docker-compose.yml`, run these steps:
 Installs started from a source checkout with `make dev-up` need nothing: the development stack
 carries its own key.
 
+### The bundled database and cache server get passwords
+
+Before 0.16.0 the bundled PostgreSQL had the fixed password `specivo`, written into the default
+`DATABASE_URL`, and the bundled Valkey (Redis before it) had no password at all. The `db` and `valkey`
+services publish no port, but on a host with other users anyone who can start a container, or reach
+Docker's bridge network, could connect. Both now have a random password that you set in `.env`:
+
+| Setting | What it does |
+|---|---|
+| `POSTGRES_PASSWORD` | The password of the bundled PostgreSQL. `docker-compose.yml` builds `DATABASE_URL` from it, and stops with "POSTGRES_PASSWORD is not set" when it is missing. |
+| `VALKEY_PASSWORD` | The password of the bundled Valkey. The server requires it, and `docker-compose.yml` builds `REDIS_URL` (`redis://:<password>@valkey:6379/0`) from it. |
+
+Use values of letters, digits and `-._~` only, because they go into URLs unencoded. The commands
+below generate such values and write them without showing them.
+
+PostgreSQL applies `POSTGRES_PASSWORD` only when it first creates its data directory. Your database
+already exists with the password `specivo`, so a new value in `.env` does nothing by itself: change the
+password inside the database too (step 5 of the Valkey steps below does that), or keep `specivo` by
+writing it into `.env` explicitly. A new install has an empty data directory, and `make configure`
+generates both passwords. Valkey takes its password at every start, so changing `VALKEY_PASSWORD`
+later needs only a restart.
+
+A database or cache server of your own, named in `DATABASE_URL` or `REDIS_URL`, is not affected: those
+URLs win over the bundled defaults. If `.env` sets `DATABASE_URL` for your own database, you need no
+`POSTGRES_PASSWORD`. `VALKEY_PASSWORD` is still required while the `valkey` service is in
+`docker-compose.yml`; set it to any generated value, or remove the service.
+
+The same release refuses a weak `KILL_TOKEN`. The token is optional: unset, the token path of the
+kill switch is off. A value that is set must be at least 32 bytes and not a placeholder, or Specivo
+does not start. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
 ### The bundled cache server is now Valkey
 
 The bundled cache server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
 instead of Redis 7 (`redis:7-alpine`). Valkey is a BSD-3-licensed fork of Redis that speaks the same protocol, so
 Specivo works as before. The bundled service is also renamed: it is called `valkey` in
 `docker-compose.yml`, not `redis`, its data lives in `<SPECIVO_DATA_DIR>/valkey/` instead of
-`<SPECIVO_DATA_DIR>/redis/`, and the default `REDIS_URL` is now `redis://valkey:6379/0`. The setting
-itself is still called `REDIS_URL`.
+`<SPECIVO_DATA_DIR>/redis/`, and the default `REDIS_URL` is now `redis://:<VALKEY_PASSWORD>@valkey:6379/0`
+(see [the passwords](#the-bundled-database-and-cache-server-get-passwords)). The setting itself is
+still called `REDIS_URL`.
 
 Valkey starts on a new, empty directory, so the data of the bundled Redis is not carried over. That
 data is temporary only: background tasks waiting in the queue, rate-limit counters, caches, MCP agent
 sessions, revocation markers and sign-ins in progress. Step 7 says what losing it means.
 
-If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it: skip step 3, and step 7
-does not apply. Steps 2 and 6 still remove the bundled `redis` container and its data directory if
+If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it: in step 3 leave that line
+alone, and step 7 does not apply. Steps 2 and 6 still remove the bundled `redis` container and its data directory if
 your old stack started them. This release changes only the bundled server.
 
 Run these commands in the directory that holds `docker-compose.yml` and `.env`, in this order:
@@ -262,25 +294,52 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
     docker compose rm -f redis
     ```
 
-3. **Change the host in `REDIS_URL`** from `redis` to `valkey`, if `.env` sets it
-   (`make configure` writes it into `.env`). Find the line, then edit it:
+3. **Edit `.env`.** This one pass covers the three settings that changed: `REDIS_URL`, the
+   passwords and `SECRET_KEY`. Look at what the file has now, without printing the secrets:
 
     ```bash
-    grep -n REDIS_URL .env
+    grep -nE '^(DATABASE_URL|REDIS_URL|POSTGRES_PASSWORD|VALKEY_PASSWORD|KILL_TOKEN)=' .env | sed -E 's/=.*/=.../'
     ```
 
-    ```bash
-    # .env, before
-    REDIS_URL=redis://redis:6379/0
-    # .env, after
-    REDIS_URL=redis://valkey:6379/0
-    ```
+    - **`REDIS_URL`.** If the line names the bundled server (`redis://redis:6379/0`, or
+      `redis://valkey:6379/0`), **delete it**: Compose now builds the URL, with the password, from
+      `VALKEY_PASSWORD`. Keep the line only when it points at your own server. If the old host
+      stays in a line you keep, the `api` container cannot reach the cache server and does not
+      start.
+    - **`DATABASE_URL`.** If the line is `postgresql+asyncpg://specivo:specivo@db:5432/specivo`
+      (what `make configure` wrote before 0.16.0), **delete it** as well, for the same reason. Keep
+      it only when it points at your own database.
+    - **`VALKEY_PASSWORD`.** Add a generated one. This command appends it without printing it:
 
-    Without the line, the new default `redis://valkey:6379/0` applies. If the old host stays, the
-    `api` container cannot reach the cache server and does not start.
+        ```bash
+        printf 'VALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        ```
+
+    - **`POSTGRES_PASSWORD`**, for the bundled database. Either keep the password the database has,
+      or change it. Change the existing `POSTGRES_PASSWORD=specivo` line if there is one (two lines
+      with the same name are a mistake), and use one of these:
+
+        ```bash
+        # Keep the password the database has now (a public value; fine only when nothing else on
+        # the host can reach the db container)
+        printf 'POSTGRES_PASSWORD=specivo\n' >> .env
+        ```
+
+        ```bash
+        # Or set a generated one; step 5 changes it inside the database
+        printf 'POSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+        ```
+
+      With `DATABASE_URL` pointing at your own database you need neither.
+    - **`KILL_TOKEN`.** If you set one, it must pass the new check (see above); otherwise remove it.
 
     Do the `SECRET_KEY` and `.env.local` change in
-    [`SECRET_KEY` now lives in `.env`](#secret_key-now-lives-in-env) while the file is open.
+    [`SECRET_KEY` now lives in `.env`](#secret_key-now-lives-in-env) while the file is open. Then
+    check that Compose accepts the file:
+
+    ```bash
+    docker compose config > /dev/null && echo ok
+    ```
 
 4. **Take the new files and pull the images.** Update your clone to the release: it brings the new
    `docker-compose.yml` and `nginx/default.conf`. If you pin the version, set
@@ -296,15 +355,36 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
     [Air-gapped install](air-gapped.md) instead of `docker compose pull`.
 
 5. **Start the new stack.** To close the revocation window described in step 7, wait until
-   `ACCESS_TOKEN_EXPIRE_MINUTES` minutes (default 15) have passed since step 1. `--remove-orphans`
-   also removes a `redis` container that is still there, for example when you skipped step 2:
+   `ACCESS_TOKEN_EXPIRE_MINUTES` minutes (default 15) have passed since step 1.
+
+    If you chose a new `POSTGRES_PASSWORD` in step 3 for the bundled database, change it inside the
+    database first. Start only the database, then set the password from the container's own
+    environment (the password is on no command line and not in your shell history):
+
+    ```bash
+    docker compose up -d db
+    docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"' <<'SQL'
+    ALTER USER :"role" PASSWORD :'pw';
+    SQL
+    ```
+
+    It prints `ALTER ROLE`. Skip this when you kept `specivo`, or use your own database. The `psql`
+    inside the container signs in over the local socket, which needs no password, so this works even
+    though the old password is not the one in `.env`.
+
+    Then start everything. `--remove-orphans` also removes a `redis` container that is still there,
+    for example when you skipped step 2:
 
     ```bash
     docker compose up -d --remove-orphans
     ```
 
-    Valkey starts on the new, empty `valkey/` directory. The `api` container applies the migrations
-    and becomes healthy as in every upgrade.
+    Valkey starts on the new, empty `valkey/` directory, with the password. The `api` container
+    applies the migrations and becomes healthy as in every upgrade. If it does not, run
+    `docker compose logs api`: a database `password authentication failed` means `POSTGRES_PASSWORD`
+    and the password inside the database differ (repeat the `ALTER USER` above, or put the old
+    password back), and a Valkey `Authentication required` means `REDIS_URL` in `.env` still names
+    the bundled server without a password (delete the line).
 
 6. **Delete the old Redis data.** Nothing reads `<SPECIVO_DATA_DIR>/redis/` any more. Its files
    belong to the cache server's user, so you need `sudo`. With the default data directory:

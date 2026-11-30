@@ -101,6 +101,40 @@ def is_public_secret_key(value: str) -> bool:
     return value.strip().lower().startswith(_PUBLIC_SECRET_KEY_PREFIXES)
 
 
+# Passwords of the bundled PostgreSQL and Valkey. A value this short, or one of these
+# published ones, is refused when DATABASE_URL or REDIS_URL names the bundled
+# service (host ``db`` or ``valkey``). scripts/configure.py keeps its own copy of
+# the list (it runs without the package); a test keeps the two equal.
+MIN_SERVICE_PASSWORD_CHARS = 16
+PUBLISHED_SERVICE_PASSWORDS = frozenset(
+    {
+        "specivo",
+        "dev",
+        "dev-valkey-password",
+        "password",
+        "passw0rd",
+        "changeme",
+        "change-me",
+        "postgres",
+        "valkey",
+        "redis",
+        "secret",
+        "test",
+        "admin",
+        "123456",
+    }
+)
+# The only weak passwords ``allow_insecure_secret_key`` lets through: the ones the dev
+# overlay uses for its db and valkey services.
+DEV_SERVICE_PASSWORDS = frozenset({"specivo", "dev-valkey-password"})
+_BUNDLED_SERVICE_HOSTS = {"db": "DATABASE_URL", "valkey": "REDIS_URL"}
+
+
+def is_weak_service_password(value: str) -> bool:
+    """True for a password that is empty, shorter than 16 characters or a published value."""
+    return len(value) < MIN_SERVICE_PASSWORD_CHARS or value.lower() in PUBLISHED_SERVICE_PASSWORDS
+
+
 # KILL_TOKEN is optional (empty: the token path of the kill switch is off), but
 # a value that is set must be strong: it is a bearer token that revokes agent
 # access without any other sign-in.
@@ -497,6 +531,38 @@ class Settings(BaseSettings):
                 "SECRET_KEY is a placeholder or a key published in the source code. "
                 "Run 'make configure', or set a unique value in .env "
                 '(python -c "import secrets; print(secrets.token_hex(64))").'
+            )
+        return self
+
+    @model_validator(mode="after")
+    def refuse_weak_bundled_passwords(self) -> Settings:
+        """A URL that names the bundled ``db`` or ``valkey`` needs a strong password in it.
+
+        Your own database or cache server (any other host) is not checked.
+        """
+        from urllib.parse import unquote, urlsplit
+
+        for url in (self.database_url, self.redis_url):
+            try:
+                parts = urlsplit(url)
+                host = (parts.hostname or "").lower()
+            except ValueError:
+                continue
+            if host not in _BUNDLED_SERVICE_HOSTS:
+                continue
+            password = unquote(parts.password or "")
+            if not is_weak_service_password(password):
+                continue
+            if self.allow_insecure_secret_key and password in DEV_SERVICE_PASSWORDS:
+                logging.getLogger(__name__).critical(
+                    "ALLOW_INSECURE_SECRET_KEY is set: the bundled %s service uses a public development password.", host
+                )
+                continue
+            setting = _BUNDLED_SERVICE_HOSTS[host]
+            raise ValueError(
+                f"{setting} names the bundled {host} service with no password, a published one or one shorter "
+                f"than {MIN_SERVICE_PASSWORD_CHARS} characters. Set a generated password in .env "
+                "(run 'make configure'; see 'Upgrading to 0.16.0' in the upgrade guide)."
             )
         return self
 

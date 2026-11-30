@@ -142,6 +142,44 @@ def is_url_safe_password(value: str) -> bool:
     return _URL_SAFE_PASSWORD.fullmatch(value) is not None
 
 
+# Passwords that are too short or published (see PUBLISHED_SERVICE_PASSWORDS in
+# specivo/core/config.py, which a test keeps equal to this copy).
+MIN_SERVICE_PASSWORD_CHARS = 16
+PUBLISHED_SERVICE_PASSWORDS = frozenset(
+    {
+        "specivo",
+        "dev",
+        "dev-valkey-password",
+        "password",
+        "passw0rd",
+        "changeme",
+        "change-me",
+        "postgres",
+        "valkey",
+        "redis",
+        "secret",
+        "test",
+        "admin",
+        "123456",
+    }
+)
+
+
+def is_weak_service_password(value: str) -> bool:
+    """True for a password that is empty, shorter than 16 characters or a published value."""
+    return len(value) < MIN_SERVICE_PASSWORD_CHARS or value.lower() in PUBLISHED_SERVICE_PASSWORDS
+
+
+def is_usable_service_password(value: str) -> bool:
+    """True for a password worth keeping: strong, and safe to put in a URL."""
+    return is_url_safe_password(value) and not is_weak_service_password(value)
+
+
+def is_interactive() -> bool:
+    """True when a person answers the prompts (standard input is a terminal)."""
+    return sys.stdin.isatty()
+
+
 def new_password() -> str:
     """A random password that is safe in a URL and on a command line (43 characters)."""
     return secrets.token_urlsafe(32)
@@ -157,26 +195,62 @@ def data_dir_is_empty(path: Path) -> bool:
         return False
 
 
+# One shell line, kept apart so the text below stays readable.
+_PSQL_LINE = (
+    'docker compose exec -T db sh -c \'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
+    '-v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"\' <<\'SQL\''
+)
+ROTATE_POSTGRES_STEPS = f"""
+  The password of the database in the data directory is weak or published. To rotate it:
+    1. Put a generated POSTGRES_PASSWORD in .env (replace the old line):
+         printf 'POSTGRES_PASSWORD=%s\\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+    2. Start only the database and change the password inside it:
+         docker compose up -d db
+         {_PSQL_LINE}
+         ALTER USER :"role" PASSWORD :'pw';
+         SQL
+    3. docker compose up -d
+  The full steps are in 'Upgrading to 0.16.0' in the upgrade guide.
+"""
+
+
 def choose_postgres_password(env_path: Path, postgres_dir: Path) -> tuple[str, str]:
     """Return ``(password, how)`` for the bundled PostgreSQL.
 
     PostgreSQL applies ``POSTGRES_PASSWORD`` only when it first creates its data
-    directory. So a password is generated only for an empty or missing directory;
-    one that ``.env`` already has is kept; and for a directory that already holds
-    a database whose password ``.env`` does not know, nothing is generated (it
-    would not match) and ``("", "unknown")`` is returned.
+    directory, so:
+
+    - an empty or missing directory gets a new random password, whatever ``.env``
+      holds: no database exists yet that depends on the old value;
+    - a directory that holds a database keeps the password ``.env`` has when it is
+      strong and safe in a URL;
+    - a weak or published password of an existing database (``specivo`` from before
+      0.16.0, say) is kept only when the operator confirms it; with nobody to ask,
+      the script stops with a non-zero status. The steps to rotate it are printed;
+    - an existing database whose password ``.env`` does not know gets none: a new
+      one would not match it (``("", "unknown")``).
     """
     existing = read_env_value(env_path, "POSTGRES_PASSWORD")
-    if existing and is_url_safe_password(existing):
-        return existing, "kept the one already in use"
     if data_dir_is_empty(postgres_dir):
         return new_password(), "generated"
-    return "", "unusable" if existing else "unknown"
+    if not existing:
+        return "", "unknown"
+    if not is_url_safe_password(existing):
+        return "", "unusable"
+    if is_usable_service_password(existing):
+        return existing, "kept the one already in use"
+    print(ROTATE_POSTGRES_STEPS)
+    if not is_interactive():
+        print("  Not a terminal, so nothing is written. Rotate the password, then run this again.")
+        sys.exit(1)
+    if ask_yes_no("  Keep the weak password for now?", default=False):
+        return existing, "kept (weak, rotate it)"
+    return "", "weak, not kept"
 
 
 def quote_env_value(value: str) -> str:
     """Quote a value for .env when it holds characters compose would read differently."""
-    if re.fullmatch(r"[A-Za-z0-9_.,:/@+=-]+", value):
+    if re.fullmatch(r"[A-Za-z0-9_.,:/@+=~-]+", value):
         return value
     return "'" + value.replace("'", "") + "'"
 
@@ -276,7 +350,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
     if use_bundled_db:
         pg_password, pg_how = choose_postgres_password(env_path, root_data_dir / "postgresql")
     valkey_password = read_env_value(env_path, "VALKEY_PASSWORD")
-    kept_valkey_password = is_url_safe_password(valkey_password)
+    kept_valkey_password = is_usable_service_password(valkey_password)
     if not kept_valkey_password:
         valkey_password = new_password()  # Valkey applies it at every start, so a new one is always safe
 
@@ -374,8 +448,8 @@ CORS_ORIGINS={cors_origins}
     print(f"  Valkey pass    : {'kept the one already in use' if kept_valkey_password else 'generated'}")
     if use_bundled_db and not pg_password:
         print(
-            "\n  The data directory already holds a database, and .env does not say which password it "
-            "uses.\n  Set POSTGRES_PASSWORD in .env to that password before starting; see "
+            "\n  The data directory already holds a database, and .env has no usable POSTGRES_PASSWORD for it."
+            "\n  Set POSTGRES_PASSWORD in .env to the password that database uses before starting; see "
             "'Upgrading to 0.16.0' in the upgrade guide."
         )
     if legacy_env_local_path.exists():
