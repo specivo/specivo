@@ -83,6 +83,7 @@ Specivo fixes this by letting agents work inside the tracker, not outside it. Us
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)   # a unique SECRET_KEY, in .env
 docker compose up -d
 ```
 
@@ -95,7 +96,10 @@ docker compose exec api python -m specivo.cli.admin create \
 
 Open http://localhost:9933 and sign in.
 
-For production, copy `.env.example` to `.env` and set a real `SECRET_KEY`.
+`docker compose` refuses to start until `.env` holds a `SECRET_KEY`. Keep that key: it signs sign-in
+tokens and encrypts stored secrets, so a new one signs everyone out and makes them unreadable. For the
+other settings, copy the ones you need from `.env.example` into `.env`, or run `make configure`, which
+asks for them and writes the whole file.
 
 To track AI usage, install the reporter on each developer machine
 ([ai-usage-reporter](https://github.com/specivo/ai-usage-reporter)), point it at your Specivo with

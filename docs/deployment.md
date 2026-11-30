@@ -24,7 +24,7 @@ make up
 open http://localhost:9933
 ```
 
-The setup wizard creates `.env` and `.env.local` files, initializes the data directory, and configures the admin account.
+The setup wizard creates the `.env` file (with a generated `SECRET_KEY`), initializes the data directory, and configures the admin account.
 
 ## Quick Start (Docker Hub or GHCR)
 
@@ -39,7 +39,7 @@ make up
 Pin to a specific version:
 
 ```bash
-# In .env or .env.local:
+# In .env:
 SPECIVO_VERSION=0.8.0
 ```
 
@@ -113,12 +113,12 @@ The bundle includes:
 
 ### Environment Variables
 
-All configuration is via environment variables. Set in `.env` (committed) or `.env.local` (secrets, gitignored).
+All configuration is via environment variables. Set them in `.env` (gitignored; it holds secrets). It is the only file Docker Compose reads.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `COMPOSE_PROJECT_NAME` | No | `specivo` | Instance name (prefix for containers, networks, volumes) |
-| `SECRET_KEY` | Yes | — | JWT signing key (min 32 bytes) |
+| `SECRET_KEY` | Yes | — | JWT signing key and root of the key that encrypts stored secrets (min 32 bytes; placeholders are refused). Compose will not start without it. Never change it on a running install |
 | `DATABASE_URL` | Yes | — | PostgreSQL connection string |
 | `REDIS_URL` | No | `redis://valkey:6379/0` | Cache and Celery broker (Redis protocol); the default is the bundled Valkey. Set it in `.env` |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
@@ -249,8 +249,8 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 To use your own PostgreSQL instead of the bundled one:
 
 1. Ensure extensions are installed: `CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS vector;`
-2. Set `DATABASE_URL` in `.env` (not `.env.local`: `docker-compose.yml` reads it from `.env` and
-   otherwise uses the bundled default)
+2. Set `DATABASE_URL` in `.env` (the only file `docker-compose.yml` reads; without it the bundled
+   default applies)
 3. Remove the `db` service from `docker-compose.yml`, or leave it in and ignore it. The `api`
    container lists it as an optional dependency (`required: false`), so the stack starts without it
 

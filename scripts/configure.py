@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Specivo interactive setup script.
 
-Creates .env, .env.local, the data directory structure, and a one-time
-bootstrap file for the initial admin user.
+Creates .env (every setting, including the generated SECRET_KEY), the data
+directory structure, and a one-time bootstrap file for the initial admin user.
 
 Requirements: Python 3.10+ (stdlib only — no third-party packages).
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -80,6 +81,80 @@ def write_private(path: Path, content: str) -> None:
         fh.write(content)
 
 
+# SECRET_KEY values that are placeholders or published in the source; the app
+# refuses them (see ``is_public_secret_key`` in specivo/core/config.py).
+PUBLIC_KEY_PREFIXES = (
+    "dev-insecure",
+    "dev-secret-key",
+    "change-me",
+    "changeme",
+    "ci-test-secret",
+    "a-long-random-string",
+    "any-string-of-at-least",
+)
+MIN_SECRET_KEY_BYTES = 32
+MIN_DISTINCT_KEY_CHARS = 8
+
+
+def read_env_value(path: Path, key: str) -> str:
+    """Return the value of ``key`` in an env file, or "" when it is not set."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    value = ""
+    for line in lines:
+        name, sep, rest = line.partition("=")
+        if sep and name.strip().removeprefix("export ").strip() == key:
+            value = rest.strip().strip("\"'")
+    return value
+
+
+def existing_secret_key(*paths: Path) -> str:
+    """Return the SECRET_KEY already in use, if any of ``paths`` holds a usable one.
+
+    A new key signs everyone out and makes the secrets stored encrypted (single
+    sign-on client secrets and the like) unreadable, so a re-run keeps the key.
+    """
+    for path in paths:
+        value = read_env_value(path, "SECRET_KEY")
+        if is_usable_secret_key(value):
+            return value
+    return ""
+
+
+def is_usable_secret_key(value: str) -> bool:
+    """True for a value worth keeping: long enough, not a placeholder, not a repeated character."""
+    return (
+        len(value.encode()) >= MIN_SECRET_KEY_BYTES
+        and not value.lower().startswith(PUBLIC_KEY_PREFIXES)
+        and len(set(value)) >= MIN_DISTINCT_KEY_CHARS
+    )
+
+
+def quote_env_value(value: str) -> str:
+    """Quote a value for .env when it holds characters compose would read differently."""
+    if re.fullmatch(r"[A-Za-z0-9_.,:/@+=-]+", value):
+        return value
+    return "'" + value.replace("'", "") + "'"
+
+
+def choose_secret_key(env_path: Path, legacy_env_local_path: Path) -> str:
+    """Return the SECRET_KEY already in use, or "" when a new one must be generated."""
+    # Before 0.16.0 `make up` used the key in .env.local over the one in .env, and a plain
+    # `docker compose` used .env. When both hold a different usable key, keep the .env.local
+    # one (the documented way to start) and say so.
+    key_in_env = existing_secret_key(env_path)
+    key_in_env_local = existing_secret_key(legacy_env_local_path)
+    if key_in_env and key_in_env_local and key_in_env != key_in_env_local:
+        print(
+            "\n  Warning: .env and .env.local hold different SECRET_KEY values. Keeping the one in "
+            ".env.local, which `make up` used. If the stack was started with plain `docker compose`, "
+            "compare hashes first: see 'SECRET_KEY now lives in .env' in the upgrade guide."
+        )
+    return key_in_env_local or key_in_env
+
+
 def create_data_dirs(data_dir: Path) -> None:
     """Create the data directory structure."""
     dirs = [
@@ -100,7 +175,7 @@ def main() -> None:  # noqa: PLR0915
 
     # Check for existing configuration.
     env_path = PROJECT_ROOT / ".env"
-    env_local_path = PROJECT_ROOT / ".env.local"
+    legacy_env_local_path = PROJECT_ROOT / ".env.local"  # read before 0.16.0
     if env_path.exists():  # noqa: SIM102
         if not ask_yes_no("Existing .env found. Overwrite?", default=False):
             print("Aborted.")
@@ -151,8 +226,11 @@ def main() -> None:  # noqa: PLR0915
     data_dir_str = ask("Data directory", "./specivo-data")
     data_dir = Path(data_dir_str)
 
-    # ---- Generate secret key ----
-    secret_key = secrets.token_hex(64)
+    # ---- Secret key: keep the one in use, otherwise generate one ----
+    secret_key = choose_secret_key(env_path, legacy_env_local_path)
+    kept_secret_key = bool(secret_key)
+    if not secret_key:
+        secret_key = secrets.token_hex(64)
 
     # ---- Build COMPOSE_PROFILES ----
     profiles: list[str] = []
@@ -160,7 +238,7 @@ def main() -> None:  # noqa: PLR0915
         profiles.append("mailhog")
 
     # ---- CORS origins ----
-    cors_origins = f"http://localhost:{port}"
+    cors_origins = json.dumps([f"http://localhost:{port}"])
 
     # ---- SMTP settings for mailhog ----
     smtp_lines = ""
@@ -193,6 +271,12 @@ SPECIVO_DATA_DIR={data_dir_str}
 # Image version (use 'latest' or pin to a release tag)
 SPECIVO_VERSION=latest
 
+# Secret key: signs sign-in tokens and encrypts the secrets Specivo stores.
+# Keep it private and never change it on a running install: a new key signs
+# everyone out and makes stored secrets (single sign-on client secrets and the
+# like) unreadable. Back it up with the database.
+SECRET_KEY={quote_env_value(secret_key)}
+
 # Database
 DATABASE_URL={database_url}
 """
@@ -218,14 +302,12 @@ CORS_ORIGINS={cors_origins}
     write_private(env_path, env_content.strip() + "\n")
     print(f"\n  Written: {env_path}")
 
-    # ---- Write .env.local ----
-    env_local_content = f"""# Specivo secrets — DO NOT COMMIT this file.
-# Generated by configure.py.
-
-SECRET_KEY={secret_key}
-"""
-    write_private(env_local_path, env_local_content)
-    print(f"  Written: {env_local_path}")
+    print(f"  SECRET_KEY     : {'kept the one already in use' if kept_secret_key else 'generated'}")
+    if legacy_env_local_path.exists():
+        print(
+            f"\n  Note: {legacy_env_local_path.name} is no longer read. Move any other lines you "
+            "need into .env, then remove it."
+        )
 
     # ---- Write bootstrap file ----
     bootstrap_dir = PROJECT_ROOT / data_dir if not data_dir.is_absolute() else data_dir
@@ -259,7 +341,7 @@ SECRET_KEY={secret_key}
         print(f"    Open http://localhost:{port}/")
     else:
         print("  Next steps:")
-        print("    make up")
+        print("    docker compose up -d")
         print(f"    Open http://localhost:{port}/")
 
     print()

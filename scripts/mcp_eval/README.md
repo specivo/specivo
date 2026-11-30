@@ -46,7 +46,7 @@ docker compose -f docker-compose.test.yml exec test-db \
   psql -U specivo -d specivo_test -c "CREATE DATABASE specivo_mcp_eval"
 export DATABASE_URL=postgresql+asyncpg://specivo:specivo@localhost:5433/specivo_mcp_eval
 export REDIS_URL=redis://localhost:6380/1
-export SECRET_KEY=any-string-of-at-least-32-characters-long
+export SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
 uv run alembic upgrade head
 
 # validate the scenarios and the scoring without a model

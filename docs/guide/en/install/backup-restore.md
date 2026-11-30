@@ -33,7 +33,7 @@ name so you can tell snapshots apart.
 
 ### 3. Keep `SECRET_KEY` with the backup
 
-Keep a copy of `.env.local`, where `SECRET_KEY` lives, with the dump, in a place as protected as the
+Keep a copy of `.env`, where `SECRET_KEY` lives, with the dump, in a place as protected as the
 dump itself. Specivo encrypts some secrets in the database with a key derived from `SECRET_KEY`: the
 client secrets of [single sign-on](single-sign-on/index.md#the-client-secret) providers, and the ID
 tokens kept on single sign-on sessions. Signed-in sessions and tokens depend on it too.
