@@ -131,19 +131,22 @@ _BUNDLED_SERVICE_HOSTS = {"db": "DATABASE_URL", "valkey": "REDIS_URL"}
 
 
 def _host_and_password(setting: str, url: str) -> tuple[str, str]:
-    """The host and decoded password of ``url``, read the way the client library reads it.
+    """The host and decoded password a client would really connect with for ``url``.
 
-    SQLAlchemy and redis-py accept characters in a password that ``urlsplit`` ends the
-    address at, so the check uses their own parsers. A URL that cannot be parsed but
-    names a bundled service (``@db`` or ``@valkey``) is returned as that service with
-    no password, so it is refused rather than skipped.
+    The client libraries' own parsers are used, not ``urlsplit``: SQLAlchemy and redis-py
+    accept characters in a password that end the address for ``urlsplit``, and query
+    arguments (``?host=...``, ``?password=...``) override the authority part. For the
+    database that is the driver's ``create_connect_args``. A URL that cannot be parsed but
+    names a bundled service (``@db`` or ``@valkey``) is returned as that service with no
+    password, so it is refused rather than skipped.
     """
     try:
         if setting == "DATABASE_URL":
             from sqlalchemy.engine import make_url
 
             parsed = make_url(url)
-            return (parsed.host or "").lower(), parsed.password or ""
+            _, options = parsed.get_dialect()().create_connect_args(parsed)
+            return str(options.get("host") or "").lower(), str(options.get("password") or "")
         from redis.connection import parse_url
 
         options = parse_url(url)
@@ -151,7 +154,7 @@ def _host_and_password(setting: str, url: str) -> tuple[str, str]:
     except Exception:  # noqa: BLE001 - any parse failure is handled the same way
         lowered = url.lower()
         for host in _BUNDLED_SERVICE_HOSTS:
-            if f"@{host}" in lowered:
+            if f"@{host}" in lowered or f"host={host}" in lowered:
                 return host, ""
         return "", ""
 
@@ -566,7 +569,10 @@ class Settings(BaseSettings):
 
         Your own database or cache server (any other host) is not checked.
         """
-        for setting, url in (("DATABASE_URL", self.database_url), ("REDIS_URL", self.redis_url)):
+        urls = [("DATABASE_URL", self.database_url), ("REDIS_URL", self.redis_url)]
+        if self.celery_broker_url:
+            urls.append(("CELERY_BROKER_URL", self.celery_broker_url))
+        for setting, url in urls:
             host, password = _host_and_password(setting, url)
             if host not in _BUNDLED_SERVICE_HOSTS:
                 continue
