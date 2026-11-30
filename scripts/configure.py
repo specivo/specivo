@@ -77,7 +77,8 @@ def override_for(services: list[str]) -> str:
     """The override that turns the bundled *services* off."""
     lines = [
         _OVERRIDE_MARKER + ": Specivo uses your own server for these, so the bundled ones do not start.",
-        "# To use the bundled ones again, remove this file (or the service's lines).",
+        "# To use the bundled ones again, remove this file (or the service's lines). Once you",
+        "# add lines of your own, make configure leaves the file to you.",
         "services:",
     ]
     for service in services:
@@ -92,7 +93,11 @@ def write_service_override(project_root: Path, services: list[str]) -> str:
     Someone else's file is never touched: the lines to add are returned instead.
     """
     path = project_root / OVERRIDE_NAME
-    ours = path.exists() and path.read_text(encoding="utf-8").startswith(_OVERRIDE_MARKER)
+    # Ours only while it is exactly what this script writes: the guide has people add
+    # their own lines (a CA file mount, say), and those must never be lost.
+    ours = path.exists() and path.read_text(encoding="utf-8") in {
+        override_for(chosen) for chosen in (["db"], ["valkey"], ["db", "valkey"])
+    }
     if path.exists() and not ours:
         if not services:
             return ""

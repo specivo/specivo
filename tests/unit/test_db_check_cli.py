@@ -120,3 +120,19 @@ def test_a_tls_file_option_in_the_url_exits_two_and_names_the_variable(monkeypat
     assert code == db_check.EXIT_NO_CONNECTION
     assert "PGSSLROOTCERT" in caplog.text
     assert "s3cret" not in caplog.text
+
+
+def test_a_refused_database_url_in_the_settings_exits_two(monkeypatch, caplog):
+    from specivo.core import config
+
+    monkeypatch.setattr(db_check, "check", _fake_check(_report(), []))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:s3cret@h:5432/d?sslrootcert=/ca.pem")
+    config.get_settings.cache_clear()
+    try:
+        with caplog.at_level(logging.INFO, logger="specivo.db_check"):
+            code = db_check.main([])
+    finally:
+        config.get_settings.cache_clear()
+    assert code == db_check.EXIT_NO_CONNECTION
+    assert "PGSSLROOTCERT" in caplog.text
+    assert "s3cret" not in caplog.text

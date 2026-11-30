@@ -256,6 +256,13 @@ say "scripts/pg-upgrade.sh leaves an external database alone"
 if scripts/pg-upgrade.sh --yes pgvector/pgvector:pg19 >pgup.log 2>&1; then
     fail "pg-upgrade.sh ran without a bundled db"
 fi
-grep -q "own database" pgup.log || { cat pgup.log; fail "pg-upgrade.sh did not explain the refusal"; }
+grep -q "no bundled db service" pgup.log || { cat pgup.log; fail "pg-upgrade.sh did not explain the refusal"; }
+# With the db service still defined (no override), DATABASE_URL is what tells.
+mv docker-compose.override.yml override.yml.off
+if scripts/pg-upgrade.sh --yes pgvector/pgvector:pg19 >pgup2.log 2>&1; then
+    fail "pg-upgrade.sh ran on the bundled db while DATABASE_URL names another database"
+fi
+mv override.yml.off docker-compose.override.yml
+grep -q "names your own database" pgup2.log || { cat pgup2.log; fail "pg-upgrade.sh did not see DATABASE_URL"; }
 
 say "External database smoke test passed on PostgreSQL $ext_major"

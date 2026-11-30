@@ -251,7 +251,7 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 To use your own PostgreSQL (18 or 19; 15 to 17 may work) instead of the bundled one:
 
 1. As a superuser, create the role and the database it owns, and pgvector, which is not a trusted
-   extension: `CREATE DATABASE specivo OWNER specivo; \c specivo; CREATE EXTENSION vector;`. The
+   extension: `CREATE ROLE specivo LOGIN PASSWORD '...'; CREATE DATABASE specivo OWNER specivo; \c specivo; CREATE EXTENSION vector;`. The
    migrations create `pg_trgm`, `ltree` and `btree_gist` themselves. The role needs no superuser.
 2. Set `DATABASE_URL` in `.env` (the only file `docker-compose.yml` reads; without it Compose builds
    the URL for the bundled database from `POSTGRES_PASSWORD`). Your URL wins, and `POSTGRES_PASSWORD`

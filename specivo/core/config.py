@@ -195,6 +195,20 @@ _LIBPQ_SSL_FILE_OPTIONS = {
 }
 
 
+# Other libpq connection options asyncpg has no argument for: a URL with one would fail
+# at connect time with "unexpected keyword argument".
+_LIBPQ_ONLY_OPTIONS = (
+    "sslpassword",
+    "sslnegotiation",
+    "sslcompression",
+    "sslcertmode",
+    "sslsni",
+    "requiressl",
+    "channel_binding",
+    "gssencmode",
+)
+
+
 class DatabaseUrlError(ValueError):
     """A DATABASE_URL Specivo refuses. The message never holds the URL (it has the password)."""
 
@@ -231,6 +245,13 @@ def normalize_database_url(url: str) -> str:
                 f"Remove it and set {variable} to the file's path in the containers' environment (.env) "
                 f"instead. See {GUIDE_DATABASE_TLS_URL}"
             )
+    unsupported = [option for option in _LIBPQ_ONLY_OPTIONS if option in query]
+    if unsupported:
+        raise DatabaseUrlError(
+            f"DATABASE_URL holds {', '.join(unsupported)}, which the database driver (asyncpg) does not support. "
+            f"Remove it; for TLS, sslmode= (or ssl=) and the PGSSL* variables are what it reads. "
+            f"See {GUIDE_DATABASE_TLS_URL}"
+        )
     if "sslmode" in query:
         mode = query.pop("sslmode")
         if isinstance(mode, tuple) or ("ssl" in query and query["ssl"] != mode):

@@ -75,3 +75,11 @@ def test_settings_refuse_a_tls_file_option_without_echoing_the_url() -> None:
         Settings(secret_key=SECRET, database_url=f"{BASE}?sslrootcert=/certs/ca.pem")
     assert "PGSSLROOTCERT" in str(caught.value)
     assert "s3cret-pass" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "option", ["sslnegotiation=direct", "sslpassword=x", "channel_binding=require", "gssencmode=disable"]
+)
+def test_libpq_only_options_are_refused(option: str) -> None:
+    with pytest.raises(DatabaseUrlError, match="does not support"):
+        normalize_database_url(f"{BASE}?sslmode=require&{option}")

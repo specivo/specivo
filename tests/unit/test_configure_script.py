@@ -276,6 +276,16 @@ def test_override_follows_the_answers_on_a_rerun(configure, tmp_path):
     assert not path.exists()
 
 
+def test_our_override_with_lines_added_by_hand_is_left_alone(configure, tmp_path):
+    path = tmp_path / configure.OVERRIDE_NAME
+    configure.write_service_override(tmp_path, ["db"])
+    path.write_text(path.read_text() + '  api:\n    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]\n')
+    before = path.read_text()
+    assert "add" in configure.write_service_override(tmp_path, ["db", "valkey"])
+    assert configure.write_service_override(tmp_path, []) == ""
+    assert path.read_text() == before
+
+
 def test_someone_elses_override_is_never_changed(configure, tmp_path):
     path = tmp_path / configure.OVERRIDE_NAME
     path.write_text("services:\n  api:\n    environment:\n      FOO: bar\n")

@@ -266,6 +266,9 @@ passes it as `ssl`. The modes are libpq's: `disable`, `allow`, `prefer` (the def
 `require`, `verify-ca` and `verify-full`. Use `verify-full` for a database across a network you do
 not control: it checks the server's certificate and its host name.
 
+Other libpq-only options (`sslnegotiation`, `sslpassword`, `channel_binding`, `gssencmode` and
+the like) are refused too: asyncpg has no equivalent for them in the URL.
+
 asyncpg does not read certificate files from the URL. Specivo refuses a URL with `sslrootcert`,
 `sslcert`, `sslkey` or `sslcrl` and names the variable to set instead:
 
@@ -303,17 +306,19 @@ unless a CA file is given; then it checks the certificate as `verify-ca` does, a
 ### Connection poolers {#connection-poolers}
 
 A pooler such as PgBouncer works in **session mode** only. **Transaction mode and statement mode
-are not supported.** Some background jobs (rebuilding the issue link graph, filling in agent
-sessions) hold a PostgreSQL session-level advisory lock across several transactions, so that only
-one of them runs at a time. In transaction mode the pooler hands each transaction to any server
+are not supported.** Several background jobs (among them the search index rebuild, rebuilding the
+issue link graph and filling in agent sessions) hold a PostgreSQL session-level advisory lock across
+several transactions, so that only one of them runs at a time. In transaction mode the pooler hands each transaction to any server
 connection, so the lock is released on the wrong connection and stays held: those jobs then skip
 every later run until the pooler closes that server connection. (asyncpg's prepared statements
 themselves work through PgBouncer 1.21 and later with `max_prepared_statements` set; the advisory
 locks are what rule transaction mode out.)
 
 In session mode, size the pool for the app: the `api` container keeps up to 30 connections (10 in
-its pool plus 20 overflow), and each Celery worker process uses one or two while it runs a task. A
-pool smaller than that makes requests wait for a free connection.
+its pool plus 20 overflow), and each Celery worker process uses one or two while it runs a task.
+`celery-worker` runs one process per CPU, and `celery-embeddings` runs
+`EMBEDDING_WORKER_CONCURRENCY` (1 by default). A pool smaller than the total makes requests wait
+for a free connection.
 
 ### Managed services
 

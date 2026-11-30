@@ -88,9 +88,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.database_url:
         raw = args.database_url
     else:
+        from pydantic import ValidationError
+
         from specivo.core.config import get_settings
 
-        raw = get_settings().database_url
+        try:
+            raw = get_settings().database_url
+        except ValidationError as exc:  # hide_input_in_errors: the messages never hold the values
+            logger.error("ERROR: the settings are not valid: %s", "; ".join(str(e["msg"]) for e in exc.errors()))
+            return EXIT_NO_CONNECTION
     try:
         url = _async_url(raw)
     except DatabaseUrlError as exc:  # TLS options asyncpg cannot take; the message never holds the URL

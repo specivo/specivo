@@ -82,7 +82,7 @@ EXTERNAL_GUIDE_URL="https://specivo.io/docs/specivo/install/configuration/#upgra
 has_service db || die "this compose project has no bundled db service; with your own database, upgrade it with its own tools. See $EXTERNAL_GUIDE_URL"
 # A DATABASE_URL of your own (in the shell or .env) means the bundled db, even if
 # it is still defined, is not the database Specivo uses.
-db_url="${DATABASE_URL:-$(sed -n 's/^[[:space:]]*DATABASE_URL=//p' .env | tail -n 1 | tr -d "\"'")}"
+db_url="${DATABASE_URL:-$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}DATABASE_URL=//p' .env | tail -n 1 | tr -d "\"'")}"
 case "$db_url" in
     "" | *@db:* | *@db/*) ;;
     *) die "DATABASE_URL names your own database, not the bundled db, so there is nothing here to upgrade. Upgrade it with its own tools. See $EXTERNAL_GUIDE_URL" ;;
