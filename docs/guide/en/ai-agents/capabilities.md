@@ -281,7 +281,11 @@ prompts or the conversation is stored.
 
 Every project has an **Agent sessions** page in its sidebar. It lists one row per session, most
 recently active first, 25 per page, with its subagents under it. Everyone who can open the project
-sees the list. The columns:
+sees the list.
+
+![The Agent sessions page: a running session with its subagents under it, one of them started by another subagent, and the Show 7 more subagents button](../../assets/img/agent-sessions-list.webp)
+
+The columns:
 
 | Column | What it shows |
 |---|---|
@@ -386,6 +390,8 @@ agent time with a note on how it was measured, its own steps, and its own work o
 Its usage is part of its session's usage: the page shows its share (see below), or *Usage is reported
 per session, not per subagent* with a link to the parent's usage.
 
+![A subagent's page: Subagent of, its agent time, the subagent it started, its steps, its work on the agent's machine and the Tokens and cost card](../../assets/img/agent-subagent-page.webp)
+
 A **"connection only" page** says that no reporter data matched the connection yet, with a link to set
 up the reporter, and shows the issues the connection marked, its steps and the connection.
 
@@ -417,7 +423,11 @@ assigns each step to the thread whose reported timeline covers it, within 5 seco
 
 On a parent's page, **In Specivo** has a **Thread** filter (**All**, **Main**, each subagent and
 **Unassigned**), and each step shows its thread. Both appear only when you can see at least one
-subagent and the reporter sent the threads' timelines; a step of a thread you cannot see shows as **Unassigned**. Notes explain the rest:
+subagent and the reporter sent the threads' timelines; a step of a thread you cannot see shows as **Unassigned**.
+
+![In Specivo on a parent session's page: the Thread filter, and each step labelled Main, a subagent or Unassigned](../../assets/img/agent-session-threads.webp)
+
+Notes explain the rest:
 
 | Note | When |
 |---|---|
