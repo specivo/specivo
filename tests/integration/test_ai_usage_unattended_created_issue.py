@@ -12,6 +12,8 @@ window), marks nothing, and its usage arrives with the project only.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -37,7 +39,11 @@ from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
-from specivo.services.unattended_attribution import attribute_entry, unattended_created_issue
+from specivo.services.unattended_attribution import (
+    attribute_entry,
+    backfill_unattended_entries,
+    unattended_created_issue,
+)
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -235,8 +241,8 @@ def project_only(key: str = "UNAT") -> dict[str, Any]:
     return {"method": "explicit", "project_key": key, "issue_ref": None}
 
 
-def on(issue: Issue) -> dict[str, Any]:
-    return {"method": "mcp_session", "project_key": issue.project_key, "issue_ref": issue.display_key}
+def on(issue: Issue, method: str = "mcp_created") -> dict[str, Any]:
+    return {"method": method, "project_key": issue.project_key, "issue_ref": issue.display_key}
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +262,7 @@ async def test_observed_shape_lands_on_the_created_issue_and_on_its_agents_tab(
     assert result["status"] == "created"
     assert result["attribution"] == on(w.issues[2])
     stored = await entry(db_session, result["entry_id"])
-    assert (stored.project_id, stored.issue_id, stored.attribution_method) == (w.p.id, w.issues[2].id, "mcp_session")
+    assert (stored.project_id, stored.issue_id, stored.attribution_method) == (w.p.id, w.issues[2].id, "mcp_created")
 
     # The session is worked on the issue (a usage link), so its Agents tab lists it.
     await AgentWorkSessionService().rebuild(db_session, w.users["bot"].id, SESSION)
@@ -340,7 +346,7 @@ async def test_a_real_mark_wins_and_a_cleared_one_still_counts_as_marked(
     await created(db_session, row, w.issues[2])
 
     (marked,) = await post(client, w, "bot", record("k-marked"))
-    assert marked["attribution"] == on(w.issues[3])
+    assert marked["attribution"] == on(w.issues[3], "mcp_session")
 
     # The agent cleared its working issue: it did mark one, so the created issue still does not count.
     row.issue_id = None
@@ -371,7 +377,7 @@ async def test_another_accounts_window_with_the_same_id_is_never_read(
 
     assert result["attribution"] == project_only()
     # The rule itself reads the asking account's rows only.
-    assert await unattended_created_issue(db_session, w.users["bot"].id, SESSION, unattended=True) is None
+    assert await unattended_created_issue(db_session, [w.users["bot"].id], SESSION, unattended=True) is None
 
 
 async def test_a_created_issue_where_the_usage_cannot_be_logged_is_dropped(
@@ -410,7 +416,7 @@ async def test_an_issue_the_account_can_no_longer_see_is_not_used(db_session: As
     row = await window(db_session, w)
     await created(db_session, row, w.r_issue)
 
-    assert await unattended_created_issue(db_session, w.users["bot"].id, SESSION, unattended=True) is None
+    assert await unattended_created_issue(db_session, [w.users["bot"].id], SESSION, unattended=True) is None
 
 
 async def test_a_replay_after_the_create_refines_the_project_only_entry(
@@ -425,6 +431,95 @@ async def test_a_replay_after_the_create_refines_the_project_only_entry(
 
     assert second["status"] == "updated"
     assert second["attribution"] == on(w.issues[3])
+
+
+async def test_a_mark_made_after_the_first_push_moves_the_entry_to_the_marked_issue(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    row = await window(db_session, w)
+    await created(db_session, row, w.issues[1], minute=3)
+    (first,) = await post(client, w, "bot", record("k-late-mark"))
+    assert first["attribution"] == on(w.issues[1])
+
+    # Later in the run the agent marks another issue (the window now names it).
+    row.issue_id = w.issues[3].id
+    await db_session.commit()
+    await mark(db_session, row, w.issues[3])
+    (second,) = await post(client, w, "bot", record("k-late-mark", tokens={"input": 1500, "output": 300}))
+
+    assert second["status"] == "updated"
+    assert second["attribution"] == on(w.issues[3], "mcp_session")
+
+
+async def test_a_second_created_issue_after_the_first_push_sends_the_entry_back_to_its_project(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    row = await window(db_session, w)
+    await created(db_session, row, w.issues[1], minute=3)
+    (first,) = await post(client, w, "bot", record("k-second-create"))
+    assert first["attribution"] == on(w.issues[1])
+
+    await created(db_session, row, w.issues[2], minute=7)
+    (second,) = await post(client, w, "bot", record("k-second-create", tokens={"input": 1500, "output": 300}))
+
+    assert second["status"] == "updated"
+    assert second["attribution"] == project_only()
+    stored = await entry(db_session, second["entry_id"])
+    assert (stored.issue_id, stored.attribution_method) == (None, "explicit")
+
+
+async def test_a_time_overlap_issue_does_not_replace_a_created_issue(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    row = await window(db_session, w)
+    await created(db_session, row, w.issues[1], minute=3)
+    (first,) = await post(client, w, "bot", record("k-overlap"))
+    assert first["attribution"] == on(w.issues[1])
+
+    # A second create, and another window of the account without a client session id working on UNAT-3
+    # at the same time: the overlap is weaker than the run's own ids and does not take the entry.
+    await created(db_session, row, w.issues[2], minute=7)
+    other = await window(db_session, w, external_id=None, issue=w.issues[3])
+    assert other.issue_id == w.issues[3].id
+    (second,) = await post(client, w, "bot", record("k-overlap", tokens={"input": 1500, "output": 300}))
+
+    assert second["attribution"] == on(w.issues[1])
+
+
+async def test_a_subagent_record_counts_the_issue_its_parent_created(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    root = await window(db_session, w)
+    await window(db_session, w, external_id="cron-digest-1-child", parent=root)
+    await created(db_session, root, w.issues[2])
+
+    (result,) = await post(client, w, "bot", record("k-sub", session_id="cron-digest-1-child"))
+
+    assert result["attribution"] == on(w.issues[2])
+
+
+async def test_an_attended_record_without_cron_reads_one_audit_query_and_stops(
+    db_session: AsyncSession, w: World
+) -> None:
+    from sqlalchemy import event
+
+    row = await window(db_session, w)
+    await created(db_session, row, w.issues[2])
+    statements: list[str] = []
+
+    def count(*args: Any) -> None:
+        statements.append(str(args[2]))
+
+    sync_engine = db_session.bind.sync_engine if hasattr(db_session.bind, "sync_engine") else None
+    assert sync_engine is not None
+    event.listen(sync_engine, "before_cursor_execute", count)
+    try:
+        assert await unattended_created_issue(db_session, [w.users["bot"].id], SESSION, unattended=False) is None
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", count)
+    audit_reads = [sql for sql in statements if "security_audit_logs" in sql]
+    assert len(audit_reads) == 1
+    assert not any("agent_session_marks" in sql for sql in statements)
 
 
 # ---------------------------------------------------------------------------
@@ -444,7 +539,7 @@ async def test_backfill_attributes_a_stored_entry_once(client: AsyncClient, db_s
     await db_session.commit()
 
     after = await entry(db_session, stored["entry_id"])
-    assert (after.project_id, after.issue_id, after.attribution_method) == (w.p.id, w.issues[1].id, "mcp_session")
+    assert (after.project_id, after.issue_id, after.attribution_method) == (w.p.id, w.issues[1].id, "mcp_created")
     assert after.revision == revision + 1
     # A second run finds nothing to do.
     assert await attribute_entry(db_session, after) is None
@@ -477,3 +572,49 @@ async def test_backfill_leaves_attended_moved_and_other_project_entries_alone(
     await created(db_session, other, w.q_issue)
     (elsewhere,) = await post(client, w, "bot", record("k-bf-elsewhere", session_id="cron-digest-2"))
     assert await attribute_entry(db_session, await entry(db_session, elsewhere["entry_id"])) is None
+
+
+async def test_backfill_run_dry_then_apply_rebuilds_the_session(
+    client: AsyncClient, db_session: AsyncSession, w: World, _test_connection: Any
+) -> None:
+    (stored,) = await post(client, w, "bot", record("k-bf-run"))
+    row = await window(db_session, w)
+    await created(db_session, row, w.issues[2])
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[AsyncSession]:
+        await _test_connection.begin_nested()
+        session = AsyncSession(bind=_test_connection, expire_on_commit=False)
+        try:
+            yield session
+        finally:
+            await session.close()
+
+    dry = await backfill_unattended_entries(factory, apply=False)  # type: ignore[arg-type]
+    assert (dry.attributed, dry.failed) == (1, 0)
+    assert (await entry(db_session, stored["entry_id"])).issue_id is None
+
+    applied = await backfill_unattended_entries(factory, apply=True)  # type: ignore[arg-type]
+    assert (applied.attributed, applied.failed) == (1, 0)
+    after = await entry(db_session, stored["entry_id"])
+    assert (after.issue_id, after.attribution_method) == (w.issues[2].id, "mcp_created")
+    page = await AgentTimelineService().page(
+        db_session, w.users["admin"], w.p, w.issues[2], offset=0, limit=10, with_cost=False
+    )
+    assert page.total == 1
+    audited = (
+        (
+            await db_session.execute(
+                select(SecurityAuditLog).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_UPDATED_BY_OTHER.value,
+                    SecurityAuditLog.resource_id == after.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [a.details["source"] for a in audited] == ["attribute_unattended_usage"]
+
+    again = await backfill_unattended_entries(factory, apply=True)  # type: ignore[arg-type]
+    assert again.attributed == 0

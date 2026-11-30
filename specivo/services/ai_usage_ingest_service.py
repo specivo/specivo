@@ -19,13 +19,13 @@ stored as ``attribution_method``:
    (``agent_log``): the issue the reporter read from the agent's own Specivo
    MCP calls. Inferred-like: dropped with a warning when unusable;
 2. the issue of an MCP agent session (``mcp_session``): one carrying the
-   record's ``session_id``, then one carrying its ``parent_session_id``; for
-   an unattended session that marked no issue, the one issue it created
-   (:mod:`specivo.services.unattended_attribution`); then one overlapping
-   ``[started_at, ended_at]`` (only sessions without a client session id
-   of their own, and not of a different AI tool than the record's);
-   each time the reporting account's sessions first, then, for an on-behalf
-   record, the target user's;
+   record's ``session_id``, then one carrying its ``parent_session_id``;
+   then, for an unattended session that marked no issue, the one issue it
+   created (``mcp_created``, :mod:`specivo.services.unattended_attribution`);
+   then one overlapping ``[started_at, ended_at]`` (only sessions without a
+   client session id of their own, and not of a different AI tool than the
+   record's); each time the reporting account's sessions first, then, for an
+   on-behalf record, the target user's;
 3. ``attribution.commits`` linked to an issue (``commit``): the issue most of
    them are linked to;
 4. an issue key in ``attribution.git_branch`` (``branch``), among the keys of
@@ -65,8 +65,14 @@ its attribution. What a replay may change (see :func:`_replaces`):
   one elsewhere is dropped. An ``agent_log`` issue elsewhere replaces an
   inferred project (``repo``) and is dropped otherwise;
 - an entry with an issue keeps it, except that an ``agent_log`` issue
-  replaces an inferred one (``mcp_session``, ``commit``, ``branch``) or an
-  earlier ``agent_log`` one (the reporter may learn of a mark later);
+  replaces an inferred one (``mcp_session``, ``mcp_created``, ``commit``,
+  ``branch``) or an earlier ``agent_log`` one (the reporter may learn of a
+  mark later);
+- an ``mcp_created`` issue stands in for a mark the session never made: an
+  ``mcp_session`` issue of a session carrying the record's ids (a mark made
+  later in the run) replaces it too, and when the rule no longer holds (a
+  second created issue) and nothing else names an issue, the entry goes back
+  to the project the record names, when that is its project;
 - otherwise an explicit hint naming something else rejects the record
   (``attribution_conflict``) and anything else gets ``attribution_dropped``.
 
@@ -115,6 +121,7 @@ from specivo.models.repository import IssueCommitLink, RepositoryCommit, Reposit
 from specivo.models.user import User
 from specivo.services.ai_usage_service import ON_BEHALF_REFUSED, AiUsageInput, AiUsageService
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.unattended_attribution import METHOD as CREATED_METHOD
 from specivo.services.unattended_attribution import unattended_created_issue
 
 if TYPE_CHECKING:
@@ -220,6 +227,8 @@ class _Target:
     method: str = "none"
     #: On a replay: the stored attribution is replaced by this one.
     reattribute: bool = False
+    #: An ``mcp_session`` issue from a session carrying the record's own ids (not the time overlap).
+    by_session_id: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -764,14 +773,22 @@ class AiUsageIngestService:
         result: RecordResult,
         only_project: Project | None,
     ) -> _Target | None:
-        """Steps 2 to 4: an issue from agent sessions, commits, then the branch."""
+        """Steps 2 to 4: an issue from agent sessions, commits, then the branch.
+
+        Step 2 runs in three parts: the sessions carrying the record's ids, the
+        issue an unattended session created (``mcp_created``), then the
+        sessions overlapping in time. An issue of the first part is marked
+        ``by_session_id``.
+        """
         tried: set[int] = set()
         steps = (
-            ("mcp_session", self._session_issues),
-            ("commit", self._commit_issues),
-            ("branch", self._branch_issues),
+            ("mcp_session", self._session_id_issues, True),
+            (CREATED_METHOD, self._created_issues, False),
+            ("mcp_session", self._overlap_issues, False),
+            ("commit", self._commit_issues, False),
+            ("branch", self._branch_issues, False),
         )
-        for method, finder in steps:
+        for method, finder, by_session_id in steps:
             for issue_id in await finder(session, batch, record, target):
                 if issue_id in tried:
                     continue
@@ -783,14 +800,13 @@ class AiUsageIngestService:
                 if project is None:
                     continue
                 if await self._usable(session, batch, target, project, issue, method, result, only_project):
-                    return _Target(project, issue, method)
+                    return _Target(project, issue, method, by_session_id=by_session_id)
         return None
 
-    async def _session_issues(
+    async def _session_id_issues(
         self, session: AsyncSession, batch: _Batch, record: IngestRecord, target: User
     ) -> list[int]:
-        """Issues of agent sessions: matched by the record's ``session_id``, then its ``parent_session_id``,
-        then by time overlap.
+        """Issues of agent sessions carrying the record's ``session_id``, then its ``parent_session_id``.
 
         A subagent's record names its parent: when its own session is unknown,
         the parent's session may still name the issue.
@@ -802,29 +818,45 @@ class AiUsageIngestService:
         from specivo.services.agent_session_service import AgentSessionService
 
         sessions = AgentSessionService()
-        users = list(dict.fromkeys((batch.actor.id, target.id)))
         found: list[int] = []
         for external_id in dict.fromkeys(i for i in (record.session_id, record.parent_session_id) if i):
-            for user_id in users:
+            for user_id in _users(batch, target):
                 issue_id = await sessions.issue_for_external(session, user_id, external_id)
                 if issue_id is not None:
                     found.append(issue_id)
-        if not found and record.session_id:
-            # An unattended session that marked nothing: the one issue it created
-            # (``unattended_attribution``), before any session that merely overlaps in time.
-            for user_id in users:
-                issue_id = await unattended_created_issue(
-                    session, user_id, record.session_id, unattended=record.unattended
-                )
-                if issue_id is not None:
-                    found.append(issue_id)
-                    break
+        return found
+
+    async def _created_issues(
+        self, session: AsyncSession, batch: _Batch, record: IngestRecord, target: User
+    ) -> list[int]:
+        """The one issue an unattended session that marked nothing created (``unattended_attribution``).
+
+        Judged on the first account (the reporting one, then the target) that
+        has windows of the record's ``session_id``.
+        """
+        if not record.session_id:
+            return []
+        issue_id = await unattended_created_issue(
+            session, _users(batch, target), record.session_id, unattended=record.unattended
+        )
+        return [issue_id] if issue_id is not None else []
+
+    async def _overlap_issues(
+        self, session: AsyncSession, batch: _Batch, record: IngestRecord, target: User
+    ) -> list[int]:
+        """Issues of agent sessions overlapping ``[started_at, ended_at]``: the reporting account's, then the target's.
+
+        Only sessions without a client session id of their own, and not of another AI tool (``issue_for``).
+        """
+        from specivo.services.agent_session_service import AgentSessionService
 
         start = record.started_at or record.ended_at
         end = record.ended_at or record.started_at
         if start is None or end is None:
-            return found
-        for user_id in users:
+            return []
+        sessions = AgentSessionService()
+        found: list[int] = []
+        for user_id in _users(batch, target):
             issue_id = await sessions.issue_for(session, user_id, start, end, tool=record.tool)
             if issue_id is not None:
                 found.append(issue_id)
@@ -923,15 +955,26 @@ class AiUsageIngestService:
         return None
 
 
+def _users(batch: _Batch, target: User) -> list[int]:
+    """The accounts whose agent sessions may name the record's issue: the reporting one, then the target."""
+    return list(dict.fromkeys((batch.actor.id, target.id)))
+
+
 #: Stored methods a replay may replace: what the server inferred, and nothing.
-_REPLACEABLE: frozenset[str] = frozenset({"mcp_session", "commit", "branch", "repo", "none"})
+_REPLACEABLE: frozenset[str] = frozenset({"mcp_session", CREATED_METHOD, "commit", "branch", "repo", "none"})
 #: Stored methods of an entry with an issue that an ``agent_log`` issue replaces.
 _REPLACEABLE_BY_AGENT_LOG: frozenset[str] = _REPLACEABLE | {"agent_log"}
 
 
 def _replaces(stored: AiUsageEntry, found: _Target) -> bool:
     """Whether a replay's attribution *found* replaces the *stored* one (see the module docstring)."""
-    if stored.attribution_method == MANUAL_ATTRIBUTION or found.issue is None or found.project is None:
+    if stored.attribution_method == MANUAL_ATTRIBUTION or found.project is None:
+        return False
+    if stored.attribution_method == CREATED_METHOD and found.issue is None:
+        # The created issue no longer holds (a second one, or a mark the step could not use): back to the
+        # project the record names, when it is the stored one.
+        return stored.issue_id is not None and found.project.id == stored.project_id
+    if found.issue is None:
         return False
     if found.issue.id == stored.issue_id:
         return False
@@ -941,6 +984,9 @@ def _replaces(stored: AiUsageEntry, found: _Target) -> bool:
         if found.project.id == stored.project_id:
             return True
         return found.method == "agent_log" and stored.attribution_method in _REPLACEABLE
+    if stored.attribution_method == CREATED_METHOD:
+        # The issue an unattended session created stands in for a mark: a real one replaces it.
+        return found.method == "agent_log" or (found.method == "mcp_session" and found.by_session_id)
     # An entry with an issue keeps it, unless it was inferred (or from the agent's log) and the
     # agent's log names another.
     return found.method == "agent_log" and stored.attribution_method in _REPLACEABLE_BY_AGENT_LOG
@@ -949,6 +995,7 @@ def _replaces(stored: AiUsageEntry, found: _Target) -> bool:
 _METHOD_LABELS: dict[str, str] = {
     "agent_log": "the agent's log",
     "mcp_session": "an MCP agent session",
+    CREATED_METHOD: "the issue the unattended agent session created",
     "commit": "the commits",
     "branch": "the branch name",
     "repo": "the repository",

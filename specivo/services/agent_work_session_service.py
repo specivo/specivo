@@ -128,6 +128,8 @@ CLIENT_KIND_AGENT = "agent"
 ATTRIBUTION_AGENT_LOG = "agent_log"
 #: The attribution the ingest takes from a connection window overlapping the usage in time.
 ATTRIBUTION_MCP_SESSION = "mcp_session"
+#: The attribution the ingest takes from the one issue an unattended session created: no mark either.
+ATTRIBUTION_MCP_CREATED = "mcp_created"
 
 
 def _tool_prefixes() -> tuple[str, ...]:
@@ -1133,8 +1135,9 @@ class _ClientSessionRebuild:
                     anchor.issue_id == instants.c.issue_id,
                     anchor.user_id == self.user_id,
                     anchor.usage_date.between(day_from, day_to),
-                    # An issue the ingest took from an overlapping window is time overlap: never evidence.
-                    anchor.attribution_method != ATTRIBUTION_MCP_SESSION,
+                    # An issue the ingest took from an overlapping window is time overlap, and a created issue
+                    # is no mark: never evidence.
+                    anchor.attribution_method.not_in((ATTRIBUTION_MCP_SESSION, ATTRIBUTION_MCP_CREATED)),
                 ),
             )
             .join(

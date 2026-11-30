@@ -359,7 +359,9 @@ stored with the entry as its `attribution_method`.
 |---|---|---|---|
 | 1 | `attribution.issue_ref`, e.g. `ACME-12` | `explicit`, or `env` when `issue_ref_source` is `env` | explicit |
 | 1a | `attribution.issue_ref` with `issue_ref_source` `agent_log` | `agent_log` | inferred |
-| 2 | The issue of a Specivo MCP agent session that overlaps `[started_at, ended_at]` | `mcp_session` | inferred |
+| 2 | The issue of a Specivo MCP agent session that carries `session_id` (or `parent_session_id`) | `mcp_session` | inferred |
+| 2a | The one issue an unattended session that marked none created over MCP | `mcp_created` | inferred |
+| 2b | The issue of a Specivo MCP agent session that overlaps `[started_at, ended_at]` | `mcp_session` | inferred |
 | 3 | `attribution.commits` linked to an issue in Specivo | `commit` | inferred |
 | 4 | An issue key in `attribution.git_branch`, e.g. `feat/acme-12-login` | `branch` | inferred |
 | 5a | `attribution.project_key`, e.g. `ACME` (project only) | `explicit` | explicit |
@@ -388,13 +390,13 @@ Details of each step:
    `codex` record). Usage from a repository mapped to a project (`attribution.project_key`)
    also drops an overlapping session's issue in another project, as for every inferred issue.
 
-   An unattended run is matched by its `session_id` even when it marked nothing: when the
+   2a. An unattended run is matched by its `session_id` even when it marked nothing: when the
    record is `unattended` (or a Hermes event receiver saw the session start with platform
-   `cron`), none of the sessions carrying that id or below them marked an issue, and they
-   created exactly one issue over MCP, that issue is the session's issue for the whole run.
-   This comes after the `session_id` and `parent_session_id` matches and before the time
-   overlap. Attended runs, runs that created several issues and runs with a mark are not
-   changed.
+   `cron`), none of the sessions of that id (with their parent and subagent sessions) marked an
+   issue, and they created exactly one issue over MCP, that issue is the run's issue
+   (`mcp_created`). Attended runs, runs that created several issues and runs with a mark are
+   not changed. Only the reporting account's sessions are read, or the target user's when the
+   reporting account has none with that id.
 3. `commits` are full SHAs (40 or 64 hex digits) of commits made during the session. The issue
    most of them are linked to wins (links come from commit messages and branch names pushed
    to a connected repository). A tie goes to the older issue.
@@ -437,7 +439,9 @@ person in Specivo), its attribution mostly stays. A later send may only add prec
 | Project only, from `repo` | `agent_log` issue in another project | replaced by the `agent_log` issue |
 | Project only, from `project_key` | `agent_log` issue in another project | kept; `attribution_dropped` |
 | Project only | inferred issue in another project | kept; `attribution_dropped` |
-| Issue from `agent_log` or inferred (`mcp_session`, `commit`, `branch`) | another `agent_log` issue | replaced by the `agent_log` issue |
+| Issue from `agent_log` or inferred (`mcp_session`, `mcp_created`, `commit`, `branch`) | another `agent_log` issue | replaced by the `agent_log` issue |
+| Issue from `mcp_created` | the issue of a session carrying the record's ids (a mark made later in the run) | replaced by that issue (`mcp_session`) |
+| Issue from `mcp_created` | no issue, only the stored project (the run created a second issue) | back to the project only |
 | Issue (any other case) | explicit hint naming another issue or project | rejected, `attribution_conflict` |
 | Issue (any other case) | another `agent_log` or inferred issue | kept; `attribution_dropped` |
 

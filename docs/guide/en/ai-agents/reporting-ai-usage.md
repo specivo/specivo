@@ -148,8 +148,10 @@ Specivo tries these hints in order and records which one it used:
    issue between `started_at` and `ended_at`, that issue. An **unattended** run (the record sends
    `"unattended": true`, or a [Hermes event](hermes-events.md) says the session started from
    `cron`) that marked no issue but created exactly one through MCP counts as working on the issue
-   it created, for the whole run. A run that created several issues, marked one, or had a person
-   in the loop is not changed by this.
+   it created, for the whole run (method `mcp_created`). A run that created several issues, marked
+   one, or had a person in the loop is not changed by this. If usage was sent before the run marked
+   an issue or created a second one, the next send moves it to the marked issue, or back to the
+   project.
 3. **`attribution.commits`**: the issue your commits from the session are linked to.
 4. **`attribution.git_branch`**: an issue key in the branch name, such as
    `feat/acme-12-login`.
@@ -175,6 +177,7 @@ the reporter does not send it again. An operator gives it the issue its run crea
 `docker compose exec api python -m specivo.cli.attribute_unattended_usage` (a dry run that only
 counts; add `--apply` to write, and `--since YYYY-MM-DD` for recent entries only). It changes only
 entries with a project and no issue that nobody moved, and only to an issue of the same project.
+It reads the audit log, so runs older than the audit log's retention are left as they are.
 Running it again changes nothing.
 
 A send that names a different issue or project is rejected with `attribution_conflict`; move the

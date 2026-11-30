@@ -7,7 +7,11 @@ their project without an issue, and the reporter does not send them again
 while their totals stay the same. This command applies the same rule to them:
 a reporter entry with a project and no issue, not moved by a person, gets the
 issue when it is in the entry's project and the usage may still be logged
-there. Its client session is rebuilt, so the issue's Agents tab lists it.
+there. Its client session is rebuilt in the same transaction, so the issue's
+Agents tab lists it. Each change is audited (``ai_usage_updated_by_other``).
+
+Exit status: 0 on success, 1 when some entries failed (they are left as they
+were; run the command again).
 
 The default is a dry run that only counts. ``--apply`` writes, one entry per
 transaction. Safe to re-run: an entry that has an issue is no longer looked at.
@@ -36,12 +40,14 @@ async def _main(*, apply: bool, since: date | None) -> int:
     from specivo.services.unattended_attribution import backfill_unattended_entries
 
     counts = await backfill_unattended_entries(get_session_factory(), apply=apply, since=since)
-    logger.info("Unattended entries without an issue: %d", counts.candidates)
-    logger.info("%s %d", "Attributed:" if apply else "Would attribute:", counts.attributed)
-    logger.info("Left as they are:                    %d", counts.skipped)
+    logger.info("Entries looked at:   %d", counts.candidates)
+    logger.info("%s %d", "Attributed:         " if apply else "Would attribute:    ", counts.attributed)
+    logger.info("Left as they are:    %d", counts.skipped)
+    if counts.failed:
+        logger.info("Failed (unchanged):  %d", counts.failed)
     if not apply:
         logger.info("Dry run: nothing was changed. Run again with --apply to write.")
-    return 0
+    return 1 if counts.failed else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
