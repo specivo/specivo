@@ -193,14 +193,16 @@ def _config(tmp_path: Path, *files: str, env: dict[str, str] | None = None, dote
 
 @needs_compose
 def test_compose_stops_without_a_key(tmp_path):
-    result = _config(tmp_path, "docker-compose.yml")
+    # Only the key is missing: compose reports one missing variable, in an
+    # order that differs between versions.
+    result = _config(tmp_path, "docker-compose.yml", dotenv=PASSWORDS)
     assert result.returncode != 0
     assert "SECRET_KEY is not set" in result.stderr
 
 
 @needs_compose
 def test_compose_stops_on_an_empty_key(tmp_path):
-    result = _config(tmp_path, "docker-compose.yml", dotenv="SECRET_KEY=\n")
+    result = _config(tmp_path, "docker-compose.yml", dotenv=f"SECRET_KEY=\n{PASSWORDS}")
     assert result.returncode != 0
     assert "SECRET_KEY is not set" in result.stderr
 
