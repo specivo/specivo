@@ -120,7 +120,7 @@ All configuration is via environment variables. Set in `.env` (committed) or `.e
 | `COMPOSE_PROJECT_NAME` | No | `specivo` | Instance name (prefix for containers, networks, volumes) |
 | `SECRET_KEY` | Yes | — | JWT signing key (min 32 bytes) |
 | `DATABASE_URL` | Yes | — | PostgreSQL connection string |
-| `REDIS_URL` | Yes | — | Redis connection string |
+| `REDIS_URL` | No | `redis://valkey:6379/0` | Cache and Celery broker (Redis protocol); the default is the bundled Valkey. Set it in `.env` |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |
@@ -249,22 +249,27 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 To use your own PostgreSQL instead of the bundled one:
 
 1. Ensure extensions are installed: `CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS vector;`
-2. Set `DATABASE_URL` in `.env.local`
-3. Remove `bundled-db` from `COMPOSE_PROFILES`
+2. Set `DATABASE_URL` in `.env` (not `.env.local`: `docker-compose.yml` reads it from `.env` and
+   otherwise uses the bundled default)
+3. Remove the `db` service from `docker-compose.yml`, or leave it in and ignore it. The app
+   containers list it as an optional dependency (`required: false`), so they start without it
 
 ```env
-# .env.local
+# .env
 DATABASE_URL=postgresql+asyncpg://specivo:password@your-db-host:5432/specivo
 ```
 
 ### Using External Redis
 
+Any Redis 7+ or Valkey server works:
+
 ```env
-# .env.local
+# .env
 REDIS_URL=redis://your-redis-host:6379/0
 ```
 
-Remove `bundled-valkey` from `COMPOSE_PROFILES`.
+Set it in `.env`, like `DATABASE_URL`. Remove the `valkey` service from `docker-compose.yml`, or
+leave it in and ignore it. Like `db`, it is an optional dependency of the app containers.
 
 ## Multiple instances on one host
 
@@ -318,9 +323,9 @@ REDIS_URL=redis://valkey:6379/0
 
 Start each:
 ```bash
-cd specivo-engineering && docker compose --profile bundled-db --profile bundled-valkey up -d
-cd specivo-marketing  && docker compose --profile bundled-db --profile bundled-valkey up -d
-cd specivo-staging    && docker compose --profile bundled-db --profile bundled-valkey up -d
+cd specivo-engineering && docker compose up -d
+cd specivo-marketing  && docker compose up -d
+cd specivo-staging    && docker compose up -d
 ```
 
 Each instance gets isolated containers:
@@ -346,7 +351,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 -- repeat for other databases
 ```
 
-Then point each instance's `DATABASE_URL` to its database, and remove `bundled-db` from `COMPOSE_PROFILES`.
+Then point each instance's `DATABASE_URL` to its database, and remove the `db` service from each instance's `docker-compose.yml` (or leave it in and ignore it).
 
 ### Shared external Redis
 
@@ -363,7 +368,7 @@ REDIS_URL=redis://redis-host:6379/1
 REDIS_URL=redis://redis-host:6379/2
 ```
 
-Remove `bundled-valkey` from `COMPOSE_PROFILES` for all instances.
+Remove the `valkey` service from each instance's `docker-compose.yml` (or leave it in and ignore it).
 
 ### Reverse proxy for multiple instances
 

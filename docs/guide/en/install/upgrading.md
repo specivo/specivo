@@ -168,50 +168,94 @@ administrator set by hand are never touched. See [AI model prices](ai-model-pric
 The bundled cache server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
 instead of Redis 8. Valkey is a BSD-3-licensed fork of Redis that speaks the same protocol, so
 Specivo works as before. The bundled service is also renamed: it is called `valkey` in
-`docker-compose.yml`, not `redis`, and the default `REDIS_URL` is now `redis://valkey:6379/0`.
+`docker-compose.yml`, not `redis`, its data lives in `<SPECIVO_DATA_DIR>/valkey/` instead of
+`<SPECIVO_DATA_DIR>/redis/`, and the default `REDIS_URL` is now `redis://valkey:6379/0`. The setting
+itself is still called `REDIS_URL`.
 
-If your `.env` sets `REDIS_URL` to the bundled server, change the host from `redis` to `valkey`:
+Valkey does not load the data the bundled Redis left behind, so it starts empty. That data is
+temporary only: background tasks waiting in the queue, rate-limit counters, caches, MCP agent
+sessions, revocation markers and sign-ins in progress. Step 7 says what losing it means.
 
-```bash
-# .env, before
-REDIS_URL=redis://redis:6379/0
-# .env, after
-REDIS_URL=redis://valkey:6379/0
-```
+If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it: skip steps 2, 3 and 6.
+This release changes only the bundled server.
 
-Valkey does not load the Redis data in the bundled volume, so start from an empty volume. That data
-is temporary only: background tasks waiting in the queue, rate-limit counters, MCP agent sessions and
-caches. Pull the new image, update `docker-compose.yml` and `.env`, and start the new stack. The `--remove-orphans`
-flag removes the old `redis` container, which the new file no longer declares:
+Run these commands in the directory that holds `docker-compose.yml` and `.env`, in this order:
 
-```bash
-docker compose pull
-docker compose up -d --remove-orphans
-```
+1. **Stop the old stack**, still with the old `docker-compose.yml`. Note the time: step 7 counts
+   from it.
 
-Valkey starts on the new, empty `valkey/` directory, so the old data is not read. Afterwards, delete the
-old data directory, `<SPECIVO_DATA_DIR>/redis/` (default `./specivo-data/redis/`). The files belong to the
-cache server's user, so you may need `sudo`.
+    ```bash
+    docker compose stop
+    ```
 
-Background tasks still waiting in the queue are dropped. Web sign-ins are kept, because they are stored
-in the database. MCP agents start a new session.
+2. **Remove the old `redis` container.** The new `docker-compose.yml` no longer declares it, so
+   remove it now, while the old file still knows the service:
 
-Revocation markers and blocked access tokens held by the old cache server are not carried over. A
-session you signed out or revoked in the last `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before the upgrade
-(default **15**) may work again until its access token expires. To close that window, keep the API
-stopped for `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before you start the new one: counted from when the old
-API stopped, every access token issued before the revocation has then expired. Sign-ins that were in
-progress at the upgrade, such as single sign-on logins not yet finished, must be started again. Upgrade
-in a quiet window if that matters to you.
+    ```bash
+    docker compose rm -f redis
+    ```
 
-If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it. This release changes only
-the bundled server.
+3. **Change the host in `REDIS_URL`** from `redis` to `valkey`, if `.env` or `.env.local` sets it
+   (`make configure` writes it into `.env`). Find the line, then edit it:
+
+    ```bash
+    grep -n REDIS_URL .env .env.local
+    ```
+
+    ```bash
+    # .env, before
+    REDIS_URL=redis://redis:6379/0
+    # .env, after
+    REDIS_URL=redis://valkey:6379/0
+    ```
+
+    Without the line, the new default `redis://valkey:6379/0` applies. If the old host stays, the
+    `api` container cannot reach the cache server and does not become healthy.
+
+4. **Take the new files and pull the images.** Update your clone to the release: it brings the new
+   `docker-compose.yml` and `nginx/default.conf`. If you pin the version, set
+   `SPECIVO_VERSION=0.16.0` in `.env` first. Then pull:
+
+    ```bash
+    git pull        # or, to stay on the release tag: git fetch --tags && git checkout v0.16.0
+    docker compose pull
+    ```
+
+5. **Start the new stack.** To close the revocation window described in step 7, wait until
+   `ACCESS_TOKEN_EXPIRE_MINUTES` minutes (default 15) have passed since step 1. `--remove-orphans`
+   also removes a `redis` container that is still there, for example when you skipped step 2:
+
+    ```bash
+    docker compose up -d --remove-orphans
+    ```
+
+    Valkey starts on the new, empty `valkey/` directory. The `api` container applies the migrations
+    and becomes healthy as in every upgrade.
+
+6. **Delete the old Redis data.** Nothing reads `<SPECIVO_DATA_DIR>/redis/` any more. Its files
+   belong to the cache server's user, so you need `sudo`. With the default data directory:
+
+    ```bash
+    sudo rm -rf ./specivo-data/redis
+    ```
+
+7. **What the empty cache server means:**
+
+    - Web sign-ins are kept, because they are stored in the database. MCP agents start a new
+      session by themselves. Background tasks that were still waiting in the queue are dropped.
+    - Revocation markers and blocked access tokens are not carried over. A session you signed out
+      or revoked in the last `ACCESS_TOKEN_EXPIRE_MINUTES` minutes (default **15**) before step 1
+      may work again until its access token expires. Keeping the API stopped for
+      `ACCESS_TOKEN_EXPIRE_MINUTES` minutes, counted from step 1, before step 5 closes that window:
+      every access token issued before the revocation has then expired.
+    - Sign-ins that were in progress at the upgrade, such as single sign-on logins not yet
+      finished, must be started again.
 
 ### Runtime versions
 
 The image now runs Python 3.14 on Node 24 at build time, and the bundled cache server is Valkey 9
 (`valkey/valkey:9-alpine`) instead of Redis 8. `docker compose pull && docker compose up -d` takes care of
-the image; see the Valkey section above for the `.env` and volume steps. If you run Specivo from source, you need Python 3.14 or later. An
+the image; follow the steps in the Valkey section above for the cache server. If you run Specivo from source, you need Python 3.14 or later. An
 external Redis can stay as it is.
 
 ## Upgrading to 0.13.0

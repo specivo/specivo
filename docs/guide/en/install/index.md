@@ -1,5 +1,5 @@
 ---
-description: What you need to run Specivo — a host with Docker, the bundled Postgres, Redis, nginx, and Celery, and the two supported install paths.
+description: What you need to run Specivo — a host with Docker, the bundled Postgres, Valkey, nginx, and Celery, and the two supported install paths.
 ---
 
 # Overview & requirements
