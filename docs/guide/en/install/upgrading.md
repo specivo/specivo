@@ -181,34 +181,28 @@ REDIS_URL=redis://valkey:6379/0
 
 Valkey does not load the Redis data in the bundled volume, so start from an empty volume. That data
 is temporary only: background tasks waiting in the queue, rate-limit counters, MCP agent sessions and
-caches. Remove the old container and its data while the old `docker-compose.yml` is still in place,
-because the `redis` service does not exist in the new file:
-
-```bash
-docker compose stop redis
-docker compose rm -f redis
-docker compose run --rm --no-deps --entrypoint sh redis -c 'rm -rf /data/*'
-```
-
-Then update `docker-compose.yml` and `.env`, pull the new image and start:
+caches. Pull the new image, update `docker-compose.yml` and `.env`, and start the new stack. The `--remove-orphans`
+flag removes the old `redis` container, which the new file no longer declares:
 
 ```bash
 docker compose pull
-docker compose up -d
+docker compose up -d --remove-orphans
 ```
 
-The old `specivo-data/redis/` directory is not used any more and can be deleted. If you already
-updated `docker-compose.yml` before removing the old container, find it with `docker ps -a`, remove
-it with `docker rm -f`, and delete `specivo-data/redis/` as well.
+Valkey starts on the new, empty `valkey/` directory, so the old data is not read. Afterwards, delete the
+old data directory, `<SPECIVO_DATA_DIR>/redis/` (default `./specivo-data/redis/`). The files belong to the
+cache server's user, so you may need `sudo`.
 
 Background tasks still waiting in the queue are dropped. Web sign-ins are kept, because they are stored
 in the database. MCP agents start a new session.
 
-Revocation markers held by the old cache server are not carried over. A session that you signed out or
-revoked in the last `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before the upgrade (default **15**) may still
-work until its access token expires. Either revoke that session again after the upgrade, or keep the
-API stopped for `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before you start it, so every access token issued
-before the revocation has expired. Upgrade in a quiet window if that matters to you.
+Revocation markers and blocked access tokens held by the old cache server are not carried over. A
+session you signed out or revoked in the last `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before the upgrade
+(default **15**) may work again until its access token expires. To close that window, keep the API
+stopped for `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before you start the new one: counted from when the old
+API stopped, every access token issued before the revocation has then expired. Sign-ins that were in
+progress at the upgrade, such as single sign-on logins not yet finished, must be started again. Upgrade
+in a quiet window if that matters to you.
 
 If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it. This release changes only
 the bundled server.

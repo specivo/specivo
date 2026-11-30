@@ -114,7 +114,7 @@ docker compose exec api python -m specivo.cli.backfill_time_entry_source --apply
 
 ### 运行时版本 {#runtime-versions}
 
-镜像现在运行 Python 3.14，构建时使用 Node 24，内置的缓存服务器为 `valkey/valkey:9-alpine`（Valkey 9，取代 Redis 8）。`docker compose pull && docker compose up -d` 会处理好这两项，你不需要做任何改动。如果你从源码运行 Specivo，需要 Python 3.14 或更高版本。外部 Redis 可以保持不变。
+镜像现在运行 Python 3.14，构建时使用 Node 24，内置的缓存服务器为 `valkey/valkey:9-alpine`（Valkey 9，取代 Redis 8）。`docker compose pull && docker compose up -d` 会处理好这些镜像更新。缓存服务器的 `.env` 和数据卷步骤见英文版的 Valkey 一节（尚未翻译）。如果你从源码运行 Specivo，需要 Python 3.14 或更高版本。外部 Redis 可以保持不变。
 
 ## 升级到 0.13.0 {#upgrading-to-0130}
 

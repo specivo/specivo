@@ -87,7 +87,7 @@ DATABASE_URL=postgresql+asyncpg://user:pass@db.example.com:5432/specivo
 REDIS_URL=redis://cache.example.com:6379/0
 ```
 
-你的 PostgreSQL 必须提供 **pgvector** 扩展，因为搜索依赖它。请使用 pgvector **0.8 或更高版本**：语义搜索只有借助 0.8 的迭代索引扫描才会使用向量索引，在更早的版本上会逐一比较每个向量嵌入（内置的 `pgvector/pgvector:pg18` 镜像自带 0.8）。把 URL 指向别处之后，就可以从 `docker-compose.yml` 中移除 `db` 和 `redis` 服务：它们被声明为可选依赖，没有它们应用也能启动。
+你的 PostgreSQL 必须提供 **pgvector** 扩展，因为搜索依赖它。请使用 pgvector **0.8 或更高版本**：语义搜索只有借助 0.8 的迭代索引扫描才会使用向量索引，在更早的版本上会逐一比较每个向量嵌入（内置的 `pgvector/pgvector:pg18` 镜像自带 0.8）。把 URL 指向别处之后，就可以从 `docker-compose.yml` 中移除 `db` 和 `valkey` 服务：它们被声明为可选依赖，没有它们应用也能启动。
 
 数据库还需要 **pg_trgm** 扩展（相似工作项（Issue）建议功能要用到）和 **btree_gist** 扩展（用于防止同一 [AI 模型价格](ai-model-prices.md)的各个时段相互重叠）。两者都随 PostgreSQL 本身提供。和 pgvector 一样，它们由数据库迁移负责创建，创建失败时迁移会中止：
 
@@ -302,7 +302,7 @@ TRUSTED_PROXIES=["192.0.2.10/32"]
 | `MCP_SESSION_TTL_SECONDS` | 会话闲置多久后过期。每个请求都会重新开始计时，所以使用中的会话永远不会过期。默认 `604800`（7 天）。过期之后，智能体的下一个请求会收到 HTTP 404，MCP 客户端随即自行打开新会话。 |
 | `MCP_SESSION_IDLE_TIMEOUT_SECONDS` | 闲置的会话在内存中保留多久。只影响内存释放：下一个请求会从 Redis 重建会话。默认 `3600`（1 小时）。 |
 
-只有当 Redis 把数据保存到磁盘时，会话才能在 Redis 重启后保留。内置 Redis 会这样做（使用 append-only 文件）；外部 Redis 没有这样做时，Specivo 会在启动时记录一条警告。没有持久化时，Redis 重启时已连接的智能体会开始新会话。
+只有当 Redis 把数据保存到磁盘时，会话才能在 Redis 重启后保留。内置 Valkey 会这样做（使用 append-only 文件）；外部 Redis 没有这样做时，Specivo 会在启动时记录一条警告。没有持久化时，Redis 重启时已连接的智能体会开始新会话。
 
 旧版 SSE 传输（`/mcp/sse/`）不保留会话：事件流中断后，智能体会重新连接并继续工作，但它在流中断期间发送的请求会失败一次。只要智能体支持，就把它配置为使用 Streamable HTTP（`"type": "http"`，URL 以 `/mcp/` 结尾）。
 
