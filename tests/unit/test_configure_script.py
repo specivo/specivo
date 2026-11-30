@@ -68,6 +68,13 @@ def test_secret_key_is_written_to_env_only(configure, tmp_path):
     assert not (tmp_path / ".env.local").exists()
 
 
+def test_cors_origins_is_a_json_list(configure, tmp_path):
+    """The setting is a list; a bare URL stops the app from starting."""
+    configure.main()
+
+    assert json.loads(_env_values(tmp_path / ".env")["CORS_ORIGINS"]) == ["http://localhost:9933"]
+
+
 def test_rerun_keeps_the_secret_key_in_use(configure, tmp_path):
     configure.main()
     first = _env_values(tmp_path / ".env")["SECRET_KEY"]

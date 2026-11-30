@@ -196,7 +196,7 @@ def main() -> None:  # noqa: PLR0915
         profiles.append("mailhog")
 
     # ---- CORS origins ----
-    cors_origins = f"http://localhost:{port}"
+    cors_origins = json.dumps([f"http://localhost:{port}"])
 
     # ---- SMTP settings for mailhog ----
     smtp_lines = ""
