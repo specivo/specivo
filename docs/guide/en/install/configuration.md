@@ -468,7 +468,7 @@ agent comes back with its session id, the session works as before.
 | `MCP_SESSION_TTL_SECONDS` | How long a session may go unused before it expires. Every request starts the period again, so a session in use never expires. Default `604800` (7 days). After it, the agent's next request is answered with HTTP 404, and an MCP client then opens a new session by itself. |
 | `MCP_SESSION_IDLE_TIMEOUT_SECONDS` | How long an unused session is kept in memory. Only frees memory: the next request rebuilds the session from Redis. Default `3600` (1 hour). |
 
-Sessions survive a restart of Redis only when Redis saves its data to disk. The bundled Redis does
+Sessions survive a restart of Redis only when Redis saves its data to disk. The bundled Valkey does
 (append-only file); Specivo logs a warning at startup when an external Redis does not. Without it,
 agents connected when Redis restarts start new sessions.
 

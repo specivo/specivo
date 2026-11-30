@@ -169,12 +169,12 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:8-alpine
-    command: redis-server --appendonly yes
+    image: valkey/valkey:9-alpine
+    command: valkey-server --appendonly yes
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/redis:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
