@@ -4,7 +4,7 @@
 
 - Docker 24+ with Docker Compose V2
 - 2 GB RAM minimum (4 GB recommended)
-- PostgreSQL 14+ with `ltree` and `pgvector` extensions (bundled or external; CI tests 18 and 19, the bundled default is 18 and `SPECIVO_PG_IMAGE` picks another image)
+- PostgreSQL 18 or 19 with `ltree` and `pgvector` extensions (bundled or external; CI tests both; the bundled default is 18, and `SPECIVO_PG_IMAGE` picks 19)
 - Redis 7+ or Valkey 9 (bundled or external; the bundled image is Valkey 9)
 
 ## Quick Start (Online)
@@ -106,7 +106,7 @@ The bundle includes:
 | **celery-worker** | specivo/specivo | Async task processing (emails, webhooks, search reindex) |
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
-| **db** | pgvector/pgvector:pg18 | PostgreSQL with pgvector (optional — use external) |
+| **db** | pgvector/pgvector:pg18 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
 | **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
 
 ## Configuration

@@ -146,8 +146,8 @@ services:
   db:
     # SPECIVO_PG_IMAGE picks the PostgreSQL major (pgvector/pgvector:pg18 or :pg19).
     # Each major keeps its files in its own subdirectory of the data directory, so
-    # changing it on an existing install starts an empty database: follow the
-    # upgrade guide instead of editing the tag.
+    # changing it on an existing install starts an empty database. To move your data,
+    # see "PostgreSQL version" on the guide's Configuration page.
     image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg18}
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/postgresql:/var/lib/postgresql
