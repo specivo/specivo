@@ -145,10 +145,37 @@ services:
 
   db:
     # SPECIVO_PG_IMAGE picks the PostgreSQL major (pgvector/pgvector:pg18 or :pg19).
-    # Each major keeps its files in its own subdirectory of the data directory, so
-    # changing it on an existing install starts an empty database. To move your data,
-    # see "PostgreSQL version" on the guide's Configuration page.
+    # Each major keeps its files in its own subdirectory of the data directory
+    # (postgresql/18/docker, postgresql/19/docker). Do not change it by hand on an
+    # install that has data: scripts/pg-upgrade.sh moves the data to the new major.
     image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg18}
+    # Refuses to start when the data directory holds a cluster of another major and
+    # none of this one: the image would otherwise create an empty database (or,
+    # for some images, stop with a message that does not say what to do). A
+    # PGDATA other than the default skips the check (scripts/pg-upgrade.sh uses
+    # that to build the new cluster beside the old one).
+    entrypoint:
+      - sh
+      - -c
+      - |
+        base=/var/lib/postgresql
+        major="$${PG_MAJOR:-$$(postgres -V | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p')}"
+        if [ "$${PGDATA:-}" = "$$base/$$major/docker" ] && [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          found=""
+          for d in "$$base" "$$base/data" "$$base"/*/docker; do
+            [ "$$d" != "$$PGDATA" ] && [ -s "$$d/PG_VERSION" ] && found="$$found $$d (PostgreSQL $$(cat "$$d/PG_VERSION"))"
+          done
+          if [ -n "$$found" ]; then
+            echo "Specivo: this image runs PostgreSQL $$major, but the data directory holds:$$found" >&2
+            echo "  Starting would create an empty database, so the database does not start." >&2
+            echo "  To keep using your data, set SPECIVO_PG_IMAGE in .env back to that major's image." >&2
+            echo "  To move the data to PostgreSQL $$major, run: scripts/pg-upgrade.sh <image>" >&2
+            echo "  See https://specivo.io/docs/specivo/install/upgrading/#upgrading-postgresql" >&2
+            exit 1
+          fi
+        fi
+        exec docker-entrypoint.sh "$$@"
+      - db-guard
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/postgresql:/var/lib/postgresql
     environment:

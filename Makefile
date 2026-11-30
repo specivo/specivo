@@ -4,7 +4,7 @@
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
        install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
-       build bundle frontend-build frontend-watch \
+       build bundle frontend-build frontend-watch smoke-pg-upgrade \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
 # Load environment from .env (if it exists). The shell environment overrides it.
@@ -290,6 +290,13 @@ test-db-reset:
 	$(TEST_COMPOSE) up -d --wait
 	$(RUN) alembic upgrade head
 
+# Compose smoke test of scripts/pg-upgrade.sh: builds the image, installs the stack in a
+# scratch directory on PostgreSQL 18, upgrades it to 19 and rolls back. Needs Docker and
+# about 2 GB of memory; publishes SMOKE_PORT (9947).
+smoke-pg-upgrade:
+	docker build -t specivo/specivo:pg-upgrade-smoke .
+	SPECIVO_VERSION=pg-upgrade-smoke tests/compose/pg_upgrade_smoke.sh
+
 # CI: start test DB, run tests, stop DB
 test-ci:
 	$(remove-old-test-redis)
@@ -333,6 +340,7 @@ bundle:
 	cp scripts/configure.py _bundle/scripts/; \
 	cp scripts/entrypoint.sh _bundle/scripts/; \
 	cp scripts/download-model.sh _bundle/scripts/; \
+	cp scripts/pg-upgrade.sh _bundle/scripts/; \
 	cp docs/INSTALL.md _bundle/docs/ 2>/dev/null || true; \
 	echo "$$VERSION" > _bundle/VERSION; \
 	tar czf specivo-$$VERSION-bundle.tar.gz -C _bundle .; \

@@ -68,6 +68,102 @@ docker compose up -d
 - Read the release notes for the version you are moving to before you pull.
 - After upgrading, do a quick smoke test: sign in, open an issue, run a search.
 
+## Upgrading PostgreSQL {#upgrading-postgresql}
+
+A new Specivo release never makes you move to a new PostgreSQL major: each release supports the
+current and the previous one, and a major is dropped only in a release whose notes here say so.
+
+| PostgreSQL | Status |
+|---|---|
+| 18, 19 | Tested and supported. The bundled default is 18. |
+| 15 to 17 | May work, not tested. Specivo warns at start. |
+| below 15 | Not supported. Specivo refuses to start. |
+
+This section is about the **bundled** database (the `db` service). With your
+[own database](configuration.md#external-database-and-redis), upgrade it with your provider's
+tools, then rebuild the search index as in step 4 below.
+
+### Why a script
+
+The database image keeps each major's files in its own subdirectory of the data directory
+(`<SPECIVO_DATA_DIR>/postgresql/18`, `.../19`). A new major cannot read the files of an older one,
+so the data has to be dumped and restored. If you only change `SPECIVO_PG_IMAGE`, the database
+refuses to start, the app stays down, and the `db` log says:
+
+```text
+Specivo: this image runs PostgreSQL 19, but the data directory holds: /var/lib/postgresql/18/docker (PostgreSQL 18)
+  Starting would create an empty database, so the database does not start.
+```
+
+Set `SPECIVO_PG_IMAGE` back and run `docker compose up -d` to start as before, then use the script.
+
+### Before you start
+
+- **Back up**, as before every upgrade (see [Backup & restore](backup-restore.md)).
+- **Disk space**: the script needs about twice the size of `<SPECIVO_DATA_DIR>/postgresql/18`
+  free on the same disk, plus 512 MB: one copy for the dump, one for the new database. It checks
+  this before it changes anything.
+- **Downtime**: Specivo is offline from the dump until it runs on the new database. For a small
+  instance that is under a minute (a 75 MB database took 31 seconds in our test); it grows with
+  the size of the database. The search index is rebuilt at the end, while Specivo is already
+  running again.
+
+### Run the upgrade
+
+From the Specivo directory (the one with `docker-compose.yml` and `.env`), with the stack
+running on the old major:
+
+```bash
+scripts/pg-upgrade.sh pgvector/pgvector:pg19
+```
+
+It asks for confirmation (`--yes` skips the question), then:
+
+1. Checks that the new major is newer, that no database of it exists yet, and the free disk space.
+2. Stops the app containers (`nginx`, `api` and the Celery workers) and leaves `db` running.
+3. Dumps the roles and the database (`pg_dump`, custom format) into
+   `<SPECIVO_DATA_DIR>/postgresql/pg-upgrade`.
+4. Starts the new major beside the old one, restores the dump into it and runs `ANALYZE`.
+5. Compares the row count of every table and the database migration revision between the old and
+   the new database, and runs the [database check](configuration.md#database-check) against the
+   new one. Any difference stops the script before anything is switched.
+6. Moves the new database into place (`<SPECIVO_DATA_DIR>/postgresql/19`), sets
+   `SPECIVO_PG_IMAGE` in `.env` (the previous file is kept as `.env.before-pg-upgrade`), starts
+   Specivo and rebuilds the search index.
+
+PostgreSQL 19 stems some words differently from 18 (in English, for example, *organization* and
+*biologist*), and the restored search index still holds the stems of 18: that is why the script
+rebuilds it. If that last step fails, run the script again, or rebuild by hand with **Reindex
+now** under **Administration → Settings** or `docker compose exec api python -m specivo.cli.reindex_fts`.
+
+If the script stops with an error, your old database is as it was: start Specivo with
+`docker compose up -d` and fix the cause, or run the script again. It starts over from a new dump,
+and when the new database is already in place, it only finishes the last step.
+
+### Roll back
+
+The script only reads the old database, and leaves its directory in place. To go back:
+
+```bash
+docker compose stop nginx api celery-worker celery-embeddings celery-beat
+# .env
+SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
+docker compose up -d
+```
+
+Anything written in Specivo after the upgrade is not in the old database.
+
+### Free the space
+
+When Specivo has run well on the new major for a while, delete the old major's directory and the
+dump (the files belong to the database container's user, so as root):
+
+```bash
+sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-upgrade
+```
+
+After that there is no way back except your backup.
+
 ## Upgrading to 0.16.0
 
 0.16.0 runs ten database migrations, `0092` to `0101`. They run on their own when the `api` container

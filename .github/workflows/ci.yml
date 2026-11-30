@@ -282,3 +282,16 @@ jobs:
         run: |
           docker compose ps -a
           docker compose logs --tail 200
+
+  # Moves a seeded PostgreSQL 18 stack to 19 with scripts/pg-upgrade.sh, checks the
+  # data and the rollback, and that a plain image change is refused.
+  compose-pg-upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Upgrade PostgreSQL 18 to 19
+        env:
+          SPECIVO_VERSION: ci-smoke
+        run: tests/compose/pg_upgrade_smoke.sh
