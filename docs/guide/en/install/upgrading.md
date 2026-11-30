@@ -202,9 +202,13 @@ updated `docker-compose.yml` before removing the old container, find it with `do
 it with `docker rm -f`, and delete `specivo-data/redis/` as well.
 
 Background tasks still waiting in the queue are dropped. Web sign-ins are kept, because they are stored
-in the database. MCP agents start a new session. For up to 15 minutes after the upgrade, a sign-out
-or session revocation made just before it may not apply, until the access token expires. Upgrade in
-a quiet window if that matters to you.
+in the database. MCP agents start a new session.
+
+Revocation markers held by the old cache server are not carried over. A session that you signed out or
+revoked in the last `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before the upgrade (default **15**) may still
+work until its access token expires. Either revoke that session again after the upgrade, or keep the
+API stopped for `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before you start it, so every access token issued
+before the revocation has expired. Upgrade in a quiet window if that matters to you.
 
 If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it. This release changes only
 the bundled server.
