@@ -144,3 +144,144 @@ def test_write_private_creates_the_file_with_owner_only_mode(configure, tmp_path
     configure.write_private(target, "value\n")
     assert target.read_text() == "value\n"
     assert _mode(target) == 0o600
+
+
+# ---------------------------------------------------------------------------
+# Passwords of the bundled PostgreSQL and Valkey
+# ---------------------------------------------------------------------------
+
+
+def test_fresh_install_generates_url_safe_random_passwords(configure, tmp_path):
+    configure.main()
+
+    values = _env_values(tmp_path / ".env")
+    for name in ("POSTGRES_PASSWORD", "VALKEY_PASSWORD"):
+        assert len(values[name]) >= 40
+        assert configure.is_url_safe_password(values[name])
+        assert values[name] != "specivo"
+    assert values["POSTGRES_PASSWORD"] != values["VALKEY_PASSWORD"]
+    assert "DATABASE_URL" not in values  # compose builds it from the password
+    assert "REDIS_URL" not in values
+
+
+def test_each_run_on_a_fresh_directory_makes_new_passwords(configure, tmp_path):
+    configure.main()
+    first = _env_values(tmp_path / ".env")
+    (tmp_path / ".env").unlink()
+
+    configure.main()
+
+    second = _env_values(tmp_path / ".env")
+    assert second["POSTGRES_PASSWORD"] != first["POSTGRES_PASSWORD"]
+    assert second["VALKEY_PASSWORD"] != first["VALKEY_PASSWORD"]
+
+
+def test_rerun_keeps_both_passwords(configure, tmp_path):
+    configure.main()
+    first = _env_values(tmp_path / ".env")
+
+    configure.main()
+
+    second = _env_values(tmp_path / ".env")
+    assert second["POSTGRES_PASSWORD"] == first["POSTGRES_PASSWORD"]
+    assert second["VALKEY_PASSWORD"] == first["VALKEY_PASSWORD"]
+
+
+def test_existing_data_directory_gets_no_generated_postgres_password(configure, tmp_path, capsys):
+    """Postgres applies the password only at first init: a new one would not match the data."""
+    data = tmp_path / "specivo-data" / "postgresql" / "18" / "docker"
+    data.mkdir(parents=True)
+    (data / "PG_VERSION").write_text("18\n")
+
+    configure.main()
+
+    env = (tmp_path / ".env").read_text()
+    values = _env_values(tmp_path / ".env")
+    assert "POSTGRES_PASSWORD" not in values
+    assert "# POSTGRES_PASSWORD=" in env
+    assert len(values["VALKEY_PASSWORD"]) >= 40  # Valkey takes a new password at any start
+    assert "NOT SET" in capsys.readouterr().out
+
+
+def test_existing_data_directory_keeps_the_password_env_has(configure, tmp_path):
+    data = tmp_path / "specivo-data" / "postgresql" / "18" / "docker"
+    data.mkdir(parents=True)
+    (data / "PG_VERSION").write_text("18\n")
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=specivo\n")
+
+    configure.main()
+
+    assert _env_values(tmp_path / ".env")["POSTGRES_PASSWORD"] == "specivo"
+
+
+def test_empty_data_directory_replaces_an_unsafe_password(configure, tmp_path):
+    (tmp_path / "specivo-data" / "postgresql").mkdir(parents=True)
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=p@ss:w/rd#1\nVALKEY_PASSWORD=a b\n")
+
+    configure.main()
+
+    values = _env_values(tmp_path / ".env")
+    assert configure.is_url_safe_password(values["POSTGRES_PASSWORD"])
+    assert configure.is_url_safe_password(values["VALKEY_PASSWORD"])
+
+
+def test_unsafe_password_for_an_existing_database_is_not_replaced_or_trusted(configure, tmp_path, capsys):
+    data = tmp_path / "specivo-data" / "postgresql" / "18"
+    data.mkdir(parents=True)
+    (data / "PG_VERSION").write_text("18\n")
+    (tmp_path / ".env").write_text("POSTGRES_PASSWORD=p@ss:w/rd#1\n")
+
+    configure.main()
+
+    assert "POSTGRES_PASSWORD" not in _env_values(tmp_path / ".env")
+    assert "p@ss" not in capsys.readouterr().out
+
+
+def test_external_database_and_valkey_write_their_urls_and_no_postgres_password(configure, tmp_path, monkeypatch):
+    answers = {
+        "DATABASE_URL": "postgresql+asyncpg://me:pw@db.example.com:5432/specivo",
+        "REDIS_URL": "redis://:pw@cache.example.com:6379/0",
+    }
+    monkeypatch.setattr(configure, "ask", lambda prompt, default="": answers.get(prompt, default))
+    monkeypatch.setattr(configure, "ask_yes_no", lambda prompt, default=True: "bundled" not in prompt and default)
+
+    configure.main()
+
+    values = _env_values(tmp_path / ".env")
+    assert values["DATABASE_URL"] == answers["DATABASE_URL"]
+    assert values["REDIS_URL"] == answers["REDIS_URL"]
+    assert "POSTGRES_PASSWORD" not in values
+    assert "VALKEY_PASSWORD" in values  # the bundled service stays in the compose file and needs one
+
+
+def test_passwords_are_never_printed(configure, tmp_path, capsys):
+    configure.main()
+
+    values = _env_values(tmp_path / ".env")
+    out = capsys.readouterr().out
+    for name in ("POSTGRES_PASSWORD", "VALKEY_PASSWORD", "SECRET_KEY"):
+        assert values[name] not in out
+
+
+@pytest.mark.parametrize(
+    ("value", "safe"),
+    [
+        ("abc-DEF_123.~", True),
+        ("", False),
+        ("a b", False),
+        ("a@b", False),
+        ("a:b", False),
+        ("a/b", False),
+        ("a%20b", False),
+    ],
+)
+def test_url_safe_password_check(configure, value, safe):
+    assert configure.is_url_safe_password(value) is safe
+
+
+def test_data_dir_is_empty_helper(configure, tmp_path):
+    assert configure.data_dir_is_empty(tmp_path / "missing")
+    (tmp_path / "empty").mkdir()
+    assert configure.data_dir_is_empty(tmp_path / "empty")
+    (tmp_path / "empty" / "x").write_text("1")
+    assert not configure.data_dir_is_empty(tmp_path / "empty")

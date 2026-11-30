@@ -2,9 +2,16 @@
 #
 # Usage:
 #   make dev-up
-#   # or manually (the production file asks for a SECRET_KEY even though this
-#   # overlay replaces it, so pass any value; it is not used):
-#   SECRET_KEY=dev docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#   # or manually (the production file asks for SECRET_KEY, POSTGRES_PASSWORD and
+#   # VALKEY_PASSWORD even though this overlay replaces them, so pass any value;
+#   # they are not used):
+#   SECRET_KEY=dev POSTGRES_PASSWORD=dev VALKEY_PASSWORD=dev \
+#     docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#
+# The passwords below (specivo, dev-valkey-password) and the SECRET_KEY are fixed,
+# public development values. The db and valkey services publish no port, so they
+# are reachable from this machine's containers only. Never reuse them anywhere
+# else.
 #
 # The `frontend` service rebuilds the esbuild bundles on every source change and
 # writes them to ./specivo/static/dist on the host. The api container mounts
@@ -57,7 +64,7 @@ services:
       - ./alembic:/app/alembic
     environment:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
-      REDIS_URL: "redis://valkey:6379/0"
+      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
       ALLOW_INSECURE_SECRET_KEY: "true"
       GIT_COMMIT: "${GIT_COMMIT:-}"
@@ -74,7 +81,7 @@ services:
       - ./specivo:/app/specivo
     environment:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
-      REDIS_URL: "redis://valkey:6379/0"
+      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
       ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
@@ -86,7 +93,7 @@ services:
       - ./specivo:/app/specivo
     environment:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
-      REDIS_URL: "redis://valkey:6379/0"
+      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
       ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
@@ -98,7 +105,7 @@ services:
       - ./specivo:/app/specivo
     environment:
       DATABASE_URL: "postgresql+asyncpg://specivo:specivo@db:5432/specivo_dev"
-      REDIS_URL: "redis://valkey:6379/0"
+      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
       SECRET_KEY: "dev-secret-key-minimum-32-bytes-for-hs256-signing"
       ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
@@ -108,10 +115,13 @@ services:
       - ./specivo-dev-data/postgresql:/var/lib/postgresql
     environment:
       POSTGRES_DB: specivo_dev
+      POSTGRES_PASSWORD: specivo
 
   valkey:
     volumes:
       - ./specivo-dev-data/valkey:/data
+    environment:
+      VALKEY_PASSWORD: dev-valkey-password
 
   mailhog:
     image: mailhog/mailhog

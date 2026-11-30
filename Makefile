@@ -52,10 +52,10 @@ SPECIVO_PORT ?= 9933
 # has docker-compose.dev.yml and talks to the dev stack; a release bundle has
 # only docker-compose.yml and talks to the production stack. PROD=1 uses the
 # production stack in a checkout too.
-# docker-compose.yml refuses to start without a SECRET_KEY; the dev overlay
-# replaces it with its own, so the dev commands pass a placeholder for the
-# substitution (no container ever gets it).
-DEV_COMPOSE = SECRET_KEY=dev docker compose -f docker-compose.yml -f docker-compose.dev.yml
+# docker-compose.yml refuses to start without SECRET_KEY, POSTGRES_PASSWORD and
+# VALKEY_PASSWORD; the dev overlay sets its own, so the dev commands pass
+# placeholders for the substitution (no container ever gets them).
+DEV_COMPOSE = SECRET_KEY=dev POSTGRES_PASSWORD=dev VALKEY_PASSWORD=dev docker compose -f docker-compose.yml -f docker-compose.dev.yml
 ifeq ($(PROD)$(wildcard docker-compose.dev.yml),docker-compose.dev.yml)
 APP_COMPOSE = $(DEV_COMPOSE)
 else

@@ -101,6 +101,35 @@ def is_public_secret_key(value: str) -> bool:
     return value.strip().lower().startswith(_PUBLIC_SECRET_KEY_PREFIXES)
 
 
+# KILL_TOKEN is optional (empty: the token path of the kill switch is off), but
+# a value that is set must be strong: it is a bearer token that revokes agent
+# access without any other sign-in.
+MIN_KILL_TOKEN_BYTES = 32
+_MIN_DISTINCT_KILL_TOKEN_CHARS = 8
+_PUBLIC_KILL_TOKEN_PREFIXES = (
+    *_PUBLIC_SECRET_KEY_PREFIXES,
+    "test-kill-token",
+    "kill-token",
+    "your-",
+    "secret",
+    "password",
+    "token",
+)
+
+
+def kill_token_problem(value: str) -> str:
+    """Why a KILL_TOKEN is refused, or "" when it is acceptable (or unset)."""
+    if not value:
+        return ""
+    if len(value.encode()) < MIN_KILL_TOKEN_BYTES:
+        return f"it is shorter than {MIN_KILL_TOKEN_BYTES} bytes"
+    if value.strip().lower().startswith(_PUBLIC_KILL_TOKEN_PREFIXES):
+        return "it is a placeholder or a value published in the source code"
+    if len(set(value)) < _MIN_DISTINCT_KILL_TOKEN_CHARS:
+        return "it repeats too few distinct characters"
+    return ""
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -470,6 +499,17 @@ class Settings(BaseSettings):
                 '(python -c "import secrets; print(secrets.token_hex(64))").'
             )
         return self
+
+    @field_validator("kill_token")
+    @classmethod
+    def refuse_weak_kill_token(cls, v: str) -> str:
+        problem = kill_token_problem(v)
+        if problem:
+            raise ValueError(
+                f"KILL_TOKEN is refused: {problem}. Leave it unset to turn the token path off, or set "
+                '`python -c "import secrets; print(secrets.token_urlsafe(48))"` in .env.'
+            )
+        return v
 
     @field_validator("password_min_length")
     @classmethod

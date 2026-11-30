@@ -132,6 +132,48 @@ def is_usable_secret_key(value: str) -> bool:
     )
 
 
+# Passwords go into URLs (DATABASE_URL, REDIS_URL) without encoding, so a password
+# may hold only characters that mean nothing in a URL. Generated ones always do.
+_URL_SAFE_PASSWORD = re.compile(r"[A-Za-z0-9._~-]+")
+
+
+def is_url_safe_password(value: str) -> bool:
+    """True for a non-empty password made only of letters, digits and ``-._~``."""
+    return _URL_SAFE_PASSWORD.fullmatch(value) is not None
+
+
+def new_password() -> str:
+    """A random password that is safe in a URL and on a command line (43 characters)."""
+    return secrets.token_urlsafe(32)
+
+
+def data_dir_is_empty(path: Path) -> bool:
+    """True when ``path`` is missing or holds nothing; an unreadable directory counts as holding data."""
+    try:
+        return not any(path.iterdir())
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def choose_postgres_password(env_path: Path, postgres_dir: Path) -> tuple[str, str]:
+    """Return ``(password, how)`` for the bundled PostgreSQL.
+
+    PostgreSQL applies ``POSTGRES_PASSWORD`` only when it first creates its data
+    directory. So a password is generated only for an empty or missing directory;
+    one that ``.env`` already has is kept; and for a directory that already holds
+    a database whose password ``.env`` does not know, nothing is generated (it
+    would not match) and ``("", "unknown")`` is returned.
+    """
+    existing = read_env_value(env_path, "POSTGRES_PASSWORD")
+    if existing and is_url_safe_password(existing):
+        return existing, "kept the one already in use"
+    if data_dir_is_empty(postgres_dir):
+        return new_password(), "generated"
+    return "", "unusable" if existing else "unknown"
+
+
 def quote_env_value(value: str) -> str:
     """Quote a value for .env when it holds characters compose would read differently."""
     if re.fullmatch(r"[A-Za-z0-9_.,:/@+=-]+", value):
@@ -170,7 +212,7 @@ def create_data_dirs(data_dir: Path) -> None:
         (data_dir / d).mkdir(parents=True, exist_ok=True)
 
 
-def main() -> None:  # noqa: PLR0915
+def main() -> None:  # noqa: C901, PLR0912, PLR0915
     print(BANNER)
 
     # Check for existing configuration.
@@ -201,20 +243,16 @@ def main() -> None:  # noqa: PLR0915
     database_url = ""
     pg_db = "specivo"
     pg_user = "specivo"
-    pg_password = "specivo"  # noqa: S105
 
-    if use_bundled_db:
-        database_url = "postgresql+asyncpg://specivo:specivo@db:5432/specivo"
-    else:
+    if not use_bundled_db:
         print("\n  Provide your PostgreSQL connection URL.")
         print("  Format: postgresql+asyncpg://user:pass@host:5432/dbname")
         database_url = ask("DATABASE_URL")
         if not database_url.startswith("postgresql"):
             print("  Warning: URL should start with 'postgresql+asyncpg://'")
 
-    if use_bundled_valkey:  # noqa: SIM108
-        redis_url = "redis://valkey:6379/0"
-    else:
+    redis_url = ""
+    if not use_bundled_valkey:
         redis_url = ask("REDIS_URL", "redis://localhost:6379/0")
 
     # ---- Mailhog ----
@@ -231,6 +269,16 @@ def main() -> None:  # noqa: PLR0915
     kept_secret_key = bool(secret_key)
     if not secret_key:
         secret_key = secrets.token_hex(64)
+
+    # ---- Passwords of the bundled services ----
+    root_data_dir = data_dir if data_dir.is_absolute() else PROJECT_ROOT / data_dir
+    pg_password, pg_how = "", ""
+    if use_bundled_db:
+        pg_password, pg_how = choose_postgres_password(env_path, root_data_dir / "postgresql")
+    valkey_password = read_env_value(env_path, "VALKEY_PASSWORD")
+    kept_valkey_password = is_url_safe_password(valkey_password)
+    if not kept_valkey_password:
+        valkey_password = new_password()  # Valkey applies it at every start, so a new one is always safe
 
     # ---- Build COMPOSE_PROFILES ----
     profiles: list[str] = []
@@ -278,20 +326,38 @@ SPECIVO_VERSION=latest
 SECRET_KEY={quote_env_value(secret_key)}
 
 # Database
-DATABASE_URL={database_url}
 """
     if use_bundled_db:
-        env_content += f"""
-# Bundled PostgreSQL settings
+        if pg_password:
+            env_content += f"""# Bundled PostgreSQL. docker-compose.yml builds DATABASE_URL from these.
+# PostgreSQL sets the password only when it first creates the data directory;
+# changing it here later does not change it in the database (see the upgrade guide).
 POSTGRES_DB={pg_db}
 POSTGRES_USER={pg_user}
-POSTGRES_PASSWORD={pg_password}
+POSTGRES_PASSWORD={quote_env_value(pg_password)}
+"""
+        else:
+            env_content += f"""# Bundled PostgreSQL. The data directory already holds a database, so a new password
+# would not match it. Set POSTGRES_PASSWORD to the one that database uses (see
+# "Upgrading to 0.16.0" in the upgrade guide), then run docker compose up -d.
+# docker compose stops with a message until it is set.
+POSTGRES_DB={pg_db}
+POSTGRES_USER={pg_user}
+# POSTGRES_PASSWORD=
+"""
+    else:
+        env_content += f"""DATABASE_URL={database_url}
 """
 
     env_content += f"""
-# Redis
-REDIS_URL={redis_url}
+# Valkey (Redis protocol). The bundled server asks for this password; docker-compose.yml
+# builds REDIS_URL from it. It is not used when REDIS_URL names your own server.
+VALKEY_PASSWORD={quote_env_value(valkey_password)}
+"""
+    if redis_url:
+        env_content += f"REDIS_URL={redis_url}\n"
 
+    env_content += f"""
 # Application
 DEBUG=false
 REGISTRATION_MODE=open
@@ -303,6 +369,15 @@ CORS_ORIGINS={cors_origins}
     print(f"\n  Written: {env_path}")
 
     print(f"  SECRET_KEY     : {'kept the one already in use' if kept_secret_key else 'generated'}")
+    if use_bundled_db:
+        print(f"  Postgres pass  : {pg_how if pg_password else 'NOT SET, see below'}")
+    print(f"  Valkey pass    : {'kept the one already in use' if kept_valkey_password else 'generated'}")
+    if use_bundled_db and not pg_password:
+        print(
+            "\n  The data directory already holds a database, and .env does not say which password it "
+            "uses.\n  Set POSTGRES_PASSWORD in .env to that password before starting; see "
+            "'Upgrading to 0.16.0' in the upgrade guide."
+        )
     if legacy_env_local_path.exists():
         print(
             f"\n  Note: {legacy_env_local_path.name} is no longer read. Move any other lines you "
