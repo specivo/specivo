@@ -3,7 +3,7 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
-## [0.16.0] - Unreleased
+## [0.16.0] - 2026-11-30
 
 ### Added
 - Added in-app notifications: a header bell with a live unread badge, a notifications page with kind filters, read and done states and bulk actions, per-project preferences, and coalesced e-mail
