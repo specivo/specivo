@@ -45,7 +45,6 @@ from sqlalchemy import (
     select,
     true,
     union,
-    union_all,
     update,
 )
 from sqlalchemy.dialects.postgresql import Insert
@@ -1149,7 +1148,9 @@ class _ClientSessionRebuild:
             )
             .where(near)
         )
-        found = union_all(by_usage, by_activity).cte("found")
+        # ``UNION``, not ``UNION ALL``: every entry and activity row of a session near an instant gives the same
+        # evidence, and only distinct evidence counts (``match_windows`` keeps sets).
+        found = union(by_usage, by_activity).cte("found")
         # The main rows of the sessions that explain a mark, and of the parent this session names, and
         # every main row above them by the parent each names (``UNION`` ends a loop).
         # One ``IN`` over a union (not an ``OR``), so the seed can use the identity index.
@@ -1183,7 +1184,9 @@ class _ClientSessionRebuild:
                 found.c.at,
                 found.c.external_session_id,
                 found.c.tool_slug,
-                tree_rows.label("tree"),
+                # The tree is computed once but would be sent (and decoded) on every row: rows times tree
+                # entries, which grew a rebuild to hundreds of MB. Only the first row carries it.
+                case((func.row_number().over() == 1, tree_rows)).label("tree"),
             )
             .select_from(cand)
             .outerjoin(found, found.c.window_id == cand.c.id)
@@ -1193,7 +1196,8 @@ class _ClientSessionRebuild:
         parents: dict[str, str | None] = {}
         tools: dict[str, str | None] = {}
         rows = result.all()
-        for external, named, row_tool in (rows[0].tree or []) if rows else []:
+        tree_entries = next((row.tree for row in rows if row.tree is not None), None) or []
+        for external, named, row_tool in tree_entries:
             parents[external], tools[external] = named, row_tool
         parents[self.external], tools[self.external] = parent, tool
         for row in rows:
