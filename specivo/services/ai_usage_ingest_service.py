@@ -19,9 +19,11 @@ stored as ``attribution_method``:
    (``agent_log``): the issue the reporter read from the agent's own Specivo
    MCP calls. Inferred-like: dropped with a warning when unusable;
 2. the issue of an MCP agent session (``mcp_session``): one carrying the
-   record's ``session_id``, then one carrying its ``parent_session_id``, then
-   one overlapping ``[started_at, ended_at]`` (only sessions without a client
-   session id of their own, and not of a different AI tool than the record's);
+   record's ``session_id``, then one carrying its ``parent_session_id``; for
+   an unattended session that marked no issue, the one issue it created
+   (:mod:`specivo.services.unattended_attribution`); then one overlapping
+   ``[started_at, ended_at]`` (only sessions without a client session id
+   of their own, and not of a different AI tool than the record's);
    each time the reporting account's sessions first, then, for an on-behalf
    record, the target user's;
 3. ``attribution.commits`` linked to an issue (``commit``): the issue most of
@@ -113,6 +115,7 @@ from specivo.models.repository import IssueCommitLink, RepositoryCommit, Reposit
 from specivo.models.user import User
 from specivo.services.ai_usage_service import ON_BEHALF_REFUSED, AiUsageInput, AiUsageService
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.unattended_attribution import unattended_created_issue
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -806,6 +809,16 @@ class AiUsageIngestService:
                 issue_id = await sessions.issue_for_external(session, user_id, external_id)
                 if issue_id is not None:
                     found.append(issue_id)
+        if not found and record.session_id:
+            # An unattended session that marked nothing: the one issue it created
+            # (``unattended_attribution``), before any session that merely overlaps in time.
+            for user_id in users:
+                issue_id = await unattended_created_issue(
+                    session, user_id, record.session_id, unattended=record.unattended
+                )
+                if issue_id is not None:
+                    found.append(issue_id)
+                    break
 
         start = record.started_at or record.ended_at
         end = record.ended_at or record.started_at

@@ -3,7 +3,7 @@
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
-       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions reindex-fts import-data \
+       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
        build bundle frontend-build frontend-watch \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
@@ -331,6 +331,9 @@ rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (
 
 rebuild-agent-sessions:  ## Build agent sessions from stored usage and windows (dry run; ARGS='--apply [--user LOGIN] [--since DATE]')
 	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_agent_sessions $(ARGS)
+
+attribute-unattended-usage:  ## Give stored unattended usage the one issue its session created (dry run; ARGS='--apply [--since DATE]')
+	$(APP_COMPOSE) exec api python -m specivo.cli.attribute_unattended_usage $(ARGS)
 
 reindex-fts:  ## Rebuild FTS vectors (optionally PROJECT=KEY) after a language change
 	$(APP_COMPOSE) exec api python -m specivo.cli.reindex_fts $(if $(PROJECT),--project $(PROJECT),)

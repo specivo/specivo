@@ -387,6 +387,14 @@ Details of each step:
    is a different AI tool than the record's `tool` (a Claude Code session is never matched to a
    `codex` record). Usage from a repository mapped to a project (`attribution.project_key`)
    also drops an overlapping session's issue in another project, as for every inferred issue.
+
+   An unattended run is matched by its `session_id` even when it marked nothing: when the
+   record is `unattended` (or a Hermes event receiver saw the session start with platform
+   `cron`), none of the sessions carrying that id or below them marked an issue, and they
+   created exactly one issue over MCP, that issue is the session's issue for the whole run.
+   This comes after the `session_id` and `parent_session_id` matches and before the time
+   overlap. Attended runs, runs that created several issues and runs with a mark are not
+   changed.
 3. `commits` are full SHAs (40 or 64 hex digits) of commits made during the session. The issue
    most of them are linked to wins (links come from commit messages and branch names pushed
    to a connected repository). A tie goes to the older issue.
