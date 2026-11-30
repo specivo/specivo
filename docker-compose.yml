@@ -51,7 +51,7 @@ services:
         required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
-      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:-dev-insecure-key-change-me-in-production-please}"
       # Only the bundled nginx may name the client in X-Forwarded-For. See
       # "Client addresses behind a proxy" in the configuration guide.
@@ -67,7 +67,7 @@ services:
       db:
         condition: service_healthy
         required: false
-      redis:
+      valkey:
         condition: service_healthy
         required: false
     healthcheck:
@@ -92,7 +92,7 @@ services:
         required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
-      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:-dev-insecure-key-change-me-in-production-please}"
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}:/app/data
@@ -122,7 +122,7 @@ services:
         required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
-      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:-dev-insecure-key-change-me-in-production-please}"
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}:/app/data
@@ -144,7 +144,7 @@ services:
         required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://specivo:specivo@db:5432/specivo}"
-      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      REDIS_URL: "${REDIS_URL:-redis://valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:-dev-insecure-key-change-me-in-production-please}"
     depends_on:
       api:
@@ -168,11 +168,11 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  redis:
+  valkey:
     image: valkey/valkey:9-alpine
     command: valkey-server --appendonly yes
     volumes:
-      - ${SPECIVO_DATA_DIR:-./specivo-data}/redis:/data
+      - ${SPECIVO_DATA_DIR:-./specivo-data}/valkey:/data
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s

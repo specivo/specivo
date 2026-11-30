@@ -165,26 +165,44 @@ administrator set by hand are never touched. See [AI model prices](ai-model-pric
 
 ### The bundled cache server is now Valkey
 
-The bundled Redis-protocol server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
+The bundled cache server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
 instead of Redis 8. Valkey is a BSD-3-licensed fork of Redis that speaks the same protocol, so
-Specivo and `REDIS_URL` work as before. Nothing in your `.env` needs to change.
+Specivo works as before. The bundled service is also renamed: it is called `valkey` in
+`docker-compose.yml`, not `redis`, and the default `REDIS_URL` is now `redis://valkey:6379/0`.
+
+If your `.env` sets `REDIS_URL` to the bundled server, change the host from `redis` to `valkey`:
+
+```bash
+# .env, before
+REDIS_URL=redis://redis:6379/0
+# .env, after
+REDIS_URL=redis://valkey:6379/0
+```
 
 Valkey does not load the Redis data in the bundled volume, so start from an empty volume. That data
-is temporary only: background tasks waiting in the queue, rate-limit counters, login sessions and
-caches. Pull the new image, drop the old volume, and start again:
+is temporary only: background tasks waiting in the queue, rate-limit counters, MCP agent sessions and
+caches. Pull the new image, update `docker-compose.yml` and `.env`, and start the new stack. The `--remove-orphans`
+flag removes the old `redis` container, which the new file no longer declares:
 
 ```bash
 docker compose pull
-docker compose stop redis
-docker compose rm -f redis
-docker compose run --rm --no-deps --entrypoint sh redis -c 'rm -rf /data/*'
-docker compose up -d
+docker compose up -d --remove-orphans
 ```
 
+Valkey starts on the new, empty `valkey/` directory, so the old data is not read. Afterwards, delete the
+old data directory, `<SPECIVO_DATA_DIR>/redis/` (default `./specivo-data/redis/`). The files belong to the
+cache server's user, so you may need `sudo`.
+
 Background tasks still waiting in the queue are dropped. Web sign-ins are kept, because they are stored
-in the database. MCP agents start a new session. For up to 15 minutes after the upgrade, a sign-out
-or session revocation made just before it may not apply, until the access token expires. Upgrade in
-a quiet window if that matters to you.
+in the database. MCP agents start a new session.
+
+Revocation markers and blocked access tokens held by the old cache server are not carried over. A
+session you signed out or revoked in the last `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before the upgrade
+(default **15**) may work again until its access token expires. To close that window, keep the API
+stopped for `ACCESS_TOKEN_EXPIRE_MINUTES` minutes before you start the new one: counted from when the old
+API stopped, every access token issued before the revocation has then expired. Sign-ins that were in
+progress at the upgrade, such as single sign-on logins not yet finished, must be started again. Upgrade
+in a quiet window if that matters to you.
 
 If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it. This release changes only
 the bundled server.
@@ -193,7 +211,7 @@ the bundled server.
 
 The image now runs Python 3.14 on Node 24 at build time, and the bundled cache server is Valkey 9
 (`valkey/valkey:9-alpine`) instead of Redis 8. `docker compose pull && docker compose up -d` takes care of
-both; there is nothing to change. If you run Specivo from source, you need Python 3.14 or later. An
+the image; see the Valkey section above for the `.env` and volume steps. If you run Specivo from source, you need Python 3.14 or later. An
 external Redis can stay as it is.
 
 ## Upgrading to 0.13.0
@@ -375,7 +393,7 @@ skip directories that already belong to the app.
 - It does not enter directories the app already owns. If it reports one that holds files of root,
   stop all app containers and run `docker compose run --rm init-data fix-permissions --all`.
 
-- The data directory itself stays with root (or with you), as do `logs/`, `postgresql/`, `redis/`
+- The data directory itself stays with root (or with you), as do `logs/`, `postgresql/`, `valkey/`
   and `logs/nginx/`: the app cannot change entries at the top of the data directory.
 - The app's log file moves from `logs/specivo.log` to `logs/app/specivo.log`. The old file is left
   where it is; delete it when you no longer need it.

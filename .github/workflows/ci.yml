@@ -99,7 +99,7 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
-      redis:
+      valkey:
         image: valkey/valkey:9-alpine
         ports:
           - 6379:6379
@@ -186,7 +186,7 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
-      redis:
+      valkey:
         image: valkey/valkey:9-alpine
         ports:
           - 6379:6379

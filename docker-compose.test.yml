@@ -18,7 +18,7 @@ services:
       retries: 15
       start_period: 3s
 
-  test-redis:
+  test-valkey:
     image: valkey/valkey:9-alpine
     ports: ["6380:6379"]
     healthcheck:

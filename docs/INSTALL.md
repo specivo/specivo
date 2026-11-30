@@ -43,7 +43,7 @@ both with `sudo`.
 
 ## What happens on first start
 
-1. PostgreSQL and Redis start
+1. PostgreSQL and Valkey start
 2. `init-data` creates the app's folders in the data directory (`attachments`, `avatars`, `models`,
    `state`, `logs/app`), gives them to the app user (UID/GID `10001`) and exits; the data directory
    itself stays yours. The app containers then run as that user, not root
@@ -73,7 +73,7 @@ echo "SPECIVO_PORT=9935" >> .env
 echo "POSTGRES_DB=specivo_marketing" >> .env
 
 # Start
-docker compose --profile bundled-db --profile bundled-redis up -d
+docker compose --profile bundled-db --profile bundled-valkey up -d
 ```
 
 Each instance uses its own:
@@ -88,7 +88,7 @@ To use an existing PostgreSQL server instead of the bundled one:
 
 ```bash
 # In .env — remove bundled-db from profiles
-COMPOSE_PROFILES=bundled-redis
+COMPOSE_PROFILES=bundled-valkey
 
 # In .env.local — set your database URL
 DATABASE_URL=postgresql+asyncpg://user:password@dbhost:5432/specivo

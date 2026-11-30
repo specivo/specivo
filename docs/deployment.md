@@ -91,7 +91,7 @@ The bundle includes:
 ```
 [Browser] → :9933 → [Nginx] → :8000 → [FastAPI API]
                                             ↕
-                                    [PostgreSQL] [Redis]
+                                    [PostgreSQL] [Valkey]
                                             ↕
                                     [Celery Worker] [Celery Beat]
 ```
@@ -107,7 +107,7 @@ The bundle includes:
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
 | **db** | pgvector/pgvector:pg18 | PostgreSQL with pgvector (optional — use external) |
-| **redis** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
+| **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
 
 ## Configuration
 
@@ -171,10 +171,10 @@ application files in the image are read-only for that user. In the data director
 | `logs/app/` | `specivo.log` and its rotations (earlier versions wrote `logs/specivo.log`) |
 | `state/` | The one-time admin bootstrap file (mode 0700) |
 
-The data directory itself, `logs/`, `postgresql/`, `redis/` and `logs/nginx/` are **not** the
+The data directory itself, `logs/`, `postgresql/`, `valkey/` and `logs/nginx/` are **not** the
 app's. The data directory stays with root, or with the user who created it, and the app cannot
 create, rename or replace entries in it. That matters because Docker mounts the host paths of
-`postgresql/`, `redis/` and `logs/nginx/` into other containers. Celery beat keeps its schedule in
+`postgresql/`, `valkey/` and `logs/nginx/` into other containers. Celery beat keeps its schedule in
 the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 
 - **Ownership is set on start.** The one-shot `init-data` service runs as root before `api`. It
@@ -264,7 +264,7 @@ DATABASE_URL=postgresql+asyncpg://specivo:password@your-db-host:5432/specivo
 REDIS_URL=redis://your-redis-host:6379/0
 ```
 
-Remove `bundled-redis` from `COMPOSE_PROFILES`.
+Remove `bundled-valkey` from `COMPOSE_PROFILES`.
 
 ## Multiple instances on one host
 
@@ -295,7 +295,7 @@ COMPOSE_PROJECT_NAME=specivo-eng
 SPECIVO_PORT=9933
 DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_eng
 POSTGRES_DB=specivo_eng
-REDIS_URL=redis://redis:6379/0
+REDIS_URL=redis://valkey:6379/0
 ```
 
 **specivo-marketing/.env:**
@@ -304,7 +304,7 @@ COMPOSE_PROJECT_NAME=specivo-mkt
 SPECIVO_PORT=9934
 DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_mkt
 POSTGRES_DB=specivo_mkt
-REDIS_URL=redis://redis:6379/0
+REDIS_URL=redis://valkey:6379/0
 ```
 
 **specivo-staging/.env:**
@@ -313,21 +313,21 @@ COMPOSE_PROJECT_NAME=specivo-stg
 SPECIVO_PORT=9935
 DATABASE_URL=postgresql+asyncpg://specivo:specivo@db:5432/specivo_stg
 POSTGRES_DB=specivo_stg
-REDIS_URL=redis://redis:6379/0
+REDIS_URL=redis://valkey:6379/0
 ```
 
 Start each:
 ```bash
-cd specivo-engineering && docker compose --profile bundled-db --profile bundled-redis up -d
-cd specivo-marketing  && docker compose --profile bundled-db --profile bundled-redis up -d
-cd specivo-staging    && docker compose --profile bundled-db --profile bundled-redis up -d
+cd specivo-engineering && docker compose --profile bundled-db --profile bundled-valkey up -d
+cd specivo-marketing  && docker compose --profile bundled-db --profile bundled-valkey up -d
+cd specivo-staging    && docker compose --profile bundled-db --profile bundled-valkey up -d
 ```
 
 Each instance gets isolated containers:
 ```
-specivo-eng-api-1, specivo-eng-nginx-1, specivo-eng-redis-1, ...
-specivo-mkt-api-1, specivo-mkt-nginx-1, specivo-mkt-redis-1, ...
-specivo-stg-api-1, specivo-stg-nginx-1, specivo-stg-redis-1, ...
+specivo-eng-api-1, specivo-eng-nginx-1, specivo-eng-valkey-1, ...
+specivo-mkt-api-1, specivo-mkt-nginx-1, specivo-mkt-valkey-1, ...
+specivo-stg-api-1, specivo-stg-nginx-1, specivo-stg-valkey-1, ...
 ```
 
 ### Shared external database
@@ -363,7 +363,7 @@ REDIS_URL=redis://redis-host:6379/1
 REDIS_URL=redis://redis-host:6379/2
 ```
 
-Remove `bundled-redis` from `COMPOSE_PROFILES` for all instances.
+Remove `bundled-valkey` from `COMPOSE_PROFILES` for all instances.
 
 ### Reverse proxy for multiple instances
 
