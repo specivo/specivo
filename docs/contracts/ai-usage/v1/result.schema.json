@@ -150,6 +150,7 @@
                     "env",
                     "agent_log",
                     "mcp_session",
+                    "mcp_created",
                     "commit",
                     "branch",
                     "repo",

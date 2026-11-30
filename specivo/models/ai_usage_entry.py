@@ -72,13 +72,15 @@ AI_USAGE_SOURCES: tuple[str, ...] = ("manual", "api", "mcp", "reporter", "import
 LOCKED_SOURCES: frozenset[str] = frozenset({"reporter", "import"})
 
 #: How the entry's project and issue were found. ``agent_log``: the issue the
-#: reporter read from the agent's own Specivo tool calls. ``manual``: a person
+#: reporter read from the agent's own Specivo tool calls. ``mcp_created``: the
+#: one issue an unattended session that marked none created. ``manual``: a person
 #: moved the entry in Specivo; replays of the bucket never change it again.
 AI_USAGE_ATTRIBUTION_METHODS: tuple[str, ...] = (
     "explicit",
     "env",
     "agent_log",
     "mcp_session",
+    "mcp_created",
     "commit",
     "branch",
     "repo",
