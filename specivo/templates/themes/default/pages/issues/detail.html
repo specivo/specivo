@@ -21,11 +21,15 @@
 
 {# Live indicator (liveIssue, signed-in readers only): someone else's change
    to this issue shows a banner here or a pill above the activity list; the
-   page itself never changes under the reader. Without JavaScript or live
+   page itself never changes under the reader. data-journal-id and
+   data-lock-version are what the page's fields were rendered with: after a
+   reconnect the component asks whether they changed since. Without JavaScript or live
    updates nothing below is shown and the page is exactly as before. #}
 <div class="sp-live-issue"{% if live %} x-data="liveIssue"
      data-topic="{{ live.topic }}"
      data-user-id="{{ user.id }}"
+     data-journal-id="{{ newest_journal_id or 0 }}"
+     data-lock-version="{{ issue.lock_version }}"
      data-announce="{{ 'true' if live.announce else 'false' }}"
      data-i18n='{{ live.i18n | tojson }}'{% endif %}>
 {% if live %}

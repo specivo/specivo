@@ -425,3 +425,184 @@ def test_an_editor_opened_but_untouched_is_not_unsaved_input(
     with page.expect_navigation():
         banner.get_by_role("button", name="Reload").click()
     assert dialogs == []
+
+
+# -- after a reconnect: the page asks once what changed while it was away ----
+
+# The tab's visibility is under the test's control, and the connection is let
+# go after 200 ms hidden instead of 5 minutes (``hiddenCloseMs``).
+_HIDEABLE = """
+window.spRealtimeOptions = {hiddenCloseMs: 200};
+window.__spHidden = false;
+Object.defineProperty(document, 'visibilityState', {
+    configurable: true, get: function () { return window.__spHidden ? 'hidden' : 'visible'; }
+});
+Object.defineProperty(document, 'hidden', {configurable: true, get: function () { return window.__spHidden; }});
+// What a server "resync" does: every resync handler with the topic (or null).
+window.__spResync = [];
+document.addEventListener('alpine:init', function () {
+    var onResync = spRealtime.onResync;
+    spRealtime.onResync = function (handler) {
+        window.__spResync.push(handler);
+        return onResync(handler);
+    };
+});
+"""
+_FIRE_RESYNC = "topic => window.__spResync.forEach(function (fn) { fn({topic: topic}); })"
+_SET_HIDDEN = "hidden => { window.__spHidden = hidden; document.dispatchEvent(new Event('visibilitychange')); }"
+LIVE_STATE = "/live-state/"
+
+
+def _hide(page: Page) -> None:
+    """Hide the tab until the client lets the connection go, as after 5 minutes away."""
+    page.evaluate(_SET_HIDDEN, True)
+    expect(page.locator("html")).to_have_attribute("data-sp-realtime", "connecting", timeout=5000)
+
+
+def _show(page: Page, key: str, checks: list[str]) -> None:
+    """Show the tab again and wait for the reconnect and the one check that follows it."""
+    with page.expect_response(lambda r: LIVE_STATE in r.url, timeout=10000):
+        page.evaluate(_SET_HIDDEN, False)
+        _open_again(page, key)
+    page.wait_for_timeout(1000)  # a second check, if one were made, would show up by now
+    assert len(checks) == 1, checks
+
+
+def _open_again(page: Page, key: str) -> None:
+    expect(page.locator("html")).to_have_attribute("data-sp-realtime", "online", timeout=15000)
+    page.wait_for_function("t => window.spRealtime.isSubscribed(t)", arg=f"issue:{key}", timeout=15000)
+
+
+def _hideable(page: Page) -> list[str]:
+    page.add_init_script(_HIDEABLE)
+    checks: list[str] = []
+    page.on("request", lambda r: checks.append(r.url) if LIVE_STATE in r.url else None)
+    return checks
+
+
+def test_hidden_then_shown_with_nothing_changed_shows_no_pill(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    page = auth_page
+    checks = _hideable(page)
+    issue = create_issue(api_client, live_project["key"], "Issue nobody touches")
+    _comment(api_client, issue["key"], "A comment from before the page was opened")
+    _open(page, issue["key"])
+    # B's own comment while away is not news either.
+    own = page.context.new_page()
+    _open(own, issue["key"])
+
+    _hide(page)
+    _comment_in_browser(own, "My own comment while the first tab is hidden")
+    own.close()
+    _show(page, issue["key"], checks)
+
+    expect(page.locator(PILL)).to_be_hidden()
+    expect(page.locator(CHANGED)).to_be_hidden()
+    assert "since=" in checks[0] and "lock_version=" in checks[0]
+
+
+def test_a_comment_while_away_shows_the_counted_pill(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    page = auth_page
+    checks = _hideable(page)
+    issue = create_issue(api_client, live_project["key"], "Issue commented on while hidden")
+    _open(page, issue["key"])
+
+    _hide(page)
+    _comment(api_client, issue["key"], "A comment B did not see arrive")
+    _comment(api_client, issue["key"], "And another one")
+    _show(page, issue["key"], checks)
+
+    pill = page.locator(PILL)
+    expect(pill).to_have_text("2 new updates. Show", timeout=5000)
+    expect(page.locator(CHANGED)).to_be_hidden()
+    pill.click()
+    expect(page.locator("#issue-activity")).to_contain_text("And another one", timeout=5000)
+    expect(pill).to_be_hidden()
+
+    # The activity now shows them: the next reconnect finds nothing new.
+    checks.clear()
+    _hide(page)
+    _show(page, issue["key"], checks)
+    expect(pill).to_be_hidden()
+
+
+def test_a_field_change_while_away_shows_the_banner(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    page = auth_page
+    checks = _hideable(page)
+    issue = create_issue(api_client, live_project["key"], "Issue whose status changes while hidden")
+    _open(page, issue["key"])
+
+    _hide(page)
+    _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
+    _show(page, issue["key"], checks)
+
+    expect(page.locator(CHANGED)).to_be_visible(timeout=5000)
+    expect(page.locator(PILL)).to_have_text("1 new update. Show")
+
+
+def test_when_the_check_fails_the_pill_says_there_may_be_updates(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    page = auth_page
+    checks = _hideable(page)
+    page.route("**/live-state/**", lambda route: route.fulfill(status=503, body="unavailable"))
+    issue = create_issue(api_client, live_project["key"], "Issue whose check fails")
+    _open(page, issue["key"])
+
+    _hide(page)
+    _show(page, issue["key"], checks)
+
+    expect(page.locator(PILL)).to_have_text("There may be new updates. Show", timeout=5000)
+    expect(page.locator(CHANGED)).to_be_hidden()
+
+
+def test_resyncs_close_together_make_one_check(auth_page: Page, api_client: httpx.Client, live_project: dict) -> None:
+    """A server resync for the topic runs the same check; several in a row ask once."""
+    page = auth_page
+    checks = _hideable(page)
+    issue = create_issue(api_client, live_project["key"], "Issue resynced twice")
+    _open(page, issue["key"])
+
+    with page.expect_response(lambda r: LIVE_STATE in r.url, timeout=10000):
+        page.evaluate(_FIRE_RESYNC, f"issue:{issue['key']}")
+        page.evaluate(_FIRE_RESYNC, None)
+        page.evaluate(_FIRE_RESYNC, "issue:OTHER-1")  # another topic: not this page's business
+    page.wait_for_timeout(1500)
+    assert len(checks) == 1, checks
+    expect(page.locator(PILL)).to_be_hidden()
+
+
+def test_an_answer_overtaken_by_show_does_not_count_again(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    """Show reloads the activity while a check is under way: its answer is dropped and asked again."""
+    page = auth_page
+    checks = _hideable(page)
+    held: list = []
+    page.route("**/live-state/**", lambda route: held.append(route) if not held else route.continue_())
+    issue = create_issue(api_client, live_project["key"], "Issue shown during a check")
+    _open(page, issue["key"])
+    _comment(api_client, issue["key"], "A comment that arrives live")
+    pill = page.locator(PILL)
+    expect(pill).to_have_text("1 new update. Show", timeout=5000)
+
+    page.evaluate(_FIRE_RESYNC, None)
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    assert held, "the check was not made"
+    pill.click()
+    expect(page.locator("#issue-activity")).to_contain_text("A comment that arrives live", timeout=5000)
+    expect(pill).to_be_hidden()
+
+    with page.expect_response(lambda r: LIVE_STATE in r.url and r.request != held[0].request, timeout=10000):
+        held[0].continue_()
+    page.wait_for_timeout(1000)
+    expect(pill).to_be_hidden()
+    assert len(checks) == 2, checks

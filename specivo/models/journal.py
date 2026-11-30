@@ -188,6 +188,10 @@ ATTACHMENT_DETAIL = "attachment"
 # value the sprint's id and the new value its name at the time.
 SPRINT_DETAIL = "sprint"
 SPRINT_EVENTS = ("started", "completed")
+# ``JournalDetail.property`` values of a change to a field the issue page shows
+# (a standard field, the description, or a custom field). Files, relations,
+# sprint events and the recurring source are history only.
+FIELD_DETAILS = ("attr", "cf", CF_USER, CF_VERSION)
 
 
 class JournalDetail(Base):

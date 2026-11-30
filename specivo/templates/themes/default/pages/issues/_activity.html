@@ -1,4 +1,4 @@
-{# Expects: thread_tree (list of {journal, replies}), lookup_maps, user, issue;
+{# Expects: thread_tree (list of {journal, replies}), lookup_maps, user, issue, newest_journal_id;
    comment_files / editable_comment_ids / comment_limits (specivo.web.comment_files). #}
 {% from "components/macros.html" import avatar %}
 {% from "components/attachments.html" import attachment_tiles, comment_composer %}
@@ -216,6 +216,9 @@
 </div>
 {% endmacro %}
 
+{# The newest entry this feed was rendered with, for the live indicator (live-issue.js):
+   after a reconnect it asks what is newer. Reloading the feed moves it on. #}
+<span hidden data-live-baseline data-journal-id="{{ newest_journal_id or 0 }}"></span>
 {% if thread_tree %}
 <div style="display: flex; flex-direction: column; gap: var(--sp-space-lg);">
   {% for node in thread_tree %}

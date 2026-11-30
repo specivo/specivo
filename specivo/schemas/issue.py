@@ -200,6 +200,23 @@ class IssueUpdateOut(IssueOut):
     journal_id: int | None = None
 
 
+class IssueLiveStateOut(BaseModel):
+    """What changed on an issue since a page showed it (``GET /issues/{ref}/live-state/``).
+
+    Numbers and ids only, never content. ``new_journal_ids`` (at most 100,
+    oldest first) and ``new_journals`` (all of them) are the history entries
+    newer than ``since`` that the caller may read and did not write;
+    ``fields_changed`` says someone else changed a field or the description
+    since then; ``newest_journal_id`` is the newest entry the caller may read.
+    """
+
+    lock_version: int
+    newest_journal_id: int | None
+    new_journal_ids: list[int]
+    new_journals: int
+    fields_changed: bool
+
+
 class IssueListResponse(PaginatedResponse[IssueOut]):
     """Paginated issue list response."""
 

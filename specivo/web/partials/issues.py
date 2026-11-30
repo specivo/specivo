@@ -182,6 +182,7 @@ async def issue_activity_partial(
             "activity_total_pages": window["activity_total_pages"],
             "activity_total": window["activity_total"],
             "activity_per_page_options": window["activity_per_page_options"],
+            "newest_journal_id": window["newest_journal_id"],
         },
     )
 
