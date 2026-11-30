@@ -112,6 +112,8 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://specivo:specivo@localhost:5432/specivo_test
       REDIS_URL: redis://localhost:6379/1
       SECRET_KEY: ci-test-secret-key-minimum-32-bytes-for-hs256
+      # The CI key is public on purpose; the app accepts it only with this flag.
+      ALLOW_INSECURE_SECRET_KEY: "true"
       # Bundle-serving tests fail instead of skipping when the build is missing.
       SPECIVO_REQUIRE_BUNDLES: "1"
     steps:
@@ -199,6 +201,8 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://specivo:specivo@localhost:5432/specivo_test
       REDIS_URL: redis://localhost:6379/1
       SECRET_KEY: ci-test-secret-key-minimum-32-bytes-for-hs256
+      # The CI key is public on purpose; the app accepts it only with this flag.
+      ALLOW_INSECURE_SECRET_KEY: "true"
       DEBUG: "true"
     steps:
       - uses: actions/checkout@v7
