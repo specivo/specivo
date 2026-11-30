@@ -130,6 +130,8 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from specivo.core.request_state import forget_request_state
+
 if TYPE_CHECKING:
     from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
     from mcp.server.lowlevel.server import Server
@@ -724,6 +726,9 @@ class PersistentStreamableHTTPSessionManager(StreamableHTTPSessionManager):
                 logger.info("Created new transport with session ID: %s", _short(new_session_id))
 
             async def run_server(*, task_status: TaskStatus[None] = anyio.TASK_STATUS_IGNORED) -> None:
+                # Started inside the opening request, this task copied its context: drop that
+                # request's state, or the session would keep it alive until it ends.
+                forget_request_state()
                 async with http_transport.connect() as streams:
                     read_stream, write_stream = streams
                     task_status.started()

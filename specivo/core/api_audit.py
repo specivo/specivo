@@ -43,6 +43,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from specivo.core.app_url import base_path
 from specivo.core.config import get_settings
+from specivo.core.request_state import forget_request_state
 
 logger = logging.getLogger(__name__)
 
@@ -495,6 +496,8 @@ async def note_window(app: object, kind: _Kind, identity: str, base: dict[str, A
 
 
 async def _flush_after(window: _Window) -> None:
+    # Created inside the request that opened the window: do not keep that request's state for minutes.
+    forget_request_state()
     try:
         await asyncio.sleep(getattr(sys.modules[__name__], window.kind.seconds_attr))
     except asyncio.CancelledError:

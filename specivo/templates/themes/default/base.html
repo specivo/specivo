@@ -56,17 +56,18 @@
         {% trans %}Powered by{% endtrans %} <a href="https://specivo.io/" target="_blank">Specivo</a>{% if debug %} <span style="color:var(--sp-text-muted);font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);">v{{ app_version }}{% if git_commit %} <span style="opacity:0.6">{{ git_commit }}</span>{% endif %}</span>{% endif %}
         {% if debug and request.state.sql_debug_queries is defined %}
         {% set _sq = request.state.sql_debug_queries %}
-        {% set _sql_ms = _sq | sum(attribute='duration_ms') %}
+        {% set _sql_ms = _sq.total_ms if _sq.total_ms is defined else _sq | sum(attribute='duration_ms') %}
+        {% set _sql_n = _sq.total if _sq.total is defined else _sq | length %}
         <div x-data="{ open: false }" style="display:inline-block;margin-left:var(--sp-space-sm);">
           <button @click="open = true"
-                  style="background:none;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);padding:2px 8px;cursor:pointer;font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);color:{% if _sq|length > 10 %}var(--sp-color-danger){% elif _sq|length > 5 %}var(--sp-color-warning){% else %}var(--sp-text-muted){% endif %};">
-            SQL: {{ _sq|length }} queries · {{ "%.1f"|format(_sql_ms) }}ms
+                  style="background:none;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);padding:2px 8px;cursor:pointer;font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);color:{% if _sql_n > 10 %}var(--sp-color-danger){% elif _sql_n > 5 %}var(--sp-color-warning){% else %}var(--sp-text-muted){% endif %};">
+            SQL: {{ _sql_n }} queries · {{ "%.1f"|format(_sql_ms) }}ms
           </button>
           <div x-show="open" x-cloak @keydown.escape.window="open = false" style="position:fixed;inset:0;z-index:1050;">
             <div class="sp-scrim" @click="open = false"></div>
             <div class="sp-modal" style="max-width:800px;">
               <div class="sp-modal-header">
-                <h2>SQL Debug · {{ _sq|length }} queries · {{ "%.1f"|format(_sql_ms) }}ms</h2>
+                <h2>SQL Debug · {{ _sql_n }} queries · {{ "%.1f"|format(_sql_ms) }}ms</h2>
                 <button class="sp-modal-close" @click="open = false">&times;</button>
               </div>
               <div class="sp-modal-body" style="padding:0;max-height:60vh;overflow-y:auto;">
