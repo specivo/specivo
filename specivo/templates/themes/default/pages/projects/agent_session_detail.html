@@ -188,7 +188,7 @@
 
 {% if is_sub and session.breakdown %}
 <h2 class="sp-as-section-title" id="as-usage">{% trans %}Tokens and cost (breakdown of the session's usage){% endtrans %}</h2>
-<div class="card" data-testid="as-usage-breakdown">
+<div class="card sp-card-pad" data-testid="as-usage-breakdown">
   <div class="sp-info-row"><span class="sp-info-label">{% trans %}Tokens{% endtrans %}</span><span class="sp-info-value" title="{{ session.breakdown.tokens }}">{{ session.breakdown.tokens_short }}</span></div>
   {% if session.breakdown.spend %}<div class="sp-info-row"><span class="sp-info-label">{% trans %}Cost{% endtrans %}</span><span class="sp-info-value" data-testid="as-breakdown-spend">{{ session.breakdown.spend }}</span></div>{% endif %}
   {% if session.breakdown.api_equivalent %}<div class="sp-info-row"><span class="sp-info-label">{% trans %}API-equivalent value{% endtrans %}</span><span class="sp-info-value" data-testid="as-breakdown-api">{{ session.breakdown.api_equivalent }}</span></div>{% endif %}
