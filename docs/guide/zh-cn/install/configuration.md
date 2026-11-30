@@ -104,8 +104,8 @@ python3 -c "import secrets; print(secrets.token_urlsafe(32))"
     SQL
     ```
 
-    先把新值写入 `.env`，并用 `docker compose up -d db` 重建数据库容器，再运行这条命令，最后再次 `docker compose up -d`。`psql` 通过容器的本地套接字登录，所以不需要旧密码。
-- **数据目录已存在，密码未知。** 当 `make configure` 在数据目录中发现已有数据库，而 `.env` 中又没有强的 `POSTGRES_PASSWORD` 时，它不会写入密码（新密码与数据库对不上），并提示你自行设置。弱密码或已公开的密码（例如早期版本的 `specivo`）只有在你确认后才会保留；没有终端的运行会报错并停止。
+    先把新值写入 `.env`，并用 `docker compose up -d --wait db` 重建数据库容器，再运行这条命令，最后再次 `docker compose up -d`。`psql` 通过容器的本地套接字登录，所以不需要旧密码。
+- **数据目录已存在，密码未知。** 当 `make configure` 在数据目录中发现已有数据库，而 `.env` 中又没有强的 `POSTGRES_PASSWORD` 时，它不会写入密码（新密码与数据库对不上），并提示你自行设置。弱密码或已公开的密码（例如早期版本的 `specivo`）只有在你确认后才会保留（在你更换它之前 Specivo 不会启动）；没有终端的运行会报错并停止。
 
 !!! warning "检查注册模式"
     同时检查 `REGISTRATION_MODE`。设为 `open` 时，任何能访问该 URL 的人都可以创建账户。私有部署应改用封闭模式，通过邀请添加成员。

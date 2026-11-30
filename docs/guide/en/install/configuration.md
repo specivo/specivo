@@ -137,12 +137,13 @@ own database or cache server see [External database and Redis](#external-databas
     ```
 
     Run it after you put the new value in `.env` and recreated the database container with
-    `docker compose up -d db`, then `docker compose up -d` again. `psql` signs in over the
+    `docker compose up -d --wait db`, then `docker compose up -d` again. `psql` signs in over the
     container's local socket, so the old password is not needed.
 - **Existing data directory, unknown password.** When `make configure` finds a database in the data
   directory and no strong `POSTGRES_PASSWORD` in `.env`, it writes none (a new one would not match)
   and tells you to set it. A weak or published one, such as the `specivo` of earlier releases, is kept
-  only after you confirm, and a run without a terminal stops with an error.
+  only after you confirm (and Specivo will not start with it until you rotate it), and a run without a
+  terminal stops with an error.
 
 !!! warning "Review registration"
     Also review `REGISTRATION_MODE`. With `open`, anyone who can reach the URL can create an

@@ -205,11 +205,12 @@ ROTATE_POSTGRES_STEPS = f"""
     1. Put a generated POSTGRES_PASSWORD in .env (replace the old line):
          printf 'POSTGRES_PASSWORD=%s\\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
     2. Start only the database and change the password inside it:
-         docker compose up -d db
+         docker compose up -d --wait db
          {_PSQL_LINE}
          ALTER USER :"role" PASSWORD :'pw';
          SQL
     3. docker compose up -d
+  Specivo refuses to start with a weak password for the bundled database.
   The full steps are in 'Upgrading to 0.16.0' in the upgrade guide.
 """
 

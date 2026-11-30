@@ -167,7 +167,7 @@ Docker Compose 不再内置 `SECRET_KEY`，并且只从 `.env` 读取设置；`.
 
 只使用字母、数字和 `-._~`，因为它们会不经编码直接放进 URL。下面的命令会生成这样的值，并且写入时不显示出来。
 
-PostgreSQL 只在首次创建数据目录时应用 `POSTGRES_PASSWORD`。你的数据库已经存在，密码是 `specivo`，所以在 `.env` 中写一个新值本身不起作用：要在数据库内部同时修改密码（下面 Valkey 步骤中的第 5 步会做这件事），或者把 `specivo` 明确写入 `.env` 来保留它。全新安装的数据目录是空的，`make configure` 会生成两个密码。Valkey 每次启动都会读取密码，所以以后更换 `VALKEY_PASSWORD` 只需重启。
+PostgreSQL 只在首次创建数据目录时应用 `POSTGRES_PASSWORD`。你的数据库已经存在，密码是 `specivo`，所以在 `.env` 中写一个新值本身不起作用：要在数据库内部同时修改密码（下面 Valkey 步骤中的第 5 步会做这件事）。内置数据库使用 `specivo` 作为密码时，Specivo 会拒绝启动，所以它不能保留。全新安装的数据目录是空的，`make configure` 会生成两个密码。Valkey 每次启动都会读取密码，所以以后更换 `VALKEY_PASSWORD` 只需重启。
 
 在 `DATABASE_URL` 或 `REDIS_URL` 中指定的自有数据库或缓存服务器不受影响：这些 URL 优先于内置的默认值。如果 `.env` 为自己的数据库设置了 `DATABASE_URL`，就不需要 `POSTGRES_PASSWORD`。只要 `valkey` 服务还在 `docker-compose.yml` 里，`VALKEY_PASSWORD` 仍然是必需的；可以设成任何生成的值，或者删除这个服务。
 
@@ -209,19 +209,13 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
         printf 'VALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
         ```
 
-    - **`POSTGRES_PASSWORD`**，针对内置数据库。要么保留数据库现在的密码，要么更换它。如果已有 `POSTGRES_PASSWORD=specivo` 这一行，就修改它（同名的两行是错误的），然后选用下面之一：
+    - **`POSTGRES_PASSWORD`**，针对内置数据库。如果已有 `POSTGRES_PASSWORD=specivo` 这一行，就删除它（同名的两行是错误的），然后追加一个生成的密码。第 5 步会在数据库内部更换它：
 
         ```bash
-        # 保留数据库现在的密码（这是公开的值；只有在主机上没有其他人能访问 db 容器时才可以接受）
-        printf 'POSTGRES_PASSWORD=specivo\n' >> .env
-        ```
-
-        ```bash
-        # 或者设置一个生成的密码；第 5 步会在数据库内部更换它
         printf 'POSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
         ```
 
-      如果 `DATABASE_URL` 指向你自己的数据库，则两者都不需要。
+      如果 `DATABASE_URL` 指向你自己的数据库，则不需要它。
     - **`KILL_TOKEN`。** 如果设置了它，必须通过新的检查（见上文）；否则请删除它。
 
     既然已经打开了 `.env`，请顺便完成 [`SECRET_KEY` 现在放在 `.env` 中](#secret_key-now-lives-in-env)里的 `SECRET_KEY` 和 `.env.local` 的改动。然后检查 Compose 是否接受这个文件：
@@ -241,16 +235,16 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会被
 
 5. **启动新的服务栈**。如果要关闭第 7 步所说的撤销窗口，请等到距第 1 步已过去 `ACCESS_TOKEN_EXPIRE_MINUTES` 分钟（默认 15 分钟）。
 
-    如果你在第 3 步为内置数据库选择了新的 `POSTGRES_PASSWORD`，请先在数据库内部更换密码。只启动数据库，然后用容器自己的环境变量设置密码（密码不出现在任何命令行上，也不进入 shell 历史）：
+    如果你在第 3 步为内置数据库设置了新的 `POSTGRES_PASSWORD`，请先在数据库内部更换密码。只启动数据库并等它变为健康状态（`--wait`），然后用容器自己的环境变量设置密码（密码不出现在任何命令行上，也不进入 shell 历史）：
 
     ```bash
-    docker compose up -d db
+    docker compose up -d --wait db
     docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"' <<'SQL'
     ALTER USER :"role" PASSWORD :'pw';
     SQL
     ```
 
-    它会输出 `ALTER ROLE`。如果你保留了 `specivo`，或者使用自己的数据库，就跳过这一步。容器内的 `psql` 通过本地套接字登录，不需要密码，所以即使旧密码与 `.env` 中的不同，这条命令也能执行。
+    它会输出 `ALTER ROLE`。如果使用自己的数据库，就跳过这一步。容器内的 `psql` 通过本地套接字登录，不需要密码，所以即使旧密码与 `.env` 中的不同，这条命令也能执行。
 
     然后启动全部服务。`--remove-orphans` 还会删除仍然存在的 `redis` 容器，例如你跳过了第 2 步时：
 

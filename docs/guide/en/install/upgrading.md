@@ -246,8 +246,8 @@ below generate such values and write them without showing them.
 
 PostgreSQL applies `POSTGRES_PASSWORD` only when it first creates its data directory. Your database
 already exists with the password `specivo`, so a new value in `.env` does nothing by itself: change the
-password inside the database too (step 5 of the Valkey steps below does that), or keep `specivo` by
-writing it into `.env` explicitly. A new install has an empty data directory, and `make configure`
+password inside the database too (step 5 of the Valkey steps below does that). Specivo refuses to start
+with `specivo` as the password of the bundled database, so it cannot stay. A new install has an empty data directory, and `make configure`
 generates both passwords. Valkey takes its password at every start, so changing `VALKEY_PASSWORD`
 later needs only a restart.
 
@@ -315,22 +315,15 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
         printf 'VALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
         ```
 
-    - **`POSTGRES_PASSWORD`**, for the bundled database. Either keep the password the database has,
-      or change it. Change the existing `POSTGRES_PASSWORD=specivo` line if there is one (two lines
-      with the same name are a mistake), and use one of these:
+    - **`POSTGRES_PASSWORD`**, for the bundled database. Delete the existing
+      `POSTGRES_PASSWORD=specivo` line if there is one (two lines with the same name are a
+      mistake), then append a generated one. Step 5 changes it inside the database:
 
         ```bash
-        # Keep the password the database has now (a public value; fine only when nothing else on
-        # the host can reach the db container)
-        printf 'POSTGRES_PASSWORD=specivo\n' >> .env
-        ```
-
-        ```bash
-        # Or set a generated one; step 5 changes it inside the database
         printf 'POSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
         ```
 
-      With `DATABASE_URL` pointing at your own database you need neither.
+      With `DATABASE_URL` pointing at your own database you do not need it.
     - **`KILL_TOKEN`.** If you set one, it must pass the new check (see above); otherwise remove it.
 
     Do the `SECRET_KEY` and `.env.local` change in
@@ -357,18 +350,19 @@ Run these commands in the directory that holds `docker-compose.yml` and `.env`, 
 5. **Start the new stack.** To close the revocation window described in step 7, wait until
    `ACCESS_TOKEN_EXPIRE_MINUTES` minutes (default 15) have passed since step 1.
 
-    If you chose a new `POSTGRES_PASSWORD` in step 3 for the bundled database, change it inside the
-    database first. Start only the database, then set the password from the container's own
-    environment (the password is on no command line and not in your shell history):
+    If you set a new `POSTGRES_PASSWORD` in step 3 for the bundled database, change it inside the
+    database first. Start only the database and wait until it is healthy (`--wait`), then set the
+    password from the container's own environment (the password is on no command line and not in
+    your shell history):
 
     ```bash
-    docker compose up -d db
+    docker compose up -d --wait db
     docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v "role=$POSTGRES_USER" -v "pw=$POSTGRES_PASSWORD"' <<'SQL'
     ALTER USER :"role" PASSWORD :'pw';
     SQL
     ```
 
-    It prints `ALTER ROLE`. Skip this when you kept `specivo`, or use your own database. The `psql`
+    It prints `ALTER ROLE`. Skip this when you use your own database. The `psql`
     inside the container signs in over the local socket, which needs no password, so this works even
     though the old password is not the one in `.env`.
 
