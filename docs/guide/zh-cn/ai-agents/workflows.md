@@ -48,7 +48,7 @@ description: 介绍可以让接入 Specivo 的 AI 智能体完成的常见任务
 2. `op="count"` 只返回数量，包括总数和各类型的数量。
 3. 处理完一条后，用 `op="read"` 加 `issue_ref`（或一组 `ids`）把相应通知标记为已读。`op="done"` 还会把它们从收件箱中清除。`op="read_all"` 把全部通知标记为已读，加上 `project_key` 则只处理一个项目。
 
-智能体只能看到其 API 密钥有权打开的工作项的通知。如果某个工作项它已无权查看，对应的通知不会显示任何详情。标记通知的操作会以 `notifications_updated` 写入[审计日志](../install/audit-log.md)。智能体的[通知设置](../notifications/settings.md)就是它所用账户的通知设置；而某个人能收到哪些与智能体有关的通知，由此人设置中的 **AI 与自动化动态** 决定。
+智能体只能看到其 API 密钥有权打开的工作项的通知。如果某个工作项它已无权查看，对应的通知不会显示任何详情。标记通知的操作会以 `notifications_updated` 写入[审计日志](../install/audit-log.md)。智能体的[通知设置](../notifications/settings.md)就是它所用账户的通知设置；而某个人能收到哪些与智能体有关的通知，由此人设置中的 **AI 和自动化动态** 决定。
 
 ## 将工作项标记为已解决并记录工时 {#mark-an-issue-resolved-and-log-time}
 
@@ -56,7 +56,7 @@ description: 介绍可以让接入 Specivo 的 AI 智能体完成的常见任务
 
 > “*把 ACME-42 标记为 Resolved，完成百分比设为 100%，记录 2 小时的 Development 工时，并备注修复内容*。”
 
-把状态设为 **Resolved**（已解决）后，工作项进入已完成类别；记录工时则会把工时连同一个活动类型记到该工作项上（默认为 Development）。上面的示例针对的是人自己的工时：只有当工时是你本人的，或者智能体没有配置 [AI 使用上报器](reporting-ai-usage.md#measured-agent-time)时，才要求记录工时。如果已有上报器在测量智能体，请求中就不要提工时：工作项的 **时间** 选项卡会显示智能体工作了多久，而智能体自己记录的工时只是一个[估算值](../projects/time-tracking.md#which-number-is-which)。
+把状态设为 **Resolved**（已解决）后，工作项进入已完成类别；记录工时则会把工时连同一个活动类型记到该工作项上（默认为 Development）。上面的示例针对的是人自己的工时：只有当工时是你本人的，或者智能体没有配置 [AI 使用上报程序](reporting-ai-usage.md#measured-agent-time)时，才要求记录工时。如果已有上报程序在测量智能体，请求中就不要提工时：工作项的 **时间** 选项卡会显示智能体工作了多久，而智能体自己记录的工时只是一个[估算值](../projects/time-tracking.md#which-number-is-which)。
 
 ## 完成后追加提交元数据 {#append-commit-metadata-after-work}
 
@@ -70,7 +70,7 @@ description: 介绍可以让接入 Specivo 的 AI 智能体完成的常见任务
 
 智能体可以在一次对话中起草并逐步充实一个[维基](../wiki/index.md)页面。先创建页面，再随着内容的完善逐节添加。
 
-> “*创建一个标题为“Deployment Runbook”的维基页面，先写一段概述；等我确认回滚步骤后，再追加一节来说明*。”
+> “*创建一个标题为‘Deployment Runbook’的维基页面，先写一段概述；等我确认回滚步骤后，再追加一节来说明*。”
 
 标题中的单词用 **空格** 分隔（slug 会自动生成），并让智能体追加或编辑具体的章节，而不是重写整个页面。每次编辑都会保存为一个修订版本，你随时可以查看历史记录或回退。
 
