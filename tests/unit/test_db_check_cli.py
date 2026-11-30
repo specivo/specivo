@@ -104,3 +104,19 @@ def test_invalid_url_exits_two_without_echoing_it(monkeypatch, caplog):
 @pytest.mark.parametrize("scheme", ["postgresql", "postgres", "postgresql+psycopg", "postgresql+psycopg2"])
 def test_any_postgresql_driver_is_checked_through_asyncpg(scheme: str):
     assert db_check._async_url(f"{scheme}://a:b@h:1/d") == "postgresql+asyncpg://a:b@h:1/d"
+
+
+def test_libpq_sslmode_is_checked_as_the_app_connects():
+    assert (
+        db_check._async_url("postgresql://a:b@h:1/d?sslmode=verify-full")
+        == "postgresql+asyncpg://a:b@h:1/d?ssl=verify-full"
+    )
+
+
+def test_a_tls_file_option_in_the_url_exits_two_and_names_the_variable(monkeypatch, caplog):
+    monkeypatch.setattr(db_check, "check", _fake_check(_report(), []))
+    with caplog.at_level(logging.INFO, logger="specivo.db_check"):
+        code = db_check.main(["--database-url", "postgresql://u:s3cret@h:5432/d?sslrootcert=/ca.pem"])
+    assert code == db_check.EXIT_NO_CONNECTION
+    assert "PGSSLROOTCERT" in caplog.text
+    assert "s3cret" not in caplog.text

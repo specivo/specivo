@@ -9,6 +9,8 @@ from importlib.metadata import version as _pkg_version
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from specivo.core.postgres_support import GUIDE_DATABASE_TLS_URL
+
 
 def _default_available_languages() -> list[str]:
     """Default factory for ``available_languages``.
@@ -180,6 +182,64 @@ def _hosts_and_passwords(setting: str, url: str) -> tuple[list[str], list[str]]:
 
         named = re.search(r"(?:@|host=|,)\s*(db|valkey)(?=[:,/?&#\s]|$)", url, re.IGNORECASE)
         return ([named.group(1).lower()], [""]) if named else ([], [""])
+
+
+# libpq's TLS file options. asyncpg does not take them as connection arguments (a URL
+# that holds one fails with "unexpected keyword argument"); it reads the files from
+# these environment variables instead.
+_LIBPQ_SSL_FILE_OPTIONS = {
+    "sslrootcert": "PGSSLROOTCERT",
+    "sslcert": "PGSSLCERT",
+    "sslkey": "PGSSLKEY",
+    "sslcrl": "PGSSLCRL",
+}
+
+
+class DatabaseUrlError(ValueError):
+    """A DATABASE_URL Specivo refuses. The message never holds the URL (it has the password)."""
+
+
+def normalize_database_url(url: str) -> str:
+    """``url`` as Specivo connects with it: through asyncpg, with libpq's TLS mode spelled the asyncpg way.
+
+    - Any PostgreSQL URL (``postgresql://``, ``postgres://``, ``postgresql+psycopg://``)
+      gets the asyncpg driver, since Specivo runs only on asyncpg. Managed services
+      hand out ``postgresql://`` URLs.
+    - libpq's ``sslmode=`` becomes asyncpg's ``ssl=`` (the same mode names:
+      ``disable`` ... ``verify-full``).
+    - libpq's TLS file options (``sslrootcert`` and the like) are refused with the
+      environment variable to set instead, rather than failing later at connect time.
+
+    Anything else (another backend, a URL that does not parse) comes back unchanged, so
+    the error the driver gives stays the one the user sees.
+    """
+    from sqlalchemy.engine import make_url
+
+    try:
+        parsed = make_url(url)
+    except Exception:  # noqa: BLE001 - an unparsable URL is reported where it is used
+        return url
+    backend = parsed.drivername.split("+", 1)[0]
+    if backend not in ("postgresql", "postgres"):
+        return url
+    changed = parsed.drivername != "postgresql+asyncpg"
+    query = dict(parsed.query)
+    for option, variable in _LIBPQ_SSL_FILE_OPTIONS.items():
+        if option in query:
+            raise DatabaseUrlError(
+                f"DATABASE_URL holds {option}=, which the database driver does not read from the URL. "
+                f"Remove it and set {variable} to the file's path in the containers' environment (.env) "
+                f"instead. See {GUIDE_DATABASE_TLS_URL}"
+            )
+    if "sslmode" in query:
+        mode = query.pop("sslmode")
+        if isinstance(mode, tuple) or ("ssl" in query and query["ssl"] != mode):
+            raise DatabaseUrlError("DATABASE_URL sets the TLS mode more than once (sslmode= and ssl=). Keep one.")
+        query["ssl"] = mode
+        changed = True
+    if not changed:
+        return url
+    return parsed.set(drivername="postgresql+asyncpg", query=query).render_as_string(hide_password=False)
 
 
 def is_weak_service_password(value: str) -> bool:
@@ -540,6 +600,11 @@ class Settings(BaseSettings):
         if self.sso_idp_recheck_minutes is not None:
             return self.sso_idp_recheck_minutes
         return self.access_token_expire_minutes
+
+    @field_validator("database_url")
+    @classmethod
+    def database_url_for_asyncpg(cls, v: str) -> str:
+        return normalize_database_url(v)
 
     @field_validator("smtp_message_id_domain")
     @classmethod

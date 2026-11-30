@@ -65,6 +65,50 @@ def ask_password(prompt: str, min_length: int = 8) -> str:
         return pw
 
 
+# docker-compose.override.yml, which Compose reads next to docker-compose.yml. A bundled
+# service with a profile nobody turns on is not started, so with your own database or
+# cache server the empty bundled one does not run (or restart-loop) beside it.
+OVERRIDE_NAME = "docker-compose.override.yml"
+_OVERRIDE_MARKER = "# Written by scripts/configure.py"
+BUNDLED_SERVICE_PROFILES = {"db": "bundled-db", "valkey": "bundled-valkey"}
+
+
+def override_for(services: list[str]) -> str:
+    """The override that turns the bundled *services* off."""
+    lines = [
+        _OVERRIDE_MARKER + ": Specivo uses your own server for these, so the bundled ones do not start.",
+        "# To use the bundled ones again, remove this file (or the service's lines).",
+        "services:",
+    ]
+    for service in services:
+        lines += [f"  {service}:", f"    profiles: [{BUNDLED_SERVICE_PROFILES[service]}]"]
+    return "\n".join(lines) + "\n"
+
+
+def write_service_override(project_root: Path, services: list[str]) -> str:
+    """Turn the unused bundled *services* off in docker-compose.override.yml; return what was done.
+
+    A file this script wrote is replaced (or removed when nothing is to be turned off).
+    Someone else's file is never touched: the lines to add are returned instead.
+    """
+    path = project_root / OVERRIDE_NAME
+    ours = path.exists() and path.read_text(encoding="utf-8").startswith(_OVERRIDE_MARKER)
+    if path.exists() and not ours:
+        if not services:
+            return ""
+        return (
+            f"{OVERRIDE_NAME} already exists and was left as it is. So that the bundled "
+            f"{' and '.join(services)} do not start, add:\n\n{override_for(services)}"
+        )
+    if not services:
+        if ours:
+            path.unlink()
+            return f"Removed {path}: the bundled services start again."
+        return ""
+    path.write_text(override_for(services), encoding="utf-8")
+    return f"Written: {path} (the bundled {' and '.join(services)} will not start)"
+
+
 def write_private(path: Path, content: str) -> None:
     """Write *content* to *path* so that only its owner can read it.
 
@@ -447,6 +491,10 @@ CORS_ORIGINS={cors_origins}
 
     write_private(env_path, env_content.strip() + "\n")
     print(f"\n  Written: {env_path}")
+    unused = [name for name, bundled in (("db", use_bundled_db), ("valkey", use_bundled_valkey)) if not bundled]
+    override_note = write_service_override(PROJECT_ROOT, unused)
+    if override_note:
+        print("  " + override_note.replace("\n", "\n  "))
 
     print(f"  SECRET_KEY     : {'kept the one already in use' if kept_secret_key else 'generated'}")
     if use_bundled_db:

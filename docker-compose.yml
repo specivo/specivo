@@ -144,6 +144,9 @@ services:
     restart: unless-stopped
 
   db:
+    # With your own database (DATABASE_URL), turn this service off in
+    # docker-compose.override.yml (profiles: [bundled-db]); see "External database
+    # and Redis" in the configuration guide.
     # SPECIVO_PG_IMAGE picks the PostgreSQL major (pgvector/pgvector:pg18 or :pg19).
     # Each major keeps its files in its own subdirectory of the data directory
     # (postgresql/18/docker, postgresql/19/docker). Do not change it by hand on an

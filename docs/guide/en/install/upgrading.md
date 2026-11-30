@@ -81,7 +81,8 @@ current and the previous one, and a major is dropped only in a release whose not
 
 This section is about the **bundled** database (the `db` service). With your
 [own database](configuration.md#external-database-and-redis), upgrade it with your provider's
-tools, then rebuild the search index as described under "Run the upgrade" below.
+tools, then check it and rebuild the search index once, as described in
+[Upgrading an external database](configuration.md#upgrading-an-external-database).
 
 ### Why a script
 

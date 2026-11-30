@@ -4,7 +4,7 @@
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
        install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
-       build bundle frontend-build frontend-watch smoke-pg-upgrade \
+       build bundle frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
 # Load environment from .env (if it exists). The shell environment overrides it.
@@ -296,6 +296,13 @@ test-db-reset:
 smoke-pg-upgrade:
 	docker build -t specivo/specivo:pg-upgrade-smoke .
 	SPECIVO_VERSION=pg-upgrade-smoke tests/compose/pg_upgrade_smoke.sh
+
+# Compose smoke test of an external database: a PostgreSQL in its own compose project, TLS
+# only, a role that is not a superuser, the bundled db turned off. EXT_PG_IMAGE picks the
+# major (default pgvector/pgvector:pg18). Publishes SMOKE_PORT (9948).
+smoke-external-db:
+	docker build -t specivo/specivo:extdb-smoke .
+	SPECIVO_VERSION=extdb-smoke tests/compose/external_db_smoke.sh
 
 # CI: start test DB, run tests, stop DB
 test-ci:

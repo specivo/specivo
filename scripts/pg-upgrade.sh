@@ -78,7 +78,15 @@ $1
 "*) return 0 ;; esac
     return 1
 }
-has_service db || die "this compose project has no bundled db service; with your own database, upgrade it with its own tools."
+EXTERNAL_GUIDE_URL="https://specivo.io/docs/specivo/install/configuration/#upgrading-an-external-database"
+has_service db || die "this compose project has no bundled db service; with your own database, upgrade it with its own tools. See $EXTERNAL_GUIDE_URL"
+# A DATABASE_URL of your own (in the shell or .env) means the bundled db, even if
+# it is still defined, is not the database Specivo uses.
+db_url="${DATABASE_URL:-$(sed -n 's/^[[:space:]]*DATABASE_URL=//p' .env | tail -n 1 | tr -d "\"'")}"
+case "$db_url" in
+    "" | *@db:* | *@db/*) ;;
+    *) die "DATABASE_URL names your own database, not the bundled db, so there is nothing here to upgrade. Upgrade it with its own tools. See $EXTERNAL_GUIDE_URL" ;;
+esac
 
 project="$(dc config | sed -n 's/^name: //p' | head -n 1)"
 [ -n "$project" ] || die "could not read the compose project name"

@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = [
     pytest.mark.unit,
@@ -256,6 +257,34 @@ def test_external_database_and_valkey_write_their_urls_and_no_postgres_password(
     assert values["REDIS_URL"] == answers["REDIS_URL"]
     assert "POSTGRES_PASSWORD" not in values
     assert "VALKEY_PASSWORD" in values  # the bundled service stays in the compose file and needs one
+    override = yaml.safe_load((tmp_path / configure.OVERRIDE_NAME).read_text())
+    assert override == {"services": {"db": {"profiles": ["bundled-db"]}, "valkey": {"profiles": ["bundled-valkey"]}}}
+
+
+def test_bundled_services_get_no_override(configure, tmp_path):
+    configure.main()
+    assert not (tmp_path / configure.OVERRIDE_NAME).exists()
+
+
+def test_override_follows_the_answers_on_a_rerun(configure, tmp_path):
+    path = tmp_path / configure.OVERRIDE_NAME
+    assert configure.write_service_override(tmp_path, ["db"]).startswith("Written")
+    assert yaml.safe_load(path.read_text()) == {"services": {"db": {"profiles": ["bundled-db"]}}}
+    configure.write_service_override(tmp_path, ["db", "valkey"])
+    assert set(yaml.safe_load(path.read_text())["services"]) == {"db", "valkey"}
+    assert configure.write_service_override(tmp_path, []).startswith("Removed")
+    assert not path.exists()
+
+
+def test_someone_elses_override_is_never_changed(configure, tmp_path):
+    path = tmp_path / configure.OVERRIDE_NAME
+    path.write_text("services:\n  api:\n    environment:\n      FOO: bar\n")
+    before = path.read_text()
+    note = configure.write_service_override(tmp_path, ["db"])
+    assert path.read_text() == before
+    assert "profiles: [bundled-db]" in note
+    assert configure.write_service_override(tmp_path, []) == ""
+    assert path.read_text() == before
 
 
 def test_passwords_are_never_printed(configure, tmp_path, capsys):
