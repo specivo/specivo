@@ -268,7 +268,8 @@ PostgreSQL 18.4, pgvector 0.8.1 (role specivo)
 Database check passed.
 ```
 
-It **stops the start** (the container exits, and the log says why and how to fix it) when:
+It **stops the start** when Specivo cannot use the database: the container exits, the log says why
+and how to fix it, and Docker restarts the container until the database is fixed. That happens when:
 
 - the server is older than PostgreSQL 15;
 - one of the extensions Specivo needs, `vector` (pgvector **0.8** or later), `pg_trgm`,
@@ -283,15 +284,17 @@ It **stops the start** (the container exits, and the log says why and how to fix
 It **warns and starts** on PostgreSQL 15 to 17 and on a major newer than 19: those are not tested.
 
 **Administration → Admin Dashboard** shows the PostgreSQL and pgvector versions in its
-**Database** card, with the same warnings.
+**Database** card, with the same warnings. The card shows the installed pgvector only.
 
 To check a database before you switch to it, for example a new external one, run the check
 against its URL. The exit code is 0 when Specivo can use the database (warnings included), 1 when
-it cannot, and 2 when the check cannot connect:
+it cannot, and 2 when the check cannot run (an invalid URL, or no connection). To keep the
+password out of your shell history and the process list, read the URL into a variable first:
 
 ```bash
-docker compose exec api python -m specivo.cli.db_check \
-  --database-url 'postgresql://user:pass@db.example.com:5432/specivo'
+read -rs NEW_DATABASE_URL     # paste postgresql://user:pass@db.example.com:5432/specivo
+docker compose exec -e NEW_DATABASE_URL="$NEW_DATABASE_URL" api \
+  sh -c 'python -m specivo.cli.db_check --database-url "$NEW_DATABASE_URL"'
 ```
 
 Without `--database-url` it checks `DATABASE_URL`.

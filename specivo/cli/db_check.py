@@ -8,7 +8,7 @@ Usage:
     python -m specivo.cli.db_check --database-url postgresql://user:pass@host/db
 
 Exit codes: 0 the database can be used (warnings included), 1 it cannot,
-2 no connection.
+2 the check could not run (invalid URL, no connection).
 """
 
 from __future__ import annotations
@@ -32,9 +32,9 @@ EXIT_NO_CONNECTION = 2
 
 
 def _async_url(url: str) -> str:
-    """Accept the plain ``postgresql://`` form too; the check runs on asyncpg."""
+    """Any ``postgresql[+driver]://`` URL, as an asyncpg one: the check runs on asyncpg."""
     parsed = make_url(url)
-    if parsed.drivername in ("postgresql", "postgres"):
+    if parsed.get_backend_name() in ("postgresql", "postgres"):
         parsed = parsed.set(drivername="postgresql+asyncpg")
     return parsed.render_as_string(hide_password=False)
 
@@ -55,12 +55,14 @@ async def check(url: str) -> PreflightReport:
 
 def report_lines(report: PreflightReport) -> list[tuple[int, str]]:
     """The log lines for *report*: (level, text)."""
+    if report.pgvector_version:
+        pgvector = f"pgvector {report.pgvector_version}"
+    elif report.pgvector_available_version:
+        pgvector = f"pgvector {report.pgvector_available_version} available, not installed"
+    else:
+        pgvector = "pgvector not available"
     lines: list[tuple[int, str]] = [
-        (
-            logging.INFO,
-            f"PostgreSQL {report.pg_version}, pgvector {report.pgvector_version or 'not available'}"
-            f" (role {report.facts.role})",
-        )
+        (logging.INFO, f"PostgreSQL {report.pg_version}, {pgvector} (role {report.facts.role})")
     ]
     lines += [(logging.WARNING, f"WARNING: {f.message}") for f in report.warnings]
     lines += [(logging.ERROR, f"ERROR: {f.message}") for f in report.errors]
@@ -85,16 +87,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
 
     if args.database_url:
-        url = _async_url(args.database_url)
+        raw = args.database_url
     else:
         from specivo.core.config import get_settings
 
-        url = _async_url(get_settings().database_url)
+        raw = get_settings().database_url
+    try:
+        url = _async_url(raw)
+    except Exception:  # noqa: BLE001 - never echo the URL: it holds the password
+        logger.error("ERROR: the database URL is not valid.")
+        return EXIT_NO_CONNECTION
 
     logger.info("Checking the database at %s...", _safe(url))
     try:
         report = asyncio.run(check(url))
-    except Exception as exc:  # noqa: BLE001 - connection refused, bad password, unknown database...
+    except Exception as exc:  # noqa: BLE001 - no connection, bad password, unknown database, or a failed query
         logger.error("ERROR: cannot check the database: %s", exc)
         return EXIT_NO_CONNECTION
 

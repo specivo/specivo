@@ -191,3 +191,35 @@ def test_messages_are_translated(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(mod, "_", lambda s: "[th] " + s)
     report = evaluate(replace(_facts(), server_version="20.0", server_version_num=200000))
     assert report.warnings[0].message.startswith("[th] PostgreSQL 20.0")
+
+
+class _DriverError(Exception):
+    def __init__(self, message: str, sqlstate: str, hint: str | None = None):
+        super().__init__(message)
+        self.sqlstate = sqlstate
+        self.hint = hint
+
+
+def _dbapi_error(message: str, sqlstate: str, hint: str | None = None):
+    from sqlalchemy.exc import DBAPIError
+
+    orig = Exception(f"<class 'asyncpg.exceptions.Whatever'>: {message}")
+    orig.__cause__ = _DriverError(message, sqlstate, hint)
+    return DBAPIError("CREATE EXTENSION", None, orig)
+
+
+def test_server_error_keeps_the_hint():
+    from specivo.services.db_preflight import _server_error
+
+    exc = _dbapi_error('permission denied to create extension "vector"', "42501", "Must be superuser to create it.")
+    assert _server_error(exc) == (
+        "42501",
+        'permission denied to create extension "vector". Must be superuser to create it.',
+    )
+
+
+def test_server_error_with_an_empty_message_falls_back_to_the_sqlstate():
+    from specivo.services.db_preflight import _server_error
+
+    exc = _dbapi_error("", "42501")
+    assert _server_error(exc) == ("42501", "42501")

@@ -41,10 +41,10 @@ def fresh_database():
     """A new, empty database and a login role that owns nothing; dropped afterwards."""
     suffix = secrets.token_hex(4)
     role, password, database = f"preflight_role_{suffix}", secrets.token_hex(12), f"preflight_db_{suffix}"
-    asyncio.run(_admin(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'"))
-    asyncio.run(_admin(f"CREATE DATABASE {database}"))
     url = _admin_url().set(username=role, password=password, database=database)
     try:
+        asyncio.run(_admin(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'"))
+        asyncio.run(_admin(f"CREATE DATABASE {database}"))
         yield role, database, url.render_as_string(hide_password=False)
     finally:
         asyncio.run(_admin(f"DROP DATABASE IF EXISTS {database} WITH (FORCE)"))
@@ -79,7 +79,8 @@ def test_database_owner_can_create_the_trusted_extensions(fresh_database):
 
     refused = {f.params["extension"] for f in report.errors}
     assert refused == (set() if vector_trusted else {"vector"})
-    assert report.pgvector_version is not None
+    assert report.pgvector_version is None
+    assert report.pgvector_available_version is not None
     assert asyncio.run(_admin("SELECT extname FROM pg_extension ORDER BY 1", database)) == [("plpgsql",)]
 
 

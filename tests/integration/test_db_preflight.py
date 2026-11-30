@@ -39,3 +39,37 @@ async def test_admin_dashboard_shows_the_database_versions(admin_client: AsyncCl
     assert 'data-testid="admin-database-card"' in resp.text
     assert f"PostgreSQL {version}" in resp.text
     assert f"pgvector {pgvector}" in resp.text
+
+
+async def test_dashboard_says_so_when_the_check_cannot_run(admin_client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.exc import DBAPIError
+
+    import specivo.web.pages.admin as admin_pages
+
+    async def broken(conn, **kwargs):
+        raise DBAPIError("SELECT", None, Exception("could not open extension control file"))
+
+    monkeypatch.setattr(admin_pages, "run_preflight", broken)
+
+    resp = await admin_client.get("/admin/", cookies={"access_token": admin_client.state.token})
+
+    assert resp.status_code == 200
+    assert 'data-testid="admin-database-unknown"' in resp.text
+    assert "Total Users" in resp.text
+
+
+@pytest.mark.serial
+async def test_trial_creates_nothing_and_keeps_the_callers_work(db_session: AsyncSession):
+    """A missing extension is tried in a savepoint: the caller's own work survives, the extension does not."""
+    await db_session.execute(text("DROP EXTENSION pg_trgm CASCADE"))
+    await db_session.execute(text("CREATE TEMP TABLE preflight_marker (v int) ON COMMIT DROP"))
+    await db_session.execute(text("INSERT INTO preflight_marker VALUES (1)"))
+
+    report = await run_preflight(await db_session.connection(), try_create=True)
+
+    trgm = report.facts.extensions["pg_trgm"]
+    assert trgm.create_tried and trgm.create_error is None and trgm.created_version
+    assert report.ok
+    assert (await db_session.execute(text("SELECT v FROM preflight_marker"))).scalar_one() == 1
+    gone = await db_session.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'"))
+    assert gone.first() is None

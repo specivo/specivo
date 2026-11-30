@@ -83,3 +83,24 @@ def test_no_connection_exits_two(monkeypatch, caplog):
 def test_async_url_keeps_an_asyncpg_url():
     url = "postgresql+asyncpg://a:b@h:1/d"
     assert db_check._async_url(url) == url
+
+
+def test_pgvector_available_but_not_installed_is_shown_as_such(monkeypatch, caplog):
+    vector = ExtensionFacts(name="vector", available_version="0.8.1", create_tried=True, created_version="0.8.1")
+    code, _, out = _run(monkeypatch, caplog, _report(vector=vector))
+    assert code == 0
+    assert "pgvector 0.8.1 available, not installed" in out
+
+
+def test_invalid_url_exits_two_without_echoing_it(monkeypatch, caplog):
+    monkeypatch.setattr(db_check, "check", _fake_check(_report(), []))
+    with caplog.at_level(logging.INFO, logger="specivo.db_check"):
+        code = db_check.main(["--database-url", "postgresql://u:s3cret@h:notaport/d"])
+    assert code == db_check.EXIT_NO_CONNECTION
+    assert "not valid" in caplog.text
+    assert "s3cret" not in caplog.text
+
+
+@pytest.mark.parametrize("scheme", ["postgresql", "postgres", "postgresql+psycopg", "postgresql+psycopg2"])
+def test_any_postgresql_driver_is_checked_through_asyncpg(scheme: str):
+    assert db_check._async_url(f"{scheme}://a:b@h:1/d") == "postgresql+asyncpg://a:b@h:1/d"

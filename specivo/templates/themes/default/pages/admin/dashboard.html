@@ -35,6 +35,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
     </div>
     <div class="stat-label">{% trans %}Database{% endtrans %}</div>
+    {% if database %}
     <div class="stat-value" data-testid="admin-database-pg-version">PostgreSQL {{ database.pg_version }}</div>
     <div class="sp-stat-note" data-testid="admin-database-pgvector-version">
       {% if database.pgvector_version %}pgvector {{ database.pgvector_version }}{% else %}{% trans %}pgvector is not installed{% endtrans %}{% endif %}
@@ -42,6 +43,9 @@
     {% for finding in database.findings %}
     <p class="sp-stat-note sp-stat-note--{{ finding.severity }}" data-testid="admin-database-finding">{{ finding.message }}</p>
     {% endfor %}
+    {% else %}
+    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-database-unknown">{% trans %}Could not read the database versions. See the application log.{% endtrans %}</p>
+    {% endif %}
   </div>
   {% endif %}
 </div>

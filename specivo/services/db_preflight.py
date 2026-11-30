@@ -118,11 +118,17 @@ class PreflightReport:
 
     @property
     def pgvector_version(self) -> str | None:
-        """The installed pgvector, else the one the migrations would install, else None."""
+        """The installed pgvector, else None."""
         ext = self.facts.extensions.get("vector")
-        if ext is None:
+        return ext.installed_version if ext else None
+
+    @property
+    def pgvector_available_version(self) -> str | None:
+        """The pgvector the migrations would install when it is not installed yet, else None."""
+        ext = self.facts.extensions.get("vector")
+        if ext is None or ext.installed_version is not None:
             return None
-        return ext.installed_version or ext.created_version or ext.available_version
+        return ext.created_version or ext.available_version
 
 
 # ---------------------------------------------------------------------------
@@ -133,10 +139,23 @@ class PreflightReport:
 _ASYNCPG_PREFIX = re.compile(r"^<class '[^']+'>:\s*")
 
 
-def _server_message(exc: DBAPIError) -> str:
-    """The server's own error text, without the driver's class name."""
-    message = str(exc.orig) if exc.orig is not None else str(exc)
-    return _ASYNCPG_PREFIX.sub("", message).strip().splitlines()[0]
+# Another process created the extension while the trial waited for it
+# (unique_violation on pg_extension, duplicate_object).
+_ALREADY_CREATED = frozenset({"23505", "42710"})
+
+
+def _server_error(exc: DBAPIError) -> tuple[str | None, str]:
+    """(SQLSTATE, the server's own text plus its hint), without the driver's class name."""
+    orig = exc.orig
+    driver_exc = getattr(orig, "__cause__", None) or orig
+    sqlstate = getattr(driver_exc, "sqlstate", None) or getattr(orig, "sqlstate", None)
+    message = str(orig) if orig is not None else str(exc)
+    lines = _ASYNCPG_PREFIX.sub("", message).strip().splitlines()
+    text_ = lines[0] if lines else (sqlstate or type(driver_exc).__name__)
+    hint = getattr(driver_exc, "hint", None)
+    if hint:
+        text_ = f"{text_}. {hint}"
+    return sqlstate, text_
 
 
 async def inspect_database(conn: AsyncConnection, *, try_create: bool = False) -> DatabaseFacts:
@@ -199,7 +218,9 @@ async def inspect_database(conn: AsyncConnection, *, try_create: bool = False) -
                         text("SELECT extversion FROM pg_extension WHERE extname = :name"), {"name": name}
                     )
                 except DBAPIError as exc:
-                    error = _server_message(exc)
+                    sqlstate, error = _server_error(exc)
+                    if sqlstate in _ALREADY_CREATED:
+                        error = None
                 finally:
                     await savepoint.rollback()
                 extensions[name] = ExtensionFacts(
@@ -268,8 +289,8 @@ def evaluate(facts: DatabaseFacts) -> PreflightReport:
     return PreflightReport(facts=facts, findings=tuple(_version_findings(facts) + _extension_findings(facts)))
 
 
-async def run_preflight(conn: AsyncConnection, *, try_create: bool = True) -> PreflightReport:
-    """Inspect and evaluate in one call."""
+async def run_preflight(conn: AsyncConnection, *, try_create: bool = False) -> PreflightReport:
+    """Inspect and evaluate in one call; only the CLI check passes ``try_create=True``."""
     return evaluate(await inspect_database(conn, try_create=try_create))
 
 
