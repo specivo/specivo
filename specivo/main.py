@@ -90,7 +90,7 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning(
             "Redis AOF persistence is disabled (appendonly=no). "
             "MCP session metadata will not survive a Redis restart. "
-            "Enable AOF with 'redis-server --appendonly yes' to keep "
+            "Enable AOF with 'valkey-server --appendonly yes' to keep "
             "attribution and telemetry intact across restarts."
         )
 

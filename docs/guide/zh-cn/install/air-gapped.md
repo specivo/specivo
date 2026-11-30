@@ -22,7 +22,7 @@ TAG=0.1.10   # the Specivo release you want
 
 docker pull specivo/specivo:$TAG        # or ghcr.io/specivo/specivo:$TAG, the same image
 docker pull pgvector/pgvector:pg18
-docker pull redis:8-alpine
+docker pull valkey/valkey:9-alpine
 docker pull nginx:1-alpine
 ```
 
@@ -32,7 +32,7 @@ docker pull nginx:1-alpine
 docker save \
   specivo/specivo:$TAG \
   pgvector/pgvector:pg18 \
-  redis:8-alpine \
+  valkey/valkey:9-alpine \
   nginx:1-alpine \
   -o images.tar
 ```

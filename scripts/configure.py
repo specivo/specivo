@@ -121,7 +121,7 @@ def main() -> None:  # noqa: PLR0915
     # ---- Infrastructure mode ----
     print("\n--- Infrastructure ---")
     use_bundled_db = ask_yes_no("Use bundled PostgreSQL (Docker container)?", default=True)
-    use_bundled_redis = ask_yes_no("Use bundled Redis (Docker container)?", default=True)
+    use_bundled_redis = ask_yes_no("Use bundled Valkey (Docker container, Redis protocol)?", default=True)
 
     database_url = ""
     pg_db = "specivo"
@@ -247,7 +247,7 @@ SECRET_KEY={secret_key}
   Data directory : {data_dir_str}
   Port           : {port}
   PostgreSQL     : {"bundled (Docker)" if use_bundled_db else "external"}
-  Redis          : {"bundled (Docker)" if use_bundled_redis else "external"}
+  Valkey         : {"bundled (Docker)" if use_bundled_redis else "external"}
   Mailhog        : {f"enabled (port {8025})" if use_mailhog else "disabled"}
   Admin user     : {admin_login}
 """)

@@ -163,11 +163,38 @@ usage already stored for it is priced again the first time the workers start. Us
 `opencode-go/<model>` or `opencode/<model>` is priced at the model owner's list price. Prices an
 administrator set by hand are never touched. See [AI model prices](ai-model-prices.md).
 
+### The bundled cache server is now Valkey
+
+The bundled Redis-protocol server is now [Valkey](https://valkey.io) 9 (`valkey/valkey:9-alpine`)
+instead of Redis 8. Valkey is a BSD-3-licensed fork of Redis that speaks the same protocol, so
+Specivo and `REDIS_URL` work as before. Nothing in your `.env` needs to change.
+
+Valkey does not load the Redis data in the bundled volume, so start from an empty volume. That data
+is temporary only: background tasks waiting in the queue, rate-limit counters, login sessions and
+caches. Pull the new image, drop the old volume, and start again:
+
+```bash
+docker compose pull
+docker compose stop redis
+docker compose rm -f redis
+docker compose run --rm --no-deps --entrypoint sh redis -c 'rm -rf /data/*'
+docker compose up -d
+```
+
+Background tasks still waiting in the queue are dropped. Web sign-ins are kept, because they are stored
+in the database. MCP agents start a new session. For up to 15 minutes after the upgrade, a sign-out
+or session revocation made just before it may not apply, until the access token expires. Upgrade in
+a quiet window if that matters to you.
+
+If you point `REDIS_URL` at your own Redis 7 or 8 server, you can keep it. This release changes only
+the bundled server.
+
 ### Runtime versions
 
-The image now runs Python 3.14 on Node 24 at build time, and the bundled Redis is `redis:8-alpine`.
-`docker compose pull && docker compose up -d` takes care of both; there is nothing to change. If you run
-Specivo from source, you need Python 3.14 or later. An external Redis can stay as it is.
+The image now runs Python 3.14 on Node 24 at build time, and the bundled cache server is Valkey 9
+(`valkey/valkey:9-alpine`) instead of Redis 8. `docker compose pull && docker compose up -d` takes care of
+both; there is nothing to change. If you run Specivo from source, you need Python 3.14 or later. An
+external Redis can stay as it is.
 
 ## Upgrading to 0.13.0
 

@@ -100,11 +100,11 @@ jobs:
           --health-timeout 3s
           --health-retries 10
       redis:
-        image: redis:8-alpine
+        image: valkey/valkey:9-alpine
         ports:
           - 6379:6379
         options: >-
-          --health-cmd "redis-cli ping"
+          --health-cmd "valkey-cli ping"
           --health-interval 5s
           --health-retries 10
     env:
@@ -187,11 +187,11 @@ jobs:
           --health-timeout 3s
           --health-retries 10
       redis:
-        image: redis:8-alpine
+        image: valkey/valkey:9-alpine
         ports:
           - 6379:6379
         options: >-
-          --health-cmd "redis-cli ping"
+          --health-cmd "valkey-cli ping"
           --health-interval 5s
           --health-retries 10
     env:
