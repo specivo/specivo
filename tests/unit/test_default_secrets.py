@@ -373,9 +373,14 @@ def test_compose_stops_without_a_valkey_password(tmp_path):
 
 @needs_compose
 def test_compose_stops_on_empty_passwords(tmp_path):
-    result = _config(tmp_path, "docker-compose.yml", dotenv=BASE + "POSTGRES_PASSWORD=\nVALKEY_PASSWORD=\n")
+    # Compose reports only the first missing variable, in an order that differs
+    # between versions, so each password is checked on its own.
+    result = _config(tmp_path, "docker-compose.yml", dotenv=BASE + "POSTGRES_PASSWORD=\nVALKEY_PASSWORD=vk-4_5\n")
     assert result.returncode != 0
     assert "POSTGRES_PASSWORD is not set" in result.stderr
+
+    result = _config(tmp_path, "docker-compose.yml", dotenv=BASE + "POSTGRES_PASSWORD=pg-1_2\nVALKEY_PASSWORD=\n")
+    assert result.returncode != 0
     assert "VALKEY_PASSWORD is not set" in result.stderr
 
 
