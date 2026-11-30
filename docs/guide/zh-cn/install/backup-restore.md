@@ -15,7 +15,7 @@ docker compose exec db pg_dump -U specivo specivo > backup.sql
 ```
 
 这会把整个数据库以纯 SQL 格式转储到宿主机上的 `backup.sql`。如果你在 `.env` 中修改过
-`POSTGRES_USER` 或 `POSTGRES_DB`，请用修改后的值替换 `specivo`。
+`POSTGRES_USER` 或 `POSTGRES_DB`，请用修改后的值替换 `specivo`。这条命令不需要密码：`psql` 和 `pg_dump` 在 `db` 容器内通过本地套接字登录。
 
 ### 2. 备份数据目录 {#2-back-up-the-data-directory}
 
@@ -31,7 +31,7 @@ tar czf specivo-data-backup.tar.gz specivo-data
 
 ### 3. 把 `SECRET_KEY` 和备份放在一起 {#3-keep-secret_key-with-the-backup}
 
-`SECRET_KEY` 保存在 `.env` 中，请把该文件的副本与转储一并保管，存放位置的安全级别要和
+`SECRET_KEY` 以及数据库和缓存服务器的密码保存在 `.env` 中，请把该文件的副本与转储一并保管，存放位置的安全级别要和
 转储本身相同。Specivo 用由 `SECRET_KEY` 派生的密钥加密数据库里的部分机密信息：
 [单点登录（SSO）](single-sign-on/index.md#the-client-secret) 提供商的客户端密钥，以及单点登录
 会话上保存的 ID 令牌。已登录的会话和令牌也依赖它。

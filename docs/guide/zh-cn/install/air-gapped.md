@@ -53,7 +53,7 @@ git clone https://github.com/specivo/specivo.git
 docker load -i images.tar
 ```
 
-在仓库目录中固定你传输过来的版本，让 Compose 使用本地镜像，而不是尝试拉取：
+在仓库目录中，按 [Docker 安装](docker.md)的方法创建带有这些机密的 `.env`（`SECRET_KEY`、`POSTGRES_PASSWORD` 和 `VALKEY_PASSWORD`，缺少任何一个 Compose 都不会启动），并固定你传输过来的版本，让 Compose 使用本地镜像，而不是尝试拉取：
 
 ```bash
 # .env

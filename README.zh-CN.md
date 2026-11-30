@@ -60,7 +60,7 @@ Specivo 的解法是让智能体在追踪系统内部工作，而不是游离在
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 64)" > .env)   # a unique SECRET_KEY, in .env
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)   # unique secrets, in .env
 docker compose up -d
 ```
 
@@ -73,7 +73,7 @@ docker compose exec api python -m specivo.cli.admin create \
 
 打开 http://localhost:9933 并登录。
 
-`.env` 中没有 `SECRET_KEY` 时，`docker compose` 会拒绝启动。请保管好这个密钥：它用于签名登录令牌并加密已存储的机密，换成新密钥会让所有人退出登录，并使这些机密无法读取。其他设置，把需要的项从 `.env.example` 复制到 `.env`，或者运行 `make configure`，它会逐项询问并写出完整的文件。
+`.env` 中没有 `SECRET_KEY`、`POSTGRES_PASSWORD` 和 `VALKEY_PASSWORD` 时，`docker compose` 会拒绝启动：它们没有内置默认值。请保管好这个密钥：它用于签名登录令牌并加密已存储的机密，换成新密钥会让所有人退出登录，并使这些机密无法读取。其他设置，把需要的项从 `.env.example` 复制到 `.env`，或者运行 `make configure`，它会逐项询问并写出完整的文件。
 
 要追踪 AI 使用，在每台开发者机器上安装上报工具（[ai-usage-reporter](https://github.com/specivo/ai-usage-reporter)），用个人 API 密钥把它指向你的 Specivo，然后安装它的钩子：
 
