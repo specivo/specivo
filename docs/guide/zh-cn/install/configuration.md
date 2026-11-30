@@ -43,7 +43,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | 镜像的拉取来源。默认 `specivo/specivo`（Docker Hub）。设为 `ghcr.io/specivo/specivo` 可从 GitHub Container Registry 拉取同一镜像，适用于 Docker Hub 无法访问等情况。 |
 | `DATABASE_URL` | `postgresql+asyncpg://specivo:specivo@db:5432/specivo`。要使用自己的数据库，把它指向外部数据库。 |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | 内置 Postgres 的凭据。 |
-| `REDIS_URL` | `redis://valkey:6379/0`。也可以指向外部 Redis。 |
+| `REDIS_URL` | `redis://valkey:6379/0`，即内置的 Valkey。也可以指向外部的 Redis 兼容服务器。本指南中所说的 Valkey，指的是 `REDIS_URL` 中的服务器。 |
 | `APP_URL` | Specivo 的公开地址，例如 `https://specivo.example.com`。邮件中的链接、仓库 webhook URL 和[单点登录（SSO）](single-sign-on/index.md)地址都由它生成。参见[公开地址（`APP_URL`）](#public-address-app_url)。 |
 | `STEALTH_PREFIX` | 一个保密路径，整个实例都在该路径下提供服务，例如 `/x7k2-tracker`。默认未设置。参见[路径前缀（`STEALTH_PREFIX`）](#path-prefix-stealth_prefix)。 |
 | `SECRET_KEY` | 用于签名会话和令牌。生产环境中**必须**使用唯一的强随机值。放在 `.env.local` 中。 |
@@ -216,13 +216,13 @@ Sitemap: https://specivo.example.com/sitemap.xml
 |---|---|
 | `SEARCH_RATE_LIMIT_ANONYMOUS_PER_MINUTE` | 单个客户端地址在未登录状态下每分钟可执行的搜索次数。默认 `10`。 |
 | `SEARCH_RATE_LIMIT_PER_MINUTE` | 单个客户端地址在已登录状态下每分钟可执行的搜索次数。默认 `60`。这个值更高，是因为同一地址背后的整个办公室共用这一额度。 |
-| `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` | 查询的向量嵌入在 Redis 中保留的秒数，这样重复的查询或翻到下一页结果时无需再次运行模型。默认 `300`；`0` 表示关闭缓存。 |
+| `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` | 查询的向量嵌入在 Valkey 中保留的秒数，这样重复的查询或翻到下一页结果时无需再次运行模型。默认 `300`；`0` 表示关闭缓存。 |
 
 这两项额度相互独立，搜索页面和 REST 端点则共用它们：从一个换到另一个不会重新计数。IPv6 客户端按其 /64 前缀计数，与其他按地址的限制一致。只打开搜索页面而不搜索不计入次数。
 
 超出限制时，搜索页面会显示一个简短的页面，说明搜索已暂停以及访客何时可以重试，状态码为 `429`，并带有 `Retry-After` 响应头（单位为秒）。REST API 返回 `429` 和常规的 JSON 错误，错误码为 `rate_limit_exceeded`，并带有同样的响应头。其他所有受速率限制的网页也以同样的方式响应，只是措辞更通用。
 
-位于反向代理之后时，要设置 [`TRUSTED_PROXIES`](#client-addresses-behind-a-proxy)，否则所有访客共用代理的额度。如果 Redis 不可用，搜索不受限制，其他所有速率限制也是如此；`RATE_LIMIT_ENABLED=false` 会关闭全部速率限制。
+位于反向代理之后时，要设置 [`TRUSTED_PROXIES`](#client-addresses-behind-a-proxy)，否则所有访客共用代理的额度。如果 Valkey 不可用，搜索不受限制，其他所有速率限制也是如此；`RATE_LIMIT_ENABLED=false` 会关闭全部速率限制。
 
 ## AI 报告速率限制 {#ai-report-rate-limits}
 
@@ -232,7 +232,7 @@ AI 使用图表和支出报告需要汇总某个用户或某个项目的全部 A
 |---|---|
 | `AI_REPORT_RATE_LIMIT_PER_MINUTE` | 单个用户每分钟可加载的图表和报告数量。默认 `30`。 |
 | `AI_REPORT_RATE_LIMIT_ADMIN_PER_MINUTE` | 管理员的同一限制，他们还要查看实例报告。默认 `120`。 |
-| `AI_USAGE_CHART_CACHE_SECONDS` | 同一用户在相同筛选条件下，我的 AI 使用图表数据在 Redis 中保留的秒数。新增、编辑或删除的条目会立即显示；期间变更的汇率、价格和套餐会在这段时间内显示出来。默认 `60`；`0` 表示关闭缓存。 |
+| `AI_USAGE_CHART_CACHE_SECONDS` | 同一用户在相同筛选条件下，我的 AI 使用图表数据在 Valkey 中保留的秒数。新增、编辑或删除的条目会立即显示；期间变更的汇率、价格和套餐会在这段时间内显示出来。默认 `60`；`0` 表示关闭缓存。 |
 
 超出限制时，页面显示速率限制页面，API 返回 `429` 和错误码 `rate_limit_exceeded`，两者都带有 `Retry-After`。无论请求的范围多大，一张图表最多 120 个数据点（按所显示条目的时间范围，以日、周、月、季度或年为单位）；按日或按周分组的支出报告如果时间范围很长，会改为按周或按月分组。
 
@@ -295,14 +295,14 @@ TRUSTED_PROXIES=["192.0.2.10/32"]
 
 ## MCP 会话 {#mcp-sessions}
 
-通过 MCP（Streamable HTTP，位于 `/mcp/`）连接的 AI 智能体持有一个会话，并在每个请求的 `Mcp-Session-Id` 请求头中指明它。Specivo 把每个会话保存在 Redis 中，所以智能体所在的电脑休眠、网络连接中断或 Specivo 重启都不会影响会话：智能体带着会话 ID 回来时，会话照常可用。
+通过 MCP（Streamable HTTP，位于 `/mcp/`）连接的 AI 智能体持有一个会话，并在每个请求的 `Mcp-Session-Id` 请求头中指明它。Specivo 把每个会话保存在 Valkey 中，所以智能体所在的电脑休眠、网络连接中断或 Specivo 重启都不会影响会话：智能体带着会话 ID 回来时，会话照常可用。
 
 | 变量 | 用途 |
 |---|---|
 | `MCP_SESSION_TTL_SECONDS` | 会话闲置多久后过期。每个请求都会重新开始计时，所以使用中的会话永远不会过期。默认 `604800`（7 天）。过期之后，智能体的下一个请求会收到 HTTP 404，MCP 客户端随即自行打开新会话。 |
-| `MCP_SESSION_IDLE_TIMEOUT_SECONDS` | 闲置的会话在内存中保留多久。只影响内存释放：下一个请求会从 Redis 重建会话。默认 `3600`（1 小时）。 |
+| `MCP_SESSION_IDLE_TIMEOUT_SECONDS` | 闲置的会话在内存中保留多久。只影响内存释放：下一个请求会从 Valkey 重建会话。默认 `3600`（1 小时）。 |
 
-只有当 Redis 把数据保存到磁盘时，会话才能在 Redis 重启后保留。内置 Valkey 会这样做（使用 append-only 文件）；外部 Redis 没有这样做时，Specivo 会在启动时记录一条警告。没有持久化时，Redis 重启时已连接的智能体会开始新会话。
+只有当缓存服务器把数据保存到磁盘时，会话才能在它重启后保留。内置 Valkey 会这样做（使用 append-only 文件）；外部 Redis 服务器没有这样做时，Specivo 会在启动时记录一条警告。没有持久化时，缓存服务器重启时已连接的智能体会开始新会话。
 
 旧版 SSE 传输（`/mcp/sse/`）不保留会话：事件流中断后，智能体会重新连接并继续工作，但它在流中断期间发送的请求会失败一次。只要智能体支持，就把它配置为使用 Streamable HTTP（`"type": "http"`，URL 以 `/mcp/` 结尾）。
 
@@ -375,7 +375,7 @@ REALTIME_ENABLED=false
 
 ### 多个 API 进程 {#several-api-processes}
 
-实时事件经由 Redis 送达每个 API 进程，所以用 `--workers` 运行 uvicorn，或者在负载均衡器后面运行多个 `api` 容器，都不需要额外配置，也不需要粘性会话：票据保存在 Redis 中，所以票据请求和套接字可以落到不同的进程上。
+实时事件经由 Valkey 送达每个 API 进程，所以用 `--workers` 运行 uvicorn，或者在负载均衡器后面运行多个 `api` 容器，都不需要额外配置，也不需要粘性会话：票据保存在 Valkey 中，所以票据请求和套接字可以落到不同的进程上。
 
 如果你不使用镜像而是自己启动 uvicorn，要像镜像那样传入 `--ws-max-size 65536`，这样超过 64 KB 的帧在读入内存之前就会被拒绝。
 
