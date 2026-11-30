@@ -9,7 +9,9 @@
 #      Alembic revision, the search index rebuilt with the new stems, the old
 #      cluster left in place, .env pointing at the new image;
 #   3. running it again does nothing;
-#   4. setting the old image back starts the old data (the rollback).
+#   4. setting the old image back starts the old data (the rollback);
+#   5. after the rollback, neither a hand change nor the script brings back the
+#      now out-of-date new cluster.
 #
 #   SPECIVO_VERSION=<tag of a built specivo/specivo image> tests/compose/pg_upgrade_smoke.sh
 #
@@ -113,10 +115,18 @@ set_pg_image "$OLD_PG"
 docker compose up -d --wait --wait-timeout 300
 [ "$(sql "SELECT count(*) FROM issues")" = "$old_issues" ] || fail "data changed after going back"
 
-say "Upgrading with scripts/pg-upgrade.sh"
+say "Upgrading with scripts/pg-upgrade.sh, stopping right after the switch"
 t0="$(date +%s)"
-scripts/pg-upgrade.sh --yes "$NEW_PG"
+if SPECIVO_PG_UPGRADE_TEST_STOP_AFTER_SWITCH=1 scripts/pg-upgrade.sh --yes "$NEW_PG" 2>&1 | tee run1.log; then
+    fail "the test hook did not stop the script"
+fi
+grep -q 'stopped after the switch' run1.log || fail "the script stopped before the switch"
 t1="$(date +%s)"
+grep -qx "SPECIVO_PG_IMAGE=$OLD_PG" .env || fail ".env changed before the end"
+
+say "Running it again finishes the upgrade"
+scripts/pg-upgrade.sh --yes "$NEW_PG" | tee run1b.log
+grep -q 'finishing the earlier run' run1b.log || fail "the second run did not resume"
 
 [ "$(major)" = "$new_major" ] || fail "the database does not run PostgreSQL $new_major"
 [ "$(sql "SELECT count(*) FROM issues")" = "$old_issues" ] || fail "issue count differs"
@@ -132,7 +142,7 @@ docker run --rm --entrypoint sh -v "$WORKDIR/data/postgresql:/p:ro" "$OLD_PG" -c
 curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors "http://localhost:$PORT/health/" >/dev/null
 echo "PostgreSQL $new_major: vector=$new_vector"
 docker run --rm --entrypoint du -v "$WORKDIR/data/postgresql:/p:ro" "$OLD_PG" -sh "/p/$old_major" "/p/$new_major" /p/pg-upgrade
-echo "Upgrade took $((t1 - t0)) s"
+echo "Upgrade up to the switch took $((t1 - t0)) s"
 
 say "Running the script again does nothing"
 scripts/pg-upgrade.sh --yes "$NEW_PG" | tee run2.log
@@ -145,5 +155,24 @@ set_pg_image "$OLD_PG"
 docker compose up -d --wait --wait-timeout 300
 [ "$(major)" = "$old_major" ] || fail "rollback does not run PostgreSQL $old_major"
 [ "$(sql "SELECT count(*) FROM issues")" = "$old_issues" ] || fail "rollback lost issues"
+
+say "After the rollback the out-of-date $NEW_PG cluster is not used"
+sql "UPDATE issues SET subject = subject || ' (after rollback)' WHERE subject LIKE 'Organization chart%'" >/dev/null
+# shellcheck disable=SC2086 # a list of service names
+docker compose stop $APP db
+set_pg_image "$NEW_PG"
+if docker compose up -d --wait --wait-timeout 60 db; then
+    fail "the out-of-date $NEW_PG cluster started after a rollback"
+fi
+docker compose logs db >db2.log 2>&1
+grep -q 'was used after this' db2.log || fail "the refusal after a rollback does not explain itself"
+set_pg_image "$OLD_PG"
+docker compose up -d --wait --wait-timeout 300
+if scripts/pg-upgrade.sh --yes "$NEW_PG" >run3.log 2>&1; then
+    fail "the script reused the out-of-date cluster"
+fi
+grep -q 'earlier upgrade' run3.log || { cat run3.log; fail "the script did not explain the refusal"; }
+grep -qx "SPECIVO_PG_IMAGE=$OLD_PG" .env || fail ".env was changed by the refused run"
+[ "$(major)" = "$old_major" ] || fail "the refused run left the database on another major"
 
 say "PostgreSQL upgrade smoke test passed"

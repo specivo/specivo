@@ -151,9 +151,12 @@ services:
     image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg18}
     # Refuses to start when the data directory holds a cluster of another major and
     # none of this one: the image would otherwise create an empty database (or,
-    # for some images, stop with a message that does not say what to do). A
-    # PGDATA other than the default skips the check (scripts/pg-upgrade.sh uses
-    # that to build the new cluster beside the old one).
+    # for some images, stop with a message that does not say what to do). Also
+    # refuses when an older major's cluster was used after this one (a rollback
+    # after an upgrade): this one would hide what was written since. Starting an
+    # older major is always allowed, since that is the rollback. A PGDATA other
+    # than the default skips the checks (scripts/pg-upgrade.sh uses that to build
+    # the new cluster beside the old one).
     entrypoint:
       - sh
       - -c
@@ -173,6 +176,19 @@ services:
             echo "  See https://specivo.io/docs/specivo/install/upgrading/#upgrading-postgresql" >&2
             exit 1
           fi
+        elif [ "$${PGDATA:-}" = "$$base/$$major/docker" ]; then
+          for d in "$$base"/*/docker; do
+            [ "$$d" != "$$PGDATA" ] && [ -s "$$d/PG_VERSION" ] || continue
+            [ "$$(cat "$$d/PG_VERSION")" -lt "$$major" ] 2>/dev/null || continue
+            if [ "$$d/global/pg_control" -nt "$$PGDATA/global/pg_control" ]; then
+              echo "Specivo: $$d (PostgreSQL $$(cat "$$d/PG_VERSION")) was used after this PostgreSQL $$major database," >&2
+              echo "  so this one lacks what was written since (a rollback after an upgrade). It does not start." >&2
+              echo "  To keep using the newer data, set SPECIVO_PG_IMAGE in .env back to that major's image," >&2
+              echo "  and move it to PostgreSQL $$major with scripts/pg-upgrade.sh <image>." >&2
+              echo "  See https://specivo.io/docs/specivo/install/upgrading/#upgrading-postgresql" >&2
+              exit 1
+            fi
+          done
         fi
         exec docker-entrypoint.sh "$$@"
       - db-guard

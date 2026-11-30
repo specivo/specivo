@@ -101,7 +101,7 @@ image_major() {
 
 set_env_image() {
     # Replace (or add) SPECIVO_PG_IMAGE in .env, keeping the file's owner and mode.
-    [ -f .env.before-pg-upgrade ] || cp -p .env .env.before-pg-upgrade
+    # A fresh run saves the file first (.env.before-pg-upgrade).
     tmp="$(mktemp)"
     awk -v img="$1" '
         /^[[:space:]]*SPECIVO_PG_IMAGE=/ { if (!done) print "SPECIVO_PG_IMAGE=" img; done = 1; next }
@@ -113,16 +113,25 @@ set_env_image() {
 }
 
 # Row count of every table, one "schema.table|count" line each, then the Alembic revision.
-COUNT_SQL="SELECT n.nspname || '.' || c.relname || '|' ||
-  (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text
+# Sorted bytewise, so both servers sort alike whatever their collation library.
+COUNT_SQL="SELECT l FROM (SELECT n.nspname || '.' || c.relname || '|' ||
+  (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text AS l
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
-  ORDER BY 1"
+  WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%') t
+  ORDER BY l COLLATE \"C\""
+SEQ_SQL="SELECT l FROM (SELECT schemaname || '.' || sequencename || '|' || coalesce(last_value::text, '') AS l
+  FROM pg_sequences) t ORDER BY l COLLATE \"C\""
 REV_SQL="SELECT coalesce(string_agg(version_num, ',' ORDER BY version_num), '') FROM alembic_version"
 
 tmpdir="$(mktemp -d)"
+app_stopped=0
+switched=0
 cleanup() {
+    rc=$?
     rm -rf "$tmpdir"
+    if [ "$rc" != 0 ] && [ "$app_stopped" = 1 ] && [ "$switched" = 0 ]; then
+        echo "Your PostgreSQL ${OLD:-old} database is as it was. To start Specivo on it again: docker compose up -d" >&2
+    fi
     # A staging server left running by a failed run is stopped; its files stay
     # until the next run replaces them.
     docker rm -f "$STAGE" >/dev/null 2>&1 || true
@@ -149,16 +158,19 @@ dbenv="$(dc exec -T db sh -c 'printf "%s\n%s\n" "${POSTGRES_USER:-postgres}" "${
 PGU="$(printf '%s\n' "$dbenv" | sed -n 1p)"
 PGD="$(printf '%s\n' "$dbenv" | sed -n 2p)"
 [ "$PGD" != "postgres" ] || die "POSTGRES_DB is 'postgres'; this script needs Specivo's database to have its own name."
-SOURCE_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$(dc ps -q db)")"
+# A staging server left by a failed run would show up as a second db container.
+docker rm -f "$STAGE" >/dev/null 2>&1 || true
+db_id="$(dc ps -q db | head -n 1)"
+SOURCE_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$db_id")"
 OLD="$(db_sql "SELECT current_setting('server_version_num')::int / 10000")"
 # The host directory mounted at /var/lib/postgresql, for messages.
-HOSTDIR="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Source}}{{end}}{{end}}' "$(dc ps -q db)")"
+HOSTDIR="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Source}}{{end}}{{end}}' "$db_id")"
 HOSTDIR="${HOSTDIR:-<data dir>/postgresql}"
 
 finish() {
     # The new cluster is in place: point .env at it, start everything, rebuild
     # the search index. Every step here is safe to repeat.
-    say "Setting SPECIVO_PG_IMAGE=$TARGET in .env (the previous file is .env.before-pg-upgrade)"
+    say "Setting SPECIVO_PG_IMAGE=$TARGET in .env (the file before the upgrade is .env.before-pg-upgrade)"
     set_env_image "$TARGET"
     say "Starting Specivo on PostgreSQL $NEW"
     dc up -d --wait --wait-timeout 600 || die "the stack did not become healthy. See docker compose ps and docker compose logs; then run the script again."
@@ -195,6 +207,7 @@ EOF
 # --------------------------------------------------------------------------
 if [ "$OLD" = "$NEW" ]; then
     if db_root test -f "$WORK/switched" && ! db_root test -f "$WORK/done"; then
+        switched=1
         say "The database already runs PostgreSQL $NEW; finishing the earlier run"
         prev_major="$(db_root cat "$WORK/from-major")"
         prev_image="$(db_root cat "$WORK/from-image")"
@@ -210,15 +223,41 @@ fi
 datadir="$(db_sql "SHOW data_directory")"
 [ "$datadir" = "$BASE/$OLD/docker" ] || die "the database keeps its files in $datadir, not $BASE/$OLD/docker; this script handles the default layout only."
 
-if db_root test -s "$BASE/$NEW/docker/PG_VERSION"; then
-    if db_root test -f "$WORK/switched"; then
-        say "The PostgreSQL $NEW cluster is already in place; finishing the earlier run"
-        dc stop db >/dev/null
-        finish
-        print_after "$OLD" "$SOURCE_IMAGE"
-        exit 0
+stop_app() {
+    if [ -n "$app_running" ]; then
+        say "Stopping the app containers:$app_running"
+        app_stopped=1
+        # shellcheck disable=SC2086 # a list of service names
+        dc stop $app_running >/dev/null
     fi
-    die "a PostgreSQL $NEW cluster already exists in $HOSTDIR/$NEW/docker. It was not made by this script; move it away first."
+}
+
+if db_root test -s "$BASE/$NEW/docker/PG_VERSION"; then
+    move_away="Move it away (for example rename $HOSTDIR/$NEW/docker to docker.old; keep it until you are sure) and run the script again."
+    if db_root test -f "$WORK/done"; then
+        die "$HOSTDIR/$NEW/docker holds the PostgreSQL $NEW database of an earlier upgrade, and Specivo has run on PostgreSQL $OLD since then: it lacks what was written after the rollback. $move_away"
+    fi
+    db_root test -f "$WORK/switched" || die "a PostgreSQL $NEW cluster already exists in $HOSTDIR/$NEW/docker. It was not made by this script. $move_away"
+    # An earlier run moved the new cluster into place and stopped before the
+    # end. It is only current if the old database has not changed since its dump.
+    stop_app
+    db_sql "$COUNT_SQL" >"$tmpdir/now-counts"
+    db_sql "$SEQ_SQL" >"$tmpdir/now-seqs"
+    db_sql "$REV_SQL" >"$tmpdir/now-rev"
+    for f in counts seqs rev; do
+        db_root cat "$WORK/old-$f" >"$tmpdir/saved-$f" 2>/dev/null || die "the earlier run left no record of the old database. $move_away"
+        diff "$tmpdir/saved-$f" "$tmpdir/now-$f" >/dev/null ||
+            die "the PostgreSQL $OLD database changed after the earlier run dumped it, so $HOSTDIR/$NEW/docker is out of date. $move_away"
+    done
+    say "The PostgreSQL $NEW cluster is already in place; finishing the earlier run"
+    dc stop db >/dev/null
+    # The old server ran after the switch, but wrote nothing (checked above):
+    # mark the new cluster as the newer one, or the db service refuses it.
+    SPECIVO_PG_IMAGE="$TARGET" dc run --rm --no-deps -T -u root --entrypoint touch db -c "$BASE/$NEW/docker/global/pg_control"
+    switched=1
+    finish
+    print_after "$OLD" "$SOURCE_IMAGE"
+    exit 0
 fi
 if db_root test -d "$BASE/$NEW/docker" && [ -n "$(db_root ls -A "$BASE/$NEW/docker")" ]; then
     die "$HOSTDIR/$NEW/docker is not empty but holds no cluster; move it away first."
@@ -227,14 +266,21 @@ fi
 # --------------------------------------------------------------------------
 # Room on the disk: a dump plus a second copy of the database.
 # --------------------------------------------------------------------------
-used_kb="$(db_root du -sk "$BASE/$OLD/docker" | awk '{print $1}')"
-free_kb="$(db_root df -Pk "$BASE" | awk 'NR == 2 {print $4}')"
+# Files of a failed earlier run are ours to replace; they must not count against the free space.
+db_root rm -rf "$BASE/$NEW/upgrade-staging"
+# du may complain about files the running server removes meanwhile.
+used_kb="$({ db_root du -sk "$BASE/$OLD/docker" 2>/dev/null || true; } | awk '{print $1}')"
+free_kb="$({ db_root df -Pk "$BASE" || true; } | awk 'NR == 2 {print $4}')"
+case "$used_kb$free_kb" in "" | *[!0-9]*) die "could not measure the disk space (du: '$used_kb', df: '$free_kb')" ;; esac
+[ -n "$used_kb" ] && [ -n "$free_kb" ] || die "could not measure the disk space"
 need_kb=$((used_kb * 2 + 512 * 1024))
 say "PostgreSQL $OLD -> $NEW. Database files: $((used_kb / 1024)) MB, free: $((free_kb / 1024)) MB, needed: $((need_kb / 1024)) MB"
 [ "$free_kb" -ge "$need_kb" ] || die "not enough free disk space in the data directory: $((need_kb / 1024)) MB needed, $((free_kb / 1024)) MB free."
 
 others="$(db_sql "SELECT string_agg(datname, ', ') FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', '$PGD')" postgres)"
 [ -z "$others" ] || warn "the cluster also holds the database(s) $others; only $PGD is moved."
+custom="$(db_sql "SELECT count(*) FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf'")"
+[ "$custom" = 0 ] || warn "the old server has settings from ALTER SYSTEM (postgresql.auto.conf). The new server starts with the image's defaults: set them again after the upgrade. The same goes for hand edits to postgresql.conf or pg_hba.conf."
 
 if [ "$ASSUME_YES" != 1 ]; then
     printf 'Specivo will be offline until the script ends (your old data stays as it is). Continue? [y/N] '
@@ -247,17 +293,18 @@ started_at="$(date +%s)"
 # --------------------------------------------------------------------------
 # Stop the app, dump the old database.
 # --------------------------------------------------------------------------
-if [ -n "$app_running" ]; then
-    say "Stopping the app containers:$app_running"
-    # shellcheck disable=SC2086 # a list of service names
-    dc stop $app_running >/dev/null
-fi
+stop_app
+cp -p .env .env.before-pg-upgrade
 
 say "Dumping PostgreSQL $OLD into $HOSTDIR/pg-upgrade"
 db_root sh -c 'mkdir -p "$1" && chown postgres:postgres "$1" && chmod 700 "$1" && rm -f "$1/switched" "$1/done" "$1/db.dump.partial"' sh "$WORK"
 db_sql "$COUNT_SQL" >"$tmpdir/old-counts"
+db_sql "$SEQ_SQL" >"$tmpdir/old-seqs"
 db_sql "$REV_SQL" >"$tmpdir/old-rev"
 [ -s "$tmpdir/old-rev" ] || die "the old database has no Alembic revision; is it a Specivo database?"
+for f in counts seqs rev; do
+    db_root sh -c 'cat >"$1" && chmod 600 "$1"' sh "$WORK/old-$f" <"$tmpdir/old-$f"
+done
 locale="$(db_sql "SELECT pg_encoding_to_char(encoding) || '|' || datcollate || '|' || datctype || '|' || datlocprovider::text || '|' || coalesce(datlocale, '') FROM pg_database WHERE datname = current_database()")"
 dc exec -T -u postgres db pg_dumpall -U "$PGU" --roles-only -f "$WORK/roles.sql"
 dc exec -T -u postgres db pg_dump -U "$PGU" -d "$PGD" -Fc -f "$WORK/db.dump.partial"
@@ -282,6 +329,8 @@ docker rm -f "$STAGE" >/dev/null 2>&1 || true
 db_root rm -rf "$BASE/$NEW/upgrade-staging"
 SPECIVO_PG_IMAGE="$TARGET" dc run -d --no-deps --name "$STAGE" \
     -e PGDATA="$BASE/$NEW/upgrade-staging" -e POSTGRES_INITDB_ARGS="$initdb_args" db postgres >/dev/null
+# Not the service's restart policy: after a reboot it must not come back.
+docker update --restart=no "$STAGE" >/dev/null
 # The image's first start runs a temporary server on the socket only; the real
 # one listens on TCP, so wait for that.
 for _ in $(seq 1 120); do
@@ -299,8 +348,12 @@ done
 docker exec "$STAGE" pg_isready -q -h 127.0.0.1 -U "$PGU" >/dev/null 2>&1 || die "PostgreSQL $NEW did not start within 2 minutes. Nothing was switched."
 
 say "Restoring the roles and the database"
-docker exec -u postgres "$STAGE" psql -X -U "$PGU" -d postgres -f "$WORK/roles.sql" >"$tmpdir/roles.log" 2>&1 || true
-if grep 'ERROR' "$tmpdir/roles.log" | grep -v 'already exists' >&2; then
+# Without ON_ERROR_STOP psql goes on after an SQL error (the bootstrap role
+# exists already) and exits non-zero only when it cannot run at all.
+rc=0
+docker exec -u postgres "$STAGE" psql -X -U "$PGU" -d postgres -f "$WORK/roles.sql" >"$tmpdir/roles.log" 2>&1 || rc=$?
+if [ "$rc" != 0 ] || grep -E 'ERROR|FATAL|error:' "$tmpdir/roles.log" | grep -v 'already exists' >&2; then
+    cat "$tmpdir/roles.log" >&2
     die "restoring the roles failed (above). Nothing was switched."
 fi
 stage_sql "DROP DATABASE IF EXISTS \"$PGD\"" postgres
@@ -314,9 +367,13 @@ stage_sql "ANALYZE"
 # --------------------------------------------------------------------------
 say "Comparing row counts and the Alembic revision"
 stage_sql "$COUNT_SQL" >"$tmpdir/new-counts"
+stage_sql "$SEQ_SQL" >"$tmpdir/new-seqs"
 stage_sql "$REV_SQL" >"$tmpdir/new-rev"
 if ! diff "$tmpdir/old-counts" "$tmpdir/new-counts" >&2; then
     die "row counts differ between PostgreSQL $OLD and $NEW (above, < old, > new). Nothing was switched."
+fi
+if ! diff "$tmpdir/old-seqs" "$tmpdir/new-seqs" >&2; then
+    die "sequence values differ between PostgreSQL $OLD and $NEW (above). Nothing was switched."
 fi
 if ! diff "$tmpdir/old-rev" "$tmpdir/new-rev" >&2; then
     die "the Alembic revision differs between PostgreSQL $OLD and $NEW. Nothing was switched."
@@ -342,14 +399,21 @@ fi
 # Switch: the new cluster takes its final place. The old one stays as it is.
 # --------------------------------------------------------------------------
 say "Switching to PostgreSQL $NEW"
+# The old server stops first: the db service refuses to start a newer major
+# when an older one was used after it (see docker-compose.yml).
+dc stop db >/dev/null
 docker stop -t 120 "$STAGE" >/dev/null
 docker rm "$STAGE" >/dev/null
-dc stop db >/dev/null
+# The marker comes first: a run that stops between the two finds the staging
+# directory still there and starts over, which removes the marker.
 SPECIVO_PG_IMAGE="$TARGET" dc run --rm --no-deps -T -u root --entrypoint sh db -c '
     set -e
+    touch "$2/switched"
     if [ -d "$1/docker" ]; then rmdir "$1/docker"; fi
-    mv "$1/upgrade-staging" "$1/docker"
-    touch "$2/switched"' sh "$BASE/$NEW" "$WORK"
+    mv "$1/upgrade-staging" "$1/docker"' sh "$BASE/$NEW" "$WORK"
+switched=1
+# Only for tests/compose/pg_upgrade_smoke.sh: stop here to exercise a rerun.
+[ "${SPECIVO_PG_UPGRADE_TEST_STOP_AFTER_SWITCH:-}" != 1 ] || die "stopped after the switch (test hook)"
 
 finish
 ended_at="$(date +%s)"

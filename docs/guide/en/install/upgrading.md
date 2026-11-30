@@ -81,7 +81,7 @@ current and the previous one, and a major is dropped only in a release whose not
 
 This section is about the **bundled** database (the `db` service). With your
 [own database](configuration.md#external-database-and-redis), upgrade it with your provider's
-tools, then rebuild the search index as in step 4 below.
+tools, then rebuild the search index as described under "Run the upgrade" below.
 
 ### Why a script
 
@@ -100,6 +100,12 @@ Set `SPECIVO_PG_IMAGE` back and run `docker compose up -d` to start as before, t
 ### Before you start
 
 - **Back up**, as before every upgrade (see [Backup & restore](backup-restore.md)).
+- **Layout**: the script moves a database kept in the layout of PostgreSQL 18 and later
+  (`<SPECIVO_DATA_DIR>/postgresql/18/docker`), which is what Specivo has shipped since it bundles
+  PostgreSQL 18. It refuses other layouts.
+- **Server settings** are not carried over: the new server starts with the image's defaults. If
+  you changed settings with `ALTER SYSTEM` (the script warns about these) or edited
+  `postgresql.conf` or `pg_hba.conf` by hand, set them again afterwards.
 - **Disk space**: the script needs about twice the size of `<SPECIVO_DATA_DIR>/postgresql/18`
   free on the same disk, plus 512 MB: one copy for the dump, one for the new database. It checks
   this before it changes anything.
@@ -136,9 +142,10 @@ PostgreSQL 19 stems some words differently from 18 (in English, for example, *or
 rebuilds it. If that last step fails, run the script again, or rebuild by hand with **Reindex
 now** under **Administration → Settings** or `docker compose exec api python -m specivo.cli.reindex_fts`.
 
-If the script stops with an error, your old database is as it was: start Specivo with
-`docker compose up -d` and fix the cause, or run the script again. It starts over from a new dump,
-and when the new database is already in place, it only finishes the last step.
+If the script stops with an error before it switches, your old database is as it was: fix the
+cause and run the script again, which starts over from a new dump, or start Specivo on the old
+database with `docker compose up -d`. If it stops after the switch, run it again: it finishes the
+last steps, once it has checked that the old database did not change in the meantime.
 
 ### Roll back
 
@@ -151,7 +158,10 @@ SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
 docker compose up -d
 ```
 
-Anything written in Specivo after the upgrade is not in the old database.
+Anything written in Specivo after the upgrade is not in the old database. Once you have rolled
+back and used Specivo, the new database is out of date: the `db` service then refuses to start it,
+and the script refuses to reuse it. Before you upgrade again, move it away, for example rename
+`<SPECIVO_DATA_DIR>/postgresql/19/docker` to `docker.old` (as root).
 
 ### Free the space
 

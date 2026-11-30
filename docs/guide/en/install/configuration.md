@@ -221,7 +221,8 @@ SPECIVO_PG_IMAGE=pgvector/pgvector:pg19
 
 Set it **before the first start**. The image keeps each major's files in its own subdirectory
 (`<SPECIVO_DATA_DIR>/postgresql/18`, `.../19`), so on an install that already has data, changing
-`SPECIVO_PG_IMAGE` by hand is not enough: the database refuses to start and says so. To move an
+`SPECIVO_PG_IMAGE` by hand is not enough: when the new major has no data of its own, the database
+refuses to start and says so. To move an
 existing database to a newer major, run `scripts/pg-upgrade.sh`, as described in
 [Upgrading PostgreSQL](upgrading.md#upgrading-postgresql).
 
