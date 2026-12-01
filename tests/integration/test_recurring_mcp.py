@@ -10,6 +10,7 @@ other MCP tool test suites.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -118,6 +119,10 @@ async def _audit_count(db: AsyncSession, event_type: str, project_id: int) -> in
 
 # A Monday, so a weekly-on-Monday rule is coherent.
 _DTSTART = "2026-01-05T09:00:00+00:00"
+
+# A Wednesday: the first weekly-on-Monday occurrence after it is _PINNED_FIRST.
+_PINNED_NOW = datetime(2026, 3, 4, 12, 0, tzinfo=UTC)
+_PINNED_FIRST = datetime(2026, 3, 9, 9, 0, tzinfo=UTC)
 
 
 async def _create(db: AsyncSession, user: User, project: Project, tracker: Tracker, **overrides):
@@ -246,6 +251,38 @@ class TestRecurrenceOccurrences:
 
         after = await _list_recurrence_occurrences(db_session, admin, project.key, pid, days=30)
         assert first_occ not in after
+
+    @pytest.mark.parametrize(
+        ("days", "window_days", "count"),
+        [(30, 30, 4), (365, 90, 13)],
+        ids=["explicit-days", "capped-at-max"],
+    )
+    async def test_list_occurrences_pinned(
+        self, db_session, admin, project, tracker, monkeypatch, days, window_days, count
+    ):
+        from specivo.mcp.tools import _list_recurrence_occurrences
+
+        monkeypatch.setattr("specivo.mcp.tools.recurring.utcnow", lambda: _PINNED_NOW)
+        await _create(db_session, admin, project, tracker)
+        result = await db_session.execute(select(RecurringPattern).where(RecurringPattern.project_id == project.id))
+        pid = result.scalar_one().id
+
+        out = await _list_recurrence_occurrences(db_session, admin, project.key, pid, days=days)
+        expected = [_PINNED_FIRST + timedelta(days=7 * k) for k in range(count)]
+        assert out.splitlines() == [
+            f"Upcoming occurrences for 'Weekly standup notes' (ID: {pid}), next {window_days} days ({count} total):",
+            "",
+            *(f"  {occ.isoformat()}" for occ in expected),
+        ]
+
+    async def test_list_patterns_shows_next_occurrence(self, db_session, admin, project, tracker, monkeypatch):
+        from specivo.mcp.tools import _list_recurring_patterns
+
+        monkeypatch.setattr("specivo.mcp.tools.recurring.utcnow", lambda: _PINNED_NOW)
+        await _create(db_session, admin, project, tracker)
+
+        listing = await _list_recurring_patterns(db_session, admin, project.key)
+        assert f"next: {_PINNED_FIRST.isoformat()}" in listing
 
 
 # ---------------------------------------------------------------------------
