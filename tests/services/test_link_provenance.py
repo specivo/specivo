@@ -1,0 +1,295 @@
+"""Provenance of relations, accepted suggestions and history entries, read back from the database.
+
+Who made a relation (a person, an agent through a person's key, a service
+account working for somebody or for nobody) and for whom is stored on the row
+and on both history entries. A service account is refused what the person it
+works for could not do. The agent cases run with non-admin users: an
+administrator bypasses every check, and a personal key, where actor and person
+are the same, could never trip the guard.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.auth import ApiKey
+from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
+from specivo.models.issue import Issue
+from specivo.models.journal import Journal
+from specivo.models.link_suggestion import EntitySuggestion
+from specivo.models.relation import IssueRelation
+from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.user import User
+from specivo.models.wiki import WikiPage
+from specivo.services import acting_principal
+from specivo.services.acting_principal import OnBehalfOfError
+from specivo.services.agent_session_service import AgentSessionService
+from specivo.services.api_key_service import ApiKeyService
+from specivo.services.link_suggestion_decisions import decide
+from specivo.services.provenance import describe
+from specivo.services.relation_service import RelationService
+from tests.factories.user import ServiceAccountFactory, UserFactory
+from tests.integration.link_graph_helpers import World, build_world, grant, issue, page
+from tests.integration.link_suggestion_helpers import default_model
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
+
+_RELATING = ["view_issues", "view_wiki", "manage_issue_relations", "edit_issues", "manage_wiki"]
+_relations = RelationService()
+
+
+@dataclass
+class Cast:
+    world: World
+    alex: User  # a person who may link issues in ``home``
+    priya: User  # a person who may only view issues
+    bot: User  # a service account working for Alex
+    loner: User  # a service account working for nobody
+    a: Issue
+    b: Issue
+    secret: Issue  # private, assigned to the bot: the bot sees it, Alex does not
+
+
+@pytest.fixture
+async def cast(db_session: AsyncSession) -> Cast:
+    world = await build_world(db_session, "LPV")
+    alex = UserFactory.build(login="lpv_alex", status="active")
+    priya = UserFactory.build(login="lpv_priya", status="active")
+    db_session.add_all([alex, priya])
+    await db_session.flush()
+    bot = ServiceAccountFactory.build(login="lpv_bot", status="active", works_for_id=alex.id)
+    loner = ServiceAccountFactory.build(login="lpv_loner", status="active")
+    db_session.add_all([bot, loner])
+    await db_session.commit()
+    for user in (alex, bot, loner):
+        await grant(db_session, user, world.home, _RELATING)
+    await grant(db_session, priya, world.home, ["view_issues", "view_wiki"])
+    a = await issue(db_session, world, world.home, "Alpha")
+    b = await issue(db_session, world, world.home, "Beta")
+    secret = await issue(db_session, world, world.home, "Quiet harbour plan", private=True)
+    secret.assigned_to_id = bot.id
+    await db_session.commit()
+    return Cast(world, alex, priya, bot, loner, a, b, secret)
+
+
+async def _key(db: AsyncSession, user: User) -> tuple[ApiKey, int]:
+    key, _raw = await ApiKeyService().create_key(db, user_id=user.id, name=f"{user.login}-key")
+    agent_session = await AgentSessionService().get_or_create_session(db, key.id, user.id)
+    await db.commit()
+    return key, agent_session.id
+
+
+@contextmanager
+def _through(user: User, key: ApiKey, agent_session_id: int) -> Iterator[None]:
+    """Run a block as the authenticated call of *user* with *key* would."""
+    with acting_principal.bound(acting_principal.resolve(user, key, agent_session_id)):
+        yield
+
+
+async def _relation_journals(db: AsyncSession, *issues: Issue) -> list[Journal]:
+    rows = await db.execute(
+        select(Journal).where(Journal.issue_id.in_([i.id for i in issues])).order_by(Journal.id.desc()).limit(2)
+    )
+    return list(rows.scalars())
+
+
+class TestRelationOrigin:
+    async def test_a_person_in_the_browser(self, db_session, cast):
+        relation = await _relations.create(db_session, cast.a, cast.b, "blocks", actor=cast.alex)
+        await db_session.commit()
+        await db_session.refresh(relation)
+        assert (relation.origin, relation.created_by_id, relation.created_via_api_key_id) == (
+            "person",
+            cast.alex.id,
+            None,
+        )
+        assert relation.created_on_behalf_of_id is None
+        assert describe(relation)["confirmation"] == "explicit"
+        assert describe(relation)["acting"] == "not_applicable"
+        for journal in await _relation_journals(db_session, cast.a, cast.b):
+            assert (journal.user_id, journal.api_key_id, journal.on_behalf_of_id) == (cast.alex.id, None, None)
+
+    async def test_a_person_s_own_key(self, db_session, cast):
+        key, agent_session_id = await _key(db_session, cast.alex)
+        with _through(cast.alex, key, agent_session_id):
+            relation = await _relations.create(db_session, cast.a, cast.b, "relates", actor=cast.alex)
+        await db_session.commit()
+        await db_session.refresh(relation)
+        assert relation.origin == "agent"
+        assert relation.created_by_id == cast.alex.id
+        assert relation.created_via_api_key_id == key.id
+        assert relation.created_agent_session_id == agent_session_id
+        assert relation.created_on_behalf_of_id == cast.alex.id
+        # Relation history records the key and the person from now on.
+        journals = await _relation_journals(db_session, cast.a, cast.b)
+        assert len(journals) == 2
+        for journal in journals:
+            assert (journal.api_key_id, journal.on_behalf_of_id) == (key.id, cast.alex.id)
+
+    async def test_a_service_account_for_alex_keeps_alex_after_works_for_changes(self, db_session, cast):
+        key, agent_session_id = await _key(db_session, cast.bot)
+        with _through(cast.bot, key, agent_session_id):
+            relation = await _relations.create(db_session, cast.a, cast.b, "precedes", actor=cast.bot)
+        await db_session.commit()
+        relation_id = relation.id
+
+        cast.bot.works_for_id = cast.priya.id
+        await db_session.commit()
+        stmt = select(IssueRelation).where(IssueRelation.id == relation_id)
+        stored = (await db_session.execute(stmt.execution_options(populate_existing=True))).scalar_one()
+        assert (stored.origin, stored.created_by_id, stored.created_on_behalf_of_id) == (
+            "agent",
+            cast.bot.id,
+            cast.alex.id,
+        )
+        assert stored.created_autonomous is False
+        for journal in await _relation_journals(db_session, cast.a, cast.b):
+            assert (journal.user_id, journal.on_behalf_of_id) == (cast.bot.id, cast.alex.id)
+
+    async def test_autonomous_and_unknown_are_told_apart(self, db_session, cast):
+        key, agent_session_id = await _key(db_session, cast.loner)
+        with _through(cast.loner, key, agent_session_id):
+            autonomous = await _relations.create(db_session, cast.a, cast.b, "relates", actor=cast.loner)
+        legacy = IssueRelation(issue_from_id=cast.b.id, issue_to_id=cast.a.id, relation_type="blocks")
+        db_session.add(legacy)
+        await db_session.commit()
+        await db_session.refresh(autonomous)
+        await db_session.refresh(legacy)
+
+        assert (autonomous.origin, autonomous.created_autonomous, autonomous.created_on_behalf_of_id) == (
+            "agent",
+            True,
+            None,
+        )
+        assert (legacy.origin, legacy.created_autonomous, legacy.created_on_behalf_of_id) == ("unknown", False, None)
+        assert describe(autonomous)["acting"] == "autonomous"
+        assert describe(legacy)["acting"] == "unknown"
+
+
+class TestOnBehalfOfGuard:
+    async def _audit(self, db: AsyncSession) -> list[SecurityAuditLog]:
+        rows = await db.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "on_behalf_of_refused"))
+        return list(rows.scalars())
+
+    async def test_an_item_the_person_may_not_see_is_refused_and_not_named(self, db_session, cast):
+        key, agent_session_id = await _key(db_session, cast.bot)
+        secret_key, secret_subject = cast.secret.display_key, cast.secret.subject
+        with _through(cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
+            await _relations.create(db_session, cast.a, cast.secret, "relates", actor=cast.bot)
+        assert refused.value.code == "on_behalf_of_not_permitted"
+        assert refused.value.status_code == 403
+        assert secret_key not in refused.value.message
+        await db_session.rollback()
+
+        count = await db_session.scalar(select(func.count()).select_from(IssueRelation))
+        assert count == 0
+        [row] = await self._audit(db_session)
+        assert row.user_id == cast.bot.id
+        assert row.permission == "manage_issue_relations"
+        assert row.details["reason"] == "on_behalf_of_not_permitted"
+        assert row.details["on_behalf_of"] == cast.alex.id
+        text = repr(row.details) + repr(row.resource_id) + repr(row.resource_type)
+        assert secret_key not in text and secret_subject not in text and str(cast.secret.id) not in text
+
+    async def test_the_same_change_through_the_bot_s_own_permissions_alone_would_pass(self, db_session, cast):
+        """Control for the test above: the bot may see and link the private issue itself."""
+        key, agent_session_id = await _key(db_session, cast.loner)
+        cast.secret.assigned_to_id = cast.loner.id
+        await db_session.commit()
+        with _through(cast.loner, key, agent_session_id):
+            relation = await _relations.create(db_session, cast.a, cast.secret, "relates", actor=cast.loner)
+        assert relation.id is not None
+
+    async def test_a_person_without_the_permission(self, db_session, cast):
+        cast.bot.works_for_id = cast.priya.id
+        await db_session.commit()
+        key, agent_session_id = await _key(db_session, cast.bot)
+        with _through(cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
+            await _relations.create(db_session, cast.a, cast.b, "relates", actor=cast.bot)
+        assert refused.value.code == "on_behalf_of_not_permitted"
+
+    async def test_an_inactive_person(self, db_session, cast):
+        cast.alex.status = "deactivated"
+        await db_session.commit()
+        key, agent_session_id = await _key(db_session, cast.bot)
+        with _through(cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
+            await _relations.create(db_session, cast.a, cast.b, "relates", actor=cast.bot)
+        assert refused.value.code == "on_behalf_of_inactive"
+        assert [row.details["reason"] for row in await self._audit(db_session)] == ["on_behalf_of_inactive"]
+
+    async def test_deleting_is_guarded_too(self, db_session, cast):
+        relation = await _relations.create(db_session, cast.a, cast.b, "relates", actor=cast.alex)
+        await db_session.commit()
+        relation_id = relation.id
+        cast.bot.works_for_id = cast.priya.id
+        await db_session.commit()
+        key, agent_session_id = await _key(db_session, cast.bot)
+        with _through(cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError):
+            await _relations.delete(db_session, relation_id, cast.bot)
+        await db_session.rollback()
+        assert await db_session.get(IssueRelation, relation_id) is not None
+
+
+async def _suggest(db: AsyncSession, cast: Cast, first: Issue | WikiPage, second: Issue | WikiPage) -> EntitySuggestion:
+    model = await default_model(db, "lpv-model")
+    columns = {}
+    for prefix, item in (("source", first), ("target", second)):
+        name = "issue" if isinstance(item, Issue) else "wiki_page"
+        columns[f"{prefix}_{name}_id"] = item.id
+    row = EntitySuggestion(project_id=cast.world.home.id, model_id=model.id, score=0.9, **columns)
+    db.add(row)
+    await db.commit()
+    return row
+
+
+class TestAcceptedSuggestions:
+    async def test_a_relation_accepted_in_the_browser_is_confirmed_by_the_person(self, db_session, cast):
+        await _suggest(db_session, cast, cast.a, cast.b)
+        decision = await decide(db_session, cast.alex, "accept", ("issue", cast.a.id), ("issue", cast.b.id))
+        await db_session.commit()
+        relation = await db_session.get(IssueRelation, decision.relation_id)
+        await db_session.refresh(relation)
+        assert (relation.origin, relation.origin_detail) == ("similarity", "lpv-model-32")
+        assert relation.confirmed_by_id == cast.alex.id
+        assert relation.confirmed_at is not None
+        assert relation.confirmed_via_api_key_id is None
+        assert describe(relation)["confirmation"] == "confirmed"
+
+    async def test_a_typed_link_accepted_through_a_key_is_agent_confirmed(self, db_session, cast):
+        handbook = await page(db_session, cast.world, cast.world.home, "Harbour handbook")
+        suggestion = await _suggest(db_session, cast, cast.a, handbook)
+        key, agent_session_id = await _key(db_session, cast.bot)
+        with _through(cast.bot, key, agent_session_id):
+            await decide(
+                db_session, cast.bot, "accept", ("wiki_page", handbook.id), ("issue", cast.a.id), link_type="documents"
+            )
+        await db_session.commit()
+        link = (await db_session.execute(select(EntityLink).where(EntityLink.kind == KIND_TYPED_LINK))).scalar_one()
+        assert (link.origin, link.origin_detail) == ("similarity", "lpv-model-32")
+        assert (link.confirmed_by_id, link.confirmed_via_api_key_id, link.confirmed_on_behalf_of_id) == (
+            cast.bot.id,
+            key.id,
+            cast.alex.id,
+        )
+        # Accepted by an agent on behalf of Alex: not "confirmed by a person".
+        assert describe(link)["confirmation"] == "agent_confirmed"
+        await db_session.refresh(suggestion)
+        assert (suggestion.decided_by_id, suggestion.decided_via_api_key_id, suggestion.decided_on_behalf_of_id) == (
+            cast.bot.id,
+            key.id,
+            cast.alex.id,
+        )
+
+    async def test_a_suggestion_the_person_may_not_decide_is_refused(self, db_session, cast):
+        await _suggest(db_session, cast, cast.a, cast.b)
+        cast.bot.works_for_id = cast.priya.id
+        await db_session.commit()
+        key, agent_session_id = await _key(db_session, cast.bot)
+        with _through(cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError):
+            await decide(db_session, cast.bot, "dismiss", ("issue", cast.a.id), ("issue", cast.b.id))

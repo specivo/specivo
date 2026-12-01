@@ -90,9 +90,12 @@ from specivo.models.concept import (
 )
 from specivo.models.issue import Issue
 from specivo.models.project import Project
+from specivo.models.provenance import ORIGIN_LLM
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.services import acting_principal
 from specivo.services.llm_client import ChatClient, LLMError
+from specivo.services.provenance import Stamp, stamp
 
 logger = logging.getLogger(__name__)
 
@@ -512,12 +515,20 @@ async def _concept_ids(session: AsyncSession, project_id: int, found: list[Extra
 
 
 async def _store_source(
-    session: AsyncSession, project_id: int, source: _Source, found: list[ExtractedConcept] | None
+    session: AsyncSession, project_id: int, source: _Source, found: list[ExtractedConcept] | None, provenance: Stamp
 ) -> int:
-    """Replace the mentions of *source* with *found* (None: the answer was rejected); record its hash."""
+    """Replace the mentions of *source* with *found* (None: the answer was rejected); record its hash.
+
+    New mentions carry *provenance* (origin ``llm``). A mention a person
+    confirmed or rejected is kept as it is, so a run never undoes that.
+    """
     await session.execute(
         delete(ConceptMention)
-        .where(_source_match(ConceptMention, source.item))
+        .where(
+            _source_match(ConceptMention, source.item),
+            ConceptMention.confirmed_at.is_(None),
+            ConceptMention.rejected_at.is_(None),
+        )
         .execution_options(synchronize_session=False)
     )
     stored = 0
@@ -531,6 +542,7 @@ async def _store_source(
                 "span_start": c.span_start,
                 "span_end": c.span_end,
                 "confidence": c.confidence,
+                **provenance.columns(),
             }
             for c in found
             if c.normalized in ids
@@ -691,6 +703,9 @@ async def extract_project(
     run: who asked for it; otherwise who switched the extraction on). Network
     calls are made with no transaction open, and a run stops after
     ``CONCEPT_EXTRACTION_MAX_RUN_SECONDS``, well within its lock.
+
+    The mentions it stores act on behalf of *owner_id* when a person asked
+    for the run, and are autonomous otherwise (the sweep, the CLI).
     """
     from specivo.services.ai_provider_service import AiProviderService
 
@@ -704,18 +719,19 @@ async def extract_project(
     if owner is None:
         logger.warning("Concept extraction of project %d has nobody to log its AI usage for; skipped", project_id)
         return RunResult(STATUS_NO_OWNER)
-    run = _Run(session, project_id, owner, provider, client or AiProviderService.client_for(provider))
+    with acting_principal.for_user(owner_id) if owner_id is not None else acting_principal.autonomous():
+        run = _Run(session, project_id, owner, provider, client or AiProviderService.client_for(provider))
 
-    await _forget_departed_sources(session, project_id)
-    changed, run.result.waiting, run.result.unchanged = await _changed_sources(
-        session, project_id, provider.model, limit if limit is not None else run_limit(project.settings)
-    )
-    await session.commit()
-    await run.send(changed)
-    await _drop_orphan_concepts(session, project_id)
-    await session.commit()
-    logger.info("Concept extraction of project %d: %s", project_id, run.result.as_dict())
-    return run.result
+        await _forget_departed_sources(session, project_id)
+        changed, run.result.waiting, run.result.unchanged = await _changed_sources(
+            session, project_id, provider.model, limit if limit is not None else run_limit(project.settings)
+        )
+        await session.commit()
+        await run.send(changed)
+        await _drop_orphan_concepts(session, project_id)
+        await session.commit()
+        logger.info("Concept extraction of project %d: %s", project_id, run.result.as_dict())
+        return run.result
 
 
 @dataclass(slots=True)
@@ -769,7 +785,9 @@ class _Run:
             result.extracted += 1
         savepoint = await session.begin_nested()
         try:
-            result.mentions += await _store_source(session, self.project_id, source, found)
+            result.mentions += await _store_source(
+                session, self.project_id, source, found, stamp(None, ORIGIN_LLM, self.provider.model[:64])
+            )
         except IntegrityError:
             # The source was deleted while the model was answering: nothing to store.
             await savepoint.rollback()

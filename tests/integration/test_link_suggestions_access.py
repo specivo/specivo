@@ -22,6 +22,7 @@ from specivo.core.exceptions import NotFoundError
 from specivo.models.role import Role, RoleBuiltin
 from specivo.services import link_suggestion_service as svc
 from specivo.services.entity_link_service import KIND_SIMILAR, EntityLinkService
+from specivo.services.link_suggestion_decisions import decide
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService
 from tests.factories.user import TEST_PASSWORD, UserFactory
@@ -157,7 +158,7 @@ async def test_deciding_with_a_trashed_page_fails_like_a_missing_one(client, db_
     errors = []
     for other in (key(trashed), ("wiki_page", 2_000_000_000)):
         with pytest.raises(NotFoundError) as exc:
-            await svc.decide(db_session, world.admin, "dismiss", key(root), other)
+            await decide(db_session, world.admin, "dismiss", key(root), other)
         errors.append(str(exc.value))
     assert errors[0] == errors[1]
 
@@ -270,6 +271,6 @@ async def test_a_hidden_ref_answers_exactly_like_a_missing_one(client, db_sessio
     errors = []
     for other in (key(private), ("issue", 2_000_000_000)):
         with pytest.raises(NotFoundError) as exc:
-            await svc.decide(db_session, world.reader, "dismiss", key(root), other)
+            await decide(db_session, world.reader, "dismiss", key(root), other)
         errors.append(str(exc.value))
     assert errors[0] == errors[1]

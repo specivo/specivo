@@ -2,7 +2,7 @@
 
 Writing
 -------
-:meth:`EntityLinkService.rebuild_source` replaces every ``entity_links`` row of
+:meth:`EntityLinkService.rebuild_source` makes the ``entity_links`` rows of
 one source text (an issue description, a comment, or a wiki page's latest
 content) with the links :func:`markdown_service.extract_links` finds in it now.
 It is idempotent: rebuilding a source twice gives the same rows. A target that
@@ -32,7 +32,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, tuple_, update
+from sqlalchemy import and_, false, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
@@ -55,7 +55,6 @@ from specivo.models.entity_link import (
     TARGET_ATTACHMENT,
     TARGET_ISSUE,
     TARGET_WIKI_PAGE,
-    TEXT_KINDS,
     EntityLink,
 )
 from specivo.models.issue import Issue, IssueRefAlias
@@ -75,6 +74,8 @@ from specivo.services.entity_link_nodes import (
     item_hub_edges,
     resolve_hub_root,
 )
+from specivo.services.entity_link_store import TextLinkRow as _Row
+from specivo.services.entity_link_store import delete_text_links, store_text_links
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
@@ -145,22 +146,6 @@ class _Source:
     file_scope: str  # "issue" (the issue and its comments) or "project" (wiki pages)
 
 
-@dataclass(slots=True)
-class _Row:
-    kind: str
-    target_type: str
-    target_project_id: int | None
-    target_ref: str
-    display_text: str | None
-    target_issue_id: int | None = None
-    target_wiki_page_id: int | None = None
-    target_attachment_id: int | None = None
-
-    @property
-    def key(self) -> tuple[str, str, int | None, str]:
-        return (self.kind, self.target_type, self.target_project_id, self.target_ref)
-
-
 def _clip(text: str | None, size: int = 255) -> str | None:
     return text[:size] if text else None
 
@@ -197,7 +182,10 @@ class EntityLinkService:
     # -- writing ------------------------------------------------------------
 
     async def rebuild_source(self, session: AsyncSession, source_type: str, source_id: int) -> int:
-        """Replace the stored links of one source with the links its text holds now.
+        """Make the stored links of one source the links its text holds now.
+
+        A diff, not a replace: a link still in the text keeps its row, so its
+        ``created_at`` is when it first appeared in the source.
 
         A source that no longer exists, or a wiki page in the trash, keeps no
         links. When the source is an issue or a wiki page, links that other
@@ -214,35 +202,13 @@ class EntityLinkService:
         await _lock_source(session, source_type, source_id)
         source = await self._load_source(session, source_type, source_id)
         if source is None:
-            await self._delete_source_links(session, source_type, source_id)
+            await delete_text_links(session, source_type, source_id)
             await self._resolve_self(session, source_type, source_id)
             return 0
 
         rows = await self._resolve(session, source, extract_links(source.text, _instance_origin()))
         await _lock_projects(session, [source.project_id, *(r.target_project_id for r in rows)])
-        await self._delete_source_links(session, source_type, source_id)
-        if rows:
-            column = {
-                SOURCE_ISSUE: "source_issue_id",
-                SOURCE_JOURNAL: "source_journal_id",
-                SOURCE_WIKI_PAGE: "source_wiki_page_id",
-            }[source_type]
-            session.add_all(
-                EntityLink(
-                    source_type=source_type,
-                    source_project_id=source.project_id,
-                    kind=r.kind,
-                    target_type=r.target_type,
-                    target_issue_id=r.target_issue_id,
-                    target_wiki_page_id=r.target_wiki_page_id,
-                    target_attachment_id=r.target_attachment_id,
-                    target_project_id=r.target_project_id,
-                    target_ref=r.target_ref,
-                    display_text=r.display_text,
-                    **{column: source_id},
-                )
-                for r in rows
-            )
+        await store_text_links(session, source.source_type, source.source_id, source.project_id, rows)
         await session.flush()
         await self._resolve_self(session, source_type, source_id)
         return len(rows)
@@ -402,21 +368,6 @@ class EntityLinkService:
             await self.resolve_incoming(session, TARGET_ISSUE, source_id)
         elif source_type == SOURCE_WIKI_PAGE:
             await self.resolve_incoming(session, TARGET_WIKI_PAGE, source_id)
-
-    async def _delete_source_links(self, session: AsyncSession, source_type: str, source_id: int) -> None:
-        """Delete the text links of one source; typed links (made by accepting a suggestion) stay."""
-        column = {
-            SOURCE_ISSUE: EntityLink.source_issue_id,
-            SOURCE_JOURNAL: EntityLink.source_journal_id,
-            SOURCE_WIKI_PAGE: EntityLink.source_wiki_page_id,
-        }.get(source_type)
-        if column is None:
-            raise ValueError(f"Unknown link source type: {source_type!r}")
-        await session.execute(
-            delete(EntityLink)
-            .where(column == source_id, EntityLink.kind.in_(TEXT_KINDS))
-            .execution_options(synchronize_session=False)
-        )
 
     async def _load_source(self, session: AsyncSession, source_type: str, source_id: int) -> _Source | None:
         if source_type == SOURCE_ISSUE:

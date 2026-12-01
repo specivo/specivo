@@ -186,7 +186,7 @@ async def _link_suggestion(
     """Accept or dismiss the suggested link between *ref* and *other_ref*, both of which *user* must see."""
     from specivo.core.exceptions import ValidationError
     from specivo.services.entity_link_service import resolve_root
-    from specivo.services.link_suggestion_service import OP_ACCEPT, OPS, decide
+    from specivo.services.link_suggestion_decisions import OP_ACCEPT, OPS, decide
 
     if op not in OPS:
         raise ValidationError(f"op must be one of: {', '.join(OPS)}", field="op")

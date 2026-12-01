@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, func
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -92,6 +92,16 @@ class EntitySuggestion(Base):
         Index("ix_entity_suggestions_target_wiki_page_id", "target_wiki_page_id"),
         Index("ix_entity_suggestions_model_id", "model_id"),
         Index("ix_entity_suggestions_decided_by_id", "decided_by_id"),
+        Index(
+            "ix_entity_suggestions_decided_via_api_key_id",
+            "decided_via_api_key_id",
+            postgresql_where=text("decided_via_api_key_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_entity_suggestions_decided_on_behalf_of_id",
+            "decided_on_behalf_of_id",
+            postgresql_where=text("decided_on_behalf_of_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -109,6 +119,13 @@ class EntitySuggestion(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default=STATUS_SUGGESTED)
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set when the decision came through an API key or MCP, and the person the agent acted for.
+    decided_via_api_key_id: Mapped[int | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     @property

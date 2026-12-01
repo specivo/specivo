@@ -6,17 +6,21 @@ import logging
 from collections import deque
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.models.issue import Issue
+from specivo.models.provenance import ORIGIN_UNKNOWN
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.nested_set_service import NestedSetService
+from specivo.services.permission_service import Permission
+from specivo.services.provenance import ConfirmationStamp, Stamp, stamp
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +58,10 @@ _CIRCULAR_CHECK_TYPES = frozenset({"blocks", "precedes"})
 _nested_set = NestedSetService()
 
 
+def _item(issue_id: int) -> acting_principal.Item:
+    return ("issue", issue_id)
+
+
 @dataclass(frozen=True, slots=True)
 class RemovedRelation:
     """A deleted relation: both issues and the canonical (stored) relation type."""
@@ -79,12 +87,21 @@ class RelationService:
         delay: int | None = None,
         *,
         actor: User | None = None,
+        provenance: Stamp | None = None,
+        confirmed: ConfirmationStamp | None = None,
     ) -> IssueRelation:
         """Create an issue relation with normalisation and validation.
 
         With *actor* (a person or an agent linking the issues, over REST or
         MCP alike) the change is recorded in both issues' history; imports
         pass none, since their history comes from the source.
+
+        Provenance: *provenance* when given (an import passes origin
+        ``import``, an accepted suggestion ``similarity`` with *confirmed*),
+        else the act of *actor* (``person``, or ``agent`` through a key; see
+        ``provenance.stamp``), else ``unknown``. A service account acting for
+        a person is refused what that person could not do
+        (``acting_principal.require``).
 
         Steps:
         1. Normalise reverse types → canonical form, swapping from/to if needed.
@@ -153,12 +170,13 @@ class RelationService:
                     field="relation_type",
                 )
 
-        # Step 6: persist
+        # Step 6: persist, with who made it (and refused if an agent's person could not)
         relation = IssueRelation(
             issue_from_id=from_id,
             issue_to_id=to_id,
             relation_type=canonical_type,
             delay=delay,
+            **await self._provenance(session, actor, issue_from, issue_to, provenance, confirmed),
         )
         session.add(relation)
         await session.flush()
@@ -179,6 +197,28 @@ class RelationService:
         if actor is not None:
             await self._record_change(session, actor, issue_from, issue_to, relation_type, added=True)
         return relation
+
+    @staticmethod
+    async def _provenance(
+        session: AsyncSession,
+        actor: User | None,
+        issue_from: Issue,
+        issue_to: Issue,
+        provenance: Stamp | None,
+        confirmed: ConfirmationStamp | None,
+    ) -> dict[str, Any]:
+        """The provenance columns of a new relation; refuses an agent whose person could not make it."""
+        if actor is not None:
+            await acting_principal.require(
+                session,
+                actor,
+                Permission.MANAGE_ISSUE_RELATIONS,
+                issue_from.project_id,
+                [_item(issue_from.id), _item(issue_to.id)],
+            )
+        if provenance is None:
+            provenance = stamp(actor) if actor is not None else Stamp(origin=ORIGIN_UNKNOWN)
+        return {**provenance.columns(), **(confirmed.columns() if confirmed is not None else {})}
 
     async def _record_change(
         self, session: AsyncSession, actor: User, issue_from: Issue, issue_to: Issue, relation_type: str, *, added: bool
@@ -223,7 +263,7 @@ class RelationService:
         the permission is missing.
         """
         from specivo.services.issue_service import IssueService
-        from specivo.services.permission_service import Permission, check_permission
+        from specivo.services.permission_service import check_permission
 
         result = await session.execute(select(IssueRelation).where(IssueRelation.id == relation_id))
         relation = result.scalar_one_or_none()
@@ -240,13 +280,20 @@ class RelationService:
         except NotFoundError:
             raise not_found from None
 
-        allowed = False
-        for project_id in {issue_from.project_id, issue_to.project_id}:
+        allowed_in = None
+        for project_id in sorted({issue_from.project_id, issue_to.project_id}):
             if await check_permission(user, project_id, Permission.MANAGE_ISSUE_RELATIONS, session):
-                allowed = True
+                allowed_in = project_id
                 break
-        if not allowed:
+        if allowed_in is None:
             raise PermissionDeniedError("You do not have permission to delete this relation")
+        await acting_principal.require(
+            session,
+            user,
+            Permission.MANAGE_ISSUE_RELATIONS,
+            allowed_in,
+            [_item(issue_from.id), _item(issue_to.id)],
+        )
 
         removed = RemovedRelation(issue_from=issue_from, issue_to=issue_to, relation_type=relation.relation_type)
         await session.delete(relation)

@@ -750,7 +750,10 @@ class TestRelations:
         await load_issue_links(ctx)
 
         relation_id = await ctx.id_map.get(db_session, EntityType.RELATION, "900")
-        assert (await db_session.get(IssueRelation, relation_id)).relation_type == "relates"
+        relation = await db_session.get(IssueRelation, relation_id)
+        assert relation.relation_type == "relates"
+        # Provenance: it came with the bundle, nobody made it in Specivo.
+        assert (relation.origin, relation.origin_detail, relation.created_by_id) == ("import", "import_bundle", None)
 
     async def test_blocks_relation_keeps_its_direction(self, db_session, loaded):
         issues = [_issue("100"), _issue("101", subject="Other")]

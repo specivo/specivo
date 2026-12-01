@@ -335,6 +335,11 @@ class AuditEvent(StrEnum):
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
     # are written at most once a minute per client address.
     HERMES_EVENT_REJECTED = "hermes_event_rejected"
+    # A write by a service account refused because the person it works for may
+    # not make it, or is not active (``reason``: ``on_behalf_of_not_permitted``,
+    # ``on_behalf_of_inactive``; ``on_behalf_of``: that person's id;
+    # ``api_key_id``). The permission is in ``permission``; the items are never named.
+    ON_BEHALF_OF_REFUSED = "on_behalf_of_refused"
     # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
     # bearer token, refused ones included: ``method``, the route template (never the raw
     # path or query), ``status``, the key's id and name. Written by
@@ -540,6 +545,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AGENT_SUBAGENT_STOPPED,
             AuditEvent.AGENT_SESSION_ENDED,
             AuditEvent.HERMES_EVENT_REJECTED,
+            AuditEvent.ON_BEHALF_OF_REFUSED,
         ],
         AuditCategory.AGENTS,
     ),
