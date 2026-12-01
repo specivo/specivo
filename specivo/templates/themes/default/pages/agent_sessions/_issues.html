@@ -4,7 +4,7 @@
 {% from "pages/agent_sessions/_pager.html" import section_pager with context %}
 {% from "pages/agent_sessions/_issue_filter.html" import issue_filter with context %}
 <div class="sp-as-section" data-testid="as-issues">
-  {% if issues.all_total > 1 or issues.filter.chip %}{{ issue_filter(issues.filter, ".sp-as-section") }}{% endif %}
+  {% if issues.all_total > 1 or issues.filter.chip %}{{ issue_filter(issues.filter, ".sp-as-section", ngettext("%(num)s issue", "%(num)s issues", issues.total) % {"num": issues.total}) }}{% endif %}
   <div class="card" data-testid="as-issues-table">
     {% if issues.rows %}
     <table class="sp-table sp-asd-table">
@@ -29,7 +29,7 @@
         {% endfor %}
       </tbody>
     </table>
-    {{ section_pager(issues.pager, ".sp-as-section", "as-issues-pager", {"newer": _("Previous"), "older": _("Next")}) }}
+    {{ section_pager(issues.pager, ".sp-as-section", "as-issues-pager", {"newer": _("Previous"), "older": _("Next"), "nav": _("Issues pages")}) }}
     {% elif issues.filter.chip %}
     <div class="sp-as-empty" data-testid="as-issues-no-match">{% trans %}This session has no issue you can see with this key.{% endtrans %}</div>
     {% else %}

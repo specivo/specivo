@@ -18,8 +18,6 @@ def test_section_query_reads_its_own_prefix_and_cleans_values() -> None:
     assert q.pairs() == [("issues_issue", "ACME-12"), ("issues_page", "3"), ("issues_per_page", "50")]
     bad = SectionQuery.read("issues_", {"issues_page": "²", "issues_per_page": "7", "page": "4"})
     assert (bad.paging.page, bad.paging.per_page, bad.issue) == (1, 20, "")
-    legacy = SectionQuery.read("usage_", {"page": "2"}, legacy=True)
-    assert legacy.paging.page == 2
 
 
 def test_activity_state_rounds_list_counts_and_ignores_junk() -> None:

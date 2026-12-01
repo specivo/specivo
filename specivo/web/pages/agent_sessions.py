@@ -28,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated, Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -645,7 +645,7 @@ async def usage_context(
             partial_url=partial_url,
             suggest_url=f"{page_url}issues/search/",
             testid="as-usage-filter",
-            keep=[(f"{q.prefix}{k}", v) for k, v in paging.params() if k == "per_page"],
+            keep=_size_keep(q.with_paging(paging)),
         ),
         "state": q.with_paging(paging),
     }
@@ -930,10 +930,17 @@ class _Figures:
     breakdowns: dict[reads.ThreadKey, ThreadUsage]
 
 
-def _subagent_page(base: SessionBase, q: SectionQuery) -> tuple[list[reads.Member], Paging, int]:
-    """The children on *q*'s page: with an issue filter, only those with a visible link to that issue."""
+def _subagent_page(
+    base: SessionBase, q: SectionQuery, known: dict[str, SessionIssue]
+) -> tuple[list[reads.Member], Paging, int]:
+    """The children on *q*'s page: with an issue filter, only those with a visible link to that issue.
+
+    The filter matches only *known* (the issues the filter suggests), so it agrees with its suggestions.
+    """
     members = base.child_members()
-    if q.issue:
+    if q.issue and q.issue not in known:
+        members = []
+    elif q.issue:
         members = [m for m in members if any(link.issue_key == q.issue for link in m.issue_links())]
     page, paging = page_of(members, q.paging)
     return page, paging, len(members)
@@ -1091,7 +1098,7 @@ async def agent_session_detail(
     known = session_issues(issue_rows)
 
     subagents_q = SectionQuery.read("subagents_", params)
-    sub_page, sub_paging, matched = _subagent_page(base, subagents_q)
+    sub_page, sub_paging, matched = _subagent_page(base, subagents_q, known)
     figures = await _figures(db, user, project, base, sub_page)
     own = base.own
     own_fields = scope.own
@@ -1191,16 +1198,14 @@ async def agent_session_timeline(
     """
     row = await _managed_row(request, db, user, project, session_id)
     source = await session_step_source(db, project, user, row)
-    return get_templates().TemplateResponse(
-        request,
-        "pages/agent_sessions/_timeline.html",
-        context={
-            "user": user,
-            "timeline": await timeline_context(
-                db, user, project, row.id, source, section_paging(page, per_page), thread
-            ),
-        },
+    timeline = await timeline_context(db, user, project, row.id, source, section_paging(page, per_page), thread)
+    response = get_templates().TemplateResponse(
+        request, "pages/agent_sessions/_timeline.html", context={"user": user, "timeline": timeline}
     )
+    shown = timeline["pager"]
+    pairs = parse_qsl(shown["query"]) + shown["paging"].params()
+    push_url(request, response, _page_url(project, row.id), ("page", "per_page", "thread"), pairs)
+    return response
 
 
 @router.get("/projects/{project_key}/agent-sessions/{session_id}/usage/", response_class=HTMLResponse)
@@ -1213,7 +1218,7 @@ async def agent_session_usage(
 ) -> Response:
     """One page of the session's AI usage alone, for the session page's in-place paging. Needs manage_project.
 
-    Takes the page's ``usage_page``, ``usage_per_page`` and ``usage_issue`` (plain ``page``/``per_page`` too).
+    Takes the page's ``usage_page``, ``usage_per_page`` and ``usage_issue``.
     """
     row = await _managed_row(request, db, user, project, session_id)
     base = await session_base(db, user, project, row)
@@ -1221,7 +1226,7 @@ async def agent_session_usage(
         # A stub's usage is its own work: not shown (as on its page).
         raise HTTPException(status_code=404, detail="Agent session not found")
     known = session_issues(_issues_rows(base, None))
-    q = SectionQuery.read("usage_", request.query_params, legacy=True)
+    q = SectionQuery.read("usage_", request.query_params)
     usage = await usage_context(db, user, project, row.id, base.scope.main, q, known)
     response = get_templates().TemplateResponse(
         request, "pages/agent_sessions/_usage.html", context={"user": user, "usage": usage}
@@ -1268,9 +1273,9 @@ async def agent_session_subagents(
     row = await _managed_row(request, db, user, project, session_id)
     base = await session_base(db, user, project, row)
     q = SectionQuery.read("subagents_", request.query_params)
-    page, paging, matched = _subagent_page(base, q)
-    figures = await _figures(db, user, project, base, page)
     known = session_issues(_issues_rows(base, None))
+    page, paging, matched = _subagent_page(base, q, known)
+    figures = await _figures(db, user, project, base, page)
     subagents = subagents_context(project, base, q, page, paging, matched, figures, known)
     response = get_templates().TemplateResponse(
         request, "pages/agent_sessions/_subagents.html", context={"user": user, "subagents": subagents}
@@ -1301,7 +1306,7 @@ async def agent_session_activity(
         "pages/agent_sessions/_activity.html",
         context={"user": user, "activity": view, "session": {"id": row.id}},
     )
-    push_url(request, response, _page_url(project, row.id), "act_", state.pairs())
+    push_url(request, response, _page_url(project, row.id), "act_", view["state"].pairs() if view else [])
     return response
 
 

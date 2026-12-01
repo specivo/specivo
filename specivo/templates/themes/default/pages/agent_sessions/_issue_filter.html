@@ -2,11 +2,12 @@
    f: specivo.web.pages.agent_session_sections.issue_filter. One GET form: without JS it loads the page
    (f.page_url), with htmx it loads the section in place (f.partial_url, swapped into `target`).
    No issue chosen: a filterCombobox whose suggestions (f.suggest_url) are the session's issues the
-   reader may see; picking one submits the form. An issue chosen: a chip with a link that clears it. #}
+   reader may see; picking one submits the form. An issue chosen: a chip with a link that clears it.
+   result: optional text of what the filter found ("3 subagents"), read with the clear link. #}
 {% from "components/filter_combobox.html" import filter_combobox %}
-{% macro issue_filter(f, target) -%}
+{% macro issue_filter(f, target, result="") -%}
 <form method="get" action="{{ base }}{{ f.page_url }}" class="sp-form-row sp-as-filter" role="search"
-      aria-label="{{ _('Filter by issue') }}"
+      aria-label="{% if f.testid == 'as-issues-filter' %}{{ _('Filter the issues') }}{% elif f.testid == 'as-subagents-filter' %}{{ _('Filter subagents by issue') }}{% elif f.testid == 'as-usage-filter' %}{{ _('Filter AI usage by issue') }}{% else %}{{ _('Filter activity by issue') }}{% endif %}"
       hx-get="{{ base }}{{ f.partial_url }}" hx-target="closest {{ target }}" hx-swap="outerHTML"
       {%- if f.select %} hx-select="{{ f.select }}"{% endif %} data-testid="{{ f.testid }}">
   {% for name, value in f.keep %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
@@ -16,19 +17,23 @@
     <span class="sp-filter-chip" data-filter-chip="{{ f.name }}" data-testid="{{ f.testid }}-chip">
       <span class="sp-filter-chip-label"><span class="sp-visually-hidden">{% trans %}Issue{% endtrans %}: </span>{{ f.chip.label }}</span>
       <input type="hidden" name="{{ f.name }}" value="{{ f.chip.value }}">
-      <a href="{{ base }}{{ f.chip.clear_url }}" class="sp-filter-chip-clear"
+      {# The clear link has the field's id: the two never exist together, so htmx moves the focus from
+         the field to this link after a pick, and back after a clear. #}
+      <a href="{{ base }}{{ f.chip.clear_url }}" class="sp-filter-chip-clear" id="{{ f.input_id }}"
          hx-get="{{ base }}{{ f.chip.clear_hx }}" hx-target="closest {{ target }}" hx-swap="outerHTML"
          {%- if f.select %} hx-select="{{ f.select }}"{% endif %}
-         aria-label="{% trans field=_('Issue') %}Clear the %(field)s filter{% endtrans %}"
-         title="{% trans field=_('Issue') %}Clear the %(field)s filter{% endtrans %}"
-         data-testid="{{ f.testid }}-clear">
+         aria-label="{% trans key=f.chip.value %}Clear the issue filter ({{ key }}){% endtrans %}"
+         title="{% trans key=f.chip.value %}Clear the issue filter ({{ key }}){% endtrans %}"
+         {%- if result %} aria-describedby="{{ f.input_id }}-result"{% endif %} data-testid="{{ f.testid }}-clear">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </a>
     </span>
+    {# What the filter found, read with the clear link that has the focus after the pick. #}
+    {% if result %}<span class="sp-visually-hidden" id="{{ f.input_id }}-result">{{ result }}</span>{% endif %}
     {% else %}
     <label class="filter-label" for="{{ f.input_id }}">{% trans %}Issue{% endtrans %}</label>
     {{ filter_combobox(f.name, _("Issue"), _("Search issues..."), base ~ f.suggest_url, "issue",
-         input_id=f.input_id) }}
+         input_id=f.input_id, text_name=f.name) }}
     {% endif %}
   </div>
 </form>

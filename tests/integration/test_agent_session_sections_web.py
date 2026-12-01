@@ -305,3 +305,49 @@ async def test_partials_push_the_page_url_with_the_other_sections_kept(
         f"{url}activity/", params={"act_threads_page": "2"}, headers=headers, cookies=_cookie(tw.lead)
     )
     assert resp.headers["HX-Push-Url"] == f"{url}?usage_page=2&issues_page=3&act_threads_page=2"
+
+
+async def test_pushed_urls_hold_the_page_shown(client: AsyncClient, tw: TreeWorld, built: Built) -> None:
+    url = _url(tw, built)
+    headers = {"HX-Request": "true", "HX-Current-URL": f"http://testserver{url}?issues_page=2"}
+    # A page past the end shows the last page, and the pushed URL says so.
+    resp = await client.get(
+        f"{url}activity/", params={"act_threads_page": "99"}, headers=headers, cookies=_cookie(tw.lead)
+    )
+    assert resp.headers["HX-Push-Url"] == f"{url}?issues_page=2&act_threads_page=2"
+    resp = await client.get(f"{url}timeline/", params={"thread": "main"}, headers=headers, cookies=_cookie(tw.manager))
+    assert resp.status_code == 200
+    assert resp.headers["HX-Push-Url"].startswith(f"{url}?issues_page=2")
+
+
+async def test_a_hidden_key_shows_no_subject_in_any_chip(client: AsyncClient, tw: TreeWorld, built: Built) -> None:
+    url = _url(tw, built)
+    key = tw.secret.display_key
+    for section, param in (("subagents/", "subagents_issue"), ("usage/", "usage_issue"), ("activity/", "act_by_issue")):
+        html = await _get(client, f"{url}{section}", tw.lead, **{param: key})
+        assert tw.secret.subject not in html, section
+        if section != "activity/":
+            assert f"</span>{key}</span>" in html, section  # the chip names the key from the URL only
+
+
+async def test_a_subagent_page_filters_the_subagents_it_started(
+    client: AsyncClient, db_session: AsyncSession, tw: TreeWorld
+) -> None:
+    parent_thread, child_thread = thread_id(500), thread_id(501)
+    built = await client_session(
+        db_session,
+        tw,
+        "ass-nested",
+        main_issues=[tw.issues[0]],
+        subagents=[(parent_thread, tw.issues[1]), (child_thread, tw.issues[2])],
+        thread_fields={child_thread: {"parent_thread": parent_thread}},
+    )
+    middle = built.subagents[parent_thread]
+    url = f"/projects/{tw.p.key}/agent-sessions/{middle.id}/"
+    html = await _get(client, url, tw.lead)
+    assert html.count('data-testid="as-subagent-row"') == 1
+    # The filter matches only the issues it suggests: the subagent's own.
+    own = await _get(client, f"{url}subagents/", tw.lead, subagents_issue=tw.issues[2].display_key)
+    assert 'data-testid="as-subagent-row"' not in own
+    suggested = (await client.get(f"{url}issues/search/", cookies=_cookie(tw.lead))).json()
+    assert [s["key"] for s in suggested] == [tw.issues[1].display_key]

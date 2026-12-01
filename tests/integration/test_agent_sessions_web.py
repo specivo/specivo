@@ -552,7 +552,7 @@ async def test_sections_page_in_place_above_twenty_items(
 
     older = await _get(client, f"{url}timeline/", w.manager, page="2")
     assert older.count('data-testid="as-timeline-row"') == 7 and "21–27 of 27" in older
-    everything = await _get(client, f"{url}usage/", w.manager, per_page="50")
+    everything = await _get(client, f"{url}usage/", w.manager, usage_per_page="50")
     assert everything.count("data-entry-id=") == 24
     page = await _get(client, url, w.manager, usage_page="2", per_page="50")
     assert page.count('data-testid="as-timeline-row"') == 27 and page.count("data-entry-id=") == 4

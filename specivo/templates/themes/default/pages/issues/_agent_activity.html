@@ -70,6 +70,9 @@
 <a class="sp-agent-activity-more-link" id="{{ id }}" href="{{ base }}{{ list.more.href }}" hx-get="{{ base }}{{ list.more.hx }}"
    hx-target="closest .sp-agent-activity" hx-swap="outerHTML"{% if nav.select %} hx-select="{{ nav.select }}"{% endif %}
    data-testid="{{ testid }}">{% trans shown=list['items'] | length, total=list.total %}Show more ({{ shown }} of {{ total }} shown){% endtrans %}</a>
+{% elif list.total > list.step %}
+{# The list is complete: the same id keeps the focus here after the swap, and says so. #}
+<span class="sp-text-muted-xs" id="{{ id }}" tabindex="-1">{% trans total=list.total %}All {{ total }} shown{% endtrans %}</span>
 {% endif %}
 {%- endmacro %}
 
@@ -208,13 +211,13 @@
     </li>
     {% endfor %}
   </ul>
-  {{ section_pager(a.threads_pager, ".sp-agent-activity", "activity-threads-pager", {"newer": _("Previous"), "older": _("Next")}) }}
+  {{ section_pager(a.threads_pager, ".sp-agent-activity", "activity-threads-pager", {"newer": _("Previous"), "older": _("Next"), "nav": _("Threads pages")}, ns ~ "-threads") }}
   </div>
 
   {% if a.by_issue %}
   <div class="sp-agent-activity-list" data-testid="activity-by-issue">
     <h{{ hl + 1 }} class="sp-agent-activity-list-title">{% trans %}By issue{% endtrans %}</h{{ hl + 1 }}>
-    {% if a.by_issue_filter %}{{ issue_filter(a.by_issue_filter, ".sp-agent-activity") }}{% endif %}
+    {% if a.by_issue_filter %}{{ issue_filter(a.by_issue_filter, ".sp-agent-activity", ngettext("%(num)s issue", "%(num)s issues", a.by_issue_pager.total) % {"num": a.by_issue_pager.total}) }}{% endif %}
     {% if a.by_issue_measured %}<p class="sp-text-muted-xs" data-testid="activity-by-issue-note">{% trans %}Wall clock and agent time are the measured time on each issue; tool time is the time inside tool runs only.{% endtrans %}</p>{% endif %}
     <div class="sp-table-scroll">
     <table class="sp-table sp-agent-thread-days">
@@ -257,7 +260,7 @@
       </tbody>
     </table>
     </div>
-    {{ section_pager(a.by_issue_pager, ".sp-agent-activity", "activity-by-issue-pager", {"newer": _("Previous"), "older": _("Next")}) }}
+    {{ section_pager(a.by_issue_pager, ".sp-agent-activity", "activity-by-issue-pager", {"newer": _("Previous"), "older": _("Next"), "nav": _("By issue pages")}, ns ~ "-by") }}
   </div>
   {% endif %}
 </section>

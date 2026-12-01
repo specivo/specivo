@@ -5,7 +5,7 @@
 {% from "pages/agent_sessions/_pager.html" import section_pager with context %}
 {% from "pages/agent_sessions/_issue_filter.html" import issue_filter with context %}
 <div class="sp-as-section" data-testid="as-subagents-section">
-  {% if subagents.loaded > 1 or subagents.filter.chip %}{{ issue_filter(subagents.filter, ".sp-as-section") }}{% endif %}
+  {% if subagents.loaded > 1 or subagents.filter.chip %}{{ issue_filter(subagents.filter, ".sp-as-section", ngettext("%(num)s subagent", "%(num)s subagents", subagents.total) % {"num": subagents.total}) }}{% endif %}
   <div class="card" data-testid="as-subagents">
     {% if subagents.rows %}
     <table class="sp-table sp-asd-table">
@@ -34,7 +34,7 @@
         {% endfor %}
       </tbody>
     </table>
-    {{ section_pager(subagents.pager, ".sp-as-section", "as-subagents-pager", {"newer": _("Previous"), "older": _("Next")}) }}
+    {{ section_pager(subagents.pager, ".sp-as-section", "as-subagents-pager", {"newer": _("Previous"), "older": _("Next"), "nav": _("Subagents pages")}) }}
     {% else %}
     <div class="sp-as-empty" data-testid="as-subagents-no-match">{% trans %}No subagent of this session worked on this issue.{% endtrans %}</div>
     {% endif %}

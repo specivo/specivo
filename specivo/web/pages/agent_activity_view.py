@@ -248,7 +248,12 @@ class ActivityNav:
 
 
 def _capped(items: list[Any], count: int, more: dict[str, str]) -> dict[str, Any]:
-    return {"items": items[:count], "total": len(items), "more": more if len(items) > count else None}
+    return {
+        "items": items[:count],
+        "total": len(items),
+        "step": LIST_STEP,
+        "more": more if len(items) > count else None,
+    }
 
 
 def _lists(totals: dict[str, Any], state: ActivityState, nav: ActivityNav, thread: int | None) -> dict[str, Any]:
@@ -262,7 +267,9 @@ def _lists(totals: dict[str, Any], state: ActivityState, nav: ActivityNav, threa
 def paged_activity(view: dict[str, Any] | None, state: ActivityState, nav: ActivityNav) -> dict[str, Any] | None:
     """:func:`activity_view`'s *view* as one page: threads and by-issue rows paged, long lists capped.
 
-    The totals, the chips and the bar stay those of all the activity.
+    The totals, the chips and the bar stay those of all the activity. A list's count (``act_files`` and
+    so on) applies to that list everywhere in the section, the totals' and every thread's; a "Show more"
+    inside a thread also opens that thread (``act_open``). ``state`` is the state shown, pages clamped.
     """
     if view is None:
         return None
@@ -306,10 +313,11 @@ def paged_activity(view: dict[str, Any] | None, state: ActivityState, nav: Activ
             # Only a visible issue of the session matches: a key the reader may not see matches nothing.
             rows = [r for r in rows if r["kind"] == "issue" and r["key"] == q.issue and q.issue in nav.issues]
         keep = [(k, v) for k, v in state.pairs(without="by") if not k.startswith(q.prefix)]
+        keep += [(f"{q.prefix}{k}", v) for k, v in q.paging.params() if k == "per_page"]
         out["by_issue_filter"] = issue_filter(
             q,
             nav.issues,
-            page_url=with_query(nav.page_url, ""),
+            page_url=nav.page_url,
             partial_url=nav.partial_url,
             suggest_url=nav.suggest_url,
             testid="activity-by-issue-filter",
@@ -319,6 +327,7 @@ def paged_activity(view: dict[str, Any] | None, state: ActivityState, nav: Activ
     by_page, by_paging = page_of(rows, q.paging)
     state = replace(state, by_issue=q.with_paging(by_paging))
     out["by_issue_rows"] = by_page
+    out["state"] = state
     out["by_issue_pager"] = pager(
         len(rows),
         by_paging,

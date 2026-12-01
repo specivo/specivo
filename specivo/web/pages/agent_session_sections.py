@@ -60,10 +60,10 @@ class SectionQuery:
     issue: str = ""
 
     @classmethod
-    def read(cls, prefix: str, params: Mapping[str, str], *, legacy: bool = False) -> SectionQuery:
-        """The state under *prefix*; with *legacy*, plain ``page``/``per_page`` stand in for missing prefixed ones."""
-        page = params.get(f"{prefix}page", params.get("page", "") if legacy else "")
-        per_page = params.get(f"{prefix}per_page", params.get("per_page", "") if legacy else "")
+    def read(cls, prefix: str, params: Mapping[str, str]) -> SectionQuery:
+        """The state under *prefix*."""
+        page = params.get(f"{prefix}page", "")
+        per_page = params.get(f"{prefix}per_page", "")
         return cls(prefix, section_paging(page, per_page), clean_key(params.get(f"{prefix}issue")))
 
     def with_paging(self, paging: Paging) -> SectionQuery:
@@ -203,11 +203,17 @@ def _page_param(name: str) -> bool:
     return name in _PAGE_PARAMS or name.startswith(_SECTION_PREFIXES)
 
 
-def push_url(request: Request, response: Response, page_url: str, owned: str, pairs: Iterable[tuple[str, str]]) -> None:
+def push_url(
+    request: Request,
+    response: Response,
+    page_url: str,
+    owned: str | tuple[str, ...],
+    pairs: Iterable[tuple[str, str]],
+) -> None:
     """Set ``HX-Push-Url`` on a section partial's *response*: the page URL with the section's new state.
 
     The parameters of the URL the browser is on (``HX-Current-URL``) are kept,
-    except the section's own (those starting with *owned*) and any the page
+    except the section's own (those starting with *owned*, a prefix or several) and any the page
     does not know; *pairs* are added. Only for an htmx request that is not a
     history restore. The path is always *page_url*, never the header's.
     """
