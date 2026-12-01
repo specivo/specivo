@@ -20,6 +20,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
@@ -668,7 +669,7 @@ def _weekly_from(first: datetime.datetime, window_end: datetime.datetime) -> lis
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("days", "window_days"),
-    [(None, 60), (30, 30), (365, 90)],
+    [(None, 60), (30, 30), (365, None)],
     ids=["lead-time-default", "explicit-days", "capped-at-max"],
 )
 async def test_occurrences_preview_pinned(
@@ -678,9 +679,11 @@ async def test_occurrences_preview_pinned(
     tracker: Tracker,
     monkeypatch: pytest.MonkeyPatch,
     days: int | None,
-    window_days: int,
+    window_days: int | None,
 ) -> None:
     """The preview lists exactly the occurrences in ``[now, now + window]``, capped at the maximum."""
+    if window_days is None:
+        window_days = get_settings().recurring_tasks_max_lead_time_days
     monkeypatch.setattr("specivo.api.v1.recurring_patterns.utcnow", lambda: _PINNED_NOW)
     created = await _create_pattern(client, project, admin_token, tracker.id)
 

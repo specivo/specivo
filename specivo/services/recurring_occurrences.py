@@ -21,7 +21,12 @@ from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
 
 
 class RecurringOccurrenceReader:
-    """Expand a pattern's occurrences with its exceptions applied; no writes."""
+    """Expand a pattern's occurrences with its exceptions applied; no writes.
+
+    Every preview window is capped at ``recurring_tasks_max_lead_time_days``
+    from its start, silently: a caller that needs a longer range must page
+    through it in capped windows.
+    """
 
     # ------------------------------------------------------------------
     # Spec adapter

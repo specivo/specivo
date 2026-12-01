@@ -33,6 +33,10 @@ _START = datetime(2026, 3, 4, 12, 0, tzinfo=UTC)
 _service = RecurringPatternService()
 
 
+def _mondays(first: datetime, count: int) -> list[datetime]:
+    return [first + timedelta(days=7 * k) for k in range(count)]
+
+
 @pytest_asyncio.fixture
 async def project(db_session: AsyncSession) -> Project:
     proj = ProjectFactory.build(key="RUPC", identifier="rec-upcoming")
@@ -111,10 +115,6 @@ async def make_weekly(
     return _make
 
 
-def _mondays(first: datetime, count: int) -> list[datetime]:
-    return [first + timedelta(days=7 * k) for k in range(count)]
-
-
 @pytest.mark.parametrize(
     ("timezone", "utc_hour"),
     [("UTC", 9), ("Asia/Bangkok", 2)],
@@ -141,12 +141,15 @@ async def test_skipped_occurrence_is_left_out(db_session: AsyncSession, make_wee
 
 
 @pytest.mark.parametrize(
-    ("exclude_generated", "expected_first"),
-    [(False, datetime(2026, 3, 9, 9, 0, tzinfo=UTC)), (True, datetime(2026, 3, 16, 9, 0, tzinfo=UTC))],
+    ("exclude_generated", "expected"),
+    [
+        (False, _mondays(datetime(2026, 3, 9, 9, 0, tzinfo=UTC), 3)),
+        (True, _mondays(datetime(2026, 3, 16, 9, 0, tzinfo=UTC), 2)),
+    ],
     ids=["include-generated", "exclude-generated"],
 )
 async def test_exclude_generated(
-    db_session: AsyncSession, make_weekly, exclude_generated: bool, expected_first: datetime
+    db_session: AsyncSession, make_weekly, exclude_generated: bool, expected: list[datetime]
 ) -> None:
     """An occurrence that already has an issue is dropped only with ``exclude_generated``."""
     pattern = await make_weekly(dtstart=datetime(2026, 3, 2, 9, 0, tzinfo=UTC), creation_lead_time_days=7)
@@ -159,8 +162,7 @@ async def test_exclude_generated(
         db_session, pattern, _START, _START + timedelta(days=21), exclude_generated=exclude_generated
     )
 
-    assert result[0] == expected_first
-    assert result[-1] == datetime(2026, 3, 23, 9, 0, tzinfo=UTC)
+    assert result == expected
 
 
 async def test_window_is_capped_at_max_lead_time(db_session: AsyncSession, make_weekly) -> None:
@@ -184,6 +186,17 @@ async def test_empty_window(db_session: AsyncSession, make_weekly, end: datetime
     pattern = await make_weekly()
 
     assert await _service.upcoming_occurrences(db_session, pattern, _START, end) == []
+
+
+async def test_window_bounds_are_inclusive(db_session: AsyncSession, make_weekly) -> None:
+    """Occurrences exactly on ``start`` and on ``end`` are both included."""
+    pattern = await make_weekly()
+    start = datetime(2026, 3, 9, 9, 0, tzinfo=UTC)
+
+    result = await _service.upcoming_occurrences(db_session, pattern, start, start + timedelta(days=7))
+
+    assert result == _mondays(start, 2)
+    assert await _service.upcoming_occurrences(db_session, pattern, start, start) == [start]
 
 
 async def test_pattern_ending_inside_window(db_session: AsyncSession, make_weekly) -> None:

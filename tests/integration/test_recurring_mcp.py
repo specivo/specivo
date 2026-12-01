@@ -17,6 +17,7 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
 from specivo.core.exceptions import PermissionDeniedError, ValidationError
 from specivo.models.lookups import IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
@@ -253,14 +254,17 @@ class TestRecurrenceOccurrences:
         assert first_occ not in after
 
     @pytest.mark.parametrize(
-        ("days", "window_days", "count"),
-        [(30, 30, 4), (365, 90, 13)],
-        ids=["explicit-days", "capped-at-max"],
+        ("days", "window_days"),
+        [(30, 30), (365, None), (None, 60)],
+        ids=["explicit-days", "capped-at-max", "lead-time-default"],
     )
-    async def test_list_occurrences_pinned(
-        self, db_session, admin, project, tracker, monkeypatch, days, window_days, count
-    ):
+    async def test_list_occurrences_pinned(self, db_session, admin, project, tracker, monkeypatch, days, window_days):
         from specivo.mcp.tools import _list_recurrence_occurrences
+
+        if window_days is None:
+            window_days = get_settings().recurring_tasks_max_lead_time_days
+        # Mondays from _PINNED_FIRST up to and including now + window_days.
+        count = (_PINNED_NOW + timedelta(days=window_days) - _PINNED_FIRST).days // 7 + 1
 
         monkeypatch.setattr("specivo.mcp.tools.recurring.utcnow", lambda: _PINNED_NOW)
         await _create(db_session, admin, project, tracker)
