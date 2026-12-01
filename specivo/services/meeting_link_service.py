@@ -1,0 +1,160 @@
+"""Meeting links: a meeting attached to an issue or a wiki page.
+
+Attaching needs ``manage_meetings`` in the meeting's project (the router
+checks it) and, in the target's project, the right to change the target:
+``edit_issues`` for an issue, ``manage_wiki`` for a page. A target the actor
+may not see answers 404 exactly like one that does not exist; a visible
+target they may not change answers 403. An agent acting for a person is
+checked for both projects, and the person must see the meeting and the
+target (``meeting_access.guard``). A second link to the same target is 422
+``link_exists``.
+
+Each link records its provenance (who attached it, through which key, on
+whose behalf). Reading lists only the targets the reader may see now; a link
+to anything else is left out, uncounted.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, cast
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.i18n import gettext as _
+from specivo.models.issue import Issue
+from specivo.models.meeting import Meeting, MeetingLink
+from specivo.models.user import User
+from specivo.models.wiki import Wiki, WikiPage
+from specivo.schemas.meeting import MeetingLinkOut
+from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_type, resolve_item_ref
+from specivo.services.meeting_access import guard
+from specivo.services.permission_service import Permission, check_module_permission
+from specivo.services.provenance import stamp
+
+LinkTargetType = Literal["issue", "wiki_page"]
+
+
+def _target_not_found() -> NotFoundError:
+    return NotFoundError(_("Link target not found"))
+
+
+def _link_exists() -> AppError:
+    return AppError(
+        code="link_exists",
+        message=_("The meeting is already attached to this item."),
+        status_code=422,
+        field="target",
+    )
+
+
+async def _target_project(session: AsyncSession, kind: str, target_id: int) -> int:
+    if kind == ISSUE:
+        project_id = await session.scalar(select(Issue.project_id).where(Issue.id == target_id))
+    else:
+        project_id = await session.scalar(
+            select(Wiki.project_id).join(WikiPage, WikiPage.wiki_id == Wiki.id).where(WikiPage.id == target_id)
+        )
+    if project_id is None:
+        raise _target_not_found()
+    return int(project_id)
+
+
+class MeetingLinkService:
+    """Attach, detach and list a meeting's links; see the module docstring."""
+
+    async def add(self, session: AsyncSession, meeting: Meeting, target: str, actor: User) -> MeetingLink:
+        try:
+            kind, target_id = await resolve_item_ref(session, actor, target.strip())
+        except ValueError as exc:
+            raise ValidationError(str(exc), field="target") from exc
+        except (NotFoundError, PermissionDeniedError) as exc:
+            raise _target_not_found() from exc
+        if kind not in (ISSUE, WIKI_PAGE):
+            raise _target_not_found()
+        project_id = await _target_project(session, kind, int(target_id))
+        permission = Permission.EDIT_ISSUES if kind == ISSUE else Permission.MANAGE_WIKI
+        if not await check_module_permission(session, actor, project_id, permission):
+            raise PermissionDeniedError(_("You may not change the item you are attaching the meeting to"))
+        item = (kind, int(target_id))
+        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await guard(session, actor, permission, project_id, items=[item])
+        link = MeetingLink(
+            meeting_id=meeting.id,
+            target_issue_id=item[1] if kind == ISSUE else None,
+            target_wiki_page_id=item[1] if kind == WIKI_PAGE else None,
+            **stamp(actor).columns(),
+        )
+        try:
+            async with session.begin_nested():
+                session.add(link)
+                await session.flush()
+        except IntegrityError as exc:
+            raise _link_exists() from exc
+        return link
+
+    async def remove(self, session: AsyncSession, meeting: Meeting, link_id: int, actor: User) -> None:
+        """Detach a link of *meeting*; one to a target the actor may not see is not found."""
+        link = await session.get(MeetingLink, link_id)
+        if link is None or link.meeting_id != meeting.id:
+            raise NotFoundError(_("Link not found"))
+        item = self._item(link)
+        visible = await self._visible(session, actor, [item])
+        if item not in visible:
+            raise NotFoundError(_("Link not found"))
+        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await session.delete(link)
+        await session.flush()
+
+    async def list_for_reader(self, session: AsyncSession, meeting: Meeting, reader: User) -> list[MeetingLinkOut]:
+        """The meeting's links whose targets *reader* may see, oldest first."""
+        links = list(
+            (
+                await session.execute(
+                    select(MeetingLink).where(MeetingLink.meeting_id == meeting.id).order_by(MeetingLink.id)
+                )
+            ).scalars()
+        )
+        if not links:
+            return []
+        items = {link.id: self._item(link) for link in links}
+        nodes = await self._describe(session, await self._visible(session, reader, list(items.values())))
+        return [
+            MeetingLinkOut(
+                id=link.id,
+                target_type=cast("LinkTargetType", items[link.id][0]),
+                target_ref=node.ref,
+                target_title=node.title,
+                url=node.url or "",
+                origin=link.origin,
+                created_at=link.created_at,
+            )
+            for link in links
+            if (node := nodes.get(items[link.id])) is not None
+        ]
+
+    @staticmethod
+    async def _describe(session: AsyncSession, visible: set[tuple[str, int]]) -> dict[Any, Any]:
+        """The display data of the *visible* items only."""
+        nodes: dict[Any, Any] = {}
+        for kind in (ISSUE, WIKI_PAGE):
+            ids = {item[1] for item in visible if item[0] == kind}
+            if ids:
+                nodes.update(await item_type(kind).describe(session, ids))
+        return nodes
+
+    @staticmethod
+    def _item(link: MeetingLink) -> tuple[str, int]:
+        if link.target_issue_id is not None:
+            return (ISSUE, link.target_issue_id)
+        return (WIKI_PAGE, int(link.target_wiki_page_id or 0))
+
+    @staticmethod
+    async def _visible(session: AsyncSession, user: User, items: list[tuple[str, int]]) -> set[tuple[str, int]]:
+        from specivo.services.entity_link_service import _Reader
+
+        reader = _Reader(session, user)
+        await reader.load(items)
+        return {item for item in items if reader.visible(item)}

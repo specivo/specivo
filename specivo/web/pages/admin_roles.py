@@ -35,6 +35,7 @@ def _module_hints() -> dict[str, str]:
         "issue_tracking": _("Only applies in projects with the Issue tracking module enabled."),
         "wiki": _("Only applies in projects with the Wiki module enabled."),
         "time_tracking": _("Only applies in projects with the Time tracking module enabled."),
+        "meetings": _("Only applies in projects with the Meetings module enabled."),
     }
 
 

@@ -108,6 +108,12 @@ class AuditEvent(StrEnum):
     # count), ``requested`` (issue ids), and ``on_behalf_of`` (a person's id) or ``autonomous``
     # for an agent; never issue subjects.
     SCHEDULE_APPLIED = "schedule_applied"
+    # A meeting was created, changed or deleted. Details hold its ``number``, ``visibility``,
+    # the names of the ``changed`` fields and, through a key, ``on_behalf_of`` (a person's id)
+    # or ``autonomous``; never its title or any text of it.
+    MEETING_CREATED = "meeting_created"
+    MEETING_UPDATED = "meeting_updated"
+    MEETING_DELETED = "meeting_deleted"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -566,6 +572,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.SPRINT_STARTED,
             AuditEvent.SPRINT_COMPLETED,
             AuditEvent.SCHEDULE_APPLIED,
+            AuditEvent.MEETING_CREATED,
+            AuditEvent.MEETING_UPDATED,
+            AuditEvent.MEETING_DELETED,
             AuditEvent.TAG_CREATED,
             AuditEvent.TAG_UPDATED,
             AuditEvent.TAG_DELETED,

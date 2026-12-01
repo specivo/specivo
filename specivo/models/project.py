@@ -120,6 +120,9 @@ class Project(Base, TimestampMixin):
     # Atomic counter for PROJECT-NNN issue numbers
     issue_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
+    # Atomic counter for meeting numbers (meeting:PROJECT/N); numbers are never reused.
+    meeting_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
     # Hex color for project card border (e.g. "#c49a3c")
     color: Mapped[str | None] = mapped_column(String(7), nullable=True)
 
@@ -152,7 +155,7 @@ class Project(Base, TimestampMixin):
 class EnabledModule(Base):
     """Records which modules are active for a given project.
 
-    Module names: ``"issue_tracking"``, ``"wiki"``, ``"time_tracking"``.
+    Module names: ``"issue_tracking"``, ``"wiki"``, ``"time_tracking"``, ``"meetings"``.
     """
 
     __tablename__ = "enabled_modules"

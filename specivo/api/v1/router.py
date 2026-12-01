@@ -39,6 +39,7 @@ from specivo.api.v1.auth import router as auth_router
 from specivo.api.v1.concepts import router as concepts_router
 from specivo.api.v1.currencies import router as currencies_router
 from specivo.api.v1.exchange_rates import router as exchange_rates_router
+from specivo.api.v1.external_participants import router as external_participants_router
 from specivo.api.v1.hermes_events import router as hermes_events_router
 from specivo.api.v1.hermes_receivers import router as hermes_receivers_router
 from specivo.api.v1.issues import router as issues_router
@@ -46,6 +47,7 @@ from specivo.api.v1.link_graph_admin import router as link_graph_admin_router
 from specivo.api.v1.link_suggestions import router as link_suggestions_router
 from specivo.api.v1.links import router as links_router
 from specivo.api.v1.markdown import router as markdown_router
+from specivo.api.v1.meetings import router as meetings_router
 from specivo.api.v1.metadata import router as metadata_router
 from specivo.api.v1.notifications import router as notifications_router
 from specivo.api.v1.projects import router as projects_router
@@ -79,6 +81,8 @@ api_router.include_router(link_graph_admin_router)
 api_router.include_router(versions_router)
 api_router.include_router(recurring_patterns_router)
 api_router.include_router(sprints_router)
+api_router.include_router(meetings_router)
+api_router.include_router(external_participants_router)
 api_router.include_router(tags_router)
 api_router.include_router(attachments_router)
 api_router.include_router(time_entries_router)

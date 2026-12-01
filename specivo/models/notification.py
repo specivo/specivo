@@ -1,7 +1,8 @@
 """Notification models: in-app notifications, preferences, and channel configs.
 
 A notification row stores structure, never text: what happened (``kind``),
-why this user sees it (``reason``), typed links to the issue, the latest
+why this user sees it (``reason``), typed links to the issue (or, for a
+``meeting`` row, the meeting), the latest
 history entry and the latest actor, and a small JSON document with the
 events merged into the row. The sentence a reader sees is rendered when the
 row is read, in the reader's language and under the reader's current
@@ -58,6 +59,8 @@ class NotificationKind(StrEnum):
     COMMENT = "comment"
     STATUS_CHANGE = "status_change"
     ISSUE_CHANGE = "issue_change"
+    # A meeting the user takes part in was created, changed, or they were added to it.
+    MEETING = "meeting"
     # Reserved: not produced yet; the only kind without a project.
     SYSTEM = "system"
 
@@ -70,6 +73,7 @@ class NotificationReason(StrEnum):
     REPLY = "reply"
     AUTHOR = "author"
     WATCHING = "watching"
+    PARTICIPANT = "participant"
 
 
 class NotificationCategory(StrEnum):
@@ -93,6 +97,7 @@ _KIND_CATEGORY: dict[str, NotificationCategory] = {
     NotificationKind.COMMENT: NotificationCategory.COMMENTS,
     NotificationKind.STATUS_CHANGE: NotificationCategory.CHANGES,
     NotificationKind.ISSUE_CHANGE: NotificationCategory.CHANGES,
+    NotificationKind.MEETING: NotificationCategory.DIRECT,
     NotificationKind.SYSTEM: NotificationCategory.SYSTEM,
 }
 
@@ -119,10 +124,19 @@ GROUP_KEY_LENGTH = 80
 TEXT_FIELDS: frozenset[str] = frozenset({"subject", "description"})
 
 
-def group_key(kind: str, issue_id: int | None) -> str:
-    """``<kind>:issue:<issue_id>``, the key unread rows merge on; ``system`` rows have no issue."""
+def group_key(kind: str, issue_id: int | None, meeting_id: int | None = None) -> str:
+    """``<kind>:issue:<issue_id>`` (``<kind>:meeting:<meeting_id>``), the key unread rows merge on.
+
+    ``system`` rows have neither.
+    """
     if kind not in KINDS:
         raise ValueError(f"unknown notification kind {kind!r}")
+    if meeting_id is not None:
+        if kind != NotificationKind.MEETING or issue_id is not None:
+            raise ValueError("only meeting notifications name a meeting, and never an issue")
+        return f"{kind}:meeting:{int(meeting_id)}"
+    if kind == NotificationKind.MEETING:
+        raise ValueError("a meeting notification names its meeting")
     if issue_id is None:
         if kind != NotificationKind.SYSTEM:
             raise ValueError("only system notifications go without an issue")
@@ -235,6 +249,8 @@ class Notification(Base, TimestampMixin):
         ),
         CheckConstraint("project_id IS NOT NULL OR kind = 'system'", name="ck_notifications_project"),
         CheckConstraint("event_count >= 1", name="ck_notifications_event_count"),
+        CheckConstraint("meeting_id IS NULL OR issue_id IS NULL", name="ck_notifications_one_subject"),
+        Index("ix_notifications_meeting_id", "meeting_id", postgresql_where=text("meeting_id IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -245,6 +261,8 @@ class Notification(Base, TimestampMixin):
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
     )
     issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=True, index=True)
+    # The meeting of a ``meeting`` row (never set together with ``issue_id``).
+    meeting_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"), nullable=True)
     # The latest history entry: the link anchor and the source of the excerpt.
     journal_id: Mapped[int | None] = mapped_column(
         ForeignKey("journals.id", ondelete="SET NULL"), nullable=True, index=True

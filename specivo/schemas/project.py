@@ -481,7 +481,7 @@ class MemberOut(BaseModel):
 # Module schemas
 # ---------------------------------------------------------------------------
 
-KNOWN_MODULES = frozenset({"issue_tracking", "wiki", "time_tracking"})
+KNOWN_MODULES = frozenset({"issue_tracking", "wiki", "time_tracking", "meetings"})
 
 
 class ModuleToggle(BaseModel):

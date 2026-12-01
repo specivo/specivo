@@ -1,0 +1,183 @@
+"""Who may open a meeting: the one rule every read of a meeting goes through.
+
+A reader may open a meeting when all of these hold:
+
+1. the project has the ``meetings`` module enabled (binds administrators too);
+2. the project is within the authenticating API key's project limit;
+3. the reader holds ``view_meetings`` there (``projects_granting(...,
+   module=True)``: membership roles; the Non member role cannot hold it and
+   the anonymous ceiling excludes it). Administrators hold every permission;
+4. the meeting's ``visibility`` is ``project``, or it is ``participants`` and
+   the reader is one of its user participants or its author. Administrators
+   open every meeting; a project manager who is neither does not.
+
+For anyone else the meeting does not exist: reads answer 404 and lists and
+counts leave it out. :func:`visible_meetings_clause` is the SQL form, a
+predicate over ``meetings`` like ``IssueService.visible_issues_clause``;
+:func:`is_visible`, :func:`visible_ids` and :func:`reader_ids` are built on
+the same rule, so a later reader (search, the link graph, the calendar)
+reuses it instead of writing its own.
+
+Refs are ``meeting:<PROJECT KEY>/<number>`` (:func:`parse_meeting_ref`,
+:func:`meeting_ref`).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+from sqlalchemy import and_, exists, false, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+
+from specivo.models.meeting import MODULE_MEETINGS, VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
+from specivo.models.member import Member, MemberRole
+from specivo.models.project import EnabledModule, Project
+from specivo.models.role import Role
+from specivo.models.user import User
+from specivo.models.user_group import UserGroupMember
+from specivo.services.api_key_scope import scope_clause
+from specivo.services.permission_service import Permission, projects_granting, role_grants, user_memberships
+
+REF_SCHEME = "meeting"
+_REF = re.compile(r"^\s*meeting:\s*([A-Za-z][A-Za-z0-9_]*)/(\d{1,9})\s*$", re.IGNORECASE)
+
+
+def meeting_ref(project_key: str, number: int) -> str:
+    """``meeting:ACME/12``."""
+    return f"{REF_SCHEME}:{project_key}/{number}"
+
+
+def parse_meeting_ref(ref: str) -> tuple[str, int] | None:
+    """``("ACME", 12)`` for ``meeting:ACME/12`` (scheme and key in any case); None for anything else."""
+    match = _REF.match(ref)
+    if match is None:
+        return None
+    number = int(match.group(2))
+    if number < 1:
+        return None
+    return match.group(1).upper(), number
+
+
+async def meeting_project_ids(session: AsyncSession, user: User) -> set[int]:
+    """The projects in which *user* holds ``view_meetings`` with the module on, within the key's limit.
+
+    Not for administrators, whose reach is the module and the key limit alone
+    (see :func:`visible_meetings_clause`).
+    """
+    if user.is_anonymous:
+        return set()
+    member_ids = set(await user_memberships(session, user))
+    candidates = select(Project).where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
+    projects = list((await session.execute(candidates)).scalars())
+    return await projects_granting(session, user, projects, Permission.VIEW_MEETINGS, module=True)
+
+
+def _participant_clause(user_id: int) -> ColumnElement[bool]:
+    return exists(
+        select(MeetingParticipant.id).where(
+            MeetingParticipant.meeting_id == Meeting.id, MeetingParticipant.user_id == user_id
+        )
+    )
+
+
+async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnElement[bool]:
+    """A predicate over ``meetings`` selecting every meeting *user* may open; see the module docstring."""
+    if user.is_admin:
+        enabled = select(EnabledModule.project_id).where(EnabledModule.name == MODULE_MEETINGS)
+        clause: ColumnElement[bool] = Meeting.project_id.in_(enabled)
+        limit = scope_clause(Meeting.project_id)
+        return clause if limit is None else and_(clause, limit)
+    granted = await meeting_project_ids(session, user)
+    if not granted:
+        return false()
+    return and_(
+        Meeting.project_id.in_(sorted(granted)),
+        or_(
+            Meeting.visibility != VISIBILITY_PARTICIPANTS,
+            Meeting.author_id == user.id,
+            _participant_clause(user.id),
+        ),
+    )
+
+
+async def is_visible(session: AsyncSession, meeting: Meeting, user: User) -> bool:
+    """Whether *user* may open *meeting*."""
+    clause = await visible_meetings_clause(session, user)
+    found = await session.scalar(select(Meeting.id).where(Meeting.id == meeting.id, clause))
+    return found is not None
+
+
+async def visible_ids(session: AsyncSession, user: User, ids: Iterable[int]) -> set[int]:
+    """The ids among *ids* of the meetings *user* may open, in one query."""
+    wanted = set(ids)
+    if not wanted:
+        return set()
+    clause = await visible_meetings_clause(session, user)
+    return set((await session.execute(select(Meeting.id).where(Meeting.id.in_(wanted), clause))).scalars())
+
+
+async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
+    """Every active user who may open *meeting* now, regardless of any API key limit.
+
+    The audience of the meeting's live events: active administrators, plus the
+    active members whose roles (held directly or through a group) grant
+    ``view_meetings``, narrowed to its user participants and its author when
+    it is visible to participants only. Nobody when the module is off.
+    """
+    enabled = await session.scalar(
+        select(EnabledModule.id).where(
+            EnabledModule.project_id == meeting.project_id, EnabledModule.name == MODULE_MEETINGS
+        )
+    )
+    if enabled is None:
+        return set()
+    active = and_(User.status == "active", User.is_anonymous.is_(False))
+    admins = set((await session.execute(select(User.id).where(User.is_admin.is_(True), active))).scalars())
+    direct = (
+        select(Member.user_id.label("user_id"), Role.permissions)
+        .join(MemberRole, MemberRole.member_id == Member.id)
+        .join(Role, Role.id == MemberRole.role_id)
+        .where(Member.project_id == meeting.project_id, Member.user_id.is_not(None))
+    )
+    via_group = (
+        select(UserGroupMember.user_id.label("user_id"), Role.permissions)
+        .join(Member, Member.group_id == UserGroupMember.group_id)
+        .join(MemberRole, MemberRole.member_id == Member.id)
+        .join(Role, Role.id == MemberRole.role_id)
+        .where(Member.project_id == meeting.project_id)
+    )
+    granted: set[int] = set()
+    for stmt in (direct, via_group):
+        for user_id, permissions in await session.execute(stmt):
+            if role_grants(permissions or (), Permission.VIEW_MEETINGS):
+                granted.add(int(user_id))
+    if granted:
+        granted = set((await session.execute(select(User.id).where(User.id.in_(sorted(granted)), active))).scalars())
+    if meeting.visibility == VISIBILITY_PARTICIPANTS:
+        people = set(
+            (
+                await session.execute(
+                    select(MeetingParticipant.user_id).where(
+                        MeetingParticipant.meeting_id == meeting.id, MeetingParticipant.user_id.is_not(None)
+                    )
+                )
+            ).scalars()
+        )
+        if meeting.author_id is not None:
+            people.add(meeting.author_id)
+        granted &= people
+    return granted | admins
+
+
+__all__ = [
+    "REF_SCHEME",
+    "is_visible",
+    "meeting_project_ids",
+    "meeting_ref",
+    "parse_meeting_ref",
+    "reader_ids",
+    "visible_ids",
+    "visible_meetings_clause",
+]
