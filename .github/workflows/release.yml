@@ -18,6 +18,11 @@ env:
   RELEASE_REPOSITORY: specivo/specivo
   COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
 
+# One release publishes at a time: two tag runs must not race on latest.
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
 defaults:
   run:
     # Unset variables and failed pipeline stages stop a run step too.

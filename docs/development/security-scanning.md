@@ -91,6 +91,9 @@ The digest is one job output, `build-and-push`'s `digest`, and every later job
 reads it from there. The gate, the rescan, the SBOM, the signatures and the tags
 therefore refer to the same value.
 
+The gate and the rescan scan the linux/amd64 image only. The arm64 manifest of
+the index is not scanned here; it comes from the same Dockerfile and lockfile.
+
 Limitation: the gate scans a local build, the rescan scans the pushed digest,
 and both are built from the same commit with `no-cache`. They are not checked
 to be the same bytes. The rescan and the digest checks cover the published
