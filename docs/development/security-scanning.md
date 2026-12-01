@@ -67,7 +67,8 @@ the fixed commit.
 
 ## SBOM and signatures on release
 
-`release.yml` adds jobs after the gate above. A tag that is not a release
+Since 0.18.0; earlier releases have no SBOM, attestations or signatures, and
+the user docs say so. `release.yml` adds jobs after the gate above. A tag that is not a release
 version (`vX.Y.Z` with an optional `-suffix`) fails the first step of
 `scan-image`, so nothing is built or pushed for it.
 
