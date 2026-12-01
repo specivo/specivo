@@ -1,9 +1,11 @@
 """The link graph reads stay exactly as recorded in ``snapshots/entity_link_golden.json``.
 
 One fixture world holds every kind of item the graph knows: issues (one of
-them private), wiki pages, a broken wiki link, an attachment, commits and a
-tag. Two readers read it: an insider who may see the private issue (it is
-assigned to them) and the plain reader, who may not. For each the snapshot
+them private), wiki pages, a broken wiki link, attachments (on an issue, a
+wiki page and a private comment), commits, pull requests and a tag. Three
+readers read it: an insider who may see the private issue (it is assigned to
+them), the plain reader, who may not, and an admin, who also sees the file on
+the private comment. For each the snapshot
 records ``get_links`` at depth 2 over the agent's default kinds (hubs on, as
 ``specivo_get_links`` reads it), the REST default kinds at depth 1 (attachment
 edges included), the compact text, the project graph, and the shortest path
@@ -32,14 +34,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.attachment import Attachment
 from specivo.models.relation import IssueRelation
-from specivo.models.repository import IssueCommitLink, RepositoryCommit
+from specivo.models.repository import IssueCommitLink, IssuePullRequestLink, PullRequest, RepositoryCommit
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.services.entity_link_query import compact_graph, compact_path, find_path
 from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, ITEM_KINDS, resolve_root
 from tests.factories.user import UserFactory
 from tests.fixtures.forge_hooks import make_integration
-from tests.integration.link_graph_helpers import World, build_world, grant, issue, links, page, rebuild
+from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, links, page, rebuild
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -99,22 +101,59 @@ async def _build(db: AsyncSession, world: World) -> dict[str, Any]:
     await db.flush()
     db.add(IssueCommitLink(commit_id=public_commit.id, issue_id=blocked.id, source="message"))
     db.add(IssueCommitLink(commit_id=private_commit.id, issue_id=private.id, source="message"))
+    public_pr = PullRequest(integration_id=integration.id, provider="github", number=7, title="Unblock", state="open")
+    private_pr = PullRequest(
+        integration_id=integration.id, provider="github", number=8, title="Rollout", state="closed"
+    )
+    db.add_all([public_pr, private_pr])
+    await db.flush()
+    db.add(IssuePullRequestLink(pull_request_id=public_pr.id, issue_id=blocked.id, source="branch"))
+    db.add(IssuePullRequestLink(pull_request_id=private_pr.id, issue_id=private.id, source="branch"))
+    sketch = Attachment(
+        container_type="WikiPage",
+        container_id=notes.id,
+        filename="sketch.png",
+        disk_filename="elg-sketch-1",
+        filesize=1,
+        author_id=world.admin.id,
+    )
+    db.add(sketch)
     await db.commit()
-    await rebuild(db, target, bridge, private, blocked, notes, root)
+    note = await comment(db, world, root, "Draft numbers: ![numbers](numbers.png)", private=True)
+    numbers = Attachment(
+        container_type="Journal",
+        container_id=note.id,
+        filename="numbers.png",
+        disk_filename="elg-numbers-1",
+        filesize=1,
+        author_id=world.admin.id,
+    )
+    db.add(numbers)
+    await db.commit()
+    await rebuild(db, target, bridge, private, blocked, notes, root, note)
     return {
         "insider": insider,
         "root": root.display_key,
         "target": target.display_key,
         "private": private.display_key,
-        "chart_id": chart.id,
+        "ids": {
+            "attachment": {chart.id: "chart", sketch.id: "sketch", numbers.id: "numbers"},
+            "pr": {public_pr.id: "public", private_pr.id: "private"},
+            "journal": {note.id: "note"},
+        },
     }
 
 
-def _normalise(data: Any, chart_id: int) -> Any:
-    """Replace the attachment's database id, the only id that leaks into refs and URLs."""
+def _normalise(data: Any, ids: dict[str, dict[int, str]]) -> Any:
+    """Replace the database ids that leak into refs and URLs (attachments, pull requests, comments)."""
     text = json.dumps(data, ensure_ascii=False, sort_keys=False)
-    text = text.replace(f"attachment:{chart_id}", "attachment:<chart>")
-    text = text.replace(f"/attachments/{chart_id}/", "/attachments/<chart>/")
+    for item_id, name in ids["attachment"].items():
+        text = text.replace(f"attachment:{item_id}", f"attachment:<{name}>")
+        text = text.replace(f"/attachments/{item_id}/", f"/attachments/<{name}>/")
+    for item_id, name in ids["pr"].items():
+        text = text.replace(f"pr:{item_id}", f"pr:<{name}>")
+    for item_id, name in ids["journal"].items():
+        text = text.replace(f"#journal-{item_id}", f"#journal-<{name}>")
     return json.loads(text)
 
 
@@ -137,7 +176,7 @@ async def _reads(db: AsyncSession, user: User, world: World, made: dict[str, Any
         "path": path.as_dict(),
         "path_compact": compact_path(path).splitlines(),
     }
-    return _normalise(out, made["chart_id"])
+    return _normalise(out, made["ids"])
 
 
 def _refs_in(read: dict[str, Any]) -> set[str]:
@@ -156,6 +195,7 @@ async def test_link_graph_reads_match_the_snapshot(db_session, world):
     current = {
         "insider": await _reads(db_session, made["insider"], world, made),
         "reader": await _reads(db_session, world.reader, world, made),
+        "admin": await _reads(db_session, world.admin, world, made),
     }
 
     # The insider sees the private issue, and the shortest path runs through it.
@@ -167,6 +207,10 @@ async def test_link_graph_reads_match_the_snapshot(db_session, world):
     assert PRIVATE_TITLE not in json.dumps(hidden)
     assert SHA_PRIVATE[:12] not in json.dumps(hidden)
     assert hidden["path"]["path"]["hops"] == 3
+    assert "pr:<private>" not in json.dumps(hidden)
+    # The file on the private comment is the admin's alone.
+    assert "numbers.png" not in json.dumps(current["insider"]) + json.dumps(hidden)
+    assert "numbers.png" in json.dumps(current["admin"])
 
     if _UPDATE:
         SNAPSHOT.parent.mkdir(exist_ok=True)

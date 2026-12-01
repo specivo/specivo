@@ -80,3 +80,30 @@ async def test_reader_loads_by_type_and_refuses_unknown_types(db_session, world)
         reader.visible(("decision", 1))
     # Loading ignores what is not an item (hubs are the hub reader's).
     await reader.load([("decision", 1)])
+
+
+async def test_anonymous_reader_never_sees_attachments(db_session, world):
+    from specivo.services.anonymous_user_service import get_anonymous_user
+
+    world.home.is_public = True
+    own = await issue(db_session, world, world.home, "Public issue")
+    chart = Attachment(
+        container_type="Issue",
+        container_id=own.id,
+        filename="chart.png",
+        disk_filename="elt-chart-3",
+        filesize=1,
+        author_id=world.admin.id,
+    )
+    db_session.add(chart)
+    await db_session.commit()
+    anonymous = await get_anonymous_user(db_session)
+    assert anonymous is not None
+
+    reader = _Reader(db_session, anonymous)
+    await reader.load([(ATTACHMENT, chart.id)])
+    assert not reader.visible((ATTACHMENT, chart.id))
+    # The same file is visible to the admin through its issue.
+    admin = _Reader(db_session, world.admin)
+    await admin.load([(ATTACHMENT, chart.id)])
+    assert admin.visible((ATTACHMENT, chart.id))
