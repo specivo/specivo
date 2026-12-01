@@ -254,3 +254,19 @@ async def test_module_lookups(db_session):
     assert await projects_with_module(db_session, [on.id, off.id], "wiki") == {on.id}
     assert await projects_with_module(db_session, [on.id, off.id], "time_tracking") == {on.id, off.id}
     assert await projects_with_module(db_session, [], "wiki") == set()
+
+
+async def test_an_empty_module_name_is_refused_everywhere(db_session):
+    project = await _project(db_session, "MPEMPTY", modules=("wiki",))
+    admin = await _user(db_session, "mp_empty_admin", admin=True)
+    with pytest.raises(ValueError, match="must not be empty"):
+        await projects_granting(db_session, admin, [project], Permission.VIEW_WIKI, module="")
+    with pytest.raises(ValueError, match="must not be empty"):
+        await module_access(db_session, admin, project.id, Permission.VIEW_WIKI, module="")
+
+
+async def test_module_true_for_a_permission_without_a_module_does_not_narrow(db_session):
+    bare = await _project(db_session, "MPNOMOD")
+    manager = await _user(db_session, "mp_nomod")
+    await _grant(db_session, manager, bare, ["manage_project"])
+    assert await projects_granting(db_session, manager, [bare], Permission.MANAGE_PROJECT, module=True) == {bare.id}

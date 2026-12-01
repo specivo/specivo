@@ -685,7 +685,7 @@ async def projects_granting(
     project whose wiki is switched off.
     """
     granted = await _projects_granting(session, user, projects, permission)
-    wanted = module if isinstance(module, str) else permission_module(permission) if module else None
+    wanted = _wanted_module(permission, module) if module is not False else None
     if wanted is None or not granted:
         return granted
     return granted & await projects_with_module(session, granted, wanted)
@@ -760,6 +760,19 @@ def permission_module(permission: str | Permission) -> str | None:
     return catalogue_module(str(permission))
 
 
+def _wanted_module(permission: str | Permission, module: str | bool) -> str | None:
+    """The module to check: *module* when named, else (``True``) the permission's catalogue module.
+
+    An empty name raises ``ValueError``: it would match no project, and a
+    caller meaning "derive it" must say ``True`` (or leave it out).
+    """
+    if module is True:
+        return permission_module(permission)
+    if not module:
+        raise ValueError("A module name must not be empty")
+    return str(module)
+
+
 async def projects_with_module(session: AsyncSession, project_ids: Iterable[int], module: str) -> set[int]:
     """Return the ids among *project_ids* of the projects with *module* enabled, in one query."""
     ids = set(project_ids)
@@ -810,7 +823,7 @@ async def module_access(
     permission (a 404 against a 403, or another message) branch on the
     result; the rest use ``check_module_permission``.
     """
-    wanted = module or permission_module(permission)
+    wanted = _wanted_module(permission, True if module is None else module)
     if wanted is not None and not await is_module_enabled(session, project_id, wanted):
         return ModuleAccess.MODULE_DISABLED
     if not await check_permission(user, project_id, permission, session, request):
