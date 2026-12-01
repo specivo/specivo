@@ -16,11 +16,11 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import Project
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.schemas.tag import TagCreate, TagUpdate
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import ModuleAccess, Permission, check_permission, module_access
 
 logger = logging.getLogger(__name__)
 
@@ -59,12 +59,10 @@ class TagService:
     async def _require_wiki(
         self, session: AsyncSession, user: User, project: Project, permission: Permission, action: str
     ) -> None:
-        enabled = await session.scalar(
-            select(EnabledModule.id).where(EnabledModule.project_id == project.id, EnabledModule.name == "wiki")
-        )
-        if enabled is None:
+        answer = await module_access(session, user, project.id, permission)
+        if answer is ModuleAccess.MODULE_DISABLED:
             raise PermissionDeniedError("Wiki module is not enabled for this project")
-        if not await check_permission(user, project.id, permission, session):
+        if answer is ModuleAccess.DENIED:
             raise PermissionDeniedError(f"You do not have permission to {action} in this project")
 
     # -----------------------------------------------------------------------

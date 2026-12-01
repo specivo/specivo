@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
 from specivo.core.security import get_current_user, get_reader
-from specivo.models.project import EnabledModule
 from specivo.models.user import User
 from specivo.models.wiki import WikiContent, WikiPage
 from specivo.schemas.common import IdName
@@ -29,7 +27,7 @@ from specivo.schemas.wiki import (
     page_with_content,
 )
 from specivo.services.entity_link_service import EntityLinkService
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission, check_module_permission, check_permission, is_module_enabled
 from specivo.services.project_service import ProjectService
 from specivo.services.wiki_service import WikiService
 
@@ -51,12 +49,7 @@ async def _wiki_module_enabled(project_id: int, db: AsyncSession) -> bool:
     path needs the answer without the 403: telling a stranger that the wiki
     is switched off would confirm the project exists.
     """
-    stmt = select(EnabledModule).where(
-        EnabledModule.project_id == project_id,
-        EnabledModule.name == "wiki",
-    )
-    result = await db.execute(stmt)
-    return result.scalar_one_or_none() is not None
+    return await is_module_enabled(db, project_id, "wiki")
 
 
 async def _require_wiki_module(project_id: int, db: AsyncSession) -> None:
@@ -263,9 +256,7 @@ async def get_wiki_page(
         # switched off and one opted in to issues alone both answer with the
         # same 401 the missing and private projects produced above, rather
         # than the 403 the signed-in path uses.
-        if not await _wiki_module_enabled(project.id, db) or not await check_permission(
-            current_user, project.id, Permission.VIEW_WIKI, db
-        ):
+        if not await check_module_permission(db, current_user, project.id, Permission.VIEW_WIKI):
             raise AnonymousAccessDeniedError()
     else:
         await _require_wiki_module(project.id, db)

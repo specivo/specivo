@@ -1,0 +1,256 @@
+"""Module-aware permission checks: ``module_access``, ``check_module_permission`` and
+``projects_granting(..., module=)``.
+
+The matrix: module on or off x permission held or not x member, admin,
+signed-in non-member and anonymous visitor of a public project, plus a
+project-limited admin key and permissions whose group has no module. Every
+answer of the set form must equal the single-project form.
+"""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.member import Member, MemberRole
+from specivo.models.project import EnabledModule, Project
+from specivo.models.role import Role
+from specivo.models.user import User
+from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
+from specivo.services.anonymous_user_service import get_anonymous_user
+from specivo.services.api_key_scope import ProjectScope, bound_scope
+from specivo.services.permission_catalogue import PERMISSION_GROUPS, PERMISSION_MODULES
+from specivo.services.permission_service import (
+    ModuleAccess,
+    Permission,
+    check_module_permission,
+    check_permission,
+    clear_role_cache,
+    is_module_enabled,
+    module_access,
+    permission_module,
+    projects_granting,
+    projects_with_module,
+)
+from tests.factories.project import ProjectFactory
+from tests.factories.user import AdminUserFactory, UserFactory
+
+pytestmark = pytest.mark.service
+
+
+# ---------------------------------------------------------------------------
+# Setup
+# ---------------------------------------------------------------------------
+
+
+async def _project(db: AsyncSession, key: str, *, public: bool = False, modules: tuple[str, ...] = ()) -> Project:
+    project = ProjectFactory.build(key=key, name=f"{key} project", is_public=public)
+    db.add(project)
+    await db.flush()
+    for module in modules:
+        db.add(EnabledModule(project_id=project.id, name=module))
+    await db.commit()
+    return project
+
+
+async def _user(db: AsyncSession, login: str, *, admin: bool = False) -> User:
+    user = (AdminUserFactory if admin else UserFactory).build(login=login, status="active")
+    db.add(user)
+    await db.commit()
+    return user
+
+
+async def _grant(db: AsyncSession, user: User, project: Project, permissions: list[str]) -> None:
+    role = Role(name=f"mp-{project.key}-{user.login}", permissions=permissions, builtin=0, issues_visibility="default")
+    db.add(role)
+    await db.flush()
+    member = Member(user_id=user.id, project_id=project.id)
+    db.add(member)
+    await db.flush()
+    db.add(MemberRole(member_id=member.id, role_id=role.id))
+    await db.commit()
+    clear_role_cache(db)
+
+
+async def _module_off(db: AsyncSession, project: Project, module: str = "wiki") -> None:
+    await db.execute(delete(EnabledModule).where(EnabledModule.project_id == project.id, EnabledModule.name == module))
+    await db.commit()
+
+
+async def _answers(db: AsyncSession, user: User, project: Project, permission: Permission) -> tuple:
+    """(module_access, check_module_permission, project in projects_granting(module=True), check_permission)."""
+    access = await module_access(db, user, project.id, permission)
+    single = await check_module_permission(db, user, project.id, permission)
+    in_set = project.id in await projects_granting(db, user, [project], permission, module=True)
+    assert single == in_set == (access is ModuleAccess.GRANTED)
+    return access, await check_permission(user, project.id, permission, db)
+
+
+# ---------------------------------------------------------------------------
+# The module of a permission
+# ---------------------------------------------------------------------------
+
+
+def test_every_permission_has_its_groups_module() -> None:
+    assert set(PERMISSION_MODULES) == {p.value for p in Permission}
+    for group in PERMISSION_GROUPS:
+        for info in group.permissions:
+            assert permission_module(info.key) == group.module
+
+
+def test_known_modules_of_permissions() -> None:
+    assert permission_module(Permission.VIEW_WIKI) == "wiki"
+    assert permission_module(Permission.MANAGE_WIKI) == "wiki"
+    assert permission_module("delete_wiki_pages") == "wiki"
+    assert permission_module(Permission.VIEW_ISSUES) == "issue_tracking"
+    assert permission_module(Permission.LOG_TIME) == "time_tracking"
+    assert permission_module(Permission.MANAGE_PROJECT) is None
+
+
+def test_an_unknown_permission_has_no_silent_module() -> None:
+    with pytest.raises(ValueError, match="Unknown permission"):
+        permission_module("view_wikki")
+
+
+# ---------------------------------------------------------------------------
+# The matrix
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("permission", [Permission.VIEW_WIKI, Permission.MANAGE_WIKI])
+async def test_member_with_and_without_the_permission(db_session, permission):
+    project = await _project(db_session, "MPMEM", modules=("wiki", "issue_tracking"))
+    holder = await _user(db_session, "mp_holder")
+    lacking = await _user(db_session, "mp_lacking")
+    await _grant(db_session, holder, project, ["view_wiki", "manage_wiki"])
+    await _grant(db_session, lacking, project, ["view_issues"])
+
+    assert await _answers(db_session, holder, project, permission) == (ModuleAccess.GRANTED, True)
+    assert await _answers(db_session, lacking, project, permission) == (ModuleAccess.DENIED, False)
+
+    await _module_off(db_session, project)
+
+    # The role still grants it (check_permission ignores modules); the module refuses it.
+    assert await _answers(db_session, holder, project, permission) == (ModuleAccess.MODULE_DISABLED, True)
+    assert await _answers(db_session, lacking, project, permission) == (ModuleAccess.MODULE_DISABLED, False)
+
+
+async def test_admin_bypasses_roles_but_not_a_disabled_module(db_session):
+    project = await _project(db_session, "MPADM", modules=("wiki",))
+    admin = await _user(db_session, "mp_admin", admin=True)
+    assert await _answers(db_session, admin, project, Permission.VIEW_WIKI) == (ModuleAccess.GRANTED, True)
+
+    await _module_off(db_session, project)
+
+    assert await _answers(db_session, admin, project, Permission.VIEW_WIKI) == (ModuleAccess.MODULE_DISABLED, True)
+
+
+async def test_a_project_limited_admin_key_reaches_only_its_projects(db_session):
+    inside = await _project(db_session, "MPIN", modules=("wiki",))
+    outside = await _project(db_session, "MPOUT", modules=("wiki",))
+    admin = await _user(db_session, "mp_limited_admin", admin=True)
+    with bound_scope(ProjectScope(frozenset({inside.id}))):
+        assert await _answers(db_session, admin, inside, Permission.VIEW_WIKI) == (ModuleAccess.GRANTED, True)
+        assert await _answers(db_session, admin, outside, Permission.VIEW_WIKI) == (ModuleAccess.DENIED, False)
+        assert await projects_granting(db_session, admin, [inside, outside], Permission.VIEW_WIKI, module=True) == {
+            inside.id
+        }
+
+
+async def test_private_project_non_member_is_denied(db_session):
+    project = await _project(db_session, "MPPRIV", modules=("wiki",))
+    stranger = await _user(db_session, "mp_stranger")
+    assert await _answers(db_session, stranger, project, Permission.VIEW_WIKI) == (ModuleAccess.DENIED, False)
+
+
+async def test_anonymous_and_signed_in_non_member_on_a_public_project(db_session):
+    project = await _project(db_session, "MPPUB", public=True, modules=("wiki",))
+    admin = await _user(db_session, "mp_switch_admin", admin=True)
+    passer_by = await _user(db_session, "mp_passer_by")
+    anonymous = await get_anonymous_user(db_session)
+    assert anonymous is not None
+    await set_anonymous_permissions(db_session, project, [Permission.VIEW_WIKI], admin)
+    await set_anonymous_access_enabled(db_session, True, admin, confirmed_projects=[project.key])
+    await db_session.commit()
+
+    for user in (anonymous, passer_by):
+        assert await _answers(db_session, user, project, Permission.VIEW_WIKI) == (ModuleAccess.GRANTED, True)
+    # Beyond the anonymous ceiling, whatever the module.
+    assert await _answers(db_session, anonymous, project, Permission.MANAGE_WIKI) == (ModuleAccess.DENIED, False)
+
+    await _module_off(db_session, project)
+
+    for user in (anonymous, passer_by):
+        assert await _answers(db_session, user, project, Permission.VIEW_WIKI) == (
+            ModuleAccess.MODULE_DISABLED,
+            True,
+        )
+
+
+async def test_a_permission_without_a_module_is_check_permission(db_session):
+    bare = await _project(db_session, "MPBARE")  # no modules at all
+    manager = await _user(db_session, "mp_manager")
+    other = await _user(db_session, "mp_other")
+    await _grant(db_session, manager, bare, ["manage_project"])
+    await _grant(db_session, other, bare, ["view_issues"])
+    assert await _answers(db_session, manager, bare, Permission.MANAGE_PROJECT) == (ModuleAccess.GRANTED, True)
+    assert await _answers(db_session, other, bare, Permission.MANAGE_PROJECT) == (ModuleAccess.DENIED, False)
+
+
+async def test_an_explicit_module_overrides_the_catalogue(db_session):
+    project = await _project(db_session, "MPEXP", modules=("wiki",))
+    manager = await _user(db_session, "mp_explicit")
+    await _grant(db_session, manager, project, ["manage_project"])
+    assert await check_module_permission(db_session, manager, project.id, Permission.MANAGE_PROJECT)
+    assert (
+        await module_access(db_session, manager, project.id, Permission.MANAGE_PROJECT, module="time_tracking")
+        is ModuleAccess.MODULE_DISABLED
+    )
+    assert await projects_granting(db_session, manager, [project], Permission.MANAGE_PROJECT, module="wiki") == {
+        project.id
+    }
+    assert (
+        await projects_granting(db_session, manager, [project], Permission.MANAGE_PROJECT, module="time_tracking")
+        == set()
+    )
+
+
+# ---------------------------------------------------------------------------
+# The set form
+# ---------------------------------------------------------------------------
+
+
+async def test_projects_granting_narrows_only_when_asked(db_session):
+    wiki_on = await _project(db_session, "MPON", modules=("wiki",))
+    wiki_off = await _project(db_session, "MPOFF", modules=("issue_tracking",))
+    reader = await _user(db_session, "mp_reader")
+    admin = await _user(db_session, "mp_set_admin", admin=True)
+    for project in (wiki_on, wiki_off):
+        await _grant(db_session, reader, project, ["view_issues", "view_wiki"])
+
+    for user in (reader, admin):
+        both = {wiki_on.id, wiki_off.id}
+        assert await projects_granting(db_session, user, [wiki_on, wiki_off], Permission.VIEW_WIKI) == both
+        assert (
+            await projects_granting(db_session, user, [wiki_on, wiki_off], Permission.VIEW_WIKI, module=False) == both
+        )
+        assert await projects_granting(db_session, user, [wiki_on, wiki_off], Permission.VIEW_WIKI, module=True) == {
+            wiki_on.id
+        }
+        # view_issues depends on issue_tracking, which only the second project has.
+        assert await projects_granting(db_session, user, [wiki_on, wiki_off], Permission.VIEW_ISSUES, module=True) == {
+            wiki_off.id
+        }
+    assert await projects_granting(db_session, reader, [], Permission.VIEW_WIKI, module=True) == set()
+
+
+async def test_module_lookups(db_session):
+    on = await _project(db_session, "MPLKON", modules=("wiki", "time_tracking"))
+    off = await _project(db_session, "MPLKOFF", modules=("time_tracking",))
+    assert await is_module_enabled(db_session, on.id, "wiki")
+    assert not await is_module_enabled(db_session, off.id, "wiki")
+    assert not await is_module_enabled(db_session, -1, "wiki")
+    assert await projects_with_module(db_session, [on.id, off.id], "wiki") == {on.id}
+    assert await projects_with_module(db_session, [on.id, off.id], "time_tracking") == {on.id, off.id}
+    assert await projects_with_module(db_session, [], "wiki") == set()

@@ -44,7 +44,7 @@ import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, override
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
@@ -52,7 +52,7 @@ from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.api_key_scope import admin_reaches
@@ -216,7 +216,7 @@ class WikiPageType(ItemType):
     async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
         """A page of a wiki the user may read; a wiki they may not read is refused like the wiki pages."""
         from specivo.core.exceptions import PermissionDeniedError
-        from specivo.services.permission_service import Permission, check_permission
+        from specivo.services.permission_service import ModuleAccess, Permission, module_access
         from specivo.services.project_service import ProjectService
         from specivo.services.wiki_service import WikiService
 
@@ -224,12 +224,10 @@ class WikiPageType(ItemType):
         project_service = ProjectService()
         project = await project_service.get_by_key(session, project_key.upper())
         await project_service.require_project_access(session, project, user)
-        enabled = await session.scalar(
-            select(EnabledModule.id).where(EnabledModule.project_id == project.id, EnabledModule.name == "wiki")
-        )
-        if enabled is None:
+        answer = await module_access(session, user, project.id, Permission.VIEW_WIKI)
+        if answer is ModuleAccess.MODULE_DISABLED:
             raise NotFoundError(f"Wiki page '{slug}' not found")
-        if not await check_permission(user, project.id, Permission.VIEW_WIKI, session):
+        if answer is ModuleAccess.DENIED:
             raise PermissionDeniedError("You do not have permission to view wiki pages")
         page, _content = await WikiService().get_page(session, project.id, slug.strip("/"))
         return (WIKI_PAGE, page.id)
@@ -243,12 +241,13 @@ class WikiPageType(ItemType):
                 select(WikiPage.id, Project)
                 .join(Wiki, Wiki.id == WikiPage.wiki_id)
                 .join(Project, Project.id == Wiki.project_id)
-                .join(EnabledModule, and_(EnabledModule.project_id == Project.id, EnabledModule.name == "wiki"))
                 .where(WikiPage.id.in_(ids), WikiPage.deleted_at.is_(None))
             )
         ).all()
         projects = {project.id: project for _, project in rows}
-        granted = await projects_granting(reader.session, reader.user, projects.values(), Permission.VIEW_WIKI)
+        granted = await projects_granting(
+            reader.session, reader.user, projects.values(), Permission.VIEW_WIKI, module=True
+        )
         return {page_id for page_id, project in rows if project.id in granted}
 
     @override
