@@ -23,6 +23,7 @@ from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.link_suggestion import EntitySuggestion
+from specivo.models.project import EnabledModule
 from specivo.models.relation import IssueRelation
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
@@ -34,6 +35,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.link_suggestion_decisions import decide
 from specivo.services.provenance import describe
 from specivo.services.relation_service import RelationService
+from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant, issue, page
 from tests.integration.link_suggestion_helpers import default_model
@@ -293,3 +295,83 @@ class TestAcceptedSuggestions:
         key, agent_session_id = await _key(db_session, cast.bot)
         with _through(cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError):
             await decide(db_session, cast.bot, "dismiss", ("issue", cast.a.id), ("issue", cast.b.id))
+
+
+@dataclass
+class CrossProject:
+    cast: Cast
+    persons: dict[str, User]  # "source", "target", "both": where each may link
+    x: Issue  # in the other project, visible to all of them
+
+
+@pytest.fixture
+async def cross(db_session: AsyncSession, cast: Cast) -> CrossProject:
+    """A second project: the bot may link in both, each person in the projects their name says."""
+    other = ProjectFactory.build(key="LPVO", name="LPV Other", is_public=False)
+    db_session.add(other)
+    await db_session.flush()
+    db_session.add(EnabledModule(project_id=other.id, name="issue_tracking"))
+    await db_session.commit()
+    await grant(db_session, cast.bot, other, _RELATING)
+    persons: dict[str, User] = {}
+    for name in ("source", "target", "both"):
+        person = UserFactory.build(login=f"lpv_x_{name}", status="active")
+        db_session.add(person)
+        await db_session.commit()
+        home_perms = ["view_issues", "manage_issue_relations"] if name in ("source", "both") else ["view_issues"]
+        other_perms = ["view_issues", "manage_issue_relations"] if name in ("target", "both") else ["view_issues"]
+        await grant(db_session, person, cast.world.home, home_perms)
+        await grant(db_session, person, other, other_perms)
+        persons[name] = person
+    x = await issue(db_session, cast.world, other, "Lighthouse rota across the bay")
+    return CrossProject(cast, persons, x)
+
+
+async def _bot_for(db: AsyncSession, cross: CrossProject, person: str) -> tuple[ApiKey, int]:
+    cross.cast.bot.works_for_id = cross.persons[person].id
+    await db.commit()
+    return await _key(db, cross.cast.bot)
+
+
+class TestCrossProjectOnBehalfOf:
+    """The person a service account works for needs the permission in the project of each item."""
+
+    @pytest.mark.parametrize("person", ["source", "target"])
+    async def test_a_relation_is_refused_unless_the_person_may_link_in_both_projects(self, db_session, cross, person):
+        key, agent_session_id = await _bot_for(db_session, cross, person)
+        subject = cross.x.subject
+        with _through(cross.cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
+            await _relations.create(db_session, cross.cast.a, cross.x, "relates", actor=cross.cast.bot)
+        assert refused.value.code == "on_behalf_of_not_permitted"
+        assert subject not in refused.value.message
+        await db_session.rollback()
+        assert await db_session.scalar(select(func.count()).select_from(IssueRelation)) == 0
+
+    @pytest.mark.parametrize("person", ["source", "target"])
+    async def test_a_cross_project_suggestion_is_refused_unless_the_person_may_link_in_both(
+        self, db_session, cross, person
+    ):
+        suggestion = await _suggest(db_session, cross.cast, cross.cast.a, cross.x)
+        suggestion_id = suggestion.id
+        key, agent_session_id = await _bot_for(db_session, cross, person)
+        subject = cross.x.subject
+        with _through(cross.cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
+            await decide(db_session, cross.cast.bot, "accept", ("issue", cross.cast.a.id), ("issue", cross.x.id))
+        assert subject not in refused.value.message
+        await db_session.rollback()
+        assert await db_session.scalar(select(func.count()).select_from(IssueRelation)) == 0
+        stored = await db_session.get(EntitySuggestion, suggestion_id)
+        assert stored is not None and stored.status == "suggested"
+
+    async def test_a_person_who_may_link_in_both_projects_lets_both_through(self, db_session, cross):
+        await _suggest(db_session, cross.cast, cross.cast.a, cross.x)
+        key, agent_session_id = await _bot_for(db_session, cross, "both")
+        with _through(cross.cast.bot, key, agent_session_id):
+            accepted = await decide(
+                db_session, cross.cast.bot, "accept", ("issue", cross.cast.a.id), ("issue", cross.x.id)
+            )
+            made = await _relations.create(db_session, cross.cast.b, cross.x, "blocks", actor=cross.cast.bot)
+        await db_session.commit()
+        relation = await db_session.get(IssueRelation, accepted.relation_id)
+        assert relation is not None and relation.confirmed_on_behalf_of_id == cross.persons["both"].id
+        assert made.created_on_behalf_of_id == cross.persons["both"].id

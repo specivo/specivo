@@ -90,6 +90,8 @@ async def _require_decide_permission(
     When the two items are in different projects (one was moved after the
     suggestion was made), the matching permission is needed on the target's
     project too, so nobody decides for a project where they may not link.
+    A service account acting for a person is refused unless that person
+    holds the same permissions (``acting_principal.require``).
     """
     from specivo.core.exceptions import PermissionDeniedError
     from specivo.services.permission_service import check_permission
@@ -100,6 +102,9 @@ async def _require_decide_permission(
     for project_id, permission in checks:
         if not await check_permission(user, project_id, permission, session):
             raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
+    # The person a service account works for needs every one of them too.
+    for project_id, permission in checks:
+        await acting_principal.require(session, user, permission, project_id, [source, target])
 
 
 async def _require_visible(session: AsyncSession, user: User, items: Iterable[Item]) -> None:
@@ -198,7 +203,6 @@ async def decide(
             _("No suggested link between %(source)s and %(target)s") % {"source": source_ref, "target": target_ref}
         )
 
-    await acting_principal.require(session, user, _needed(source, source, target), source_project_id, [source, target])
     decision = Decision(op=op, status="", source_ref=source_ref, target_ref=target_ref, project_id=source_project_id)
     confirmed = confirmation_stamp(user)
     if op == OP_ACCEPT:
