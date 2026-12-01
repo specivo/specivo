@@ -91,7 +91,7 @@ Read the password into a variable first, so it stays out of your shell history:
 ```bash
 read -rs PGPASSWORD; export PGPASSWORD
 docker run --rm -e PGPASSWORD -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt \
-  -v "$PWD/certs/db-ca.crt:/ca.crt:ro" pgvector/pgvector:pg18 \
+  -v "$PWD/certs/db-ca.crt:/ca.crt:ro" pgvector/pgvector:pg19 \
   pg_dump -h db.example.com -U specivo -d specivo -Fc --exclude-extension=vector > specivo.dump
 ```
 
@@ -108,7 +108,7 @@ superuser, and with Specivo's app containers stopped
 
 ```bash
 docker run --rm -i -e PGPASSWORD -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt \
-  -v "$PWD/certs/db-ca.crt:/ca.crt:ro" pgvector/pgvector:pg18 \
+  -v "$PWD/certs/db-ca.crt:/ca.crt:ro" pgvector/pgvector:pg19 \
   pg_restore -h db.example.com -U specivo -d specivo --no-owner --no-acl --exit-on-error \
   --single-transaction < specivo.dump
 docker compose up -d

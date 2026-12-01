@@ -10,12 +10,13 @@ Each release also has a blog post with the details.
 - Added a database check before every migration and as `python -m specivo.cli.db_check`, covering the PostgreSQL major, pgvector 0.8 or later, and the `pg_trgm`, `btree_gist` and `ltree` extensions
 - Added PostgreSQL and pgvector versions, with any check finding, to the admin dashboard
 - Added `scripts/pg-upgrade.sh`, which moves the bundled database to a newer PostgreSQL major by dump and restore, checks row counts, switches `SPECIVO_PG_IMAGE` and rebuilds the search index
-- Added `SPECIVO_PG_IMAGE` to choose the bundled PostgreSQL image (default `pgvector/pgvector:pg18`)
+- Added `SPECIVO_PG_IMAGE` to choose the bundled PostgreSQL image (`pgvector/pgvector:pg19` or `:pg18`)
 - Added running on your own PostgreSQL without the bundled database: `make configure` turns the bundled `db` and `valkey` services off, and the guide covers roles, TLS, poolers, managed services and upgrades
 - Added paging and an issue filter to the Issues, Subagents, AI usage and "On the agent's machine" sections of the agent session page
 - Added estimated, original and remaining hours to `specivo_create_issue` and `specivo_update_issue`, and estimates, spent hours and listing totals to the MCP issue listings and `specivo_show_issue`
 
 ### Changed
+- Changed the bundled database to PostgreSQL 19: an existing bundled install on 18 stops at start until it runs `scripts/pg-upgrade.sh --from pgvector/pgvector:pg18 pgvector/pgvector:pg19` or sets `SPECIVO_PG_IMAGE=pgvector/pgvector:pg18` in `.env`
 - Changed the `db` service to refuse to start when its data directory holds another PostgreSQL major, instead of creating an empty database
 - Changed `DATABASE_URL` to accept `postgresql://` and libpq's `sslmode=`; libpq TLS file options in the URL are refused with the `PGSSL*` variable to set instead
 - Changed REST `PATCH` on an issue so that an explicit `null` estimate clears it; an omitted estimate stays as it was

@@ -44,7 +44,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | 镜像的拉取来源。默认 `specivo/specivo`（Docker Hub）。设为 `ghcr.io/specivo/specivo` 可从 GitHub Container Registry 拉取同一镜像，适用于 Docker Hub 无法访问等情况。 |
 | `POSTGRES_PASSWORD` | 使用内置 `db` 服务时**必需**。内置 PostgreSQL 的密码，随机生成，只含字母、数字和 `-._~`。Compose 用它构造 `DATABASE_URL`，缺少时会给出提示并停止。参见[机密信息](#secrets-secret_key)。 |
 | `POSTGRES_DB` / `POSTGRES_USER` | 内置 Postgres 的数据库名和用户。默认 `specivo`。 |
-| `SPECIVO_PG_IMAGE` | 内置 PostgreSQL 的镜像，它决定了主版本。默认 `pgvector/pgvector:pg18`；也支持 `pgvector/pgvector:pg19`。请在首次启动之前选定，参见 [PostgreSQL 版本](#postgresql-version)。 |
+| `SPECIVO_PG_IMAGE` | 内置 PostgreSQL 的镜像，它决定了主版本。默认 `pgvector/pgvector:pg19`；也支持 `pgvector/pgvector:pg18`。请在首次启动之前选定，参见 [PostgreSQL 版本](#postgresql-version)。 |
 | `DATABASE_URL` | 默认不设置：Compose 构造 `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`。要使用自己的数据库就设置它；此时它优先，也不需要 `POSTGRES_PASSWORD`。 |
 | `VALKEY_PASSWORD` | **必需。** 内置 Valkey 的密码：服务器用它启动，并拒绝没有密码的客户端。字符规则与 `POSTGRES_PASSWORD` 相同。 |
 | `REDIS_URL` | 默认不设置：Compose 构造 `redis://:<VALKEY_PASSWORD>@valkey:6379/0`，即内置的 Valkey。要使用外部的 Redis 兼容服务器就设置它；此时它优先。本指南中所说的 Valkey，指的是 `REDIS_URL` 中的服务器。 |
@@ -281,11 +281,11 @@ Specivo 的设置无需任何改动，`SPECIVO_PG_IMAGE` 也不适用于你自�
 
 Specivo 在 PostgreSQL **18** 和 **19** 上经过测试并受支持：完整的测试套件在两者上都会运行。PostgreSQL 15 到 17 可能可以工作，但未经测试，Specivo 启动时会对它们发出警告。低于 15 时无法工作，也不会启动（参见[数据库检查](#database-check)）。
 
-除非你用 `SPECIVO_PG_IMAGE` 另行选择，内置数据库是 PostgreSQL 18：
+除非你用 `SPECIVO_PG_IMAGE` 另行选择，内置数据库是 PostgreSQL 19：
 
 ```bash
 # .env
-SPECIVO_PG_IMAGE=pgvector/pgvector:pg19
+SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
 ```
 
 请在**首次启动之前**设置它。镜像把每个主版本的文件放在各自的子目录中（`<SPECIVO_DATA_DIR>/postgresql/18`、`.../19`），所以在已有数据的安装上，仅手动修改 `SPECIVO_PG_IMAGE` 是不够的：当新主版本没有自己的数据时，数据库会拒绝启动并说明原因。要把现有数据库迁移到更新的主版本，请按[升级 PostgreSQL](upgrading.md#upgrading-postgresql) 中的说明运行 `scripts/pg-upgrade.sh`。
@@ -298,7 +298,7 @@ SPECIVO_PG_IMAGE=pgvector/pgvector:pg19
 
 ```text
 Checking the database at postgresql+asyncpg://specivo:***@db:5432/specivo...
-PostgreSQL 18.4, pgvector 0.8.1 (role specivo)
+PostgreSQL 19.0, pgvector 0.8.1 (role specivo)
 Database check passed.
 ```
 
