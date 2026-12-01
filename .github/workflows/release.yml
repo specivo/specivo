@@ -326,10 +326,10 @@ jobs:
         with:
           name: release-files
           path: |
-            specivo-*-bundle.tar.gz
-            specivo-*-bundle.tar.gz.sigstore.json
-            specivo-*.cdx.json
-            specivo-*.cdx.json.sigstore.json
+            specivo-${{ steps.version.outputs.VERSION }}-bundle.tar.gz
+            specivo-${{ steps.version.outputs.VERSION }}-bundle.tar.gz.sigstore.json
+            specivo-${{ steps.version.outputs.VERSION }}.cdx.json
+            specivo-${{ steps.version.outputs.VERSION }}.cdx.json.sigstore.json
           retention-days: 90
 
   # Create the GitHub Release from the files that sign has produced and
@@ -355,10 +355,10 @@ jobs:
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
-            specivo-*-bundle.tar.gz
-            specivo-*-bundle.tar.gz.sigstore.json
-            specivo-*.cdx.json
-            specivo-*.cdx.json.sigstore.json
+            specivo-${{ steps.version.outputs.VERSION }}-bundle.tar.gz
+            specivo-${{ steps.version.outputs.VERSION }}-bundle.tar.gz.sigstore.json
+            specivo-${{ steps.version.outputs.VERSION }}.cdx.json
+            specivo-${{ steps.version.outputs.VERSION }}.cdx.json.sigstore.json
           generate_release_notes: true
           body: |
             ## Installation

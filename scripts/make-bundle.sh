@@ -102,11 +102,19 @@ if [ -n "$SIG_ABS" ]; then
     cp -p "$SIG_ABS" "$STAGE/sbom/"
 fi
 cp -p docker-compose.yml .env.example Makefile "$STAGE/"
-cp -Rp nginx/. "$STAGE/nginx/"
+cp -p nginx/default.conf "$STAGE/nginx/"
 cp -p scripts/configure.py scripts/entrypoint.sh scripts/download-model.sh \
     scripts/pg-upgrade.sh "$STAGE/scripts/"
 cp -p docs/INSTALL.md "$STAGE/docs/"
 printf '%s\n' "$VERSION" > "$STAGE/VERSION"
 
-tar -C "$STAGE" -czf "$OUT_ABS" .
+# mktemp makes the staging directory 0700 and the files carry the builder's
+# owner. Extracting as root would then give the bundle root that mode and
+# leave every file owned by the builder's uid, so set both explicitly.
+chmod 0755 "$STAGE"
+if tar --version 2> /dev/null | grep -q 'GNU tar'; then
+    tar -C "$STAGE" --owner=0 --group=0 --numeric-owner -czf "$OUT_ABS" .
+else
+    tar -C "$STAGE" --uid 0 --gid 0 -czf "$OUT_ABS" .
+fi
 echo "Bundle written: $OUT_TARBALL"

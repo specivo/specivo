@@ -101,7 +101,18 @@ expected_signed > "$TMP/expect-signed.txt"
 assert_list "$TMP/signed.tar.gz" "$TMP/expect-signed.txt" "signed bundle"
 assert_exec "$TMP/signed.tar.gz"
 
-# 3. The VERSION file carries the version that was passed.
+# 3. The bundle root is 0755 and every entry belongs to root, so extracting
+#    as root gives the same tree on any builder.
+tar -tvzf "$TMP/signed.tar.gz" > "$TMP/verbose.txt"
+awk '$NF == "./" && $1 != "drwxr-xr-x" { bad = 1 } END { exit bad }' "$TMP/verbose.txt" \
+    || die "bundle root is not drwxr-xr-x"
+# GNU tar prints the owner as "0/0", bsdtar as uid "0" in the second column.
+if awk '$2 != "0/0" && $2 != "0" && $2 != "root/root" { bad = 1 } END { exit !bad }' "$TMP/verbose.txt"; then
+    die "an entry is not owned by root"
+fi
+echo "ok: bundle root is 0755 and entries are owned by root"
+
+# 4. The VERSION file carries the version that was passed.
 tar -xzf "$TMP/signed.tar.gz" -C "$TMP" ./VERSION
 [ "$(cat "$TMP/VERSION")" = "$VERSION" ] || die "VERSION file does not hold $VERSION"
 echo "ok: VERSION file holds $VERSION"
