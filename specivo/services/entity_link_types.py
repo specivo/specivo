@@ -17,6 +17,7 @@ in batches:
   ``ValueError`` when it is of this type but malformed. Pure: no database.
   :meth:`ItemType.resolve` then turns that into a node the reader may see
   (``get_links`` roots: only issues and wiki pages; the others are not found).
+  The other types parse their refs so an issue key never claims them.
 - :meth:`ItemType.load_visible`: the subset of some ids the reader may see,
   with the same permission checks as the rest of the product. The reader
   (``entity_link_service._Reader``) caches the answers per type.
@@ -310,8 +311,8 @@ class AttachmentType(ItemType):
         await reader.load(
             [(ISSUE, cid) for _, ctype, cid in rows if ctype == "Issue"]
             + [(ISSUE, p[0]) for p in journal_parent.values() if p[0] is not None]
+            + [(WIKI_PAGE, cid) for _, ctype, cid in rows if ctype == "WikiPage"]
         )
-        await reader.load([(WIKI_PAGE, cid) for _, ctype, cid in rows if ctype == "WikiPage"])
         visible: set[Any] = set()
         for attachment_id, ctype, cid in rows:
             if ctype == "Issue":
@@ -459,10 +460,6 @@ def item_type(node_type: str) -> ItemType:
         return ITEM_TYPES[node_type]
     except KeyError:
         raise UnknownItemTypeError(node_type) from None
-
-
-def is_item_type(node_type: str) -> bool:
-    return node_type in ITEM_TYPES
 
 
 def item_type_of_search_hit(result_type: str) -> str | None:

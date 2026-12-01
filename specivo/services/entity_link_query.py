@@ -417,7 +417,7 @@ async def _text_edges(
     for link, journal_issue_id, journal_page_id in rows:
         source = _link_source(link, journal_issue_id, journal_page_id)
         target = _target_node(link)
-        if source is None or target is None or target[0] not in EXPANDING_TYPES or source == target:
+        if source is None or target is None or target[0] not in (ISSUE, WIKI_PAGE) or source == target:
             continue
         edges.append(
             _RawEdge(
