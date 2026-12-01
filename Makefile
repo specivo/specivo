@@ -4,7 +4,7 @@
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
        install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
-       build bundle frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
+       build bundle sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
 # Load environment from .env (if it exists). The shell environment overrides it.
@@ -346,9 +346,12 @@ bundle:
 	docker build -t specivo/specivo:$$VERSION .; \
 	echo "Saving image to tar..."; \
 	docker save specivo/specivo:$$VERSION -o specivo-image.tar; \
+	echo "Generating SBOM..."; \
+	$(MAKE) --no-print-directory sbom; \
 	echo "Creating bundle..."; \
-	mkdir -p _bundle/nginx _bundle/scripts _bundle/docs; \
+	mkdir -p _bundle/nginx _bundle/scripts _bundle/docs _bundle/sbom; \
 	cp specivo-image.tar _bundle/; \
+	cp specivo-$$VERSION.cdx.json _bundle/sbom/; \
 	cp docker-compose.yml _bundle/; \
 	cp .env.example _bundle/; \
 	cp Makefile _bundle/; \
@@ -362,6 +365,17 @@ bundle:
 	tar czf specivo-$$VERSION-bundle.tar.gz -C _bundle .; \
 	rm -rf _bundle specivo-image.tar; \
 	echo "Bundle created: specivo-$$VERSION-bundle.tar.gz"
+
+# CycloneDX SBOM of an image built on this machine, with the settings of the
+# release workflow (release.yml, job sbom): inventory only, no vulnerability
+# data. Scans specivo/specivo:<VERSION> unless IMAGE=... is given. Needs trivy.
+# The file is not signed; only the release's SBOM is (docs/deployment.md).
+sbom:  ## CycloneDX SBOM of the local image (IMAGE=... overrides specivo/specivo:<VERSION>)
+	@VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
+	IMG=$${IMAGE:-specivo/specivo:$$VERSION}; \
+	trivy image --config trivy.yaml --scanners license --format cyclonedx \
+		--output specivo-$$VERSION.cdx.json "$$IMG"; \
+	echo "SBOM written: specivo-$$VERSION.cdx.json"
 
 # ---------------------------------------------------------------------------
 # Embedding model
