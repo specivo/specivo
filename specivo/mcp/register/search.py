@@ -1,0 +1,75 @@
+"""Search across issues and wiki pages."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import Field
+
+from specivo.mcp.annotations import TOOL_ANNOTATIONS
+from specivo.mcp.app import _get_session_and_user, mcp
+from specivo.mcp.tools.search import _search
+
+
+@mcp.tool(
+    annotations=TOOL_ANNOTATIONS["specivo_search"],
+    summary=(
+        "Search issues, comments and wiki pages (hybrid full-text + semantic by default). An issue key such as ACME-42 "
+        "finds the issue first. expand=1 adds each top hit's links."
+    ),
+    params={
+        "project_key": "Limit to this project, e.g. ACME.",
+        "mode": "'hybrid' (default), 'keyword' (exact), 'semantic' (conceptual).",
+        "expand": "1 adds the link-graph neighbours of the top 5 hits.",
+        "scope": "",
+    },
+)
+async def specivo_search(
+    query: Annotated[str, Field(description="Search query.")],
+    project_key: Annotated[str | None, Field(description="Limit to this project. Uppercase, e.g. ACME.")] = None,
+    scope: Annotated[
+        Literal["all", "issues", "wiki", "comments", "attachments"], Field(description="'all', 'issues', or 'wiki'.")
+    ] = "all",
+    limit: Annotated[int, Field(description="Max results to return (1-50).", ge=1, le=50)] = 10,
+    mode: Annotated[
+        Literal["hybrid", "keyword", "semantic"],
+        Field(
+            description=(
+                "Search mode: 'hybrid' (default, FTS + semantic with RRF fusion), "
+                "'keyword' (tsvector FTS only — fast, exact-match), "
+                "'semantic' (pgvector embeddings — conceptual matches). "
+                "Use 'hybrid' unless you need a specific behavior."
+            )
+        ),
+    ] = "hybrid",
+    expand: Annotated[
+        int,
+        Field(
+            description=(
+                "1 to list, under each of the top 5 issue and wiki page hits, what it is linked to in the link "
+                "graph (links, backlinks, relations, parent, children, tags, version, assignee), one line per "
+                "link. 0 (default) for hits only."
+            ),
+            ge=0,
+            le=1,
+        ),
+    ] = 0,
+) -> str:
+    """Search across issues and wiki pages.
+
+    Defaults to hybrid search, which fuses full-text (tsvector) and semantic
+    (pgvector) results via reciprocal-rank fusion — best general-purpose recall.
+    Use mode='keyword' for exact-text queries or mode='semantic' for conceptual
+    lookups. Issue references such as ACME-42 work in every mode: the issue
+    itself is listed first (also under a reference it had before a move), and
+    issues, comments and wiki pages mentioning it follow.
+
+    Returns results with type, title, subtitle, and snippet.
+    Use project_key to narrow results to a single project.
+    To see what a hit is connected to (links, backlinks, relations, parent
+    and children), pass expand=1: the top 5 issue and wiki page hits each get
+    up to 10 neighbours from the link graph, as ``SRC -kind-> DST "title"``
+    lines, only what you may see. Follow it further with specivo_get_links.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await _search(session, user, query, project_key, scope, limit, mode, expand)

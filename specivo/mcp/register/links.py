@@ -1,0 +1,234 @@
+"""The link graph and link suggestions."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import Field
+
+from specivo.mcp.annotations import TOOL_ANNOTATIONS
+from specivo.mcp.app import _get_session_and_user, mcp
+from specivo.mcp.tools.links import _get_links, _link_suggestion
+
+
+@mcp.tool(
+    annotations=TOOL_ANNOTATIONS["specivo_get_links"],
+    summary=(
+        "Link graph around a ref: an issue (ACME-12), wiki page (wiki:ACME/slug), or hub (tag:ACME/x, version:ACME/1.2,"
+        " sprint:, component:, user:login, concept:). Backlinks, links, relations, members; depth 1-2; to= finds a "
+        "path; filter=; format='compact'."
+    ),
+    params={
+        "ref": "ACME-12, wiki:ACME/slug, tag:ACME/x, version:ACME/1.2, sprint:, component:, user:login.",
+        "direction": "'in' (what points here), 'out' (what it links to) or 'both'.",
+        "depth": "1, or 2 to expand neighbours (3 from a hub).",
+        "types": "Edge kinds to keep, e.g. ['relation', 'wiki_link', 'tagged'].",
+        "limit": "",
+        "to": "Another ref: return the shortest path to it instead.",
+        "filter": 'Keep issues matching every key, e.g. {"status": "open"}.',
+        "format": "'json' (default) or 'compact' (one line per edge).",
+        "include_suggestions": "Also list suggested (similar) links.",
+    },
+)
+async def specivo_get_links(
+    ref: Annotated[
+        str,
+        Field(
+            description=(
+                "An issue (ACME-12), a wiki page (wiki:ACME/<slug>), or a structured node: tag:ACME/<name>, "
+                "component:ACME/<value>, metadata:ACME/<key>/<value>, version:ACME/<name>, sprint:ACME/<name>, "
+                "user:<login>, or an extracted concept: concept:ACME/<name>."
+            )
+        ),
+    ],
+    direction: Annotated[
+        Literal["in", "out", "both"],
+        Field(
+            description=(
+                "'in' = what points here: backlinks, relations towards it (and 'relates'), parent and "
+                "children; for a tag, version, sprint, component or user, its members; 'out' = what it links "
+                "to, all its relations, parent, children, attachments, commits, pull requests, tags, version, "
+                "sprint, assignee and metadata values; 'both' (default)."
+            )
+        ),
+    ] = "both",
+    depth: Annotated[
+        int,
+        Field(
+            description=(
+                "1 (default), or 2 to also expand the linked issues and wiki pages once. From a tag, component, "
+                "metadata, version, sprint or user ref, up to 3 (for example version -> issues -> tags -> pages "
+                'with types=["tagged"]).'
+            ),
+            ge=1,
+            le=3,
+        ),
+    ] = 1,
+    types: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Edge kinds to keep; when omitted, all but attachment. Text links: wiki_link, mention, "
+                "attachment_link. Structured: relation, parent, child, attachment, commit, pull_request. "
+                "Structured nodes: tagged, in_component, in_metadata, targets_version, in_sprint, assigned_to. "
+                "Naming a structured-node kind also expands those nodes at depth 2. typed_link: a link someone "
+                "made by accepting a suggestion. similar: suggested links, only when named (or with "
+                "include_suggestions). mentions (or concept): concepts extracted by the project's AI provider "
+                "(features, external systems, decisions, terms), confidence in label, passage quoted."
+            )
+        ),
+    ] = None,
+    limit: Annotated[int, Field(description="Neighbour nodes at most (1-200).", ge=1, le=200)] = 50,
+    to: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Another ref: return the shortest path from ref to it instead of the neighbours (at most 4 "
+                "hops, over links you may see). Steps through issues and wiki pages; through tags, versions "
+                "and other structured nodes only when types names their kind."
+            )
+        ),
+    ] = None,
+    filter: Annotated[
+        dict[str, str | list[str]] | None,
+        Field(
+            description=(
+                'Keep only the issues whose properties match every key, e.g. {"status": "open", '
+                '"component": "importer"}. Keys: status (open, closed or a status name), tracker, '
+                "version, assignee (a login or me), component or another metadata key in graph_metadata_keys. "
+                "A list means any of them. The root is always kept; wiki pages are dropped."
+            )
+        ),
+    ] = None,
+    format: Annotated[
+        Literal["json", "compact"],
+        Field(
+            description=(
+                "'json' (default) or 'compact': one line per edge, SRC -kind-> DST \"title\", after a header "
+                "line with the root and whether the result was truncated."
+            )
+        ),
+    ] = "json",
+    include_suggestions: Annotated[
+        bool,
+        Field(
+            description=(
+                "Also return suggested links: edges of kind similar (suggested: true, the cosine score in label) "
+                "to issues and wiki pages with similar content that nothing links yet, and concept mentions below "
+                "the project's confidence threshold (kind mentions, suggested: true). Off by default."
+            )
+        ),
+    ] = False,
+) -> str:
+    """Navigate the link graph: backlinks and links of an issue or wiki page, or the members of a tag, version, etc.
+
+    Combines links written in text -- ``[[Page]]`` wiki links, issue keys such as
+    ``ACME-42``, links to issues, wiki pages and attachments of this instance --
+    in issue descriptions, comments and wiki pages, with relations, parent and
+    children, commits and pull requests, and the structured nodes items share:
+    tags (issues and pages), the version, the sprint, the assignee, metadata
+    values such as ``component`` (the project's ``graph_metadata_keys``) and
+    the SHAs in the ``commits`` metadata. Use it to find the wiki pages that
+    document an issue, everything in a version or component, or everything
+    that would be affected by a change.
+
+    Concepts (``concept:ACME/<name>``) are features, external systems,
+    decisions and terms that the project's own AI provider extracted from its
+    issues and wiki pages, when the project switched that on; an issue or page
+    points at each concept it mentions (kind ``mentions``, the model's
+    confidence in ``label``, the quoted ``passage``). They are hints made by a
+    model: read the passage before relying on one.
+
+    Tags, versions, sprints, components, users and concepts are hubs: a hub you start
+    from lists its members (``version:ACME/1.2`` gives the issues in 1.2; add
+    depth=2 and types such as ["targets_version", "assigned_to", "tagged"] for
+    their assignees and tags). Elsewhere a hub is a leaf with ``degree``, the
+    number of items you may see that point at it; it is expanded only when its
+    kind is named in ``types``.
+
+    Returns JSON: ``root``, ``nodes`` (ref, type, title, status, url, project;
+    ``degree`` on hubs; ``attachments`` = the number of files on each issue and
+    wiki page, which are not listed as nodes unless ``types`` names
+    ``attachment``), ``edges`` (source, target, kind, direction relative to
+    the root, label, relation_type, ``via`` = the comment a link is written in,
+    ``broken`` for a link to something that does not exist) and ``truncated``
+    (true only when a neighbour or a second-hop expansion was left out). Each
+    link is listed once, even at depth 2 where both its ends are read. Only
+    what you may see is returned: a link to or from an item you cannot see is
+    left out entirely, and degrees count only what you may see.
+    ``specivo_show_issue`` and ``specivo_read_wiki`` already list the direct
+    text links and relations inline; call this for depth 2, hubs, filters or JSON.
+
+    ``to=<ref>`` answers "how is A connected to B": the shortest path, as
+    JSON ``path`` (``hops``, ordered ``nodes`` and ``edges``), or ``path: null``
+    with ``reason`` ``no_path_within_4_hops`` or ``budget_exhausted`` (the
+    search stops after 500 nodes). It never passes through an item you cannot
+    see. ``filter`` keeps the issues that match after the read (for example
+    ``version:ACME/1.2`` with ``{"component": "importer"}``); tags, versions and
+    other structured nodes stay while they are linked to a kept issue.
+    ``format="compact"`` saves tokens: one line per edge, titles written once.
+
+    Suggested links (kind ``similar``) are left out unless ``types`` names
+    ``similar`` or ``include_suggestions`` is true. They are not links: they
+    pair items whose content is close (same project, same embedding model)
+    and that nothing links yet. Accept or dismiss one with
+    specivo_link_suggestion.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await _get_links(
+            session, user, ref, direction, depth, types, limit, to, filter, format, include_suggestions
+        )
+
+
+@mcp.tool(
+    annotations=TOOL_ANNOTATIONS["specivo_link_suggestion"],
+    summary=(
+        "Accept or dismiss a suggested link (kind 'similar') between two issues or wiki pages. Accepting two issues "
+        "makes a relation; otherwise a typed link. Needs edit rights on ref's project."
+    ),
+    params={
+        "op": "",
+        "ref": "From: ACME-12 or wiki:ACME/slug.",
+        "other_ref": "To: an issue or wiki page ref.",
+        "link_type": "accept: a relation type (issues) or documents/implements/see_also/... (pages).",
+    },
+)
+async def specivo_link_suggestion(
+    op: Annotated[
+        Literal["accept", "dismiss"],
+        Field(description="accept (make it a real link) or dismiss (never suggest it again)."),
+    ],
+    ref: Annotated[
+        str,
+        Field(
+            description=(
+                "The issue (ACME-12) or wiki page (wiki:ACME/<slug>) the link goes from; the permission is "
+                "checked in its project."
+            )
+        ),
+    ],
+    other_ref: Annotated[str, Field(description="The other end of the suggested link, an issue or wiki page ref.")],
+    link_type: Annotated[
+        str | None,
+        Field(
+            description=(
+                "With accept. Two issues: a relation type, read 'ref <type> other_ref' (relates, blocks, blocked, "
+                "duplicates, duplicated, precedes, follows, copied_to, copied_from; default relates). An issue and "
+                "a page, or two pages: documents, implements, decided_in, supersedes or see_also (default "
+                "see_also)."
+            )
+        ),
+    ] = None,
+) -> str:
+    """Accept or dismiss a suggested link (kind ``similar``) between two issues or wiki pages.
+
+    Suggestions are listed as ``Possibly related`` by specivo_show_issue and
+    specivo_read_wiki, and by specivo_get_links with include_suggestions=true.
+    Accepting two issues creates a normal relation (needs
+    manage_issue_relations); accepting an issue and a page, or two pages,
+    stores a typed link from ``ref`` to ``other_ref`` (needs edit_issues on an
+    issue, manage_wiki on a page) that the link graph lists as ``typed_link``.
+    Dismissing needs the same permission and hides the pair for good.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await _link_suggestion(session, user, op, ref, other_ref, link_type)

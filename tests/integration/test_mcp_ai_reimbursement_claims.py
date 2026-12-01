@@ -21,10 +21,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.mcp import server
+from specivo.mcp import app as mcp_app
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.register.ai_spend import specivo_ai_reimbursement_claims
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
@@ -41,7 +42,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     with patch("specivo.tasks.notifications.send_notification_email.delay"):
         yield
@@ -76,7 +77,7 @@ async def keys(db_session: AsyncSession, b: Billing) -> dict[str, str]:
 
 async def _call(keys: dict[str, str], who: str, op: str, **kw: Any) -> str:
     mcp_raw_key_var.set(keys[who])
-    return await server.specivo_ai_reimbursement_claims(op=op, **kw)
+    return await specivo_ai_reimbursement_claims(op=op, **kw)
 
 
 async def _refused(keys: dict[str, str], who: str, op: str, **kw: Any) -> str:

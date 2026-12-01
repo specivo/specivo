@@ -29,9 +29,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
-from specivo.mcp import server
+from specivo.mcp import app as mcp_app
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.client_context import agent_session_id_var, mcp_client_var, mcp_connection_var
+from specivo.mcp.register.agent_sessions import specivo_agent_session
+from specivo.mcp.register.issues import specivo_create_issue, specivo_update_issue
+from specivo.mcp.register.lookups import specivo_whoami
+from specivo.mcp.register.time_tracking import specivo_timer
 from specivo.mcp.tools import _update_issue
 from specivo.models.agent_session import AgentSession
 from specivo.models.issue import Issue
@@ -78,7 +82,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     key_token = mcp_raw_key_var.set(None)
     client_token = mcp_client_var.set(None)
     yield
@@ -155,7 +159,7 @@ async def _agent_session(db: AsyncSession, w: World) -> AgentSession:
 async def test_session_records_the_mcp_client(db_session: AsyncSession, world: World) -> None:
     mcp_client_var.set(ClientInfo("claude-code", "2.1.0"))
 
-    await server.specivo_whoami()
+    await specivo_whoami()
 
     s = await _agent_session(db_session, world)
     assert (s.client_name, s.client_version) == ("claude-code", "2.1.0")
@@ -165,7 +169,7 @@ async def test_session_records_the_mcp_client(db_session: AsyncSession, world: W
 
 
 async def test_session_without_a_known_client(db_session: AsyncSession, world: World) -> None:
-    await server.specivo_whoami()
+    await specivo_whoami()
 
     s = await _agent_session(db_session, world)
     assert s.client_name is None and s.client_version is None
@@ -177,13 +181,13 @@ async def test_session_without_a_known_client(db_session: AsyncSession, world: W
 
 
 async def test_moving_an_issue_into_an_active_status(db_session: AsyncSession, world: World) -> None:
-    await server.specivo_update_issue(issue_ref=world.issue.display_key, status_id=world.active.id)
+    await specivo_update_issue(issue_ref=world.issue.display_key, status_id=world.active.id)
 
     assert (await _agent_session(db_session, world)).issue_id == world.issue.id
 
 
 async def test_moving_an_issue_into_another_group_does_not(db_session: AsyncSession, world: World) -> None:
-    await server.specivo_update_issue(issue_ref=world.issue.display_key, status_id=world.done.id)
+    await specivo_update_issue(issue_ref=world.issue.display_key, status_id=world.done.id)
 
     assert (await _agent_session(db_session, world)).issue_id is None
 
@@ -192,20 +196,20 @@ async def test_editing_an_issue_already_active_does_not(db_session: AsyncSession
     world.second.status_id = world.active.id
     await db_session.commit()
 
-    await server.specivo_update_issue(issue_ref=world.issue.display_key, status_id=world.active.id)
-    await server.specivo_update_issue(issue_ref=world.second.display_key, notes="Still on it")
+    await specivo_update_issue(issue_ref=world.issue.display_key, status_id=world.active.id)
+    await specivo_update_issue(issue_ref=world.second.display_key, notes="Still on it")
 
     assert (await _agent_session(db_session, world)).issue_id == world.issue.id
 
 
 async def test_assigning_an_issue_to_itself(db_session: AsyncSession, world: World) -> None:
-    await server.specivo_update_issue(issue_ref=world.issue.display_key, assigned_to_id=world.agent.id)
+    await specivo_update_issue(issue_ref=world.issue.display_key, assigned_to_id=world.agent.id)
 
     assert (await _agent_session(db_session, world)).issue_id == world.issue.id
 
 
 async def test_assigning_an_issue_to_someone_else_does_not(db_session: AsyncSession, world: World) -> None:
-    await server.specivo_update_issue(issue_ref=world.issue.display_key, assigned_to_id=world.peer.id)
+    await specivo_update_issue(issue_ref=world.issue.display_key, assigned_to_id=world.peer.id)
 
     assert (await _agent_session(db_session, world)).issue_id is None
 
@@ -214,11 +218,11 @@ async def test_resuming_an_issue_that_is_active_and_its_own(db_session: AsyncSes
     world.issue.status_id = world.active.id
     world.issue.assigned_to_id = world.agent.id
     await db_session.commit()
-    await server.specivo_timer(op="start", issue_ref=world.second.display_key)
+    await specivo_timer(op="start", issue_ref=world.second.display_key)
     assert (await _agent_session(db_session, world)).issue_id == world.second.id
 
     # Nothing changes on the issue, yet the agent is back on it.
-    await server.specivo_update_issue(issue_ref=world.issue.display_key, notes="Back on it")
+    await specivo_update_issue(issue_ref=world.issue.display_key, notes="Back on it")
 
     assert (await _agent_session(db_session, world)).issue_id == world.issue.id
 
@@ -227,13 +231,13 @@ async def test_updating_an_own_issue_that_is_not_active_does_not(db_session: Asy
     world.issue.assigned_to_id = world.agent.id
     await db_session.commit()
 
-    await server.specivo_update_issue(issue_ref=world.issue.display_key, notes="Later")
+    await specivo_update_issue(issue_ref=world.issue.display_key, notes="Later")
 
     assert (await _agent_session(db_session, world)).issue_id is None
 
 
 async def _create(world: World, **kw) -> str:
-    return await server.specivo_create_issue(
+    return await specivo_create_issue(
         project_key="MSAPRJ", tracker_id=world.tracker_id, priority_id=world.priority_id, subject="Msa new", **kw
     )
 
@@ -266,17 +270,17 @@ async def test_creating_an_issue_for_later_or_for_someone_else_does_not(db_sessi
 
 
 async def test_starting_a_timer(db_session: AsyncSession, world: World) -> None:
-    await server.specivo_timer(op="start", issue_ref=world.issue.display_key)
+    await specivo_timer(op="start", issue_ref=world.issue.display_key)
 
     assert (await _agent_session(db_session, world)).issue_id == world.issue.id
 
 
 async def test_the_latest_issue_wins(db_session: AsyncSession, world: World) -> None:
-    await server.specivo_timer(op="start", issue_ref=world.issue.display_key)
-    await server.specivo_update_issue(issue_ref=world.second.display_key, status_id=world.active.id)
+    await specivo_timer(op="start", issue_ref=world.issue.display_key)
+    await specivo_update_issue(issue_ref=world.second.display_key, status_id=world.active.id)
     assert (await _agent_session(db_session, world)).issue_id == world.second.id
 
-    await server.specivo_update_issue(issue_ref=world.issue.display_key, assigned_to_id=world.agent.id)
+    await specivo_update_issue(issue_ref=world.issue.display_key, assigned_to_id=world.agent.id)
     assert (await _agent_session(db_session, world)).issue_id == world.issue.id
 
 
@@ -288,12 +292,12 @@ async def test_an_issue_the_account_cannot_see_is_never_recorded(db_session: Asy
         world.issue.id,
         world.active.id,
     )
-    await server.specivo_timer(op="start", issue_ref=visible_ref)
+    await specivo_timer(op="start", issue_ref=visible_ref)
 
     with pytest.raises(ToolError, match="not found"):
-        await server.specivo_timer(op="start", issue_ref=hidden_ref)
+        await specivo_timer(op="start", issue_ref=hidden_ref)
     with pytest.raises(ToolError, match="not found"):
-        await server.specivo_update_issue(issue_ref=hidden_ref, status_id=active_id)
+        await specivo_update_issue(issue_ref=hidden_ref, status_id=active_id)
 
     assert (await _agent_session(db_session, world)).issue_id == visible_id
 
@@ -337,7 +341,7 @@ async def test_set_writes_the_ids_on_the_calling_connection(
 ) -> None:
     on_connection("conn-a")
 
-    text = await server.specivo_agent_session(op="set", external_session_id="sess_abc")
+    text = await specivo_agent_session(op="set", external_session_id="sess_abc")
 
     row = await _connection_row(db_session, world, "conn-a")
     assert row.external_session_id == "sess_abc"
@@ -352,9 +356,9 @@ async def test_set_builds_the_client_sessions_rows_inline(
     from specivo.models.agent_work_session import AgentWorkSession, AgentWorkSessionConnection
 
     on_connection("conn-root")
-    await server.specivo_agent_session(op="set", external_session_id="sess_root")
+    await specivo_agent_session(op="set", external_session_id="sess_root")
     on_connection("conn-child")
-    await server.specivo_agent_session(op="set", external_session_id="sess_child", parent_session_id="sess_root")
+    await specivo_agent_session(op="set", external_session_id="sess_child", parent_session_id="sess_root")
 
     rows = {
         row.external_session_id: row
@@ -384,9 +388,9 @@ async def test_set_builds_the_client_sessions_rows_inline(
 async def test_get_returns_the_session(db_session: AsyncSession, world: World, on_connection) -> None:
     on_connection("conn-a")
     mcp_client_var.set(ClientInfo("hermes-agent", "0.4.0"))
-    await server.specivo_agent_session(op="set", external_session_id="sess_child", parent_session_id="sess_root")
+    await specivo_agent_session(op="set", external_session_id="sess_child", parent_session_id="sess_root")
 
-    text = await server.specivo_agent_session(op="get")
+    text = await specivo_agent_session(op="get")
 
     row = await _connection_row(db_session, world, "conn-a")
     assert f"id: {row.id}" in text
@@ -403,20 +407,20 @@ async def test_set_with_an_issue_records_the_working_issue(
     on_connection("conn-a")
     ref, issue_id = world.issue.display_key, world.issue.id
 
-    await server.specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref=ref)
+    await specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref=ref)
 
     row = await _connection_row(db_session, world, "conn-a")
     assert row.issue_id == issue_id
-    assert ref in await server.specivo_agent_session(op="get")
+    assert ref in await specivo_agent_session(op="get")
 
 
 async def test_set_with_a_hidden_issue_is_refused(db_session: AsyncSession, world: World, on_connection) -> None:
     on_connection("conn-a")
     hidden_ref = world.hidden.display_key
-    await server.specivo_agent_session(op="get")
+    await specivo_agent_session(op="get")
 
     with pytest.raises(ToolError, match="not found"):
-        await server.specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref=hidden_ref)
+        await specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref=hidden_ref)
 
     row = await _connection_row(db_session, world, "conn-a")
     assert row.issue_id is None
@@ -430,9 +434,9 @@ async def test_set_is_audited_and_setting_the_same_values_again_is_a_no_op(
     ref = world.issue.display_key
     agent_id = world.agent.id
 
-    await server.specivo_agent_session(op="set", external_session_id="sess_abc", parent_session_id="sess_root")
-    again = await server.specivo_agent_session(op="set", external_session_id="sess_abc", parent_session_id="sess_root")
-    await server.specivo_agent_session(op="set", issue_ref=ref)
+    await specivo_agent_session(op="set", external_session_id="sess_abc", parent_session_id="sess_root")
+    again = await specivo_agent_session(op="set", external_session_id="sess_abc", parent_session_id="sess_root")
+    await specivo_agent_session(op="set", issue_ref=ref)
 
     assert "unchanged" in again.lower()
     stmt = (
@@ -454,20 +458,20 @@ async def test_set_refuses_a_bad_id_and_an_unknown_op(world: World, on_connectio
     on_connection("conn-a")
 
     with pytest.raises(ToolError, match="external_session_id"):
-        await server.specivo_agent_session(op="set", external_session_id="no spaces allowed")
+        await specivo_agent_session(op="set", external_session_id="no spaces allowed")
     with pytest.raises(ToolError, match="op"):
-        await server.specivo_agent_session(op="delete")
+        await specivo_agent_session(op="delete")
     with pytest.raises(ToolError, match="Nothing to set"):
-        await server.specivo_agent_session(op="set")
+        await specivo_agent_session(op="set")
 
 
 async def test_a_second_connection_of_the_same_key_creates_no_cross_link(
     db_session: AsyncSession, world: World, on_connection
 ) -> None:
     on_connection("conn-a")
-    await server.specivo_agent_session(op="set", external_session_id="sess_a")
+    await specivo_agent_session(op="set", external_session_id="sess_a")
     on_connection("conn-b")
-    await server.specivo_agent_session(op="set", external_session_id="sess_b")
+    await specivo_agent_session(op="set", external_session_id="sess_b")
 
     a = await _connection_row(db_session, world, "conn-a")
     b = await _connection_row(db_session, world, "conn-b")
@@ -479,9 +483,9 @@ async def test_a_child_connection_links_to_its_parent_connection(
     db_session: AsyncSession, world: World, on_connection
 ) -> None:
     on_connection("conn-root")
-    await server.specivo_agent_session(op="set", external_session_id="sess_root")
+    await specivo_agent_session(op="set", external_session_id="sess_root")
     on_connection("conn-child")
-    await server.specivo_agent_session(op="set", external_session_id="sess_child", parent_session_id="sess_root")
+    await specivo_agent_session(op="set", external_session_id="sess_child", parent_session_id="sess_root")
 
     root = await _connection_row(db_session, world, "conn-root")
     child = await _connection_row(db_session, world, "conn-child")
@@ -501,9 +505,9 @@ async def test_another_users_external_id_never_becomes_the_parent(
     peer_row_id = peer_row.id
 
     on_connection("conn-a")
-    await server.specivo_agent_session(op="set", external_session_id="sess_shared", parent_session_id="sess_peer")
+    await specivo_agent_session(op="set", external_session_id="sess_shared", parent_session_id="sess_peer")
     on_connection("conn-b")
-    await server.specivo_agent_session(op="set", external_session_id="sess_kid", parent_session_id="sess_shared")
+    await specivo_agent_session(op="set", external_session_id="sess_kid", parent_session_id="sess_shared")
 
     mine_a = await _connection_row(db_session, world, "conn-a")
     mine_b = await _connection_row(db_session, world, "conn-b")
@@ -545,9 +549,9 @@ async def test_an_empty_issue_ref_clears_the_issue_and_is_audited(
 ) -> None:
     on_connection("conn-a")
     ref, project_id, agent_id = world.issue.display_key, world.issue.project_id, world.agent.id
-    await server.specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref=ref)
+    await specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref=ref)
 
-    text = await server.specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref="")
+    text = await specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref="")
 
     row = await _connection_row(db_session, world, "conn-a")
     assert row.issue_id is None
@@ -566,10 +570,10 @@ async def test_clearing_when_there_is_no_issue_writes_nothing(
 ) -> None:
     on_connection("conn-a")
     agent_id = world.agent.id
-    await server.specivo_agent_session(op="set", external_session_id="sess_abc")
+    await specivo_agent_session(op="set", external_session_id="sess_abc")
     before = (await _connection_row(db_session, world, "conn-a")).tool_call_count
 
-    text = await server.specivo_agent_session(op="set", issue_ref="  ")
+    text = await specivo_agent_session(op="set", issue_ref="  ")
 
     assert "unchanged" in text.lower()
     assert len(await _linked_logs(db_session, agent_id)) == 1
@@ -586,10 +590,10 @@ async def test_a_later_status_change_sets_an_issue_again_after_clearing(
         world.second.id,
         world.active.id,
     )
-    await server.specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref=ref)
-    await server.specivo_agent_session(op="set", issue_ref="")
+    await specivo_agent_session(op="set", external_session_id="sess_abc", issue_ref=ref)
+    await specivo_agent_session(op="set", issue_ref="")
 
-    await server.specivo_update_issue(issue_ref=second_ref, status_id=active_id)
+    await specivo_update_issue(issue_ref=second_ref, status_id=active_id)
 
     assert (await _connection_row(db_session, world, "conn-a")).issue_id == second_id
 
@@ -623,10 +627,10 @@ async def test_two_client_sessions_on_one_connection_stay_separate(
         world.second.id,
     )
 
-    await server.specivo_agent_session(op="set", external_session_id="sess_a", issue_ref=ref)
-    await server.specivo_agent_session(op="set", external_session_id="sess_b", parent_session_id="sess_a")
-    await server.specivo_agent_session(op="set", issue_ref=second_ref)
-    back = await server.specivo_agent_session(op="set", external_session_id="sess_a")
+    await specivo_agent_session(op="set", external_session_id="sess_a", issue_ref=ref)
+    await specivo_agent_session(op="set", external_session_id="sess_b", parent_session_id="sess_a")
+    await specivo_agent_session(op="set", issue_ref=second_ref)
+    back = await specivo_agent_session(op="set", external_session_id="sess_a")
 
     rows = await _connection_rows(db_session, world, "conn-a")
     assert set(rows) == {"sess_a", "sess_b"}
@@ -639,10 +643,10 @@ async def test_two_client_sessions_on_one_connection_stay_separate(
     # Selecting an existing client session again creates nothing and is not audited.
     assert "selected" in back.lower()
     assert f"id: {a.id}" in back
-    assert ref in await server.specivo_agent_session(op="get")
-    assert second_ref in await server.specivo_agent_session(op="get", external_session_id="sess_b")
+    assert ref in await specivo_agent_session(op="get")
+    assert second_ref in await specivo_agent_session(op="get", external_session_id="sess_b")
     with pytest.raises(ToolError, match="sess_zzz"):
-        await server.specivo_agent_session(op="get", external_session_id="sess_zzz")
+        await specivo_agent_session(op="get", external_session_id="sess_zzz")
 
 
 async def test_tool_calls_go_to_the_selected_client_session(
@@ -656,14 +660,14 @@ async def test_tool_calls_go_to_the_selected_client_session(
         world.active.id,
     )
 
-    await server.specivo_agent_session(op="set", external_session_id="sess_a")
-    await server.specivo_whoami()
-    await server.specivo_agent_session(op="set", external_session_id="sess_b")
-    await server.specivo_whoami()
-    await server.specivo_whoami()
-    await server.specivo_update_issue(issue_ref=second_ref, status_id=active_id)
-    await server.specivo_agent_session(op="set", external_session_id="sess_a")
-    await server.specivo_whoami()
+    await specivo_agent_session(op="set", external_session_id="sess_a")
+    await specivo_whoami()
+    await specivo_agent_session(op="set", external_session_id="sess_b")
+    await specivo_whoami()
+    await specivo_whoami()
+    await specivo_update_issue(issue_ref=second_ref, status_id=active_id)
+    await specivo_agent_session(op="set", external_session_id="sess_a")
+    await specivo_whoami()
 
     rows = await _connection_rows(db_session, world, "conn-a")
     a, b = rows["sess_a"], rows["sess_b"]
@@ -691,10 +695,10 @@ async def test_a_client_session_on_another_connection_is_not_selected(
     db_session: AsyncSession, world: World, on_connection
 ) -> None:
     on_connection("conn-a")
-    await server.specivo_agent_session(op="set", external_session_id="sess_a")
+    await specivo_agent_session(op="set", external_session_id="sess_a")
     on_connection("conn-b")
-    await server.specivo_agent_session(op="set", external_session_id="sess_other")
-    await server.specivo_agent_session(op="set", external_session_id="sess_a")
+    await specivo_agent_session(op="set", external_session_id="sess_other")
+    await specivo_agent_session(op="set", external_session_id="sess_a")
 
     assert set(await _connection_rows(db_session, world, "conn-a")) == {"sess_a"}
     assert set(await _connection_rows(db_session, world, "conn-b")) == {"sess_other", "sess_a"}
@@ -718,9 +722,9 @@ async def test_another_users_session_on_the_same_connection_id_is_never_selected
     ref = world.issue.display_key
 
     on_connection("conn-a")
-    await server.specivo_agent_session(op="set", external_session_id="sess_mine")
-    await server.specivo_agent_session(op="set", external_session_id="sess_shared", issue_ref=ref)
-    await server.specivo_whoami()
+    await specivo_agent_session(op="set", external_session_id="sess_mine")
+    await specivo_agent_session(op="set", external_session_id="sess_shared", issue_ref=ref)
+    await specivo_whoami()
 
     rows = await _connection_rows(db_session, world, "conn-a")
     assert set(rows) == {"sess_mine", "sess_shared"}
@@ -754,8 +758,8 @@ async def test_timeline_receiver_and_ingest_follow_each_client_session(
         world.issue.id,
         world.second.id,
     )
-    await server.specivo_agent_session(op="set", external_session_id="sess_a", issue_ref=ref)
-    await server.specivo_agent_session(op="set", external_session_id="sess_b", issue_ref=second_ref)
+    await specivo_agent_session(op="set", external_session_id="sess_a", issue_ref=ref)
+    await specivo_agent_session(op="set", external_session_id="sess_b", issue_ref=second_ref)
     rows = await _connection_rows(db_session, world, "conn-a")
     a, b = rows["sess_a"], rows["sess_b"]
     agent = await db_session.get(User, world.agent.id)

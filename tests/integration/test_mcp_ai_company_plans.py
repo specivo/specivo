@@ -19,10 +19,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.mcp import app as mcp_app
 from specivo.mcp import server
+from specivo.mcp.ai_subscription_tools import SubscriptionPeriod
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.register.ai_spend import specivo_ai_subscriptions
 from specivo.models.ai_subscription import AiSubscription, AiSubscriptionMember
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
@@ -51,7 +54,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     yield
     mcp_raw_key_var.reset(token)
@@ -86,7 +89,7 @@ async def w(db_session: AsyncSession) -> World:
 
 async def _call(w: World, who: str, op: str, **kw: Any) -> str:
     mcp_raw_key_var.set(w.keys[who])
-    return await server.specivo_ai_subscriptions(op=op, **kw)
+    return await specivo_ai_subscriptions(op=op, **kw)
 
 
 async def _refused(w: World, who: str, op: str, **kw: Any) -> str:
@@ -114,7 +117,7 @@ TEAM = {
 
 
 async def _team(db: AsyncSession, w: World) -> AiSubscription:
-    text = await _call(w, "admin", "add", company=True, periods=[server.SubscriptionPeriod(**TEAM)])
+    text = await _call(w, "admin", "add", company=True, periods=[SubscriptionPeriod(**TEAM)])
     assert text.startswith("Added 1 company AI plan(s):"), text
     [plan] = (await db.execute(select(AiSubscription).where(AiSubscription.user_id.is_(None)))).scalars().all()
     return plan
@@ -177,14 +180,14 @@ async def test_people_and_limited_keys_cannot_manage_company_plans(db_session: A
     plan_id = plan.id
     assert "Only administrators" in await _refused(w, "alice", "list", company=True)
     assert "Only administrators" in await _refused(
-        w, "alice", "add", company=True, periods=[server.SubscriptionPeriod(**TEAM)]
+        w, "alice", "add", company=True, periods=[SubscriptionPeriod(**TEAM)]
     )
     assert "Only administrators" in await _refused(w, "alice", "add_member", subscription_id=plan_id, user="mcs_alice")
     # A company plan is not one of alice's subscriptions.
     assert "not found" in (await _refused(w, "alice", "end", subscription_id=plan_id)).lower()
     assert "unlimited" in await _refused(w, "admin_limited", "list", company=True)
     # A personal plan has no seats, and a personal period no seat count.
-    await _call(w, "alice", "add", periods=[server.SubscriptionPeriod(plan_key="claude-pro", starts_on="2026-11-01")])
+    await _call(w, "alice", "add", periods=[SubscriptionPeriod(plan_key="claude-pro", starts_on="2026-11-01")])
     [own] = (
         (await db_session.execute(select(AiSubscription).where(AiSubscription.user_id == w.ids["alice"])))
         .scalars()
@@ -195,16 +198,16 @@ async def test_people_and_limited_keys_cannot_manage_company_plans(db_session: A
         w,
         "alice",
         "add",
-        periods=[server.SubscriptionPeriod(plan_key="claude-pro", starts_on="2026-12-01", seat_count=2)],
+        periods=[SubscriptionPeriod(plan_key="claude-pro", starts_on="2026-12-01", seat_count=2)],
     )
     assert "Only company plans have seats" in refused
 
 
 async def test_a_company_plan_may_cost_nothing_but_needs_seats(db_session: AsyncSession, w: World) -> None:
     free = {**TEAM, "amount": "0", "plan_name": "Booked elsewhere"}
-    text = await _call(w, "admin", "add", company=True, periods=[server.SubscriptionPeriod(**free)])
+    text = await _call(w, "admin", "add", company=True, periods=[SubscriptionPeriod(**free)])
     assert "0.00 USD a month" in text
     refused = await _refused(
-        w, "admin", "add", company=True, periods=[server.SubscriptionPeriod(**{**TEAM, "seat_count": None})]
+        w, "admin", "add", company=True, periods=[SubscriptionPeriod(**{**TEAM, "seat_count": None})]
     )
     assert "Nothing was added" in refused and "seats" in refused

@@ -6,7 +6,7 @@ what, exactly as for the REST routes) and returns text for the agent.
 
 An agent cannot see its own token counters, so the numbers it logs come
 from a hook, the reporter or the tool's ``/cost`` output; the tool texts in
-``server.py`` say so. Entries logged here have the source ``mcp``, the
+``specivo.mcp.register.ai_usage`` say so. Entries logged here have the source ``mcp``, the
 calling key as their reporting key and the MCP client as their client.
 """
 
