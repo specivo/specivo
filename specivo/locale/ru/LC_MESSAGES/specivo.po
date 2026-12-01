@@ -873,11 +873,13 @@ msgid ""
 "pgvector {minimum} or later is a separate package (for example the "
 "pgvector/pgvector images, or postgresql-NN-pgvector)"
 msgstr ""
+"pgvector {minimum} или новее ставится отдельным пакетом (например, образы"
+" pgvector/pgvector или postgresql-NN-pgvector)"
 
 #: specivo/services/db_preflight.py:303
 #, python-brace-format
 msgid "{extension} ships with PostgreSQL (the contrib package on some systems)"
-msgstr ""
+msgstr "{extension} входит в PostgreSQL (на некоторых системах — в пакет contrib)"
 
 #: specivo/services/db_preflight.py:312
 #, python-brace-format
@@ -887,6 +889,10 @@ msgid ""
 " Move the database to PostgreSQL {min_tested} with a dump and restore, "
 "then start again. See {url}"
 msgstr ""
+"PostgreSQL {found} не поддерживается: Specivo нужен PostgreSQL "
+"{min_supported} или новее, проверен он на {min_tested} и {max_tested}. "
+"Перенесите базу данных на PostgreSQL {min_tested} через дамп и "
+"восстановление, затем запустите снова. См. {url}"
 
 #: specivo/services/db_preflight.py:318
 #, python-brace-format
@@ -895,6 +901,9 @@ msgid ""
 "{max_tested}. It may work; move to PostgreSQL {min_tested} when you can. "
 "See {url}"
 msgstr ""
+"PostgreSQL {found} не проверялся: Specivo проверен на {min_tested} и "
+"{max_tested}. Может работать; перейдите на PostgreSQL {min_tested}, когда"
+" сможете. См. {url}"
 
 #: specivo/services/db_preflight.py:323
 #, python-brace-format
@@ -903,6 +912,9 @@ msgid ""
 "({min_tested} and {max_tested}). Specivo starts, but report any problem "
 "you see. See {url}"
 msgstr ""
+"PostgreSQL {found} новее мажорных версий, на которых проверен Specivo "
+"({min_tested} и {max_tested}). Specivo запускается, но сообщайте о любых "
+"замеченных проблемах. См. {url}"
 
 #: specivo/services/db_preflight.py:328
 #, python-brace-format
@@ -911,6 +923,9 @@ msgid ""
 "not provide it. Install it on the server ({hint}), then start again. See "
 "{url}"
 msgstr ""
+"Расширение {extension} не установлено, и сервер базы данных его не "
+"предоставляет. Установите его на сервер ({hint}), затем запустите снова. "
+"См. {url}"
 
 #: specivo/services/db_preflight.py:333
 #, python-brace-format
@@ -918,6 +933,8 @@ msgid ""
 "The {extension} extension is not installed. Run the database check "
 "(python -m specivo.cli.db_check) to see why. See {url}"
 msgstr ""
+"Расширение {extension} не установлено. Запустите проверку базы данных "
+"(python -m specivo.cli.db_check), чтобы узнать причину. См. {url}"
 
 #: specivo/services/db_preflight.py:338
 #, python-brace-format
@@ -927,6 +944,10 @@ msgid ""
 "EXTENSION \"{extension}\";), or give the role CREATE on the database if "
 "the extension is trusted, then start again. See {url}"
 msgstr ""
+"Расширение {extension} не установлено, а роль базы данных {role} не может"
+" его создать ({error}). Создайте его один раз от имени суперпользователя "
+"(CREATE EXTENSION \"{extension}\";) или, если расширение доверенное, "
+"дайте роли право CREATE на базу данных, затем запустите снова. См. {url}"
 
 #: specivo/services/db_preflight.py:344
 #, python-brace-format
@@ -935,6 +956,10 @@ msgid ""
 "a newer pgvector on the server, then run ALTER EXTENSION vector UPDATE; "
 "as a superuser or the extension's owner. See {url}"
 msgstr ""
+"Установлен pgvector {found}; Specivo нужен {minimum} или новее. "
+"Установите более новый pgvector на сервер, затем выполните ALTER "
+"EXTENSION vector UPDATE; от имени суперпользователя или владельца "
+"расширения. См. {url}"
 
 #: specivo/services/db_preflight.py:349
 #, python-brace-format
@@ -943,6 +968,9 @@ msgid ""
 " later. Install a newer pgvector on the server, then start again. See "
 "{url}"
 msgstr ""
+"Сервер базы данных предоставляет pgvector {found}; Specivo нужен "
+"{minimum} или новее. Установите более новый pgvector на сервер, затем "
+"запустите снова. См. {url}"
 
 #: specivo/services/email_change_service.py:176
 msgid "This account cannot change its email address here."
@@ -5283,17 +5311,16 @@ msgid "Active Projects"
 msgstr "Активные проекты"
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:37
-#, fuzzy
 msgid "Database"
-msgstr "Дата"
+msgstr "База данных"
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:41
 msgid "pgvector is not installed"
-msgstr ""
+msgstr "pgvector не установлен"
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:47
 msgid "Could not read the database versions. See the application log."
-msgstr ""
+msgstr "Не удалось прочитать версии базы данных. См. журнал приложения."
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:62
 #: specivo/templates/themes/default/pages/admin/user_detail.html:5
@@ -8442,30 +8469,26 @@ msgid "Select a tracker and role to manage workflow transitions."
 msgstr "Выберите трекер и роль, чтобы управлять переходами рабочего процесса."
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter the issues"
-msgstr "Удаление задач"
+msgstr "Фильтр задач"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter subagents by issue"
-msgstr "Писать комментарии к задачам."
+msgstr "Фильтр субагентов по задаче"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter AI usage by issue"
-msgstr "Использования ИИ пока нет."
+msgstr "Фильтр использования ИИ по задаче"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter activity by issue"
-msgstr "Пока нет активности."
+msgstr "Фильтр активности по задаче"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:25
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:26
-#, fuzzy, python-format
+#, python-format
 msgid "Clear the issue filter (%(key)s)"
-msgstr "Сбросить фильтр по задаче"
+msgstr "Сбросить фильтр по задаче (%(key)s)"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:35
 #: specivo/templates/themes/default/pages/ai_usage/my.html:100
@@ -8475,12 +8498,12 @@ msgstr "Искать задачи..."
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:7
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:220
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s issue"
 msgid_plural "%(num)s issues"
-msgstr[0] "%(count)s задача"
-msgstr[1] "%(count)s задачи"
-msgstr[2] "%(count)s задач"
+msgstr[0] "%(num)s задача"
+msgstr[1] "%(num)s задачи"
+msgstr[2] "%(num)s задач"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:14
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:24
@@ -8542,9 +8565,8 @@ msgid "Main"
 msgstr "Основной"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
-#, fuzzy
 msgid "Issues pages"
-msgstr "Изменение задачи"
+msgstr "Страницы задач"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
@@ -8563,9 +8585,8 @@ msgid "Next"
 msgstr "Вперёд"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:34
-#, fuzzy
 msgid "This session has no issue you can see with this key."
-msgstr "Ни одна доступная вам сессия агента не работала с этой задачей."
+msgstr "В этой сессии нет видимой вам задачи с таким ключом."
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:36
 msgid "No issue you can see."
@@ -8750,12 +8771,12 @@ msgid "Pages"
 msgstr "Страницы"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:8
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s subagent"
 msgid_plural "%(num)s subagents"
-msgstr[0] "и %(count)s субагент"
-msgstr[1] "и %(count)s субагента"
-msgstr[2] "и %(count)s субагентов"
+msgstr[0] "%(num)s субагент"
+msgstr[1] "%(num)s субагента"
+msgstr[2] "%(num)s субагентов"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:13
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:170
@@ -8791,19 +8812,17 @@ msgid "Tests"
 msgstr "Тесты"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
-#, fuzzy
 msgid "Subagents pages"
-msgstr "субагент запущен"
+msgstr "Страницы субагентов"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:39
-#, fuzzy
 msgid "No subagent of this session worked on this issue."
-msgstr "Ни одна доступная вам сессия агента не работала с этой задачей."
+msgstr "Ни один субагент этой сессии не работал над этой задачей."
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:41
-#, fuzzy, python-format
+#, python-format
 msgid "Listed from the newest %(shown)s of %(total)s"
-msgstr "Последние %(shown)s из %(total)s"
+msgstr "Показаны последние %(shown)s из %(total)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:13
 msgid "Steps by thread"
@@ -8914,9 +8933,8 @@ msgid "Show all"
 msgstr "Показать всех"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:84
-#, fuzzy
 msgid "Steps pages"
-msgstr "Последняя страница"
+msgstr "Страницы шагов"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:87
 msgid "No steps were assigned to this subagent in this project."
@@ -8927,22 +8945,20 @@ msgid "No tool calls recorded for this session in this project."
 msgstr "Для этой сессии в этом проекте вызовы инструментов не записаны."
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:7
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s usage entry"
 msgid_plural "%(num)s usage entries"
-msgstr[0] "%(count)s запись об использовании"
-msgstr[1] "%(count)s записи об использовании"
-msgstr[2] "%(count)s записей об использовании"
+msgstr[0] "%(num)s запись использования"
+msgstr[1] "%(num)s записи использования"
+msgstr[2] "%(num)s записей использования"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:11
-#, fuzzy
 msgid "AI usage pages"
-msgstr "Использование ИИ учтено."
+msgstr "Страницы использования ИИ"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:14
-#, fuzzy
 msgid "No AI usage you can see of this session is on this issue."
-msgstr "С этой сессией не связано доступное вам использование ИИ."
+msgstr "В этой сессии нет видимого вам использования ИИ по этой задаче."
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:16
 msgid "No AI usage you can see is linked to this session."
@@ -13105,14 +13121,14 @@ msgid "Tool runs by kind, with their time in tool runs"
 msgstr "Запуски инструментов по типам и время в них"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:72
-#, fuzzy, python-format
+#, python-format
 msgid "Show more (%(shown)s of %(total)s shown)"
-msgstr "Показаны первые %(shown)s из %(total)s групп."
+msgstr "Показать ещё (показано %(shown)s из %(total)s)"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:75
-#, fuzzy, python-format
+#, python-format
 msgid "All %(total)s shown"
-msgstr "Показать все файлы (%(total)s)"
+msgstr "Показаны все %(total)s"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:82
 msgid "Commands"
@@ -13240,9 +13256,8 @@ msgid "Test runs"
 msgstr "Запуски тестов"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
-#, fuzzy
 msgid "Threads pages"
-msgstr "Потоки"
+msgstr "Страницы потоков"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:219
 msgid "By issue"
@@ -13257,14 +13272,12 @@ msgstr ""
 " в инструментах — только время внутри запусков инструментов."
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:259
-#, fuzzy
 msgid "No activity you can see on this issue."
-msgstr "Ни одна доступная вам сессия агента не работала с этой задачей."
+msgstr "Нет видимой вам активности по этой задаче."
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
-#, fuzzy
 msgid "By issue pages"
-msgstr "По задачам"
+msgstr "Страницы по задачам"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:28
 msgid "Interrupted"

@@ -7868,7 +7868,6 @@ msgid "Select a tracker and role to manage workflow transitions."
 msgstr ""
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter the issues"
 msgstr ""
 
@@ -7898,7 +7897,7 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:7
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:220
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s issue"
 msgid_plural "%(num)s issues"
 msgstr[0] ""
@@ -8157,7 +8156,7 @@ msgid "Pages"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:8
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s subagent"
 msgid_plural "%(num)s subagents"
 msgstr[0] ""
@@ -8197,12 +8196,10 @@ msgid "Tests"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
-#, fuzzy
 msgid "Subagents pages"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:39
-#, fuzzy
 msgid "No subagent of this session worked on this issue."
 msgstr ""
 
@@ -8325,7 +8322,7 @@ msgid "No tool calls recorded for this session in this project."
 msgstr ""
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:7
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s usage entry"
 msgid_plural "%(num)s usage entries"
 msgstr[0] ""
@@ -12190,7 +12187,7 @@ msgid "Show more (%(shown)s of %(total)s shown)"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:75
-#, fuzzy, python-format
+#, python-format
 msgid "All %(total)s shown"
 msgstr ""
 

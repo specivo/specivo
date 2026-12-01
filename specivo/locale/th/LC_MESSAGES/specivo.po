@@ -844,11 +844,13 @@ msgid ""
 "pgvector {minimum} or later is a separate package (for example the "
 "pgvector/pgvector images, or postgresql-NN-pgvector)"
 msgstr ""
+"pgvector {minimum} ขึ้นไปเป็นแพ็กเกจแยกต่างหาก (เช่น อิมเมจ "
+"pgvector/pgvector หรือ postgresql-NN-pgvector)"
 
 #: specivo/services/db_preflight.py:303
 #, python-brace-format
 msgid "{extension} ships with PostgreSQL (the contrib package on some systems)"
-msgstr ""
+msgstr "{extension} มาพร้อมกับ PostgreSQL (บางระบบอยู่ในแพ็กเกจ contrib)"
 
 #: specivo/services/db_preflight.py:312
 #, python-brace-format
@@ -858,6 +860,9 @@ msgid ""
 " Move the database to PostgreSQL {min_tested} with a dump and restore, "
 "then start again. See {url}"
 msgstr ""
+"ไม่รองรับ PostgreSQL {found}: Specivo ต้องใช้ PostgreSQL {min_supported} "
+"ขึ้นไป และทดสอบกับ {min_tested} และ {max_tested} ย้ายฐานข้อมูลไปยัง "
+"PostgreSQL {min_tested} ด้วยการ dump และ restore แล้วเริ่มใหม่ ดู {url}"
 
 #: specivo/services/db_preflight.py:318
 #, python-brace-format
@@ -866,6 +871,9 @@ msgid ""
 "{max_tested}. It may work; move to PostgreSQL {min_tested} when you can. "
 "See {url}"
 msgstr ""
+"ยังไม่ได้ทดสอบ PostgreSQL {found}: Specivo ทดสอบกับ {min_tested} และ "
+"{max_tested} อาจใช้งานได้ ควรย้ายไป PostgreSQL {min_tested} เมื่อทำได้ ดู"
+" {url}"
 
 #: specivo/services/db_preflight.py:323
 #, python-brace-format
@@ -874,6 +882,8 @@ msgid ""
 "({min_tested} and {max_tested}). Specivo starts, but report any problem "
 "you see. See {url}"
 msgstr ""
+"PostgreSQL {found} ใหม่กว่าเวอร์ชันหลักที่ Specivo ทดสอบ ({min_tested} "
+"และ {max_tested}) Specivo เริ่มทำงานได้ แต่โปรดแจ้งปัญหาที่พบ ดู {url}"
 
 #: specivo/services/db_preflight.py:328
 #, python-brace-format
@@ -882,6 +892,8 @@ msgid ""
 "not provide it. Install it on the server ({hint}), then start again. See "
 "{url}"
 msgstr ""
+"ไม่ได้ติดตั้งส่วนขยาย {extension} และเซิร์ฟเวอร์ฐานข้อมูลไม่มีให้ "
+"ติดตั้งบนเซิร์ฟเวอร์ ({hint}) แล้วเริ่มใหม่ ดู {url}"
 
 #: specivo/services/db_preflight.py:333
 #, python-brace-format
@@ -889,6 +901,8 @@ msgid ""
 "The {extension} extension is not installed. Run the database check "
 "(python -m specivo.cli.db_check) to see why. See {url}"
 msgstr ""
+"ไม่ได้ติดตั้งส่วนขยาย {extension} เรียกใช้การตรวจสอบฐานข้อมูล (python -m "
+"specivo.cli.db_check) เพื่อดูสาเหตุ ดู {url}"
 
 #: specivo/services/db_preflight.py:338
 #, python-brace-format
@@ -898,6 +912,10 @@ msgid ""
 "EXTENSION \"{extension}\";), or give the role CREATE on the database if "
 "the extension is trusted, then start again. See {url}"
 msgstr ""
+"ไม่ได้ติดตั้งส่วนขยาย {extension} และบทบาทฐานข้อมูล {role} สร้างไม่ได้ "
+"({error}) สร้างครั้งเดียวในฐานะ superuser (CREATE EXTENSION "
+"\"{extension}\";) หรือให้สิทธิ์ CREATE "
+"บนฐานข้อมูลแก่บทบาทหากส่วนขยายเป็นแบบ trusted แล้วเริ่มใหม่ ดู {url}"
 
 #: specivo/services/db_preflight.py:344
 #, python-brace-format
@@ -906,6 +924,9 @@ msgid ""
 "a newer pgvector on the server, then run ALTER EXTENSION vector UPDATE; "
 "as a superuser or the extension's owner. See {url}"
 msgstr ""
+"ติดตั้ง pgvector {found} อยู่ Specivo ต้องใช้ {minimum} ขึ้นไป ติดตั้ง "
+"pgvector ที่ใหม่กว่าบนเซิร์ฟเวอร์ แล้วเรียก ALTER EXTENSION vector "
+"UPDATE; ในฐานะ superuser หรือเจ้าของส่วนขยาย ดู {url}"
 
 #: specivo/services/db_preflight.py:349
 #, python-brace-format
@@ -914,6 +935,8 @@ msgid ""
 " later. Install a newer pgvector on the server, then start again. See "
 "{url}"
 msgstr ""
+"เซิร์ฟเวอร์ฐานข้อมูลมี pgvector {found} Specivo ต้องใช้ {minimum} ขึ้นไป "
+"ติดตั้ง pgvector ที่ใหม่กว่าบนเซิร์ฟเวอร์ แล้วเริ่มใหม่ ดู {url}"
 
 #: specivo/services/email_change_service.py:176
 msgid "This account cannot change its email address here."
@@ -5174,17 +5197,16 @@ msgid "Active Projects"
 msgstr "โปรเจกต์ที่ใช้งานอยู่"
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:37
-#, fuzzy
 msgid "Database"
-msgstr "วันที่"
+msgstr "ฐานข้อมูล"
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:41
 msgid "pgvector is not installed"
-msgstr ""
+msgstr "ไม่ได้ติดตั้ง pgvector"
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:47
 msgid "Could not read the database versions. See the application log."
-msgstr ""
+msgstr "อ่านเวอร์ชันของฐานข้อมูลไม่ได้ ดูบันทึกของแอปพลิเคชัน"
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:62
 #: specivo/templates/themes/default/pages/admin/user_detail.html:5
@@ -8253,30 +8275,26 @@ msgid "Select a tracker and role to manage workflow transitions."
 msgstr "เลือกแทร็กเกอร์และบทบาทเพื่อจัดการการเปลี่ยนสถานะของเวิร์กโฟลว์"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter the issues"
-msgstr "ลบงาน"
+msgstr "กรองงาน"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter subagents by issue"
-msgstr "เขียนความคิดเห็นในงาน"
+msgstr "กรองเอเจนต์ย่อยตามงาน"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter AI usage by issue"
-msgstr "ยังไม่มีการใช้งาน AI"
+msgstr "กรองการใช้งาน AI ตามงาน"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
-#, fuzzy
 msgid "Filter activity by issue"
-msgstr "ยังไม่มีกิจกรรม"
+msgstr "กรองกิจกรรมตามงาน"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:25
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:26
-#, fuzzy, python-format
+#, python-format
 msgid "Clear the issue filter (%(key)s)"
-msgstr "ล้างตัวกรองงาน"
+msgstr "ล้างตัวกรองงาน (%(key)s)"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:35
 #: specivo/templates/themes/default/pages/ai_usage/my.html:100
@@ -8286,10 +8304,10 @@ msgstr "ค้นหางาน..."
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:7
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:220
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s issue"
 msgid_plural "%(num)s issues"
-msgstr[0] "%(count)s issue"
+msgstr[0] "%(num)s งาน"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:14
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:24
@@ -8351,9 +8369,8 @@ msgid "Main"
 msgstr "หลัก"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
-#, fuzzy
 msgid "Issues pages"
-msgstr "การเปลี่ยนแปลงงาน"
+msgstr "หน้าของงาน"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
@@ -8372,9 +8389,8 @@ msgid "Next"
 msgstr "ถัดไป"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:34
-#, fuzzy
 msgid "This session has no issue you can see with this key."
-msgstr "ไม่มีเซสชันเอเจนต์ที่คุณเห็นได้ซึ่งทำงานกับงานนี้"
+msgstr "เซสชันนี้ไม่มีงานที่คุณมองเห็นได้ซึ่งมีคีย์นี้"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:36
 msgid "No issue you can see."
@@ -8552,10 +8568,10 @@ msgid "Pages"
 msgstr "หน้า"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:8
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s subagent"
 msgid_plural "%(num)s subagents"
-msgstr[0] "และเอเจนต์ย่อย %(count)s ตัว"
+msgstr[0] "%(num)s เอเจนต์ย่อย"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:13
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:170
@@ -8591,19 +8607,17 @@ msgid "Tests"
 msgstr "การทดสอบ"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
-#, fuzzy
 msgid "Subagents pages"
-msgstr "เอเจนต์ย่อยที่สร้าง"
+msgstr "หน้าของเอเจนต์ย่อย"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:39
-#, fuzzy
 msgid "No subagent of this session worked on this issue."
-msgstr "ไม่มีเซสชันเอเจนต์ที่คุณเห็นได้ซึ่งทำงานกับงานนี้"
+msgstr "ไม่มีเอเจนต์ย่อยของเซสชันนี้ทำงานในงานนี้"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:41
-#, fuzzy, python-format
+#, python-format
 msgid "Listed from the newest %(shown)s of %(total)s"
-msgstr "ล่าสุด %(shown)s จาก %(total)s"
+msgstr "แสดงจาก %(shown)s รายการล่าสุดจากทั้งหมด %(total)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:13
 msgid "Steps by thread"
@@ -8710,9 +8724,8 @@ msgid "Show all"
 msgstr "แสดงทั้งหมด"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:84
-#, fuzzy
 msgid "Steps pages"
-msgstr "หน้าสุดท้าย"
+msgstr "หน้าของขั้นตอน"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:87
 msgid "No steps were assigned to this subagent in this project."
@@ -8723,20 +8736,18 @@ msgid "No tool calls recorded for this session in this project."
 msgstr "ไม่มีการเรียกเครื่องมือที่บันทึกไว้สำหรับเซสชันนี้ในโปรเจกต์นี้"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:7
-#, fuzzy, python-format
+#, python-format
 msgid "%(num)s usage entry"
 msgid_plural "%(num)s usage entries"
-msgstr[0] "รายการการใช้งาน %(count)s รายการ"
+msgstr[0] "%(num)s รายการการใช้งาน"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:11
-#, fuzzy
 msgid "AI usage pages"
-msgstr "บันทึกการใช้งาน AI แล้ว"
+msgstr "หน้าของการใช้งาน AI"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:14
-#, fuzzy
 msgid "No AI usage you can see of this session is on this issue."
-msgstr "ไม่มีการใช้งาน AI ที่คุณเห็นได้ซึ่งเชื่อมโยงกับเซสชันนี้"
+msgstr "ไม่มีการใช้งาน AI ของเซสชันนี้ที่คุณมองเห็นได้ในงานนี้"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_usage.html:16
 msgid "No AI usage you can see is linked to this session."
@@ -12752,14 +12763,14 @@ msgid "Tool runs by kind, with their time in tool runs"
 msgstr "การเรียกใช้เครื่องมือตามประเภท พร้อมเวลาที่ใช้ในการเรียกใช้เครื่องมือ"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:72
-#, fuzzy, python-format
+#, python-format
 msgid "Show more (%(shown)s of %(total)s shown)"
-msgstr "กำลังแสดง %(shown)s กลุ่มแรกจากทั้งหมด %(total)s กลุ่ม"
+msgstr "แสดงเพิ่ม (แสดง %(shown)s จาก %(total)s)"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:75
-#, fuzzy, python-format
+#, python-format
 msgid "All %(total)s shown"
-msgstr "แสดงไฟล์ทั้งหมด %(total)s ไฟล์"
+msgstr "แสดงทั้งหมด %(total)s แล้ว"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:82
 msgid "Commands"
@@ -12872,9 +12883,8 @@ msgid "Test runs"
 msgstr "การรันทดสอบ"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
-#, fuzzy
 msgid "Threads pages"
-msgstr "เธรด"
+msgstr "หน้าของเธรด"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:219
 msgid "By issue"
@@ -12889,14 +12899,12 @@ msgstr ""
 "ส่วนเวลาในเครื่องมือนับเฉพาะเวลาภายในการเรียกใช้เครื่องมือ"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:259
-#, fuzzy
 msgid "No activity you can see on this issue."
-msgstr "ไม่มีเซสชันเอเจนต์ที่คุณเห็นได้ซึ่งทำงานกับงานนี้"
+msgstr "ไม่มีกิจกรรมที่คุณมองเห็นได้ในงานนี้"
 
 #: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
-#, fuzzy
 msgid "By issue pages"
-msgstr "ตามงาน"
+msgstr "หน้าตามงาน"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:28
 msgid "Interrupted"
