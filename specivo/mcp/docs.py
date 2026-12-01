@@ -28,8 +28,12 @@ _TOOL_SUMMARIES: dict[str, str] = {
         "Development activity of an issue as JSON: commits, PRs, reviews, CI, deployments, releases; "
         "summary and a paged timeline (kinds=, limit=, offset=)"
     ),
-    "specivo_create_issue": "Create an issue, optionally with parent_ref and tags (call list_lookups first for IDs)",
-    "specivo_update_issue": "Update issue fields or re-parent (parent_ref); lock_version handled automatically",
+    "specivo_create_issue": (
+        "Create an issue, optionally with parent_ref, tags and hour estimates (call list_lookups first for IDs)"
+    ),
+    "specivo_update_issue": (
+        "Update issue fields, hour estimates or re-parent (parent_ref); lock_version handled automatically"
+    ),
     "specivo_move_issue": "Move an issue to another project (new KEY-N; the old ref still resolves)",
     "specivo_edit_description": "Search-and-replace in issue description (token-efficient)",
     "specivo_add_comment": "Add a journal comment to an issue",
@@ -260,6 +264,17 @@ Agents get no push: ask when you start or resume a session.
 1. `specivo_list_lookups()` -- get tracker_id, priority_id
 2. `specivo_list_members(project_key)` -- get assigned_to_id
 3. `specivo_create_issue(project_key, tracker_id, subject, ...)`
+
+### Estimates and spent hours
+Issues have three built-in estimates, in decimal hours (1.5 = 1 h 30 min): `estimated_hours`,
+`original_estimate_hours` and `remaining_estimate_hours` on `specivo_create_issue` and
+`specivo_update_issue` (0 clears one; each is set only as given, the original estimate is not
+filled from `estimated_hours`). Use them, never a metadata key, for estimates.
+- `specivo_show_issue` shows the estimates and `Spent hours:` (people's logged time, as the issue
+  page's "Time logged"; not agent-logged entries or measured agent time).
+- `specivo_list_version_issues`, `specivo_list_sprint_issues` and `specivo_list_issues` end each issue
+  line with `[hours: est 4h, orig 4h, rem 2h, spent 1.5h]` and add a `Hours (N issues): ...` total of
+  the whole listing under the header, so "how many hours is this release" is one call.
 
 ### Sub-issues (parent and children)
 - `specivo_create_issue(..., parent_ref="ACME-12")` -- create a child of `ACME-12`

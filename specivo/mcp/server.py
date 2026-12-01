@@ -387,7 +387,12 @@ async def specivo_list_issues(  # noqa: PLR0913
     Pass assignee, tag or release to narrow like the issue list's filters. An
     unknown name or id is an error naming the argument, never an empty list.
     Each issue line carries its tags as '[tags: a, b]' when it has any, so no
-    follow-up specivo_tag(op='get') call is needed.
+    follow-up specivo_tag(op='get') call is needed, and its hours as
+    '[hours: est 4h, orig 4h, rem 2h, spent 1.5h]' (only the values it has).
+    A 'Hours (N issues): estimated ..., original ..., remaining ..., spent ...'
+    line under the header totals every issue matching the filters, not just
+    this page. Spent is people's logged time (as the issue page's "Time
+    logged"), shown only with the view_time_entries permission.
     """
     async with _get_session_and_user() as (session, user):
         return await _list_issues(
@@ -444,6 +449,12 @@ async def specivo_show_issue(
     entries you may read: wall clock is the union of the active spans
     (parallel agents count once), summed adds every agent; "partly measured"
     when some entries have no measured time. Left out when nothing is measured.
+    ``Estimated hours:``, ``Original estimate hours:`` and ``Remaining
+    estimate hours:`` give the estimates the issue has (a zero estimated
+    hours counts as none). ``Spent hours: 1.5h (people's logged time)`` is
+    the issue page's "Time logged": people's time entries on the issue that
+    you may read, without agent-logged entries or measured agent time; shown
+    only with the view_time_entries permission.
     Use metadata_only=true to skip the description body and save tokens
     (tags, commits, pull requests and links are still included).
     Use search= to extract only the section containing specific text.
@@ -506,6 +517,9 @@ async def specivo_issue_development(
         "is_private": "Omit for the tracker default; needs set_issues_private.",
         "parent_ref": "Parent issue key, e.g. ACME-12, for a sub-issue.",
         "tags": "Tag names; existing names reused, new ones created.",
+        "estimated_hours": "Decimal hours, e.g. 1.5; the same for the other two estimates.",
+        "original_estimate_hours": "",
+        "remaining_estimate_hours": "",
     },
 )
 async def specivo_create_issue(  # noqa: PLR0913
@@ -560,6 +574,18 @@ async def specivo_create_issue(  # noqa: PLR0913
             )
         ),
     ] = None,
+    estimated_hours: Annotated[
+        float | None,
+        Field(description="Estimated hours, decimal (1.5 = 1 h 30 min); 0 clears it; omit for none.", ge=0),
+    ] = None,
+    original_estimate_hours: Annotated[
+        float | None,
+        Field(description="Original estimate in decimal hours; 0 clears it; omit for none.", ge=0),
+    ] = None,
+    remaining_estimate_hours: Annotated[
+        float | None,
+        Field(description="Remaining estimate in decimal hours; 0 clears it; omit for none.", ge=0),
+    ] = None,
 ) -> str:
     """Create a new issue in a project.
 
@@ -573,6 +599,11 @@ async def specivo_create_issue(  # noqa: PLR0913
     error and nothing is created.
     An issue created in an in-progress status or assigned to you becomes the
     issue this agent session works on (an AI usage attribution hint).
+    estimated_hours, original_estimate_hours and remaining_estimate_hours set
+    the issue's built-in estimates (the issue page's Estimated, Original
+    estimate and Remaining estimate) in decimal hours; never store estimates
+    in metadata. Each is set only as given: the original estimate is not
+    filled from estimated_hours (the issue page does not do that either).
     """
     async with _get_session_and_user() as (session, user):
         return await _create_issue(
@@ -591,6 +622,9 @@ async def specivo_create_issue(  # noqa: PLR0913
             is_private,
             parent_ref,
             tags,
+            estimated_hours,
+            original_estimate_hours,
+            remaining_estimate_hours,
         )
 
 
@@ -604,6 +638,9 @@ async def specivo_create_issue(  # noqa: PLR0913
     params={
         "parent_ref": "New parent key; '' makes it top-level; omit to keep.",
         "description": "Full replacement; prefer specivo_edit_description.",
+        "estimated_hours": "Decimal hours, e.g. 1.5; 0 clears. The same for the other two estimates.",
+        "original_estimate_hours": "",
+        "remaining_estimate_hours": "",
     },
 )
 async def specivo_update_issue(  # noqa: PLR0913
@@ -628,6 +665,18 @@ async def specivo_update_issue(  # noqa: PLR0913
             )
         ),
     ] = None,
+    estimated_hours: Annotated[
+        float | None,
+        Field(description="Estimated hours, decimal (1.5 = 1 h 30 min); 0 clears it; omit to keep.", ge=0),
+    ] = None,
+    original_estimate_hours: Annotated[
+        float | None,
+        Field(description="Original estimate in decimal hours; 0 clears it; omit to keep.", ge=0),
+    ] = None,
+    remaining_estimate_hours: Annotated[
+        float | None,
+        Field(description="Remaining estimate in decimal hours; 0 clears it; omit to keep.", ge=0),
+    ] = None,
 ) -> str:
     """Update an issue. Lock version is handled automatically.
 
@@ -639,6 +688,11 @@ async def specivo_update_issue(  # noqa: PLR0913
     depth limit returns an error and nothing is changed.
     An issue that ends up in progress and assigned to you becomes the issue
     this agent session works on, even when the call changes nothing.
+    estimated_hours, original_estimate_hours and remaining_estimate_hours set
+    the issue's built-in estimates in decimal hours (needs edit_issues, as on
+    the issue page); 0 clears one, a negative value is refused. Each changes
+    only when given (the original estimate is never filled from
+    estimated_hours), and every change is recorded in the issue's history.
     """
     async with _get_session_and_user() as (session, user):
         return await _update_issue(
@@ -655,6 +709,9 @@ async def specivo_update_issue(  # noqa: PLR0913
             fixed_version_id,
             sprint_id,
             parent_ref,
+            estimated_hours,
+            original_estimate_hours,
+            remaining_estimate_hours,
         )
 
 
@@ -2702,7 +2759,7 @@ async def specivo_list_version_issues(
         Field(
             description=(
                 "Field level: 'minimal' (key+subject), "
-                "'default' (+status/tracker/priority/assignee), "
+                "'default' (+status/tracker/priority/assignee/hours), "
                 "'full' (+description/done/metadata)."
             ),
         ),
@@ -2714,8 +2771,16 @@ async def specivo_list_version_issues(
 
     Field levels control output verbosity to save tokens:
     - minimal: display_key and subject only
-    - default: adds status, tracker, priority, assigned_to
+    - default: adds status, tracker, priority, assigned_to and the hours
     - full: adds description (first 200 chars), done_ratio, sprint_id, metadata
+
+    At default and full, a 'Hours (N issues): estimated 40h, original 36h,
+    remaining 12h, spent 30.5h' line under the header totals every issue of
+    the version (not just this page), and each issue line ends with
+    '[hours: est 4h, orig 4h, rem 2h, spent 1.5h]' (only the values it has).
+    Spent is people's logged time, as the issue page's "Time logged" (no
+    agent-logged entries or measured agent time), shown only with the
+    view_time_entries permission.
     """
     async with _get_session_and_user() as (session, user):
         return await _list_version_issues(session, user, project_key, version_id, fields, offset, limit)
@@ -3274,7 +3339,7 @@ async def specivo_list_sprint_issues(
         Field(
             description=(
                 "Field level: 'minimal' (key+subject), "
-                "'default' (+status/tracker/priority/assignee), "
+                "'default' (+status/tracker/priority/assignee/hours), "
                 "'full' (+description/done/metadata)."
             ),
         ),
@@ -3286,8 +3351,16 @@ async def specivo_list_sprint_issues(
 
     Field levels control output verbosity to save tokens:
     - minimal: display_key and subject only — cheapest for LLMs that just need IDs
-    - default: adds status, tracker, priority, assigned_to — like list_issues
+    - default: adds status, tracker, priority, assigned_to — like list_issues — and the hours
     - full: adds description (first 200 chars), done_ratio, sprint_id, version_id, metadata
+
+    At default and full, a 'Hours (N issues): estimated 40h, original 36h,
+    remaining 12h, spent 30.5h' line under the header totals every issue of
+    the sprint or backlog (not just this page), and each issue line ends with
+    '[hours: est 4h, orig 4h, rem 2h, spent 1.5h]' (only the values it has).
+    Spent is people's logged time, as the issue page's "Time logged" (no
+    agent-logged entries or measured agent time), shown only with the
+    view_time_entries permission.
     """
     async with _get_session_and_user() as (session, user):
         return await _list_sprint_issues(session, user, project_key, sprint_id, fields, offset, limit)

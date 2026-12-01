@@ -66,6 +66,10 @@ class IssueCreate(BaseModel):
         return v
 
 
+#: The issue's hour estimates. An update that sends one as null clears it (see ``IssueUpdate``).
+ISSUE_ESTIMATE_FIELDS: tuple[str, ...] = ("estimated_hours", "original_estimate", "remaining_estimate")
+
+
 class IssueUpdate(BaseModel):
     """Payload for partial update of an issue (PATCH semantics).
 
@@ -77,6 +81,11 @@ class IssueUpdate(BaseModel):
     - Set to an issue id to make it a child of that issue.
     - Set to ``0`` to move the issue to root (no parent).
     - Omit (``None``) to leave the parent unchanged.
+
+    ``fixed_version_id``, ``sprint_id`` and the estimates
+    (``ISSUE_ESTIMATE_FIELDS``) tell "omitted" (unchanged) from an explicit
+    null (cleared) through ``model_fields_set``; every other null means
+    "unchanged".
     """
 
     tracker_id: int | None = None
