@@ -12,7 +12,8 @@ work alike) against their version on the base, and lists:
   * added ``# noqa`` markers for the complexity rules (C901, PLR09xx);
   * modules over the line limit that grew.
 
-It is a prompt for judgement, not a gate: it always exits 0. Run it once the
+It is a prompt for judgement, not a gate: it exits 0 whatever it finds (2 if
+git fails, for example on an unknown base). Run it once the
 code and its tests are written, before the first test run, and fix what will
 keep growing (see the "Structure check" step of the feature workflow).
 
@@ -23,6 +24,7 @@ Usage: ``uv run python scripts/complexity_diff.py [--base release/x.y.z]``
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -71,39 +73,46 @@ class Changes:
     """The change since the merge base.
 
     ``files`` maps each changed file to its path on the base (the old name of a
-    renamed file, None for a new one). ``touched`` lists the base paths the
-    change modified, renamed or deleted: code that moved out of them into
-    another file is not new.
+    renamed file, None for a new one). ``touched`` maps each base path the
+    change modified, renamed or deleted to its path now (None if deleted):
+    code that moved out of those files into another one is not new.
     """
 
     files: dict[str, str | None]
-    touched: list[str]
+    touched: dict[str, str | None]
 
 
 def parse_name_status(name_status: str, untracked: Iterable[str] = ()) -> Changes:
-    """Read ``git diff --name-status -M`` output (plus untracked paths)."""
+    """Read ``git diff --name-status -M -z`` output (plus untracked paths)."""
     files: dict[str, str | None] = dict.fromkeys(untracked)
-    touched: list[str] = []
-    for row in name_status.splitlines():
-        status, *paths = row.split("\t")
-        if status.startswith(("R", "C")):
-            files[paths[1]] = paths[0]
-            touched.append(paths[0])
+    touched: dict[str, str | None] = {}
+    tokens = iter(name_status.split("\0"))
+    for status in tokens:
+        if not status:
+            continue
+        path = next(tokens)
+        if status.startswith("R"):
+            new = next(tokens)
+            files[new] = path
+            touched[path] = new
+        elif status.startswith("C"):
+            files[next(tokens)] = None  # a copy is new code; its source did not change
         elif status == "A":
-            files[paths[0]] = None
+            files[path] = None
         elif status == "D":
-            touched.append(paths[0])
-        elif paths:
-            files[paths[0]] = paths[0]
-            touched.append(paths[0])
+            touched[path] = None
+        else:
+            files[path] = path
+            touched[path] = path
     return Changes(files, touched)
 
 
 def changes_since(merge_base: str) -> Changes:
     """Python files under the package changed since ``merge_base``, untracked included."""
-    name_status = _git("diff", "--name-status", "-M", merge_base, "--", f"{PACKAGE}/*.py")
-    untracked = _git("ls-files", "--others", "--exclude-standard", "--", f"{PACKAGE}/*.py")
-    return parse_name_status(name_status, untracked.split())
+    pathspec = f"{PACKAGE}/*.py"
+    name_status = _git("diff", "--name-status", "-M", "-z", merge_base, "--", pathspec)
+    untracked = _git("ls-files", "--others", "--exclude-standard", "-z", "--", pathspec)
+    return parse_name_status(name_status, filter(None, untracked.split("\0")))
 
 
 def base_source(merge_base: str, path: str | None) -> str | None:
@@ -116,21 +125,41 @@ def base_source(merge_base: str, path: str | None) -> str | None:
         return None
 
 
+def head_source(path: str | None) -> str | None:
+    """The file as it is in the working tree, or None if it is gone."""
+    if path is None:
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
 @dataclass(frozen=True)
 class Baseline:
-    """What the touched base files held, so moved code does not count as new."""
+    """Code the change took out of the files it touched.
+
+    A function or line that left one touched file and shows up in another one
+    moved; it is not new. A name that is still in its own file did not move,
+    so a new function that only shares its name is still reported.
+    """
 
     complexities: dict[str, int]
     lines: frozenset[str]
 
     @classmethod
-    def of(cls, sources: Iterable[str]) -> Baseline:
+    def of(cls, touched: Iterable[tuple[str, str | None]]) -> Baseline:
+        """Build it from (base source, current source or None) pairs."""
         complexities: dict[str, int] = {}
         lines: set[str] = set()
-        for source in sources:
-            for name, (score, _line) in _complexities(source).items():
-                complexities[name] = max(score, complexities.get(name, 0))
-            lines.update(line.strip() for line in source.splitlines())
+        for base, head in touched:
+            kept = _complexities(head) if head is not None else {}
+            for name, (score, _line) in _complexities(base).items():
+                if name not in kept:
+                    complexities[name] = max(score, complexities.get(name, 0))
+            kept_lines = {line.strip() for line in (head or "").splitlines()}
+            lines.update(line.strip() for line in base.splitlines() if line.strip() not in kept_lines)
         return cls(complexities, frozenset(lines))
 
 
@@ -138,17 +167,25 @@ EMPTY_BASELINE = Baseline({}, frozenset())
 
 
 def _blocks(source: str) -> Iterator[Function]:
-    """Every function, method and nested function, with dotted names."""
+    """Every function, method, nested function and nested-class method, with dotted names."""
 
-    def walk(block: Function, prefix: str) -> Iterator[Function]:
-        name = f"{prefix}{block.fullname}"
+    def walk(block: Function, name: str) -> Iterator[Function]:
         yield block._replace(name=name, classname=None)
         for closure in block.closures:
-            yield from walk(closure, f"{name}.")
+            yield from walk(closure, f"{name}.{closure.name}")
+
+    def inner(cls: Class, prefix: str) -> Iterator[Function]:
+        # Radon lists the methods of top-level classes itself, not those of nested ones.
+        for nested in cls.inner_classes:
+            for method in nested.methods:
+                yield from walk(method, f"{prefix}.{nested.name}.{method.name}")
+            yield from inner(nested, f"{prefix}.{nested.name}")
 
     for block in cc_visit(source):
-        if not isinstance(block, Class):
-            yield from walk(block, "")
+        if isinstance(block, Class):
+            yield from inner(block, block.name)
+        else:
+            yield from walk(block, block.fullname)
 
 
 def _complexities(source: str) -> dict[str, tuple[int, int]]:
@@ -236,36 +273,60 @@ def _section(title: str, findings: Iterable[Finding]) -> int:
     return len(items)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    parser.add_argument("--base", default="", help="base branch (default: newest release/*)")
-    parser.add_argument("--min-rank", default=DEFAULT_MIN_RANK, help="lowest radon grade to list")
-    parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
-    args = parser.parse_args(argv)
-
-    base_ref = args.base or default_base()
-    if not base_ref:
-        print("No base branch: pass --base (or BASE=...).", file=sys.stderr)
-        return 2
-    merge_base = _git("merge-base", base_ref, "HEAD").strip()
-    changes = changes_since(merge_base)
-    print(f"Structure check against {base_ref} ({merge_base[:10]}): {len(changes.files)} changed module(s)\n")
-    baseline = Baseline.of(filter(None, (base_source(merge_base, p) for p in changes.touched)))
-
+def collect(
+    bases: dict[str, str | None], baseline: Baseline, min_rank: str, max_lines: int
+) -> tuple[list[Finding], list[Finding], list[Finding], list[Finding]]:
+    """Check each changed file against its base: functions, modules, noqa, sizes."""
     functions: list[Finding] = []
     modules: list[Finding] = []
     noqa: list[Finding] = []
     sizes: list[Finding] = []
-    for path, base_path in sorted(changes.files.items()):
-        with open(path, encoding="utf-8") as fh:
-            head = fh.read()
-        base = base_source(merge_base, base_path)
-        functions += function_findings(path, base, head, args.min_rank, baseline)
+    for path, base in sorted(bases.items()):
+        head = head_source(path)
+        if head is None:
+            continue
+        functions += function_findings(path, base, head, min_rank, baseline)
         if finding := maintainability_finding(path, base, head):
             modules.append(finding)
         noqa += noqa_findings(path, base, head, baseline)
-        if finding := size_finding(path, base, head, args.max_lines):
+        if finding := size_finding(path, base, head, max_lines):
             sizes.append(finding)
+    return functions, modules, noqa, sizes
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    parser.add_argument("--base", default="", help="base branch (default: newest release/*)")
+    parser.add_argument(
+        "--min-rank",
+        default=DEFAULT_MIN_RANK,
+        type=str.upper,
+        choices=list("ABCDEF"),
+        help="lowest radon grade to list",
+    )
+    parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
+    args = parser.parse_args(argv)
+
+    try:
+        os.chdir(_git("rev-parse", "--show-toplevel").strip())
+        base_ref = args.base or default_base()
+        if not base_ref:
+            print("No base branch: pass --base (or BASE=...).", file=sys.stderr)
+            return 2
+        merge_base = _git("merge-base", base_ref, "HEAD").strip()
+        changes = changes_since(merge_base)
+        baseline = Baseline.of(
+            (base, head_source(head_path))
+            for base_path, head_path in changes.touched.items()
+            if (base := base_source(merge_base, base_path)) is not None
+        )
+        bases = {path: base_source(merge_base, base_path) for path, base_path in changes.files.items()}
+    except subprocess.CalledProcessError as exc:
+        print(f"git {' '.join(exc.cmd[1:])} failed: {exc.stderr.strip()}", file=sys.stderr)
+        return 2
+    print(f"Structure check against {base_ref} ({merge_base[:10]}): {len(changes.files)} changed module(s)\n")
+
+    functions, modules, noqa, sizes = collect(bases, baseline, args.min_rank, args.max_lines)
 
     total = _section(f"Functions graded {args.min_rank}+ that are new or more complex", functions)
     total += _section("Modules with a lower maintainability grade", modules)

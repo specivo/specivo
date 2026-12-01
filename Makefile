@@ -236,7 +236,7 @@ BASE ?= $(shell git for-each-ref --sort=-committerdate --format='%(refname:short
 # drops, new complexity noqa, modules over 800 lines that grew. Run it once the
 # code and its tests are written, before the first test run. Never fails.
 complexity-diff:
-	$(RUN) python scripts/complexity_diff.py --base $(BASE)
+	$(RUN) python scripts/complexity_diff.py --base "$(BASE)"
 
 # Coverage of the lines changed since BASE. Needs coverage.xml: run
 # `make test-cov` first.

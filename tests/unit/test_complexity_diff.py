@@ -7,6 +7,7 @@ alone (old debt, code moved between files), on small samples.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,11 +56,22 @@ class TestFunctionFindings:
         assert names == ["Service.run", "outer.inner"]
 
     def test_function_moved_from_another_touched_file_is_not_new(self) -> None:
-        baseline = cd.Baseline.of([_branchy("route", 12)])
+        baseline = cd.Baseline.of([(_branchy("route", 12), "")])
         assert cd.function_findings("new.py", None, _branchy("route", 12), baseline=baseline) == []
 
+    def test_same_name_still_in_its_own_file_does_not_hide_a_new_function(self) -> None:
+        other = _branchy("route", 15)
+        baseline = cd.Baseline.of([(other, other + "\nX = 1\n")])
+        found = cd.function_findings("api.py", None, _branchy("route", 14), baseline=baseline)
+        assert _messages(found) == ["api.py:1: route - C (15), new"]
+
+    def test_methods_of_nested_classes_are_checked(self) -> None:
+        head = "class Outer:\n    class Inner:\n" + _branchy("run", 11, "        ")
+        names = [f.message.split(" - ")[0] for f in cd.function_findings("m.py", None, head)]
+        assert names == ["Outer.Inner.run"]
+
     def test_moved_function_that_also_grew_is_listed(self) -> None:
-        baseline = cd.Baseline.of([_branchy("route", 11)])
+        baseline = cd.Baseline.of([(_branchy("route", 11), None)])
         found = cd.function_findings("new.py", None, _branchy("route", 14), baseline=baseline)
         assert _messages(found) == ["new.py:1: route - C (15), was C (12)"]
 
@@ -82,12 +94,12 @@ class TestNoqaFindings:
     def test_existing_and_moved_noqa_lines_are_not_added(self) -> None:
         line = "def f(a, b):  # noqa: PLR0913"
         assert cd.noqa_findings("m.py", f"{line}\n", f"{line}\n") == []
-        baseline = cd.Baseline.of([f"class A:\n    {line}\n        pass\n"])
+        baseline = cd.Baseline.of([(f"class A:\n    {line}\n        pass\n", None)])
         assert cd.noqa_findings("new.py", None, f"{line}\n    pass\n", baseline) == []
 
     def test_a_file_that_does_not_parse_is_skipped(self) -> None:
         broken = "def f(:\n"
-        assert cd.Baseline.of([broken]).complexities == {}
+        assert cd.Baseline.of([(broken, None)]).complexities == {}
         assert cd.function_findings("m.py", broken, broken) == []
         assert cd.maintainability_finding("m.py", broken, broken) is None
 
@@ -116,19 +128,61 @@ class TestMaintainability:
 
 class TestParseNameStatus:
     def test_statuses_map_to_files_and_touched_base_paths(self) -> None:
-        name_status = "\n".join(
+        name_status = "\0".join(
             [
-                "M\tspecivo/a.py",
-                "A\tspecivo/b.py",
-                "D\tspecivo/c.py",
-                "R087\tspecivo/old.py\tspecivo/new.py",
+                "M", "specivo/a b.py",
+                "A", "specivo/b.py",
+                "D", "specivo/c.py",
+                "R087", "specivo/old.py", "specivo/new.py",
+                "C075", "specivo/src.py", "specivo/copy.py",
+                "",
             ]
-        )
+        )  # fmt: skip
         changes = cd.parse_name_status(name_status, ["specivo/untracked.py"])
         assert changes.files == {
             "specivo/untracked.py": None,
-            "specivo/a.py": "specivo/a.py",
+            "specivo/a b.py": "specivo/a b.py",
             "specivo/b.py": None,
             "specivo/new.py": "specivo/old.py",
+            "specivo/copy.py": None,
         }
-        assert changes.touched == ["specivo/a.py", "specivo/c.py", "specivo/old.py"]
+        assert changes.touched == {
+            "specivo/a b.py": "specivo/a b.py",
+            "specivo/c.py": None,
+            "specivo/old.py": "specivo/new.py",
+        }
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+
+class TestMain:
+    @pytest.fixture
+    def repo(self, tmp_path: Path) -> Path:
+        _git(tmp_path, "init", "-q", "-b", "main")
+        _git(tmp_path, "config", "user.email", "dev@example.com")
+        _git(tmp_path, "config", "user.name", "Dev")
+        (tmp_path / "specivo").mkdir()
+        (tmp_path / "specivo" / "old.py").write_text(_branchy("kept", 12))
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-q", "-m", "base")
+        _git(tmp_path, "branch", "release/9.9.9")
+        return tmp_path
+
+    def test_reports_uncommitted_work_when_run_from_a_subdirectory(
+        self, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (repo / "specivo" / "new.py").write_text(_branchy("route", 11))
+        monkeypatch.chdir(repo / "specivo")
+        assert cd.main(["--base", "release/9.9.9", "--min-rank", "c"]) == 0
+        out = capsys.readouterr().out
+        assert "specivo/new.py:1: route - C (12), new" in out
+        assert "kept" not in out
+
+    def test_unknown_base_exits_2_without_a_traceback(
+        self, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.chdir(repo)
+        assert cd.main(["--base", "release/0.0.0"]) == 2
+        assert "failed" in capsys.readouterr().err
