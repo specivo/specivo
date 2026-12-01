@@ -90,17 +90,19 @@ The bundle includes:
 ## Software bill of materials and signatures
 
 Each release publishes a software bill of materials (SBOM) for the image, and
-signs the image and the SBOM file with Sigstore (keyless: the signing identity
-is the release workflow of this repository, on the release tag). Use it to
-know what is inside the image, to check new advisories against it yourself,
-and to confirm that a file or image really comes from the release workflow.
+signs the image, the SBOM and the offline bundle with Sigstore (keyless: the
+signing identity is the release workflow of this repository, on a `vX.Y.Z`
+tag). Use it to know what is inside the image, to check new advisories against
+it yourself, and to confirm that a file or image really comes from the release
+workflow.
 
 ### What you get
 
 | Where | File or attestation | What it is |
 |---|---|---|
-| GitHub Release assets, and `sbom/` in the offline bundle | `specivo-X.Y.Z.cdx.json` | CycloneDX 1.7 (JSON) SBOM of the release image, linux/amd64. Lists the OS packages and Python packages in the image. It is an inventory only: it has no vulnerability data, so it does not go stale. |
+| GitHub Release assets, and `sbom/` in the offline bundle | `specivo-X.Y.Z.cdx.json` | CycloneDX (JSON) SBOM of the release image, linux/amd64. Lists the OS packages and Python packages in the image. It is an inventory only: it has no vulnerability data, so it does not go stale. |
 | Same | `specivo-X.Y.Z.cdx.json.sigstore.json` | Sigstore bundle for the SBOM file: signature, signing certificate and transparency log proof. |
+| GitHub Release assets | `specivo-X.Y.Z-bundle.tar.gz` and `specivo-X.Y.Z-bundle.tar.gz.sigstore.json` | The offline bundle and its Sigstore bundle. Verify the tarball before you extract it. |
 | Docker Hub and GHCR, attached to the image index | SBOM attestation (SPDX) | Made by BuildKit at build time, for both platforms. |
 | Docker Hub and GHCR, attached to the image index | Provenance attestation (SLSA) | Build provenance of the image, at maximum detail (source, build inputs, builder). |
 | Docker Hub and GHCR, in the registry | Image signature | Keyless signature on the image digest. |
@@ -145,56 +147,81 @@ docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{ json .Proven
 ### Verify the signatures
 
 You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
-The release is signed with cosign v3.1.6. Both checks use the same identity
-pattern. It accepts only the release workflow on a `vX.Y.Z` tag of this
-repository, and the GitHub OIDC issuer:
+The release is signed with cosign v3.1.6. The checks below accept only the
+release workflow of this repository, run on a `vX.Y.Z` tag, through the GitHub
+OIDC issuer:
 
 ```bash
 IDENTITY='^https://github\.com/specivo/specivo/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 ISSUER=https://token.actions.githubusercontent.com
+REPO=specivo/specivo
 
 # The image, by digest. The signature is on the digest, not on the tag.
 # Use ghcr.io/specivo/specivo for the GHCR copy.
 DIGEST=$(docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{.Manifest.Digest}}')
 cosign verify "specivo/specivo@${DIGEST}" \
   --certificate-identity-regexp "$IDENTITY" \
-  --certificate-oidc-issuer "$ISSUER"
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
 
 # The SBOM file, with its bundle
 cosign verify-blob specivo-X.Y.Z.cdx.json \
   --bundle specivo-X.Y.Z.cdx.json.sigstore.json \
   --certificate-identity-regexp "$IDENTITY" \
-  --certificate-oidc-issuer "$ISSUER"
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
 ```
 
-A successful check prints the verified signature and exits with 0. If it
-fails, don't use the file or the image.
+To run exactly the image that was signed, pin the image reference by digest in
+your compose override for each Specivo service (`image: specivo/specivo@${DIGEST}`) instead of the tag.
+A tag can be moved; a digest cannot.
+
+A successful check exits with 0. If it fails, don't use the file or the image.
 
 ### Verify offline (air-gapped)
 
 The image signature is stored in the registry, so it cannot be checked
-without access to the registry. The SBOM signature can be checked from the
-offline bundle, with a copy of the Sigstore trusted root:
+without access to the registry. The offline bundle and the SBOM can be checked
+without it, with a copy of the Sigstore trusted root:
 
 1. While online, download the public Sigstore trusted root, `trusted_root.json`,
    from the [sigstore/root-signing](https://github.com/sigstore/root-signing)
    repository (`targets/trusted_root.json`). Keep it with the bundle. Check it
    against your own trust policy before you rely on it.
-2. On the air-gapped host, from the directory that holds `sbom/`:
+2. Download `specivo-X.Y.Z-bundle.tar.gz.sigstore.json` next to the bundle, and
+   transfer both files together.
+3. On the air-gapped host, before you extract or load anything:
 
 ```bash
 IDENTITY='^https://github\.com/specivo/specivo/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 ISSUER=https://token.actions.githubusercontent.com
+REPO=specivo/specivo
 
+cosign verify-blob specivo-X.Y.Z-bundle.tar.gz \
+  --bundle specivo-X.Y.Z-bundle.tar.gz.sigstore.json \
+  --trusted-root trusted_root.json \
+  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
+```
+
+After extracting, the SBOM in `sbom/` is checked the same way:
+
+```bash
 cosign verify-blob sbom/specivo-X.Y.Z.cdx.json \
   --bundle sbom/specivo-X.Y.Z.cdx.json.sigstore.json \
   --trusted-root trusted_root.json \
   --certificate-identity-regexp "$IDENTITY" \
-  --certificate-oidc-issuer "$ISSUER"
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
 ```
 
 The bundle includes the transparency log entry that cosign writes at signing,
-so the log is not queried for this check. Don't add `--insecure-ignore-tlog`:
+so the log is not queried for these checks. Don't add `--insecure-ignore-tlog`:
 it skips the log check. Whether cosign 3.1.6 makes no network request with
 `--trusted-root` is not verified yet; test it on an isolated host before you
 rely on it.

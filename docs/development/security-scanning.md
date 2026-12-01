@@ -67,21 +67,24 @@ the fixed commit.
 
 ## SBOM and signatures on release
 
-`release.yml` adds three jobs after the image is pushed. They don't change the
-gate above:
+`release.yml` adds jobs after the gate above. A tag that is not a release
+version (`vX.Y.Z` with an optional `-suffix`) fails the first step of
+`scan-image`, so nothing is built or pushed for it.
 
 | Job | What | Permissions |
 |---|---|---|
 | `build-and-push` | `sbom: true` and `provenance: mode=max` on the build: SBOM and provenance attestations on the image index, for both registries. Outputs the pushed digest | `packages: write` |
 | `sbom` | Trivy writes `specivo-<version>.cdx.json` (CycloneDX, `--scanners license`, so no vulnerability data) from `docker.io/specivo/specivo@<digest>` | `contents: read` |
-| `sign` | cosign keyless: signs both image digests and the SBOM file (`--bundle`), then verifies them against the release identity | `id-token: write` (this job only) |
+| `sign` | cosign keyless: signs both image digests and the SBOM file, verifies them against the release identity, builds the offline bundle from the signed digest, then signs and verifies the bundle tarball | `id-token: write` (this job only) |
+| `create-release` | Publishes the files that `sign` produced: the bundle, its signature, the SBOM and its signature | `contents: write` |
 
-`create-release` needs all three. It puts the SBOM and its `.sigstore.json`
-bundle on the release and in `sbom/` of the offline bundle.
+The SBOM and its signature are also inside the offline bundle under `sbom/`.
+The bundle is built after the SBOM is signed, so it can't contain its own
+signature. Its signature is a release asset next to the tarball.
 
-The image is signed by digest, never by tag. The identity pattern
-(`RELEASE_IDENTITY_REGEXP` in `release.yml`) and the public verification
-commands are in [docs/deployment.md](../deployment.md#software-bill-of-materials-and-signatures).
+The identity pattern (`RELEASE_IDENTITY_REGEXP` in `release.yml`, with
+`RELEASE_REPOSITORY`) and the public verification commands are in
+[docs/deployment.md](../deployment.md#software-bill-of-materials-and-signatures).
 Change both together.
 
 To make the same SBOM locally, from an image built on your machine (not
@@ -91,9 +94,9 @@ signed):
 make sbom                                   # specivo/specivo:<VERSION> (or IMAGE=...)
 ```
 
-`make bundle` runs it and puts the file in `sbom/`. Local Trivy may be a
-different version from `TRIVY_VERSION`; run the release's version when you
-need the output to match CI.
+`make bundle` runs it and puts the file in `sbom/`; that bundle is not signed.
+Local Trivy may be a different version from `TRIVY_VERSION`; run the release's
+version when you need the output to match CI.
 
 ## Reading the weekly report
 
