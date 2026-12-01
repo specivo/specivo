@@ -767,8 +767,7 @@ async def _require_visible(session: AsyncSession, user: User, items: Iterable[It
 
     reader = _Reader(session, user)
     wanted = list(items)
-    await reader._load_issues({i for t, i in wanted if t == ITEM_ISSUE})
-    await reader._load_pages({i for t, i in wanted if t == ITEM_WIKI_PAGE})
+    await reader.load(wanted)
     if not all(reader.visible(item) for item in wanted):
         raise NotFoundError("Item not found")
 
