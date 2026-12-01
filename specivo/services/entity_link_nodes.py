@@ -64,7 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.member import Member
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
@@ -370,16 +370,7 @@ class HubReader:
         projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
         self._projects.update({p.id: p for p in projects})
         issues = await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES)
-        enabled = set(
-            (
-                await self.session.execute(
-                    select(EnabledModule.project_id).where(
-                        EnabledModule.project_id.in_(wanted), EnabledModule.name == "wiki"
-                    )
-                )
-            ).scalars()
-        )
-        wiki = enabled & await projects_granting(self.session, self.user, projects, Permission.VIEW_WIKI)
+        wiki = await projects_granting(self.session, self.user, projects, Permission.VIEW_WIKI, module=True)
         for project_id in wanted:
             self._issue_projects[project_id] = project_id in issues
             self._wiki_projects[project_id] = project_id in wiki

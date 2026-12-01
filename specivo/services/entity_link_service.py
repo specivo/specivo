@@ -60,7 +60,7 @@ from specivo.models.entity_link import (
 )
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
-from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
+from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
@@ -1501,17 +1501,8 @@ class _Reader:
             return
         projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
         self._issue_projects |= await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES)
-        wiki_enabled = set(
-            (
-                await self.session.execute(
-                    select(EnabledModule.project_id).where(
-                        EnabledModule.project_id.in_(wanted), EnabledModule.name == "wiki"
-                    )
-                )
-            ).scalars()
-        )
-        self._wiki_projects |= wiki_enabled & await projects_granting(
-            self.session, self.user, projects, Permission.VIEW_WIKI
+        self._wiki_projects |= await projects_granting(
+            self.session, self.user, projects, Permission.VIEW_WIKI, module=True
         )
         self._scopes_loaded |= wanted
 

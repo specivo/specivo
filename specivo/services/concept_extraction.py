@@ -89,7 +89,7 @@ from specivo.models.concept import (
     EntityConcept,
 )
 from specivo.models.issue import Issue
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services.llm_client import ChatClient, LLMError
@@ -326,13 +326,6 @@ def _source_match(model: Any, item: Item) -> Any:
     return model.source_wiki_page_id == item[1]
 
 
-async def _wiki_enabled(session: AsyncSession, project_id: int) -> bool:
-    found = await session.scalar(
-        select(EnabledModule.id).where(EnabledModule.project_id == project_id, EnabledModule.name == "wiki")
-    )
-    return found is not None
-
-
 async def _settled_hashes(session: AsyncSession, project_id: int) -> dict[Item, str]:
     """The hash of each source that needs no call while it stays unchanged.
 
@@ -396,7 +389,9 @@ async def _changed_sources(
             break
         last_id = rows[-1][0]
 
-    if await _wiki_enabled(session, project_id):
+    from specivo.services.permission_service import is_module_enabled
+
+    if await is_module_enabled(session, project_id, "wiki"):
         latest = (
             select(WikiContent.page_id, func.max(WikiContent.version).label("version"))
             .group_by(WikiContent.page_id)

@@ -43,12 +43,9 @@ class WikiService:
         Once an admin turns the wiki off, nothing may read or change its
         pages (the REST routes check this too).
         """
-        from specivo.models.project import EnabledModule
+        from specivo.services.permission_service import is_module_enabled
 
-        enabled = await session.scalar(
-            select(EnabledModule.id).where(EnabledModule.project_id == project_id, EnabledModule.name == "wiki")
-        )
-        if enabled is None:
+        if not await is_module_enabled(session, project_id, "wiki"):
             raise PermissionDeniedError("Wiki module is not enabled for this project")
 
     async def get_wiki(self, session: AsyncSession, project_id: int) -> Wiki | None:

@@ -231,6 +231,28 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
 #: Every permission in catalogue order.
 CATALOGUE_ORDER: tuple[Permission, ...] = tuple(info.key for group in PERMISSION_GROUPS for info in group.permissions)
 
+#: The project module each permission depends on: its group's ``module``, or
+#: None for a permission that applies whatever modules a project has enabled.
+PERMISSION_MODULES: Mapping[str, str | None] = MappingProxyType(
+    {info.key.value: group.module for group in PERMISSION_GROUPS for info in group.permissions}
+)
+
+
+def permission_module(permission: str) -> str | None:
+    """Return the project module *permission* depends on, or None when it depends on none.
+
+    Read from the permission's catalogue group, so a permission added to a
+    group with a module is gated by that module everywhere the module-aware
+    checks (``permission_service.check_module_permission``,
+    ``projects_granting(..., module=True)``) are used. An unknown key raises
+    ``ValueError``: a typo must not turn a module-gated check into an ungated one.
+    """
+    try:
+        return PERMISSION_MODULES[str(permission)]
+    except KeyError:
+        raise ValueError(f"Unknown permission: {permission}") from None
+
+
 #: The keys of the permissions some code checks (``enforced``). Role summaries
 #: ("13 of 25") count only these: holding a "Not used yet" permission grants nothing.
 ENFORCED_KEYS: frozenset[str] = frozenset(

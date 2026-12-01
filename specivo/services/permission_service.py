@@ -46,6 +46,15 @@ cross-project form both entry kinds share.
 ``check_permission`` additionally denies the anonymous user anything outside
 the ceiling before it looks at a single role.
 
+Modules
+-------
+``check_permission`` ignores project modules. A permission whose catalogue
+group names a module (``permission_catalogue``: ``view_wiki`` needs ``wiki``)
+is decided together with that module by ``check_module_permission`` (one
+project), ``module_access`` (the same, telling a switched-off module from a
+missing permission) and ``projects_granting(..., module=True)`` (many
+projects). A switched-off module binds admins too.
+
 Caching
 -------
 Cached in ``session.info``, so the cache lives exactly as long as the
@@ -81,7 +90,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import PROJECT_STATUS_ACTIVE, Project
+from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project
 from specivo.models.role import (
     AI_USAGE_VISIBILITY_ALL,
     AI_USAGE_VISIBILITY_OWN,
@@ -657,6 +666,8 @@ async def projects_granting(
     user: User,
     projects: Iterable[Project],
     permission: str | Permission,
+    *,
+    module: str | bool = False,
 ) -> set[int]:
     """Return the ids of *projects* in which ``check_permission`` would grant *permission* to *user*.
 
@@ -664,7 +675,28 @@ async def projects_granting(
     otherwise check project by project: the same rules (anonymous ceiling,
     API key project limit, admin bypass, membership roles, else the Non member
     and anonymous roles of a public project) in one membership query.
+
+    *module* additionally keeps only the projects with a module enabled, the
+    set-based form of ``check_module_permission``: ``True`` names the module
+    of the permission's catalogue group (``permission_module``; a permission
+    without one is not narrowed), a string names a module outright, and
+    ``False`` (the default) ignores modules, as ``check_permission`` does.
+    The module gate applies to admins too: an admin reads no wiki page of a
+    project whose wiki is switched off.
     """
+    granted = await _projects_granting(session, user, projects, permission)
+    wanted = _wanted_module(permission, module) if module is not False else None
+    if wanted is None or not granted:
+        return granted
+    return granted & await projects_with_module(session, granted, wanted)
+
+
+async def _projects_granting(
+    session: AsyncSession,
+    user: User,
+    projects: Iterable[Project],
+    permission: str | Permission,
+) -> set[int]:
     projects = list(projects)
     if user.is_anonymous and permission not in ANONYMOUS_PERMISSION_CEILING:
         return set()
@@ -711,3 +743,107 @@ async def projects_granting(
         if non_member_grants or anonymous_grants(project):
             granted.add(project.id)
     return granted
+
+
+# ---------------------------------------------------------------------------
+# Module-aware checks
+# ---------------------------------------------------------------------------
+
+
+def permission_module(permission: str | Permission) -> str | None:
+    """Return the project module *permission* depends on (its catalogue group's), or None.
+
+    See ``permission_catalogue.permission_module``; an unknown key raises ``ValueError``.
+    """
+    from specivo.services.permission_catalogue import permission_module as catalogue_module
+
+    return catalogue_module(str(permission))
+
+
+def _wanted_module(permission: str | Permission, module: str | bool) -> str | None:
+    """The module to check: *module* when named, else (``True``) the permission's catalogue module.
+
+    An empty name raises ``ValueError``: it would match no project, and a
+    caller meaning "derive it" must say ``True`` (or leave it out).
+    """
+    if module is True:
+        return permission_module(permission)
+    if not module:
+        raise ValueError("A module name must not be empty")
+    return str(module)
+
+
+async def projects_with_module(session: AsyncSession, project_ids: Iterable[int], module: str) -> set[int]:
+    """Return the ids among *project_ids* of the projects with *module* enabled, in one query."""
+    ids = set(project_ids)
+    if not ids:
+        return set()
+    rows = await session.execute(
+        select(EnabledModule.project_id).where(EnabledModule.project_id.in_(ids), EnabledModule.name == module)
+    )
+    return set(rows.scalars())
+
+
+async def is_module_enabled(session: AsyncSession, project_id: int, module: str) -> bool:
+    """Return True if *module* is enabled in the project (False for a project that does not exist)."""
+    found = await session.scalar(
+        select(EnabledModule.id).where(EnabledModule.project_id == project_id, EnabledModule.name == module)
+    )
+    return found is not None
+
+
+class ModuleAccess(StrEnum):
+    """The answer of ``module_access``: granted, or why not."""
+
+    GRANTED = "granted"
+    MODULE_DISABLED = "module_disabled"
+    DENIED = "denied"
+
+
+async def module_access(
+    session: AsyncSession,
+    user: User,
+    project_id: int,
+    permission: str | Permission,
+    *,
+    module: str | None = None,
+    request: Request | None = None,
+) -> ModuleAccess:
+    """Decide *permission* in a project together with the module it depends on.
+
+    The module is *module*, or else the one of the permission's catalogue
+    group (``permission_module``). It is checked first and binds everyone,
+    admins and the anonymous user included: a switched-off module is
+    ``MODULE_DISABLED`` whatever the roles say. Then ``check_permission``
+    decides, with its usual rules (anonymous ceiling, API key project limit,
+    admin bypass, roles). A permission without a module is ``check_permission``
+    alone.
+
+    Callers that answer a switched-off module differently from a missing
+    permission (a 404 against a 403, or another message) branch on the
+    result; the rest use ``check_module_permission``.
+    """
+    wanted = _wanted_module(permission, True if module is None else module)
+    if wanted is not None and not await is_module_enabled(session, project_id, wanted):
+        return ModuleAccess.MODULE_DISABLED
+    if not await check_permission(user, project_id, permission, session, request):
+        return ModuleAccess.DENIED
+    return ModuleAccess.GRANTED
+
+
+async def check_module_permission(
+    session: AsyncSession,
+    user: User,
+    project_id: int,
+    permission: str | Permission,
+    *,
+    module: str | None = None,
+    request: Request | None = None,
+) -> bool:
+    """Return True if the permission's module is enabled in the project and *user* holds *permission* there.
+
+    The single-project form of ``projects_granting(..., module=True)``; see
+    ``module_access`` for the rules.
+    """
+    answer = await module_access(session, user, project_id, permission, module=module, request=request)
+    return answer is ModuleAccess.GRANTED

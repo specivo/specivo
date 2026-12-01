@@ -283,7 +283,6 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
     An attachment named by id has no project and counts for global admins
     only.
     """
-    from specivo.models.project import EnabledModule
     from specivo.services.api_key_scope import is_global_admin
     from specivo.services.permission_service import Permission, projects_granting
 
@@ -300,16 +299,7 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
     )
     projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
     issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
-    wiki_enabled = set(
-        (
-            await session.execute(
-                select(EnabledModule.project_id).where(
-                    EnabledModule.project_id.in_(target_ids), EnabledModule.name == "wiki"
-                )
-            )
-        ).scalars()
-    )
-    wiki_ok = wiki_enabled & await projects_granting(session, user, projects, Permission.VIEW_WIKI)
+    wiki_ok = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
     return or_(
         EntityLink.target_project_id == project_id if project_id is not None else false(),
         and_(EntityLink.target_type == "issue", EntityLink.target_project_id.in_(issue_ok)),
