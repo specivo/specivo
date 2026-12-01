@@ -137,6 +137,16 @@ async def date_details(db: AsyncSession, journal: Journal) -> dict[str, tuple[st
     return {d.prop_key: (d.old_value, d.new_value) for d in rows.scalars() if d.prop_key in ("start_date", "due_date")}
 
 
+async def schedule_reason(db: AsyncSession, journal: Journal) -> tuple[str, str | None, str | None] | None:
+    """The ``schedule`` detail of a history entry: (reason, delay, key of the issue it followed), or None."""
+    rows = await db.execute(
+        select(JournalDetail).where(JournalDetail.journal_id == journal.id, JournalDetail.property == "schedule")
+    )
+    found = [(d.prop_key, d.old_value, d.new_value) for d in rows.scalars()]
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
 async def _key(db: AsyncSession, user: User) -> tuple[ApiKey, int]:
     key, _raw = await ApiKeyService().create_key(db, user_id=user.id, name=f"{user.login}-key")
     agent_session = await AgentSessionService().get_or_create_session(db, key.id, user.id)
@@ -190,9 +200,12 @@ class TestPlanAndApply:
         (jb,) = await journals_of(db_session, b)
         (jc,) = await journals_of(db_session, c)
         (ja,) = await journals_of(db_session, a)
-        assert (jb.user_id, jb.notes) == (cast.alex.id, f"Rescheduled: follows {a.display_key}.")
-        assert jc.notes == f"Rescheduled: follows {b.display_key} (delay 2 days)."
+        # Why a follower moved is a detail naming the predecessor, never note text (shown per reader).
+        assert (jb.user_id, jb.notes, jc.notes) == (cast.alex.id, None, None)
+        assert await schedule_reason(db_session, jb) == ("follows", None, a.display_key)
+        assert await schedule_reason(db_session, jc) == ("follows", "2", b.display_key)
         assert ja.notes == "Rescheduled, with 2 following issues."
+        assert await schedule_reason(db_session, ja) is None
         assert await date_details(db_session, jb) == {
             "start_date": ("2026-12-06", "2026-12-09"),
             "due_date": ("2026-12-10", "2026-12-13"),
@@ -320,7 +333,7 @@ class TestShapes:
             (dec(9), dec(10)),
         ]
         (journal,) = await journals_of(db_session, after)
-        assert journal.notes == f"Rescheduled: follows {parent.display_key}."
+        assert await schedule_reason(db_session, journal) == ("follows", None, parent.display_key)
 
     async def test_the_mixed_cycle_is_reported_and_nothing_changes(self, db_session, cast):
         a = await dated(db_session, cast, "Plan", dec(1), dec(5))
@@ -336,6 +349,27 @@ class TestShapes:
             await _scheduling.apply(db_session, cast.alex, [Change(a.id, due=dec(8))], Mode.PUSH, "x")
         await db_session.rollback()
         assert await reread(db_session, a, child) == [(dec(1), dec(5)), (dec(6), dec(9))]
+
+    async def test_a_cycle_through_a_hidden_issue_is_only_counted(self, db_session, cast):
+        a = await dated(db_session, cast, "Plan", dec(1), dec(5))
+        b = await dated(db_session, cast, "Quiet harbour plan", None, None, private=True)
+        child = await dated(db_session, cast, "Phase step", dec(6), dec(9), parent=b)
+        await precedes(db_session, a, b)
+        await precedes(db_session, child, a)
+        with pytest.raises(SchedulingError) as caught:
+            await _scheduling.plan(db_session, cast.alex, [Change(a.id, due=dec(8))])
+        assert sorted(caught.value.details["issues"]) == sorted([a.display_key, child.display_key])
+        assert caught.value.details["hidden"] == 1
+        assert b.display_key not in str(caught.value.details) and "Quiet harbour" not in caught.value.message
+
+    async def test_a_graph_over_the_load_cap_is_cascade_too_large(self, db_session, cast, monkeypatch):
+        from specivo.services import scheduling_service
+
+        a, b, c = await chain(db_session, cast)
+        monkeypatch.setattr(scheduling_service, "MAX_LOADED", 2)
+        with pytest.raises(SchedulingError) as caught:
+            await _scheduling.plan(db_session, cast.alex, [Change(a.id, due=dec(8))])
+        assert (caught.value.code, caught.value.status_code) == ("cascade_too_large", 422)
 
     async def test_a_relation_across_projects_moves_both_when_both_are_editable(self, db_session, cast):
         await grant(db_session, cast.alex, cast.world.hidden, _EDITING)
@@ -409,6 +443,32 @@ class TestRefusals:
         assert {m.reason for m in plan.blocked} == {"workflow_rule"}
         with pytest.raises(CascadeBlockedError):
             await _scheduling.apply(db_session, cast.alex, changes, Mode.PUSH, plan.plan_token)
+
+    async def test_a_write_failing_midway_leaves_nothing(self, db_session, cast, monkeypatch):
+        """The second move fails after the first was written: dates, history and notifications roll back."""
+        a, b, c = await chain(db_session, cast)
+        for item in (a, b, c):
+            await WatcherService().auto_watch(db_session, item, cast.priya)
+        await db_session.commit()
+        changes = [Change(a.id, due=dec(8))]
+        plan = await _scheduling.plan(db_session, cast.alex, changes)
+        real = IssueService.update_with_journal
+        calls = {"n": 0}
+
+        async def failing(self, session, issue, data, user, notes=None, api_key_id=None):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("disk full")
+            return await real(self, session, issue, data, user, notes, api_key_id)
+
+        monkeypatch.setattr(IssueService, "update_with_journal", failing)
+        with pytest.raises(RuntimeError):
+            await _scheduling.apply(db_session, cast.alex, changes, Mode.PUSH, plan.plan_token)
+        monkeypatch.setattr(IssueService, "update_with_journal", real)
+        assert await reread(db_session, a, b, c) == [(dec(1), dec(5)), (dec(6), dec(10)), (dec(11), dec(12))]
+        assert [await journals_of(db_session, i) for i in (a, b, c)] == [[], [], []]
+        rows = await db_session.execute(select(Notification).where(Notification.user_id == cast.priya.id))
+        assert list(rows.scalars()) == []
 
     async def test_a_requested_issue_the_actor_cannot_see_is_not_found(self, db_session, cast):
         secret = await dated(db_session, cast, "Quiet harbour plan", dec(1), dec(5), private=True)
@@ -545,8 +605,8 @@ class TestConflictsAndRelations:
         await RelationService().create(db_session, a, b, "precedes", delay=1, actor=cast.alex)
         await db_session.commit()
         assert await reread(db_session, b, c) == [(dec(7), dec(9)), (dec(10), dec(11))]
-        notes = [j.notes for j in await journals_of(db_session, b) if j.notes]
-        assert notes == [f"Rescheduled: follows {a.display_key} (delay 1 days)."]
+        reasons = [await schedule_reason(db_session, j) for j in await journals_of(db_session, b)]
+        assert [r for r in reasons if r is not None] == [("follows", "1", a.display_key)]
 
     async def test_creating_precedes_moves_nothing_when_a_follower_is_not_editable(self, db_session, cast):
         await grant(db_session, cast.alex, cast.world.hidden, ["view_issues"])

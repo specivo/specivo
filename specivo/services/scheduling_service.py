@@ -9,10 +9,13 @@ relations a change can reach, judges who may move what, and writes the moves.
   in id order), plans again and refuses with 409 ``plan_changed`` when the
   result's ``plan_token`` differs from the one the caller was shown, so what
   is applied is exactly what was previewed. Each move is one
-  ``IssueService.update_with_journal`` call by the actor, with a history note
-  naming the predecessor, so journal, workflow field rules, webhooks and live
-  events behave as for any edit; notifications are written once per
-  recipient for the whole cascade (``notification_writer.batched``).
+  ``IssueService.update_with_journal`` call by the actor, so journal,
+  workflow field rules, webhooks and live events behave as for any edit;
+  notifications are written once per recipient for the whole cascade
+  (``notification_writer.batched``). Why a follower moved is a ``schedule``
+  history detail holding the predecessor's (or parent's) key, never note
+  text: each reader is shown that key only when they may see the issue
+  (``ActivityLookups.schedule_ref``), else a line without it.
 * :meth:`SchedulingService.conflicts` lists the ``precedes`` constraints the
   current dates of some issues break.
 
@@ -34,6 +37,7 @@ loaded relation's id, ends and delay.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 from collections.abc import Iterable, Sequence
@@ -41,11 +45,14 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from sqlalchemy import or_, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
+from specivo.models.journal import SCHEDULE_DETAIL, Journal, JournalDetail
 from specivo.models.lookups import IssueStatus, StatusCategory
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
@@ -210,7 +217,15 @@ class _Loaded:
             ),
             "relations": sorted([r.id, r.issue_from_id, r.issue_to_id, r.delay] for r in self.relations.values()),
         }
-        return hashlib.sha256(json.dumps(doc, separators=(",", ":")).encode()).hexdigest()
+        # Keyed, so a token says nothing about the hidden issues it covers.
+        key = hmac.new(get_settings().secret_key.encode(), b"specivo-schedule-plan", hashlib.sha256).digest()
+        return hmac.new(key, json.dumps(doc, separators=(",", ":")).encode(), hashlib.sha256).hexdigest()
+
+
+def _too_large() -> SchedulingError:
+    return SchedulingError(
+        CODE_TOO_LARGE, _("This change would move too many issues at once."), {"max_moves": MAX_MOVES}
+    )
 
 
 def _iso(value: date | None) -> str | None:
@@ -233,16 +248,18 @@ async def _fetch(session: AsyncSession, loaded: _Loaded, ids: Iterable[int]) -> 
         if category in _CLOSED_CATEGORIES:
             loaded.closed.add(issue.id)
     if len(loaded.issues) > MAX_LOADED:
-        raise PlanningError(CODE_TOO_LARGE)
+        raise _too_large()
 
 
 async def _expand(session: AsyncSession, loaded: _Loaded, batch: set[int]) -> set[int]:
     """Load what *batch* touches; return the issues to expand next (successors, parents, children)."""
     rows = await session.execute(
-        select(IssueRelation).where(
+        select(IssueRelation)
+        .where(
             IssueRelation.relation_type == PRECEDES,
             or_(IssueRelation.issue_from_id.in_(batch), IssueRelation.issue_to_id.in_(batch)),
         )
+        .execution_options(populate_existing=True)
     )
     successors: set[int] = set()
     predecessors: set[int] = set()
@@ -270,11 +287,26 @@ async def load_graph(session: AsyncSession, seed_ids: Iterable[int]) -> _Loaded:
     return loaded
 
 
-async def _lock(session: AsyncSession, ids: Iterable[int]) -> None:
-    """Lock the rows of *ids* ``FOR UPDATE``, in id order, so overlapping cascades queue and never deadlock."""
+async def _lock(session: AsyncSession, ids: Iterable[int], *, wait: bool) -> None:
+    """Lock the rows of *ids* ``FOR UPDATE`` in id order, so overlapping cascades queue instead of deadlocking.
+
+    Only the first round may wait. Rows found later can have lower ids than
+    rows already held, which breaks the global order; they are taken with
+    ``NOWAIT`` in a savepoint, and a row another cascade holds makes the
+    plan ``plan_changed`` (preview again) instead of risking a deadlock.
+    """
     wanted = sorted(set(ids))
-    if wanted:
-        await session.execute(select(Issue.id).where(Issue.id.in_(wanted)).order_by(Issue.id).with_for_update())
+    if not wanted:
+        return
+    stmt = select(Issue.id).where(Issue.id.in_(wanted)).order_by(Issue.id)
+    if wait:
+        await session.execute(stmt.with_for_update())
+        return
+    try:
+        async with session.begin_nested():
+            await session.execute(stmt.with_for_update(nowait=True))
+    except DBAPIError as exc:
+        raise PlanChangedError() from exc
 
 
 # ---------------------------------------------------------------------------
@@ -394,7 +426,7 @@ class SchedulingService:
         plan = await self._plan(access, loaded, changes, mode)
         if plan.plan_token != plan_token:
             raise PlanChangedError()
-        await self._write(session, access, plan, loaded)
+        await self._write(session, access, plan, loaded, [c.issue_id for c in changes])
         return plan
 
     async def cascade_new_relation(self, session: AsyncSession, actor: User, predecessor: Issue) -> Plan:
@@ -403,15 +435,16 @@ class SchedulingService:
         The relation is already flushed. All or nothing like :meth:`apply`,
         but a cascade the actor may not fully write moves nothing (the
         relation stays, the broken constraint shows as a conflict) instead
-        of refusing the relation. A cycle through parents and children is
-        raised (``SchedulingError``), so the relation is refused.
+        of refusing the relation. A cycle through parents and children, or
+        a cascade over the cap, is raised (``SchedulingError``), so the
+        relation is refused.
         """
         changes = [Change(predecessor.id)]
         access = await _Access(session, actor).start()
         loaded = await self._load_locked(session, [predecessor.id])
         plan = await self._plan(access, loaded, changes, Mode.PUSH)
         if plan.moves and plan.applicable:
-            await self._write(session, access, plan, loaded)
+            await self._write(session, access, plan, loaded, [predecessor.id])
         return plan
 
     async def conflicts(self, session: AsyncSession, actor: User, issue_ids: Iterable[int]) -> list[ScheduleConflict]:
@@ -462,7 +495,7 @@ class SchedulingService:
             new = loaded.issues.keys() - locked
             if not new:
                 return loaded
-            await _lock(session, new)
+            await _lock(session, new, wait=not locked)
             locked |= new
         raise PlanChangedError()
 
@@ -539,9 +572,7 @@ class SchedulingService:
     @staticmethod
     async def _planning_error(access: _Access, loaded: _Loaded, exc: PlanningError) -> SchedulingError:
         if exc.code == CODE_TOO_LARGE:
-            return SchedulingError(
-                CODE_TOO_LARGE, _("This change would move too many issues at once."), {"max_moves": MAX_MOVES}
-            )
+            return _too_large()
         shown: list[str] = []
         hidden = 0
         for issue_id in exc.issue_ids:
@@ -559,7 +590,9 @@ class SchedulingService:
     # Writing
     # ------------------------------------------------------------------
 
-    async def _write(self, session: AsyncSession, access: _Access, plan: Plan, loaded: _Loaded) -> None:
+    async def _write(
+        self, session: AsyncSession, access: _Access, plan: Plan, loaded: _Loaded, requested: Sequence[int]
+    ) -> None:
         """Write every move of *plan* through ``update_with_journal``, in one savepoint, or refuse it all."""
         if not plan.applicable:
             await self._audit_refusal(session, access, plan)
@@ -574,8 +607,14 @@ class SchedulingService:
             for move in plan.moves:
                 issue = loaded.issues[move.issue_id]
                 data = IssueUpdate(start_date=move.new_start, due_date=move.new_due, lock_version=issue.lock_version)
-                await issues.update_with_journal(session, issue, data, access.actor, notes=_note(move, plan, many))
-        await self._audit_applied(session, access, plan)
+                _, journal = await issues.update_with_journal(
+                    session, issue, data, access.actor, notes=_note(move, plan, many)
+                )
+                detail = _reason_detail(journal, move)
+                if detail is not None:
+                    session.add(detail)
+            await session.flush()
+        await self._audit_applied(session, access, plan, requested)
 
     @staticmethod
     async def _audit_refusal(session: AsyncSession, access: _Access, plan: Plan) -> None:
@@ -594,14 +633,14 @@ class SchedulingService:
             )
 
     @staticmethod
-    async def _audit_applied(session: AsyncSession, access: _Access, plan: Plan) -> None:
+    async def _audit_applied(session: AsyncSession, access: _Access, plan: Plan, requested: Sequence[int]) -> None:
         from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
         principal = acting_principal.principal_for(access.actor.id)
         details: dict = {
             "mode": str(plan.mode),
             "moved": len(plan.moves),
-            "requested": [m.issue_id for m in plan.moves if m.because == BECAUSE_REQUESTED],
+            "requested": sorted(requested),
         }
         if principal is not None and principal.acts_for_someone_else:
             details["on_behalf_of"] = principal.on_behalf_of_id
@@ -620,13 +659,20 @@ class SchedulingService:
 
 
 def _note(move: PlannedMove, plan: Plan, many: bool) -> str | None:
-    """The history note of one move: what it follows; the requested issue says how many moved with it."""
-    if move.because == BECAUSE_FOLLOWS and move.because_ref:
-        if move.delay:
-            return f"Rescheduled: follows {move.because_ref} (delay {move.delay} days)."
-        return f"Rescheduled: follows {move.because_ref}."
-    if move.because == BECAUSE_PARENT and move.because_ref:
-        return f"Rescheduled with its parent {move.because_ref}."
-    if many:
+    """The history note of the requested issue when others moved with it; a follower's reason is a detail."""
+    if move.because == BECAUSE_REQUESTED and many:
         return f"Rescheduled, with {len(plan.moves) - 1} following issues."
     return None
+
+
+def _reason_detail(journal: Journal | None, move: PlannedMove) -> JournalDetail | None:
+    """Why a follower moved, as a history detail: the key is shown per reader, never baked into the note."""
+    if journal is None or move.because not in (BECAUSE_FOLLOWS, BECAUSE_PARENT):
+        return None
+    return JournalDetail(
+        journal_id=journal.id,
+        property=SCHEDULE_DETAIL,
+        prop_key="parent" if move.because == BECAUSE_PARENT else "follows",
+        old_value=str(move.delay) if move.delay else None,
+        new_value=move.because_ref,
+    )

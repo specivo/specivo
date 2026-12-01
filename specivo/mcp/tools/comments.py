@@ -9,7 +9,7 @@ from specivo.core.exceptions import ValidationError
 from specivo.mcp.client_context import mcp_api_key_id_var
 from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _one_line, _require_permission
 from specivo.models.attachment import Attachment
-from specivo.models.journal import ATTACHMENT_DETAIL, SPRINT_DETAIL, JournalDetail
+from specivo.models.journal import ATTACHMENT_DETAIL, SCHEDULE_DETAIL, SPRINT_DETAIL, JournalDetail
 from specivo.models.user import User
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps
 from specivo.services.attachment_service import AttachmentService
@@ -121,13 +121,32 @@ def _size(num_bytes: int) -> str:
     return f"{num_bytes / (1024 * 1024):.1f} MB"
 
 
+def _schedule_line(detail: JournalDetail, names: ActivityLookups) -> str:
+    """A move of a scheduling cascade: what it followed, by key only when the user may see that issue."""
+    ref = names.schedule_ref(detail, anonymous=False)
+    if detail.prop_key == "parent":
+        return f"rescheduled with its parent {ref}" if ref else "rescheduled with its parent issue"
+    days = detail.old_value or ""
+    delay = f" (delay {days} day{'' if days in ('1', '-1') else 's'})" if days else ""
+    return f"rescheduled: follows {ref}{delay}" if ref else f"rescheduled: follows a preceding issue{delay}"
+
+
+def _sprint_line(detail: JournalDetail, names: ActivityLookups) -> str:
+    return f"sprint {names.sprint_name(detail)} (id {detail.old_value}) {detail.prop_key}"
+
+
+#: Changes that are no field change, by ``JournalDetail.property``.
+_SPECIAL_LINES = {SPRINT_DETAIL: _sprint_line, SCHEDULE_DETAIL: _schedule_line}
+
+
 def _change_line(detail: JournalDetail, names: ActivityLookups) -> str:
     """One field change as text: a value naming a record shows its name and id, when the user may see it."""
     if detail.property == "relation":
         verb = "added" if detail.new_value and not detail.old_value else "removed"
         return f"relation {detail.prop_key} {verb}: {detail.new_value or detail.old_value}"
-    if detail.property == SPRINT_DETAIL:
-        return f"sprint {names.sprint_name(detail)} (id {detail.old_value}) {detail.prop_key}"
+    special = _SPECIAL_LINES.get(detail.property)
+    if special is not None:
+        return special(detail, names)
     if detail.property == ATTACHMENT_DETAIL:
         removed = detail.old_value is not None and detail.new_value is None
         name = names.attachment_name(detail)

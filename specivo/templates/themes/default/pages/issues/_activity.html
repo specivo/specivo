@@ -61,6 +61,18 @@
         <span class="sp-journal-sprint" data-sprint-event="{{ d.prop_key }}">
         {% if d.prop_key == 'completed' %}{% trans sprint=sprint_label %}Sprint %(sprint)s completed{% endtrans %}{% else %}{% trans sprint=sprint_label %}Sprint %(sprint)s started{% endtrans %}{% endif %}
         </span>
+        {% elif d.property == 'schedule' %}
+        {# A scheduling cascade move: the issue it followed is named only when this reader may see it
+           (ActivityLookups.schedule_ref); otherwise the line stays, without the key. #}
+        {% set sched_ref = names.schedule_ref(d, anonymous=anonymous) if names is not none else none %}
+        <span class="sp-journal-schedule" data-schedule-reason="{{ d.prop_key }}">
+        {% if d.prop_key == 'parent' %}
+        {% if sched_ref %}{% trans %}Rescheduled with its parent{% endtrans %} <a href="{{ base }}/issue/{{ sched_ref }}/" style="color:var(--sp-accent);">{{ sched_ref }}</a>{% else %}{% trans %}Rescheduled with its parent issue{% endtrans %}{% endif %}
+        {% else %}
+        {% if sched_ref %}{% trans %}Rescheduled: follows{% endtrans %} <a href="{{ base }}/issue/{{ sched_ref }}/" style="color:var(--sp-accent);">{{ sched_ref }}</a>{% else %}{% trans %}Rescheduled: follows a preceding issue{% endtrans %}{% endif %}
+        {% if d.old_value %}{% trans num=d.old_value|int %}(delay %(num)s day){% pluralize %}(delay %(num)s days){% endtrans %}{% endif %}
+        {% endif %}
+        </span>
         {% elif d.property == 'relation' %}
         {% if d.new_value and not d.old_value %}
         {% trans %}Added{% endtrans %} <strong>{{ d.prop_key }}</strong> {% trans %}relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.new_value }}/" style="color:var(--sp-accent);">{{ d.new_value }}</a>
