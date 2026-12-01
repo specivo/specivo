@@ -147,6 +147,10 @@ class Permission(StrEnum):
     VIEW_WIKI = "view_wiki"
     MANAGE_WIKI = "manage_wiki"
     DELETE_WIKI_PAGES = "delete_wiki_pages"
+    # --- Meetings ---
+    VIEW_MEETINGS = "view_meetings"
+    MANAGE_MEETINGS = "manage_meetings"
+    DELETE_MEETINGS = "delete_meetings"
     # --- Time tracking ---
     VIEW_TIME_ENTRIES = "view_time_entries"
     LOG_TIME = "log_time"

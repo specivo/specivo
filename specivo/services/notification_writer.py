@@ -111,6 +111,7 @@ REASON_RANK: dict[str, int] = {
             NotificationReason.REPLY,
             NotificationReason.ASSIGNED,
             NotificationReason.AUTHOR,
+            NotificationReason.PARTICIPANT,
             NotificationReason.WATCHING,
         )
     )
@@ -146,7 +147,7 @@ class RowSpec:
     kind: str
     reason: str
     project_id: int
-    issue_id: int
+    issue_id: int | None
     journal_id: int | None
     actor_id: int | None
     at: datetime
@@ -155,10 +156,12 @@ class RowSpec:
     done: bool = False
     #: Updates of a batch (:func:`batched`) this row stands for, when more than one.
     cascade_issues: int | None = None
+    #: The meeting of a ``meeting`` row (``issue_id`` is then None).
+    meeting_id: int | None = None
 
     @property
     def group_key(self) -> str:
-        return group_key(self.kind, self.issue_id)
+        return group_key(self.kind, self.issue_id, self.meeting_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +365,11 @@ def _row_for(
     )
 
 
+async def store(session: AsyncSession, rows: Sequence[RowSpec]) -> None:
+    """Write *rows* built outside the issue rules (meeting notifications), exactly as an event's rows are."""
+    await _store(session, rows)
+
+
 async def _store(session: AsyncSession, rows: Sequence[RowSpec]) -> None:
     """Write *rows*, announce them on each recipient's topic and hand the mail that is due now."""
     if not rows:
@@ -563,6 +571,7 @@ async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[Wr
             "reason": row.reason,
             "project_id": row.project_id,
             "issue_id": row.issue_id,
+            "meeting_id": row.meeting_id,
             "journal_id": row.journal_id,
             "actor_id": row.actor_id,
             "group_key": row.group_key,

@@ -1,0 +1,231 @@
+"""Meetings API: list, create, read, update and delete meetings, replace participants, attach links.
+
+All routes are under ``/projects/{key}/meetings/`` and address a meeting by
+its number. With the meetings module off, or without ``view_meetings``, every
+route answers 404; a meeting the caller may not open is 404 too and is left
+out of lists and counts. Writes need ``manage_meetings`` (deleting:
+``delete_meetings``) and answer 403 without it. See
+``specivo.services.meeting_access`` and ``meeting_visibility``.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
+from specivo.core.database import DB_SESSION
+from specivo.core.exceptions import ValidationError
+from specivo.core.i18n import gettext as _
+from specivo.core.security import get_current_user
+from specivo.models.meeting import Meeting
+from specivo.models.project import Project
+from specivo.models.user import User
+from specivo.schemas.common import PaginatedResponse
+from specivo.schemas.meeting import (
+    MeetingCreate,
+    MeetingLinkCreate,
+    MeetingLinkOut,
+    MeetingOut,
+    MeetingStatus,
+    MeetingUpdate,
+    ParticipantsReplace,
+)
+from specivo.services.meeting_access import meeting_not_found, require_access
+from specivo.services.meeting_link_service import MeetingLinkService
+from specivo.services.meeting_service import MeetingFilters, MeetingService
+from specivo.services.permission_service import Permission
+from specivo.services.project_service import ProjectService
+
+router = APIRouter(tags=["meetings"])
+_projects = ProjectService()
+_meetings = MeetingService()
+_links = MeetingLinkService()
+
+_BASE = "/projects/{project_key}/meetings"
+
+
+async def _project(db: AsyncSession, project_key: str, user: User) -> Project:
+    """The project, if the caller may reach it (404 otherwise)."""
+    project = await _projects.get_by_key(db, project_key.upper())
+    await _projects.require_project_access(db, project, user)
+    return project
+
+
+async def _meeting(
+    db: AsyncSession, project_key: str, number: int, user: User, permission: Permission, request: Request
+) -> tuple[Project, Meeting]:
+    """The meeting the caller may open, after the module and the view check; then *permission* (403)."""
+    project = await _project(db, project_key, user)
+    await require_access(db, user, project, request=request)
+    meeting = await _meetings.get_for_reader(db, project, number, user)
+    if permission is not Permission.VIEW_MEETINGS:
+        await require_access(db, user, project, permission, request=request)
+    return project, meeting
+
+
+def _when(value: str | None, field: str) -> datetime | date | None:
+    """A day (``2026-12-03``) or an instant (ISO 8601, with or without an offset)."""
+    if value is None or not value.strip():
+        return None
+    value = value.strip()
+    try:
+        return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValidationError(_("Give a date (YYYY-MM-DD) or a date and time (ISO 8601)"), field=field) from exc
+
+
+async def _one_out(db: AsyncSession, project: Project, meeting: Meeting, user: User) -> MeetingOut:
+    out = (await _meetings.to_out(db, project, [meeting], user))[0]
+    out.links = await _links.list_for_reader(db, meeting, user)
+    return out
+
+
+def _list_filters(
+    date_from: str | None = Query(None, alias="from", max_length=40, description="A day or an instant"),
+    date_to: str | None = Query(None, alias="to", max_length=40, description="A day (inclusive) or an instant"),
+    meeting_status: MeetingStatus | None = Query(None, alias="status"),
+    participant: int | None = Query(None, gt=0, description="A user id: meetings they take part in"),
+    order: str = Query("desc", pattern="^(asc|desc)$"),
+) -> MeetingFilters:
+    """The list filters; a day counts in the caller's time zone, ``to`` as a day includes that day."""
+    return MeetingFilters(
+        date_from=_when(date_from, "from"),
+        date_to=_when(date_to, "to"),
+        status=meeting_status,
+        participant_id=participant,
+        ascending=order == "asc",
+    )
+
+
+@router.get(f"{_BASE}/", response_model=PaginatedResponse[MeetingOut])
+async def list_meetings(
+    project_key: str,
+    request: Request,
+    filters: MeetingFilters = Depends(_list_filters),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PaginatedResponse[MeetingOut]:
+    """The project's meetings the caller may open, newest first; days are in the caller's time zone."""
+    project = await _project(db, project_key, current_user)
+    await require_access(db, current_user, project, request=request)
+    meetings, total = await _meetings.list_for_reader(db, project, current_user, filters, offset, limit)
+    items = await _meetings.to_out(db, project, meetings, current_user)
+    return PaginatedResponse[MeetingOut](total_count=total, offset=offset, limit=limit, items=items)
+
+
+@router.post(f"{_BASE}/", response_model=MeetingOut, status_code=status.HTTP_201_CREATED)
+async def create_meeting(
+    project_key: str,
+    data: MeetingCreate,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> MeetingOut:
+    project = await _project(db, project_key, current_user)
+    await require_access(db, current_user, project, Permission.MANAGE_MEETINGS, request=request)
+    meeting = await _meetings.create(db, project, data, current_user)
+    await db.refresh(meeting)
+    return await _one_out(db, project, meeting, current_user)
+
+
+@router.get(f"{_BASE}/{{number}}/", response_model=MeetingOut)
+async def get_meeting(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> MeetingOut:
+    project, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
+    return await _one_out(db, project, meeting, current_user)
+
+
+@router.patch(f"{_BASE}/{{number}}/", response_model=MeetingOut)
+async def update_meeting(
+    project_key: str,
+    number: int,
+    data: MeetingUpdate,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> MeetingOut:
+    project, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    meeting = await _meetings.update(db, meeting, data, current_user)
+    await db.refresh(meeting)
+    return await _one_out(db, project, meeting, current_user)
+
+
+@router.delete(f"{_BASE}/{{number}}/", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_meeting(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.DELETE_MEETINGS, request)
+    await _meetings.delete(db, meeting, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put(f"{_BASE}/{{number}}/participants/", response_model=MeetingOut)
+async def replace_participants(
+    project_key: str,
+    number: int,
+    data: ParticipantsReplace,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> MeetingOut:
+    project, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    await _meetings.replace_participants(db, meeting, data.participants, current_user)
+    await db.refresh(meeting)
+    return await _one_out(db, project, meeting, current_user)
+
+
+@router.get(f"{_BASE}/{{number}}/links/", response_model=list[MeetingLinkOut])
+async def list_links(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> list[MeetingLinkOut]:
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
+    return await _links.list_for_reader(db, meeting, current_user)
+
+
+@router.post(f"{_BASE}/{{number}}/links/", response_model=MeetingLinkOut, status_code=status.HTTP_201_CREATED)
+async def add_link(
+    project_key: str,
+    number: int,
+    data: MeetingLinkCreate,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> MeetingLinkOut:
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    link = await _links.add(db, meeting, data.target, current_user)
+    for out in await _links.list_for_reader(db, meeting, current_user):
+        if out.id == link.id:
+            return out
+    raise meeting_not_found()  # pragma: no cover - the caller saw the target a moment ago
+
+
+@router.delete(f"{_BASE}/{{number}}/links/{{link_id}}/", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_link(
+    project_key: str,
+    number: int,
+    link_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    await _links.remove(db, meeting, link_id, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

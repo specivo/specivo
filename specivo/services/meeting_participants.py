@@ -1,0 +1,234 @@
+"""The participants of a meeting: resolving what a request names, replacing the list, and reading it back.
+
+A request names a participant as a user (by id), an external participant of
+the project (by id) or a person by name (an external participant, found
+ignoring case or created). A user must be active and one the actor may list
+(``visible_users_clause``); any other id is refused with the same 422, so
+the list cannot be used to probe for accounts. Naming one person twice keeps
+the first entry.
+
+Replacing keeps the rows of people who stay (their role may change), deletes
+the others and inserts the new ones with the actor's provenance. Rows outlive
+the user's membership: being a participant grants nothing without
+``view_meetings`` in the project (``meeting_visibility``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import cast
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.exceptions import ValidationError
+from specivo.core.i18n import gettext as _
+from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
+from specivo.models.user import User
+from specivo.schemas.meeting import (
+    ExternalParticipantOut,
+    ParticipantIn,
+    ParticipantOut,
+    ParticipantRole,
+    ParticipantUserOut,
+)
+from specivo.services import acting_principal
+from specivo.services.external_participant_service import ExternalParticipantService
+from specivo.services.permission_service import visible_users_clause
+from specivo.services.provenance import stamp
+
+_externals = ExternalParticipantService()
+
+#: ``("user", id)`` or ``("external", id)``: one person of a meeting.
+PersonKey = tuple[str, int]
+
+
+@dataclass(frozen=True, slots=True)
+class Wanted:
+    """One resolved participant of a request."""
+
+    key: PersonKey
+    role: str
+
+
+@dataclass(frozen=True, slots=True)
+class Replaced:
+    """What replacing the list changed: the user ids added and removed."""
+
+    added_user_ids: tuple[int, ...]
+    removed_user_ids: tuple[int, ...]
+    changed: bool
+
+    @classmethod
+    def of(
+        cls, gone: Sequence[MeetingParticipant], new: Sequence[Wanted], recast: Sequence[tuple[MeetingParticipant, str]]
+    ) -> Replaced:
+        return cls(
+            added_user_ids=tuple(item.key[1] for item in new if item.key[0] == "user"),
+            removed_user_ids=tuple(row.user_id for row in gone if row.user_id is not None),
+            changed=bool(gone or new or recast),
+        )
+
+
+def _unknown(kind: str) -> ValidationError:
+    if kind == "user":
+        return ValidationError(_("Unknown user in the participants"), field="participants")
+    return ValidationError(_("Unknown external participant in the participants"), field="participants")
+
+
+async def _usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set[int]:
+    """The ids among *ids* of active real users *actor* may list."""
+    if not ids:
+        return set()
+    stmt = select(User.id).where(User.id.in_(ids), User.status == "active", User.is_anonymous.is_(False))
+    clause = await visible_users_clause(session, actor)
+    if clause is not None:
+        stmt = stmt.where(clause)
+    return set((await session.execute(stmt)).scalars())
+
+
+async def _viewers(session: AsyncSession, actor: User) -> list[User]:
+    """The actor, and the person an agent acts for: both must be able to list the people named."""
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return [actor]
+    person = await session.get(User, principal.on_behalf_of_id)
+    return [actor] if person is None else [actor, person]
+
+
+async def _check_ids(session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User) -> None:
+    """422 unless every user id is a usable user and every external id one of the project's."""
+    user_ids = {e.user_id for e in entries if e.user_id is not None}
+    for viewer in await _viewers(session, actor):
+        if user_ids - await _usable_users(session, viewer, user_ids):
+            raise _unknown("user")
+    external_ids = [e.external_participant_id for e in entries if e.external_participant_id is not None]
+    for viewer in await _viewers(session, actor):
+        if set(external_ids) - set(await _externals.by_ids(session, project_id, external_ids, viewer)):
+            raise _unknown("external")
+
+
+async def _key_for(session: AsyncSession, project_id: int, entry: ParticipantIn, actor: User) -> PersonKey:
+    if entry.user_id is not None:
+        return ("user", entry.user_id)
+    if entry.external_participant_id is not None:
+        return ("external", entry.external_participant_id)
+    viewers = await _viewers(session, actor)
+    row = await _externals.find_or_create(session, project_id, entry.external_name or "", actor, viewers)
+    return ("external", row.id)
+
+
+async def resolve(
+    session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User
+) -> list[Wanted]:
+    """The people *entries* name, in order, the first entry of each person kept; 422 for an unknown id."""
+    await _check_ids(session, project_id, entries, actor)
+    wanted: dict[PersonKey, Wanted] = {}
+    for entry in entries:
+        key = await _key_for(session, project_id, entry, actor)
+        wanted.setdefault(key, Wanted(key, entry.role))
+    return list(wanted.values())
+
+
+def _key_of(row: MeetingParticipant) -> PersonKey:
+    if row.user_id is not None:
+        return ("user", row.user_id)
+    return ("external", int(row.external_participant_id or 0))
+
+
+def _new_row(meeting: Meeting, item: Wanted, actor: User) -> MeetingParticipant:
+    kind, person_id = item.key
+    return MeetingParticipant(
+        meeting_id=meeting.id,
+        user_id=person_id if kind == "user" else None,
+        external_participant_id=person_id if kind == "external" else None,
+        role=item.role,
+        **stamp(actor).columns(),
+    )
+
+
+def _plan(
+    current: dict[PersonKey, MeetingParticipant], wanted: Sequence[Wanted]
+) -> tuple[list[MeetingParticipant], list[Wanted], list[tuple[MeetingParticipant, str]]]:
+    """The rows to delete, the people to add and the rows whose role changes."""
+    keep = {w.key for w in wanted}
+    gone = [row for key, row in current.items() if key not in keep]
+    new = [w for w in wanted if w.key not in current]
+    recast = [(current[w.key], w.role) for w in wanted if w.key in current and current[w.key].role != w.role]
+    return gone, new, recast
+
+
+async def replace(session: AsyncSession, meeting: Meeting, wanted: Sequence[Wanted], actor: User) -> Replaced:
+    """Make *wanted* the meeting's participants; see the module docstring."""
+    rows = await session.execute(select(MeetingParticipant).where(MeetingParticipant.meeting_id == meeting.id))
+    gone, new, recast = _plan({_key_of(row): row for row in rows.scalars()}, wanted)
+    if gone:
+        await session.execute(delete(MeetingParticipant).where(MeetingParticipant.id.in_([row.id for row in gone])))
+    session.add_all(_new_row(meeting, item, actor) for item in new)
+    for row, role in recast:
+        row.role = role
+    await session.flush()
+    return Replaced.of(gone, new, recast)
+
+
+async def user_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:
+    """The ids of the meeting's user participants."""
+    rows = await session.execute(
+        select(MeetingParticipant.user_id).where(
+            MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.user_id.is_not(None)
+        )
+    )
+    return [uid for uid in rows.scalars() if uid is not None]
+
+
+async def people_out(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, ParticipantUserOut]:
+    """How *reader* sees each of *user_ids*: named when they may list the user, else "Someone" without an id."""
+    if not user_ids:
+        return {}
+    stmt = select(User).where(User.id.in_(user_ids))
+    clause = await visible_users_clause(session, reader)
+    listed = {u.id: u for u in (await session.execute(stmt.where(clause) if clause is not None else stmt)).scalars()}
+    someone = _("Someone")
+    return {
+        uid: (
+            ParticipantUserOut(id=uid, login=listed[uid].login, name=listed[uid].display_name or listed[uid].login)
+            if uid in listed
+            else ParticipantUserOut(id=None, login=None, name=someone)
+        )
+        for uid in user_ids
+    }
+
+
+async def participants_out(
+    session: AsyncSession, reader: User, meeting_ids: Sequence[int], extra_user_ids: set[int] | None = None
+) -> tuple[dict[int, list[ParticipantOut]], dict[int, ParticipantUserOut]]:
+    """The participants of each meeting as *reader* sees them, and the people of *extra_user_ids* (authors).
+
+    A constant number of queries for any number of meetings.
+    """
+    if not meeting_ids:
+        return {}, await people_out(session, reader, extra_user_ids or set())
+    rows = list(
+        (
+            await session.execute(
+                select(MeetingParticipant, ExternalParticipant)
+                .outerjoin(ExternalParticipant, ExternalParticipant.id == MeetingParticipant.external_participant_id)
+                .where(MeetingParticipant.meeting_id.in_(set(meeting_ids)))
+                .order_by(MeetingParticipant.meeting_id, MeetingParticipant.id)
+            )
+        ).all()
+    )
+    user_ids = {row.user_id for row, _ext in rows if row.user_id is not None} | (extra_user_ids or set())
+    people = await people_out(session, reader, user_ids)
+    out: dict[int, list[ParticipantOut]] = {mid: [] for mid in meeting_ids}
+    for row, external in rows:
+        out[row.meeting_id].append(
+            ParticipantOut(
+                id=row.id,
+                role=cast("ParticipantRole", row.role),
+                user=people.get(row.user_id) if row.user_id is not None else None,
+                external=ExternalParticipantOut.model_validate(external) if external is not None else None,
+            )
+        )
+    return out, people

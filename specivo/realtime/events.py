@@ -181,7 +181,7 @@ class LiveEvent:
 
     def entity_id(self) -> Any:
         """The id the hub's duplicate check uses next to type and topic."""
-        for key in ("issue_id", "project_id", "notification_id"):
+        for key in ("issue_id", "meeting_id", "project_id", "notification_id"):
             if key in self.payload:
                 return self.payload[key]
         return None

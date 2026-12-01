@@ -61,7 +61,7 @@ class PermissionGroup:
     """A heading in the role editor.
 
     ``module`` names the project module the group's permissions depend on
-    (``issue_tracking``, ``wiki``, ``time_tracking``), or None when they apply
+    (``issue_tracking``, ``wiki``, ``time_tracking``, ``meetings``), or None when they apply
     whatever modules a project has enabled.
     """
 
@@ -152,6 +152,27 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 _l("Create, edit, move and tag wiki pages and their attachments."),
             ),
             PermissionInfo(P.DELETE_WIKI_PAGES, _l("Delete wiki pages"), _l("Delete wiki pages.")),
+        ),
+    ),
+    PermissionGroup(
+        key="meetings",
+        label=_l("Meetings"),
+        module="meetings",
+        permissions=(
+            PermissionInfo(
+                P.VIEW_MEETINGS,
+                _l("View meetings"),
+                _l(
+                    "Open the project's meetings. A meeting visible to its participants only stays hidden "
+                    "from everyone but its participants, its author and administrators."
+                ),
+            ),
+            PermissionInfo(
+                P.MANAGE_MEETINGS,
+                _l("Create and edit meetings"),
+                _l("Create and edit meetings, their participants and what they are attached to."),
+            ),
+            PermissionInfo(P.DELETE_MEETINGS, _l("Delete meetings"), _l("Delete meetings permanently.")),
         ),
     ),
     PermissionGroup(
@@ -283,6 +304,8 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.MANAGE_RECURRING_TASKS: frozenset({P.ADD_ISSUES}),
         P.MANAGE_WIKI: frozenset({P.VIEW_WIKI}),
         P.DELETE_WIKI_PAGES: frozenset({P.MANAGE_WIKI}),
+        P.MANAGE_MEETINGS: frozenset({P.VIEW_MEETINGS}),
+        P.DELETE_MEETINGS: frozenset({P.MANAGE_MEETINGS}),
         # Logging time one cannot read back is the trap migration 0036 fixed.
         P.LOG_TIME: frozenset({P.VIEW_TIME_ENTRIES}),
         P.MANAGE_TIME_ENTRIES: frozenset({P.VIEW_TIME_ENTRIES}),
@@ -295,7 +318,8 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
 #: a permission added later stays out until someone adds it here on purpose.
 #: Rule of thumb: no Full access, no project or member management, no delete,
 #: nothing that edits other people's data and nothing that exposes private
-#: content to every signed-in user.
+#: content to every signed-in user. Meetings stay out: what is said in a
+#: meeting is for the project's members.
 NON_MEMBER_ALLOWED: frozenset[Permission] = frozenset(
     {
         P.VIEW_ISSUES,

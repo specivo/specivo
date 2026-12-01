@@ -15,7 +15,18 @@ Function                    Called from
 :func:`issue_moved`         ``IssueService.move``
 :func:`issue_history_added` ``JournalService`` when it records a relation or a
                             file in the history (live event only)
+:func:`meeting_created`     ``MeetingService.create``
+:func:`meeting_updated`     ``MeetingService.update``,
+                            ``MeetingService.replace_participants``
+:func:`meeting_deleted`     ``MeetingService.delete``, before the delete
 ==========================  ===================================================
+
+Meetings have no webhooks yet. Their notifications go to user participants
+(:mod:`specivo.services.meeting_notifications`), and their live events,
+carrying ids only, to the user topics of the meeting's readers
+(``meeting_visibility.reader_ids``) before and after the change: the project
+topic's grant is ``view_issues``, which says nothing about who may open a
+meeting.
 
 Each issue function does three things, in this order:
 
@@ -52,9 +63,10 @@ from sqlalchemy.orm import Session
 
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
+from specivo.models.meeting import Meeting
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
-from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_topic
+from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_topic, user_topic
 from specivo.realtime.publisher import publish
 from specivo.services import webhook_events
 from specivo.services.webhook_events import SUPPRESS_KEY
@@ -357,6 +369,82 @@ async def issue_history_added(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Meetings
+# ---------------------------------------------------------------------------
+
+
+async def meeting_created(session: AsyncSession, meeting: Meeting, actor: User | None) -> None:
+    """``meeting.created`` to the meeting's readers; a notification to each user participant."""
+    if is_suppressed(session):
+        return
+    from specivo.services import meeting_notifications, meeting_participants
+    from specivo.services.meeting_visibility import reader_ids
+
+    readers = await reader_ids(session, meeting)
+    participants = await meeting_participants.user_ids_of(session, meeting.id)
+    await meeting_notifications.notify(session, meeting, actor, {uid: [] for uid in participants}, readers)
+    _publish_meeting(session, MessageType.MEETING_CREATED, meeting, actor, readers)
+
+
+async def meeting_updated(
+    session: AsyncSession,
+    meeting: Meeting,
+    actor: User | None,
+    fields: Sequence[str],
+    readers_before: Iterable[int],
+    added_user_ids: Iterable[int] = (),
+) -> None:
+    """``meeting.updated`` to the readers before and after; a notification to each user participant.
+
+    *fields* are the names of what changed (``participants`` for the list);
+    the people in *added_user_ids* get the "added you" row instead.
+    """
+    if is_suppressed(session):
+        return
+    from specivo.services import meeting_notifications, meeting_participants
+    from specivo.services.meeting_visibility import reader_ids
+
+    readers = await reader_ids(session, meeting)
+    added = set(added_user_ids)
+    changes = meeting_notifications.changes_for(fields)
+    participants = await meeting_participants.user_ids_of(session, meeting.id)
+    by_user = {uid: [] if uid in added else changes for uid in participants}
+    await meeting_notifications.notify(session, meeting, actor, by_user, readers)
+    _publish_meeting(
+        session, MessageType.MEETING_UPDATED, meeting, actor, readers | set(readers_before), changed=list(fields)
+    )
+
+
+async def meeting_deleted(session: AsyncSession, meeting: Meeting, actor: User | None, readers: Iterable[int]) -> None:
+    """``meeting.deleted`` to the readers it had (taken before the delete)."""
+    if is_suppressed(session):
+        return
+    _publish_meeting(session, MessageType.MEETING_DELETED, meeting, actor, set(readers))
+
+
+def _publish_meeting(
+    session: AsyncSession,
+    kind: MessageType,
+    meeting: Meeting,
+    actor: User | None,
+    readers: set[int],
+    *,
+    changed: list[str] | None = None,
+) -> None:
+    if not readers:
+        return
+    payload: dict[str, Any] = {
+        "meeting_id": meeting.id,
+        "project_id": meeting.project_id,
+        "number": meeting.number,
+        "actor_id": _actor_id(actor),
+    }
+    if changed is not None:
+        payload["changed"] = changed
+    publish(session, LiveEvent(kind, topics=tuple(user_topic(uid) for uid in sorted(readers)), payload=payload))
 
 
 def changed_fields(changes: Sequence[Change]) -> list[str]:

@@ -56,7 +56,7 @@ _UPDATABLE_STATUSES = frozenset({1, 5})
 _PROJECT_STATUS_ARCHIVED = 9
 
 # Default modules enabled for every new project
-_DEFAULT_MODULES = ("issue_tracking", "wiki", "time_tracking")
+_DEFAULT_MODULES = ("issue_tracking", "wiki", "time_tracking", "meetings")
 
 PrincipalKind = Literal["user", "group"]
 

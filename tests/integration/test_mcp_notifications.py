@@ -321,7 +321,7 @@ async def test_count_in_total_per_kind_and_per_project(db_session: AsyncSession,
 
     assert await _call(op="count") == (
         "Unread notifications: 3\n"
-        "By kind: mention 1, assignment 0, comment 2, status_change 0, issue_change 0, system 0"
+        "By kind: mention 1, assignment 0, comment 2, status_change 0, issue_change 0, meeting 0, system 0"
     )
     assert (await _call(op="count", project_key="MNTB")).startswith("Unread notifications in MNTB: 1\n")
 
