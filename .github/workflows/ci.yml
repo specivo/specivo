@@ -23,8 +23,10 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
@@ -44,8 +46,10 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - run: uv sync --all-extras
       # The stricter rules (complexity, bugbear, bandit, blind except, ...)
       # apply to new code; existing violations carry a noqa. See CONTRIBUTING.md.
@@ -59,6 +63,9 @@ jobs:
         run: uv run python scripts/check_static_rules.py
       - name: Type check (mypy)
         run: uv run mypy specivo/
+      # Every remote action in every workflow must be pinned by commit SHA.
+      - name: Pinned actions
+        run: sh scripts/check-action-pins.sh
       # Informational: lists the functions above complexity grade C and the
       # modules with a low maintainability index. It never fails the build.
       - name: Complexity report (radon)
@@ -77,7 +84,7 @@ jobs:
           } | tee complexity-report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload complexity report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: complexity-report
           path: complexity-report.md
@@ -124,15 +131,16 @@ jobs:
       # Bundle-serving tests fail instead of skipping when the build is missing.
       SPECIVO_REQUIRE_BUNDLES: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # diff-cover compares against the pull request's base branch.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - run: uv sync --all-extras
 
       # Bundles are not committed; build them before the web layer is tested.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
@@ -160,7 +168,7 @@ jobs:
 
       - name: Upload coverage artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report-${{ matrix.postgres }}
           path: coverage.xml
@@ -219,12 +227,14 @@ jobs:
       ALLOW_INSECURE_SECRET_KEY: "true"
       DEBUG: "true"
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - run: uv sync --all-extras
 
       # Bundles are not committed; the browser tests need them built.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
@@ -249,7 +259,7 @@ jobs:
 
       - name: Upload Playwright traces
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-traces-${{ matrix.postgres }}
           path: test-results/
@@ -260,7 +270,9 @@ jobs:
   compose-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build image
         run: docker build -t specivo/specivo:ci-smoke .
       # The default stack needs SECRET_KEY, POSTGRES_PASSWORD and VALKEY_PASSWORD in
@@ -288,7 +300,9 @@ jobs:
   compose-pg-upgrade:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build image
         run: docker build -t specivo/specivo:ci-smoke .
       - name: Upgrade PostgreSQL 18 to 19
@@ -306,7 +320,9 @@ jobs:
         postgres: [pg18, pg19]
     name: compose-external-db (${{ matrix.postgres }})
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build image
         run: docker build -t specivo/specivo:ci-smoke .
       - name: Specivo on an external PostgreSQL
