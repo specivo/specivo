@@ -91,7 +91,13 @@ OUT_DIR=$(dirname "$OUT_ABS")
 [ -d "$OUT_DIR" ] || die "no such directory for the bundle: $OUT_DIR"
 
 STAGE=$(mktemp -d) || die "cannot create a temporary directory"
-trap 'rm -rf "$STAGE"' EXIT
+TMP_OUT=
+cleanup() {
+    rm -rf "$STAGE"
+    [ -z "$TMP_OUT" ] || rm -f "$TMP_OUT"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 
 # Same layout that configure.py, the Makefile and docs/INSTALL.md expect.
 mkdir -p "$STAGE/nginx" "$STAGE/scripts" "$STAGE/docs" "$STAGE/sbom"
@@ -112,9 +118,14 @@ printf '%s\n' "$VERSION" > "$STAGE/VERSION"
 # owner. Extracting as root would then give the bundle root that mode and
 # leave every file owned by the builder's uid, so set both explicitly.
 chmod 0755 "$STAGE"
+# Write under a temporary name, so an interrupted run leaves no partial bundle.
+TMP_OUT="$OUT_ABS.tmp.$$"
 if tar --version 2> /dev/null | grep -q 'GNU tar'; then
-    tar -C "$STAGE" --owner=0 --group=0 --numeric-owner -czf "$OUT_ABS" .
+    tar -C "$STAGE" --owner=0 --group=0 --numeric-owner -czf "$TMP_OUT" .
 else
-    tar -C "$STAGE" --uid 0 --gid 0 -czf "$OUT_ABS" .
+    tar -C "$STAGE" --uid 0 --gid 0 -czf "$TMP_OUT" .
 fi
+mv "$TMP_OUT" "$OUT_ABS"
+TMP_OUT=""
+
 echo "Bundle written: $OUT_TARBALL"
