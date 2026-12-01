@@ -22,6 +22,7 @@ from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Inte
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
+from specivo.models.provenance import ProvenanceMixin, provenance_table_args
 
 KIND_FEATURE = "feature"
 KIND_EXTERNAL_SYSTEM = "external_system"
@@ -57,8 +58,14 @@ class EntityConcept(Base):
         return f"<EntityConcept {self.project_id}/{self.normalized!r} {self.kind}>"
 
 
-class ConceptMention(Base):
-    """Where a concept is mentioned: the source, the passage, its span and the model's confidence."""
+class ConceptMention(Base, ProvenanceMixin):
+    """Where a concept is mentioned: the source, the passage, its span and the model's confidence.
+
+    Provenance (``ProvenanceMixin``): extracted mentions have origin ``llm``
+    (the model in ``origin_detail``) and stay unconfirmed until a person
+    confirms them. ``rejected_at`` keeps a rejected mention, so the next run
+    does not bring it back.
+    """
 
     __tablename__ = "concept_mentions"
     __table_args__ = (
@@ -75,6 +82,7 @@ class ConceptMention(Base):
         ),
         Index("ix_concept_mentions_source_issue_id", "source_issue_id"),
         Index("ix_concept_mentions_source_wiki_page_id", "source_wiki_page_id"),
+        *provenance_table_args("concept_mentions"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -87,6 +95,7 @@ class ConceptMention(Base):
     span_start: Mapped[int] = mapped_column(Integer, nullable=False)
     span_end: Mapped[int] = mapped_column(Integer, nullable=False)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     @property

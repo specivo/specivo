@@ -56,7 +56,9 @@ async def create_relation(
     """Create a relation from the given issue to ``issue_to_key``.
 
     The caller must see both issues and hold ``manage_issue_relations`` in the
-    project of the issue named in the path, as the MCP tool requires.
+    project of the issue named in the path, as the MCP tool requires. A
+    service account working for a person is refused unless that person holds
+    it in the project of each issue.
     """
     issue_from = await _issue_service.get_by_display_key(db, issue_ref, user=current_user)
     if not await check_permission(current_user, issue_from.project_id, Permission.MANAGE_ISSUE_RELATIONS, db):

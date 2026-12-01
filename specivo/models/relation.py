@@ -4,9 +4,10 @@ from sqlalchemy import ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, TimestampMixin
+from specivo.models.provenance import ProvenanceMixin, provenance_table_args
 
 
-class IssueRelation(Base, TimestampMixin):
+class IssueRelation(Base, TimestampMixin, ProvenanceMixin):
     """A directed relation between two issues.
 
     Only 5 canonical relation_type values are stored in the database:
@@ -21,6 +22,10 @@ class IssueRelation(Base, TimestampMixin):
 
     ``delay`` is the number of days applied to ``precedes`` / ``follows``
     relations when scheduling successor start dates.
+
+    Provenance (``ProvenanceMixin``): who made the relation (``person`` or
+    ``agent``), or ``similarity`` (an accepted suggestion), ``import`` or
+    ``unknown`` (older than provenance, see migration 0103).
     """
 
     __tablename__ = "issue_relations"
@@ -29,6 +34,7 @@ class IssueRelation(Base, TimestampMixin):
         UniqueConstraint("issue_from_id", "issue_to_id", "relation_type", name="uq_issue_relation"),
         Index("ix_issue_relations_from", "issue_from_id"),
         Index("ix_issue_relations_to", "issue_to_id"),
+        *provenance_table_args("issue_relations"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

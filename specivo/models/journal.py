@@ -68,6 +68,7 @@ class Journal(Base, TimestampMixin):
         # clears them (SET NULL). Partial, as most entries hold neither.
         Index("ix_journals_edited_by_id", "edited_by_id", postgresql_where=text("edited_by_id IS NOT NULL")),
         Index("ix_journals_resolved_by_id", "resolved_by_id", postgresql_where=text("resolved_by_id IS NOT NULL")),
+        Index("ix_journals_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -111,6 +112,13 @@ class Journal(Base, TimestampMixin):
         ForeignKey("api_keys.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+    # The person an agent acted for, copied from the acting principal when the
+    # entry is written (``specivo.services.acting_principal``; set by
+    # ``JournalService``): "by build-bot on behalf of Alex".
+    on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     # ------------------------------------------------------------------

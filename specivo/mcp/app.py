@@ -33,6 +33,7 @@ from specivo.mcp.client_context import (
 )
 from specivo.mcp.compact_server import SpecivoMCPServer
 from specivo.mcp.toolsets import ToolsetMiddleware
+from specivo.services import acting_principal
 from specivo.services.agent_session_service import CLIENT_TYPE_MCP, AgentSessionService
 from specivo.services.api_key_scope import activate_api_key_scope, end_scope_context, start_scope_context
 
@@ -89,6 +90,7 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
     # decision reads it from the context (specivo.services.api_key_scope),
     # and it is dropped again when the call ends.
     scope_token = start_scope_context()
+    principal_token = acting_principal.start_context()
     try:
         async with factory() as session:
             try:
@@ -114,6 +116,8 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
                     if savepoint.is_active:
                         await savepoint.rollback()
                     logger.debug("AgentSession tracking failed", exc_info=True)
+                # Who acts and for whom, for the provenance of what the tool writes.
+                acting_principal.activate(user, api_key, agent_session_id)
                 session_token = agent_session_id_var.set(agent_session_id)
                 key_token = mcp_api_key_id_var.set(api_key.id)
                 try:
@@ -126,6 +130,7 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
                 await session.rollback()
                 raise _to_tool_error(exc) from exc
     finally:
+        acting_principal.end_context(principal_token)
         end_scope_context(scope_token)
 
 

@@ -214,7 +214,7 @@ async def decide_suggestion_partial(request: Request, db: AsyncSession = DB_SESS
     """
     from specivo.core.exceptions import AppError
     from specivo.core.i18n import gettext as _
-    from specivo.services.link_suggestion_service import OP_ACCEPT, OPS, decide
+    from specivo.services.link_suggestion_decisions import OP_ACCEPT, OPS, decide
 
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:

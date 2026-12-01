@@ -7,11 +7,11 @@ import pytest
 
 from specivo.core.exceptions import ValidationError
 from specivo.models.link_suggestion import pair_key
+from specivo.services.link_suggestion_decisions import check_link_type
 from specivo.services.link_suggestion_service import (
     THRESHOLD_SETTING,
     _Neighbour,
     _pick,
-    check_link_type,
     similarity_threshold,
 )
 

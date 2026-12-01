@@ -524,7 +524,7 @@ class RequestIDMiddleware:
 
 
 class ApiKeyScopeMiddleware:
-    """Give each request a fresh API key project limit and drop it afterwards.
+    """Give each request a fresh API key project limit and acting principal, and drop them afterwards.
 
     Authentication sets the limit of a project-limited key for the rest of
     the request (``specivo.services.api_key_scope``); this middleware starts
@@ -541,12 +541,15 @@ class ApiKeyScopeMiddleware:
             await self.app(scope, receive, send)
             return
 
+        from specivo.services import acting_principal
         from specivo.services.api_key_scope import end_scope_context, start_scope_context
 
         token = start_scope_context()
+        principal_token = acting_principal.start_context()
         try:
             await self.app(scope, receive, send)
         finally:
+            acting_principal.end_context(principal_token)
             end_scope_context(token)
 
 

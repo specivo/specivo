@@ -50,7 +50,9 @@ from specivo.importers.core.ir import EntityType, IRRelation
 from specivo.importers.core.links_file import LinksStore, PendingParent, PendingRelation
 from specivo.importers.core.pipeline import PhaseContext
 from specivo.models.issue import Issue
+from specivo.models.provenance import ORIGIN_IMPORT
 from specivo.services.nested_set_service import NestedSetService
+from specivo.services.provenance import Stamp
 from specivo.services.relation_service import RelationService
 
 logger = logging.getLogger(__name__)
@@ -128,7 +130,12 @@ async def make_relation(
         return LinkProblem(RELATION_REFUSED, {"relation": relation.source_ref, "reason": "an issue is gone"})
     try:
         created = await _relation_service.create(
-            session, issue_from, issue_to, relation.relation_type, delay=relation.delay
+            session,
+            issue_from,
+            issue_to,
+            relation.relation_type,
+            delay=relation.delay,
+            provenance=Stamp(origin=ORIGIN_IMPORT, origin_detail="import_bundle"),
         )
     except AppError as exc:
         return LinkProblem(

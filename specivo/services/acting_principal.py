@@ -1,0 +1,290 @@
+"""Who is acting in this request, MCP tool call or task, and for whom.
+
+Provenance records more than "an agent did it": for an agent or a model run it
+records the person acted for, or that the run was autonomous. This module
+resolves that once and holds it in a context variable, so writers
+(:func:`specivo.services.provenance.stamp`, ``JournalService``) read it
+instead of taking it as an argument, and no call site can forget it.
+
+Resolution (:func:`resolve`)
+----------------------------
+=====================================================  ===========  ==============  ==========
+How the write arrives                                  actor        on behalf of    autonomous
+=====================================================  ===========  ==============  ==========
+A person's own API key (REST or MCP)                   the person   the person      no
+A service account's key, ``works_for_id`` set          the account  works_for_id    no
+A service account's key, no ``works_for_id``           the account  --              yes
+A signed-in browser session                            no principal: the writer is the person
+A Celery task started by a person (:func:`for_user`)   --           that person     no
+A Celery task nobody started (:func:`autonomous`)      --           --              yes
+=====================================================  ===========  ==============  ==========
+
+The value is a snapshot: changing ``works_for_id`` later does not rewrite
+what was written.
+
+Lifetime
+--------
+Set right after an API key authenticates (``authenticate_request`` for REST,
+the MCP tool session helper for MCP), next to the key's project limit
+(``specivo.services.api_key_scope``), and reset with it: by
+``ApiKeyScopeMiddleware`` around every HTTP request and by the MCP helper
+around every tool call. Nothing a caller sends sets it; there is no request
+parameter for origin or "on behalf of".
+
+The guard (:func:`require`)
+---------------------------
+An agent never exceeds the person it acts for. With a personal key that holds
+by construction. For a service account that works for a person, every write
+path that stamps provenance calls :func:`require`: the actor **and** the
+person must hold the permission and see every item, and the person must be
+active; else 403 ``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``,
+audited without naming any item.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar, Token
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, NoReturn
+
+from sqlalchemy import event
+
+from specivo.core.exceptions import AppError
+from specivo.models.journal import Journal
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.auth import ApiKey
+    from specivo.models.user import User
+    from specivo.services.permission_service import Permission
+
+#: An item a guarded write touches: ``("issue", id)`` or ``("wiki_page", id)``.
+Item = tuple[str, int]
+
+CODE_NOT_PERMITTED = "on_behalf_of_not_permitted"
+CODE_INACTIVE = "on_behalf_of_inactive"
+
+
+@dataclass(frozen=True, slots=True)
+class ActingPrincipal:
+    """The acting principal of one request, tool call or task.
+
+    ``actor_id`` is the authenticated user (None for a task's model or rule
+    run), ``api_key_id`` and ``agent_session_id`` the key and agent session it
+    came through, ``on_behalf_of_id`` the person acted for, ``autonomous``
+    true when nobody is.
+    """
+
+    actor_id: int | None
+    api_key_id: int | None = None
+    agent_session_id: int | None = None
+    on_behalf_of_id: int | None = None
+    autonomous: bool = False
+
+    @property
+    def acts_for_someone_else(self) -> bool:
+        """Whether the person acted for differs from the actor (a service account working for a person)."""
+        return self.on_behalf_of_id is not None and self.on_behalf_of_id != self.actor_id
+
+
+_current: ContextVar[ActingPrincipal | None] = ContextVar("specivo_acting_principal", default=None)
+
+
+def current() -> ActingPrincipal | None:
+    """The acting principal of this call, or None (a browser session, or code outside any request)."""
+    return _current.get()
+
+
+def principal_for(user_id: int) -> ActingPrincipal | None:
+    """The current principal when *user_id* is its actor, else None (somebody else writes)."""
+    principal = _current.get()
+    if principal is None or principal.actor_id != user_id:
+        return None
+    return principal
+
+
+@event.listens_for(Journal, "before_insert")
+def _attribute_journal(_mapper: Any, _connection: Any, journal: Journal) -> None:
+    """Record the API key and the person acted for on every history entry the principal's actor writes.
+
+    However the entry is written (``JournalService``, a cascade move), the
+    history of a change made through a key says which key and on whose
+    behalf. A value the writer set itself is kept. Registered with this
+    module, which every path that sets a principal imports.
+    """
+    principal = principal_for(journal.user_id)
+    if principal is None:
+        return
+    if journal.api_key_id is None:
+        journal.api_key_id = principal.api_key_id
+    if journal.on_behalf_of_id is None:
+        journal.on_behalf_of_id = principal.on_behalf_of_id
+
+
+def resolve(user: User, api_key: ApiKey, agent_session_id: int | None = None) -> ActingPrincipal:
+    """The principal of a call authenticated with *api_key* (owned by *user*); see the module table."""
+    if user.is_service_account:
+        works_for = user.works_for_id
+        return ActingPrincipal(
+            actor_id=user.id,
+            api_key_id=api_key.id,
+            agent_session_id=agent_session_id,
+            on_behalf_of_id=works_for,
+            autonomous=works_for is None,
+        )
+    return ActingPrincipal(
+        actor_id=user.id, api_key_id=api_key.id, agent_session_id=agent_session_id, on_behalf_of_id=user.id
+    )
+
+
+def activate(user: User, api_key: ApiKey, agent_session_id: int | None = None) -> ActingPrincipal:
+    """Resolve the principal of an API key call and make it the current one (reset by the caller's context)."""
+    principal = resolve(user, api_key, agent_session_id)
+    _current.set(principal)
+    return principal
+
+
+def start_context() -> Token[ActingPrincipal | None]:
+    """Start a call with no principal; pass the token to :func:`end_context`."""
+    return _current.set(None)
+
+
+def end_context(token: Token[ActingPrincipal | None]) -> None:
+    """Restore the principal that was current before :func:`start_context`."""
+    _current.reset(token)
+
+
+@contextmanager
+def bound(principal: ActingPrincipal | None) -> Iterator[ActingPrincipal | None]:
+    """Run a block with *principal* as the current one, restoring the previous one afterwards."""
+    token = _current.set(principal)
+    try:
+        yield principal
+    finally:
+        _current.reset(token)
+
+
+def for_user(user_id: int) -> AbstractContextManager[ActingPrincipal | None]:
+    """A task started by *user_id*: model and rule runs act on that person's behalf."""
+    return bound(ActingPrincipal(actor_id=None, on_behalf_of_id=user_id))
+
+
+def autonomous() -> AbstractContextManager[ActingPrincipal | None]:
+    """A task nobody started (a sweep, the scheduler): its writes are autonomous."""
+    return bound(ActingPrincipal(actor_id=None, autonomous=True))
+
+
+# ---------------------------------------------------------------------------
+# The guard
+# ---------------------------------------------------------------------------
+
+
+class OnBehalfOfError(AppError):
+    """403: the person an agent acts for may not make this change, or is not active."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(code=code, message=message, status_code=403)
+
+
+async def require(
+    session: AsyncSession,
+    actor: User,
+    permission: Permission | str,
+    project_id: int,
+    items: Iterable[Item],
+    *,
+    check_actor: bool = True,
+) -> None:
+    """Refuse a write the person an agent acts for could not make themselves.
+
+    A no-op unless *actor* is the current principal's actor and acts for
+    somebody else (a service account working for a person). Then the actor
+    and the person must both hold *permission* in *project_id* and see every
+    item, and the person must be active (*check_actor* False: the caller
+    already checked the actor by its own rule, which may differ). A refusal
+    is audited with the permission and the person, never with the items.
+    """
+    principal = principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
+    from specivo.models.user import User as UserModel
+    from specivo.services.permission_service import check_permission
+
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    if person is None or person.status != "active" or person.is_anonymous:
+        await _refuse(session, actor, principal, permission, project_id, CODE_INACTIVE)
+    wanted = list(items)
+    for user in (actor, person) if check_actor else (person,):
+        if not await check_permission(user, project_id, permission, session) or not await _sees_all(
+            session, user, wanted
+        ):
+            await _refuse(session, actor, principal, permission, project_id, CODE_NOT_PERMITTED)
+
+
+async def _sees_all(session: AsyncSession, user: User, items: list[Item]) -> bool:
+    from specivo.services.entity_link_service import _Reader
+
+    reader = _Reader(session, user)
+    await reader.load(items)
+    return all(reader.visible(item) for item in items)
+
+
+async def _refuse(
+    session: AsyncSession,
+    actor: User,
+    principal: ActingPrincipal,
+    permission: Permission | str,
+    project_id: int,
+    code: str,
+) -> NoReturn:
+    from specivo.core.i18n import gettext as _
+
+    await _audit_refusal(session, actor, principal, permission, project_id, code)
+    if code == CODE_INACTIVE:
+        raise OnBehalfOfError(code, _("The person this agent works for is not active."))
+    raise OnBehalfOfError(code, _("The person this agent works for may not make this change."))
+
+
+async def _audit_refusal(
+    session: AsyncSession,
+    actor: User,
+    principal: ActingPrincipal,
+    permission: Permission | str,
+    project_id: int,
+    code: str,
+) -> None:
+    """Write the refusal's audit row in a session of its own, committed at once.
+
+    The caller's transaction is rolled back with the refusal, and must never be
+    committed half-way here, so the row goes through its own connection on the
+    caller's engine. A failing audit write is logged; the refusal stands.
+    """
+    import logging
+
+    from sqlalchemy.ext.asyncio import AsyncConnection
+    from sqlalchemy.ext.asyncio import AsyncSession as _Session
+
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    bind = session.bind
+    engine = bind.engine if isinstance(bind, AsyncConnection) else bind
+    try:
+        async with _Session(engine) as audit:
+            await SecurityAuditService().log_event(
+                audit,
+                AuditEvent.ON_BEHALF_OF_REFUSED,
+                user_id=actor.id,
+                project_id=project_id,
+                permission=str(permission),
+                details={
+                    "reason": code,
+                    "on_behalf_of": principal.on_behalf_of_id,
+                    "api_key_id": principal.api_key_id,
+                },
+            )
+            await audit.commit()
+    except Exception:  # an audit write never breaks the action it records
+        logging.getLogger(__name__).warning("Could not audit an on-behalf-of refusal", exc_info=True)

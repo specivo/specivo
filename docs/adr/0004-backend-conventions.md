@@ -36,6 +36,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-11-28 — recorded the REST request audit for API keys and tokens, and its place in the middleware stack (§8, §18).
 **Revised:** 2026-11-28 — recorded that ingest pushes open no agent session, that MCP and REST calls never share a window, and the window's `client_kind` (§4).
 **Revised:** 2026-12-01 — recorded where MCP tools are registered: `specivo.mcp.app` and one `specivo.mcp.register` module per domain (§4).
+**Revised:** 2026-12-01 — recorded link provenance: `ProvenanceMixin`, the acting principal and its guard (§4), and the `on_behalf_of_refused` audit event (§18).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -573,6 +574,21 @@ because the planner's per-row estimate otherwise triggers JIT that costs more th
 is inside the lookup (a hidden issue, a hidden ancestor and a version or sprint of a project the reader
 cannot open all give none), so a "none" filter matches exactly the "none" row and no row names what the
 reader may not see. A version of another project than the report's is labelled `KEY name`.
+
+**Link provenance.** Every table that stores an edge of the link graph (`entity_links`, `issue_relations`,
+`concept_mentions`, and later tables of the same kind) mixes in `ProvenanceMixin` and adds
+`provenance_table_args(table)` (`specivo.models.provenance`): `origin` (`person`, `agent`, `text`, `rule`,
+`similarity`, `llm`, `import`, `unknown`; a CHECK), `origin_detail`, the creator, the key and agent session it came
+through, the person acted for (`created_on_behalf_of_id`, a snapshot) or `created_autonomous`, and the
+`confirmed_*` columns. Values are written only through `specivo.services.provenance.stamp` and
+`confirmation_stamp`, which read the acting principal (`specivo.services.acting_principal`): resolved once where
+the API key scope is (`authenticate_request`, the MCP tool session helper), reset with it, and bound explicitly by
+Celery tasks (`for_user`, `autonomous`). No request parameter sets origin or "on behalf of". A write path that
+stamps provenance calls `acting_principal.require` so a service account never does what the person it works for
+could not (403 `on_behalf_of_not_permitted` / `on_behalf_of_inactive`, audited as `on_behalf_of_refused` in a session of its own), and the person needs the permission in the project of every item: a relation or an accepted suggestion between two projects needs it in both for that person, while the actor's own rule stays as before (create: the path issue's project; accept: both; delete: either).
+`journals.on_behalf_of_id` and `api_key_id` are filled from the same principal. `confirmation` and "on behalf of /
+autonomous / unknown" are derived, never stored. Text links are rebuilt as a diff, so a kept link keeps its row
+and `created_at`.
 
 **FK indexes are always explicit.** PostgreSQL does not auto-index foreign key columns, so every FK has a corresponding `Index(...)`.
 
