@@ -16,9 +16,12 @@
 #   SBOM_SIGNATURE  optional Sigstore bundle of SBOM_FILE, stored under sbom/.
 #                   Only a signed release has one; a local build omits it.
 #
-# Every listed source must exist: nothing is skipped. File modes are kept
-# (cp -p), and the scripts that must stay executable are checked first.
+# Every listed source must exist: nothing is skipped. Modes do not depend on
+# the caller's umask: directories are 0755, files 0644, and the scripts that
+# must stay executable are 0755. The scripts are checked before anything is
+# copied.
 set -eu
+umask 022
 
 # macOS tar and cp would add AppleDouble "._" entries for extended attributes.
 COPYFILE_DISABLE=1
@@ -114,12 +117,20 @@ cp -p scripts/configure.py scripts/entrypoint.sh scripts/download-model.sh \
 cp -p docs/INSTALL.md "$STAGE/docs/"
 printf '%s\n' "$VERSION" > "$STAGE/VERSION"
 
-# mktemp makes the staging directory 0700 and the files carry the builder's
-# owner. Extracting as root would then give the bundle root that mode and
-# leave every file owned by the builder's uid, so set both explicitly.
-chmod 0755 "$STAGE"
-# Write under a temporary name, so an interrupted run leaves no partial bundle.
-TMP_OUT="$OUT_ABS.tmp.$$"
+# Set every mode explicitly. The image and SBOM copies come from docker save
+# and trivy, whose modes follow the caller's umask, so cp -p alone is not
+# enough. Extracting as root would otherwise give the bundle root the 0700
+# mode that mktemp chose, and leave every file owned by the builder's uid.
+find "$STAGE" -type d -exec chmod 0755 {} +
+find "$STAGE" -type f -exec chmod 0644 {} +
+chmod 0755 "$STAGE/scripts/entrypoint.sh" "$STAGE/scripts/download-model.sh" \
+    "$STAGE/scripts/pg-upgrade.sh"
+
+# Write under a temporary name in the output directory (same file system, so
+# the final mv is atomic). mktemp creates the file 0600, so set 0644 before the
+# rename. An interrupted run leaves no partial bundle at OUT_ABS.
+TMP_OUT=$(mktemp "$OUT_DIR/.bundle.XXXXXX") || die "cannot create a temporary bundle file"
+chmod 0644 "$TMP_OUT"
 if tar --version 2> /dev/null | grep -q 'GNU tar'; then
     tar -C "$STAGE" --owner=0 --group=0 --numeric-owner -czf "$TMP_OUT" .
 else
