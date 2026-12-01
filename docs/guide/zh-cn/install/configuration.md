@@ -44,6 +44,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | 镜像的拉取来源。默认 `specivo/specivo`（Docker Hub）。设为 `ghcr.io/specivo/specivo` 可从 GitHub Container Registry 拉取同一镜像，适用于 Docker Hub 无法访问等情况。 |
 | `POSTGRES_PASSWORD` | 使用内置 `db` 服务时**必需**。内置 PostgreSQL 的密码，随机生成，只含字母、数字和 `-._~`。Compose 用它构造 `DATABASE_URL`，缺少时会给出提示并停止。参见[机密信息](#secrets-secret_key)。 |
 | `POSTGRES_DB` / `POSTGRES_USER` | 内置 Postgres 的数据库名和用户。默认 `specivo`。 |
+| `SPECIVO_PG_IMAGE` | 内置 PostgreSQL 的镜像，它决定了主版本。默认 `pgvector/pgvector:pg18`；也支持 `pgvector/pgvector:pg19`。请在首次启动之前选定，参见 [PostgreSQL 版本](#postgresql-version)。 |
 | `DATABASE_URL` | 默认不设置：Compose 构造 `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`。要使用自己的数据库就设置它；此时它优先，也不需要 `POSTGRES_PASSWORD`。 |
 | `VALKEY_PASSWORD` | **必需。** 内置 Valkey 的密码：服务器用它启动，并拒绝没有密码的客户端。字符规则与 `POSTGRES_PASSWORD` 相同。 |
 | `REDIS_URL` | 默认不设置：Compose 构造 `redis://:<VALKEY_PASSWORD>@valkey:6379/0`，即内置的 Valkey。要使用外部的 Redis 兼容服务器就设置它；此时它优先。本指南中所说的 Valkey，指的是 `REDIS_URL` 中的服务器。 |
@@ -116,24 +117,154 @@ python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 
 ## 外部数据库与 Redis {#external-database-and-redis}
 
-内置的 `db` 和 `valkey` 服务用起来方便，但不是必需的。要改用托管服务，把相应的 URL 指向它们。你设置的 URL 优先于 Compose 用 `POSTGRES_PASSWORD` 和 `VALKEY_PASSWORD` 构造的 URL，所以使用自己的数据库时不需要 `POSTGRES_PASSWORD`：
+内置的 `db` 和 `valkey` 服务用起来方便，但不是必需的。要改用你自己的服务器或托管服务，把相应的 URL 指向它们。你设置的 URL 优先于 Compose 用 `POSTGRES_PASSWORD` 和 `VALKEY_PASSWORD` 构造的 URL，所以使用自己的数据库时不需要 `POSTGRES_PASSWORD`：
 
 ```bash
 # .env
-DATABASE_URL=postgresql+asyncpg://user:pass@db.example.com:5432/specivo
+DATABASE_URL=postgresql://specivo:pass@db.example.com:5432/specivo?sslmode=verify-full
+PGSSLROOTCERT=/run/specivo/db-ca.crt
 REDIS_URL=redis://:pass@cache.example.com:6379/0
 ```
 
-密码中含有字母、数字和 `-._~` 以外的字符时，放进 URL 时要做百分号编码（`@` 写成 `%40`，`/` 写成 `%2F`）。只有 URL 指向内置的 `db` 或 `valkey` 主机时，Specivo 才会检查密码。
+Specivo 通过 asyncpg 连接数据库，所以托管服务给出的普通 `postgresql://` 或 `postgres://` URL 会被当作 `postgresql+asyncpg://` 使用。密码中含有字母、数字和 `-._~` 以外的字符时，放进 URL 时要做百分号编码（`@` 写成 `%40`，`/` 写成 `%2F`）。只有 URL 指向内置的 `db` 或 `valkey` 主机时，Specivo 才会检查密码强度。
 
-你的 PostgreSQL 必须提供 **pgvector** 扩展，因为搜索依赖它。请使用 pgvector **0.8 或更高版本**：语义搜索只有借助 0.8 的迭代索引扫描才会使用向量索引，在更早的版本上会逐一比较每个向量嵌入（内置的 `pgvector/pgvector:pg18` 镜像自带 0.8）。把 URL 指向别处之后，就可以从 `docker-compose.yml` 中移除 `db` 和 `valkey` 服务：它们被声明为可选依赖，没有它们应用也能启动。如果保留 `valkey` 服务，请在 `.env` 中保留一个 `VALKEY_PASSWORD`（任何生成的值都行）：Compose 仍然需要它。
+切换之前，先对新数据库运行[数据库检查](#database-check)：它会告诉你 Specivo 能否使用该数据库，如果不能，还会说明需要修改什么。
 
-数据库还需要 **pg_trgm** 扩展（相似工作项（Issue）建议功能要用到）和 **btree_gist** 扩展（用于防止同一 [AI 模型价格](ai-model-prices.md)的各个时段相互重叠）。两者都随 PostgreSQL 本身提供。和 pgvector 一样，它们由数据库迁移负责创建，创建失败时迁移会中止：
+### 关闭内置服务 {#turning-the-bundled-services-off}
 
-- 两者都是受信任扩展（PostgreSQL 13 及以上），所以只要数据库角色在该数据库上拥有 `CREATE` 权限即可安装，无需超级用户。
-- AWS RDS 的受支持扩展列表中包含这两者。
-- 在 Google Cloud SQL 上，角色需要具备 `cloudsqlsuperuser`。
-- 在 Azure Database for PostgreSQL 灵活服务器上，扩展必须先添加到服务器参数 `azure.extensions` 中；迁移之前，先确认该列表中有 `pg_trgm` 和 `btree_gist`。
+使用自己的数据库时，要让内置的 `db` 不再启动。否则它会在你的数据库旁边启动，由于没有密码而拒绝创建数据库，并不断重启（`docker compose up --wait` 也会报告它不健康）。不要编辑 `docker-compose.yml`，每次升级都会替换它。改为把下面的内容写入它旁边的 `docker-compose.override.yml`；Compose 会自动读取这个文件：
+
+```yaml
+# docker-compose.override.yml
+services:
+  db:
+    profiles: [bundled-db]
+  # valkey:                      # also with your own Redis or Valkey server
+  #   profiles: [bundled-valkey]
+```
+
+带有未启用 profile 的服务不会被启动，而 `api` 容器把 `db` 和 `valkey` 列为可选依赖，所以没有它们服务栈也能启动。当你在 `make configure` 中回答使用自己的数据库或缓存服务器时，它会替你写好这个文件（如果覆盖文件是你自己写的，它不会改动，而是打印出需要添加的行）。即使关闭了 `valkey` 服务，也要在 `.env` 中保留一个 `VALKEY_PASSWORD`（任何生成的值都行）：Compose 仍然需要它。
+
+`scripts/pg-upgrade.sh` 以及本指南中的 `docker compose exec db ...` 命令只适用于内置数据库。自己的数据库如何备份，参见[备份与恢复](backup-restore.md#with-your-own-database)。
+
+### 版本与扩展 {#versions-and-extensions}
+
+适用的 PostgreSQL 主版本与内置数据库相同：**18** 和 **19** 经过测试并受支持，**15 到 17** 可能可以工作（Specivo 启动时会发出警告），低于 15 时 Specivo 拒绝启动。参见 [PostgreSQL 版本](#postgresql-version)。
+
+数据库需要四个扩展：
+
+| 扩展 | 用途 | 受信任 |
+|---|---|---|
+| `vector`（pgvector **0.8** 或更高版本） | 语义搜索和相似工作项 | 否：由超级用户创建 |
+| `pg_trgm` | 相似工作项建议 | 是 |
+| `ltree` | 项目层级结构 | 是 |
+| `btree_gist` | 防止同一 [AI 模型价格](ai-model-prices.md)的各个时段相互重叠 | 是 |
+
+`pg_trgm`、`ltree` 和 `btree_gist` 随 PostgreSQL 提供。pgvector 则不然：服务器上必须安装了它。请使用 pgvector 0.8 或更高版本：语义搜索只有借助 0.8 的迭代索引扫描才会使用向量索引，在更早的版本上会逐一比较每个向量嵌入（内置镜像自带 0.8）。
+
+### 数据库角色及其权限 {#database-role}
+
+Specivo 不需要超级用户。数据库迁移以 `DATABASE_URL` 中的角色运行，应用也使用同一个角色。有两种可行的设置方式；两者都在 PostgreSQL 18 和 19 上测试过。
+
+**由该角色拥有数据库（最简单）。** 由超级用户（或你所用云服务的管理员角色）执行一次：
+
+```sql
+CREATE ROLE specivo LOGIN PASSWORD '...';
+CREATE DATABASE specivo OWNER specivo;
+\c specivo
+CREATE EXTENSION vector;
+```
+
+之后数据库迁移会自行创建 `pg_trgm`、`ltree` 和 `btree_gist`：它们是受信任扩展，数据库的所有者可以创建。在 PostgreSQL 18 和 19 上 pgvector 不是受信任扩展，所以要由超级用户创建。作为所有者，该角色也拥有 `public` 模式上的 `CREATE` 权限，Specivo 的表就放在这个模式中。
+
+**数据库由其他角色拥有。** 这时该角色需要 `public` 模式上的 `USAGE` 和 `CREATE` 权限（PostgreSQL 15 及以上不再默认把那里的 `CREATE` 授予所有人），并且要么拥有数据库上的 `CREATE` 权限，以便创建三个受信任扩展，要么由他人为它创建好全部四个扩展：
+
+```sql
+\c specivo
+GRANT USAGE, CREATE ON SCHEMA public TO specivo;
+CREATE EXTENSION vector;
+CREATE EXTENSION pg_trgm;   -- or: GRANT CREATE ON DATABASE specivo TO specivo;
+CREATE EXTENSION ltree;
+CREATE EXTENSION btree_gist;
+```
+
+不需要其他任何权限：不需要 `CREATEDB`、`CREATEROLE`、`TEMPORARY`，也不需要属于类似超级用户的角色。当缺少 pgvector 或其他某个扩展而该角色又无法创建它时，[数据库检查](#database-check)会阻止启动，并指出是哪个扩展以及服务器给出的原因。
+
+### TLS {#database-tls}
+
+在 URL 中用 libpq 的 `sslmode` 或 asyncpg 的 `ssl` 设置 TLS 模式：Specivo 两者都接受，并以 `ssl` 传递。模式与 libpq 相同：`disable`、`allow`、`prefer`（默认）、`require`、`verify-ca` 和 `verify-full`。对于跨越你无法控制的网络访问的数据库，请使用 `verify-full`：它会检查服务器的证书及其主机名。
+
+其他只有 libpq 才有的选项（`sslnegotiation`、`sslpassword`、`channel_binding`、`gssencmode` 等）同样会被拒绝：asyncpg 在 URL 中没有对应的选项。
+
+asyncpg 不会从 URL 读取证书文件。Specivo 会拒绝带有 `sslrootcert`、`sslcert`、`sslkey` 或 `sslcrl` 的 URL，并指出应改为设置哪个变量：
+
+| libpq URL 中的参数 | 改为在 `.env` 中设置 |
+|---|---|
+| `sslrootcert=`（签发服务器证书的 CA） | `PGSSLROOTCERT=` |
+| `sslcert=`、`sslkey=`（客户端证书） | `PGSSLCERT=`、`PGSSLKEY=` |
+| `sslcrl=` | `PGSSLCRL=` |
+
+`.env` 会传到应用容器中，这些变量也随之传入。文件本身必须位于容器内：在 `docker-compose.override.yml` 中把它挂载到每个连接数据库的服务里：
+
+```yaml
+# docker-compose.override.yml
+services:
+  db:
+    profiles: [bundled-db]
+  api:
+    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]
+  celery-worker:
+    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]
+  celery-embeddings:
+    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]
+  celery-beat:
+    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]
+```
+
+该文件必须能被应用的用户（uid 10001）读取：CA 文件设为 `chmod 644` 即可。使用 `verify-ca` 或 `verify-full` 却没有设置 `PGSSLROOTCERT` 时，连接会失败：系统的 CA 存储不会被自动使用。如果服务器证书来自公共 CA，请把 `PGSSLROOTCERT` 指向镜像中的证书存储 `/etc/ssl/certs/ca-certificates.crt`。`require` 只加密而不做任何检查，除非提供了 CA 文件；这时它会像 `verify-ca` 一样检查证书，与 libpq 的行为一致。
+
+### 连接池 {#connection-poolers}
+
+PgBouncer 之类的连接池只能在**会话模式**下使用。**不支持事务模式和语句模式。**有几个后台任务（其中包括重建搜索索引、重建工作项链接图以及补全代理会话）会跨多个事务持有 PostgreSQL 会话级咨询锁，以保证同一时间只运行其中一个。在事务模式下，连接池会把每个事务交给任意一个服务器连接，于是锁在错误的连接上释放，并一直保持被持有的状态：这些任务之后每次运行都会跳过，直到连接池关闭那个服务器连接为止。（asyncpg 的预备语句本身可以通过 PgBouncer 1.21 及以上版本工作，只要设置了 `max_prepared_statements`；排除事务模式的是咨询锁。）
+
+在会话模式下，请按应用的需要设置连接池大小：`api` 容器最多保持 30 个连接（连接池中 10 个，外加 20 个溢出连接），每个 Celery worker 进程在运行任务时使用一到两个。`celery-worker` 每个 CPU 运行一个进程，`celery-embeddings` 运行 `EMBEDDING_WORKER_CONCURRENCY` 个进程（默认为 1）。连接池小于总数时，请求会等待空闲连接。
+
+### 托管服务 {#managed-services}
+
+以下是我们对常见托管服务的了解。迁移之前，请查看服务商当前的扩展列表和 pgvector 版本：
+
+- **AWS RDS 和 Aurora PostgreSQL** 的受支持扩展列表中包含 `vector`、`pg_trgm`、`ltree` 和 `btree_gist`。拥有 `rds_superuser` 角色的用户可以创建 `vector`；主用户拥有该角色。要使用 `verify-full`，请下载 RDS CA 证书包，并按上文把 `PGSSLROOTCERT` 指向它。
+- **Google Cloud SQL for PostgreSQL**：创建扩展的角色需要具备 `cloudsqlsuperuser`（默认的 `postgres` 用户具备）。
+- **Azure Database for PostgreSQL 灵活服务器**：扩展必须先在服务器参数 `azure.extensions` 中允许；迁移之前，把 `vector`、`pg_trgm`、`btree_gist` 和 `ltree` 加进去。
+
+### 升级外部数据库 {#upgrading-an-external-database}
+
+你自己的数据库用服务商的工具或你自己的工具升级（`pg_upgrade`、转储后恢复，或托管服务的主版本升级）；`scripts/pg-upgrade.sh` 只适用于内置数据库。Specivo 只需要两件事：
+
+1. **一个受支持的主版本。** 先检查新服务器：
+
+    ```bash
+    docker compose stop nginx api celery-worker celery-embeddings celery-beat
+    # ... upgrade the database ...
+    docker compose run --rm --no-deps --entrypoint python api -m specivo.cli.db_check
+    ```
+
+    `--entrypoint python` 只运行检查：容器的常规启动流程还会执行数据库迁移。
+
+    `pg_upgrade` 会把每个扩展保持在旧服务器上的版本，即使新服务器自带更新的版本也是如此。它把更新语句写入它运行时所在目录中的 `update_extensions.sql`（使用 Debian 和 Ubuntu 的 `pg_upgradecluster` 时，位于 `/var/log/postgresql/pg_upgradecluster-<old>-<new>-<cluster>.*/` 下）。以超级用户身份对每个数据库运行该文件，例如 `psql -d specivo -f update_extensions.sql`。如果没有这个文件，或者检查报告 pgvector 低于 0.8，请手动更新扩展：`ALTER EXTENSION vector UPDATE;`。
+
+    同时检查服务器设置。`pg_upgrade` 不复制任何配置，`pg_upgradecluster` 会复制 `postgresql.conf`，但不复制其 `conf.d/` 目录中的文件，所以放在那里的调优设置（`shared_buffers`、`max_connections` 等）会恢复为默认值，直到你把它们复制过去并重启服务器为止。在新服务器上执行 `SHOW max_connections;` 并与旧值比较：Specivo 的各个进程需要足够的连接。
+
+2. **升级后重建一次搜索索引**，在服务栈重新启动之后：
+
+    ```bash
+    docker compose up -d
+    docker compose exec api python -m specivo.cli.reindex_fts
+    ```
+
+    （或在 **管理 → 设置** 中点击 **立即重建索引**。）PostgreSQL 19 对某些词的词干提取与 18 不同（例如 *organization*）。无论是 `pg_upgrade` 之后还是恢复之后，已存储的搜索向量都保留着旧的词干，因为恢复时数据行在填充向量的触发器创建之前就已载入，所以在重建之前，搜索会漏掉这些词。
+
+Specivo 的设置无需任何改动，`SPECIVO_PG_IMAGE` 也不适用于你自己的数据库。
 
 ## 数据目录 {#the-data-directory}
 
@@ -145,6 +276,51 @@ REDIS_URL=redis://:pass@cache.example.com:6379/0
 - 主题，以及嵌入模型（如果你下载了的话）
 
 备份时，除了数据库转储，还要一并备份这个目录。参见[备份与恢复](backup-restore.md)。
+
+## PostgreSQL 版本 {#postgresql-version}
+
+Specivo 在 PostgreSQL **18** 和 **19** 上经过测试并受支持：完整的测试套件在两者上都会运行。PostgreSQL 15 到 17 可能可以工作，但未经测试，Specivo 启动时会对它们发出警告。低于 15 时无法工作，也不会启动（参见[数据库检查](#database-check)）。
+
+除非你用 `SPECIVO_PG_IMAGE` 另行选择，内置数据库是 PostgreSQL 18：
+
+```bash
+# .env
+SPECIVO_PG_IMAGE=pgvector/pgvector:pg19
+```
+
+请在**首次启动之前**设置它。镜像把每个主版本的文件放在各自的子目录中（`<SPECIVO_DATA_DIR>/postgresql/18`、`.../19`），所以在已有数据的安装上，仅手动修改 `SPECIVO_PG_IMAGE` 是不够的：当新主版本没有自己的数据时，数据库会拒绝启动并说明原因。要把现有数据库迁移到更新的主版本，请按[升级 PostgreSQL](upgrading.md#upgrading-postgresql) 中的说明运行 `scripts/pg-upgrade.sh`。
+
+使用[自己的数据库](#external-database-and-redis)时，适用的主版本相同，而 `SPECIVO_PG_IMAGE` 不适用：参见[升级外部数据库](#upgrading-an-external-database)。
+
+## 数据库检查 {#database-check}
+
+在运行数据库迁移之前，`api` 容器会检查它所连接的数据库，并把结果写入日志（`docker compose logs api`）：
+
+```text
+Checking the database at postgresql+asyncpg://specivo:***@db:5432/specivo...
+PostgreSQL 18.4, pgvector 0.8.1 (role specivo)
+Database check passed.
+```
+
+当 Specivo 无法使用该数据库时，检查会**阻止启动**：容器退出，日志说明原因和修复方法，Docker 会不断重启容器，直到数据库被修好。以下情况会这样：
+
+- 服务器版本低于 PostgreSQL 15；
+- Specivo 需要的某个扩展（`vector`（pgvector **0.8** 或更高版本）、`pg_trgm`、`btree_gist` 和 `ltree`）未安装，而数据库角色又无法创建它：服务器不提供它、提供的 pgvector 低于 0.8，或者拒绝了该角色。检查会在一个随后回滚的事务中尝试创建每个缺少的扩展，所以给出的答案来自服务器本身。pgvector 不是受信任扩展：在你自己的数据库上，除非它已经安装，否则要由超级用户（或你所用云服务的管理员角色）用 `CREATE EXTENSION vector;` 创建一次；
+- 已安装 pgvector，但版本低于 0.8。请在服务器上安装更新的 pgvector，并以超级用户或该扩展所有者的身份运行 `ALTER EXTENSION vector UPDATE;`。
+
+在 PostgreSQL 15 到 17 上，以及在高于 19 的主版本上，检查会**发出警告并继续启动**：这些版本未经测试。
+
+**管理 → 管理控制台** 的 **数据库** 卡片显示 PostgreSQL 和 pgvector 的版本，并给出同样的警告。卡片只显示已安装的 pgvector。
+
+要在切换之前检查某个数据库（例如新的外部数据库），可以针对它的 URL 运行检查。Specivo 能使用该数据库时退出码为 0（包括有警告的情况），不能使用时为 1，检查无法运行时（URL 无效或无法连接）为 2。为了不让密码出现在 shell 历史记录和进程列表中，先把 URL 读入一个变量：
+
+```bash
+read -rs NEW_DATABASE_URL     # paste postgresql://user:pass@db.example.com:5432/specivo
+docker compose exec -e NEW_DATABASE_URL="$NEW_DATABASE_URL" api \
+  sh -c 'python -m specivo.cli.db_check --database-url "$NEW_DATABASE_URL"'
+```
+
+不带 `--database-url` 时，它检查 `DATABASE_URL`。
 
 ## 邮件（SMTP） {#email-smtp}
 

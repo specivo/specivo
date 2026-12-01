@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-30 16:45+0100\n"
+"POT-Creation-Date: 2026-12-01 12:44+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <EMAIL@ADDRESS>\n"
 "Language: es\n"
@@ -866,6 +866,115 @@ msgstr "No se pueden añadir archivos a una nota privada."
 msgid "A comment can carry at most %(count)s files."
 msgstr "Un comentario puede llevar como máximo %(count)s archivos."
 
+#: specivo/services/db_preflight.py:300
+#, python-brace-format
+msgid ""
+"pgvector {minimum} or later is a separate package (for example the "
+"pgvector/pgvector images, or postgresql-NN-pgvector)"
+msgstr ""
+"pgvector {minimum} o posterior es un paquete aparte (por ejemplo, las "
+"imágenes pgvector/pgvector o postgresql-NN-pgvector)"
+
+#: specivo/services/db_preflight.py:303
+#, python-brace-format
+msgid "{extension} ships with PostgreSQL (the contrib package on some systems)"
+msgstr ""
+"{extension} viene con PostgreSQL (en algunos sistemas, en el paquete "
+"contrib)"
+
+#: specivo/services/db_preflight.py:312
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is not supported: Specivo needs PostgreSQL "
+"{min_supported} or later, and is tested on {min_tested} and {max_tested}."
+" Move the database to PostgreSQL {min_tested} with a dump and restore, "
+"then start again. See {url}"
+msgstr ""
+"PostgreSQL {found} no es compatible: Specivo necesita PostgreSQL "
+"{min_supported} o posterior y se prueba con {min_tested} y {max_tested}. "
+"Mueva la base de datos a PostgreSQL {min_tested} con un volcado y una "
+"restauración, y vuelva a iniciar. Consulte {url}"
+
+#: specivo/services/db_preflight.py:318
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is not tested: Specivo is tested on {min_tested} and "
+"{max_tested}. It may work; move to PostgreSQL {min_tested} when you can. "
+"See {url}"
+msgstr ""
+"PostgreSQL {found} no está probado: Specivo se prueba con {min_tested} y "
+"{max_tested}. Puede funcionar; pase a PostgreSQL {min_tested} cuando "
+"pueda. Consulte {url}"
+
+#: specivo/services/db_preflight.py:323
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is newer than the majors Specivo is tested on "
+"({min_tested} and {max_tested}). Specivo starts, but report any problem "
+"you see. See {url}"
+msgstr ""
+"PostgreSQL {found} es más reciente que las versiones principales con las "
+"que se prueba Specivo ({min_tested} y {max_tested}). Specivo se inicia, "
+"pero informe de cualquier problema que vea. Consulte {url}"
+
+#: specivo/services/db_preflight.py:328
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed and the database server does "
+"not provide it. Install it on the server ({hint}), then start again. See "
+"{url}"
+msgstr ""
+"La extensión {extension} no está instalada y el servidor de base de datos"
+" no la ofrece. Instálela en el servidor ({hint}) y vuelva a iniciar. "
+"Consulte {url}"
+
+#: specivo/services/db_preflight.py:333
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed. Run the database check "
+"(python -m specivo.cli.db_check) to see why. See {url}"
+msgstr ""
+"La extensión {extension} no está instalada. Ejecute la comprobación de la"
+" base de datos (python -m specivo.cli.db_check) para ver por qué. "
+"Consulte {url}"
+
+#: specivo/services/db_preflight.py:338
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed and the database role {role} "
+"cannot create it ({error}). Create it once as a superuser (CREATE "
+"EXTENSION \"{extension}\";), or give the role CREATE on the database if "
+"the extension is trusted, then start again. See {url}"
+msgstr ""
+"La extensión {extension} no está instalada y el rol de base de datos "
+"{role} no puede crearla ({error}). Créela una vez como superusuario "
+"(CREATE EXTENSION \"{extension}\";), o conceda al rol CREATE sobre la "
+"base de datos si la extensión es de confianza, y vuelva a iniciar. "
+"Consulte {url}"
+
+#: specivo/services/db_preflight.py:344
+#, python-brace-format
+msgid ""
+"pgvector {found} is installed; Specivo needs {minimum} or later. Install "
+"a newer pgvector on the server, then run ALTER EXTENSION vector UPDATE; "
+"as a superuser or the extension's owner. See {url}"
+msgstr ""
+"Está instalado pgvector {found}; Specivo necesita {minimum} o posterior. "
+"Instale un pgvector más reciente en el servidor y ejecute ALTER EXTENSION"
+" vector UPDATE; como superusuario o propietario de la extensión. Consulte"
+" {url}"
+
+#: specivo/services/db_preflight.py:349
+#, python-brace-format
+msgid ""
+"The database server provides pgvector {found}; Specivo needs {minimum} or"
+" later. Install a newer pgvector on the server, then start again. See "
+"{url}"
+msgstr ""
+"El servidor de base de datos ofrece pgvector {found}; Specivo necesita "
+"{minimum} o posterior. Instale un pgvector más reciente en el servidor y "
+"vuelva a iniciar. Consulte {url}"
+
 #: specivo/services/email_change_service.py:176
 msgid "This account cannot change its email address here."
 msgstr "Esta cuenta no puede cambiar su dirección de correo electrónico aquí."
@@ -887,7 +996,7 @@ msgstr ""
 "Vuelve a iniciar sesión con tu proveedor de identidad y solicita el "
 "cambio en los cinco minutos siguientes."
 
-#: specivo/services/email_change_service.py:184 specivo/web/pages/admin.py:277
+#: specivo/services/email_change_service.py:184 specivo/web/pages/admin.py:292
 msgid "Enter a valid email address."
 msgstr "Introduce una dirección de correo electrónico válida."
 
@@ -1033,7 +1142,7 @@ msgstr ""
 "administrador tenga que restaurar primero tu dirección."
 
 #: specivo/services/email_change_service.py:765
-#: specivo/services/email_change_service.py:776 specivo/web/pages/admin.py:279
+#: specivo/services/email_change_service.py:776 specivo/web/pages/admin.py:294
 msgid "A user with this email already exists"
 msgstr "Ya existe un usuario con este correo electrónico"
 
@@ -1064,17 +1173,17 @@ msgstr "El nombre debe tener como máximo %(count)d caracteres"
 msgid "Hermes receiver not found"
 msgstr "Receptor de Hermes no encontrado"
 
-#: specivo/services/issue_service.py:245
+#: specivo/services/issue_service.py:253
 msgid "No issue statuses found; run seed data first"
 msgstr ""
 "No se encontraron estados de incidencia; ejecuta primero los datos "
 "iniciales"
 
-#: specivo/services/issue_service.py:285
+#: specivo/services/issue_service.py:293
 msgid "You do not have permission to set issue privacy"
 msgstr "No tienes permiso para cambiar la privacidad de las incidencias"
 
-#: specivo/services/issue_service.py:287
+#: specivo/services/issue_service.py:295
 msgid ""
 "Issues of this tracker are private by default; you do not have permission"
 " to change that"
@@ -1082,56 +1191,56 @@ msgstr ""
 "Las incidencias de este tipo de seguimiento son privadas por defecto; no "
 "tienes permiso para cambiarlo"
 
-#: specivo/services/issue_service.py:307
+#: specivo/services/issue_service.py:315
 msgid "No issue priorities found; run seed data first"
 msgstr ""
 "No se encontraron prioridades de incidencia; ejecuta primero los datos "
 "iniciales"
 
-#: specivo/services/issue_service.py:327
+#: specivo/services/issue_service.py:335
 #, python-format
 msgid "Version %(id)s not found"
 msgstr "Versión %(id)s no encontrada"
 
-#: specivo/services/issue_service.py:333
+#: specivo/services/issue_service.py:341
 msgid "Version does not belong to this project"
 msgstr "La versión no pertenece a este proyecto"
 
-#: specivo/services/issue_service.py:339
+#: specivo/services/issue_service.py:347
 #, python-format
 msgid "Cannot assign issues to a %(status)s version"
 msgstr "No se pueden asignar incidencias a una versión %(status)s"
 
-#: specivo/services/issue_service.py:355
+#: specivo/services/issue_service.py:363
 #, python-format
 msgid "Category %(id)s not found in this project"
 msgstr "La categoría %(id)s no existe en este proyecto"
 
-#: specivo/services/issue_service.py:392
+#: specivo/services/issue_service.py:400
 #, python-format
 msgid "Sprint %(id)s not found"
 msgstr "Sprint %(id)s no encontrado"
 
-#: specivo/services/issue_service.py:398
+#: specivo/services/issue_service.py:406
 msgid "Sprint does not belong to this project"
 msgstr "El sprint no pertenece a este proyecto"
 
-#: specivo/services/issue_service.py:404
+#: specivo/services/issue_service.py:412
 msgid "Cannot assign issues to a completed sprint"
 msgstr "No se pueden asignar incidencias a un sprint completado"
 
-#: specivo/services/issue_service.py:1303
+#: specivo/services/issue_service.py:1314
 #: specivo/services/sprint_service.py:308
 msgid "Issue was modified by another request. Reload and retry."
 msgstr ""
 "La incidencia fue modificada por otra solicitud. Recarga e inténtalo de "
 "nuevo."
 
-#: specivo/services/issue_service.py:1423
+#: specivo/services/issue_service.py:1435
 msgid "Issue is already in this project."
 msgstr "La incidencia ya está en este proyecto."
 
-#: specivo/services/issue_service.py:1432
+#: specivo/services/issue_service.py:1444
 msgid ""
 "Cannot move an issue that is part of a hierarchy. Detach it from its "
 "parent and move or detach its children first."
@@ -1140,12 +1249,12 @@ msgstr ""
 "Sepárala de su incidencia padre y mueve o separa primero sus incidencias "
 "hijas."
 
-#: specivo/services/issue_service.py:1494
+#: specivo/services/issue_service.py:1506
 #, python-brace-format
 msgid "Moved from {old} to {new}."
 msgstr "Movida de {old} a {new}."
 
-#: specivo/services/issue_service.py:1534
+#: specivo/services/issue_service.py:1546
 #, python-format
 msgid ""
 "%(key)s has %(count)d subtask(s). Delete them or move them to another "
@@ -1154,7 +1263,7 @@ msgstr ""
 "%(key)s tiene %(count)d subtarea(s). Elimínalas o muévelas a otro padre "
 "primero."
 
-#: specivo/services/issue_service.py:1581
+#: specivo/services/issue_service.py:1593
 #, python-brace-format
 msgid ""
 "Unknown status filter '{value}'. Use 'open', 'closed', 'all', a status "
@@ -1243,11 +1352,11 @@ msgstr ""
 #: specivo/templates/themes/default/pages/admin/projects.html:40
 #: specivo/templates/themes/default/pages/admin/projects.html:163
 #: specivo/templates/themes/default/pages/admin/versions.html:85
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:14
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:26
 #: specivo/templates/themes/default/pages/issues/list.html:5
 #: specivo/templates/themes/default/pages/issues/list.html:15
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:70
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:106
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:118
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:73
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:102
 #: specivo/templates/themes/default/pages/projects/detail.html:42
 #: specivo/templates/themes/default/pages/projects/detail.html:84
@@ -1516,10 +1625,10 @@ msgstr "Editar y eliminar registros de tiempo de otras personas."
 #: specivo/templates/themes/default/pages/ai_usage/project.html:15
 #: specivo/templates/themes/default/pages/ai_usage/report.html:120
 #: specivo/templates/themes/default/pages/issues/detail.html:342
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:199
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:204
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:147
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:152
 #: specivo/templates/themes/default/pages/projects/detail.html:54
-#: specivo/web/pages/admin.py:1148
+#: specivo/web/pages/admin.py:1163
 msgid "AI usage"
 msgstr "Uso de IA"
 
@@ -1599,7 +1708,7 @@ msgstr "Genera un token SCIM antes de activar el aprovisionamiento."
 msgid "Cannot move issues to the sprint being completed"
 msgstr "No se pueden mover incidencias al sprint que se está completando"
 
-#: specivo/services/user_service.py:74 specivo/web/pages/admin.py:276
+#: specivo/services/user_service.py:74 specivo/web/pages/admin.py:291
 msgid ""
 "This is the last active administrator. Make another user an administrator"
 " first."
@@ -1607,38 +1716,38 @@ msgstr ""
 "Este es el último administrador activo. Primero convierta a otro usuario "
 "en administrador."
 
-#: specivo/services/workflow_service.py:224
+#: specivo/services/workflow_service.py:225
 msgid "No project roles found for user"
 msgstr "No se encontraron roles de proyecto para el usuario"
 
-#: specivo/services/workflow_service.py:234
+#: specivo/services/workflow_service.py:235
 #, python-brace-format
 msgid "Transition from status {old} to {new} is not allowed"
 msgstr "No se permite la transición del estado {old} al estado {new}"
 
-#: specivo/services/workflow_service.py:301
+#: specivo/services/workflow_service.py:305
 #, python-brace-format
 msgid "Field '{field}' is required for this status"
 msgstr "El campo '{field}' es obligatorio para este estado"
 
-#: specivo/services/workflow_service.py:308
+#: specivo/services/workflow_service.py:312
 #, python-brace-format
 msgid "Field '{field}' is read-only for this status"
 msgstr "El campo '{field}' es de solo lectura para este estado"
 
-#: specivo/services/workflow_service.py:366
+#: specivo/services/workflow_service.py:370
 msgid "Duplicate workflow transition"
 msgstr "Transición de flujo de trabajo duplicada"
 
-#: specivo/services/workflow_service.py:379
+#: specivo/services/workflow_service.py:383
 msgid "Workflow transition not found"
 msgstr "Transición de flujo de trabajo no encontrada"
 
-#: specivo/services/workflow_service.py:447
+#: specivo/services/workflow_service.py:451
 msgid "Duplicate workflow field rule"
 msgstr "Regla de campo de flujo de trabajo duplicada"
 
-#: specivo/services/workflow_service.py:459
+#: specivo/services/workflow_service.py:463
 msgid "Workflow field rule not found"
 msgstr "Regla de campo de flujo de trabajo no encontrada"
 
@@ -1925,7 +2034,7 @@ msgstr "Buscar incidencias, wiki, proyectos..."
 
 #: specivo/templates/themes/default/components/header.html:10
 #: specivo/templates/themes/default/components/sidebar.html:16
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:19
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:27
 #: specivo/templates/themes/default/pages/projects/settings.html:29
 #: specivo/templates/themes/default/pages/search.html:4
 #: specivo/templates/themes/default/pages/search.html:9
@@ -2086,7 +2195,7 @@ msgstr "Claves API"
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:13
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:16
 #: specivo/templates/themes/default/pages/admin/ai_tools.html:12
-#: specivo/templates/themes/default/pages/admin/dashboard.html:153
+#: specivo/templates/themes/default/pages/admin/dashboard.html:172
 #: specivo/templates/themes/default/pages/auth/ai_subscription_edit.html:4
 #: specivo/templates/themes/default/pages/auth/ai_subscription_edit.html:13
 msgid "AI subscriptions"
@@ -2098,7 +2207,7 @@ msgstr "Suscripciones de IA"
 #: specivo/templates/themes/default/pages/admin/ai_billing_accounts.html:16
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:17
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:17
-#: specivo/templates/themes/default/pages/admin/dashboard.html:173
+#: specivo/templates/themes/default/pages/admin/dashboard.html:192
 #: specivo/templates/themes/default/pages/auth/ai_billing_account_edit.html:5
 #: specivo/templates/themes/default/pages/auth/ai_billing_account_edit.html:14
 msgid "AI billing accounts"
@@ -2108,7 +2217,7 @@ msgstr "Cuentas de facturación de IA"
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:5
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:13
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:16
-#: specivo/templates/themes/default/pages/admin/dashboard.html:183
+#: specivo/templates/themes/default/pages/admin/dashboard.html:202
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:4
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:13
 msgid "AI reimbursement claims"
@@ -2187,7 +2296,7 @@ msgid "Pagination"
 msgstr "Paginación"
 
 #: specivo/templates/themes/default/components/macros.html:171
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:33
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:161
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:154
 #: specivo/templates/themes/default/pages/issues/_board_lane.html:96
@@ -2218,7 +2327,7 @@ msgstr "Página siguiente"
 #: specivo/templates/themes/default/pages/_my_issues.html:15
 #: specivo/templates/themes/default/pages/admin/audit_log.html:132
 #: specivo/templates/themes/default/pages/admin/currencies.html:42
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:27
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:45
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:212
 #: specivo/templates/themes/default/pages/ai_usage/my.html:67
 #: specivo/templates/themes/default/pages/ai_usage/project.html:66
@@ -2229,6 +2338,7 @@ msgid "Show"
 msgstr "Mostrar"
 
 #: specivo/templates/themes/default/components/macros.html:196
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:46
 msgid "Rows per page"
 msgstr "Filas por página"
 
@@ -2265,7 +2375,7 @@ msgstr "Panel"
 
 #: specivo/templates/themes/default/components/sidebar.html:26
 #: specivo/templates/themes/default/components/sidebar.html:103
-#: specivo/templates/themes/default/pages/admin/dashboard.html:73
+#: specivo/templates/themes/default/pages/admin/dashboard.html:92
 #: specivo/templates/themes/default/pages/admin/groups.html:52
 #: specivo/templates/themes/default/pages/admin/projects.html:3
 #: specivo/templates/themes/default/pages/admin/projects.html:11
@@ -2275,7 +2385,7 @@ msgstr "Panel"
 #: specivo/templates/themes/default/pages/auth/api_keys.html:99
 #: specivo/templates/themes/default/pages/dashboard.html:134
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:377
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:12
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:15
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:9
 #: specivo/templates/themes/default/pages/projects/detail.html:10
 #: specivo/templates/themes/default/pages/projects/list.html:4
@@ -2333,7 +2443,7 @@ msgid "Roadmap"
 msgstr "Hoja de ruta"
 
 #: specivo/templates/themes/default/components/sidebar.html:85
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:14
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:17
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:5
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:11
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:14
@@ -2356,7 +2466,7 @@ msgstr "Recurrentes"
 
 #: specivo/templates/themes/default/components/sidebar.html:97
 #: specivo/templates/themes/default/pages/admin/anonymous_access_confirm.html:11
-#: specivo/templates/themes/default/pages/admin/dashboard.html:213
+#: specivo/templates/themes/default/pages/admin/dashboard.html:232
 #: specivo/templates/themes/default/pages/admin/settings.html:3
 #: specivo/templates/themes/default/pages/admin/settings.html:11
 #: specivo/templates/themes/default/pages/admin/settings.html:14
@@ -2368,8 +2478,8 @@ msgid "Settings"
 msgstr "Configuración"
 
 #: specivo/templates/themes/default/components/sidebar.html:116
-#: specivo/templates/themes/default/pages/admin/dashboard.html:35
-#: specivo/web/pages/admin.py:1144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:54
+#: specivo/web/pages/admin.py:1159
 msgid "Administration"
 msgstr "Administración"
 
@@ -2646,7 +2756,7 @@ msgid "Attachments"
 msgstr "Adjuntos"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:23
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:96
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:112
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:6
 msgid "Commits"
 msgstr "Commits"
@@ -2670,7 +2780,7 @@ msgid "Components"
 msgstr "Componentes"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:27
-#: specivo/templates/themes/default/pages/admin/dashboard.html:83
+#: specivo/templates/themes/default/pages/admin/dashboard.html:102
 #: specivo/templates/themes/default/pages/admin/versions.html:3
 #: specivo/templates/themes/default/pages/admin/versions.html:11
 #: specivo/templates/themes/default/pages/admin/versions.html:22
@@ -2690,6 +2800,11 @@ msgstr "Conceptos (IA)"
 #: specivo/templates/themes/default/pages/_link_graph.html:33
 #: specivo/templates/themes/default/pages/_link_graph.html:119
 #: specivo/templates/themes/default/pages/_link_suggestions.html:11
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:18
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:34
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:35
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:12
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:175
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:189
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:413
@@ -2697,10 +2812,9 @@ msgstr "Conceptos (IA)"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:21
 #: specivo/templates/themes/default/pages/ai_usage/report.html:437
 #: specivo/templates/themes/default/pages/ai_usage/report.html:453
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:200
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:225
 #: specivo/templates/themes/default/pages/issues/detail.html:426
 #: specivo/templates/themes/default/pages/notifications.html:83
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:75
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:32
 #: specivo/templates/themes/default/pages/search.html:225
 #: specivo/templates/themes/default/pages/time/list.html:44
@@ -2883,7 +2997,7 @@ msgstr "Elementos mostrados"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:86
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:52
-#: specivo/templates/themes/default/pages/admin/dashboard.html:195
+#: specivo/templates/themes/default/pages/admin/dashboard.html:214
 #: specivo/templates/themes/default/pages/admin/versions.html:32
 #: specivo/templates/themes/default/pages/admin/versions.html:57
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claims.html:64
@@ -3045,11 +3159,11 @@ msgid "%(count)s unresolved"
 msgstr "%(count)s sin resolver"
 
 #: specivo/templates/themes/default/pages/_link_graph_card.html:27
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:39
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:63
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:178
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:228
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:123
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:31
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:47
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:199
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:253
 #, python-format
 msgid "%(count)s failed"
 msgid_plural "%(count)s failed"
@@ -3355,9 +3469,9 @@ msgstr "Clave"
 #: specivo/templates/themes/default/pages/auth/profile.html:81
 #: specivo/templates/themes/default/pages/issues/detail.html:636
 #: specivo/templates/themes/default/pages/issues/form.html:395
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:40
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:215
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:225
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:173
 #: specivo/templates/themes/default/pages/projects/settings.html:1637
 msgid "Type"
 msgstr "Tipo"
@@ -3664,7 +3778,7 @@ msgstr "Escritura caché 1 h"
 
 #: specivo/templates/themes/default/pages/admin/_roles_tabs.html:2
 #: specivo/templates/themes/default/pages/admin/_roles_tabs.html:3
-#: specivo/templates/themes/default/pages/admin/dashboard.html:103
+#: specivo/templates/themes/default/pages/admin/dashboard.html:122
 #: specivo/templates/themes/default/pages/admin/group_detail.html:110
 #: specivo/templates/themes/default/pages/admin/role_detail.html:3
 #: specivo/templates/themes/default/pages/admin/role_detail.html:11
@@ -3711,7 +3825,7 @@ msgid "johndoe"
 msgstr "juanperez"
 
 #: specivo/templates/themes/default/pages/admin/_user_create_modal.html:26
-#: specivo/templates/themes/default/pages/admin/dashboard.html:223
+#: specivo/templates/themes/default/pages/admin/dashboard.html:242
 #: specivo/templates/themes/default/pages/admin/email.html:3
 #: specivo/templates/themes/default/pages/admin/email.html:11
 #: specivo/templates/themes/default/pages/admin/email.html:15
@@ -3771,9 +3885,9 @@ msgstr ""
 #: specivo/templates/themes/default/pages/admin/roles.html:40
 #: specivo/templates/themes/default/pages/admin/users.html:46
 #: specivo/templates/themes/default/pages/admin/workflows.html:29
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:13
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
 #: specivo/templates/themes/default/pages/auth/profile.html:75
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:76
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
 #: specivo/templates/themes/default/pages/projects/settings.html:194
 msgid "Role"
 msgstr "Rol"
@@ -3876,7 +3990,7 @@ msgstr "Presupuesto eliminado."
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:36
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:76
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:103
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:37
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:40
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:28
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:63
 msgid "Account"
@@ -3925,7 +4039,7 @@ msgstr "Presupuesto de este mes"
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:58
 #: specivo/templates/themes/default/pages/auth/ai_subscriptions.html:51
 #: specivo/templates/themes/default/pages/issues/_activity.html:132
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:20
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:28
 #: specivo/templates/themes/default/pages/issues/detail.html:112
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:86
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:53
@@ -3992,7 +4106,7 @@ msgstr "Añadir cuenta"
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:13
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:16
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:17
-#: specivo/templates/themes/default/pages/admin/dashboard.html:163
+#: specivo/templates/themes/default/pages/admin/dashboard.html:182
 msgid "Company AI plans"
 msgstr "Planes de IA de empresa"
 
@@ -4241,7 +4355,7 @@ msgstr "Añadir plan"
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:5
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:13
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:16
-#: specivo/templates/themes/default/pages/admin/dashboard.html:143
+#: specivo/templates/themes/default/pages/admin/dashboard.html:162
 msgid "AI model prices"
 msgstr "Precios de modelos de IA"
 
@@ -4914,7 +5028,7 @@ msgstr "Aún no hay ningún proyecto habilitado para la lectura anónima."
 #: specivo/templates/themes/default/pages/admin/audit_log.html:5
 #: specivo/templates/themes/default/pages/admin/audit_log.html:11
 #: specivo/templates/themes/default/pages/admin/audit_log.html:15
-#: specivo/templates/themes/default/pages/admin/dashboard.html:233
+#: specivo/templates/themes/default/pages/admin/dashboard.html:252
 msgid "Audit log"
 msgstr "Registro de auditoría"
 
@@ -5016,12 +5130,12 @@ msgid "Reset"
 msgstr "Restablecer"
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:77
-#: specivo/web/pages/admin.py:1368
+#: specivo/web/pages/admin.py:1383
 msgid "No user has this login."
 msgstr "Ningún usuario tiene este nombre de usuario."
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:78
-#: specivo/web/pages/admin.py:1388
+#: specivo/web/pages/admin.py:1403
 msgid "No project has this key."
 msgstr "Ningún proyecto tiene esta clave."
 
@@ -5055,7 +5169,7 @@ msgstr "Amplía las fechas o quita un filtro."
 #: specivo/templates/themes/default/pages/admin/currencies.html:3
 #: specivo/templates/themes/default/pages/admin/currencies.html:11
 #: specivo/templates/themes/default/pages/admin/currencies.html:14
-#: specivo/templates/themes/default/pages/admin/dashboard.html:123
+#: specivo/templates/themes/default/pages/admin/dashboard.html:142
 #: specivo/templates/themes/default/pages/admin/exchange_rates.html:34
 #: specivo/templates/themes/default/pages/projects/settings.html:91
 msgid "Currencies"
@@ -5086,7 +5200,7 @@ msgstr ""
 "elija la suya en su configuración."
 
 #: specivo/templates/themes/default/pages/admin/currencies.html:24
-#: specivo/templates/themes/default/pages/admin/dashboard.html:133
+#: specivo/templates/themes/default/pages/admin/dashboard.html:152
 #: specivo/templates/themes/default/pages/admin/exchange_rate_edit.html:3
 #: specivo/templates/themes/default/pages/admin/exchange_rate_edit.html:11
 #: specivo/templates/themes/default/pages/admin/exchange_rates.html:4
@@ -5196,7 +5310,21 @@ msgstr "Usuarios totales"
 msgid "Active Projects"
 msgstr "Proyectos activos"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:43
+#: specivo/templates/themes/default/pages/admin/dashboard.html:37
+msgid "Database"
+msgstr "Base de datos"
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:41
+msgid "pgvector is not installed"
+msgstr "pgvector no está instalado"
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:47
+msgid "Could not read the database versions. See the application log."
+msgstr ""
+"No se pudieron leer las versiones de la base de datos. Consulte el "
+"registro de la aplicación."
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:62
 #: specivo/templates/themes/default/pages/admin/user_detail.html:5
 #: specivo/templates/themes/default/pages/admin/user_detail.html:13
 #: specivo/templates/themes/default/pages/admin/users.html:4
@@ -5205,32 +5333,32 @@ msgstr "Proyectos activos"
 msgid "Users"
 msgstr "Usuarios"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:44
+#: specivo/templates/themes/default/pages/admin/dashboard.html:63
 msgid "Manage user accounts, create users, reset passwords."
 msgstr "Gestiona cuentas de usuario, crea usuarios y restablece contraseñas."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:45
-#: specivo/templates/themes/default/pages/admin/dashboard.html:55
-#: specivo/templates/themes/default/pages/admin/dashboard.html:65
-#: specivo/templates/themes/default/pages/admin/dashboard.html:75
-#: specivo/templates/themes/default/pages/admin/dashboard.html:85
-#: specivo/templates/themes/default/pages/admin/dashboard.html:95
-#: specivo/templates/themes/default/pages/admin/dashboard.html:105
-#: specivo/templates/themes/default/pages/admin/dashboard.html:115
-#: specivo/templates/themes/default/pages/admin/dashboard.html:125
-#: specivo/templates/themes/default/pages/admin/dashboard.html:135
-#: specivo/templates/themes/default/pages/admin/dashboard.html:145
-#: specivo/templates/themes/default/pages/admin/dashboard.html:155
-#: specivo/templates/themes/default/pages/admin/dashboard.html:165
-#: specivo/templates/themes/default/pages/admin/dashboard.html:175
-#: specivo/templates/themes/default/pages/admin/dashboard.html:185
-#: specivo/templates/themes/default/pages/admin/dashboard.html:205
-#: specivo/templates/themes/default/pages/admin/dashboard.html:215
-#: specivo/templates/themes/default/pages/admin/dashboard.html:225
+#: specivo/templates/themes/default/pages/admin/dashboard.html:64
+#: specivo/templates/themes/default/pages/admin/dashboard.html:74
+#: specivo/templates/themes/default/pages/admin/dashboard.html:84
+#: specivo/templates/themes/default/pages/admin/dashboard.html:94
+#: specivo/templates/themes/default/pages/admin/dashboard.html:104
+#: specivo/templates/themes/default/pages/admin/dashboard.html:114
+#: specivo/templates/themes/default/pages/admin/dashboard.html:124
+#: specivo/templates/themes/default/pages/admin/dashboard.html:134
+#: specivo/templates/themes/default/pages/admin/dashboard.html:144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:154
+#: specivo/templates/themes/default/pages/admin/dashboard.html:164
+#: specivo/templates/themes/default/pages/admin/dashboard.html:174
+#: specivo/templates/themes/default/pages/admin/dashboard.html:184
+#: specivo/templates/themes/default/pages/admin/dashboard.html:194
+#: specivo/templates/themes/default/pages/admin/dashboard.html:204
+#: specivo/templates/themes/default/pages/admin/dashboard.html:224
+#: specivo/templates/themes/default/pages/admin/dashboard.html:234
+#: specivo/templates/themes/default/pages/admin/dashboard.html:244
 msgid "Manage"
 msgstr "Gestionar"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:53
+#: specivo/templates/themes/default/pages/admin/dashboard.html:72
 #: specivo/templates/themes/default/pages/admin/group_detail.html:3
 #: specivo/templates/themes/default/pages/admin/group_detail.html:11
 #: specivo/templates/themes/default/pages/admin/groups.html:3
@@ -5243,95 +5371,95 @@ msgstr "Gestionar"
 msgid "Groups"
 msgstr "Grupos"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:54
+#: specivo/templates/themes/default/pages/admin/dashboard.html:73
 msgid "Manage user groups and the project access they grant."
 msgstr "Gestiona los grupos de usuarios y el acceso a proyectos que otorgan."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:63
+#: specivo/templates/themes/default/pages/admin/dashboard.html:82
 #: specivo/templates/themes/default/pages/admin/settings.html:112
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:5
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:13
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:3
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:11
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:15
-#: specivo/web/pages/admin.py:1145
+#: specivo/web/pages/admin.py:1160
 msgid "Single sign-on"
 msgstr "Inicio de sesión único"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:64
+#: specivo/templates/themes/default/pages/admin/dashboard.html:83
 msgid "Let people sign in through your identity provider (OpenID Connect)."
 msgstr ""
 "Permite iniciar sesión a través de tu proveedor de identidad (OpenID "
 "Connect)."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:74
+#: specivo/templates/themes/default/pages/admin/dashboard.html:93
 msgid "Create and manage projects, keys, members."
 msgstr "Crea y gestiona proyectos, claves y miembros."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:84
+#: specivo/templates/themes/default/pages/admin/dashboard.html:103
 msgid "Manage versions and milestones across all projects."
 msgstr "Gestiona versiones e hitos en todos los proyectos."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:93
+#: specivo/templates/themes/default/pages/admin/dashboard.html:112
 #: specivo/templates/themes/default/pages/admin/workflows.html:3
 #: specivo/templates/themes/default/pages/admin/workflows.html:11
 msgid "Workflows"
 msgstr "Flujos de trabajo"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:94
+#: specivo/templates/themes/default/pages/admin/dashboard.html:113
 msgid "Manage status transitions and field rules per tracker and role."
 msgstr ""
 "Gestiona las transiciones de estado y las reglas de campos por tipo de "
 "seguimiento y rol."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:104
+#: specivo/templates/themes/default/pages/admin/dashboard.html:123
 msgid "Create roles and choose what each one can do and see."
 msgstr "Crea roles y elige qué puede hacer y ver cada uno."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:113
+#: specivo/templates/themes/default/pages/admin/dashboard.html:132
 #: specivo/templates/themes/default/pages/admin/trackers.html:3
 #: specivo/templates/themes/default/pages/admin/trackers.html:11
 #: specivo/templates/themes/default/pages/admin/trackers.html:14
 msgid "Trackers"
 msgstr "Tipos de seguimiento"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:114
+#: specivo/templates/themes/default/pages/admin/dashboard.html:133
 msgid "Make new issues of a tracker private by default."
 msgstr ""
 "Haz que las nuevas incidencias de un tipo de seguimiento sean privadas "
 "por defecto."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:124
+#: specivo/templates/themes/default/pages/admin/dashboard.html:143
 msgid "Choose the reporting currency and which currencies pickers offer."
 msgstr "Elige la moneda de informes y qué monedas ofrecen los selectores."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:134
+#: specivo/templates/themes/default/pages/admin/dashboard.html:153
 msgid "Enter, import or fetch the daily rates reports convert with."
 msgstr ""
 "Introduzca, importe u obtenga los tipos diarios con los que convierten "
 "los informes."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:163
 msgid "Prices per token that value AI usage, with their history."
 msgstr "Precios por token que valoran el uso de IA, con su historial."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:154
+#: specivo/templates/themes/default/pages/admin/dashboard.html:173
 msgid "Flat-rate AI plans people pay for, and the AI tools list."
 msgstr ""
 "Planes de IA de tarifa plana que paga cada persona y la lista de "
 "herramientas de IA."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:164
+#: specivo/templates/themes/default/pages/admin/dashboard.html:183
 msgid "Team plans the company pays for, and who holds a seat."
 msgstr "Planes de equipo que paga la empresa y quién ocupa una licencia."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:174
+#: specivo/templates/themes/default/pages/admin/dashboard.html:193
 msgid "Company gateways and plans that AI usage is paid through, and who pays."
 msgstr ""
 "Pasarelas y planes de la empresa a través de los que se paga el uso de "
 "IA, y quién paga."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:184
+#: specivo/templates/themes/default/pages/admin/dashboard.html:203
 msgid ""
 "Approve people's monthly claims for AI usage they paid for, and mark them"
 " paid."
@@ -5339,7 +5467,7 @@ msgstr ""
 "Aprueba las solicitudes mensuales de las personas por el uso de IA que "
 "pagaron y márcalas como pagadas."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:193
+#: specivo/templates/themes/default/pages/admin/dashboard.html:212
 #: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:13
 #: specivo/templates/themes/default/pages/ai_usage/report.html:113
 #: specivo/templates/themes/default/pages/ai_usage/report.html:127
@@ -5348,7 +5476,7 @@ msgstr ""
 msgid "AI spend"
 msgstr "Gasto en IA"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:194
+#: specivo/templates/themes/default/pages/admin/dashboard.html:213
 msgid ""
 "AI spend across the instance by person, model, tool and project, with "
 "subscription fees."
@@ -5356,32 +5484,32 @@ msgstr ""
 "Gasto en IA de toda la instancia por persona, modelo, herramienta y "
 "proyecto, con las cuotas de suscripción."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:203
+#: specivo/templates/themes/default/pages/admin/dashboard.html:222
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:4
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:10
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:35
 msgid "Metadata Presets"
 msgstr "Plantillas de metadatos"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:204
+#: specivo/templates/themes/default/pages/admin/dashboard.html:223
 msgid "Manage reusable metadata field schemas for projects."
 msgstr "Gestiona esquemas de campos de metadatos reutilizables para los proyectos."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:214
+#: specivo/templates/themes/default/pages/admin/dashboard.html:233
 msgid "Global application settings and configuration."
 msgstr "Ajustes y configuración globales de la aplicación."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:224
+#: specivo/templates/themes/default/pages/admin/dashboard.html:243
 msgid "SMTP configuration and test email delivery."
 msgstr "Configuración de SMTP y prueba de envío de correo."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:234
+#: specivo/templates/themes/default/pages/admin/dashboard.html:253
 msgid "Sign-ins, access and administration changes, and everything agents do."
 msgstr ""
 "Inicios de sesión, cambios de acceso y de administración, y todo lo que "
 "hacen los agentes."
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:235
+#: specivo/templates/themes/default/pages/admin/dashboard.html:254
 #: specivo/templates/themes/default/pages/issues/description_diff.html:106
 #: specivo/templates/themes/default/pages/wiki/history.html:59
 msgid "View"
@@ -8359,9 +8487,132 @@ msgstr ""
 "Selecciona un tipo de seguimiento y un rol para gestionar las "
 "transiciones del flujo de trabajo."
 
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter the issues"
+msgstr "Filtrar las incidencias"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter subagents by issue"
+msgstr "Filtrar subagentes por incidencia"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter AI usage by issue"
+msgstr "Filtrar el uso de IA por incidencia"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter activity by issue"
+msgstr "Filtrar la actividad por incidencia"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:26
+#, python-format
+msgid "Clear the issue filter (%(key)s)"
+msgstr "Quitar el filtro de incidencia (%(key)s)"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:35
+#: specivo/templates/themes/default/pages/ai_usage/my.html:100
+#: specivo/templates/themes/default/pages/issues/form.html:384
+msgid "Search issues..."
+msgstr "Buscar incidencias..."
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:7
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:220
+#, python-format
+msgid "%(num)s issue"
+msgid_plural "%(num)s issues"
+msgstr[0] "%(num)s incidencia"
+msgstr[1] "%(num)s incidencias"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:14
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:24
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:163
+msgid "Threads"
+msgstr "Hilos"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:15
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:15
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:27
+#: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:93
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:228
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:105
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:114
+#: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:32
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:55
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:90
+#: specivo/templates/themes/default/pages/projects/agent_sessions.html:105
+msgid "Agent time"
+msgstr "Tiempo de agente"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:27
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:20
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:32
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:108
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:117
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:62
+#: specivo/templates/themes/default/pages/projects/agent_sessions.html:107
+msgid "Specivo steps"
+msgstr "Pasos en Specivo"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:21
+#: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:25
+#: specivo/templates/themes/default/pages/ai_usage/report.html:89
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:242
+#: specivo/web/pages/ai_spend_reports/form.py:466
+#: specivo/web/pages/ai_spend_reports/view.py:218
+msgid "No issue"
+msgstr "Sin incidencia"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Worked"
+msgstr "Trabajada"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Only Specivo steps name this issue"
+msgstr "Solo los pasos en Specivo nombran esta incidencia"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Touched"
+msgstr "Tocada"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:24
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:23
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:62
+msgid "Main"
+msgstr "Principal"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+msgid "Issues pages"
+msgstr "Páginas de incidencias"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+#: specivo/templates/themes/default/pages/issues/detail.html:382
+msgid "Previous"
+msgstr "Anterior"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+#: specivo/templates/themes/default/pages/issues/detail.html:386
+msgid "Next"
+msgstr "Siguiente"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:34
+msgid "This session has no issue you can see with this key."
+msgstr "Esta sesión no tiene ninguna incidencia visible para usted con esta clave."
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:36
+msgid "No issue you can see."
+msgstr "Ninguna incidencia que puedas ver."
+
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:5
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_macros.html:42
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:50
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:53
 msgid "Ended"
 msgstr "Finalizada"
 
@@ -8388,7 +8639,7 @@ msgid "Connection only"
 msgstr "Solo conexión"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:19
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:25
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:28
 msgid ""
 "No reporter data matched this connection yet. Usage, time and subagents "
 "appear when the ai-usage reporter sends them."
@@ -8432,7 +8683,7 @@ msgid "newest days only"
 msgstr "solo los días más recientes"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:43
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:151
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:172
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:144
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:167
 #, python-format
@@ -8452,7 +8703,7 @@ msgstr "tiempo de agente %(sum)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:49
 #: specivo/templates/themes/default/pages/ai_usage/report.html:326
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:221
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:246
 msgid "partly measured"
 msgstr "medido en parte"
 
@@ -8503,7 +8754,7 @@ msgid "Subagent %(thread)s"
 msgstr "Subagente %(thread)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:69
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:170
 msgid "Main thread"
 msgstr "Hilo principal"
 
@@ -8512,19 +8763,80 @@ msgstr "Hilo principal"
 msgid "Session"
 msgstr "Sesión"
 
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:22
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:18
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:156
 #: specivo/templates/themes/default/pages/projects/settings.html:1217
 #: specivo/templates/themes/default/pages/projects/settings.html:1507
 msgid "Newer"
 msgstr "Más recientes"
 
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:157
 #: specivo/templates/themes/default/pages/projects/settings.html:1219
 #: specivo/templates/themes/default/pages/projects/settings.html:1509
 msgid "Older"
 msgstr "Más antiguos"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:32
+#: specivo/templates/themes/default/pages/wiki/edit.html:145
+#: specivo/templates/themes/default/pages/wiki/index.html:13
+#: specivo/templates/themes/default/pages/wiki/show.html:335
+#: specivo/templates/themes/default/pages/wiki/show.html:377
+msgid "Pages"
+msgstr "Páginas"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:8
+#, python-format
+msgid "%(num)s subagent"
+msgid_plural "%(num)s subagents"
+msgstr[0] "%(num)s subagente"
+msgstr[1] "%(num)s subagentes"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:13
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:170
+msgid "Subagent"
+msgstr "Subagente"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:28
+msgid "Tokens and cost"
+msgstr "Tokens y coste"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:17
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:29
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:185
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:231
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:106
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:115
+msgid "Tool runs"
+msgstr "Ejecuciones de herramientas"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:18
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:30
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:100
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:107
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:116
+msgid "Files"
+msgstr "Archivos"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:19
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:31
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:30
+msgid "Tests"
+msgstr "Pruebas"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+msgid "Subagents pages"
+msgstr "Páginas de subagentes"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:39
+msgid "No subagent of this session worked on this issue."
+msgstr "Ningún subagente de esta sesión trabajó en esta incidencia."
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:41
+#, python-format
+msgid "Listed from the newest %(shown)s of %(total)s"
+msgstr "Se muestran los %(shown)s más recientes de %(total)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:13
 msgid "Steps by thread"
@@ -8532,15 +8844,9 @@ msgstr "Pasos por hilo"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:14
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:48
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:46
 msgid "Thread"
 msgstr "Hilo"
-
-#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:23
-#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:62
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:87
-msgid "Main"
-msgstr "Principal"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:24
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:61
@@ -8610,7 +8916,7 @@ msgstr "Los hilos se asignan solo sobre los %(count)s pasos más recientes."
 #: specivo/templates/themes/default/pages/ai_usage/report.html:432
 #: specivo/templates/themes/default/pages/ai_usage/report.html:448
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:104
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:39
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:42
 msgid "Tool"
 msgstr "Herramienta"
 
@@ -8623,7 +8929,6 @@ msgid "Not assigned to a thread you can see"
 msgstr "No asignado a un hilo que puedas ver"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:80
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:129
 #, python-format
 msgid "The newest %(shown)s of %(total)s"
 msgstr "Los %(shown)s más recientes de %(total)s"
@@ -8641,6 +8946,10 @@ msgstr[1] "%(count)s pasos"
 msgid "Show all"
 msgstr "Mostrar todo"
 
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:84
+msgid "Steps pages"
+msgstr "Páginas de pasos"
+
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:87
 msgid "No steps were assigned to this subagent in this project."
 msgstr "No se asignó ningún paso a este subagente en este proyecto."
@@ -8651,7 +8960,22 @@ msgstr ""
 "No hay llamadas a herramientas registradas para esta sesión en este "
 "proyecto."
 
-#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:12
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:7
+#, python-format
+msgid "%(num)s usage entry"
+msgid_plural "%(num)s usage entries"
+msgstr[0] "%(num)s registro de uso"
+msgstr[1] "%(num)s registros de uso"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:11
+msgid "AI usage pages"
+msgstr "Páginas de uso de IA"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:14
+msgid "No AI usage you can see of this session is on this issue."
+msgstr "No hay uso de IA visible para usted de esta sesión en esta incidencia."
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:16
 msgid "No AI usage you can see is linked to this session."
 msgstr "Ningún uso de IA que puedas ver está vinculado a esta sesión."
 
@@ -8749,7 +9073,7 @@ msgstr "Cargos por uso"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:593
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:64
 #: specivo/templates/themes/default/pages/projects/_ai_spend_card.html:17
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:194
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:142
 #: specivo/web/pages/ai_usage/charts.py:199
 msgid "API-equivalent value"
 msgstr "Valor equivalente en API"
@@ -8776,7 +9100,7 @@ msgstr "Los mismos tokens a precios de pago por uso"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:585
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:76
 #: specivo/templates/themes/default/pages/projects/_ai_spend_card.html:21
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:192
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:140
 msgid "Tokens"
 msgstr "Tokens"
 
@@ -8804,9 +9128,9 @@ msgstr "%(first)s a %(last)s"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:88
 #: specivo/templates/themes/default/pages/ai_usage/report.html:324
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:202
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:227
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:28
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:138
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:86
 msgid "Wall clock"
 msgstr "Tiempo real"
 
@@ -8826,24 +9150,9 @@ msgstr "Tiempo de agente, medido"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:90
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:51
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:164
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:112
 msgid "How agent time is measured"
 msgstr "Cómo se mide el tiempo de agente"
-
-#: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:93
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:203
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:105
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:114
-#: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:32
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:52
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:78
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:88
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:107
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:119
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:142
-#: specivo/templates/themes/default/pages/projects/agent_sessions.html:105
-msgid "Agent time"
-msgstr "Tiempo de agente"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:95
 #, python-format
@@ -9006,7 +9315,7 @@ msgstr "Los periodos marcados con * tienen entradas sin precio."
 #: specivo/templates/themes/default/pages/ai_usage/report.html:50
 #: specivo/templates/themes/default/pages/auth/preferences.html:76
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:36
-#: specivo/web/pages/admin.py:1147
+#: specivo/web/pages/admin.py:1162
 msgid "Sessions"
 msgstr "Sesiones"
 
@@ -9157,7 +9466,7 @@ msgid "REST API"
 msgstr "API REST"
 
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:31
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:26
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
 msgid "MCP"
 msgstr "MCP"
 
@@ -9673,15 +9982,6 @@ msgstr "Registros de uso de IA"
 msgid "Filtered by:"
 msgstr "Filtrado por:"
 
-#: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:25
-#: specivo/templates/themes/default/pages/ai_usage/report.html:89
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:217
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:84
-#: specivo/web/pages/ai_spend_reports/form.py:466
-#: specivo/web/pages/ai_spend_reports/view.py:218
-msgid "No issue"
-msgstr "Sin incidencia"
-
 #: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:29
 #: specivo/templates/themes/default/pages/ai_usage/project.html:76
 #: specivo/templates/themes/default/pages/ai_usage/report.html:89
@@ -9986,11 +10286,6 @@ msgstr "Borrar"
 msgid "Move the selected entries to"
 msgstr "Mover los registros seleccionados a"
 
-#: specivo/templates/themes/default/pages/ai_usage/my.html:100
-#: specivo/templates/themes/default/pages/issues/form.html:384
-msgid "Search issues..."
-msgstr "Buscar incidencias..."
-
 #: specivo/templates/themes/default/pages/ai_usage/my.html:103
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:375
 #: specivo/templates/themes/default/pages/issues/detail.html:446
@@ -10118,7 +10413,7 @@ msgstr "Gasto por ruta"
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:72
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:101
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:163
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:184
 #: specivo/web/pages/ai_spend_reports/view.py:280
 #: specivo/web/pages/ai_usage/filters.py:225
 msgid "Day"
@@ -10155,7 +10450,7 @@ msgid "Unallocated seat cost"
 msgstr "Coste de licencias sin asignar"
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:87
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:216
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:241
 #: specivo/web/pages/ai_spend_reports/view.py:212
 msgid "An issue you cannot see"
 msgstr "Una incidencia que no puede ver"
@@ -11911,9 +12206,9 @@ msgid "Signed in with a password"
 msgstr "Sesión iniciada con contraseña"
 
 #: specivo/templates/themes/default/pages/auth/preferences.html:91
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:48
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:217
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:227
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:51
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:165
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:175
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:103
 msgid "Started"
 msgstr "Inicio"
@@ -12270,7 +12565,7 @@ msgstr "Aún no hay páginas wiki."
 #: specivo/templates/themes/default/pages/issues/detail.html:345
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:47
 #: specivo/templates/themes/default/pages/time/list.html:55
-#: specivo/web/pages/admin.py:1142
+#: specivo/web/pages/admin.py:1157
 msgid "Agents"
 msgstr "Agentes"
 
@@ -12453,7 +12748,6 @@ msgstr[0] "y %(count)s más en el informe"
 msgstr[1] "y %(count)s más en el informe"
 
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:28
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:135
 #, python-format
 msgid "and %(count)s more"
 msgid_plural "and %(count)s more"
@@ -12749,109 +13043,99 @@ msgstr "Resumen (opcional)"
 msgid "e.g. Agreed on approach"
 msgstr "p. ej. Acuerdo sobre el enfoque"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:18
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:26
 msgid "Read"
 msgstr "Lectura"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:21
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:29
 msgid "Shell"
 msgstr "Shell"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:22
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:111
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:123
-msgid "Tests"
-msgstr "Pruebas"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:23
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:31
 msgid "Git"
 msgstr "Git"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:24
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:32
 msgid "Web"
 msgstr "Web"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:25
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:33
 msgid "Subagents"
 msgstr "Subagentes"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:27
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:35
 #: specivo/web/pages/ai_usage/charts.py:93
 #: specivo/web/pages/ai_usage/charts.py:102
 #: specivo/web/pages/ai_usage/charts.py:128
 msgid "Other"
 msgstr "Otros"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:42
 msgid "file changed"
 msgid_plural "files changed"
 msgstr[0] "archivo modificado"
 msgstr[1] "archivos modificados"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:42
 msgid "file edits by day and thread"
 msgstr "ediciones de archivos por día e hilo"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:38
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:46
 msgid "test run"
 msgid_plural "test runs"
 msgstr[0] "ejecución de pruebas"
 msgstr[1] "ejecuciones de pruebas"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:41
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:49
 msgid "subagent spawned"
 msgid_plural "subagents spawned"
 msgstr[0] "subagente lanzado"
 msgstr[1] "subagentes lanzados"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:47
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:55
 msgid "Tool runs by kind, with their time in tool runs"
 msgstr "Ejecuciones de herramientas por tipo, con el tiempo que duraron"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:61
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:72
+#, python-format
+msgid "Show more (%(shown)s of %(total)s shown)"
+msgstr "Mostrar más (%(shown)s de %(total)s mostrados)"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:75
+#, python-format
+msgid "All %(total)s shown"
+msgstr "Se muestran los %(total)s"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:82
 msgid "Commands"
 msgstr "Comandos"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:63
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
 #, python-format
 msgid "%(count)s run"
 msgid_plural "%(count)s runs"
 msgstr[0] "%(count)s ejecución"
 msgstr[1] "%(count)s ejecuciones"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:69
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:91
 msgid "MCP servers"
 msgstr "Servidores MCP"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:71
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:93
 #, python-format
 msgid "%(count)s call"
 msgid_plural "%(count)s calls"
 msgstr[0] "%(count)s llamada"
 msgstr[1] "%(count)s llamadas"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:77
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:107
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:116
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:110
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:122
-msgid "Files"
-msgstr "Archivos"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:80
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:86
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:103
 #, python-format
 msgid "%(count)s edit"
 msgid_plural "%(count)s edits"
 msgstr[0] "%(count)s edición"
 msgstr[1] "%(count)s ediciones"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
-#, python-format
-msgid "Show all %(total)s files"
-msgstr "Mostrar los %(total)s archivos"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:91
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:107
 #, python-format
 msgid ""
 "%(count)s more file outside the repository or with a secret-looking name,"
@@ -12866,16 +13150,16 @@ msgstr[1] ""
 "%(count)s archivos más fuera del repositorio o con nombres que parecen "
 "secretos, sin nombrar"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:114
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:182
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:133
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:130
 msgid "On the agent's machine"
 msgstr "En la máquina del agente"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:115
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:134
 msgid "reported by the ai-usage reporter"
 msgstr "informado por el reportador ai-usage"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:119
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:138
 msgid ""
 "Very much activity was reported for this page: the oldest days are left "
 "out, so these numbers may be low."
@@ -12883,7 +13167,7 @@ msgstr ""
 "Se informó muchísima actividad para esta página: se omiten los días más "
 "antiguos, así que estas cifras pueden quedarse cortas."
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:121
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:140
 #, python-format
 msgid ""
 "Tool time: %(duration)s. The times here are time inside tool runs only; "
@@ -12893,7 +13177,7 @@ msgstr ""
 "tiempo dentro de las ejecuciones de herramientas; no incluyen lo que el "
 "modelo piensa y escribe entre ellas."
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:126
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:145
 #, python-format
 msgid ""
 "Timeline of the work from %(start)s to %(end)s, coloured by kind; listed "
@@ -12902,71 +13186,55 @@ msgstr ""
 "Cronología del trabajo del %(start)s al %(end)s, coloreada por tipo; se "
 "detalla abajo"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:130
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
 #, python-format
 msgid "Timeline as a list (%(count)s span)"
 msgid_plural "Timeline as a list (%(count)s spans)"
 msgstr[0] "Cronología como lista (%(count)s intervalo)"
 msgstr[1] "Cronología como lista (%(count)s intervalos)"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:134
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:153
 #, python-format
 msgid "%(count)s more short span is left out of the bar and the list"
 msgid_plural "%(count)s more short spans are left out of the bar and the list"
 msgstr[0] "%(count)s intervalo corto más queda fuera de la barra y de la lista"
 msgstr[1] "%(count)s intervalos cortos más quedan fuera de la barra y de la lista"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:143
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:77
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:87
-msgid "Threads"
-msgstr "Hilos"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:105
-msgid "Subagent"
-msgstr "Subagente"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:151
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:172
 #, python-format
 msgid "%(duration)s in tool runs"
 msgstr "%(duration)s en ejecuciones de herramientas"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:164
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:206
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:106
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:115
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:109
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:121
-msgid "Tool runs"
-msgstr "Ejecuciones de herramientas"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:165
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:205
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:147
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:186
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:230
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:95
 msgid "Tool time"
 msgstr "Tiempo de herramientas"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:166
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:207
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:187
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:232
 msgid "File edits"
 msgstr "Ediciones de archivos"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:167
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:208
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:188
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:233
 msgid "Lines"
 msgstr "Líneas"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:168
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:209
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:189
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:234
 msgid "Test runs"
 msgstr "Ejecuciones de pruebas"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:195
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+msgid "Threads pages"
+msgstr "Páginas de hilos"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:219
 msgid "By issue"
 msgstr "Por incidencia"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:196
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:221
 msgid ""
 "Wall clock and agent time are the measured time on each issue; tool time "
 "is the time inside tool runs only."
@@ -12974,6 +13242,14 @@ msgstr ""
 "El tiempo real y el tiempo de agente son el tiempo medido en cada "
 "incidencia; el tiempo de herramientas es solo el tiempo dentro de las "
 "ejecuciones de herramientas."
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:259
+msgid "No activity you can see on this issue."
+msgstr "No hay actividad visible para usted en esta incidencia."
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+msgid "By issue pages"
+msgstr "Páginas por incidencia"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:28
 msgid "Interrupted"
@@ -12996,7 +13272,7 @@ msgid "No agent session you can see worked on this issue."
 msgstr "Ninguna sesión de agente que puedas ver trabajó en esta incidencia."
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:60
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:33
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:36
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:125
 msgid "Parent session"
 msgstr "Sesión padre"
@@ -13075,17 +13351,6 @@ msgstr "Sesiones que trabajaron en esta incidencia"
 msgid "Worked on this issue"
 msgstr "Trabajó en esta incidencia"
 
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:108
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:117
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:59
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:79
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:90
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:112
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
-#: specivo/templates/themes/default/pages/projects/agent_sessions.html:107
-msgid "Specivo steps"
-msgstr "Pasos en Specivo"
-
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:123
 #, python-format
 msgid "and %(count)s more on this issue"
@@ -13105,7 +13370,7 @@ msgstr[0] "Parte de una sesión con %(count)s subagente más"
 msgstr[1] "Parte de una sesión con %(count)s subagentes más"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:135
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:170
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:118
 msgid "In Specivo"
 msgstr "En Specivo"
 
@@ -13711,7 +13976,7 @@ msgid "No time entries logged."
 msgstr "No hay registros de tiempo."
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:16
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:134
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:82
 msgid "Agent time (measured)"
 msgstr "Tiempo de agente (medido)"
 
@@ -13732,7 +13997,7 @@ msgid "Includes the sub-issues you can see."
 msgstr "Incluye las subincidencias que puedes ver."
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:43
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:161
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:109
 #, python-format
 msgid "Partly measured: %(count)s usage entry has no measured time."
 msgid_plural "Partly measured: %(count)s usage entries have no measured time."
@@ -13740,14 +14005,14 @@ msgstr[0] "Medido en parte: %(count)s entrada de uso no tiene tiempo medido."
 msgstr[1] "Medido en parte: %(count)s entradas de uso no tienen tiempo medido."
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:44
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:110
 #, python-format
 msgid "Measured with more than one definition version (%(versions)s)."
 msgstr "Medido con más de una versión de la definición (%(versions)s)."
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:45
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:50
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:111
 msgid "Of the usage you can see."
 msgstr "Del uso que puedes ver."
 
@@ -14012,18 +14277,10 @@ msgstr "%(opt)s por página"
 msgid "Showing %(from)s–%(to)s of %(total)s"
 msgstr "Mostrando %(from)s–%(to)s de %(total)s"
 
-#: specivo/templates/themes/default/pages/issues/detail.html:382
-msgid "Previous"
-msgstr "Anterior"
-
 #: specivo/templates/themes/default/pages/issues/detail.html:384
 #, python-format
 msgid "Page %(page)s of %(total)s"
 msgstr "Página %(page)s de %(total)s"
-
-#: specivo/templates/themes/default/pages/issues/detail.html:386
-msgid "Next"
-msgstr "Siguiente"
 
 #: specivo/templates/themes/default/pages/issues/detail.html:399
 #, python-brace-format
@@ -14870,31 +15127,31 @@ msgid "Subagent #%(id)s"
 msgstr "Subagente n.º %(id)s"
 
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:8
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:20
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:23
 #, python-format
 msgid "Agent session #%(id)s"
 msgstr "Sesión de agente #%(id)s"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:19
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:22
 #, python-format
 msgid "Subagent %(name)s (#%(id)s)"
 msgstr "Subagente %(name)s (n.º %(id)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:19
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:22
 #, python-format
 msgid "Subagent %(thread)s (#%(id)s)"
 msgstr "Subagente %(thread)s (n.º %(id)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:25
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:28
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:21
 msgid "How to set it up"
 msgstr "Cómo configurarlo"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:33
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:36
 msgid "Subagent of"
 msgstr "Subagente de"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:34
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:37
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:127
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:128
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:156
@@ -14902,30 +15159,30 @@ msgstr "Subagente de"
 msgid "Session #%(id)s"
 msgstr "Sesión #%(id)s"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:38
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:214
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
 msgid "Client"
 msgstr "Cliente"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:44
 msgid "Client session id"
 msgstr "Id de sesión del cliente"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:47
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:50
 msgid "State"
 msgstr "Estado"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:49
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:218
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:228
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:52
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:166
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:104
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:143
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:168
 msgid "Last activity"
 msgstr "Última actividad"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:54
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:57
 msgid ""
 "Measured: the active seconds of this subagent's thread, as the reporter "
 "measured them."
@@ -14933,7 +15190,7 @@ msgstr ""
 "Medido: los segundos activos del hilo de este subagente, según los midió "
 "el reportador."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:56
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:59
 msgid ""
 "About: the length of this subagent's active spans, as the reporter sent "
 "them. Measured time is reported per session, not per subagent."
@@ -14942,14 +15199,14 @@ msgstr ""
 "según los envió el reportador. El tiempo medido se informa por sesión, no"
 " por subagente."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:61
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:64
 #, python-format
 msgid "Counted over the newest %(count)s steps of the session's connections."
 msgstr ""
 "Contado sobre los %(count)s pasos más recientes de las conexiones de la "
 "sesión."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:64
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:67
 #, python-format
 msgid ""
 "The reported work runs from %(start)s to %(end)s, beyond the session's "
@@ -14958,39 +15215,18 @@ msgstr ""
 "El trabajo informado va del %(start)s al %(end)s, más allá de las "
 "conexiones de la sesión a Specivo."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Worked"
-msgstr "Trabajada"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Only Specivo steps name this issue"
-msgstr "Solo los pasos en Specivo nombran esta incidencia"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Touched"
-msgstr "Tocada"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:96
-msgid "No issue you can see."
-msgstr "Ninguna incidencia que puedas ver."
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:101
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:77
 #, python-format
 msgid "Subagent (%(count)s)"
 msgid_plural "Subagents (%(count)s)"
 msgstr[0] "Subagente (%(count)s)"
 msgstr[1] "Subagentes (%(count)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:108
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
-msgid "Tokens and cost"
-msgstr "Tokens y coste"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:152
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:100
 msgid "Outside tool runs, roughly"
 msgstr "Fuera de las ejecuciones de herramientas, aproximado"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:159
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:107
 msgid ""
 "Measured from the agent's own logs by the ai-usage reporter, over this "
 "session's AI usage in this project. Wall clock counts time when agents "
@@ -15001,7 +15237,7 @@ msgstr ""
 " cuenta una sola vez el tiempo en que los agentes trabajaron en paralelo;"
 " el tiempo de agente suma cada agente."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:160
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:108
 msgid ""
 "Tool time is the time inside tool runs, as under \"On the agent's "
 "machine\". The rest of the agent time is mostly the model thinking and "
@@ -15014,7 +15250,7 @@ msgstr ""
 "ya que las ejecuciones de herramientas en paralelo cuentan cada una su "
 "propio tiempo."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:172
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
 msgid ""
 "The tool calls of the parent's connections assigned to this subagent, "
 "from the security audit log: which tool ran and on what, never its "
@@ -15025,7 +15261,7 @@ msgstr ""
 "se ejecutó y sobre qué, nunca sus argumentos ni resultados. No se "
 "muestran las llamadas en otros proyectos."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:172
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
 msgid ""
 "The session's tool calls from the security audit log, over all its "
 "connections: which tool ran and on what, never its arguments or results. "
@@ -15036,15 +15272,15 @@ msgstr ""
 " qué, nunca sus argumentos ni resultados. No se muestran las llamadas en "
 "otros proyectos."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
 msgid "Steps are listed on the parent session."
 msgstr "Los pasos se muestran en la sesión padre."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
 msgid "Open the parent session"
 msgstr "Abrir la sesión padre"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:131
 msgid ""
 "Reported by the ai-usage reporter: what this subagent did on its own "
 "machine, over its issues and days in this project."
@@ -15052,7 +15288,7 @@ msgstr ""
 "Informado por el reportador ai-usage: lo que hizo este subagente en su "
 "propia máquina, sobre sus incidencias y días en este proyecto."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:131
 msgid ""
 "Reported by the ai-usage reporter: what the agent and its subagents did "
 "on its own machine during this session, over all its issues and days in "
@@ -15062,20 +15298,20 @@ msgstr ""
 "subagentes en su propia máquina durante esta sesión, sobre todas sus "
 "incidencias y días en este proyecto."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:190
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:138
 msgid "Tokens and cost (breakdown of the session's usage)"
 msgstr "Tokens y coste (desglose del uso de la sesión)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:193
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:141
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:108
 msgid "Cost"
 msgstr "Coste"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:195
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:143
 msgid "Models"
 msgstr "Modelos"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:196
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:144
 msgid ""
 "This subagent's share of the session's usage, from the tokens the "
 "reporter sent for its thread, priced like the session's usage entries of "
@@ -15088,59 +15324,59 @@ msgstr ""
 "sesión siguen siendo los totales de las entradas de uso; sus subagentes y"
 " el hilo principal pueden sumar menos."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:196
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:144
 msgid "See the session's usage"
 msgstr "Ver el uso de la sesión"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:201
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:149
 msgid "Usage is reported per session, not per subagent."
 msgstr "El uso se informa por sesión, no por subagente."
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:201
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:149
 msgid "See the parent session's usage"
 msgstr "Ver el uso de la sesión padre"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:209
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:157
 msgid "Connections"
 msgstr "Conexiones"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:216
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:164
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "Match"
 msgstr "Coincidencia"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:219
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:229
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:167
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:177
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:66
 msgid "Calls"
 msgstr "Llamadas"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "The connection named this client session"
 msgstr "La conexión indicó esta sesión de cliente"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "Declared"
 msgstr "Declarada"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "The issues the connection marked match the session's work on them"
 msgstr ""
 "Las incidencias que marcó la conexión coinciden con el trabajo de la "
 "sesión en ellas"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 #, python-format
 msgid "Issue marks (%(count)s)"
 msgid_plural "Issue marks (%(count)s)"
 msgstr[0] "Incidencias marcadas (%(count)s)"
 msgstr[1] "Incidencias marcadas (%(count)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "This connection"
 msgstr "Esta conexión"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:235
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
 msgid ""
 "No Specivo connection matched this session. Its usage and work come from "
 "the ai-usage reporter only."
@@ -18013,13 +18249,6 @@ msgstr "Página superior"
 msgid "(none — root level)"
 msgstr "(ninguna — nivel raíz)"
 
-#: specivo/templates/themes/default/pages/wiki/edit.html:145
-#: specivo/templates/themes/default/pages/wiki/index.html:13
-#: specivo/templates/themes/default/pages/wiki/show.html:335
-#: specivo/templates/themes/default/pages/wiki/show.html:377
-msgid "Pages"
-msgstr "Páginas"
-
 #: specivo/templates/themes/default/pages/wiki/history.html:4
 #: specivo/templates/themes/default/pages/wiki/history.html:16
 #, python-format
@@ -18316,7 +18545,7 @@ msgstr ""
 "Tienes cambios sin guardar en esta página. ¿Recargar de todos modos y "
 "perderlos?"
 
-#: specivo/web/pages/admin.py:256
+#: specivo/web/pages/admin.py:271
 msgid ""
 "Account deactivated. The user was signed out everywhere and their API "
 "keys were switched off."
@@ -18324,7 +18553,7 @@ msgstr ""
 "Cuenta desactivada. Se cerraron todas las sesiones del usuario y se "
 "desactivaron sus claves API."
 
-#: specivo/web/pages/admin.py:259
+#: specivo/web/pages/admin.py:274
 msgid ""
 "Account reactivated. The user can sign in again. API keys stay inactive: "
 "activate them again or create new ones."
@@ -18332,13 +18561,13 @@ msgstr ""
 "Cuenta reactivada. El usuario puede volver a iniciar sesión. Las claves "
 "API siguen inactivas: actívelas de nuevo o cree otras."
 
-#: specivo/web/pages/admin.py:262
+#: specivo/web/pages/admin.py:277
 msgid "Email address changed. A notice went to the old and the new address."
 msgstr ""
 "Dirección de correo electrónico cambiada. Se ha enviado un aviso a la "
 "dirección antigua y a la nueva."
 
-#: specivo/web/pages/admin.py:264
+#: specivo/web/pages/admin.py:279
 msgid ""
 "Email address changed. A notice went to the new address; the old one "
 "cannot receive mail."
@@ -18346,7 +18575,7 @@ msgstr ""
 "Dirección de correo electrónico cambiada. Se envió un aviso a la nueva "
 "dirección; la antigua no puede recibir correo."
 
-#: specivo/web/pages/admin.py:266
+#: specivo/web/pages/admin.py:281
 msgid ""
 "Saved. The agent's AI usage is now billed through that person's accounts "
 "and plans."
@@ -18354,65 +18583,65 @@ msgstr ""
 "Guardado. El uso de IA del agente se factura ahora a través de las "
 "cuentas y los planes de esa persona."
 
-#: specivo/web/pages/admin.py:267
+#: specivo/web/pages/admin.py:282
 msgid "Saved. The agent's AI usage is billed through its own accounts again."
 msgstr ""
 "Guardado. El uso de IA del agente vuelve a facturarse a través de sus "
 "propias cuentas."
 
-#: specivo/web/pages/admin.py:275
+#: specivo/web/pages/admin.py:290
 msgid "You cannot deactivate your own account."
 msgstr "No puede desactivar su propia cuenta."
 
-#: specivo/web/pages/admin.py:278
+#: specivo/web/pages/admin.py:293
 msgid "This is already the user's email address."
 msgstr "Esta ya es la dirección de correo electrónico del usuario."
 
-#: specivo/web/pages/admin.py:280
+#: specivo/web/pages/admin.py:295
 msgid "This system account is reserved and cannot be changed."
 msgstr "Esta cuenta del sistema está reservada y no se puede cambiar."
 
-#: specivo/web/pages/admin.py:281
+#: specivo/web/pages/admin.py:296
 msgid "Choose an active person (not a service account) for the agent to work for."
 msgstr ""
 "Elige una persona activa (no una cuenta de servicio) para la que trabaje "
 "el agente."
 
-#: specivo/web/pages/admin.py:1140
+#: specivo/web/pages/admin.py:1155
 msgid "Sign-in"
 msgstr "Inicio de sesión"
 
-#: specivo/web/pages/admin.py:1141
+#: specivo/web/pages/admin.py:1156
 msgid "Access"
 msgstr "Acceso"
 
-#: specivo/web/pages/admin.py:1143
+#: specivo/web/pages/admin.py:1158
 msgid "Issues and wiki"
 msgstr "Incidencias y wiki"
 
-#: specivo/web/pages/admin.py:1146
+#: specivo/web/pages/admin.py:1161
 msgid "Provisioning"
 msgstr "Aprovisionamiento"
 
-#: specivo/web/pages/admin.py:1149
+#: specivo/web/pages/admin.py:1164
 msgid "API requests"
 msgstr "Solicitudes a la API"
 
-#: specivo/web/pages/admin.py:1340
+#: specivo/web/pages/admin.py:1355
 msgid "Unknown category."
 msgstr "Categoría desconocida."
 
-#: specivo/web/pages/admin.py:1342
+#: specivo/web/pages/admin.py:1357
 msgid "Unknown event type."
 msgstr "Tipo de evento desconocido."
 
-#: specivo/web/pages/admin.py:1364
+#: specivo/web/pages/admin.py:1379
 msgid "No user has this login now. Showing the events that name it."
 msgstr ""
 "Ningún usuario tiene ahora este login. Se muestran los eventos que lo "
 "nombran."
 
-#: specivo/web/pages/admin.py:1385
+#: specivo/web/pages/admin.py:1400
 msgid ""
 "No project has this key now. Showing the events of the project that had "
 "it."
@@ -18420,31 +18649,31 @@ msgstr ""
 "Ningún proyecto tiene ahora esta clave. Se muestran los eventos del "
 "proyecto que la tenía."
 
-#: specivo/web/pages/admin.py:1405
+#: specivo/web/pages/admin.py:1420
 msgid "The from time is not a valid time."
 msgstr "La hora desde no es una hora válida."
 
-#: specivo/web/pages/admin.py:1407
+#: specivo/web/pages/admin.py:1422
 msgid "The to time is not a valid time."
 msgstr "La hora hasta no es una hora válida."
 
-#: specivo/web/pages/admin.py:1411
+#: specivo/web/pages/admin.py:1426
 msgid "The from date is not a valid date."
 msgstr "La fecha de inicio no es una fecha válida."
 
-#: specivo/web/pages/admin.py:1415
+#: specivo/web/pages/admin.py:1430
 msgid "Enter a from date for the from time."
 msgstr "Introduce una fecha desde para la hora desde."
 
-#: specivo/web/pages/admin.py:1419
+#: specivo/web/pages/admin.py:1434
 msgid "The to date is not a valid date."
 msgstr "La fecha de fin no es una fecha válida."
 
-#: specivo/web/pages/admin.py:1426
+#: specivo/web/pages/admin.py:1441
 msgid "Enter a to date for the to time."
 msgstr "Introduce una fecha hasta para la hora hasta."
 
-#: specivo/web/pages/admin.py:1428
+#: specivo/web/pages/admin.py:1443
 msgid "The IP address is too long."
 msgstr "La dirección IP es demasiado larga."
 

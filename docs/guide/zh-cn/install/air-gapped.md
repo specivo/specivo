@@ -26,6 +26,8 @@ docker pull valkey/valkey:9-alpine
 docker pull nginx:1-alpine
 ```
 
+如果你使用 PostgreSQL 19（`SPECIVO_PG_IMAGE=pgvector/pgvector:pg19`，参见 [PostgreSQL 版本](configuration.md#postgresql-version)），请拉取并保存该镜像，而不是 `pg18`。
+
 把它们全部保存到一个归档文件中：
 
 ```bash

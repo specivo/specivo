@@ -23,7 +23,7 @@ Specivo 是自托管（私有化部署）软件：你把它运行在自己的服
 |---|---|---|
 | nginx | `nginx:1-alpine` | 入口。监听 `SPECIVO_PORT`（默认 **9933**），把请求代理到 API。 |
 | api | `specivo/specivo` | 应用本体。在内部网络中监听 **8000** 端口，位于 nginx 之后。 |
-| db | `pgvector/pgvector:pg18` | **PostgreSQL 18**，带 pgvector，用于全文搜索和语义搜索。 |
+| db | `pgvector/pgvector:pg18` | **PostgreSQL 18**，带 pgvector，用于全文搜索和语义搜索。也支持 PostgreSQL 19，参见 [PostgreSQL 版本](configuration.md#postgresql-version)。 |
 | valkey | `valkey/valkey:9-alpine` | 缓存和 Celery 消息代理。Valkey 是一个与 Redis 兼容的服务器。 |
 | celery-worker / celery-beat | `specivo/specivo` | 后台任务和定时任务。 |
 | celery-embeddings | `specivo/specivo` | 为语义搜索生成内容的向量嵌入，单独一个进程，模型只需加载一次。 |

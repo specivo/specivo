@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-30 16:45+0100\n"
+"POT-Creation-Date: 2026-12-01 12:44+0100\n"
 "PO-Revision-Date: 2026-06-16 00:53+0200\n"
 "Last-Translator: Specivo Team\n"
 "Language: th\n"
@@ -838,6 +838,106 @@ msgstr "ไม่สามารถเพิ่มไฟล์ในบันท
 msgid "A comment can carry at most %(count)s files."
 msgstr "ความคิดเห็นหนึ่งรายการแนบไฟล์ได้ไม่เกิน %(count)s ไฟล์"
 
+#: specivo/services/db_preflight.py:300
+#, python-brace-format
+msgid ""
+"pgvector {minimum} or later is a separate package (for example the "
+"pgvector/pgvector images, or postgresql-NN-pgvector)"
+msgstr ""
+"pgvector {minimum} ขึ้นไปเป็นแพ็กเกจแยกต่างหาก (เช่น อิมเมจ "
+"pgvector/pgvector หรือ postgresql-NN-pgvector)"
+
+#: specivo/services/db_preflight.py:303
+#, python-brace-format
+msgid "{extension} ships with PostgreSQL (the contrib package on some systems)"
+msgstr "{extension} มาพร้อมกับ PostgreSQL (บางระบบอยู่ในแพ็กเกจ contrib)"
+
+#: specivo/services/db_preflight.py:312
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is not supported: Specivo needs PostgreSQL "
+"{min_supported} or later, and is tested on {min_tested} and {max_tested}."
+" Move the database to PostgreSQL {min_tested} with a dump and restore, "
+"then start again. See {url}"
+msgstr ""
+"ไม่รองรับ PostgreSQL {found}: Specivo ต้องใช้ PostgreSQL {min_supported} "
+"ขึ้นไป และทดสอบกับ {min_tested} และ {max_tested} ย้ายฐานข้อมูลไปยัง "
+"PostgreSQL {min_tested} ด้วยการ dump และ restore แล้วเริ่มใหม่ ดู {url}"
+
+#: specivo/services/db_preflight.py:318
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is not tested: Specivo is tested on {min_tested} and "
+"{max_tested}. It may work; move to PostgreSQL {min_tested} when you can. "
+"See {url}"
+msgstr ""
+"ยังไม่ได้ทดสอบ PostgreSQL {found}: Specivo ทดสอบกับ {min_tested} และ "
+"{max_tested} อาจใช้งานได้ ควรย้ายไป PostgreSQL {min_tested} เมื่อทำได้ ดู"
+" {url}"
+
+#: specivo/services/db_preflight.py:323
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is newer than the majors Specivo is tested on "
+"({min_tested} and {max_tested}). Specivo starts, but report any problem "
+"you see. See {url}"
+msgstr ""
+"PostgreSQL {found} ใหม่กว่าเวอร์ชันหลักที่ Specivo ทดสอบ ({min_tested} "
+"และ {max_tested}) Specivo เริ่มทำงานได้ แต่โปรดแจ้งปัญหาที่พบ ดู {url}"
+
+#: specivo/services/db_preflight.py:328
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed and the database server does "
+"not provide it. Install it on the server ({hint}), then start again. See "
+"{url}"
+msgstr ""
+"ไม่ได้ติดตั้งส่วนขยาย {extension} และเซิร์ฟเวอร์ฐานข้อมูลไม่มีให้ "
+"ติดตั้งบนเซิร์ฟเวอร์ ({hint}) แล้วเริ่มใหม่ ดู {url}"
+
+#: specivo/services/db_preflight.py:333
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed. Run the database check "
+"(python -m specivo.cli.db_check) to see why. See {url}"
+msgstr ""
+"ไม่ได้ติดตั้งส่วนขยาย {extension} เรียกใช้การตรวจสอบฐานข้อมูล (python -m "
+"specivo.cli.db_check) เพื่อดูสาเหตุ ดู {url}"
+
+#: specivo/services/db_preflight.py:338
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed and the database role {role} "
+"cannot create it ({error}). Create it once as a superuser (CREATE "
+"EXTENSION \"{extension}\";), or give the role CREATE on the database if "
+"the extension is trusted, then start again. See {url}"
+msgstr ""
+"ไม่ได้ติดตั้งส่วนขยาย {extension} และบทบาทฐานข้อมูล {role} สร้างไม่ได้ "
+"({error}) สร้างครั้งเดียวในฐานะ superuser (CREATE EXTENSION "
+"\"{extension}\";) หรือให้สิทธิ์ CREATE "
+"บนฐานข้อมูลแก่บทบาทหากส่วนขยายเป็นแบบ trusted แล้วเริ่มใหม่ ดู {url}"
+
+#: specivo/services/db_preflight.py:344
+#, python-brace-format
+msgid ""
+"pgvector {found} is installed; Specivo needs {minimum} or later. Install "
+"a newer pgvector on the server, then run ALTER EXTENSION vector UPDATE; "
+"as a superuser or the extension's owner. See {url}"
+msgstr ""
+"ติดตั้ง pgvector {found} อยู่ Specivo ต้องใช้ {minimum} ขึ้นไป ติดตั้ง "
+"pgvector ที่ใหม่กว่าบนเซิร์ฟเวอร์ แล้วเรียก ALTER EXTENSION vector "
+"UPDATE; ในฐานะ superuser หรือเจ้าของส่วนขยาย ดู {url}"
+
+#: specivo/services/db_preflight.py:349
+#, python-brace-format
+msgid ""
+"The database server provides pgvector {found}; Specivo needs {minimum} or"
+" later. Install a newer pgvector on the server, then start again. See "
+"{url}"
+msgstr ""
+"เซิร์ฟเวอร์ฐานข้อมูลมี pgvector {found} Specivo ต้องใช้ {minimum} ขึ้นไป "
+"ติดตั้ง pgvector ที่ใหม่กว่าบนเซิร์ฟเวอร์ แล้วเริ่มใหม่ ดู {url}"
+
 #: specivo/services/email_change_service.py:176
 msgid "This account cannot change its email address here."
 msgstr "บัญชีนี้ไม่สามารถเปลี่ยนที่อยู่อีเมลที่นี่ได้"
@@ -857,7 +957,7 @@ msgid ""
 " five minutes."
 msgstr "ลงชื่อเข้าใช้ใหม่ผ่านผู้ให้บริการข้อมูลประจำตัว แล้วขอเปลี่ยนภายในห้านาที"
 
-#: specivo/services/email_change_service.py:184 specivo/web/pages/admin.py:277
+#: specivo/services/email_change_service.py:184 specivo/web/pages/admin.py:292
 msgid "Enter a valid email address."
 msgstr "กรอกที่อยู่อีเมลที่ถูกต้อง"
 
@@ -995,7 +1095,7 @@ msgstr ""
 "ผู้ดูแลระบบจึงอาจต้องกู้คืนที่อยู่ของคุณก่อน"
 
 #: specivo/services/email_change_service.py:765
-#: specivo/services/email_change_service.py:776 specivo/web/pages/admin.py:279
+#: specivo/services/email_change_service.py:776 specivo/web/pages/admin.py:294
 msgid "A user with this email already exists"
 msgstr "มีผู้ใช้ที่ใช้อีเมลนี้อยู่แล้ว"
 
@@ -1026,66 +1126,66 @@ msgstr "ชื่อต้องมีไม่เกิน %(count)d อัก�
 msgid "Hermes receiver not found"
 msgstr "ไม่พบตัวรับ Hermes"
 
-#: specivo/services/issue_service.py:245
+#: specivo/services/issue_service.py:253
 msgid "No issue statuses found; run seed data first"
 msgstr "ไม่พบสถานะของงาน กรุณารัน seed data ก่อน"
 
-#: specivo/services/issue_service.py:285
+#: specivo/services/issue_service.py:293
 msgid "You do not have permission to set issue privacy"
 msgstr "คุณไม่มีสิทธิ์กำหนดความเป็นส่วนตัวของงาน"
 
-#: specivo/services/issue_service.py:287
+#: specivo/services/issue_service.py:295
 msgid ""
 "Issues of this tracker are private by default; you do not have permission"
 " to change that"
 msgstr "งานของแทร็กเกอร์นี้เป็นส่วนตัวโดยค่าเริ่มต้น คุณไม่มีสิทธิ์เปลี่ยนแปลง"
 
-#: specivo/services/issue_service.py:307
+#: specivo/services/issue_service.py:315
 msgid "No issue priorities found; run seed data first"
 msgstr "ไม่พบระดับความสำคัญของงาน กรุณารัน seed data ก่อน"
 
-#: specivo/services/issue_service.py:327
+#: specivo/services/issue_service.py:335
 #, python-format
 msgid "Version %(id)s not found"
 msgstr "ไม่พบเวอร์ชัน %(id)s"
 
-#: specivo/services/issue_service.py:333
+#: specivo/services/issue_service.py:341
 msgid "Version does not belong to this project"
 msgstr "เวอร์ชันนี้ไม่ได้อยู่ในโปรเจกต์นี้"
 
-#: specivo/services/issue_service.py:339
+#: specivo/services/issue_service.py:347
 #, python-format
 msgid "Cannot assign issues to a %(status)s version"
 msgstr "ไม่สามารถมอบหมายงานให้เวอร์ชันที่ %(status)s ได้"
 
-#: specivo/services/issue_service.py:355
+#: specivo/services/issue_service.py:363
 #, python-format
 msgid "Category %(id)s not found in this project"
 msgstr "ไม่พบหมวดหมู่ %(id)s ในโปรเจกต์นี้"
 
-#: specivo/services/issue_service.py:392
+#: specivo/services/issue_service.py:400
 #, python-format
 msgid "Sprint %(id)s not found"
 msgstr "ไม่พบสปรินต์ %(id)s"
 
-#: specivo/services/issue_service.py:398
+#: specivo/services/issue_service.py:406
 msgid "Sprint does not belong to this project"
 msgstr "สปรินต์นี้ไม่ได้อยู่ในโปรเจกต์นี้"
 
-#: specivo/services/issue_service.py:404
+#: specivo/services/issue_service.py:412
 msgid "Cannot assign issues to a completed sprint"
 msgstr "ไม่สามารถมอบหมายงานให้สปรินต์ที่เสร็จสิ้นแล้วได้"
 
-#: specivo/services/issue_service.py:1303
+#: specivo/services/issue_service.py:1314
 #: specivo/services/sprint_service.py:308
 msgid "Issue was modified by another request. Reload and retry."
 msgstr "งานถูกแก้ไขโดยคำขออื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง"
 
-#: specivo/services/issue_service.py:1423
+#: specivo/services/issue_service.py:1435
 msgid "Issue is already in this project."
 msgstr "งานนี้อยู่ในโปรเจกต์นี้อยู่แล้ว"
 
-#: specivo/services/issue_service.py:1432
+#: specivo/services/issue_service.py:1444
 msgid ""
 "Cannot move an issue that is part of a hierarchy. Detach it from its "
 "parent and move or detach its children first."
@@ -1093,19 +1193,19 @@ msgstr ""
 "ไม่สามารถย้ายงานที่อยู่ในลำดับชั้นได้ กรุณาแยกงานนี้ออกจากงานหลัก "
 "และย้ายหรือแยกงานย่อยของงานนี้ออกก่อน"
 
-#: specivo/services/issue_service.py:1494
+#: specivo/services/issue_service.py:1506
 #, python-brace-format
 msgid "Moved from {old} to {new}."
 msgstr "ย้ายจาก {old} ไปยัง {new}"
 
-#: specivo/services/issue_service.py:1534
+#: specivo/services/issue_service.py:1546
 #, python-format
 msgid ""
 "%(key)s has %(count)d subtask(s). Delete them or move them to another "
 "parent first."
 msgstr "%(key)s มีงานย่อย %(count)d รายการ ลบหรือย้ายไปยังงานหลักอื่นก่อน"
 
-#: specivo/services/issue_service.py:1581
+#: specivo/services/issue_service.py:1593
 #, python-brace-format
 msgid ""
 "Unknown status filter '{value}'. Use 'open', 'closed', 'all', a status "
@@ -1192,11 +1292,11 @@ msgstr ""
 #: specivo/templates/themes/default/pages/admin/projects.html:40
 #: specivo/templates/themes/default/pages/admin/projects.html:163
 #: specivo/templates/themes/default/pages/admin/versions.html:85
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:14
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:26
 #: specivo/templates/themes/default/pages/issues/list.html:5
 #: specivo/templates/themes/default/pages/issues/list.html:15
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:70
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:106
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:118
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:73
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:102
 #: specivo/templates/themes/default/pages/projects/detail.html:42
 #: specivo/templates/themes/default/pages/projects/detail.html:84
@@ -1459,10 +1559,10 @@ msgstr "แก้ไขและลบรายการเวลาที่ผ
 #: specivo/templates/themes/default/pages/ai_usage/project.html:15
 #: specivo/templates/themes/default/pages/ai_usage/report.html:120
 #: specivo/templates/themes/default/pages/issues/detail.html:342
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:199
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:204
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:147
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:152
 #: specivo/templates/themes/default/pages/projects/detail.html:54
-#: specivo/web/pages/admin.py:1148
+#: specivo/web/pages/admin.py:1163
 msgid "AI usage"
 msgstr "การใช้งาน AI"
 
@@ -1538,7 +1638,7 @@ msgstr "สร้างโทเค็น SCIM ก่อนเปิดการ
 msgid "Cannot move issues to the sprint being completed"
 msgstr "ไม่สามารถย้ายงานไปยังสปรินต์ที่กำลังปิดได้"
 
-#: specivo/services/user_service.py:74 specivo/web/pages/admin.py:276
+#: specivo/services/user_service.py:74 specivo/web/pages/admin.py:291
 msgid ""
 "This is the last active administrator. Make another user an administrator"
 " first."
@@ -1546,38 +1646,38 @@ msgstr ""
 "นี่คือผู้ดูแลระบบที่ใช้งานอยู่คนสุดท้าย "
 "ให้กำหนดผู้ใช้อื่นเป็นผู้ดูแลระบบก่อน"
 
-#: specivo/services/workflow_service.py:224
+#: specivo/services/workflow_service.py:225
 msgid "No project roles found for user"
 msgstr "ไม่พบบทบาทในโปรเจกต์สำหรับผู้ใช้นี้"
 
-#: specivo/services/workflow_service.py:234
+#: specivo/services/workflow_service.py:235
 #, python-brace-format
 msgid "Transition from status {old} to {new} is not allowed"
 msgstr "ไม่อนุญาตให้เปลี่ยนสถานะจาก {old} เป็น {new}"
 
-#: specivo/services/workflow_service.py:301
+#: specivo/services/workflow_service.py:305
 #, python-brace-format
 msgid "Field '{field}' is required for this status"
 msgstr "ฟิลด์ '{field}' จำเป็นสำหรับสถานะนี้"
 
-#: specivo/services/workflow_service.py:308
+#: specivo/services/workflow_service.py:312
 #, python-brace-format
 msgid "Field '{field}' is read-only for this status"
 msgstr "ฟิลด์ '{field}' เป็นแบบอ่านอย่างเดียวสำหรับสถานะนี้"
 
-#: specivo/services/workflow_service.py:366
+#: specivo/services/workflow_service.py:370
 msgid "Duplicate workflow transition"
 msgstr "การเปลี่ยนสถานะซ้ำ"
 
-#: specivo/services/workflow_service.py:379
+#: specivo/services/workflow_service.py:383
 msgid "Workflow transition not found"
 msgstr "ไม่พบการเปลี่ยนสถานะ"
 
-#: specivo/services/workflow_service.py:447
+#: specivo/services/workflow_service.py:451
 msgid "Duplicate workflow field rule"
 msgstr "กฎฟิลด์ซ้ำ"
 
-#: specivo/services/workflow_service.py:459
+#: specivo/services/workflow_service.py:463
 msgid "Workflow field rule not found"
 msgstr "ไม่พบกฎฟิลด์"
 
@@ -1859,7 +1959,7 @@ msgstr "ค้นหางาน วิกิ โปรเจกต์..."
 
 #: specivo/templates/themes/default/components/header.html:10
 #: specivo/templates/themes/default/components/sidebar.html:16
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:19
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:27
 #: specivo/templates/themes/default/pages/projects/settings.html:29
 #: specivo/templates/themes/default/pages/search.html:4
 #: specivo/templates/themes/default/pages/search.html:9
@@ -2018,7 +2118,7 @@ msgstr "API Keys"
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:13
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:16
 #: specivo/templates/themes/default/pages/admin/ai_tools.html:12
-#: specivo/templates/themes/default/pages/admin/dashboard.html:153
+#: specivo/templates/themes/default/pages/admin/dashboard.html:172
 #: specivo/templates/themes/default/pages/auth/ai_subscription_edit.html:4
 #: specivo/templates/themes/default/pages/auth/ai_subscription_edit.html:13
 msgid "AI subscriptions"
@@ -2030,7 +2130,7 @@ msgstr "การสมัครใช้งาน AI"
 #: specivo/templates/themes/default/pages/admin/ai_billing_accounts.html:16
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:17
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:17
-#: specivo/templates/themes/default/pages/admin/dashboard.html:173
+#: specivo/templates/themes/default/pages/admin/dashboard.html:192
 #: specivo/templates/themes/default/pages/auth/ai_billing_account_edit.html:5
 #: specivo/templates/themes/default/pages/auth/ai_billing_account_edit.html:14
 msgid "AI billing accounts"
@@ -2040,7 +2140,7 @@ msgstr "บัญชีเรียกเก็บเงิน AI"
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:5
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:13
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:16
-#: specivo/templates/themes/default/pages/admin/dashboard.html:183
+#: specivo/templates/themes/default/pages/admin/dashboard.html:202
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:4
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:13
 msgid "AI reimbursement claims"
@@ -2117,7 +2217,7 @@ msgid "Pagination"
 msgstr "การแบ่งหน้า"
 
 #: specivo/templates/themes/default/components/macros.html:171
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:33
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:161
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:154
 #: specivo/templates/themes/default/pages/issues/_board_lane.html:96
@@ -2148,7 +2248,7 @@ msgstr "หน้าถัดไป"
 #: specivo/templates/themes/default/pages/_my_issues.html:15
 #: specivo/templates/themes/default/pages/admin/audit_log.html:132
 #: specivo/templates/themes/default/pages/admin/currencies.html:42
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:27
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:45
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:212
 #: specivo/templates/themes/default/pages/ai_usage/my.html:67
 #: specivo/templates/themes/default/pages/ai_usage/project.html:66
@@ -2159,6 +2259,7 @@ msgid "Show"
 msgstr "แสดง"
 
 #: specivo/templates/themes/default/components/macros.html:196
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:46
 msgid "Rows per page"
 msgstr "แถวต่อหน้า"
 
@@ -2195,7 +2296,7 @@ msgstr "แดชบอร์ด"
 
 #: specivo/templates/themes/default/components/sidebar.html:26
 #: specivo/templates/themes/default/components/sidebar.html:103
-#: specivo/templates/themes/default/pages/admin/dashboard.html:73
+#: specivo/templates/themes/default/pages/admin/dashboard.html:92
 #: specivo/templates/themes/default/pages/admin/groups.html:52
 #: specivo/templates/themes/default/pages/admin/projects.html:3
 #: specivo/templates/themes/default/pages/admin/projects.html:11
@@ -2205,7 +2306,7 @@ msgstr "แดชบอร์ด"
 #: specivo/templates/themes/default/pages/auth/api_keys.html:99
 #: specivo/templates/themes/default/pages/dashboard.html:134
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:377
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:12
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:15
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:9
 #: specivo/templates/themes/default/pages/projects/detail.html:10
 #: specivo/templates/themes/default/pages/projects/list.html:4
@@ -2263,7 +2364,7 @@ msgid "Roadmap"
 msgstr "แผนงาน"
 
 #: specivo/templates/themes/default/components/sidebar.html:85
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:14
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:17
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:5
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:11
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:14
@@ -2286,7 +2387,7 @@ msgstr "งานที่เกิดซ้ำ"
 
 #: specivo/templates/themes/default/components/sidebar.html:97
 #: specivo/templates/themes/default/pages/admin/anonymous_access_confirm.html:11
-#: specivo/templates/themes/default/pages/admin/dashboard.html:213
+#: specivo/templates/themes/default/pages/admin/dashboard.html:232
 #: specivo/templates/themes/default/pages/admin/settings.html:3
 #: specivo/templates/themes/default/pages/admin/settings.html:11
 #: specivo/templates/themes/default/pages/admin/settings.html:14
@@ -2298,8 +2399,8 @@ msgid "Settings"
 msgstr "ตั้งค่า"
 
 #: specivo/templates/themes/default/components/sidebar.html:116
-#: specivo/templates/themes/default/pages/admin/dashboard.html:35
-#: specivo/web/pages/admin.py:1144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:54
+#: specivo/web/pages/admin.py:1159
 msgid "Administration"
 msgstr "การจัดการระบบ"
 
@@ -2572,7 +2673,7 @@ msgid "Attachments"
 msgstr "ไฟล์แนบ"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:23
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:96
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:112
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:6
 msgid "Commits"
 msgstr "Commit"
@@ -2596,7 +2697,7 @@ msgid "Components"
 msgstr "คอมโพเนนต์"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:27
-#: specivo/templates/themes/default/pages/admin/dashboard.html:83
+#: specivo/templates/themes/default/pages/admin/dashboard.html:102
 #: specivo/templates/themes/default/pages/admin/versions.html:3
 #: specivo/templates/themes/default/pages/admin/versions.html:11
 #: specivo/templates/themes/default/pages/admin/versions.html:22
@@ -2616,6 +2717,11 @@ msgstr "แนวคิด (AI)"
 #: specivo/templates/themes/default/pages/_link_graph.html:33
 #: specivo/templates/themes/default/pages/_link_graph.html:119
 #: specivo/templates/themes/default/pages/_link_suggestions.html:11
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:18
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:34
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:35
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:12
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:175
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:189
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:413
@@ -2623,10 +2729,9 @@ msgstr "แนวคิด (AI)"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:21
 #: specivo/templates/themes/default/pages/ai_usage/report.html:437
 #: specivo/templates/themes/default/pages/ai_usage/report.html:453
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:200
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:225
 #: specivo/templates/themes/default/pages/issues/detail.html:426
 #: specivo/templates/themes/default/pages/notifications.html:83
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:75
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:32
 #: specivo/templates/themes/default/pages/search.html:225
 #: specivo/templates/themes/default/pages/time/list.html:44
@@ -2806,7 +2911,7 @@ msgstr "รายการที่แสดง"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:86
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:52
-#: specivo/templates/themes/default/pages/admin/dashboard.html:195
+#: specivo/templates/themes/default/pages/admin/dashboard.html:214
 #: specivo/templates/themes/default/pages/admin/versions.html:32
 #: specivo/templates/themes/default/pages/admin/versions.html:57
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claims.html:64
@@ -2966,11 +3071,11 @@ msgid "%(count)s unresolved"
 msgstr "ยังระบุปลายทางไม่ได้ %(count)s รายการ"
 
 #: specivo/templates/themes/default/pages/_link_graph_card.html:27
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:39
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:63
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:178
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:228
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:123
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:31
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:47
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:199
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:253
 #, python-format
 msgid "%(count)s failed"
 msgid_plural "%(count)s failed"
@@ -3275,9 +3380,9 @@ msgstr "รหัส"
 #: specivo/templates/themes/default/pages/auth/profile.html:81
 #: specivo/templates/themes/default/pages/issues/detail.html:636
 #: specivo/templates/themes/default/pages/issues/form.html:395
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:40
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:215
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:225
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:173
 #: specivo/templates/themes/default/pages/projects/settings.html:1637
 msgid "Type"
 msgstr "ประเภท"
@@ -3575,7 +3680,7 @@ msgstr "เขียนแคช 1 ชม."
 
 #: specivo/templates/themes/default/pages/admin/_roles_tabs.html:2
 #: specivo/templates/themes/default/pages/admin/_roles_tabs.html:3
-#: specivo/templates/themes/default/pages/admin/dashboard.html:103
+#: specivo/templates/themes/default/pages/admin/dashboard.html:122
 #: specivo/templates/themes/default/pages/admin/group_detail.html:110
 #: specivo/templates/themes/default/pages/admin/role_detail.html:3
 #: specivo/templates/themes/default/pages/admin/role_detail.html:11
@@ -3622,7 +3727,7 @@ msgid "johndoe"
 msgstr "johndoe"
 
 #: specivo/templates/themes/default/pages/admin/_user_create_modal.html:26
-#: specivo/templates/themes/default/pages/admin/dashboard.html:223
+#: specivo/templates/themes/default/pages/admin/dashboard.html:242
 #: specivo/templates/themes/default/pages/admin/email.html:3
 #: specivo/templates/themes/default/pages/admin/email.html:11
 #: specivo/templates/themes/default/pages/admin/email.html:15
@@ -3682,9 +3787,9 @@ msgstr ""
 #: specivo/templates/themes/default/pages/admin/roles.html:40
 #: specivo/templates/themes/default/pages/admin/users.html:46
 #: specivo/templates/themes/default/pages/admin/workflows.html:29
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:13
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
 #: specivo/templates/themes/default/pages/auth/profile.html:75
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:76
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
 #: specivo/templates/themes/default/pages/projects/settings.html:194
 msgid "Role"
 msgstr "บทบาท"
@@ -3787,7 +3892,7 @@ msgstr "นำงบประมาณออกแล้ว"
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:36
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:76
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:103
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:37
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:40
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:28
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:63
 msgid "Account"
@@ -3836,7 +3941,7 @@ msgstr "งบประมาณเดือนนี้"
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:58
 #: specivo/templates/themes/default/pages/auth/ai_subscriptions.html:51
 #: specivo/templates/themes/default/pages/issues/_activity.html:132
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:20
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:28
 #: specivo/templates/themes/default/pages/issues/detail.html:112
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:86
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:53
@@ -3903,7 +4008,7 @@ msgstr "เพิ่มบัญชี"
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:13
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:16
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:17
-#: specivo/templates/themes/default/pages/admin/dashboard.html:163
+#: specivo/templates/themes/default/pages/admin/dashboard.html:182
 msgid "Company AI plans"
 msgstr "แพ็กเกจ AI ของบริษัท"
 
@@ -4153,7 +4258,7 @@ msgstr "เพิ่มแพ็กเกจ"
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:5
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:13
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:16
-#: specivo/templates/themes/default/pages/admin/dashboard.html:143
+#: specivo/templates/themes/default/pages/admin/dashboard.html:162
 msgid "AI model prices"
 msgstr "ราคาโมเดล AI"
 
@@ -4809,7 +4914,7 @@ msgstr "ยังไม่มีโปรเจกต์ใดเลือกเ
 #: specivo/templates/themes/default/pages/admin/audit_log.html:5
 #: specivo/templates/themes/default/pages/admin/audit_log.html:11
 #: specivo/templates/themes/default/pages/admin/audit_log.html:15
-#: specivo/templates/themes/default/pages/admin/dashboard.html:233
+#: specivo/templates/themes/default/pages/admin/dashboard.html:252
 msgid "Audit log"
 msgstr "บันทึกการตรวจสอบ"
 
@@ -4911,12 +5016,12 @@ msgid "Reset"
 msgstr "รีเซ็ต"
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:77
-#: specivo/web/pages/admin.py:1368
+#: specivo/web/pages/admin.py:1383
 msgid "No user has this login."
 msgstr "ไม่มีผู้ใช้ที่มีชื่อล็อกอินนี้"
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:78
-#: specivo/web/pages/admin.py:1388
+#: specivo/web/pages/admin.py:1403
 msgid "No project has this key."
 msgstr "ไม่มีโปรเจกต์ที่มีคีย์นี้"
 
@@ -4950,7 +5055,7 @@ msgstr "ขยายช่วงวันที่หรือล้างตั
 #: specivo/templates/themes/default/pages/admin/currencies.html:3
 #: specivo/templates/themes/default/pages/admin/currencies.html:11
 #: specivo/templates/themes/default/pages/admin/currencies.html:14
-#: specivo/templates/themes/default/pages/admin/dashboard.html:123
+#: specivo/templates/themes/default/pages/admin/dashboard.html:142
 #: specivo/templates/themes/default/pages/admin/exchange_rates.html:34
 #: specivo/templates/themes/default/pages/projects/settings.html:91
 msgid "Currencies"
@@ -4981,7 +5086,7 @@ msgstr ""
 "เว้นแต่โปรเจกต์จะเลือกสกุลเงินของตนเองในการตั้งค่า"
 
 #: specivo/templates/themes/default/pages/admin/currencies.html:24
-#: specivo/templates/themes/default/pages/admin/dashboard.html:133
+#: specivo/templates/themes/default/pages/admin/dashboard.html:152
 #: specivo/templates/themes/default/pages/admin/exchange_rate_edit.html:3
 #: specivo/templates/themes/default/pages/admin/exchange_rate_edit.html:11
 #: specivo/templates/themes/default/pages/admin/exchange_rates.html:4
@@ -5091,7 +5196,19 @@ msgstr "ผู้ใช้ทั้งหมด"
 msgid "Active Projects"
 msgstr "โปรเจกต์ที่ใช้งานอยู่"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:43
+#: specivo/templates/themes/default/pages/admin/dashboard.html:37
+msgid "Database"
+msgstr "ฐานข้อมูล"
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:41
+msgid "pgvector is not installed"
+msgstr "ไม่ได้ติดตั้ง pgvector"
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:47
+msgid "Could not read the database versions. See the application log."
+msgstr "อ่านเวอร์ชันของฐานข้อมูลไม่ได้ ดูบันทึกของแอปพลิเคชัน"
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:62
 #: specivo/templates/themes/default/pages/admin/user_detail.html:5
 #: specivo/templates/themes/default/pages/admin/user_detail.html:13
 #: specivo/templates/themes/default/pages/admin/users.html:4
@@ -5100,32 +5217,32 @@ msgstr "โปรเจกต์ที่ใช้งานอยู่"
 msgid "Users"
 msgstr "ผู้ใช้"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:44
+#: specivo/templates/themes/default/pages/admin/dashboard.html:63
 msgid "Manage user accounts, create users, reset passwords."
 msgstr "จัดการบัญชีผู้ใช้ สร้างผู้ใช้ และรีเซ็ตรหัสผ่าน"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:45
-#: specivo/templates/themes/default/pages/admin/dashboard.html:55
-#: specivo/templates/themes/default/pages/admin/dashboard.html:65
-#: specivo/templates/themes/default/pages/admin/dashboard.html:75
-#: specivo/templates/themes/default/pages/admin/dashboard.html:85
-#: specivo/templates/themes/default/pages/admin/dashboard.html:95
-#: specivo/templates/themes/default/pages/admin/dashboard.html:105
-#: specivo/templates/themes/default/pages/admin/dashboard.html:115
-#: specivo/templates/themes/default/pages/admin/dashboard.html:125
-#: specivo/templates/themes/default/pages/admin/dashboard.html:135
-#: specivo/templates/themes/default/pages/admin/dashboard.html:145
-#: specivo/templates/themes/default/pages/admin/dashboard.html:155
-#: specivo/templates/themes/default/pages/admin/dashboard.html:165
-#: specivo/templates/themes/default/pages/admin/dashboard.html:175
-#: specivo/templates/themes/default/pages/admin/dashboard.html:185
-#: specivo/templates/themes/default/pages/admin/dashboard.html:205
-#: specivo/templates/themes/default/pages/admin/dashboard.html:215
-#: specivo/templates/themes/default/pages/admin/dashboard.html:225
+#: specivo/templates/themes/default/pages/admin/dashboard.html:64
+#: specivo/templates/themes/default/pages/admin/dashboard.html:74
+#: specivo/templates/themes/default/pages/admin/dashboard.html:84
+#: specivo/templates/themes/default/pages/admin/dashboard.html:94
+#: specivo/templates/themes/default/pages/admin/dashboard.html:104
+#: specivo/templates/themes/default/pages/admin/dashboard.html:114
+#: specivo/templates/themes/default/pages/admin/dashboard.html:124
+#: specivo/templates/themes/default/pages/admin/dashboard.html:134
+#: specivo/templates/themes/default/pages/admin/dashboard.html:144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:154
+#: specivo/templates/themes/default/pages/admin/dashboard.html:164
+#: specivo/templates/themes/default/pages/admin/dashboard.html:174
+#: specivo/templates/themes/default/pages/admin/dashboard.html:184
+#: specivo/templates/themes/default/pages/admin/dashboard.html:194
+#: specivo/templates/themes/default/pages/admin/dashboard.html:204
+#: specivo/templates/themes/default/pages/admin/dashboard.html:224
+#: specivo/templates/themes/default/pages/admin/dashboard.html:234
+#: specivo/templates/themes/default/pages/admin/dashboard.html:244
 msgid "Manage"
 msgstr "จัดการ"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:53
+#: specivo/templates/themes/default/pages/admin/dashboard.html:72
 #: specivo/templates/themes/default/pages/admin/group_detail.html:3
 #: specivo/templates/themes/default/pages/admin/group_detail.html:11
 #: specivo/templates/themes/default/pages/admin/groups.html:3
@@ -5138,85 +5255,85 @@ msgstr "จัดการ"
 msgid "Groups"
 msgstr "กลุ่ม"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:54
+#: specivo/templates/themes/default/pages/admin/dashboard.html:73
 msgid "Manage user groups and the project access they grant."
 msgstr "จัดการกลุ่มผู้ใช้และสิทธิ์เข้าถึงโปรเจกต์ที่กลุ่มมอบให้"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:63
+#: specivo/templates/themes/default/pages/admin/dashboard.html:82
 #: specivo/templates/themes/default/pages/admin/settings.html:112
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:5
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:13
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:3
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:11
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:15
-#: specivo/web/pages/admin.py:1145
+#: specivo/web/pages/admin.py:1160
 msgid "Single sign-on"
 msgstr "การลงชื่อเข้าใช้ครั้งเดียว"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:64
+#: specivo/templates/themes/default/pages/admin/dashboard.html:83
 msgid "Let people sign in through your identity provider (OpenID Connect)."
 msgstr ""
 "ให้ผู้ใช้ลงชื่อเข้าใช้ผ่านผู้ให้บริการข้อมูลประจำตัวของคุณ (OpenID "
 "Connect)"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:74
+#: specivo/templates/themes/default/pages/admin/dashboard.html:93
 msgid "Create and manage projects, keys, members."
 msgstr "สร้างและจัดการโปรเจกต์ คีย์ และสมาชิก"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:84
+#: specivo/templates/themes/default/pages/admin/dashboard.html:103
 msgid "Manage versions and milestones across all projects."
 msgstr "จัดการเวอร์ชันและหมุดหมายในทุกโปรเจกต์"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:93
+#: specivo/templates/themes/default/pages/admin/dashboard.html:112
 #: specivo/templates/themes/default/pages/admin/workflows.html:3
 #: specivo/templates/themes/default/pages/admin/workflows.html:11
 msgid "Workflows"
 msgstr "เวิร์กโฟลว์"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:94
+#: specivo/templates/themes/default/pages/admin/dashboard.html:113
 msgid "Manage status transitions and field rules per tracker and role."
 msgstr "จัดการการเปลี่ยนสถานะและกฎของฟิลด์ตามแทร็กเกอร์และบทบาท"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:104
+#: specivo/templates/themes/default/pages/admin/dashboard.html:123
 msgid "Create roles and choose what each one can do and see."
 msgstr "สร้างบทบาทและเลือกว่าแต่ละบทบาททำอะไรและเห็นอะไรได้บ้าง"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:113
+#: specivo/templates/themes/default/pages/admin/dashboard.html:132
 #: specivo/templates/themes/default/pages/admin/trackers.html:3
 #: specivo/templates/themes/default/pages/admin/trackers.html:11
 #: specivo/templates/themes/default/pages/admin/trackers.html:14
 msgid "Trackers"
 msgstr "แทร็กเกอร์"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:114
+#: specivo/templates/themes/default/pages/admin/dashboard.html:133
 msgid "Make new issues of a tracker private by default."
 msgstr "ให้งานใหม่ของแทร็กเกอร์เป็นส่วนตัวโดยค่าเริ่มต้น"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:124
+#: specivo/templates/themes/default/pages/admin/dashboard.html:143
 msgid "Choose the reporting currency and which currencies pickers offer."
 msgstr "เลือกสกุลเงินสำหรับรายงานและสกุลเงินที่มีให้เลือก"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:134
+#: specivo/templates/themes/default/pages/admin/dashboard.html:153
 msgid "Enter, import or fetch the daily rates reports convert with."
 msgstr "ป้อน นำเข้า หรือดึงอัตรารายวันที่รายงานใช้แปลงสกุลเงิน"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:163
 msgid "Prices per token that value AI usage, with their history."
 msgstr "ราคาต่อโทเค็นที่ใช้ประเมินมูลค่าการใช้งาน AI พร้อมประวัติ"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:154
+#: specivo/templates/themes/default/pages/admin/dashboard.html:173
 msgid "Flat-rate AI plans people pay for, and the AI tools list."
 msgstr "แพ็กเกจ AI แบบเหมาจ่ายที่แต่ละคนชำระ และรายการเครื่องมือ AI"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:164
+#: specivo/templates/themes/default/pages/admin/dashboard.html:183
 msgid "Team plans the company pays for, and who holds a seat."
 msgstr "แพ็กเกจแบบทีมที่บริษัทจ่าย และผู้ที่มีที่นั่ง"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:174
+#: specivo/templates/themes/default/pages/admin/dashboard.html:193
 msgid "Company gateways and plans that AI usage is paid through, and who pays."
 msgstr "เกตเวย์และแพ็กเกจของบริษัทที่ใช้จ่ายค่าการใช้งาน AI และผู้จ่าย"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:184
+#: specivo/templates/themes/default/pages/admin/dashboard.html:203
 msgid ""
 "Approve people's monthly claims for AI usage they paid for, and mark them"
 " paid."
@@ -5224,7 +5341,7 @@ msgstr ""
 "อนุมัติคำขอเบิกรายเดือนสำหรับการใช้งาน AI ที่แต่ละคนจ่ายเอง "
 "และทำเครื่องหมายว่าจ่ายแล้ว"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:193
+#: specivo/templates/themes/default/pages/admin/dashboard.html:212
 #: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:13
 #: specivo/templates/themes/default/pages/ai_usage/report.html:113
 #: specivo/templates/themes/default/pages/ai_usage/report.html:127
@@ -5233,7 +5350,7 @@ msgstr ""
 msgid "AI spend"
 msgstr "ค่าใช้จ่าย AI"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:194
+#: specivo/templates/themes/default/pages/admin/dashboard.html:213
 msgid ""
 "AI spend across the instance by person, model, tool and project, with "
 "subscription fees."
@@ -5241,32 +5358,32 @@ msgstr ""
 "ค่าใช้จ่าย AI ทั้งระบบ แยกตามบุคคล โมเดล เครื่องมือ และโปรเจกต์ "
 "รวมค่าสมัครใช้งาน"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:203
+#: specivo/templates/themes/default/pages/admin/dashboard.html:222
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:4
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:10
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:35
 msgid "Metadata Presets"
 msgstr "พรีเซ็ตเมตาดาต้า"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:204
+#: specivo/templates/themes/default/pages/admin/dashboard.html:223
 msgid "Manage reusable metadata field schemas for projects."
 msgstr "จัดการสคีมาฟิลด์เมตาดาต้าที่นำกลับมาใช้ซ้ำได้สำหรับโปรเจกต์"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:214
+#: specivo/templates/themes/default/pages/admin/dashboard.html:233
 msgid "Global application settings and configuration."
 msgstr "การตั้งค่าและการกำหนดค่าแอปพลิเคชันส่วนกลาง"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:224
+#: specivo/templates/themes/default/pages/admin/dashboard.html:243
 msgid "SMTP configuration and test email delivery."
 msgstr "การตั้งค่า SMTP และทดสอบการส่งอีเมล"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:234
+#: specivo/templates/themes/default/pages/admin/dashboard.html:253
 msgid "Sign-ins, access and administration changes, and everything agents do."
 msgstr ""
 "การลงชื่อเข้าใช้ การเปลี่ยนแปลงสิทธิ์และการดูแลระบบ "
 "รวมถึงทุกอย่างที่เอเจนต์ทำ"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:235
+#: specivo/templates/themes/default/pages/admin/dashboard.html:254
 #: specivo/templates/themes/default/pages/issues/description_diff.html:106
 #: specivo/templates/themes/default/pages/wiki/history.html:59
 msgid "View"
@@ -8157,9 +8274,131 @@ msgstr "จาก \\ ไปยัง"
 msgid "Select a tracker and role to manage workflow transitions."
 msgstr "เลือกแทร็กเกอร์และบทบาทเพื่อจัดการการเปลี่ยนสถานะของเวิร์กโฟลว์"
 
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter the issues"
+msgstr "กรองงาน"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter subagents by issue"
+msgstr "กรองเอเจนต์ย่อยตามงาน"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter AI usage by issue"
+msgstr "กรองการใช้งาน AI ตามงาน"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter activity by issue"
+msgstr "กรองกิจกรรมตามงาน"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:26
+#, python-format
+msgid "Clear the issue filter (%(key)s)"
+msgstr "ล้างตัวกรองงาน (%(key)s)"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:35
+#: specivo/templates/themes/default/pages/ai_usage/my.html:100
+#: specivo/templates/themes/default/pages/issues/form.html:384
+msgid "Search issues..."
+msgstr "ค้นหางาน..."
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:7
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:220
+#, python-format
+msgid "%(num)s issue"
+msgid_plural "%(num)s issues"
+msgstr[0] "%(num)s งาน"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:14
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:24
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:163
+msgid "Threads"
+msgstr "เธรด"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:15
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:15
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:27
+#: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:93
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:228
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:105
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:114
+#: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:32
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:55
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:90
+#: specivo/templates/themes/default/pages/projects/agent_sessions.html:105
+msgid "Agent time"
+msgstr "เวลาของเอเจนต์"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:27
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:20
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:32
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:108
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:117
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:62
+#: specivo/templates/themes/default/pages/projects/agent_sessions.html:107
+msgid "Specivo steps"
+msgstr "ขั้นตอนใน Specivo"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:21
+#: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:25
+#: specivo/templates/themes/default/pages/ai_usage/report.html:89
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:242
+#: specivo/web/pages/ai_spend_reports/form.py:466
+#: specivo/web/pages/ai_spend_reports/view.py:218
+msgid "No issue"
+msgstr "ไม่มีงาน"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Worked"
+msgstr "ลงมือทำ"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Only Specivo steps name this issue"
+msgstr "มีเพียงขั้นตอนใน Specivo ที่อ้างถึงงานนี้"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Touched"
+msgstr "อ้างถึง"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:24
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:23
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:62
+msgid "Main"
+msgstr "หลัก"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+msgid "Issues pages"
+msgstr "หน้าของงาน"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+#: specivo/templates/themes/default/pages/issues/detail.html:382
+msgid "Previous"
+msgstr "ก่อนหน้า"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+#: specivo/templates/themes/default/pages/issues/detail.html:386
+msgid "Next"
+msgstr "ถัดไป"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:34
+msgid "This session has no issue you can see with this key."
+msgstr "เซสชันนี้ไม่มีงานที่คุณมองเห็นได้ซึ่งมีคีย์นี้"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:36
+msgid "No issue you can see."
+msgstr "ไม่มีงานที่คุณมองเห็น"
+
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:5
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_macros.html:42
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:50
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:53
 msgid "Ended"
 msgstr "สิ้นสุดแล้ว"
 
@@ -8186,7 +8425,7 @@ msgid "Connection only"
 msgstr "มีเฉพาะการเชื่อมต่อ"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:19
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:25
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:28
 msgid ""
 "No reporter data matched this connection yet. Usage, time and subagents "
 "appear when the ai-usage reporter sends them."
@@ -8229,7 +8468,7 @@ msgid "newest days only"
 msgstr "เฉพาะวันล่าสุด"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:43
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:151
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:172
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:144
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:167
 #, python-format
@@ -8248,7 +8487,7 @@ msgstr "เวลาของเอเจนต์ %(sum)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:49
 #: specivo/templates/themes/default/pages/ai_usage/report.html:326
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:221
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:246
 msgid "partly measured"
 msgstr "วัดได้บางส่วน"
 
@@ -8297,7 +8536,7 @@ msgid "Subagent %(thread)s"
 msgstr "เอเจนต์ย่อย %(thread)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:69
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:170
 msgid "Main thread"
 msgstr "เธรดหลัก"
 
@@ -8306,19 +8545,79 @@ msgstr "เธรดหลัก"
 msgid "Session"
 msgstr "เซสชัน"
 
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:22
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:18
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:156
 #: specivo/templates/themes/default/pages/projects/settings.html:1217
 #: specivo/templates/themes/default/pages/projects/settings.html:1507
 msgid "Newer"
 msgstr "ใหม่กว่า"
 
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:157
 #: specivo/templates/themes/default/pages/projects/settings.html:1219
 #: specivo/templates/themes/default/pages/projects/settings.html:1509
 msgid "Older"
 msgstr "เก่ากว่า"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:32
+#: specivo/templates/themes/default/pages/wiki/edit.html:145
+#: specivo/templates/themes/default/pages/wiki/index.html:13
+#: specivo/templates/themes/default/pages/wiki/show.html:335
+#: specivo/templates/themes/default/pages/wiki/show.html:377
+msgid "Pages"
+msgstr "หน้า"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:8
+#, python-format
+msgid "%(num)s subagent"
+msgid_plural "%(num)s subagents"
+msgstr[0] "%(num)s เอเจนต์ย่อย"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:13
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:170
+msgid "Subagent"
+msgstr "เอเจนต์ย่อย"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:28
+msgid "Tokens and cost"
+msgstr "โทเค็นและค่าใช้จ่าย"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:17
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:29
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:185
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:231
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:106
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:115
+msgid "Tool runs"
+msgstr "การเรียกใช้เครื่องมือ"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:18
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:30
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:100
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:107
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:116
+msgid "Files"
+msgstr "ไฟล์"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:19
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:31
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:30
+msgid "Tests"
+msgstr "การทดสอบ"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+msgid "Subagents pages"
+msgstr "หน้าของเอเจนต์ย่อย"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:39
+msgid "No subagent of this session worked on this issue."
+msgstr "ไม่มีเอเจนต์ย่อยของเซสชันนี้ทำงานในงานนี้"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:41
+#, python-format
+msgid "Listed from the newest %(shown)s of %(total)s"
+msgstr "แสดงจาก %(shown)s รายการล่าสุดจากทั้งหมด %(total)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:13
 msgid "Steps by thread"
@@ -8326,15 +8625,9 @@ msgstr "ขั้นตอนตามเธรด"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:14
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:48
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:46
 msgid "Thread"
 msgstr "เธรด"
-
-#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:23
-#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:62
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:87
-msgid "Main"
-msgstr "หลัก"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:24
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:61
@@ -8401,7 +8694,7 @@ msgstr "กำหนดเธรดเฉพาะ %(count)s ขั้นตอ�
 #: specivo/templates/themes/default/pages/ai_usage/report.html:432
 #: specivo/templates/themes/default/pages/ai_usage/report.html:448
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:104
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:39
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:42
 msgid "Tool"
 msgstr "เครื่องมือ"
 
@@ -8414,7 +8707,6 @@ msgid "Not assigned to a thread you can see"
 msgstr "ไม่ได้กำหนดให้เธรดที่คุณมองเห็น"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:80
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:129
 #, python-format
 msgid "The newest %(shown)s of %(total)s"
 msgstr "ล่าสุด %(shown)s จาก %(total)s"
@@ -8431,6 +8723,10 @@ msgstr[0] "%(count)s ขั้นตอน"
 msgid "Show all"
 msgstr "แสดงทั้งหมด"
 
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:84
+msgid "Steps pages"
+msgstr "หน้าของขั้นตอน"
+
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:87
 msgid "No steps were assigned to this subagent in this project."
 msgstr "ไม่มีขั้นตอนที่กำหนดให้เอเจนต์ย่อยนี้ในโปรเจกต์นี้"
@@ -8439,7 +8735,21 @@ msgstr "ไม่มีขั้นตอนที่กำหนดให้เ
 msgid "No tool calls recorded for this session in this project."
 msgstr "ไม่มีการเรียกเครื่องมือที่บันทึกไว้สำหรับเซสชันนี้ในโปรเจกต์นี้"
 
-#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:12
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:7
+#, python-format
+msgid "%(num)s usage entry"
+msgid_plural "%(num)s usage entries"
+msgstr[0] "%(num)s รายการการใช้งาน"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:11
+msgid "AI usage pages"
+msgstr "หน้าของการใช้งาน AI"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:14
+msgid "No AI usage you can see of this session is on this issue."
+msgstr "ไม่มีการใช้งาน AI ของเซสชันนี้ที่คุณมองเห็นได้ในงานนี้"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:16
 msgid "No AI usage you can see is linked to this session."
 msgstr "ไม่มีการใช้งาน AI ที่คุณเห็นได้ซึ่งเชื่อมโยงกับเซสชันนี้"
 
@@ -8536,7 +8846,7 @@ msgstr "ค่าบริการแบบจ่ายตามการใช
 #: specivo/templates/themes/default/pages/ai_usage/report.html:593
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:64
 #: specivo/templates/themes/default/pages/projects/_ai_spend_card.html:17
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:194
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:142
 #: specivo/web/pages/ai_usage/charts.py:199
 msgid "API-equivalent value"
 msgstr "มูลค่าเทียบเท่า API"
@@ -8563,7 +8873,7 @@ msgstr "โทเค็นจำนวนเดียวกันในราค
 #: specivo/templates/themes/default/pages/ai_usage/report.html:585
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:76
 #: specivo/templates/themes/default/pages/projects/_ai_spend_card.html:21
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:192
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:140
 msgid "Tokens"
 msgstr "โทเค็น"
 
@@ -8589,9 +8899,9 @@ msgstr "%(first)s ถึง %(last)s"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:88
 #: specivo/templates/themes/default/pages/ai_usage/report.html:324
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:202
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:227
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:28
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:138
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:86
 msgid "Wall clock"
 msgstr "เวลาจริง"
 
@@ -8611,24 +8921,9 @@ msgstr "เวลาของเอเจนต์ วัดแล้ว"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:90
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:51
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:164
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:112
 msgid "How agent time is measured"
 msgstr "วิธีวัดเวลาของเอเจนต์"
-
-#: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:93
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:203
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:105
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:114
-#: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:32
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:52
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:78
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:88
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:107
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:119
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:142
-#: specivo/templates/themes/default/pages/projects/agent_sessions.html:105
-msgid "Agent time"
-msgstr "เวลาของเอเจนต์"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:95
 #, python-format
@@ -8784,7 +9079,7 @@ msgstr "ช่วงที่มีเครื่องหมาย * มีร
 #: specivo/templates/themes/default/pages/ai_usage/report.html:50
 #: specivo/templates/themes/default/pages/auth/preferences.html:76
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:36
-#: specivo/web/pages/admin.py:1147
+#: specivo/web/pages/admin.py:1162
 msgid "Sessions"
 msgstr "เซสชัน"
 
@@ -8931,7 +9226,7 @@ msgid "REST API"
 msgstr "REST API"
 
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:31
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:26
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
 msgid "MCP"
 msgstr "MCP"
 
@@ -9435,15 +9730,6 @@ msgstr "รายการการใช้ AI"
 msgid "Filtered by:"
 msgstr "กรองตาม:"
 
-#: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:25
-#: specivo/templates/themes/default/pages/ai_usage/report.html:89
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:217
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:84
-#: specivo/web/pages/ai_spend_reports/form.py:466
-#: specivo/web/pages/ai_spend_reports/view.py:218
-msgid "No issue"
-msgstr "ไม่มีงาน"
-
 #: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:29
 #: specivo/templates/themes/default/pages/ai_usage/project.html:76
 #: specivo/templates/themes/default/pages/ai_usage/report.html:89
@@ -9748,11 +10034,6 @@ msgstr "ล้าง"
 msgid "Move the selected entries to"
 msgstr "ย้ายรายการที่เลือกไปยัง"
 
-#: specivo/templates/themes/default/pages/ai_usage/my.html:100
-#: specivo/templates/themes/default/pages/issues/form.html:384
-msgid "Search issues..."
-msgstr "ค้นหางาน..."
-
 #: specivo/templates/themes/default/pages/ai_usage/my.html:103
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:375
 #: specivo/templates/themes/default/pages/issues/detail.html:446
@@ -9878,7 +10159,7 @@ msgstr "ค่าใช้จ่ายตามเส้นทาง"
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:72
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:101
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:163
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:184
 #: specivo/web/pages/ai_spend_reports/view.py:280
 #: specivo/web/pages/ai_usage/filters.py:225
 msgid "Day"
@@ -9915,7 +10196,7 @@ msgid "Unallocated seat cost"
 msgstr "ค่าที่นั่งที่ยังไม่ได้ปันส่วน"
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:87
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:216
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:241
 #: specivo/web/pages/ai_spend_reports/view.py:212
 msgid "An issue you cannot see"
 msgstr "งานที่คุณมองไม่เห็น"
@@ -11624,9 +11905,9 @@ msgid "Signed in with a password"
 msgstr "ลงชื่อเข้าใช้ด้วยรหัสผ่าน"
 
 #: specivo/templates/themes/default/pages/auth/preferences.html:91
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:48
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:217
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:227
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:51
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:165
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:175
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:103
 msgid "Started"
 msgstr "เริ่มเมื่อ"
@@ -11977,7 +12258,7 @@ msgstr "ยังไม่มีหน้าวิกิ"
 #: specivo/templates/themes/default/pages/issues/detail.html:345
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:47
 #: specivo/templates/themes/default/pages/time/list.html:55
-#: specivo/web/pages/admin.py:1142
+#: specivo/web/pages/admin.py:1157
 msgid "Agents"
 msgstr "เอเจนต์"
 
@@ -12153,7 +12434,6 @@ msgid_plural "and %(count)s more in the report"
 msgstr[0] "และอีก %(count)s รายการในรายงาน"
 
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:28
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:135
 #, python-format
 msgid "and %(count)s more"
 msgid_plural "and %(count)s more"
@@ -12432,103 +12712,93 @@ msgstr "สรุป (ไม่บังคับ)"
 msgid "e.g. Agreed on approach"
 msgstr "เช่น ตกลงแนวทางแล้ว"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:18
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:26
 msgid "Read"
 msgstr "อ่าน"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:21
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:29
 msgid "Shell"
 msgstr "Shell"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:22
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:111
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:123
-msgid "Tests"
-msgstr "การทดสอบ"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:23
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:31
 msgid "Git"
 msgstr "Git"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:24
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:32
 msgid "Web"
 msgstr "เว็บ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:25
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:33
 msgid "Subagents"
 msgstr "เอเจนต์ย่อย"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:27
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:35
 #: specivo/web/pages/ai_usage/charts.py:93
 #: specivo/web/pages/ai_usage/charts.py:102
 #: specivo/web/pages/ai_usage/charts.py:128
 msgid "Other"
 msgstr "อื่น ๆ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:42
 msgid "file changed"
 msgid_plural "files changed"
 msgstr[0] "ไฟล์ที่เปลี่ยน"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:42
 msgid "file edits by day and thread"
 msgstr "การแก้ไขไฟล์ตามวันและเธรด"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:38
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:46
 msgid "test run"
 msgid_plural "test runs"
 msgstr[0] "การรันทดสอบ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:41
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:49
 msgid "subagent spawned"
 msgid_plural "subagents spawned"
 msgstr[0] "เอเจนต์ย่อยที่สร้าง"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:47
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:55
 msgid "Tool runs by kind, with their time in tool runs"
 msgstr "การเรียกใช้เครื่องมือตามประเภท พร้อมเวลาที่ใช้ในการเรียกใช้เครื่องมือ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:61
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:72
+#, python-format
+msgid "Show more (%(shown)s of %(total)s shown)"
+msgstr "แสดงเพิ่ม (แสดง %(shown)s จาก %(total)s)"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:75
+#, python-format
+msgid "All %(total)s shown"
+msgstr "แสดงทั้งหมด %(total)s แล้ว"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:82
 msgid "Commands"
 msgstr "คำสั่ง"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:63
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
 #, python-format
 msgid "%(count)s run"
 msgid_plural "%(count)s runs"
 msgstr[0] "รัน %(count)s ครั้ง"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:69
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:91
 msgid "MCP servers"
 msgstr "เซิร์ฟเวอร์ MCP"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:71
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:93
 #, python-format
 msgid "%(count)s call"
 msgid_plural "%(count)s calls"
 msgstr[0] "เรียก %(count)s ครั้ง"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:77
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:107
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:116
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:110
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:122
-msgid "Files"
-msgstr "ไฟล์"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:80
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:86
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:103
 #, python-format
 msgid "%(count)s edit"
 msgid_plural "%(count)s edits"
 msgstr[0] "แก้ไข %(count)s ครั้ง"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
-#, python-format
-msgid "Show all %(total)s files"
-msgstr "แสดงไฟล์ทั้งหมด %(total)s ไฟล์"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:91
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:107
 #, python-format
 msgid ""
 "%(count)s more file outside the repository or with a secret-looking name,"
@@ -12538,16 +12808,16 @@ msgid_plural ""
 " not named"
 msgstr[0] "อีก %(count)s ไฟล์ที่อยู่นอกรีโพสิทอรีหรือมีชื่อคล้ายข้อมูลลับ ไม่แสดงชื่อ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:114
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:182
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:133
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:130
 msgid "On the agent's machine"
 msgstr "บนเครื่องของเอเจนต์"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:115
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:134
 msgid "reported by the ai-usage reporter"
 msgstr "รายงานโดยตัวรายงาน ai-usage"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:119
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:138
 msgid ""
 "Very much activity was reported for this page: the oldest days are left "
 "out, so these numbers may be low."
@@ -12555,7 +12825,7 @@ msgstr ""
 "หน้านี้มีกิจกรรมที่รายงานมามากเกินไป จึงตัดวันที่เก่าที่สุดออก "
 "ตัวเลขเหล่านี้อาจต่ำกว่าความเป็นจริง"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:121
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:140
 #, python-format
 msgid ""
 "Tool time: %(duration)s. The times here are time inside tool runs only; "
@@ -12565,7 +12835,7 @@ msgstr ""
 "เวลาในส่วนนี้นับเฉพาะเวลาภายในการเรียกใช้เครื่องมือ "
 "ไม่รวมเวลาที่โมเดลคิดและเขียนระหว่างการเรียกใช้"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:126
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:145
 #, python-format
 msgid ""
 "Timeline of the work from %(start)s to %(end)s, coloured by kind; listed "
@@ -12574,75 +12844,67 @@ msgstr ""
 "ไทม์ไลน์ของงานตั้งแต่ %(start)s ถึง %(end)s แยกสีตามประเภท "
 "แสดงเป็นรายการด้านล่าง"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:130
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
 #, python-format
 msgid "Timeline as a list (%(count)s span)"
 msgid_plural "Timeline as a list (%(count)s spans)"
 msgstr[0] "ไทม์ไลน์แบบรายการ (%(count)s ช่วง)"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:134
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:153
 #, python-format
 msgid "%(count)s more short span is left out of the bar and the list"
 msgid_plural "%(count)s more short spans are left out of the bar and the list"
 msgstr[0] "ช่วงสั้นอีก %(count)s ช่วงไม่ได้แสดงในแถบและรายการ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:143
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:77
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:87
-msgid "Threads"
-msgstr "เธรด"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:105
-msgid "Subagent"
-msgstr "เอเจนต์ย่อย"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:151
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:172
 #, python-format
 msgid "%(duration)s in tool runs"
 msgstr "%(duration)s ในการเรียกใช้เครื่องมือ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:164
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:206
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:106
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:115
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:109
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:121
-msgid "Tool runs"
-msgstr "การเรียกใช้เครื่องมือ"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:165
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:205
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:147
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:186
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:230
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:95
 msgid "Tool time"
 msgstr "เวลาในเครื่องมือ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:166
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:207
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:187
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:232
 msgid "File edits"
 msgstr "การแก้ไขไฟล์"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:167
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:208
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:188
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:233
 msgid "Lines"
 msgstr "บรรทัด"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:168
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:209
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:189
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:234
 msgid "Test runs"
 msgstr "การรันทดสอบ"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:195
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+msgid "Threads pages"
+msgstr "หน้าของเธรด"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:219
 msgid "By issue"
 msgstr "ตามงาน"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:196
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:221
 msgid ""
 "Wall clock and agent time are the measured time on each issue; tool time "
 "is the time inside tool runs only."
 msgstr ""
 "เวลาจริงและเวลาของเอเจนต์คือเวลาที่วัดได้ในแต่ละงาน "
 "ส่วนเวลาในเครื่องมือนับเฉพาะเวลาภายในการเรียกใช้เครื่องมือ"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:259
+msgid "No activity you can see on this issue."
+msgstr "ไม่มีกิจกรรมที่คุณมองเห็นได้ในงานนี้"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+msgid "By issue pages"
+msgstr "หน้าตามงาน"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:28
 msgid "Interrupted"
@@ -12665,7 +12927,7 @@ msgid "No agent session you can see worked on this issue."
 msgstr "ไม่มีเซสชันเอเจนต์ที่คุณเห็นได้ซึ่งทำงานกับงานนี้"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:60
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:33
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:36
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:125
 msgid "Parent session"
 msgstr "เซสชันหลัก"
@@ -12740,17 +13002,6 @@ msgstr "เซสชันที่ทำงานนี้"
 msgid "Worked on this issue"
 msgstr "ทำงานนี้"
 
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:108
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:117
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:59
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:79
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:90
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:112
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
-#: specivo/templates/themes/default/pages/projects/agent_sessions.html:107
-msgid "Specivo steps"
-msgstr "ขั้นตอนใน Specivo"
-
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:123
 #, python-format
 msgid "and %(count)s more on this issue"
@@ -12768,7 +13019,7 @@ msgid_plural "Part of a session with %(count)s other subagents"
 msgstr[0] "เป็นส่วนหนึ่งของเซสชันที่มีเอเจนต์ย่อยอื่นอีก %(count)s ตัว"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:135
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:170
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:118
 msgid "In Specivo"
 msgstr "ใน Specivo"
 
@@ -13359,7 +13610,7 @@ msgid "No time entries logged."
 msgstr "ยังไม่มีการบันทึกเวลา"
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:16
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:134
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:82
 msgid "Agent time (measured)"
 msgstr "เวลาของเอเจนต์ (วัดได้)"
 
@@ -13380,21 +13631,21 @@ msgid "Includes the sub-issues you can see."
 msgstr "รวมงานย่อยที่คุณมองเห็น"
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:43
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:161
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:109
 #, python-format
 msgid "Partly measured: %(count)s usage entry has no measured time."
 msgid_plural "Partly measured: %(count)s usage entries have no measured time."
 msgstr[0] "วัดได้บางส่วน: รายการการใช้งาน %(count)s รายการไม่มีเวลาที่วัดได้"
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:44
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:110
 #, python-format
 msgid "Measured with more than one definition version (%(versions)s)."
 msgstr "วัดด้วยนิยามมากกว่าหนึ่งเวอร์ชัน (%(versions)s)"
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:45
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:50
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:111
 msgid "Of the usage you can see."
 msgstr "จากการใช้งานที่คุณมองเห็น"
 
@@ -13656,18 +13907,10 @@ msgstr "%(opt)s ต่อหน้า"
 msgid "Showing %(from)s–%(to)s of %(total)s"
 msgstr "กำลังแสดง %(from)s–%(to)s จาก %(total)s"
 
-#: specivo/templates/themes/default/pages/issues/detail.html:382
-msgid "Previous"
-msgstr "ก่อนหน้า"
-
 #: specivo/templates/themes/default/pages/issues/detail.html:384
 #, python-format
 msgid "Page %(page)s of %(total)s"
 msgstr "หน้า %(page)s จาก %(total)s"
-
-#: specivo/templates/themes/default/pages/issues/detail.html:386
-msgid "Next"
-msgstr "ถัดไป"
 
 #: specivo/templates/themes/default/pages/issues/detail.html:399
 #, python-brace-format
@@ -14492,31 +14735,31 @@ msgid "Subagent #%(id)s"
 msgstr "เอเจนต์ย่อย #%(id)s"
 
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:8
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:20
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:23
 #, python-format
 msgid "Agent session #%(id)s"
 msgstr "เซสชันเอเจนต์ #%(id)s"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:19
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:22
 #, python-format
 msgid "Subagent %(name)s (#%(id)s)"
 msgstr "เอเจนต์ย่อย %(name)s (#%(id)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:19
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:22
 #, python-format
 msgid "Subagent %(thread)s (#%(id)s)"
 msgstr "เอเจนต์ย่อย %(thread)s (#%(id)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:25
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:28
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:21
 msgid "How to set it up"
 msgstr "วิธีตั้งค่า"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:33
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:36
 msgid "Subagent of"
 msgstr "เอเจนต์ย่อยของ"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:34
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:37
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:127
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:128
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:156
@@ -14524,36 +14767,36 @@ msgstr "เอเจนต์ย่อยของ"
 msgid "Session #%(id)s"
 msgstr "เซสชัน #%(id)s"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:38
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:214
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
 msgid "Client"
 msgstr "ไคลเอนต์"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:44
 msgid "Client session id"
 msgstr "id เซสชันของไคลเอนต์"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:47
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:50
 msgid "State"
 msgstr "สถานะ"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:49
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:218
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:228
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:52
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:166
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:104
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:143
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:168
 msgid "Last activity"
 msgstr "กิจกรรมล่าสุด"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:54
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:57
 msgid ""
 "Measured: the active seconds of this subagent's thread, as the reporter "
 "measured them."
 msgstr "วัดได้: จำนวนวินาทีที่เธรดของเอเจนต์ย่อยนี้ทำงาน ตามที่ตัวรายงานวัดได้"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:56
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:59
 msgid ""
 "About: the length of this subagent's active spans, as the reporter sent "
 "them. Measured time is reported per session, not per subagent."
@@ -14561,12 +14804,12 @@ msgstr ""
 "ประมาณ: ความยาวของช่วงที่เอเจนต์ย่อยนี้ทำงาน ตามที่ตัวรายงานส่งมา "
 "เวลาที่วัดได้รายงานเป็นรายเซสชัน ไม่ใช่รายเอเจนต์ย่อย"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:61
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:64
 #, python-format
 msgid "Counted over the newest %(count)s steps of the session's connections."
 msgstr "นับจาก %(count)s ขั้นตอนล่าสุดของการเชื่อมต่อในเซสชัน"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:64
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:67
 #, python-format
 msgid ""
 "The reported work runs from %(start)s to %(end)s, beyond the session's "
@@ -14575,38 +14818,17 @@ msgstr ""
 "งานที่รายงานมาอยู่ในช่วง %(start)s ถึง %(end)s "
 "ซึ่งเกินช่วงที่เซสชันเชื่อมต่อกับ Specivo"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Worked"
-msgstr "ลงมือทำ"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Only Specivo steps name this issue"
-msgstr "มีเพียงขั้นตอนใน Specivo ที่อ้างถึงงานนี้"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Touched"
-msgstr "อ้างถึง"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:96
-msgid "No issue you can see."
-msgstr "ไม่มีงานที่คุณมองเห็น"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:101
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:77
 #, python-format
 msgid "Subagent (%(count)s)"
 msgid_plural "Subagents (%(count)s)"
 msgstr[0] "เอเจนต์ย่อย (%(count)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:108
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
-msgid "Tokens and cost"
-msgstr "โทเค็นและค่าใช้จ่าย"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:152
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:100
 msgid "Outside tool runs, roughly"
 msgstr "นอกการเรียกใช้เครื่องมือ โดยประมาณ"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:159
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:107
 msgid ""
 "Measured from the agent's own logs by the ai-usage reporter, over this "
 "session's AI usage in this project. Wall clock counts time when agents "
@@ -14617,7 +14839,7 @@ msgstr ""
 "เวลาจริงนับช่วงที่เอเจนต์ทำงานพร้อมกันเพียงครั้งเดียว "
 "ส่วนเวลาของเอเจนต์รวมเวลาของทุกเอเจนต์"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:160
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:108
 msgid ""
 "Tool time is the time inside tool runs, as under \"On the agent's "
 "machine\". The rest of the agent time is mostly the model thinking and "
@@ -14630,7 +14852,7 @@ msgstr ""
 "ซึ่งเป็นค่าโดยประมาณ "
 "เพราะการเรียกใช้เครื่องมือพร้อมกันจะนับเวลาของตัวเองแยกกัน"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:172
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
 msgid ""
 "The tool calls of the parent's connections assigned to this subagent, "
 "from the security audit log: which tool ran and on what, never its "
@@ -14640,7 +14862,7 @@ msgstr ""
 " จากบันทึกการตรวจสอบความปลอดภัย: แสดงว่าเครื่องมือใดทำงานกับอะไร "
 "แต่ไม่แสดงอาร์กิวเมนต์หรือผลลัพธ์ ไม่แสดงการเรียกในโปรเจกต์อื่น"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:172
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
 msgid ""
 "The session's tool calls from the security audit log, over all its "
 "connections: which tool ran and on what, never its arguments or results. "
@@ -14650,15 +14872,15 @@ msgstr ""
 "ครอบคลุมทุกการเชื่อมต่อ: แสดงว่าเครื่องมือใดทำงานกับอะไร "
 "แต่ไม่แสดงอาร์กิวเมนต์หรือผลลัพธ์ ไม่แสดงการเรียกในโปรเจกต์อื่น"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
 msgid "Steps are listed on the parent session."
 msgstr "ขั้นตอนแสดงอยู่ที่เซสชันหลัก"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
 msgid "Open the parent session"
 msgstr "เปิดเซสชันหลัก"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:131
 msgid ""
 "Reported by the ai-usage reporter: what this subagent did on its own "
 "machine, over its issues and days in this project."
@@ -14666,7 +14888,7 @@ msgstr ""
 "รายงานโดยตัวรายงาน ai-usage: สิ่งที่เอเจนต์ย่อยนี้ทำบนเครื่องของตัวเอง "
 "ครอบคลุมงานและวันต่างๆ ในโปรเจกต์นี้"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:131
 msgid ""
 "Reported by the ai-usage reporter: what the agent and its subagents did "
 "on its own machine during this session, over all its issues and days in "
@@ -14676,20 +14898,20 @@ msgstr ""
 "สิ่งที่เอเจนต์และเอเจนต์ย่อยทำบนเครื่องของตัวเองระหว่างเซสชันนี้ "
 "ครอบคลุมทุกงานและทุกวันในโปรเจกต์นี้"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:190
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:138
 msgid "Tokens and cost (breakdown of the session's usage)"
 msgstr "โทเค็นและค่าใช้จ่าย (รายละเอียดการใช้งานของเซสชัน)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:193
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:141
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:108
 msgid "Cost"
 msgstr "ค่าใช้จ่าย"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:195
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:143
 msgid "Models"
 msgstr "โมเดล"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:196
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:144
 msgid ""
 "This subagent's share of the session's usage, from the tokens the "
 "reporter sent for its thread, priced like the session's usage entries of "
@@ -14702,56 +14924,56 @@ msgstr ""
 "ยอดรวมของเซสชันยังคงเป็นยอดรวมของรายการการใช้งาน "
 "ผลรวมของเอเจนต์ย่อยและเธรดหลักจึงอาจน้อยกว่า"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:196
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:144
 msgid "See the session's usage"
 msgstr "ดูการใช้งานของเซสชัน"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:201
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:149
 msgid "Usage is reported per session, not per subagent."
 msgstr "การใช้งานรายงานเป็นรายเซสชัน ไม่ใช่รายเอเจนต์ย่อย"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:201
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:149
 msgid "See the parent session's usage"
 msgstr "ดูการใช้งานของเซสชันหลัก"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:209
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:157
 msgid "Connections"
 msgstr "การเชื่อมต่อ"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:216
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:164
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "Match"
 msgstr "การจับคู่"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:219
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:229
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:167
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:177
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:66
 msgid "Calls"
 msgstr "การเรียก"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "The connection named this client session"
 msgstr "การเชื่อมต่อระบุเซสชันของไคลเอนต์นี้"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "Declared"
 msgstr "ระบุเอง"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "The issues the connection marked match the session's work on them"
 msgstr "งานที่การเชื่อมต่อทำเครื่องหมายไว้ตรงกับงานที่เซสชันทำ"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 #, python-format
 msgid "Issue marks (%(count)s)"
 msgid_plural "Issue marks (%(count)s)"
 msgstr[0] "การทำเครื่องหมายงาน (%(count)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "This connection"
 msgstr "การเชื่อมต่อนี้"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:235
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
 msgid ""
 "No Specivo connection matched this session. Its usage and work come from "
 "the ai-usage reporter only."
@@ -17523,13 +17745,6 @@ msgstr "หน้าหลัก"
 msgid "(none — root level)"
 msgstr "(ไม่มี — ระดับราก)"
 
-#: specivo/templates/themes/default/pages/wiki/edit.html:145
-#: specivo/templates/themes/default/pages/wiki/index.html:13
-#: specivo/templates/themes/default/pages/wiki/show.html:335
-#: specivo/templates/themes/default/pages/wiki/show.html:377
-msgid "Pages"
-msgstr "หน้า"
-
 #: specivo/templates/themes/default/pages/wiki/history.html:4
 #: specivo/templates/themes/default/pages/wiki/history.html:16
 #, python-format
@@ -17814,7 +18029,7 @@ msgstr ""
 "คุณมีการเปลี่ยนแปลงในหน้านี้ที่ยังไม่ได้บันทึก "
 "ต้องการโหลดใหม่และทิ้งการเปลี่ยนแปลงหรือไม่?"
 
-#: specivo/web/pages/admin.py:256
+#: specivo/web/pages/admin.py:271
 msgid ""
 "Account deactivated. The user was signed out everywhere and their API "
 "keys were switched off."
@@ -17822,7 +18037,7 @@ msgstr ""
 "ปิดใช้งานบัญชีแล้ว ผู้ใช้ถูกออกจากระบบทุกที่และคีย์ API "
 "ของผู้ใช้ถูกปิดแล้ว"
 
-#: specivo/web/pages/admin.py:259
+#: specivo/web/pages/admin.py:274
 msgid ""
 "Account reactivated. The user can sign in again. API keys stay inactive: "
 "activate them again or create new ones."
@@ -17830,11 +18045,11 @@ msgstr ""
 "เปิดใช้งานบัญชีอีกครั้งแล้ว ผู้ใช้ลงชื่อเข้าใช้ได้อีกครั้ง คีย์ API "
 "ยังคงปิดอยู่ ให้เปิดใช้งานอีกครั้งหรือสร้างคีย์ใหม่"
 
-#: specivo/web/pages/admin.py:262
+#: specivo/web/pages/admin.py:277
 msgid "Email address changed. A notice went to the old and the new address."
 msgstr "เปลี่ยนที่อยู่อีเมลแล้ว ส่งการแจ้งเตือนไปยังที่อยู่เดิมและที่อยู่ใหม่แล้ว"
 
-#: specivo/web/pages/admin.py:264
+#: specivo/web/pages/admin.py:279
 msgid ""
 "Email address changed. A notice went to the new address; the old one "
 "cannot receive mail."
@@ -17842,65 +18057,65 @@ msgstr ""
 "เปลี่ยนที่อยู่อีเมลแล้ว ส่งการแจ้งเตือนไปยังที่อยู่ใหม่แล้ว "
 "ที่อยู่เดิมรับอีเมลไม่ได้"
 
-#: specivo/web/pages/admin.py:266
+#: specivo/web/pages/admin.py:281
 msgid ""
 "Saved. The agent's AI usage is now billed through that person's accounts "
 "and plans."
 msgstr "บันทึกแล้ว การใช้ AI ของเอเจนต์จะถูกเรียกเก็บผ่านบัญชีและแผนของบุคคลนั้น"
 
-#: specivo/web/pages/admin.py:267
+#: specivo/web/pages/admin.py:282
 msgid "Saved. The agent's AI usage is billed through its own accounts again."
 msgstr "บันทึกแล้ว การใช้ AI ของเอเจนต์กลับไปเรียกเก็บผ่านบัญชีของตัวเอง"
 
-#: specivo/web/pages/admin.py:275
+#: specivo/web/pages/admin.py:290
 msgid "You cannot deactivate your own account."
 msgstr "คุณไม่สามารถปิดใช้งานบัญชีของตัวเองได้"
 
-#: specivo/web/pages/admin.py:278
+#: specivo/web/pages/admin.py:293
 msgid "This is already the user's email address."
 msgstr "นี่คือที่อยู่อีเมลของผู้ใช้อยู่แล้ว"
 
-#: specivo/web/pages/admin.py:280
+#: specivo/web/pages/admin.py:295
 msgid "This system account is reserved and cannot be changed."
 msgstr "บัญชีระบบนี้สงวนไว้และเปลี่ยนแปลงไม่ได้"
 
-#: specivo/web/pages/admin.py:281
+#: specivo/web/pages/admin.py:296
 msgid "Choose an active person (not a service account) for the agent to work for."
 msgstr "เลือกบุคคลที่ใช้งานอยู่ (ไม่ใช่บัญชีบริการ) ที่เอเจนต์ทำงานให้"
 
-#: specivo/web/pages/admin.py:1140
+#: specivo/web/pages/admin.py:1155
 msgid "Sign-in"
 msgstr "การลงชื่อเข้าใช้"
 
-#: specivo/web/pages/admin.py:1141
+#: specivo/web/pages/admin.py:1156
 msgid "Access"
 msgstr "การเข้าถึง"
 
-#: specivo/web/pages/admin.py:1143
+#: specivo/web/pages/admin.py:1158
 msgid "Issues and wiki"
 msgstr "งานและวิกิ"
 
-#: specivo/web/pages/admin.py:1146
+#: specivo/web/pages/admin.py:1161
 msgid "Provisioning"
 msgstr "การจัดเตรียมบัญชี"
 
-#: specivo/web/pages/admin.py:1149
+#: specivo/web/pages/admin.py:1164
 msgid "API requests"
 msgstr "คำขอ API"
 
-#: specivo/web/pages/admin.py:1340
+#: specivo/web/pages/admin.py:1355
 msgid "Unknown category."
 msgstr "ไม่รู้จักหมวดหมู่นี้"
 
-#: specivo/web/pages/admin.py:1342
+#: specivo/web/pages/admin.py:1357
 msgid "Unknown event type."
 msgstr "ไม่รู้จักประเภทเหตุการณ์นี้"
 
-#: specivo/web/pages/admin.py:1364
+#: specivo/web/pages/admin.py:1379
 msgid "No user has this login now. Showing the events that name it."
 msgstr "ขณะนี้ไม่มีผู้ใช้ที่ใช้ชื่อเข้าระบบนี้ กำลังแสดงเหตุการณ์ที่อ้างถึงชื่อนี้"
 
-#: specivo/web/pages/admin.py:1385
+#: specivo/web/pages/admin.py:1400
 msgid ""
 "No project has this key now. Showing the events of the project that had "
 "it."
@@ -17908,31 +18123,31 @@ msgstr ""
 "ขณะนี้ไม่มีโปรเจกต์ที่ใช้รหัสนี้ "
 "กำลังแสดงเหตุการณ์ของโปรเจกต์ที่เคยใช้รหัสนี้"
 
-#: specivo/web/pages/admin.py:1405
+#: specivo/web/pages/admin.py:1420
 msgid "The from time is not a valid time."
 msgstr "เวลาเริ่มต้นไม่ถูกต้อง"
 
-#: specivo/web/pages/admin.py:1407
+#: specivo/web/pages/admin.py:1422
 msgid "The to time is not a valid time."
 msgstr "เวลาสิ้นสุดไม่ถูกต้อง"
 
-#: specivo/web/pages/admin.py:1411
+#: specivo/web/pages/admin.py:1426
 msgid "The from date is not a valid date."
 msgstr "วันที่เริ่มต้นไม่ถูกต้อง"
 
-#: specivo/web/pages/admin.py:1415
+#: specivo/web/pages/admin.py:1430
 msgid "Enter a from date for the from time."
 msgstr "กรอกวันที่เริ่มต้นสำหรับเวลาเริ่มต้น"
 
-#: specivo/web/pages/admin.py:1419
+#: specivo/web/pages/admin.py:1434
 msgid "The to date is not a valid date."
 msgstr "วันที่สิ้นสุดไม่ถูกต้อง"
 
-#: specivo/web/pages/admin.py:1426
+#: specivo/web/pages/admin.py:1441
 msgid "Enter a to date for the to time."
 msgstr "กรอกวันที่สิ้นสุดสำหรับเวลาสิ้นสุด"
 
-#: specivo/web/pages/admin.py:1428
+#: specivo/web/pages/admin.py:1443
 msgid "The IP address is too long."
 msgstr "ที่อยู่ IP ยาวเกินไป"
 

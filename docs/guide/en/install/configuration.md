@@ -350,8 +350,19 @@ database only. Specivo needs only two things:
 
     `--entrypoint python` runs the check alone: the container's usual start would also migrate.
 
-    If the check says pgvector is older than 0.8, or the provider asks for it after a major
-    upgrade, update the extension as a superuser: `ALTER EXTENSION vector UPDATE;`.
+    `pg_upgrade` keeps every extension at the version the old server had, even when the new
+    server ships a newer one. It writes the updates into `update_extensions.sql` in the directory
+    it ran from (with Debian's and Ubuntu's `pg_upgradecluster`, under
+    `/var/log/postgresql/pg_upgradecluster-<old>-<new>-<cluster>.*/`). Run that file as a
+    superuser against each database, for example `psql -d specivo -f update_extensions.sql`.
+    Without the file, or if the check says pgvector is older than 0.8, update the extension by
+    hand: `ALTER EXTENSION vector UPDATE;`.
+
+    Check the server settings too. `pg_upgrade` copies no configuration, and `pg_upgradecluster`
+    copies `postgresql.conf` but not the files in its `conf.d/` directory, so tuning kept there
+    (`shared_buffers`, `max_connections` and the like) is back at the defaults until you copy it
+    over and restart the server. Compare `SHOW max_connections;` on the new server with the old
+    value: Specivo's processes need their connections.
 
 2. **One search index rebuild** after the upgrade, once the stack is up again:
 

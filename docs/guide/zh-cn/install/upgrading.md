@@ -59,6 +59,81 @@ docker compose up -d
 - 拉取镜像前，先阅读目标版本的发布说明。
 - 升级后做一次简单的冒烟测试：登录、打开一个工作项（Issue）、搜索一次。
 
+## 升级 PostgreSQL {#upgrading-postgresql}
+
+新的 Specivo 版本从不强迫你迁移到新的 PostgreSQL 主版本：每个版本都支持当前和上一个主版本，只有在本页发布说明明确写出的版本中才会放弃某个主版本。
+
+| PostgreSQL | 状态 |
+|---|---|
+| 18、19 | 经过测试并受支持。内置默认为 18。 |
+| 15 到 17 | 可能可以工作，未经测试。Specivo 启动时会发出警告。 |
+| 低于 15 | 不受支持。Specivo 拒绝启动。 |
+
+本节讨论的是**内置**数据库（`db` 服务）。使用[自己的数据库](configuration.md#external-database-and-redis)时，请用服务商提供的工具升级它，然后按[升级外部数据库](configuration.md#upgrading-an-external-database)中的说明检查数据库并重建一次搜索索引。
+
+### 为什么要用脚本 {#why-a-script}
+
+数据库镜像把每个主版本的文件放在数据目录下各自的子目录中（`<SPECIVO_DATA_DIR>/postgresql/18`、`.../19`）。新的主版本无法读取旧主版本的文件，所以数据必须先转储再恢复。如果你只修改 `SPECIVO_PG_IMAGE`，数据库会拒绝启动，应用一直处于停止状态，`db` 日志中会显示：
+
+```text
+Specivo: this image runs PostgreSQL 19, but the data directory holds: /var/lib/postgresql/18/docker (PostgreSQL 18)
+  Starting would create an empty database, so the database does not start.
+```
+
+把 `SPECIVO_PG_IMAGE` 改回原值并运行 `docker compose up -d`，即可像以前一样启动，然后再使用脚本。
+
+### 开始之前 {#before-you-start}
+
+- **备份**，和每次升级前一样（参见[备份与恢复](backup-restore.md)）。
+- **目录布局**：脚本迁移的是按 PostgreSQL 18 及以上布局存放的数据库（`<SPECIVO_DATA_DIR>/postgresql/18/docker`），这是 Specivo 自从内置 PostgreSQL 18 以来一直使用的布局。其他布局会被脚本拒绝。
+- **服务器设置**不会被带过去：新服务器以镜像的默认设置启动。如果你用 `ALTER SYSTEM` 修改过设置（脚本会对此发出警告），或者手动编辑过 `postgresql.conf` 或 `pg_hba.conf`，之后要重新设置。
+- **磁盘空间**：脚本需要同一块磁盘上大约有 `<SPECIVO_DATA_DIR>/postgresql/18` 两倍大小的空闲空间，外加 512 MB：一份用于转储，一份用于新数据库。它会在做任何改动之前检查这一点。
+- **停机时间**：从转储开始，直到 Specivo 在新数据库上运行为止，Specivo 都处于离线状态。小型实例不到一分钟（在我们的测试中，一个 75 MB 的数据库用了 31 秒）；时间随数据库大小增长。搜索索引在最后重建，那时 Specivo 已经重新运行。
+
+### 运行升级 {#run-the-upgrade}
+
+在 Specivo 目录（包含 `docker-compose.yml` 和 `.env` 的目录）中，在服务栈仍以旧主版本运行时执行：
+
+```bash
+scripts/pg-upgrade.sh pgvector/pgvector:pg19
+```
+
+脚本会请求确认（`--yes` 跳过确认），然后：
+
+1. 检查新主版本是否更新、该主版本的数据库是否尚不存在，以及空闲磁盘空间。
+2. 停止应用容器（`nginx`、`api` 和各个 Celery worker），让 `db` 继续运行。
+3. 把角色和数据库转储（`pg_dump`，自定义格式）到 `<SPECIVO_DATA_DIR>/postgresql/pg-upgrade`。
+4. 在旧主版本旁边启动新主版本，把转储恢复进去并运行 `ANALYZE`。
+5. 比较新旧数据库中每张表的行数以及数据库迁移版本，并对新数据库运行[数据库检查](configuration.md#database-check)。任何差异都会让脚本在切换之前停止。
+6. 把新数据库移到正式位置（`<SPECIVO_DATA_DIR>/postgresql/19`），在 `.env` 中设置 `SPECIVO_PG_IMAGE`（原文件保留为 `.env.before-pg-upgrade`），启动 Specivo 并重建搜索索引。
+
+PostgreSQL 19 对某些词的词干提取与 18 不同（以英语为例，*organization* 和 *biologist*），而恢复出来的搜索索引仍保存着 18 的词干：这就是脚本要重建它的原因。如果最后这一步失败，再运行一次脚本，或者手动重建：在 **管理 → 设置** 中点击 **立即重建索引**，或运行 `docker compose exec api python -m specivo.cli.reindex_fts`。
+
+如果脚本在切换之前出错停止，旧数据库保持原样：排除原因后再运行一次脚本（它会从新的转储重新开始），或者用 `docker compose up -d` 在旧数据库上启动 Specivo。如果它在切换之后停止，再运行一次即可：它会先确认旧数据库在此期间没有变化，然后完成最后的步骤。
+
+### 回退 {#roll-back}
+
+脚本只读取旧数据库，并保留它的目录。要回退：
+
+```bash
+docker compose stop nginx api celery-worker celery-embeddings celery-beat
+# .env
+SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
+docker compose up -d
+```
+
+升级之后在 Specivo 中写入的内容不在旧数据库里。一旦你回退并使用了 Specivo，新数据库就过时了：`db` 服务会拒绝启动它，脚本也会拒绝重用它。再次升级之前，先把它移开，例如把 `<SPECIVO_DATA_DIR>/postgresql/19/docker` 重命名为 `docker.old`（以 root 身份）。
+
+### 释放空间 {#free-the-space}
+
+Specivo 在新主版本上稳定运行一段时间后，删除旧主版本的目录和转储（这些文件属于数据库容器的用户，所以要以 root 身份）：
+
+```bash
+sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-upgrade
+```
+
+此后，除了你的备份，就没有办法回退了。
+
 ## 升级到 0.16.0 {#upgrading-to-0160}
 
 0.16.0 会执行 10 个数据库迁移，从 `0092` 到 `0101`。和每次升级一样，它们在 `api` 容器启动时自动执行。升级前照常先做[备份](backup-restore.md)：第一个迁移会删除数据（见下文），没有数据库导出文件就无法回到 0.15.0。
