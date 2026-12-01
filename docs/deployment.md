@@ -85,6 +85,119 @@ The bundle includes:
 - `Makefile` (`make help`; the `download-model`, `backfill-embeddings`, `reindex-fts` and
   `import-data` targets work against the bundle's compose file)
 - Installation guide (`docs/INSTALL.md`)
+- Software bill of materials and its signature, in `sbom/` (release bundles only; see [Software bill of materials and signatures](#software-bill-of-materials-and-signatures))
+
+## Software bill of materials and signatures
+
+Each release publishes a software bill of materials (SBOM) for the image, and
+signs the image and the SBOM file with Sigstore (keyless: the signing identity
+is the release workflow of this repository, on the release tag). Use it to
+know what is inside the image, to check new advisories against it yourself,
+and to confirm that a file or image really comes from the release workflow.
+
+### What you get
+
+| Where | File or attestation | What it is |
+|---|---|---|
+| GitHub Release assets, and `sbom/` in the offline bundle | `specivo-X.Y.Z.cdx.json` | CycloneDX 1.7 (JSON) SBOM of the release image, linux/amd64. Lists the OS packages and Python packages in the image. It is an inventory only: it has no vulnerability data, so it does not go stale. |
+| Same | `specivo-X.Y.Z.cdx.json.sigstore.json` | Sigstore bundle for the SBOM file: signature, signing certificate and transparency log proof. |
+| Docker Hub and GHCR, attached to the image index | SBOM attestation (SPDX) | Made by BuildKit at build time, for both platforms. |
+| Docker Hub and GHCR, attached to the image index | Provenance attestation (SLSA) | Build provenance of the image, at maximum detail (source, build inputs, builder). |
+| Docker Hub and GHCR, in the registry | Image signature | Keyless signature on the image digest. |
+
+The SBOM file describes the linux/amd64 image. The arm64 image is built from
+the same Dockerfile and lockfile, but its package list is not in the file. For
+an arm64 inventory, run Trivy on that platform:
+`trivy image --platform linux/arm64 --format cyclonedx --scanners license --output sbom-arm64.cdx.json specivo/specivo:X.Y.Z`.
+
+### Scan the SBOM for vulnerabilities
+
+The SBOM is an inventory. Scan it when you want to, including after the
+release, as new advisories are published. You don't need a new release for
+that.
+
+```bash
+trivy sbom specivo-X.Y.Z.cdx.json      # vulnerabilities, from Trivy's advisory database
+grype sbom:specivo-X.Y.Z.cdx.json      # the same check with Grype
+```
+
+To keep the components in Dependency-Track, upload the file (Projects, then
+Upload BOM, in the UI) or use the API:
+
+```bash
+curl -X POST "https://dtrack.example.com/api/v1/bom" \
+  -H "X-Api-Key: $DTRACK_API_KEY" \
+  -F "autoCreate=true" \
+  -F "projectName=Specivo" \
+  -F "projectVersion=X.Y.Z" \
+  -F "bom=@specivo-X.Y.Z.cdx.json"
+```
+
+### Read the attestations
+
+Attestations are attached to the image index. With Docker Buildx:
+
+```bash
+docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{ json .SBOM }}'
+docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{ json .Provenance }}'
+```
+
+### Verify the signatures
+
+You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+The release is signed with cosign v3.1.6. Both checks use the same identity
+pattern. It accepts only the release workflow on a `vX.Y.Z` tag of this
+repository, and the GitHub OIDC issuer:
+
+```bash
+IDENTITY='^https://github\.com/specivo/specivo/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+ISSUER=https://token.actions.githubusercontent.com
+
+# The image, by digest. The signature is on the digest, not on the tag.
+# Use ghcr.io/specivo/specivo for the GHCR copy.
+DIGEST=$(docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{.Manifest.Digest}}')
+cosign verify "specivo/specivo@${DIGEST}" \
+  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER"
+
+# The SBOM file, with its bundle
+cosign verify-blob specivo-X.Y.Z.cdx.json \
+  --bundle specivo-X.Y.Z.cdx.json.sigstore.json \
+  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER"
+```
+
+A successful check prints the verified signature and exits with 0. If it
+fails, don't use the file or the image.
+
+### Verify offline (air-gapped)
+
+The image signature is stored in the registry, so it cannot be checked
+without access to the registry. The SBOM signature can be checked from the
+offline bundle, with a copy of the Sigstore trusted root:
+
+1. While online, download the public Sigstore trusted root, `trusted_root.json`,
+   from the [sigstore/root-signing](https://github.com/sigstore/root-signing)
+   repository (`targets/trusted_root.json`). Keep it with the bundle. Check it
+   against your own trust policy before you rely on it.
+2. On the air-gapped host, from the directory that holds `sbom/`:
+
+```bash
+IDENTITY='^https://github\.com/specivo/specivo/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+ISSUER=https://token.actions.githubusercontent.com
+
+cosign verify-blob sbom/specivo-X.Y.Z.cdx.json \
+  --bundle sbom/specivo-X.Y.Z.cdx.json.sigstore.json \
+  --trusted-root trusted_root.json \
+  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER"
+```
+
+The bundle includes the transparency log entry that cosign writes at signing,
+so the log is not queried for this check. Don't add `--insecure-ignore-tlog`:
+it skips the log check. Whether cosign 3.1.6 makes no network request with
+`--trusted-root` is not verified yet; test it on an isolated host before you
+rely on it.
 
 ## Architecture
 

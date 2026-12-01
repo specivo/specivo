@@ -65,6 +65,36 @@ A failing gate stops `build-and-push` and `create-release`; nothing was
 published. Once the fix is on the release branch, tag the release again from
 the fixed commit.
 
+## SBOM and signatures on release
+
+`release.yml` adds three jobs after the image is pushed. They don't change the
+gate above:
+
+| Job | What | Permissions |
+|---|---|---|
+| `build-and-push` | `sbom: true` and `provenance: mode=max` on the build: SBOM and provenance attestations on the image index, for both registries. Outputs the pushed digest | `packages: write` |
+| `sbom` | Trivy writes `specivo-<version>.cdx.json` (CycloneDX, `--scanners license`, so no vulnerability data) from `docker.io/specivo/specivo@<digest>` | `contents: read` |
+| `sign` | cosign keyless: signs both image digests and the SBOM file (`--bundle`), then verifies them against the release identity | `id-token: write` (this job only) |
+
+`create-release` needs all three. It puts the SBOM and its `.sigstore.json`
+bundle on the release and in `sbom/` of the offline bundle.
+
+The image is signed by digest, never by tag. The identity pattern
+(`RELEASE_IDENTITY_REGEXP` in `release.yml`) and the public verification
+commands are in [docs/deployment.md](../deployment.md#software-bill-of-materials-and-signatures).
+Change both together.
+
+To make the same SBOM locally, from an image built on your machine (not
+signed):
+
+```bash
+make sbom                                   # specivo/specivo:<VERSION> (or IMAGE=...)
+```
+
+`make bundle` runs it and puts the file in `sbom/`. Local Trivy may be a
+different version from `TRIVY_VERSION`; run the release's version when you
+need the output to match CI.
+
 ## Reading the weekly report
 
 Findings from `trivy.yml` appear under Security → Code scanning. They don't
