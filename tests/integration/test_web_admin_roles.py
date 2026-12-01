@@ -26,6 +26,7 @@ from specivo.models.role import ROLE_SYSTEM_KEY_AUTOMATION, Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.workflow import WorkflowTransition
 from specivo.services.auth_service import _make_access_token
+from specivo.services.permission_catalogue import ENFORCED_KEYS
 from tests.factories.lookups import StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -85,7 +86,7 @@ async def test_list_summary_leaves_out_permissions_not_used_yet(
 
     resp = await admin_client.get("/admin/roles/")
 
-    assert '"summary": "1 of 25"' in resp.text
+    assert f'"summary": "1 of {len(ENFORCED_KEYS)}"' in resp.text
 
 
 async def test_list_shows_roles_summary_and_order(admin_client: AsyncClient, db_session: AsyncSession) -> None:
@@ -101,7 +102,7 @@ async def test_list_shows_roles_summary_and_order(admin_client: AsyncClient, db_
     assert "/admin/roles/new/" in text
     assert "/admin/roles/matrix/" in text
     # The summary: a count for a partial role, "Full access" for "*".
-    assert '"summary": "2 of 25"' in text
+    assert f'"summary": "2 of {len(ENFORCED_KEYS)}"' in text
     assert '"summary": "Full access"' in text
     # Non member is listed after the custom roles, marked built-in, with no arrows.
     non_member = await _non_member(db_session)
