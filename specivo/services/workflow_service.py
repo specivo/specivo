@@ -17,21 +17,22 @@ from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
 from specivo.models.user import User
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
+from specivo.schemas.issue import ISSUE_ESTIMATE_FIELDS
 from specivo.schemas.workflow import FieldRuleCreate, TransitionCreate
 from specivo.services.api_key_scope import admin_reaches
 
 logger = logging.getLogger(__name__)
 
 # Fields an update can clear by sending null; the others ignore a null.
-_CLEARABLE_FIELDS = frozenset({"fixed_version_id", "sprint_id"})
+_CLEARABLE_FIELDS = frozenset({"fixed_version_id", "sprint_id", *ISSUE_ESTIMATE_FIELDS})
 
 
 def _requested_value(update_data: Any, field_name: str) -> tuple[bool, Any]:
     """Return whether *update_data* sets *field_name*, and the value it would store.
 
-    Follows ``IssueService.update_with_journal``: ``fixed_version_id`` and
-    ``sprint_id`` count as set when present in ``model_fields_set`` (null
-    clears them); ``parent_id`` 0 means no parent; any other null means
+    Follows ``IssueService.update_with_journal``: ``fixed_version_id``,
+    ``sprint_id`` and the estimates count as set when present in
+    ``model_fields_set`` (null clears them); ``parent_id`` 0 means no parent; any other null means
     "leave unchanged".
     """
     value = getattr(update_data, field_name, None)
@@ -290,6 +291,9 @@ class WorkflowService:
         for field_name, rule in sorted(rules.items()):
             requested, new_val = _requested_value(update_data, field_name)
             current_val = getattr(issue, field_name, None)
+            if field_name == "estimated_hours" and requested and not new_val and not current_val:
+                # Zero estimated hours reads as none, so clearing it is no change.
+                requested = False
             if rule == "required":
                 if status_changes:
                     refused = _is_empty(new_val if requested else current_val)

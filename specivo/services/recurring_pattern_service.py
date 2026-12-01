@@ -746,10 +746,8 @@ class RecurringPatternService:
                 assigned_to_id=payload.get("assigned_to_id"),
                 priority_id=payload.get("priority_id"),
                 metadata=payload.get("metadata"),
-                # estimated_hours / done_ratio omitted from override scope; pass
-                # their None defaults explicitly (PATCH semantics: no change).
-                estimated_hours=None,
-                done_ratio=None,
+                # estimated_hours / done_ratio are outside the override scope and
+                # left out: an explicit null estimate would clear it.
                 lock_version=existing.lock_version,
             )
             author = await self._resolve_author(session, pattern.author_id)

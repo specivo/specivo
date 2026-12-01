@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, select
@@ -22,6 +23,15 @@ from specivo.mcp.tools._common import (
     _require_permission,
     _tag_svc,
     _version_svc,
+)
+from specivo.mcp.tools.estimates import (
+    can_see_spent,
+    estimate_fields,
+    format_hours,
+    hours_suffix,
+    issue_hours_text,
+    listing_totals,
+    spent_by_issue,
 )
 from specivo.mcp.tools.links import _link_lines
 from specivo.mcp.tools.tags import _add_tags, _clean_tag_names
@@ -202,15 +212,20 @@ async def _list_issues(  # noqa: PLR0913
     for name, value in (("assignee", assignee), ("tag", tag), ("release", release)):
         if value is not None and value.strip():
             scope += f", {name}={value.strip()}"
-    lines = [f"Issues for {project.key} ({total} total, {scope}):", ""]
-    # One batched query for every issue on this page — never per-issue lookups.
-    tags_by_issue = await _tag_svc.tags_for_issues(session, [i.id for i in issues])
+    lines = [f"Issues for {project.key} ({total} total, {scope}):"]
+    filtered_ids = await _issue_svc.filtered_issues_select(session, project.id, filters, user, select(Issue.id))
+    totals = await listing_totals(session, user, project, filtered_ids, issues=total)
+    lines.extend([totals.line(), ""])
+    # One batched query each for every issue on this page — never per-issue lookups.
+    issue_ids = [i.id for i in issues]
+    tags_by_issue = await _tag_svc.tags_for_issues(session, issue_ids)
+    spent = await spent_by_issue(session, user, project, issue_ids) if totals.spent is not None else {}
     for i in issues:
         line = f"  {i.display_key}  [{i.status.name}]  {i.subject}"
         tags = tags_by_issue.get(i.id) or []
         if tags:
             line += "  [tags: " + ", ".join(t.name for t in tags) + "]"
-        lines.append(line)
+        lines.append(line + hours_suffix(i, spent))
     if not issues:
         lines.append("  (none)")
     await _log_tool(session, user, AuditEvent.ISSUE_LISTED, "list_issues", {"project_key": project_key})
@@ -268,12 +283,7 @@ async def _show_issue(
         lines.append(f"Start date: {issue.start_date}")
     if issue.due_date:
         lines.append(f"Due date: {issue.due_date}")
-    if issue.estimated_hours:
-        lines.append(f"Estimated hours: {issue.estimated_hours}")
-    if issue.original_estimate is not None:
-        lines.append(f"Original estimate hours: {issue.original_estimate}")
-    if issue.remaining_estimate is not None:
-        lines.append(f"Remaining estimate hours: {issue.remaining_estimate}")
+    lines.extend(await _hours_lines(session, user, issue))
     lines.append(f"Done: {issue.done_ratio}%")
     lines.extend(await _hierarchy_lines(session, user, issue))
     effective_metadata = merge_computed(issue.issue_metadata, await load_project_settings(session, issue.project_id))
@@ -310,6 +320,28 @@ async def _show_issue(
 
     await _log_tool(session, user, AuditEvent.ISSUE_READ, "show_issue", {"issue_ref": issue_ref})
     return "\n".join(lines)
+
+
+async def _hours_lines(session: AsyncSession, user: User, issue: Issue) -> list[str]:
+    """``Estimated hours: 4h`` and the other estimates the issue has, then ``Spent hours: 1.5h`` (people's).
+
+    A zero estimated hours reads as none, as on the issue page; a zero
+    original or remaining estimate is shown. Spent hours only for a reader
+    with ``view_time_entries`` (see :mod:`specivo.mcp.tools.estimates`).
+    """
+    lines: list[str] = []
+    if issue.estimated_hours:
+        lines.append(f"Estimated hours: {format_hours(issue.estimated_hours)}")
+    if issue.original_estimate is not None:
+        lines.append(f"Original estimate hours: {format_hours(issue.original_estimate)}")
+    if issue.remaining_estimate is not None:
+        lines.append(f"Remaining estimate hours: {format_hours(issue.remaining_estimate)}")
+    if issue.project_id is not None and await can_see_spent(session, user, issue.project_id):
+        project = await session.get(Project, issue.project_id)
+        if project is not None:
+            spent = (await spent_by_issue(session, user, project, [issue.id])).get(issue.id, Decimal(0))
+            lines.append(f"Spent hours: {format_hours(spent)} (people's logged time)")
+    return lines
 
 
 async def _agent_time_lines(session: AsyncSession, user: User, issue: Issue) -> list[str]:
@@ -473,10 +505,20 @@ async def _create_issue(  # noqa: PLR0913
     is_private: bool | None = None,
     parent_ref: str | None = None,
     tags: list[str] | None = None,
+    estimated_hours: float | None = None,
+    original_estimate_hours: float | None = None,
+    remaining_estimate_hours: float | None = None,
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "add_issues")
     tag_names = _clean_tag_names(tags)
+    estimates = estimate_fields(
+        {
+            "estimated_hours": estimated_hours,
+            "original_estimate_hours": original_estimate_hours,
+            "remaining_estimate_hours": remaining_estimate_hours,
+        }
+    )
     parent: Issue | None = None
     if parent_ref:
         # Checked before anything is written. A refusal rolls the tool call back anyway.
@@ -495,6 +537,7 @@ async def _create_issue(  # noqa: PLR0913
         metadata=metadata or {},
         is_private=is_private,
         parent_id=parent.id if parent is not None else None,
+        **estimates,
     )
     issue = await _issue_svc.create(session, project, data, user)
     await session.flush()
@@ -513,6 +556,9 @@ async def _create_issue(  # noqa: PLR0913
     )
     if parent is not None:
         result += f"\nParent: {parent.display_key}"
+    hours = issue_hours_text(issue, None)
+    if hours:
+        result += f"\nHours: {hours}"
     if tag_names:
         applied = await _add_tags(
             session, user, "create_issue", "issue", project, issue.id, issue.display_key, tag_names
@@ -535,9 +581,20 @@ async def _update_issue(  # noqa: PLR0913
     fixed_version_id: int | None = None,
     sprint_id: int | None = None,
     parent_ref: str | None = None,
+    estimated_hours: float | None = None,
+    original_estimate_hours: float | None = None,
+    remaining_estimate_hours: float | None = None,
 ) -> str:
     issue = await _issue_svc.get_by_display_key(session, issue_ref, user=user)
     await _require_permission(session, user, issue.project_id, "edit_issues")
+    # An estimate of 0 is sent as an explicit null, which clears it.
+    estimates = estimate_fields(
+        {
+            "estimated_hours": estimated_hours,
+            "original_estimate_hours": original_estimate_hours,
+            "remaining_estimate_hours": remaining_estimate_hours,
+        }
+    )
     parent: Issue | None = None
     if parent_ref:
         # Checked before the service applies the other fields. A refusal
@@ -569,6 +626,7 @@ async def _update_issue(  # noqa: PLR0913
     if parent_ref is not None:
         # The service takes 0 for "move to root".
         supplied["parent_id"] = parent.id if parent is not None else 0
+    supplied.update(estimates)
     data = IssueUpdate(**supplied, lock_version=issue.lock_version)
     status_before, assignee_before = issue.status_id, issue.assigned_to_id
     updated = await _issue_svc.update(session, issue, data, user, notes=notes, api_key_id=mcp_api_key_id_var.get())
@@ -585,7 +643,10 @@ async def _update_issue(  # noqa: PLR0913
         session, user, updated
     ):
         await record_working_issue(session, user, updated)
-    return f"Updated issue {updated.display_key}: {updated.subject}\nLock version: {updated.lock_version}"
+    result = f"Updated issue {updated.display_key}: {updated.subject}\nLock version: {updated.lock_version}"
+    if estimates:
+        result += "\nHours: " + (issue_hours_text(updated, None) or "no estimates")
+    return result
 
 
 async def _is_active(session: AsyncSession, issue: Issue) -> bool:

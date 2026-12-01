@@ -28,7 +28,7 @@ from specivo.models.tag import TagLink
 from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
-from specivo.schemas.issue import IssueCreate, IssueUpdate
+from specivo.schemas.issue import ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
 from specivo.services import domain_events
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import project_in_scope, scope_clause
@@ -80,9 +80,6 @@ _UPDATE_LEADING_FIELDS: tuple[str, ...] = (
 _UPDATE_TRAILING_FIELDS: tuple[str, ...] = (
     "start_date",
     "due_date",
-    "estimated_hours",
-    "original_estimate",
-    "remaining_estimate",
     "done_ratio",
     "is_private",
 )
@@ -93,6 +90,17 @@ def _set_present_fields(issue: Issue, data: IssueUpdate, names: tuple[str, ...])
     for name in names:
         value = getattr(data, name)
         if value is not None:
+            setattr(issue, name, value)
+
+
+def _apply_estimates(issue: Issue, data: IssueUpdate) -> None:
+    """Copy the estimates *data* sends onto *issue*; an explicit null clears one, an omitted one stays."""
+    for name in ISSUE_ESTIMATE_FIELDS:
+        if name in data.model_fields_set:
+            value = getattr(data, name)
+            if name == "estimated_hours" and not value and not issue.estimated_hours:
+                # A zero estimated hours reads as none: clearing it changes nothing.
+                continue
             setattr(issue, name, value)
 
 
@@ -1239,7 +1247,9 @@ class IssueService:
         in the database; otherwise ``ConflictError`` (409) is raised with the
         current version in ``details`` so the client can retry.
 
-        Only fields that are not ``None`` in ``data`` are applied.
+        Only fields that are not ``None`` in ``data`` are applied, except
+        ``fixed_version_id``, ``sprint_id`` and the three estimates
+        (``ISSUE_ESTIMATE_FIELDS``): an explicit null clears those.
 
         A journal entry is created for every call that changes at least one
         journalized attribute or provides ``notes``.  The journal records
@@ -1259,6 +1269,7 @@ class IssueService:
         _set_present_fields(issue, data, _UPDATE_LEADING_FIELDS)
         await self._apply_category_and_version(session, issue, data)
         _set_present_fields(issue, data, _UPDATE_TRAILING_FIELDS)
+        _apply_estimates(issue, data)
         await self._apply_sprint(session, issue, data)
         await self._apply_metadata(session, issue, data)
         await self._apply_hierarchy(session, issue, data, user)
@@ -1364,8 +1375,9 @@ class IssueService:
         """
         old_parent_id = issue.parent_id
         if data.parent_id is None:
-            if any(
-                field is not None for field in [data.done_ratio, data.start_date, data.due_date, data.estimated_hours]
+            if (
+                any(field is not None for field in [data.done_ratio, data.start_date, data.due_date])
+                or "estimated_hours" in data.model_fields_set
             ):
                 # Scalar changes that affect parent derivation
                 await self._nested_set.recalculate_ancestors(session, issue)
@@ -1613,7 +1625,7 @@ class IssueService:
             Whose roles and ``issues_visibility`` setting filter the results.
             Admins are not filtered.
         """
-        stmt = select(Issue).options(
+        stmt = (await self.filtered_issues_select(session, project_id, filters, user, select(Issue))).options(
             selectinload(Issue.tracker),
             selectinload(Issue.status),
             selectinload(Issue.priority),
@@ -1622,10 +1634,6 @@ class IssueService:
             selectinload(Issue.assigned_to),
             selectinload(Issue.fixed_version),
         )
-        if project_id is not None:
-            stmt = stmt.where(Issue.project_id == project_id)
-        stmt = await self._visibility_where(session, stmt, project_id, user)
-        stmt = await self._apply_filters(session, stmt, filters)
 
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total_count = (await session.execute(count_stmt)).scalar_one()
@@ -1633,6 +1641,24 @@ class IssueService:
         stmt = stmt.order_by(*_issue_order_by(sort)).offset(offset).limit(limit)
         issues = list((await session.execute(stmt)).scalars().all())
         return issues, total_count
+
+    async def filtered_issues_select(
+        self,
+        session: AsyncSession,
+        project_id: int | None,
+        filters: dict,
+        user: User,
+        stmt: Select[Any],
+    ) -> Select[Any]:
+        """*stmt* (a SELECT over issues) narrowed as :meth:`list_issues` narrows: project, visibility, filters.
+
+        Unordered and unpaged, so a caller can sum over every issue the list
+        would show (``select(Issue.id)`` as a subquery, for example).
+        """
+        if project_id is not None:
+            stmt = stmt.where(Issue.project_id == project_id)
+        stmt = await self._visibility_where(session, stmt, project_id, user)
+        return await self._apply_filters(session, stmt, filters)
 
     async def board_lanes(
         self,

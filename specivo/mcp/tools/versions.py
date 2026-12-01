@@ -13,9 +13,9 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _require_permission, _version_svc
+from specivo.mcp.tools.issue_listing import issue_listing_lines
 from specivo.models.user import User
 from specivo.schemas.version import VersionCreate, VersionUpdate
-from specivo.services.computed_metadata_service import load_project_settings, merge_computed
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -198,37 +198,12 @@ async def _list_version_issues(
     issues = list(result.scalars().all())
     header = f"{header_prefix} ({total} total, showing {offset}..{offset + len(issues)}):"
 
-    lines = [header, ""]
-    settings_by_project = {pid: await load_project_settings(session, pid) for pid in {i.project_id for i in issues}}
-
-    for i in issues:
-        if fields == "minimal":
-            lines.append(f"  {i.display_key}  {i.subject}")
-        elif fields == "default":
-            assigned = f" \u2192 {i.assigned_to.display_name}" if i.assigned_to else ""
-            status_name = i.status.name if i.status else "?"
-            tracker_name = i.tracker.name if i.tracker else "?"
-            priority_name = i.priority.name if i.priority else "?"
-            lines.append(f"  {i.display_key}  [{status_name}]  {tracker_name}  {priority_name}  {i.subject}{assigned}")
-        else:  # full
-            assigned = f" \u2192 {i.assigned_to.display_name}" if i.assigned_to else ""
-            status_name = i.status.name if i.status else "?"
-            tracker_name = i.tracker.name if i.tracker else "?"
-            priority_name = i.priority.name if i.priority else "?"
-            desc_preview = ""
-            if i.description:
-                desc_preview = i.description[:200].replace("\n", " ")
-            lines.append(f"  {i.display_key}  [{status_name}]  {tracker_name}  {priority_name}  {i.subject}{assigned}")
-            lines.append(f"    done={i.done_ratio}%  sprint_id={i.sprint_id}  version_id={i.fixed_version_id}")
-            effective_metadata = merge_computed(i.issue_metadata, settings_by_project.get(i.project_id))
-            if effective_metadata:
-                lines.append(f"    metadata={effective_metadata}")
-            if desc_preview:
-                lines.append(f"    desc: {desc_preview}")
-            lines.append("")
-
-    if not issues:
-        lines.append("  (none)")
+    lines = [header]
+    lines.extend(
+        await issue_listing_lines(
+            session, user, project, issues, fields=fields, total=total, all_ids=select(Issue.id).where(*base_where)
+        )
+    )
 
     await _log_tool(
         session,
