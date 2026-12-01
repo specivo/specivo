@@ -85,7 +85,7 @@ The bundle includes:
 - `Makefile` (`make help`; the `download-model`, `backfill-embeddings`, `reindex-fts` and
   `import-data` targets work against the bundle's compose file)
 - Installation guide (`docs/INSTALL.md`)
-- Software bill of materials and its signature, in `sbom/` (release bundles only; see [Software bill of materials and signatures](#software-bill-of-materials-and-signatures))
+- Software bill of materials and its signature, in `sbom/` (release bundles of 0.18.0 and later; see [Software bill of materials and signatures](#software-bill-of-materials-and-signatures))
 
 ## Software bill of materials and signatures
 
@@ -95,6 +95,22 @@ signing identity is the release workflow of this repository, on a `vX.Y.Z`
 tag). Use it to know what is inside the image, to check new advisories against
 it yourself, and to confirm that a file or image really comes from the release
 workflow.
+
+**Available from 0.18.0 on.** Releases up to and including 0.17.x have no SBOM
+file, no SBOM attestation and no signatures, and at most the minimal build
+provenance that BuildKit adds by default. The commands below fail for them:
+`cosign verify` fails with a non-zero exit because the image has no signature,
+`docker buildx imagetools inspect` shows no SBOM, and the release assets and
+bundles have no `.cdx.json` or `.sigstore.json` files. This does not
+mean an older image was tampered with; it was released before signing started.
+To get an inventory of an older image, generate one yourself (it is not signed,
+so it tells you what is inside, not where it came from):
+
+```bash
+trivy image --platform linux/amd64 --format cyclonedx --scanners license --output specivo-X.Y.Z.cdx.json specivo/specivo:X.Y.Z
+```
+
+Upgrading to 0.18.0 or later is the way to get signed images and SBOMs.
 
 ### What you get
 

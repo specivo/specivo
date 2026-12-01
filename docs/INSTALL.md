@@ -56,6 +56,11 @@ The bundle contains the software bill of materials (CycloneDX) of the image
 and its Sigstore signature bundle, in `sbom/`. Release bundles are signed; a
 bundle made with `make bundle` is not.
 
+Bundles of 0.18.0 and later have `sbom/`. Older bundles have no SBOM and no
+signatures, so the commands below fail for them; see "Software bill of
+materials and signatures" in `docs/deployment.md` for how to generate an
+unsigned SBOM of an older image.
+
 From the directory you extracted the bundle into:
 
 ```bash
