@@ -24,21 +24,21 @@ Pull the four images Specivo uses. Pin `specivo/specivo` to the release you inte
 TAG=0.1.10   # the Specivo release you want
 
 docker pull specivo/specivo:$TAG        # or ghcr.io/specivo/specivo:$TAG, the same image
-docker pull pgvector/pgvector:pg18
+docker pull pgvector/pgvector:pg19
 docker pull valkey/valkey:9-alpine
 docker pull nginx:1-alpine
 ```
 
-If you run PostgreSQL 19 (`SPECIVO_PG_IMAGE=pgvector/pgvector:pg19`, see
+If you run PostgreSQL 18 (`SPECIVO_PG_IMAGE=pgvector/pgvector:pg18`, see
 [PostgreSQL version](configuration.md#postgresql-version)), pull and save that image instead of
-`pg18`.
+`pg19`.
 
 Save them all into one archive:
 
 ```bash
 docker save \
   specivo/specivo:$TAG \
-  pgvector/pgvector:pg18 \
+  pgvector/pgvector:pg19 \
   valkey/valkey:9-alpine \
   nginx:1-alpine \
   -o images.tar

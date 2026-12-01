@@ -6,7 +6,7 @@
 # SPECIVO_PG_IMAGE picks the PostgreSQL major, e.g. pgvector/pgvector:pg19.
 services:
   test-db:
-    image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg18}
+    image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg19}
     ports: ["127.0.0.1:${SPECIVO_TEST_DB_PORT:-5433}:5432"]
     environment:
       POSTGRES_DB: specivo_test

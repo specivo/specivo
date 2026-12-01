@@ -61,11 +61,11 @@ docker compose up -d
 
 ## 升级 PostgreSQL {#upgrading-postgresql}
 
-新的 Specivo 版本从不强迫你迁移到新的 PostgreSQL 主版本：每个版本都支持当前和上一个主版本，只有在本页发布说明明确写出的版本中才会放弃某个主版本。
+每个 Specivo 版本都支持当前和上一个 PostgreSQL 主版本，只有在本页发布说明明确写出的版本中才会放弃某个主版本。新版本可能会把内置默认改为较新的主版本；在你升级之前，可以在 `.env` 中加一行继续使用上一个主版本。
 
 | PostgreSQL | 状态 |
 |---|---|
-| 18、19 | 经过测试并受支持。内置默认为 18。 |
+| 18、19 | 经过测试并受支持。内置默认为 19（自 0.17.0 起）。 |
 | 15 到 17 | 可能可以工作，未经测试。Specivo 启动时会发出警告。 |
 | 低于 15 | 不受支持。Specivo 拒绝启动。 |
 
@@ -133,6 +133,31 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 ```
 
 此后，除了你的备份，就没有办法回退了。
+
+## 升级到 0.17.0 {#upgrading-to-0170}
+
+### 内置数据库现在是 PostgreSQL 19 {#the-bundled-database-is-now-postgresql-19}
+
+除非 `.env` 中的 `SPECIVO_PG_IMAGE` 另有指定，`db` 服务现在运行 `pgvector/pgvector:pg19`。已有的内置数据库是 PostgreSQL 18，所以在 `docker compose pull` 和 `docker compose up -d` 之后，数据库会**拒绝启动**并给出说明（参见[为什么要用脚本](#why-a-script)）；在你选择以下其中一种做法之前，Specivo 会一直停止运行：
+
+- **迁移到 PostgreSQL 19**（推荐）。脚本会用 `--from` 在 18 上启动你的数据库，完成迁移并切换 `.env`：
+
+    ```bash
+    scripts/pg-upgrade.sh --from pgvector/pgvector:pg18 pgvector/pgvector:pg19
+    ```
+
+    请先阅读[升级 PostgreSQL](#upgrading-postgresql)：做好备份，检查磁盘空间。
+
+- **暂时继续使用 PostgreSQL 18**，0.17.0 仍然支持它：
+
+    ```bash
+    # .env
+    SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
+    ```
+
+    然后运行 `docker compose up -d`。以后再用 `scripts/pg-upgrade.sh pgvector/pgvector:pg19` 升级。
+
+如果想完全避免停机，请在拉取 0.17.0 **之前**把这一行加到 `.env` 中。使用[自己的数据库](configuration.md#external-database-and-redis)时，什么都不会变。
 
 ## 升级到 0.16.0 {#upgrading-to-0160}
 

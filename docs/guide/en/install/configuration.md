@@ -56,7 +56,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
 | `POSTGRES_PASSWORD` | **Required** while the bundled `db` service is in use. The password of the bundled PostgreSQL, random, with letters, digits and `-._~` only. Compose builds `DATABASE_URL` from it and stops with a message when it is missing. See [Secrets](#secrets-secret_key). |
 | `POSTGRES_DB` / `POSTGRES_USER` | Database name and user of the bundled Postgres. Default `specivo`. |
-| `SPECIVO_PG_IMAGE` | Image of the bundled PostgreSQL, which sets its major version. Default `pgvector/pgvector:pg18`; `pgvector/pgvector:pg19` is also supported. Choose it before the first start, see [PostgreSQL version](#postgresql-version). |
+| `SPECIVO_PG_IMAGE` | Image of the bundled PostgreSQL, which sets its major version. Default `pgvector/pgvector:pg19`; `pgvector/pgvector:pg18` is also supported. Choose it before the first start, see [PostgreSQL version](#postgresql-version). |
 | `DATABASE_URL` | Not set by default: Compose builds `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`. Set it to use your own database; it then wins, and no `POSTGRES_PASSWORD` is needed. |
 | `VALKEY_PASSWORD` | **Required.** The password of the bundled Valkey: the server starts with it and refuses clients without it. Same character rules as `POSTGRES_PASSWORD`. |
 | `REDIS_URL` | Not set by default: Compose builds `redis://:<VALKEY_PASSWORD>@valkey:6379/0`, the bundled Valkey. Set it to use an external Redis-compatible server; it then wins. Where this guide says Valkey, it means the server in `REDIS_URL`. |
@@ -396,11 +396,11 @@ Specivo is tested and supported on PostgreSQL **18** and **19**: the full test s
 PostgreSQL 15 to 17 may work but are not tested, and Specivo warns about them at start. Below 15 it
 does not work and does not start (see [Database check](#database-check)).
 
-The bundled database is PostgreSQL 18 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
+The bundled database is PostgreSQL 19 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
 
 ```bash
 # .env
-SPECIVO_PG_IMAGE=pgvector/pgvector:pg19
+SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
 ```
 
 Set it **before the first start**. The image keeps each major's files in its own subdirectory
@@ -420,7 +420,7 @@ writes the result to its log (`docker compose logs api`):
 
 ```text
 Checking the database at postgresql+asyncpg://specivo:***@db:5432/specivo...
-PostgreSQL 18.4, pgvector 0.8.1 (role specivo)
+PostgreSQL 19.0, pgvector 0.8.1 (role specivo)
 Database check passed.
 ```
 

@@ -147,11 +147,11 @@ services:
     # With your own database (DATABASE_URL), turn this service off in
     # docker-compose.override.yml (profiles: [bundled-db]); see "External database
     # and Redis" in the configuration guide.
-    # SPECIVO_PG_IMAGE picks the PostgreSQL major (pgvector/pgvector:pg18 or :pg19).
+    # SPECIVO_PG_IMAGE picks the PostgreSQL major (pgvector/pgvector:pg19 or :pg18).
     # Each major keeps its files in its own subdirectory of the data directory
     # (postgresql/18/docker, postgresql/19/docker). Do not change it by hand on an
     # install that has data: scripts/pg-upgrade.sh moves the data to the new major.
-    image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg18}
+    image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg19}
     # Refuses to start when the data directory holds a cluster of another major and
     # none of this one: the image would otherwise create an empty database (or,
     # for some images, stop with a message that does not say what to do). Also
