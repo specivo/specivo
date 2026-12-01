@@ -299,23 +299,11 @@ jobs:
           docker pull "specivo/specivo@${IMAGE_DIGEST}"
           docker tag "specivo/specivo@${IMAGE_DIGEST}" "specivo/specivo:${VERSION}"
           docker save "specivo/specivo:${VERSION}" -o specivo-image.tar
-          # Same layout as `make bundle`: the Makefile and configure.py expect
-          # the helper scripts under scripts/. The SBOM and its signature bundle
-          # go under sbom/ (see docs/INSTALL.md, "Verify the SBOM").
-          mkdir -p bundle/scripts bundle/docs bundle/sbom
-          cp specivo-image.tar bundle/
-          cp docker-compose.yml bundle/
-          cp .env.example bundle/
-          cp Makefile bundle/
-          cp -r nginx bundle/
-          cp scripts/configure.py bundle/scripts/
-          cp scripts/entrypoint.sh bundle/scripts/
-          cp scripts/download-model.sh bundle/scripts/
-          cp docs/INSTALL.md bundle/docs/
-          cp "specivo-${VERSION}.cdx.json" "specivo-${VERSION}.cdx.json.sigstore.json" bundle/sbom/
-          echo "$VERSION" > bundle/VERSION
-          tar czf "specivo-${VERSION}-bundle.tar.gz" -C bundle .
-          rm -rf bundle specivo-image.tar
+          # The file list lives in scripts/make-bundle.sh, which `make bundle`
+          # also calls. The SBOM's Sigstore bundle is the fifth argument, so it
+          # goes under sbom/ (see docs/INSTALL.md, "Verify the SBOM").
+          scripts/make-bundle.sh "$VERSION" specivo-image.tar "specivo-${VERSION}.cdx.json" "specivo-${VERSION}-bundle.tar.gz" "specivo-${VERSION}.cdx.json.sigstore.json"
+          rm -f specivo-image.tar
 
       # Signed so that an air-gapped host can check the tarball before it
       # loads the image (docs/deployment.md, "Verify offline").

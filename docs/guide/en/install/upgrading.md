@@ -118,6 +118,11 @@ Set `SPECIVO_PG_IMAGE` back and run `docker compose up -d` to start as before, t
 
 ### Run the upgrade
 
+Offline bundles of releases before 0.18.0 do not include `scripts/pg-upgrade.sh`. If your bundle
+is older, take the script from a clone of the repository at your release's tag (for 0.17.0:
+`git show v0.17.0:scripts/pg-upgrade.sh > scripts/pg-upgrade.sh && chmod +x scripts/pg-upgrade.sh`),
+or use the bundle of 0.18.0 or later, which contains it.
+
 From the Specivo directory (the one with `docker-compose.yml` and `.env`), with the stack
 running on the old major:
 
