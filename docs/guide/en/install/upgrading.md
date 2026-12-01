@@ -70,12 +70,13 @@ docker compose up -d
 
 ## Upgrading PostgreSQL {#upgrading-postgresql}
 
-A new Specivo release never makes you move to a new PostgreSQL major: each release supports the
-current and the previous one, and a major is dropped only in a release whose notes here say so.
+Each Specivo release supports the current and the previous PostgreSQL major, and a major is
+dropped only in a release whose notes here say so. A new release can change the bundled default
+to the newer major; you can stay on the previous one with one line in `.env` until you upgrade.
 
 | PostgreSQL | Status |
 |---|---|
-| 18, 19 | Tested and supported. The bundled default is 18. |
+| 18, 19 | Tested and supported. The bundled default is 19 (since 0.17.0). |
 | 15 to 17 | May work, not tested. Specivo warns at start. |
 | below 15 | Not supported. Specivo refuses to start. |
 
@@ -174,6 +175,36 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 ```
 
 After that there is no way back except your backup.
+
+## Upgrading to 0.17.0
+
+### The bundled database is now PostgreSQL 19
+
+The `db` service now runs `pgvector/pgvector:pg19` unless `SPECIVO_PG_IMAGE` in `.env` says
+otherwise. An existing bundled database is PostgreSQL 18, so after `docker compose pull` and
+`docker compose up -d` the database **refuses to start** and says so (see
+[Why a script](#why-a-script)); Specivo stays down until you choose one of these:
+
+- **Move to PostgreSQL 19** (recommended). The script starts your database on 18 with `--from`,
+  moves it and switches `.env`:
+
+    ```bash
+    scripts/pg-upgrade.sh --from pgvector/pgvector:pg18 pgvector/pgvector:pg19
+    ```
+
+    Read [Upgrading PostgreSQL](#upgrading-postgresql) first: back up, check the disk space.
+
+- **Stay on PostgreSQL 18** for now, which 0.17.0 still supports:
+
+    ```bash
+    # .env
+    SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
+    ```
+
+    then `docker compose up -d`. Upgrade later with `scripts/pg-upgrade.sh pgvector/pgvector:pg19`.
+
+To avoid the stop altogether, add that line to `.env` **before** you pull 0.17.0. With your
+[own database](configuration.md#external-database-and-redis) nothing changes.
 
 ## Upgrading to 0.16.0
 

@@ -21,19 +21,19 @@ Specivo 可以运行在无法访问外网的主机上。思路很简单：在一
 TAG=0.1.10   # the Specivo release you want
 
 docker pull specivo/specivo:$TAG        # or ghcr.io/specivo/specivo:$TAG, the same image
-docker pull pgvector/pgvector:pg18
+docker pull pgvector/pgvector:pg19
 docker pull valkey/valkey:9-alpine
 docker pull nginx:1-alpine
 ```
 
-如果你使用 PostgreSQL 19（`SPECIVO_PG_IMAGE=pgvector/pgvector:pg19`，参见 [PostgreSQL 版本](configuration.md#postgresql-version)），请拉取并保存该镜像，而不是 `pg18`。
+如果你使用 PostgreSQL 18（`SPECIVO_PG_IMAGE=pgvector/pgvector:pg18`，参见 [PostgreSQL 版本](configuration.md#postgresql-version)），请拉取并保存该镜像，而不是 `pg19`。
 
 把它们全部保存到一个归档文件中：
 
 ```bash
 docker save \
   specivo/specivo:$TAG \
-  pgvector/pgvector:pg18 \
+  pgvector/pgvector:pg19 \
   valkey/valkey:9-alpine \
   nginx:1-alpine \
   -o images.tar

@@ -106,7 +106,7 @@ The bundle includes:
 | **celery-worker** | specivo/specivo | Async task processing (emails, webhooks, search reindex) |
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
-| **db** | pgvector/pgvector:pg18 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
+| **db** | pgvector/pgvector:pg19 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
 | **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
 
 ## Configuration

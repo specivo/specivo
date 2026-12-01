@@ -110,7 +110,7 @@ services:
       ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
 
-  # The image comes from docker-compose.yml (SPECIVO_PG_IMAGE, default pg18). Another
+  # The image comes from docker-compose.yml (SPECIVO_PG_IMAGE, default pg19). Another
   # major starts an empty database in its own subdirectory of specivo-dev-data/postgresql.
   db:
     volumes:
