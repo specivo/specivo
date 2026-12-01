@@ -24,6 +24,7 @@ Each release also has a blog post with the details.
 ### Internal
 - Ran CI on PostgreSQL 18 and 19 (checks are now named per major), added compose smoke tests for the PostgreSQL upgrade and an external database, and fixed a flaky attachment drop-zone E2E test
 - Translated the new strings and guide pages into Chinese, and the new strings into Spanish, French, Russian and Thai
+- Updated `cross-spawn`, an ESLint dependency used only at build time, to 7.1.2 (GHSA-ghv9-86vm-4v8m, Windows only)
 
 ## [0.16.0] - 2026-11-30
 
