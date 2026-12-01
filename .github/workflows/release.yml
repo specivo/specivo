@@ -18,16 +18,26 @@ env:
   RELEASE_REPOSITORY: specivo/specivo
   COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
 
+# One release publishes at a time: two tag runs must not race on latest.
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # Unset variables and failed pipeline stages stop a run step too.
+    shell: bash --noprofile --norc -euo pipefail {0}
+
 jobs:
   # Run full CI first
   ci:
     uses: ./.github/workflows/ci.yml
 
-  # Release gate: build the image for linux/amd64 without pushing it, and fail
-  # on HIGH or CRITICAL vulnerabilities that have a fixed version. Nothing is
-  # pushed unless this passes. The arm64 image is built from the same
-  # Dockerfile and lockfile, so its packages and versions are the same.
-  # See docs/development/security-scanning.md for handling a failure.
+  # Gate: build the image for linux/amd64 into the local Docker daemon, without
+  # pushing it, and fail on HIGH or CRITICAL vulnerabilities that have a fixed
+  # version. Nothing is pushed to a registry unless this passes. The arm64
+  # image is built from the same Dockerfile and lockfile, so its packages and
+  # versions are the same. See docs/development/security-scanning.md.
   scan-image:
     runs-on: ubuntu-latest
     permissions:
@@ -35,14 +45,13 @@ jobs:
     env:
       SCAN_IMAGE: specivo-release-scan:${{ github.sha }}
     steps:
-      # Refuse tags that the signing identity cannot match (for example v1.2
-      # or a stray tag). Nothing is pushed for such a tag, and nothing is left
-      # public without a signature.
+      # Refuse tags that the signing identity cannot match (for example v1.2,
+      # v01.2.3 or a stray tag). Nothing is pushed for such a tag.
       - name: Check the tag is a release version
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "Tag '$TAG' is not a release version (vX.Y.Z[-suffix]). Nothing is published." >&2
             exit 1
           fi
@@ -53,6 +62,8 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # No build cache: a release build must not reuse layers that an earlier
+      # run (for example on main) wrote.
       - name: Build image for scanning (amd64, not pushed)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -61,7 +72,7 @@ jobs:
           push: false
           load: true
           tags: ${{ env.SCAN_IMAGE }}
-          cache-from: type=gha
+          no-cache: true
 
       - name: Write SARIF report
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -77,6 +88,7 @@ jobs:
           format: sarif
           output: trivy-image.sarif
           exit-code: '0'
+          cache: false
 
       - name: Upload SARIF report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -98,13 +110,14 @@ jobs:
           ignore-unfixed: true
           format: table
           exit-code: '1'
+          cache: false
 
-  # Build the image once and push it to Docker Hub and to the GitHub Container
-  # Registry under the same tags, so both registries serve identical digests.
-  # GHCR is a second pull source where Docker Hub is unreachable.
-  # The build attaches an SBOM attestation (SPDX, made by BuildKit) and a
-  # max-detail provenance attestation to the image index on both registries.
-  # The digest is passed on so that the signing job signs exactly this image.
+  # Build the image once for both platforms and push it BY DIGEST ONLY to
+  # Docker Hub and GHCR: no tag is set, so nothing is reachable by tag yet.
+  # Both registries get the same index digest, and the SBOM and provenance
+  # attestations are pushed with it. The digest is the job output that every
+  # later job uses: the rescan, the SBOM, the signatures and the tags all refer
+  # to this one value.
   build-and-push:
     needs: [ci, scan-image]
     runs-on: ubuntu-latest
@@ -133,34 +146,83 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The metadata action also sets org.opencontainers.image.source, which
-      # links the GHCR package to this repository.
+      # Labels only. The tags are added by publish-tags, after the signatures
+      # have been verified.
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
           images: |
             specivo/specivo
             ghcr.io/specivo/specivo
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
 
+      # The name list is quoted for buildx: one build, pushed to both names
+      # without a tag. The digest output is the index digest.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: build
         with:
           context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           platforms: linux/amd64,linux/arm64
-          # SBOM and provenance attestations, pushed with the image on both
-          # registries. mode=max records the build's inputs (no secrets are
-          # passed as build args or secrets; see the Dockerfile).
+          outputs: |
+            type=image,"name=docker.io/specivo/specivo,ghcr.io/specivo/specivo",push=true,push-by-digest=true,name-canonical=true
+          no-cache: true
+          # SBOM and provenance attestations, pushed with the image. mode=max
+          # records the build's inputs (no secrets are passed as build args or
+          # secrets; see the Dockerfile).
           sbom: true
           provenance: mode=max
+
+  # Rescan the bytes that were pushed, by digest, with the same settings as the
+  # gate. The gate scanned a local build; this checks what is actually
+  # published. Nothing is signed or tagged unless this passes. If it fails, only
+  # an untagged digest remains in the registries (see the Docs note).
+  rescan-digest:
+    needs: [build-and-push]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write SARIF report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: image
+          image-ref: docker.io/specivo/specivo@${{ needs.build-and-push.outputs.digest }}
+          trivy-config: trivy.yaml
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: '0'
+          cache: false
+
+      - name: Upload SARIF report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-image-rescan-sarif
+          path: trivy-image.sarif
+          retention-days: 90
+
+      - name: Fail on fixable HIGH/CRITICAL vulnerabilities in the pushed digest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          skip-setup-trivy: true
+          scan-type: image
+          image-ref: docker.io/specivo/specivo@${{ needs.build-and-push.outputs.digest }}
+          trivy-config: trivy.yaml
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+          cache: false
 
   # CycloneDX SBOM of the release file set, generated by Trivy from the digest
   # that was pushed (not from a tag). The file is the one published as a
@@ -168,10 +230,14 @@ jobs:
   # linux/amd64 image (Debian and Python packages). The BuildKit SBOM
   # attestation on the registry is SPDX and covers both platforms.
   sbom:
-    needs: build-and-push
+    needs: [build-and-push, rescan-digest]
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      # The digest of the file, passed through the job outputs rather than the
+      # artifact. The sign job refuses any file whose digest differs from it.
+      sha256: ${{ steps.sbom-digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,6 +263,7 @@ jobs:
           format: cyclonedx
           output: specivo-${{ steps.version.outputs.VERSION }}.cdx.json
           exit-code: '0'
+          cache: false
 
       - name: Check the SBOM is valid CycloneDX
         env:
@@ -206,6 +273,15 @@ jobs:
           jq -e '.bomFormat == "CycloneDX" and (.components | length) > 0' "$FILE" > /dev/null
           trivy sbom --quiet --scanners license "$FILE" > /dev/null
 
+      - name: Record the SBOM's SHA-256
+        id: sbom-digest
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          FILE="specivo-${VERSION}.cdx.json"
+          HASH=$(sha256sum "$FILE" | awk '{print $1}')
+          echo "sha256=${HASH}" >> "$GITHUB_OUTPUT"
+
       - name: Upload SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -214,12 +290,13 @@ jobs:
           retention-days: 90
 
   # Keyless signing with Sigstore. This is the only job that has id-token:
-  # write. It signs the image digests on both registries and the SBOM file,
-  # checks those signatures against the release identity, then builds the
-  # offline bundle from the signed digest and signs the bundle tarball too.
-  # Nothing is published before all of this has passed.
+  # write. It checks the SBOM against the digest that the sbom job recorded,
+  # signs the image digests on both registries and the SBOM file, checks those
+  # signatures against the release identity, then builds the offline bundle
+  # from the signed digest and signs the bundle tarball too. Nothing is tagged
+  # before all of this has passed.
   sign:
-    needs: [build-and-push, sbom]
+    needs: [build-and-push, rescan-digest, sbom]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -227,6 +304,7 @@ jobs:
       id-token: write
     env:
       IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+      SBOM_SHA256: ${{ needs.sbom.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -258,6 +336,13 @@ jobs:
         with:
           name: sbom
 
+      # Refuse an SBOM that differs from the one the sbom job produced.
+      - name: Check the SBOM's SHA-256
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          printf '%s  %s\n' "$SBOM_SHA256" "specivo-${VERSION}.cdx.json" | sha256sum -c -
+
       # Sign by digest, never by tag: a tag can be moved, a digest cannot.
       - name: Sign images by digest
         run: |
@@ -281,14 +366,16 @@ jobs:
               --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
               --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
               --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
-              --certificate-github-workflow-trigger push > /dev/null
+              --certificate-github-workflow-trigger push \
+              --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
           done
           cosign verify-blob "specivo-${VERSION}.cdx.json" \
             --bundle "specivo-${VERSION}.cdx.json.sigstore.json" \
             --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
             --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
-            --certificate-github-workflow-trigger push > /dev/null
+            --certificate-github-workflow-trigger push \
+            --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
 
       # The offline bundle is built from the signed digest, not from a tag, so
       # the tarball carries exactly the image that was signed.
@@ -319,7 +406,8 @@ jobs:
             --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
             --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
-            --certificate-github-workflow-trigger push > /dev/null
+            --certificate-github-workflow-trigger push \
+            --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
 
       - name: Upload release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -333,13 +421,73 @@ jobs:
             specivo-${{ steps.version.outputs.VERSION }}.cdx.json.sigstore.json
           retention-days: 90
 
-  # Create the GitHub Release from the files that sign has produced and
-  # verified. This job only publishes them.
+  # Adds the version tags to the digest that was rescanned and signed, on both
+  # registries. docker buildx imagetools create copies the index with its
+  # attestation manifests, so each tag resolves to the same digest; the job
+  # checks that for every tag on both registries. A final release gets X.Y.Z,
+  # X.Y and latest. A pre-release (vX.Y.Z-suffix) gets only its exact version
+  # tag, so latest and X.Y stay on the last final release.
+  publish-tags:
+    needs: [build-and-push, rescan-digest, sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the signed digest on both registries
+        run: |
+          case $IMAGE_DIGEST in
+              sha256:*) ;;
+              *) echo "not a digest: $IMAGE_DIGEST" >&2; exit 1 ;;
+          esac
+          VERSION=${TAG#v}
+          # Tags for this release. Only a final version moves X.Y and latest.
+          set -- "$VERSION"
+          case $VERSION in
+              *-*) ;;
+              *) set -- "$VERSION" "${VERSION%.*}" latest ;;
+          esac
+          for REPO in docker.io/specivo/specivo ghcr.io/specivo/specivo; do
+              for T in "$@"; do
+                  docker buildx imagetools create --tag "$REPO:$T" "$REPO@$IMAGE_DIGEST"
+                  GOT=$(docker buildx imagetools inspect "$REPO:$T" --format '{{.Manifest.Digest}}')
+                  if [ "$GOT" != "$IMAGE_DIGEST" ]; then
+                      echo "$REPO:$T resolves to $GOT, not the signed $IMAGE_DIGEST" >&2
+                      exit 1
+                  fi
+                  echo "tagged $REPO:$T"
+              done
+          done
+
+  # Create the GitHub Release from the files that sign has produced. Before
+  # anything is published, every signature is checked again against the release
+  # identity, for both image digests and for the three files. This job has no
+  # id-token, so it cannot sign: it only verifies and publishes. It runs after
+  # publish-tags, so the release never names a tag that does not exist yet.
   create-release:
-    needs: [sign]
+    needs: [build-and-push, sign, publish-tags]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: read
+    env:
+      IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
     steps:
       - name: Extract version
         id: version
@@ -347,10 +495,53 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: echo "VERSION=${TAG#v}" >> "$GITHUB_OUTPUT"
 
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Download release files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
+
+      - name: Verify the files against the release identity
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          for IMAGE in "docker.io/specivo/specivo@${IMAGE_DIGEST}" "ghcr.io/specivo/specivo@${IMAGE_DIGEST}"; do
+            cosign verify "$IMAGE" \
+              --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
+              --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+              --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
+              --certificate-github-workflow-trigger push \
+              --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
+          done
+          cosign verify-blob "specivo-${VERSION}.cdx.json" \
+            --bundle "specivo-${VERSION}.cdx.json.sigstore.json" \
+            --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
+            --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+            --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
+            --certificate-github-workflow-trigger push \
+            --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
+          cosign verify-blob "specivo-${VERSION}-bundle.tar.gz" \
+            --bundle "specivo-${VERSION}-bundle.tar.gz.sigstore.json" \
+            --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
+            --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+            --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
+            --certificate-github-workflow-trigger push \
+            --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
+          echo "All signatures verified for $VERSION"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5

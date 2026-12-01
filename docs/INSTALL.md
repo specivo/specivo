@@ -72,11 +72,11 @@ To check the signature without contacting Sigstore, you need a copy of
 bundle tarball the same way before you extract it. Then:
 
 ```bash
-IDENTITY='^https://github\.com/specivo/specivo/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+IDENTITY='https://github.com/specivo/specivo/.github/workflows/release.yml@refs/tags/vX.Y.Z'
 cosign verify-blob sbom/specivo-X.Y.Z.cdx.json \
   --bundle sbom/specivo-X.Y.Z.cdx.json.sigstore.json \
   --trusted-root trusted_root.json \
-  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-identity "$IDENTITY" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-github-workflow-repository specivo/specivo \
   --certificate-github-workflow-trigger push

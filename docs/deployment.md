@@ -123,6 +123,10 @@ Upgrading to 0.18.0 or later is the way to get signed images and SBOMs.
 | Docker Hub and GHCR, attached to the image index | Provenance attestation (SLSA) | Build provenance of the image, at maximum detail (source, build inputs, builder). |
 | Docker Hub and GHCR, in the registry | Image signature | Keyless signature on the image digest. |
 
+Tags: `X.Y.Z` is the exact version on both registries. `X.Y` and `latest` move
+only for final releases: a pre-release such as `0.19.0-rc1` gets its own tag and
+leaves `latest` on the last final release.
+
 The SBOM file describes the linux/amd64 image. The arm64 image is built from
 the same Dockerfile and lockfile, but its package list is not in the file. For
 an arm64 inventory, run Trivy on that platform:
@@ -164,19 +168,26 @@ docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{ json .Proven
 
 You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
 The release is signed with cosign v3.1.6. The checks below accept only the
-release workflow of this repository, run on a `vX.Y.Z` tag, through the GitHub
-OIDC issuer:
+release workflow of this repository, run on the `vX.Y.Z` tag of this version
+(set `IDENTITY` to that tag), through the GitHub OIDC issuer:
 
 ```bash
-IDENTITY='^https://github\.com/specivo/specivo/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+IDENTITY='https://github.com/specivo/specivo/.github/workflows/release.yml@refs/tags/vX.Y.Z'
 ISSUER=https://token.actions.githubusercontent.com
 REPO=specivo/specivo
 
-# The image, by digest. The signature is on the digest, not on the tag.
-# Use ghcr.io/specivo/specivo for the GHCR copy.
+# The image, by digest. The signature is on the digest, not on the tag. The
+# tag resolves to the signed digest; the template prints that digest.
 DIGEST=$(docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{.Manifest.Digest}}')
 cosign verify "specivo/specivo@${DIGEST}" \
-  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
+
+# The GHCR copy: the same digest, signed separately on that registry
+cosign verify "ghcr.io/specivo/specivo@${DIGEST}" \
+  --certificate-identity "$IDENTITY" \
   --certificate-oidc-issuer "$ISSUER" \
   --certificate-github-workflow-repository "$REPO" \
   --certificate-github-workflow-trigger push
@@ -184,7 +195,7 @@ cosign verify "specivo/specivo@${DIGEST}" \
 # The SBOM file, with its bundle
 cosign verify-blob specivo-X.Y.Z.cdx.json \
   --bundle specivo-X.Y.Z.cdx.json.sigstore.json \
-  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-identity "$IDENTITY" \
   --certificate-oidc-issuer "$ISSUER" \
   --certificate-github-workflow-repository "$REPO" \
   --certificate-github-workflow-trigger push
@@ -211,14 +222,14 @@ without it, with a copy of the Sigstore trusted root:
 3. On the air-gapped host, before you extract or load anything:
 
 ```bash
-IDENTITY='^https://github\.com/specivo/specivo/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+IDENTITY='https://github.com/specivo/specivo/.github/workflows/release.yml@refs/tags/vX.Y.Z'
 ISSUER=https://token.actions.githubusercontent.com
 REPO=specivo/specivo
 
 cosign verify-blob specivo-X.Y.Z-bundle.tar.gz \
   --bundle specivo-X.Y.Z-bundle.tar.gz.sigstore.json \
   --trusted-root trusted_root.json \
-  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-identity "$IDENTITY" \
   --certificate-oidc-issuer "$ISSUER" \
   --certificate-github-workflow-repository "$REPO" \
   --certificate-github-workflow-trigger push
@@ -230,7 +241,7 @@ After extracting, the SBOM in `sbom/` is checked the same way:
 cosign verify-blob sbom/specivo-X.Y.Z.cdx.json \
   --bundle sbom/specivo-X.Y.Z.cdx.json.sigstore.json \
   --trusted-root trusted_root.json \
-  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-identity "$IDENTITY" \
   --certificate-oidc-issuer "$ISSUER" \
   --certificate-github-workflow-repository "$REPO" \
   --certificate-github-workflow-trigger push

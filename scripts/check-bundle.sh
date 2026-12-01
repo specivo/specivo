@@ -6,6 +6,9 @@
 # The expected list below is written out by hand on purpose: a file added to or
 # dropped from make-bundle.sh must also change this check.
 set -eu
+# A permissive umask: the dummy inputs below get 0666 modes, and the bundle
+# must still come out with the exact modes that assert_modes checks.
+umask 000
 
 COPYFILE_DISABLE=1
 export COPYFILE_DISABLE
@@ -74,17 +77,31 @@ assert_list() {
     echo "ok: $3 lists exactly the expected files"
 }
 
-assert_exec() {
-    # $1 archive; each script that must stay executable
-    for name in scripts/entrypoint.sh scripts/download-model.sh scripts/pg-upgrade.sh; do
-        mode=$(tar -tvzf "$1" | awk -v n="./$name" '$NF == n { print $1 }')
-        [ -n "$mode" ] || die "$name is not in $1"
-        case $mode in
-            -??x*) ;;
-            *) die "$name lost its executable bit in the bundle (mode $mode)" ;;
-        esac
-    done
-    echo "ok: executable bits kept"
+assert_modes() {
+    # $1 archive. Every file is 0644 and the three scripts are 0755, whatever
+    # the umask was when the inputs were written. Directories are checked above.
+    tar -tvzf "$1" > "$TMP/modes.txt"
+    awk '
+        /^d/ { next }
+        {
+            name = $NF
+            want = "-rw-r--r--"
+            if (name ~ /^\.\/scripts\/(entrypoint|download-model|pg-upgrade)\.sh$/) {
+                want = "-rwxr-xr-x"
+                seen[name] = 1
+            }
+            if ($1 != want) {
+                printf "%s has mode %s, want %s\n", name, $1, want > "/dev/stderr"
+                bad = 1
+            }
+        }
+        END {
+            for (n in seen) count++
+            if (count != 3) { print "a script is missing from the bundle" > "/dev/stderr"; bad = 1 }
+            exit bad
+        }
+    ' "$TMP/modes.txt" || die "file modes in $1 are not the expected modes"
+    echo "ok: file modes are 0644, and 0755 for the scripts"
 }
 
 # 1. The make bundle target: unsigned SBOM, no signature argument.
@@ -92,14 +109,14 @@ sh "$ROOT/scripts/make-bundle.sh" "$VERSION" "$IN/image.tar" "$IN/$SBOM" \
     "$TMP/unsigned.tar.gz" > /dev/null
 expected_unsigned > "$TMP/expect-unsigned.txt"
 assert_list "$TMP/unsigned.tar.gz" "$TMP/expect-unsigned.txt" "unsigned bundle"
-assert_exec "$TMP/unsigned.tar.gz"
+assert_modes "$TMP/unsigned.tar.gz"
 
 # 2. The release workflow: the same script with the Sigstore bundle as fifth argument.
 sh "$ROOT/scripts/make-bundle.sh" "$VERSION" "$IN/image.tar" "$IN/$SBOM" \
     "$TMP/signed.tar.gz" "$IN/$SBOM.sigstore.json" > /dev/null
 expected_signed > "$TMP/expect-signed.txt"
 assert_list "$TMP/signed.tar.gz" "$TMP/expect-signed.txt" "signed bundle"
-assert_exec "$TMP/signed.tar.gz"
+assert_modes "$TMP/signed.tar.gz"
 
 # 3. The bundle root is 0755 and every entry belongs to root, so extracting
 #    as root gives the same tree on any builder.

@@ -206,6 +206,7 @@ lint:
 	$(RUN) lint-imports
 	$(RUN) python scripts/check_static_rules.py
 	$(RUN) mypy specivo/
+	sh scripts/check-action-pins.sh
 
 # ESLint on the frontend sources (frontend/js and the build script). Uses host
 # Node, or a Node container when npm is absent (as frontend-build does).
@@ -364,8 +365,10 @@ bundle-check:  ## Check the offline bundle's file list with dummy inputs (no ima
 # data. Scans specivo/specivo:<VERSION> unless IMAGE=... is given. Needs trivy.
 # The file is not signed; only the release's SBOM is (docs/deployment.md).
 sbom:  ## CycloneDX SBOM of the local image (IMAGE=... overrides specivo/specivo:<VERSION>)
-	@VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
+	@set -e; \
+	VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
 	IMG=$${IMAGE:-specivo/specivo:$$VERSION}; \
+	rm -f specivo-$$VERSION.cdx.json; \
 	trivy image --config trivy.yaml --scanners license --format cyclonedx \
 		--output specivo-$$VERSION.cdx.json "$$IMG"; \
 	echo "SBOM written: specivo-$$VERSION.cdx.json"
