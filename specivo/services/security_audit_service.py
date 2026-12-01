@@ -104,6 +104,10 @@ class AuditEvent(StrEnum):
     SPRINT_UPDATED = "sprint_updated"
     SPRINT_STARTED = "sprint_started"
     SPRINT_COMPLETED = "sprint_completed"
+    # A scheduling cascade was applied (``SchedulingService.apply``): ``mode``, ``moved`` (the
+    # count), ``requested`` (issue ids), and ``on_behalf_of`` (a person's id) or ``autonomous``
+    # for an agent; never issue subjects.
+    SCHEDULE_APPLIED = "schedule_applied"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -561,6 +565,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.SPRINT_UPDATED,
             AuditEvent.SPRINT_STARTED,
             AuditEvent.SPRINT_COMPLETED,
+            AuditEvent.SCHEDULE_APPLIED,
             AuditEvent.TAG_CREATED,
             AuditEvent.TAG_UPDATED,
             AuditEvent.TAG_DELETED,

@@ -185,6 +185,16 @@ def _combined_changes(data: dict[str, Any]) -> list[tuple[str, str | None, str |
     return [(name, values[name][0], values[name][1]) for name in order]
 
 
+def _cascade_title(row: Notification, view: NotificationView) -> str | None:
+    """The title of a row standing alone for a batched scheduling cascade: "... rescheduled this and N others"."""
+    events = (row.data or {}).get("events") or []
+    count = events[-1].get("cascade_issues") if row.event_count == 1 and events else None
+    if not isinstance(count, int) or count < 2:
+        return None
+    actor = view.actors[0].name if view.actors else str(tpl.SOMEONE)
+    return tpl.RESCHEDULED_WITH_OTHERS.format(actor=actor, count=count - 1)
+
+
 def _actor_ids(row: Notification) -> list[int]:
     ids = [int(i) for i in (row.data or {}).get("actor_ids") or [] if i is not None]
     if not ids and row.actor_id is not None:
@@ -340,7 +350,7 @@ class NotificationRenderer:
         view.actors = [actors.get(i) or ActorView(None, str(tpl.SOMEONE)) for i in ids]
         view.actor_count = len(ids)
         view.changes = self._changes(changes, names)
-        view.title = self._title(row, view)
+        view.title = self._row_title(row, view)
         return view
 
     def _changes(self, changes: list[tuple[str, str | None, str | None]], names: ActivityLookups) -> list[ChangeView]:
@@ -356,6 +366,9 @@ class NotificationRenderer:
                 old_shown, new_shown = old, new
             out.append(ChangeView(name, _field_label(name), old_shown, new_shown))
         return out
+
+    def _row_title(self, row: Notification, view: NotificationView) -> str:
+        return _cascade_title(row, view) or self._title(row, view)
 
     def _title(self, row: Notification, view: NotificationView) -> str:
         visible = [a.name for a in view.actors if a.id is not None]

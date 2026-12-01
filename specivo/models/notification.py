@@ -15,7 +15,9 @@ merge target and the unread count index.
 ``data`` holds:
 
 * ``events``: at most :data:`MAX_EVENTS` entries, oldest first,
-  ``{"journal_id", "actor_id", "at", "changes"}``; ``changes`` entries are
+  ``{"journal_id", "actor_id", "at", "changes"}``, plus ``cascade_issues``
+  when the event stands for several issues updated at once (a scheduling
+  cascade, ``notification_writer.batched``); ``changes`` entries are
   ``{"field", "old", "new"}`` with raw ids, as ``journal_details`` stores them
   (see :func:`change_entry`: free text fields keep no values);
 * ``actor_ids``: at most :data:`MAX_ACTORS` distinct actors, newest first.
@@ -140,10 +142,18 @@ def change_entry(field: str, old: Any, new: Any) -> dict[str, Any]:
 
 
 def event_entry(
-    *, journal_id: int | None, actor_id: int | None, at: datetime, changes: list[dict[str, Any]] | None = None
+    *,
+    journal_id: int | None,
+    actor_id: int | None,
+    at: datetime,
+    changes: list[dict[str, Any]] | None = None,
+    cascade_issues: int | None = None,
 ) -> dict[str, Any]:
-    """One ``data.events`` entry."""
-    return {"journal_id": journal_id, "actor_id": actor_id, "at": at.isoformat(), "changes": list(changes or [])}
+    """One ``data.events`` entry; ``cascade_issues`` when it stands for that many updates of one batch."""
+    entry = {"journal_id": journal_id, "actor_id": actor_id, "at": at.isoformat(), "changes": list(changes or [])}
+    if cascade_issues is not None:
+        entry["cascade_issues"] = cascade_issues
+    return entry
 
 
 def merge_data(older: Mapping[str, Any] | None, newer: Mapping[str, Any] | None) -> dict[str, Any]:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections import deque
 from dataclasses import dataclass
-from datetime import date, timedelta
 from typing import Any, TypedDict
 
 from sqlalchemy import case, or_, select
@@ -109,7 +108,12 @@ class RelationService:
         3. Validate: not same issue, no parent-descendant relationship.
         4. Check for duplicate relation.
         5. Check circular dependency for ``blocks`` and ``precedes``.
-        6. Persist and, for ``precedes`` with delay, reschedule successor.
+        6. Persist.
+        7. With *actor*, for ``precedes``: move the successors the relation
+           now requires through the scheduling cascade (start **and** due, in
+           ``push`` mode; nothing moves unless the actor may move all of it,
+           and a cycle through parents and children refuses the relation).
+           Imports (no actor) keep the dates of the source.
         """
         meta = RELATION_TYPES[relation_type]
 
@@ -190,12 +194,13 @@ class RelationService:
             delay,
         )
 
-        # Step 7: auto-reschedule for precedes with delay
-        if canonical_type == "precedes" and delay is not None:
-            await self._reschedule_successor(session, issue_from, issue_to, delay)
-
         if actor is not None:
             await self._record_change(session, actor, issue_from, issue_to, relation_type, added=True)
+            # Step 7: a new "precedes" moves the successors it now requires (scheduling cascade, push).
+            if canonical_type == "precedes":
+                from specivo.services.scheduling_service import SchedulingService
+
+                await SchedulingService().cascade_new_relation(session, actor, issue_from)
         return relation
 
     @staticmethod
@@ -420,30 +425,3 @@ class RelationService:
                     queue.append(next_id)
 
         return False
-
-    async def _reschedule_successor(
-        self,
-        session: AsyncSession,
-        predecessor: Issue,
-        successor: Issue,
-        delay: int,
-    ) -> None:
-        """Set successor.start_date = predecessor.due_date + delay + 1 day.
-
-        Only applied when the predecessor has a ``due_date``.
-        No cascade — callers can add cascading logic later.
-        """
-        if predecessor.due_date is None:
-            return
-
-        new_start: date = predecessor.due_date + timedelta(days=delay + 1)
-        successor.start_date = new_start
-        await session.flush()
-        logger.info(
-            "Rescheduled issue id=%d start_date → %s (predecessor id=%d due=%s delay=%d)",
-            successor.id,
-            new_start,
-            predecessor.id,
-            predecessor.due_date,
-            delay,
-        )

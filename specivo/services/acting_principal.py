@@ -242,13 +242,13 @@ async def _refuse(
 ) -> NoReturn:
     from specivo.core.i18n import gettext as _
 
-    await _audit_refusal(session, actor, principal, permission, project_id, code)
+    await audit_refusal(session, actor, principal, permission, project_id, code)
     if code == CODE_INACTIVE:
         raise OnBehalfOfError(code, _("The person this agent works for is not active."))
     raise OnBehalfOfError(code, _("The person this agent works for may not make this change."))
 
 
-async def _audit_refusal(
+async def audit_refusal(
     session: AsyncSession,
     actor: User,
     principal: ActingPrincipal,

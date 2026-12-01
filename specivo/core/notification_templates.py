@@ -108,6 +108,10 @@ STATUS_CHANGE_SINGLE = _l("{actor} changed the status to {status}")
 # A status change whose new status the reader cannot be shown by name.
 STATUS_CHANGE_SINGLE_UNNAMED = _l("{actor} changed the status")
 ISSUE_CHANGE_SINGLE = _l("{actor} updated the issue")
+# One row standing for a scheduling cascade: this issue and others moved together.
+RESCHEDULED_WITH_OTHERS = ngettext_lazy(
+    "{actor} rescheduled this and {count} other issue", "{actor} rescheduled this and {count} other issues"
+)
 SYSTEM_SINGLE = _l("System notice")
 
 # ---------------------------------------------------------------------------
