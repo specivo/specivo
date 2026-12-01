@@ -144,7 +144,57 @@ services:
     restart: unless-stopped
 
   db:
-    image: pgvector/pgvector:pg18
+    # With your own database (DATABASE_URL), turn this service off in
+    # docker-compose.override.yml (profiles: [bundled-db]); see "External database
+    # and Redis" in the configuration guide.
+    # SPECIVO_PG_IMAGE picks the PostgreSQL major (pgvector/pgvector:pg18 or :pg19).
+    # Each major keeps its files in its own subdirectory of the data directory
+    # (postgresql/18/docker, postgresql/19/docker). Do not change it by hand on an
+    # install that has data: scripts/pg-upgrade.sh moves the data to the new major.
+    image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg18}
+    # Refuses to start when the data directory holds a cluster of another major and
+    # none of this one: the image would otherwise create an empty database (or,
+    # for some images, stop with a message that does not say what to do). Also
+    # refuses when an older major's cluster was used after this one (a rollback
+    # after an upgrade): this one would hide what was written since. Starting an
+    # older major is always allowed, since that is the rollback. A PGDATA other
+    # than the default skips the checks (scripts/pg-upgrade.sh uses that to build
+    # the new cluster beside the old one).
+    entrypoint:
+      - sh
+      - -c
+      - |
+        base=/var/lib/postgresql
+        major="$${PG_MAJOR:-$$(postgres -V | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p')}"
+        if [ "$${PGDATA:-}" = "$$base/$$major/docker" ] && [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          found=""
+          for d in "$$base" "$$base/data" "$$base"/*/docker; do
+            [ "$$d" != "$$PGDATA" ] && [ -s "$$d/PG_VERSION" ] && found="$$found $$d (PostgreSQL $$(cat "$$d/PG_VERSION"))"
+          done
+          if [ -n "$$found" ]; then
+            echo "Specivo: this image runs PostgreSQL $$major, but the data directory holds:$$found" >&2
+            echo "  Starting would create an empty database, so the database does not start." >&2
+            echo "  To keep using your data, set SPECIVO_PG_IMAGE in .env back to that major's image." >&2
+            echo "  To move the data to PostgreSQL $$major, run: scripts/pg-upgrade.sh <image>" >&2
+            echo "  See https://specivo.io/docs/specivo/install/upgrading/#upgrading-postgresql" >&2
+            exit 1
+          fi
+        elif [ "$${PGDATA:-}" = "$$base/$$major/docker" ]; then
+          for d in "$$base"/*/docker; do
+            [ "$$d" != "$$PGDATA" ] && [ -s "$$d/PG_VERSION" ] || continue
+            [ "$$(cat "$$d/PG_VERSION")" -lt "$$major" ] 2>/dev/null || continue
+            if [ "$$d/global/pg_control" -nt "$$PGDATA/global/pg_control" ]; then
+              echo "Specivo: $$d (PostgreSQL $$(cat "$$d/PG_VERSION")) was used after this PostgreSQL $$major database," >&2
+              echo "  so this one lacks what was written since (a rollback after an upgrade). It does not start." >&2
+              echo "  To keep using the newer data, set SPECIVO_PG_IMAGE in .env back to that major's image," >&2
+              echo "  and move it to PostgreSQL $$major with scripts/pg-upgrade.sh <image>." >&2
+              echo "  See https://specivo.io/docs/specivo/install/upgrading/#upgrading-postgresql" >&2
+              exit 1
+            fi
+          done
+        fi
+        exec docker-entrypoint.sh "$$@"
+      - db-guard
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/postgresql:/var/lib/postgresql
     environment:

@@ -4,7 +4,7 @@
 
 - Docker 24+ with Docker Compose V2
 - 2 GB RAM minimum (4 GB recommended)
-- PostgreSQL 14+ with `ltree` and `pgvector` extensions (bundled or external, tested on 16 and 18)
+- PostgreSQL with pgvector 0.8+, `pg_trgm`, `btree_gist` and `ltree` (bundled or external). Tested and supported on 18 and 19 (CI tests both; the bundled default is 18, and `SPECIVO_PG_IMAGE` picks 19). 15 to 17 may work but are not tested; below 15 does not work. The container checks the database before it migrates (`python -m specivo.cli.db_check`)
 - Redis 7+ or Valkey 9 (bundled or external; the bundled image is Valkey 9)
 
 ## Quick Start (Online)
@@ -106,7 +106,7 @@ The bundle includes:
 | **celery-worker** | specivo/specivo | Async task processing (emails, webhooks, search reindex) |
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
-| **db** | pgvector/pgvector:pg18 | PostgreSQL with pgvector (optional — use external) |
+| **db** | pgvector/pgvector:pg18 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
 | **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
 
 ## Configuration
@@ -248,20 +248,27 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 
 ### Using External Database
 
-To use your own PostgreSQL instead of the bundled one:
+To use your own PostgreSQL (18 or 19; 15 to 17 may work) instead of the bundled one:
 
-1. Ensure extensions are installed: `CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS vector;`
+1. As a superuser, create the role and the database it owns, and pgvector, which is not a trusted
+   extension: `CREATE ROLE specivo LOGIN PASSWORD '...'; CREATE DATABASE specivo OWNER specivo; \c specivo; CREATE EXTENSION vector;`. The
+   migrations create `pg_trgm`, `ltree` and `btree_gist` themselves. The role needs no superuser.
 2. Set `DATABASE_URL` in `.env` (the only file `docker-compose.yml` reads; without it Compose builds
    the URL for the bundled database from `POSTGRES_PASSWORD`). Your URL wins, and `POSTGRES_PASSWORD`
-   is not needed. A password with characters other than letters, digits and `-._~` goes into the URL
-   percent-encoded (`@` is `%40`)
-3. Remove the `db` service from `docker-compose.yml`. The `api` container lists it as an optional
-   dependency (`required: false`), so the stack starts without it. Left in without a
-   `POSTGRES_PASSWORD`, it refuses to start and does no harm
+   is not needed. A `postgresql://` URL is used through asyncpg, and libpq's `sslmode=` works; the CA
+   file goes into `PGSSLROOTCERT`, not the URL. A password with characters other than letters,
+   digits and `-._~` goes into the URL percent-encoded (`@` is `%40`)
+3. Turn the bundled `db` off in `docker-compose.override.yml` (`services: db: profiles:
+   [bundled-db]`) rather than editing `docker-compose.yml`. `make configure` writes that file when
+   you choose an external database.
+
+PgBouncer works in session mode only. Privileges, TLS, poolers, managed services, backups and
+major upgrades: the guide's Configuration page, "External database and Redis".
 
 ```env
 # .env
-DATABASE_URL=postgresql+asyncpg://specivo:password@your-db-host:5432/specivo
+DATABASE_URL=postgresql://specivo:password@your-db-host:5432/specivo?sslmode=verify-full
+PGSSLROOTCERT=/run/specivo/db-ca.crt
 ```
 
 ### Using External Redis
@@ -274,9 +281,9 @@ REDIS_URL=redis://your-redis-host:6379/0
 ```
 
 Set it in `.env`, like `DATABASE_URL`, with the password in it if the server has one
-(`redis://:password@your-redis-host:6379/0`). Remove the `valkey` service from `docker-compose.yml`.
-Like `db`, it is an optional dependency of the `api` container. While the service stays in the file,
-Compose asks for a `VALKEY_PASSWORD` (any generated value) and starts it with that password.
+(`redis://:password@your-redis-host:6379/0`). Turn the `valkey` service off in
+`docker-compose.override.yml` (`profiles: [bundled-valkey]`). Like `db`, it is an optional dependency
+of the `api` container. Compose still asks for a `VALKEY_PASSWORD` (any generated value).
 
 ## Multiple instances on one host
 
@@ -354,14 +361,13 @@ CREATE DATABASE specivo_eng OWNER specivo;
 CREATE DATABASE specivo_mkt OWNER specivo;
 CREATE DATABASE specivo_stg OWNER specivo;
 
--- Each database needs extensions
+-- Each database needs pgvector, created by a superuser
 \c specivo_eng
-CREATE EXTENSION IF NOT EXISTS ltree;
 CREATE EXTENSION IF NOT EXISTS vector;
 -- repeat for other databases
 ```
 
-Then point each instance's `DATABASE_URL` to its database, and remove the `db` service from each instance's `docker-compose.yml` (left in without a `POSTGRES_PASSWORD`, it refuses to start, which does no harm).
+Then point each instance's `DATABASE_URL` to its database, and turn the `db` service off in each instance's `docker-compose.override.yml` (see "Using External Database" above).
 
 ### Shared external Redis
 
@@ -458,6 +464,10 @@ docker compose exec db pg_dump -U specivo specivo > backup.sql
 # Restore
 docker compose exec -T db psql -U specivo specivo < backup.sql
 ```
+
+With an external database, use `pg_dump -Fc --exclude-extension=vector` and `pg_restore --no-owner
+--no-acl` from a client of the server's major instead; the guide's Backup & restore page has the
+commands.
 
 ### Data Directory
 

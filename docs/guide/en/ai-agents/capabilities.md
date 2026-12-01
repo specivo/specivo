@@ -16,6 +16,7 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 | Area | What the agent can do |
 |---|---|
 | **Issues & comments** | List issues, narrowed like the issue list's filters (status, assignee — a login, `me` or `none` —, tag, release — a version name or `none` —, sprint, parent and metadata values); read, create, and update issues; edit descriptions and core fields; set or change an issue's [parent](../issues/subtasks.md) and list its subtasks; [move an issue to another project](../issues/updating.md#move-an-issue-to-another-project); add comments and read the comment history, or the whole change history with the names of the statuses, people and versions a change refers to. |
+| **Estimates** | Set, change and clear an issue's **Estimated**, **Original estimate** and **Remaining estimate** with `estimated_hours`, `original_estimate_hours` and `remaining_estimate_hours` (decimal hours, `0` clears one) on `specivo_create_issue` and `specivo_update_issue`; changing them needs the same **Edit issues** permission as the issue page, and each change appears in the issue's history. Setting the estimate does not fill the original estimate. `specivo_show_issue` shows the estimates and `Spent hours`, the issue page's **Time Logged** (people's hours; agent-logged and measured agent time are not counted; only with **View time entries**). `specivo_list_version_issues`, `specivo_list_sprint_issues` and `specivo_list_issues` add the hours to each issue and a total of the whole listing, so an agent can answer "how many hours is this release" in one call. |
 | **Search** | Search across issues, wiki, and more using Specivo's hybrid (keyword + meaning) search. With `expand=1`, each of the top 5 issue and wiki page hits also lists up to 10 things it is linked to (links, backlinks, relations, parent, children, tags, version, assignee), one line per link, so the agent sees a hit's context without a second call. Comments and attachments are not expanded. |
 | **Wiki** | List, read, create, edit, and append to wiki pages, including section-level reads and edits, and history/restore. |
 | **Metadata & schemas** | Read and set [issue metadata](../metadata/values.md) values, and list the available metadata schemas. |
@@ -399,9 +400,28 @@ up the reporter, and shows the issues the connection marked, its steps and the c
 named (project keys, issue keys, page slugs). They come from the security audit log, so only that
 metadata is shown, never what was sent to a tool or what it returned. Calls in other projects are left
 out, and so are calls that name an issue you cannot see; calls of `specivo_whoami`,
-`specivo_list_projects` and `specivo_list_lookups` are shown. When a section has more than 20 items,
-**Newer** and **Older** links and a page size (20, 50 or 100) appear below it and load that section in
-place. The paging applies to **In Specivo** and to **AI usage** separately.
+`specivo_list_projects` and `specivo_list_lookups` are shown.
+
+**Paging and the issue filter.** A long session has many issues, subagents and threads, so the page
+shows them a page at a time:
+
+- **Issues**, **Subagents**, **In Specivo**, **AI usage**, and the threads and **By issue** table of
+  **On the agent's machine** page separately. When one has more than 20 items, previous and next links
+  and a page size (20, 50 or 100) appear below it and load that section in place.
+- **Issues**, **Subagents**, **AI usage** and **By issue** have an **Issue** field. It suggests only the
+  issues of this session that you can see; pick one to narrow the section to it (subagents and usage
+  entries on that issue). The chip's cross clears it. A key that is not one of the session's issues you
+  can see matches nothing.
+- Under **On the agent's machine**, the files, commands, MCP servers, commits, timeline spans and
+  per-day rows show 20 at a time, with **Show more** for the next 20.
+- The counts in the headings, the agent time, and the totals, chips and timeline bar of **On the
+  agent's machine** always cover the whole session, whatever page or filter is shown. **AI usage**
+  counts the entries of the filter.
+- Each section's page and filter are kept in the page address (for example `?issues_issue=ACME-12` or
+  `?subagents_page=2`), so a link opens the same view and the browser's Back button returns to the
+  previous one.
+
+The issue's **Agents** tab pages the threads of **On the agent's machine** and caps its lists the same way.
 
 A session you see only as the parent of visible work shows nothing of its own but the account: no
 client, client session id, connections, steps, time or usage. A session with no link you can see answers "not found".

@@ -279,14 +279,7 @@ async def test_clear_estimated_hours(
     status: IssueStatus,
     priority: IssuePriority,
 ) -> None:
-    """PATCH with estimated_hours=null is a no-op: the field is left unchanged.
-
-    The service uses ``if data.estimated_hours is not None`` semantics, so
-    sending null does not clear the field.  Omitting the key entirely also
-    leaves the field unchanged.  This test documents the current behaviour.
-    TODO: add a dedicated "clear" mechanism (e.g. sentinel value or explicit
-    ``clear_estimated_hours: true`` flag) when the feature is implemented.
-    """
+    """PATCH with estimated_hours=null clears the field; omitting the key leaves it unchanged."""
     create_resp = await _create_issue(
         client,
         token,
@@ -307,8 +300,21 @@ async def test_clear_estimated_hours(
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200, resp.text
-    # null is treated as "no change" — original value is preserved
-    assert float(resp.json()["estimated_hours"]) == 3.0
+    assert resp.json()["estimated_hours"] is None
+    lock_version = resp.json()["lock_version"]
+
+    resp = await client.patch(
+        f"/api/v1/issues/{issue_key}/",
+        json={"estimated_hours": 2.0, "lock_version": lock_version},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    resp = await client.patch(
+        f"/api/v1/issues/{issue_key}/",
+        json={"subject": "Still estimated", "lock_version": resp.json()["lock_version"]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert float(resp.json()["estimated_hours"]) == 2.0
 
 
 # ---------------------------------------------------------------------------

@@ -141,12 +141,23 @@ async def test_patch_without_the_estimates_leaves_them(admin_client: AsyncClient
     data = await _create(admin_client, project, lookups, original_estimate=8, remaining_estimate=4)
     resp = await admin_client.patch(
         f"/api/v1/issues/{data['key']}/",
-        json={"estimated_hours": 6, "remaining_estimate": None, "lock_version": data["lock_version"]},
+        json={"estimated_hours": 6, "lock_version": data["lock_version"]},
     )
     assert resp.status_code == 200, resp.text
-    # As for estimated_hours, null means "no change".
     assert Decimal(resp.json()["original_estimate"]) == 8
     assert Decimal(resp.json()["remaining_estimate"]) == 4
+
+
+async def test_patch_with_a_null_estimate_clears_it(admin_client: AsyncClient, project, lookups):
+    data = await _create(admin_client, project, lookups, original_estimate=8, remaining_estimate=4)
+    resp = await admin_client.patch(
+        f"/api/v1/issues/{data['key']}/",
+        json={"remaining_estimate": None, "lock_version": data["lock_version"]},
+    )
+    assert resp.status_code == 200, resp.text
+    # As for fixed_version_id and sprint_id, an explicit null clears the field.
+    assert resp.json()["remaining_estimate"] is None
+    assert Decimal(resp.json()["original_estimate"]) == 8
 
 
 async def test_bulk_update_sets_the_remaining_estimate(admin_client: AsyncClient, project, lookups):

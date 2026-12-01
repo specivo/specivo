@@ -125,6 +125,46 @@ def test_open_a_parent_go_to_a_subagent_and_back(admin_page: Page, tree: dict) -
     tracker.assert_no_errors()
 
 
+def test_filter_sections_by_issue_in_place_and_go_back(admin_page: Page, tree: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    key = tree["key"]
+    admin_page.goto(f"/projects/{key}/agent-sessions/{tree['parent']}/")
+    subagents = admin_page.get_by_test_id("as-subagents-section")
+    expect(subagents.get_by_test_id("as-subagent-row")).to_have_count(SUBAGENTS)
+
+    field = subagents.get_by_role("combobox", name="Issue")
+    field.fill(tree["issue"])
+    # The suggestions are the session's issues; typing narrows them to one, Enter picks it.
+    expect(subagents.get_by_role("option")).to_have_count(1)
+    expect(subagents.get_by_role("option")).to_contain_text(tree["issue"])
+    field.press("Enter")
+    # The section loads in place, and the URL keeps the filter.
+    expect(subagents.get_by_test_id("as-subagent-row")).to_have_count(2)
+    expect(subagents.get_by_test_id("as-subagents-filter-chip")).to_contain_text(tree["issue"])
+    expect(admin_page).to_have_url(re.compile(rf"subagents_issue={tree['issue']}"))
+    expect(admin_page.get_by_test_id("as-issue-row")).to_have_count(6)
+
+    issues = admin_page.get_by_test_id("as-issues")
+    issue_field = issues.get_by_role("combobox", name="Issue")
+    issue_field.fill(tree["issue"])
+    expect(issues.get_by_role("option")).to_have_count(1)
+    issue_field.press("Enter")
+    expect(issues.get_by_test_id("as-issue-row")).to_have_count(1)
+    expect(admin_page).to_have_url(re.compile(rf"issues_issue={tree['issue']}"))
+    expect(admin_page).to_have_url(re.compile(rf"subagents_issue={tree['issue']}"))
+
+    # Back: the page is loaded again from the URL before the Issues filter.
+    admin_page.go_back()
+    expect(admin_page).not_to_have_url(re.compile("issues_issue="))
+    expect(admin_page.get_by_test_id("as-issue-row")).to_have_count(6)
+    expect(admin_page.get_by_test_id("as-subagent-row")).to_have_count(2)
+
+    admin_page.get_by_test_id("as-subagents-filter-clear").click()
+    expect(admin_page.get_by_test_id("as-subagent-row")).to_have_count(SUBAGENTS)
+    expect(admin_page).not_to_have_url(re.compile("subagents_issue="))
+    tracker.assert_no_errors()
+
+
 @pytest.mark.parametrize("path", ["", "{parent}/", "{child}/"], ids=["list", "parent", "subagent"])
 def test_pages_fit_every_viewport(responsive_page: Page, viewport_name: str, tree: dict, path: str) -> None:
     key = tree["key"]

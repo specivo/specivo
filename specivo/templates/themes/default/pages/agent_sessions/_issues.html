@@ -1,0 +1,39 @@
+{# The Issues section of an agent session page, one page at a time (loads in place through .../issues/).
+   Context: `issues` from specivo.web.pages.agent_sessions.issues_context. #}
+{% from "pages/agent_sessions/_macros.html" import measured, member_name with context %}
+{% from "pages/agent_sessions/_pager.html" import section_pager with context %}
+{% from "pages/agent_sessions/_issue_filter.html" import issue_filter with context %}
+<div class="sp-as-section" data-testid="as-issues">
+  {% if issues.all_total > 1 or issues.filter.chip %}{{ issue_filter(issues.filter, ".sp-as-section", ngettext("%(num)s issue", "%(num)s issues", issues.total) % {"num": issues.total}) }}{% endif %}
+  <div class="card" data-testid="as-issues-table">
+    {% if issues.rows %}
+    <table class="sp-table sp-asd-table">
+      <thead><tr>
+        <th scope="col">{% trans %}Issue{% endtrans %}</th>
+        <th scope="col">{% trans %}Role{% endtrans %}</th>
+        {% if not issues.is_sub %}<th scope="col">{% trans %}Threads{% endtrans %}</th>{% endif %}
+        {% if not issues.is_sub %}<th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>{% endif %}
+        <th scope="col" class="sp-as-num">{% trans %}Specivo steps{% endtrans %}</th>
+      </tr></thead>
+      <tbody>
+        {% for i in issues.rows %}
+        <tr data-testid="as-issue-row" data-issue-id="{{ i.issue_id or '' }}">
+          <td class="sp-asd-main">{% if i.key %}<a class="issue-key" href="{{ base }}/issue/{{ i.key }}/">{{ i.key }}</a> {{ i.subject }}{% else %}<span class="sp-text-muted">{% trans %}No issue{% endtrans %}</span>{% endif %}</td>
+          <td data-label="{{ _('Role') }}">{% if i.role == "worked" %}{% trans %}Worked{% endtrans %}{% else %}<span title="{{ _('Only Specivo steps name this issue') }}">{% trans %}Touched{% endtrans %}</span>{% endif %}</td>
+          {% if not issues.is_sub %}
+          <td data-label="{{ _('Threads') }}"><span class="sp-asd-threads">{% for t in i.threads %}<span class="sp-asd-thread">{% if t.kind == "main" %}{% trans %}Main{% endtrans %}{% else %}{{ member_name(t) }}{% endif %}</span>{% endfor %}</span></td>
+          <td data-label="{{ _('Agent time') }}" class="sp-as-num">{{ measured(i.measured) }}</td>
+          {% endif %}
+          <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if issues.steps_counted %}{{ i.steps }}{% else %}–{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {{ section_pager(issues.pager, ".sp-as-section", "as-issues-pager", {"newer": _("Previous"), "older": _("Next"), "nav": _("Issues pages")}) }}
+    {% elif issues.filter.chip %}
+    <div class="sp-as-empty" data-testid="as-issues-no-match">{% trans %}This session has no issue you can see with this key.{% endtrans %}</div>
+    {% else %}
+    <div class="sp-as-empty">{% trans %}No issue you can see.{% endtrans %}</div>
+    {% endif %}
+  </div>
+</div>

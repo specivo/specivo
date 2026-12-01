@@ -3,7 +3,8 @@
   A second source next to the steps, never merged with them. Every name (command, MCP server, file path,
   branch, commit subject, subagent type) is printed as escaped text and is never a link or a link target.
 
-  Context: `a` (the block's activity view), `b` (the block, or anything with the session's `id`), user.
+  Context: `a` (the block's activity view, one page of it: agent_activity_view.paged_activity), `b` (the
+  block, or anything with the session's `id`), user.
   Optional: `activity_hl`, the heading level of the section (4 on the Agents tab; its lists use the next level),
   and `activity_head` (false when the embedding page writes the heading itself, with id "agent-activity-{b.id}").
   `a.by_issue`, when not empty, adds the split of the numbers by issue (the session page); with
@@ -11,7 +12,14 @@
   row of an issue with measured time but no activity has no `part.totals`.
   Every duration from the reporter's activity is time in tool runs, and is labelled so: the model's
   thinking and writing between tool runs is not in it (the measured agent time is).
+
+  Paging: the threads and the by-issue rows are paged (section_pager), the long lists (files, commands,
+  MCP servers, commits, spans, days) show LIST_STEP items and a "Show more" link that loads the section
+  again with more (a.nav: the page URL for no JS, the partial for htmx). Totals, chips and the bar are
+  always those of all the activity.
 #}
+{% from "pages/agent_sessions/_pager.html" import section_pager with context %}
+{% from "pages/agent_sessions/_issue_filter.html" import issue_filter with context %}
 {% set hl = activity_hl | default(4) %}
 {% set show_head = activity_head | default(true) %}
 {% macro category_label(category) -%}
@@ -55,21 +63,36 @@
 {% endif %}
 {%- endmacro %}
 
-{% macro names(t, hl=4) -%}
+{# "Show more" of a capped list: loads the section again with LIST_STEP more items. The id is stable, so htmx
+   keeps the focus on it after the swap. #}
+{% macro more_link(list, nav, id, testid) -%}
+{% if list.more %}
+<a class="sp-agent-activity-more-link" id="{{ id }}" href="{{ base }}{{ list.more.href }}" hx-get="{{ base }}{{ list.more.hx }}"
+   hx-target="closest .sp-agent-activity" hx-swap="outerHTML"{% if nav.select %} hx-select="{{ nav.select }}"{% endif %}
+   data-testid="{{ testid }}">{% trans shown=list['items'] | length, total=list.total %}Show more ({{ shown }} of {{ total }} shown){% endtrans %}</a>
+{% elif list.total > list.step %}
+{# The list is complete: the same id keeps the focus here after the swap, and says so. #}
+<span class="sp-text-muted-xs" id="{{ id }}" tabindex="-1">{% trans total=list.total %}All {{ total }} shown{% endtrans %}</span>
+{% endif %}
+{%- endmacro %}
+
+{% macro names(t, hl=4, nav=none, ns="") -%}
 {% if t.commands %}
 <div class="sp-agent-activity-list" data-testid="activity-commands">
   <h{{ hl + 1 }} class="sp-agent-activity-list-title">{% trans %}Commands{% endtrans %}</h{{ hl + 1 }}>
   <ul>
-    {% for c in t.commands %}<li><code class="sp-agent-activity-name">{{ c.name }}</code> {% trans count=c.count %}{{ count }} run{% pluralize %}{{ count }} runs{% endtrans %}{% if c.failed %}, <span class="sp-agent-activity-failed">{% trans count=c.failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %}</span>{% endif %}</li>{% endfor %}
+    {% for c in t.commands_list['items'] %}<li><code class="sp-agent-activity-name">{{ c.name }}</code> {% trans count=c.count %}{{ count }} run{% pluralize %}{{ count }} runs{% endtrans %}{% if c.failed %}, <span class="sp-agent-activity-failed">{% trans count=c.failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %}</span>{% endif %}</li>{% endfor %}
   </ul>
+  {{ more_link(t.commands_list, nav, ns ~ "-more-commands", "activity-commands-more") }}
 </div>
 {% endif %}
 {% if t.mcp_servers %}
 <div class="sp-agent-activity-list" data-testid="activity-mcp">
   <h{{ hl + 1 }} class="sp-agent-activity-list-title">{% trans %}MCP servers{% endtrans %}</h{{ hl + 1 }}>
   <ul>
-    {% for m in t.mcp_servers %}<li><code class="sp-agent-activity-name">{{ m.server }}</code> {% trans count=m.count %}{{ count }} call{% pluralize %}{{ count }} calls{% endtrans %} · {{ m.duration }}</li>{% endfor %}
+    {% for m in t.mcp_list['items'] %}<li><code class="sp-agent-activity-name">{{ m.server }}</code> {% trans count=m.count %}{{ count }} call{% pluralize %}{{ count }} calls{% endtrans %} · {{ m.duration }}</li>{% endfor %}
   </ul>
+  {{ more_link(t.mcp_list, nav, ns ~ "-more-mcp", "activity-mcp-more") }}
 </div>
 {% endif %}
 {% if t.files_total or t.files_outside %}
@@ -77,16 +100,9 @@
   <h{{ hl + 1 }} class="sp-agent-activity-list-title">{% trans %}Files{% endtrans %}</h{{ hl + 1 }}>
   {% if t.files_total %}
   <ul>
-    {% for f in t.files_shown %}<li data-testid="activity-file"><code class="sp-agent-activity-path">{{ f.path }}</code> <span class="sp-text-muted-xs">{% trans count=f.edits %}{{ count }} edit{% pluralize %}{{ count }} edits{% endtrans %}, <span class="sp-agent-activity-added">+{{ f.added }}</span> <span class="sp-agent-activity-removed">−{{ f.removed }}</span></span></li>{% endfor %}
+    {% for f in t.files_list['items'] %}<li data-testid="activity-file"><code class="sp-agent-activity-path">{{ f.path }}</code> <span class="sp-text-muted-xs">{% trans count=f.edits %}{{ count }} edit{% pluralize %}{{ count }} edits{% endtrans %}, <span class="sp-agent-activity-added">+{{ f.added }}</span> <span class="sp-agent-activity-removed">−{{ f.removed }}</span></span></li>{% endfor %}
   </ul>
-  {% if t.files_more %}
-  <details class="sp-agent-activity-more" data-testid="activity-files-more">
-    <summary>{% trans total=t.files_total %}Show all {{ total }} files{% endtrans %}</summary>
-    <ul>
-      {% for f in t.files_more %}<li data-testid="activity-file"><code class="sp-agent-activity-path">{{ f.path }}</code> <span class="sp-text-muted-xs">{% trans count=f.edits %}{{ count }} edit{% pluralize %}{{ count }} edits{% endtrans %}, <span class="sp-agent-activity-added">+{{ f.added }}</span> <span class="sp-agent-activity-removed">−{{ f.removed }}</span></span></li>{% endfor %}
-    </ul>
-  </details>
-  {% endif %}
+  {{ more_link(t.files_list, nav, ns ~ "-more-files", "activity-files-more") }}
   {% endif %}
   {% if t.files_outside %}<p class="sp-text-muted-xs">{% trans count=t.files_outside %}{{ count }} more file outside the repository or with a secret-looking name, not named{% pluralize %}{{ count }} more files outside the repository or with secret-looking names, not named{% endtrans %}</p>{% endif %}
 </div>
@@ -95,7 +111,7 @@
 <div class="sp-agent-activity-list" data-testid="activity-commits">
   <h{{ hl + 1 }} class="sp-agent-activity-list-title">{% trans %}Commits{% endtrans %}</h{{ hl + 1 }}>
   <ul>
-    {% for c in t.commits %}
+    {% for c in t.commits_list['items'] %}
     <li data-testid="activity-commit">
       <code class="sp-agent-activity-name" title="{{ c.sha }}">{{ c.short }}</code>
       {% if c.branch %}<span class="sp-agent-activity-branch">{{ c.branch }}</span>{% endif %}
@@ -104,11 +120,14 @@
     </li>
     {% endfor %}
   </ul>
+  {{ more_link(t.commits_list, nav, ns ~ "-more-commits", "activity-commits-more") }}
 </div>
 {% endif %}
 {%- endmacro %}
 
-<section class="sp-agent-source sp-agent-activity" data-testid="agent-activity" aria-labelledby="agent-activity-{{ b.id }}">
+{% set nav = a.nav %}
+{% set ns = "sp-activity-" ~ b.id %}
+<section class="sp-agent-source sp-agent-activity" id="{{ ns }}" data-testid="agent-activity" aria-labelledby="agent-activity-{{ b.id }}">
   {% if show_head %}
   <div class="sp-agent-source-head">
     <h{{ hl }} class="sp-agent-source-title" id="agent-activity-{{ b.id }}">{% trans %}On the agent's machine{% endtrans %}</h{{ hl }}>
@@ -126,25 +145,27 @@
        aria-label="{% trans start=a.axis_start | localdt(user.timezone), end=a.axis_end | localdt(user.timezone) %}Timeline of the work from {{ start }} to {{ end }}, coloured by kind; listed below{% endtrans %}">
     {% for s in a.segments %}<span class="sp-agent-activity-seg sp-agent-cat--{{ s.category }}" style="{{ s.style }}"></span>{% endfor %}
   </div>
-  <details class="sp-agent-activity-more" data-testid="activity-spans">
+  <details class="sp-agent-activity-more" data-testid="activity-spans"{% if a.spans_open %} open{% endif %}>
     <summary>{% trans count=a.segments | length %}Timeline as a list ({{ count }} span){% pluralize %}Timeline as a list ({{ count }} spans){% endtrans %}</summary>
     <ol class="sp-agent-activity-spans">
-      {% for s in a.spans_listed %}<li>{{ s.start | localdt(user.timezone) }} – {{ s.end | localdt(user.timezone) }} · {{ category_label(s.category) }}</li>{% endfor %}
+      {% for s in a.spans['items'] %}<li>{{ s.start | localdt(user.timezone) }} – {{ s.end | localdt(user.timezone) }} · {{ category_label(s.category) }}</li>{% endfor %}
     </ol>
     {% if a.segments_omitted %}<p class="sp-text-muted-xs">{% trans count=a.segments_omitted %}{{ count }} more short span is left out of the bar and the list{% pluralize %}{{ count }} more short spans are left out of the bar and the list{% endtrans %}</p>{% endif %}
-    {% if a.segments | length > a.spans_listed | length %}<p class="sp-text-muted-xs">{% trans count=a.segments | length - a.spans_listed | length %}and {{ count }} more{% endtrans %}</p>{% endif %}
+    {{ more_link(a.spans, nav, ns ~ "-more-spans", "activity-spans-more") }}
   </details>
   {% endif %}
 
-  {{ names(a.totals, hl) }}
+  {{ names(a.totals, hl, nav, ns) }}
 
   {# With one thread the block's numbers and names are the thread's: the entry then adds only its days. #}
-  {% set several = a.threads | length > 1 %}
+  {% set several = a.several %}
+  <div class="sp-agent-threads-section">
   <ul class="sp-agent-threads" aria-label="{{ _('Threads') }}">
     {% for th in a.threads %}
     {% set has_body = several or th.days | length > 1 %}
+    {% set tns = ns ~ "-t" ~ th.index %}
     <li>
-      {% if has_body %}<details class="sp-agent-thread" data-testid="activity-thread" data-kind="{{ th.kind }}">{% else %}<div class="sp-agent-thread" data-testid="activity-thread" data-kind="{{ th.kind }}">{% endif %}
+      {% if has_body %}<details class="sp-agent-thread" data-testid="activity-thread" data-kind="{{ th.kind }}"{% if th.open %} open{% endif %}>{% else %}<div class="sp-agent-thread" data-testid="activity-thread" data-kind="{{ th.kind }}">{% endif %}
         {% if has_body %}<summary>{% else %}<div class="sp-agent-thread-line">{% endif %}
           {% if th.kind == "main" %}{% trans %}Main thread{% endtrans %}{% else %}{% trans %}Subagent{% endtrans %}{% if th.agent_type %} <span class="sp-agent-activity-name">{{ th.agent_type }}</span>{% endif %}{% endif %}
           {% if th.thread %}<span class="sp-as-id">{{ th.thread }}</span>{% endif %}
@@ -168,7 +189,7 @@
               <th class="sp-as-num">{% trans %}Test runs{% endtrans %}</th>
             </tr></thead>
             <tbody>
-              {% for d in th.days %}
+              {% for d in th.days_list['items'] %}
               <tr>
                 <td class="sp-as-nowrap">{{ d.date | localdate }}</td>
                 <td class="sp-as-num">{{ d.totals.runs }}</td>
@@ -181,18 +202,22 @@
             </tbody>
           </table>
           </div>
+          {{ more_link(th.days_list, nav, tns ~ "-more-days", "activity-days-more") }}
           {% endif %}
-          {% if several %}{{ names(th.totals, hl) }}{% endif %}
+          {% if several %}{{ names(th.totals, hl, nav, tns) }}{% endif %}
         </div>
         {% endif %}
       {% if has_body %}</details>{% else %}</div>{% endif %}
     </li>
     {% endfor %}
   </ul>
+  {{ section_pager(a.threads_pager, ".sp-agent-activity", "activity-threads-pager", {"newer": _("Previous"), "older": _("Next"), "nav": _("Threads pages")}, ns ~ "-threads") }}
+  </div>
 
   {% if a.by_issue %}
   <div class="sp-agent-activity-list" data-testid="activity-by-issue">
     <h{{ hl + 1 }} class="sp-agent-activity-list-title">{% trans %}By issue{% endtrans %}</h{{ hl + 1 }}>
+    {% if a.by_issue_filter %}{{ issue_filter(a.by_issue_filter, ".sp-agent-activity", ngettext("%(num)s issue", "%(num)s issues", a.by_issue_pager.total) % {"num": a.by_issue_pager.total}) }}{% endif %}
     {% if a.by_issue_measured %}<p class="sp-text-muted-xs" data-testid="activity-by-issue-note">{% trans %}Wall clock and agent time are the measured time on each issue; tool time is the time inside tool runs only.{% endtrans %}</p>{% endif %}
     <div class="sp-table-scroll">
     <table class="sp-table sp-agent-thread-days">
@@ -209,7 +234,7 @@
         <th scope="col" class="sp-as-num">{% trans %}Test runs{% endtrans %}</th>
       </tr></thead>
       <tbody>
-        {% for part in a.by_issue %}
+        {% for part in a.by_issue_rows %}
         <tr data-testid="activity-issue" data-kind="{{ part.kind }}">
           <th scope="row" class="sp-agent-activity-issue">
             {%- if part.kind == "issue" %}<a class="issue-key" href="{{ base }}/issue/{{ part.key }}/" data-testid="activity-issue-link">{{ part.key }}</a> <span class="sp-agent-activity-subject">{{ part.subject }}</span>
@@ -231,9 +256,11 @@
           {% endif %}
         </tr>
         {% endfor %}
+        {% if not a.by_issue_rows %}<tr><td colspan="{{ 8 if a.by_issue_measured else 6 }}" class="sp-as-empty" data-testid="activity-by-issue-no-match">{% trans %}No activity you can see on this issue.{% endtrans %}</td></tr>{% endif %}
       </tbody>
     </table>
     </div>
+    {{ section_pager(a.by_issue_pager, ".sp-agent-activity", "activity-by-issue-pager", {"newer": _("Previous"), "older": _("Next"), "nav": _("By issue pages")}, ns ~ "-by") }}
   </div>
   {% endif %}
 </section>

@@ -1,0 +1,3 @@
+{# "On the agent's machine" of an agent session page (loads in place through .../activity/).
+   Context: `activity` from specivo.web.pages.agent_sessions.activity_context, `session` (its id). #}
+{% with a = activity, b = {"id": session.id}, activity_hl = 2, activity_head = false %}{% include "pages/issues/_agent_activity.html" %}{% endwith %}

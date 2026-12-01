@@ -79,20 +79,32 @@ from sqlalchemy import text
 
 async def wait():
     engine = create_async_engine(get_settings().database_url)
+    last = None
     for _ in range(30):
         try:
             async with engine.connect() as conn:
                 await conn.execute(text('SELECT 1'))
             await engine.dispose()
             return
-        except Exception:
+        except Exception as exc:
+            # The driver's own words (refused, TLS, password, unknown database);
+            # they name the host but never the password.
+            last = f'{type(exc).__name__}: {getattr(exc, \"orig\", None) or exc}'
             await asyncio.sleep(2)
     await engine.dispose()
-    print('Database not available after 60 s', file=sys.stderr)
+    print('Database not available after 60 s. Last error:', last, file=sys.stderr)
     sys.exit(1)
 
 asyncio.run(wait())
 "
+
+# ---------------------------------------------------------------------------
+# Check the database before migrating it: the PostgreSQL major, and that the
+# extensions the migrations need are installed or can be created by this role.
+# Stops here (non-zero exit) when Specivo cannot use it; warns and goes on for
+# an untested major. See specivo/core/postgres_support.py.
+# ---------------------------------------------------------------------------
+python -m specivo.cli.db_check
 
 # ---------------------------------------------------------------------------
 # Run migrations and seed default data.

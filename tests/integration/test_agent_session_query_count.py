@@ -85,7 +85,8 @@ async def test_page_queries_do_not_grow_with_subagents(
         subagents=[(thread_id(5000 + n), tw.issues[n % 15]) for n in range(subagents)],
     )
     count, html = await _count(client, db_session, f"/projects/{tw.p.key}/agent-sessions/{built.main.id}/", _cookie(tw))
-    assert html.count('data-testid="as-subagent-row"') == subagents
+    # One page of subagents (20); the heading keeps the total.
+    assert html.count('data-testid="as-subagent-row"') == min(subagents, 20)
     assert count == reference, f"{reference} vs {count}"
     child, _html = await _count(
         client, db_session, f"/projects/{tw.p.key}/agent-sessions/{built.subagents[thread_id(5000)].id}/", _cookie(tw)

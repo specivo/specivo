@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-30 16:45+0100\n"
+"POT-Creation-Date: 2026-12-01 12:44+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -808,6 +808,99 @@ msgstr "私密备注中不能添加文件。"
 msgid "A comment can carry at most %(count)s files."
 msgstr "一条评论最多可添加 %(count)s 个文件。"
 
+#: specivo/services/db_preflight.py:300
+#, python-brace-format
+msgid ""
+"pgvector {minimum} or later is a separate package (for example the "
+"pgvector/pgvector images, or postgresql-NN-pgvector)"
+msgstr ""
+"pgvector {minimum} 或更高版本是单独的软件包（例如 pgvector/pgvector 镜像，或 postgresql-NN-"
+"pgvector）"
+
+#: specivo/services/db_preflight.py:303
+#, python-brace-format
+msgid "{extension} ships with PostgreSQL (the contrib package on some systems)"
+msgstr "{extension} 随 PostgreSQL 提供（在某些系统上位于 contrib 软件包中）"
+
+#: specivo/services/db_preflight.py:312
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is not supported: Specivo needs PostgreSQL "
+"{min_supported} or later, and is tested on {min_tested} and {max_tested}."
+" Move the database to PostgreSQL {min_tested} with a dump and restore, "
+"then start again. See {url}"
+msgstr ""
+"不支持 PostgreSQL {found}：Specivo 需要 PostgreSQL {min_supported} 或更高版本，并在 "
+"{min_tested} 和 {max_tested} 上经过测试。请通过转储和恢复把数据库迁移到 PostgreSQL "
+"{min_tested}，然后重新启动。参见 {url}"
+
+#: specivo/services/db_preflight.py:318
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is not tested: Specivo is tested on {min_tested} and "
+"{max_tested}. It may work; move to PostgreSQL {min_tested} when you can. "
+"See {url}"
+msgstr ""
+"PostgreSQL {found} 未经测试：Specivo 在 {min_tested} 和 {max_tested} "
+"上经过测试。它可能可以工作；条件允许时请迁移到 PostgreSQL {min_tested}。参见 {url}"
+
+#: specivo/services/db_preflight.py:323
+#, python-brace-format
+msgid ""
+"PostgreSQL {found} is newer than the majors Specivo is tested on "
+"({min_tested} and {max_tested}). Specivo starts, but report any problem "
+"you see. See {url}"
+msgstr ""
+"PostgreSQL {found} 比 Specivo 经过测试的主版本（{min_tested} 和 "
+"{max_tested}）更新。Specivo 会启动，但请报告你遇到的任何问题。参见 {url}"
+
+#: specivo/services/db_preflight.py:328
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed and the database server does "
+"not provide it. Install it on the server ({hint}), then start again. See "
+"{url}"
+msgstr "{extension} 扩展未安装，数据库服务器也没有提供它。请在服务器上安装它（{hint}），然后重新启动。参见 {url}"
+
+#: specivo/services/db_preflight.py:333
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed. Run the database check "
+"(python -m specivo.cli.db_check) to see why. See {url}"
+msgstr "{extension} 扩展未安装。运行数据库检查（python -m specivo.cli.db_check）查看原因。参见 {url}"
+
+#: specivo/services/db_preflight.py:338
+#, python-brace-format
+msgid ""
+"The {extension} extension is not installed and the database role {role} "
+"cannot create it ({error}). Create it once as a superuser (CREATE "
+"EXTENSION \"{extension}\";), or give the role CREATE on the database if "
+"the extension is trusted, then start again. See {url}"
+msgstr ""
+"{extension} 扩展未安装，数据库角色 {role} 也无法创建它（{error}）。请以超级用户身份创建一次（CREATE "
+"EXTENSION \"{extension}\";），或者在该扩展为受信任扩展时授予该角色数据库上的 CREATE 权限，然后重新启动。参见 "
+"{url}"
+
+#: specivo/services/db_preflight.py:344
+#, python-brace-format
+msgid ""
+"pgvector {found} is installed; Specivo needs {minimum} or later. Install "
+"a newer pgvector on the server, then run ALTER EXTENSION vector UPDATE; "
+"as a superuser or the extension's owner. See {url}"
+msgstr ""
+"已安装的是 pgvector {found}；Specivo 需要 {minimum} 或更高版本。请在服务器上安装更新的 "
+"pgvector，然后以超级用户或该扩展所有者的身份运行 ALTER EXTENSION vector UPDATE;。参见 {url}"
+
+#: specivo/services/db_preflight.py:349
+#, python-brace-format
+msgid ""
+"The database server provides pgvector {found}; Specivo needs {minimum} or"
+" later. Install a newer pgvector on the server, then start again. See "
+"{url}"
+msgstr ""
+"数据库服务器提供的是 pgvector {found}；Specivo 需要 {minimum} 或更高版本。请在服务器上安装更新的 "
+"pgvector，然后重新启动。参见 {url}"
+
 #: specivo/services/email_change_service.py:176
 msgid "This account cannot change its email address here."
 msgstr "此账户无法在这里更改电子邮件地址。"
@@ -825,7 +918,7 @@ msgid ""
 " five minutes."
 msgstr "请通过身份提供商重新登录，然后在五分钟内申请更改。"
 
-#: specivo/services/email_change_service.py:184 specivo/web/pages/admin.py:277
+#: specivo/services/email_change_service.py:184 specivo/web/pages/admin.py:292
 msgid "Enter a valid email address."
 msgstr "请输入有效的电子邮件地址。"
 
@@ -952,7 +1045,7 @@ msgid ""
 msgstr "如果这不是您本人的操作，请立即重置密码并联系 %(brand)s 的管理员。密码重置邮件现在会发送到新地址，因此管理员可能需要先恢复您的地址。"
 
 #: specivo/services/email_change_service.py:765
-#: specivo/services/email_change_service.py:776 specivo/web/pages/admin.py:279
+#: specivo/services/email_change_service.py:776 specivo/web/pages/admin.py:294
 msgid "A user with this email already exists"
 msgstr "已存在使用此电子邮件的用户"
 
@@ -981,84 +1074,84 @@ msgstr "名称最多 %(count)d 个字符"
 msgid "Hermes receiver not found"
 msgstr "未找到 Hermes 接收器"
 
-#: specivo/services/issue_service.py:245
+#: specivo/services/issue_service.py:253
 msgid "No issue statuses found; run seed data first"
 msgstr "未找到工作项状态，请先运行种子数据"
 
-#: specivo/services/issue_service.py:285
+#: specivo/services/issue_service.py:293
 msgid "You do not have permission to set issue privacy"
 msgstr "你没有设置问题私有性的权限"
 
-#: specivo/services/issue_service.py:287
+#: specivo/services/issue_service.py:295
 msgid ""
 "Issues of this tracker are private by default; you do not have permission"
 " to change that"
 msgstr "此追踪器的问题默认私有；你没有更改它的权限"
 
-#: specivo/services/issue_service.py:307
+#: specivo/services/issue_service.py:315
 msgid "No issue priorities found; run seed data first"
 msgstr "未找到工作项优先级，请先运行种子数据"
 
-#: specivo/services/issue_service.py:327
+#: specivo/services/issue_service.py:335
 #, python-format
 msgid "Version %(id)s not found"
 msgstr "未找到版本 %(id)s"
 
-#: specivo/services/issue_service.py:333
+#: specivo/services/issue_service.py:341
 msgid "Version does not belong to this project"
 msgstr "该版本不属于此项目"
 
-#: specivo/services/issue_service.py:339
+#: specivo/services/issue_service.py:347
 #, python-format
 msgid "Cannot assign issues to a %(status)s version"
 msgstr "无法将工作项分配到状态为 %(status)s 的版本"
 
-#: specivo/services/issue_service.py:355
+#: specivo/services/issue_service.py:363
 #, python-format
 msgid "Category %(id)s not found in this project"
 msgstr "此项目中未找到类别 %(id)s"
 
-#: specivo/services/issue_service.py:392
+#: specivo/services/issue_service.py:400
 #, python-format
 msgid "Sprint %(id)s not found"
 msgstr "未找到冲刺 %(id)s"
 
-#: specivo/services/issue_service.py:398
+#: specivo/services/issue_service.py:406
 msgid "Sprint does not belong to this project"
 msgstr "该冲刺不属于此项目"
 
-#: specivo/services/issue_service.py:404
+#: specivo/services/issue_service.py:412
 msgid "Cannot assign issues to a completed sprint"
 msgstr "无法将工作项分配到已完成的冲刺"
 
-#: specivo/services/issue_service.py:1303
+#: specivo/services/issue_service.py:1314
 #: specivo/services/sprint_service.py:308
 msgid "Issue was modified by another request. Reload and retry."
 msgstr "该工作项已被其他请求修改，请重新加载后再试。"
 
-#: specivo/services/issue_service.py:1423
+#: specivo/services/issue_service.py:1435
 msgid "Issue is already in this project."
 msgstr "工作项已在此项目中。"
 
-#: specivo/services/issue_service.py:1432
+#: specivo/services/issue_service.py:1444
 msgid ""
 "Cannot move an issue that is part of a hierarchy. Detach it from its "
 "parent and move or detach its children first."
 msgstr "无法移动处于层级结构中的工作项。请先将其与父工作项解除关联，并移动其子工作项或解除它们的关联。"
 
-#: specivo/services/issue_service.py:1494
+#: specivo/services/issue_service.py:1506
 #, python-brace-format
 msgid "Moved from {old} to {new}."
 msgstr "已从 {old} 移动到 {new}。"
 
-#: specivo/services/issue_service.py:1534
+#: specivo/services/issue_service.py:1546
 #, python-format
 msgid ""
 "%(key)s has %(count)d subtask(s). Delete them or move them to another "
 "parent first."
 msgstr "%(key)s 有 %(count)d 个子任务。请先删除它们或将其移到其他父任务下。"
 
-#: specivo/services/issue_service.py:1581
+#: specivo/services/issue_service.py:1593
 #, python-brace-format
 msgid ""
 "Unknown status filter '{value}'. Use 'open', 'closed', 'all', a status "
@@ -1140,11 +1233,11 @@ msgstr "超出层级深度上限：使用此父工作项后，层级（含子工
 #: specivo/templates/themes/default/pages/admin/projects.html:40
 #: specivo/templates/themes/default/pages/admin/projects.html:163
 #: specivo/templates/themes/default/pages/admin/versions.html:85
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:14
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:26
 #: specivo/templates/themes/default/pages/issues/list.html:5
 #: specivo/templates/themes/default/pages/issues/list.html:15
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:70
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:106
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:118
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:73
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:102
 #: specivo/templates/themes/default/pages/projects/detail.html:42
 #: specivo/templates/themes/default/pages/projects/detail.html:84
@@ -1403,10 +1496,10 @@ msgstr "编辑和删除其他人记录的工时。"
 #: specivo/templates/themes/default/pages/ai_usage/project.html:15
 #: specivo/templates/themes/default/pages/ai_usage/report.html:120
 #: specivo/templates/themes/default/pages/issues/detail.html:342
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:199
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:204
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:147
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:152
 #: specivo/templates/themes/default/pages/projects/detail.html:54
-#: specivo/web/pages/admin.py:1148
+#: specivo/web/pages/admin.py:1163
 msgid "AI usage"
 msgstr "AI 使用"
 
@@ -1480,44 +1573,44 @@ msgstr "请先生成 SCIM 令牌，再开启预配。"
 msgid "Cannot move issues to the sprint being completed"
 msgstr "无法将工作项移动到正在完成的冲刺"
 
-#: specivo/services/user_service.py:74 specivo/web/pages/admin.py:276
+#: specivo/services/user_service.py:74 specivo/web/pages/admin.py:291
 msgid ""
 "This is the last active administrator. Make another user an administrator"
 " first."
 msgstr "这是最后一位处于活动状态的管理员。请先将其他用户设为管理员。"
 
-#: specivo/services/workflow_service.py:224
+#: specivo/services/workflow_service.py:225
 msgid "No project roles found for user"
 msgstr "未找到该用户的项目角色"
 
-#: specivo/services/workflow_service.py:234
+#: specivo/services/workflow_service.py:235
 #, python-brace-format
 msgid "Transition from status {old} to {new} is not allowed"
 msgstr "不允许从状态 {old} 转换到 {new}"
 
-#: specivo/services/workflow_service.py:301
+#: specivo/services/workflow_service.py:305
 #, python-brace-format
 msgid "Field '{field}' is required for this status"
 msgstr "在该状态下，字段“{field}”为必填项"
 
-#: specivo/services/workflow_service.py:308
+#: specivo/services/workflow_service.py:312
 #, python-brace-format
 msgid "Field '{field}' is read-only for this status"
 msgstr "在该状态下，字段“{field}”为只读"
 
-#: specivo/services/workflow_service.py:366
+#: specivo/services/workflow_service.py:370
 msgid "Duplicate workflow transition"
 msgstr "工作流转换重复"
 
-#: specivo/services/workflow_service.py:379
+#: specivo/services/workflow_service.py:383
 msgid "Workflow transition not found"
 msgstr "未找到工作流转换"
 
-#: specivo/services/workflow_service.py:447
+#: specivo/services/workflow_service.py:451
 msgid "Duplicate workflow field rule"
 msgstr "工作流字段规则重复"
 
-#: specivo/services/workflow_service.py:459
+#: specivo/services/workflow_service.py:463
 msgid "Workflow field rule not found"
 msgstr "未找到工作流字段规则"
 
@@ -1797,7 +1890,7 @@ msgstr "搜索工作项、维基、项目……"
 
 #: specivo/templates/themes/default/components/header.html:10
 #: specivo/templates/themes/default/components/sidebar.html:16
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:19
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:27
 #: specivo/templates/themes/default/pages/projects/settings.html:29
 #: specivo/templates/themes/default/pages/search.html:4
 #: specivo/templates/themes/default/pages/search.html:9
@@ -1956,7 +2049,7 @@ msgstr "API 密钥"
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:13
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:16
 #: specivo/templates/themes/default/pages/admin/ai_tools.html:12
-#: specivo/templates/themes/default/pages/admin/dashboard.html:153
+#: specivo/templates/themes/default/pages/admin/dashboard.html:172
 #: specivo/templates/themes/default/pages/auth/ai_subscription_edit.html:4
 #: specivo/templates/themes/default/pages/auth/ai_subscription_edit.html:13
 msgid "AI subscriptions"
@@ -1968,7 +2061,7 @@ msgstr "AI 订阅"
 #: specivo/templates/themes/default/pages/admin/ai_billing_accounts.html:16
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:17
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:17
-#: specivo/templates/themes/default/pages/admin/dashboard.html:173
+#: specivo/templates/themes/default/pages/admin/dashboard.html:192
 #: specivo/templates/themes/default/pages/auth/ai_billing_account_edit.html:5
 #: specivo/templates/themes/default/pages/auth/ai_billing_account_edit.html:14
 msgid "AI billing accounts"
@@ -1978,7 +2071,7 @@ msgstr "AI 计费账户"
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:5
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:13
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:16
-#: specivo/templates/themes/default/pages/admin/dashboard.html:183
+#: specivo/templates/themes/default/pages/admin/dashboard.html:202
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:4
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:13
 msgid "AI reimbursement claims"
@@ -2055,7 +2148,7 @@ msgid "Pagination"
 msgstr "分页"
 
 #: specivo/templates/themes/default/components/macros.html:171
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:33
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:161
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:154
 #: specivo/templates/themes/default/pages/issues/_board_lane.html:96
@@ -2086,7 +2179,7 @@ msgstr "下一页"
 #: specivo/templates/themes/default/pages/_my_issues.html:15
 #: specivo/templates/themes/default/pages/admin/audit_log.html:132
 #: specivo/templates/themes/default/pages/admin/currencies.html:42
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:27
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:45
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:212
 #: specivo/templates/themes/default/pages/ai_usage/my.html:67
 #: specivo/templates/themes/default/pages/ai_usage/project.html:66
@@ -2097,6 +2190,7 @@ msgid "Show"
 msgstr "显示"
 
 #: specivo/templates/themes/default/components/macros.html:196
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:46
 msgid "Rows per page"
 msgstr "每页行数"
 
@@ -2133,7 +2227,7 @@ msgstr "仪表盘"
 
 #: specivo/templates/themes/default/components/sidebar.html:26
 #: specivo/templates/themes/default/components/sidebar.html:103
-#: specivo/templates/themes/default/pages/admin/dashboard.html:73
+#: specivo/templates/themes/default/pages/admin/dashboard.html:92
 #: specivo/templates/themes/default/pages/admin/groups.html:52
 #: specivo/templates/themes/default/pages/admin/projects.html:3
 #: specivo/templates/themes/default/pages/admin/projects.html:11
@@ -2143,7 +2237,7 @@ msgstr "仪表盘"
 #: specivo/templates/themes/default/pages/auth/api_keys.html:99
 #: specivo/templates/themes/default/pages/dashboard.html:134
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:377
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:12
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:15
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:9
 #: specivo/templates/themes/default/pages/projects/detail.html:10
 #: specivo/templates/themes/default/pages/projects/list.html:4
@@ -2201,7 +2295,7 @@ msgid "Roadmap"
 msgstr "路线图"
 
 #: specivo/templates/themes/default/components/sidebar.html:85
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:14
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:17
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:5
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:11
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:14
@@ -2224,7 +2318,7 @@ msgstr "重复任务"
 
 #: specivo/templates/themes/default/components/sidebar.html:97
 #: specivo/templates/themes/default/pages/admin/anonymous_access_confirm.html:11
-#: specivo/templates/themes/default/pages/admin/dashboard.html:213
+#: specivo/templates/themes/default/pages/admin/dashboard.html:232
 #: specivo/templates/themes/default/pages/admin/settings.html:3
 #: specivo/templates/themes/default/pages/admin/settings.html:11
 #: specivo/templates/themes/default/pages/admin/settings.html:14
@@ -2236,8 +2330,8 @@ msgid "Settings"
 msgstr "设置"
 
 #: specivo/templates/themes/default/components/sidebar.html:116
-#: specivo/templates/themes/default/pages/admin/dashboard.html:35
-#: specivo/web/pages/admin.py:1144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:54
+#: specivo/web/pages/admin.py:1159
 msgid "Administration"
 msgstr "管理"
 
@@ -2505,7 +2599,7 @@ msgid "Attachments"
 msgstr "附件"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:23
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:96
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:112
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:6
 msgid "Commits"
 msgstr "提交"
@@ -2529,7 +2623,7 @@ msgid "Components"
 msgstr "组件"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:27
-#: specivo/templates/themes/default/pages/admin/dashboard.html:83
+#: specivo/templates/themes/default/pages/admin/dashboard.html:102
 #: specivo/templates/themes/default/pages/admin/versions.html:3
 #: specivo/templates/themes/default/pages/admin/versions.html:11
 #: specivo/templates/themes/default/pages/admin/versions.html:22
@@ -2549,6 +2643,11 @@ msgstr "概念（AI）"
 #: specivo/templates/themes/default/pages/_link_graph.html:33
 #: specivo/templates/themes/default/pages/_link_graph.html:119
 #: specivo/templates/themes/default/pages/_link_suggestions.html:11
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:18
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:34
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:35
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:12
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:175
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:189
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:413
@@ -2556,10 +2655,9 @@ msgstr "概念（AI）"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:21
 #: specivo/templates/themes/default/pages/ai_usage/report.html:437
 #: specivo/templates/themes/default/pages/ai_usage/report.html:453
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:200
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:225
 #: specivo/templates/themes/default/pages/issues/detail.html:426
 #: specivo/templates/themes/default/pages/notifications.html:83
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:75
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:32
 #: specivo/templates/themes/default/pages/search.html:225
 #: specivo/templates/themes/default/pages/time/list.html:44
@@ -2737,7 +2835,7 @@ msgstr "显示的条目"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:86
 #: specivo/templates/themes/default/pages/admin/ai_reimbursement_claims.html:52
-#: specivo/templates/themes/default/pages/admin/dashboard.html:195
+#: specivo/templates/themes/default/pages/admin/dashboard.html:214
 #: specivo/templates/themes/default/pages/admin/versions.html:32
 #: specivo/templates/themes/default/pages/admin/versions.html:57
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claims.html:64
@@ -2895,11 +2993,11 @@ msgid "%(count)s unresolved"
 msgstr "%(count)s 个未解析"
 
 #: specivo/templates/themes/default/pages/_link_graph_card.html:27
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:39
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:63
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:178
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:228
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:123
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:31
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:47
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:199
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:253
 #, python-format
 msgid "%(count)s failed"
 msgid_plural "%(count)s failed"
@@ -3198,9 +3296,9 @@ msgstr "标识"
 #: specivo/templates/themes/default/pages/auth/profile.html:81
 #: specivo/templates/themes/default/pages/issues/detail.html:636
 #: specivo/templates/themes/default/pages/issues/form.html:395
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:40
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:215
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:225
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:173
 #: specivo/templates/themes/default/pages/projects/settings.html:1637
 msgid "Type"
 msgstr "类型"
@@ -3489,7 +3587,7 @@ msgstr "缓存写入 1 小时"
 
 #: specivo/templates/themes/default/pages/admin/_roles_tabs.html:2
 #: specivo/templates/themes/default/pages/admin/_roles_tabs.html:3
-#: specivo/templates/themes/default/pages/admin/dashboard.html:103
+#: specivo/templates/themes/default/pages/admin/dashboard.html:122
 #: specivo/templates/themes/default/pages/admin/group_detail.html:110
 #: specivo/templates/themes/default/pages/admin/role_detail.html:3
 #: specivo/templates/themes/default/pages/admin/role_detail.html:11
@@ -3536,7 +3634,7 @@ msgid "johndoe"
 msgstr "johndoe"
 
 #: specivo/templates/themes/default/pages/admin/_user_create_modal.html:26
-#: specivo/templates/themes/default/pages/admin/dashboard.html:223
+#: specivo/templates/themes/default/pages/admin/dashboard.html:242
 #: specivo/templates/themes/default/pages/admin/email.html:3
 #: specivo/templates/themes/default/pages/admin/email.html:11
 #: specivo/templates/themes/default/pages/admin/email.html:15
@@ -3592,9 +3690,9 @@ msgstr "你知道此密码。请保持开启，以便该账户将其替换为只
 #: specivo/templates/themes/default/pages/admin/roles.html:40
 #: specivo/templates/themes/default/pages/admin/users.html:46
 #: specivo/templates/themes/default/pages/admin/workflows.html:29
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:13
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
 #: specivo/templates/themes/default/pages/auth/profile.html:75
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:76
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
 #: specivo/templates/themes/default/pages/projects/settings.html:194
 msgid "Role"
 msgstr "角色"
@@ -3694,7 +3792,7 @@ msgstr "预算已移除。"
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:36
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:76
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:103
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:37
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:40
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:28
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:63
 msgid "Account"
@@ -3743,7 +3841,7 @@ msgstr "本月预算"
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:58
 #: specivo/templates/themes/default/pages/auth/ai_subscriptions.html:51
 #: specivo/templates/themes/default/pages/issues/_activity.html:132
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:20
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:28
 #: specivo/templates/themes/default/pages/issues/detail.html:112
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:86
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:53
@@ -3804,7 +3902,7 @@ msgstr "添加账户"
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:13
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:16
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:17
-#: specivo/templates/themes/default/pages/admin/dashboard.html:163
+#: specivo/templates/themes/default/pages/admin/dashboard.html:182
 msgid "Company AI plans"
 msgstr "公司 AI 套餐"
 
@@ -4040,7 +4138,7 @@ msgstr "添加套餐"
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:5
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:13
 #: specivo/templates/themes/default/pages/admin/ai_model_prices.html:16
-#: specivo/templates/themes/default/pages/admin/dashboard.html:143
+#: specivo/templates/themes/default/pages/admin/dashboard.html:162
 msgid "AI model prices"
 msgstr "AI 模型价格"
 
@@ -4651,7 +4749,7 @@ msgstr "尚无项目选择加入匿名阅读。"
 #: specivo/templates/themes/default/pages/admin/audit_log.html:5
 #: specivo/templates/themes/default/pages/admin/audit_log.html:11
 #: specivo/templates/themes/default/pages/admin/audit_log.html:15
-#: specivo/templates/themes/default/pages/admin/dashboard.html:233
+#: specivo/templates/themes/default/pages/admin/dashboard.html:252
 msgid "Audit log"
 msgstr "审计日志"
 
@@ -4750,12 +4848,12 @@ msgid "Reset"
 msgstr "重置"
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:77
-#: specivo/web/pages/admin.py:1368
+#: specivo/web/pages/admin.py:1383
 msgid "No user has this login."
 msgstr "没有用户使用此登录名。"
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:78
-#: specivo/web/pages/admin.py:1388
+#: specivo/web/pages/admin.py:1403
 msgid "No project has this key."
 msgstr "没有项目使用此键。"
 
@@ -4789,7 +4887,7 @@ msgstr "请扩大日期范围或清除某个筛选条件。"
 #: specivo/templates/themes/default/pages/admin/currencies.html:3
 #: specivo/templates/themes/default/pages/admin/currencies.html:11
 #: specivo/templates/themes/default/pages/admin/currencies.html:14
-#: specivo/templates/themes/default/pages/admin/dashboard.html:123
+#: specivo/templates/themes/default/pages/admin/dashboard.html:142
 #: specivo/templates/themes/default/pages/admin/exchange_rates.html:34
 #: specivo/templates/themes/default/pages/projects/settings.html:91
 msgid "Currencies"
@@ -4816,7 +4914,7 @@ msgid ""
 msgstr "金额报表以此货币显示，除非项目在其设置中选择了自己的货币。"
 
 #: specivo/templates/themes/default/pages/admin/currencies.html:24
-#: specivo/templates/themes/default/pages/admin/dashboard.html:133
+#: specivo/templates/themes/default/pages/admin/dashboard.html:152
 #: specivo/templates/themes/default/pages/admin/exchange_rate_edit.html:3
 #: specivo/templates/themes/default/pages/admin/exchange_rate_edit.html:11
 #: specivo/templates/themes/default/pages/admin/exchange_rates.html:4
@@ -4925,7 +5023,19 @@ msgstr "用户总数"
 msgid "Active Projects"
 msgstr "活跃项目"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:43
+#: specivo/templates/themes/default/pages/admin/dashboard.html:37
+msgid "Database"
+msgstr "数据库"
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:41
+msgid "pgvector is not installed"
+msgstr "未安装 pgvector"
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:47
+msgid "Could not read the database versions. See the application log."
+msgstr "无法读取数据库版本。请查看应用日志。"
+
+#: specivo/templates/themes/default/pages/admin/dashboard.html:62
 #: specivo/templates/themes/default/pages/admin/user_detail.html:5
 #: specivo/templates/themes/default/pages/admin/user_detail.html:13
 #: specivo/templates/themes/default/pages/admin/users.html:4
@@ -4934,32 +5044,32 @@ msgstr "活跃项目"
 msgid "Users"
 msgstr "用户"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:44
+#: specivo/templates/themes/default/pages/admin/dashboard.html:63
 msgid "Manage user accounts, create users, reset passwords."
 msgstr "管理用户账户、创建用户、重置密码。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:45
-#: specivo/templates/themes/default/pages/admin/dashboard.html:55
-#: specivo/templates/themes/default/pages/admin/dashboard.html:65
-#: specivo/templates/themes/default/pages/admin/dashboard.html:75
-#: specivo/templates/themes/default/pages/admin/dashboard.html:85
-#: specivo/templates/themes/default/pages/admin/dashboard.html:95
-#: specivo/templates/themes/default/pages/admin/dashboard.html:105
-#: specivo/templates/themes/default/pages/admin/dashboard.html:115
-#: specivo/templates/themes/default/pages/admin/dashboard.html:125
-#: specivo/templates/themes/default/pages/admin/dashboard.html:135
-#: specivo/templates/themes/default/pages/admin/dashboard.html:145
-#: specivo/templates/themes/default/pages/admin/dashboard.html:155
-#: specivo/templates/themes/default/pages/admin/dashboard.html:165
-#: specivo/templates/themes/default/pages/admin/dashboard.html:175
-#: specivo/templates/themes/default/pages/admin/dashboard.html:185
-#: specivo/templates/themes/default/pages/admin/dashboard.html:205
-#: specivo/templates/themes/default/pages/admin/dashboard.html:215
-#: specivo/templates/themes/default/pages/admin/dashboard.html:225
+#: specivo/templates/themes/default/pages/admin/dashboard.html:64
+#: specivo/templates/themes/default/pages/admin/dashboard.html:74
+#: specivo/templates/themes/default/pages/admin/dashboard.html:84
+#: specivo/templates/themes/default/pages/admin/dashboard.html:94
+#: specivo/templates/themes/default/pages/admin/dashboard.html:104
+#: specivo/templates/themes/default/pages/admin/dashboard.html:114
+#: specivo/templates/themes/default/pages/admin/dashboard.html:124
+#: specivo/templates/themes/default/pages/admin/dashboard.html:134
+#: specivo/templates/themes/default/pages/admin/dashboard.html:144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:154
+#: specivo/templates/themes/default/pages/admin/dashboard.html:164
+#: specivo/templates/themes/default/pages/admin/dashboard.html:174
+#: specivo/templates/themes/default/pages/admin/dashboard.html:184
+#: specivo/templates/themes/default/pages/admin/dashboard.html:194
+#: specivo/templates/themes/default/pages/admin/dashboard.html:204
+#: specivo/templates/themes/default/pages/admin/dashboard.html:224
+#: specivo/templates/themes/default/pages/admin/dashboard.html:234
+#: specivo/templates/themes/default/pages/admin/dashboard.html:244
 msgid "Manage"
 msgstr "管理"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:53
+#: specivo/templates/themes/default/pages/admin/dashboard.html:72
 #: specivo/templates/themes/default/pages/admin/group_detail.html:3
 #: specivo/templates/themes/default/pages/admin/group_detail.html:11
 #: specivo/templates/themes/default/pages/admin/groups.html:3
@@ -4972,89 +5082,89 @@ msgstr "管理"
 msgid "Groups"
 msgstr "用户组"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:54
+#: specivo/templates/themes/default/pages/admin/dashboard.html:73
 msgid "Manage user groups and the project access they grant."
 msgstr "管理用户组及其授予的项目访问权限。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:63
+#: specivo/templates/themes/default/pages/admin/dashboard.html:82
 #: specivo/templates/themes/default/pages/admin/settings.html:112
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:5
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:13
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:3
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:11
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:15
-#: specivo/web/pages/admin.py:1145
+#: specivo/web/pages/admin.py:1160
 msgid "Single sign-on"
 msgstr "单点登录"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:64
+#: specivo/templates/themes/default/pages/admin/dashboard.html:83
 msgid "Let people sign in through your identity provider (OpenID Connect)."
 msgstr "让用户通过您的身份提供商登录（OpenID Connect）。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:74
+#: specivo/templates/themes/default/pages/admin/dashboard.html:93
 msgid "Create and manage projects, keys, members."
 msgstr "创建并管理项目、密钥和成员。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:84
+#: specivo/templates/themes/default/pages/admin/dashboard.html:103
 msgid "Manage versions and milestones across all projects."
 msgstr "管理所有项目的版本与里程碑。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:93
+#: specivo/templates/themes/default/pages/admin/dashboard.html:112
 #: specivo/templates/themes/default/pages/admin/workflows.html:3
 #: specivo/templates/themes/default/pages/admin/workflows.html:11
 msgid "Workflows"
 msgstr "工作流"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:94
+#: specivo/templates/themes/default/pages/admin/dashboard.html:113
 msgid "Manage status transitions and field rules per tracker and role."
 msgstr "按追踪器和角色管理状态流转与字段规则。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:104
+#: specivo/templates/themes/default/pages/admin/dashboard.html:123
 msgid "Create roles and choose what each one can do and see."
 msgstr "创建角色，并选择每个角色能做什么、能看到什么。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:113
+#: specivo/templates/themes/default/pages/admin/dashboard.html:132
 #: specivo/templates/themes/default/pages/admin/trackers.html:3
 #: specivo/templates/themes/default/pages/admin/trackers.html:11
 #: specivo/templates/themes/default/pages/admin/trackers.html:14
 msgid "Trackers"
 msgstr "追踪器"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:114
+#: specivo/templates/themes/default/pages/admin/dashboard.html:133
 msgid "Make new issues of a tracker private by default."
 msgstr "让追踪器的新问题默认私有。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:124
+#: specivo/templates/themes/default/pages/admin/dashboard.html:143
 msgid "Choose the reporting currency and which currencies pickers offer."
 msgstr "选择报表货币以及选择器中提供的货币。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:134
+#: specivo/templates/themes/default/pages/admin/dashboard.html:153
 msgid "Enter, import or fetch the daily rates reports convert with."
 msgstr "录入、导入或获取报表换算所用的每日汇率。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:144
+#: specivo/templates/themes/default/pages/admin/dashboard.html:163
 msgid "Prices per token that value AI usage, with their history."
 msgstr "用于估算 AI 用量价值的每 token 价格及其历史。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:154
+#: specivo/templates/themes/default/pages/admin/dashboard.html:173
 msgid "Flat-rate AI plans people pay for, and the AI tools list."
 msgstr "成员付费的固定费用 AI 套餐，以及 AI 工具列表。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:164
+#: specivo/templates/themes/default/pages/admin/dashboard.html:183
 msgid "Team plans the company pays for, and who holds a seat."
 msgstr "公司付费的团队套餐，以及谁占用了席位。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:174
+#: specivo/templates/themes/default/pages/admin/dashboard.html:193
 msgid "Company gateways and plans that AI usage is paid through, and who pays."
 msgstr "AI 使用通过哪些公司网关和套餐付费，以及由谁付款。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:184
+#: specivo/templates/themes/default/pages/admin/dashboard.html:203
 msgid ""
 "Approve people's monthly claims for AI usage they paid for, and mark them"
 " paid."
 msgstr "批准成员自付 AI 使用的月度报销申请，并将其标记为已付款。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:193
+#: specivo/templates/themes/default/pages/admin/dashboard.html:212
 #: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:13
 #: specivo/templates/themes/default/pages/ai_usage/report.html:113
 #: specivo/templates/themes/default/pages/ai_usage/report.html:127
@@ -5063,36 +5173,36 @@ msgstr "批准成员自付 AI 使用的月度报销申请，并将其标记为�
 msgid "AI spend"
 msgstr "AI 支出"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:194
+#: specivo/templates/themes/default/pages/admin/dashboard.html:213
 msgid ""
 "AI spend across the instance by person, model, tool and project, with "
 "subscription fees."
 msgstr "整个实例的 AI 支出，按人员、模型、工具和项目划分，含订阅费用。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:203
+#: specivo/templates/themes/default/pages/admin/dashboard.html:222
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:4
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:10
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:35
 msgid "Metadata Presets"
 msgstr "元数据预设"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:204
+#: specivo/templates/themes/default/pages/admin/dashboard.html:223
 msgid "Manage reusable metadata field schemas for projects."
 msgstr "管理可复用的项目元数据字段架构。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:214
+#: specivo/templates/themes/default/pages/admin/dashboard.html:233
 msgid "Global application settings and configuration."
 msgstr "全局应用设置与配置。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:224
+#: specivo/templates/themes/default/pages/admin/dashboard.html:243
 msgid "SMTP configuration and test email delivery."
 msgstr "SMTP 配置与测试邮件发送。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:234
+#: specivo/templates/themes/default/pages/admin/dashboard.html:253
 msgid "Sign-ins, access and administration changes, and everything agents do."
 msgstr "登录、访问与管理变更，以及智能体执行的所有操作。"
 
-#: specivo/templates/themes/default/pages/admin/dashboard.html:235
+#: specivo/templates/themes/default/pages/admin/dashboard.html:254
 #: specivo/templates/themes/default/pages/issues/description_diff.html:106
 #: specivo/templates/themes/default/pages/wiki/history.html:59
 msgid "View"
@@ -7809,9 +7919,131 @@ msgstr "从 \\ 到"
 msgid "Select a tracker and role to manage workflow transitions."
 msgstr "选择追踪器和角色以管理工作流状态流转。"
 
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter the issues"
+msgstr "筛选工作项"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter subagents by issue"
+msgstr "按工作项筛选子代理"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter AI usage by issue"
+msgstr "按工作项筛选 AI 使用"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:10
+msgid "Filter activity by issue"
+msgstr "按工作项筛选动态"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:26
+#, python-format
+msgid "Clear the issue filter (%(key)s)"
+msgstr "清除工作项筛选（%(key)s）"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issue_filter.html:35
+#: specivo/templates/themes/default/pages/ai_usage/my.html:100
+#: specivo/templates/themes/default/pages/issues/form.html:384
+msgid "Search issues..."
+msgstr "搜索工作项……"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:7
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:220
+#, python-format
+msgid "%(num)s issue"
+msgid_plural "%(num)s issues"
+msgstr[0] "%(num)s 个工作项"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:14
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:24
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:163
+msgid "Threads"
+msgstr "线程"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:15
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:15
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:27
+#: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:93
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:228
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:105
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:114
+#: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:32
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:55
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:90
+#: specivo/templates/themes/default/pages/projects/agent_sessions.html:105
+msgid "Agent time"
+msgstr "智能体时间"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:27
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:20
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:32
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:108
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:117
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:62
+#: specivo/templates/themes/default/pages/projects/agent_sessions.html:107
+msgid "Specivo steps"
+msgstr "Specivo 步骤"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:21
+#: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:25
+#: specivo/templates/themes/default/pages/ai_usage/report.html:89
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:242
+#: specivo/web/pages/ai_spend_reports/form.py:466
+#: specivo/web/pages/ai_spend_reports/view.py:218
+msgid "No issue"
+msgstr "无工作项"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Worked"
+msgstr "已参与"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Only Specivo steps name this issue"
+msgstr "只有 Specivo 步骤提到此工作项"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
+msgid "Touched"
+msgstr "已触及"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:24
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:23
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:62
+msgid "Main"
+msgstr "主线程"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+msgid "Issues pages"
+msgstr "工作项分页"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+#: specivo/templates/themes/default/pages/issues/detail.html:382
+msgid "Previous"
+msgstr "上一页"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:32
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+#: specivo/templates/themes/default/pages/issues/detail.html:386
+msgid "Next"
+msgstr "下一页"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:34
+msgid "This session has no issue you can see with this key."
+msgstr "此会话中没有你可见的、编号为此值的工作项。"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_issues.html:36
+msgid "No issue you can see."
+msgstr "没有你能看到的工作项。"
+
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:5
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_macros.html:42
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:50
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:53
 msgid "Ended"
 msgstr "已结束"
 
@@ -7838,7 +8070,7 @@ msgid "Connection only"
 msgstr "仅连接"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:19
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:25
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:28
 msgid ""
 "No reporter data matched this connection yet. Usage, time and subagents "
 "appear when the ai-usage reporter sends them."
@@ -7877,7 +8109,7 @@ msgid "newest days only"
 msgstr "仅最近几天"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:43
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:151
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:172
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:144
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:167
 #, python-format
@@ -7896,7 +8128,7 @@ msgstr "智能体时间 %(sum)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:49
 #: specivo/templates/themes/default/pages/ai_usage/report.html:326
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:221
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:246
 msgid "partly measured"
 msgstr "部分实测"
 
@@ -7941,7 +8173,7 @@ msgid "Subagent %(thread)s"
 msgstr "子代理 %(thread)s"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:69
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:170
 msgid "Main thread"
 msgstr "主线程"
 
@@ -7950,19 +8182,79 @@ msgstr "主线程"
 msgid "Session"
 msgstr "会话"
 
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:22
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:18
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:156
 #: specivo/templates/themes/default/pages/projects/settings.html:1217
 #: specivo/templates/themes/default/pages/projects/settings.html:1507
 msgid "Newer"
 msgstr "较新"
 
-#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:25
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:157
 #: specivo/templates/themes/default/pages/projects/settings.html:1219
 #: specivo/templates/themes/default/pages/projects/settings.html:1509
 msgid "Older"
 msgstr "较旧"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_pager.html:32
+#: specivo/templates/themes/default/pages/wiki/edit.html:145
+#: specivo/templates/themes/default/pages/wiki/index.html:13
+#: specivo/templates/themes/default/pages/wiki/show.html:335
+#: specivo/templates/themes/default/pages/wiki/show.html:377
+msgid "Pages"
+msgstr "页面"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:8
+#, python-format
+msgid "%(num)s subagent"
+msgid_plural "%(num)s subagents"
+msgstr[0] "%(num)s 个子代理"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:13
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:170
+msgid "Subagent"
+msgstr "子代理"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:16
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:28
+msgid "Tokens and cost"
+msgstr "Token 与费用"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:17
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:29
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:185
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:231
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:106
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:115
+msgid "Tool runs"
+msgstr "工具运行"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:18
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:30
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:100
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:107
+#: specivo/templates/themes/default/pages/issues/_agents_tab.html:116
+msgid "Files"
+msgstr "文件"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:19
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:31
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:30
+msgid "Tests"
+msgstr "测试"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:37
+msgid "Subagents pages"
+msgstr "子代理分页"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:39
+msgid "No subagent of this session worked on this issue."
+msgstr "此会话中没有子代理处理过此工作项。"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_subagents.html:41
+#, python-format
+msgid "Listed from the newest %(shown)s of %(total)s"
+msgstr "按最新的 %(shown)s 条列出，共 %(total)s 条"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:13
 msgid "Steps by thread"
@@ -7970,15 +8262,9 @@ msgstr "按线程划分的步骤"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:14
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:48
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:46
 msgid "Thread"
 msgstr "线程"
-
-#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:23
-#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:62
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:87
-msgid "Main"
-msgstr "主线程"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:24
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:61
@@ -8040,7 +8326,7 @@ msgstr "仅对最新的 %(count)s 个步骤分配线程。"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:432
 #: specivo/templates/themes/default/pages/ai_usage/report.html:448
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:104
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:39
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:42
 msgid "Tool"
 msgstr "工具"
 
@@ -8053,7 +8339,6 @@ msgid "Not assigned to a thread you can see"
 msgstr "未分配给你能看到的线程"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:80
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:129
 #, python-format
 msgid "The newest %(shown)s of %(total)s"
 msgstr "最新的 %(shown)s 条，共 %(total)s 条"
@@ -8070,6 +8355,10 @@ msgstr[0] "%(count)s 个步骤"
 msgid "Show all"
 msgstr "全部显示"
 
+#: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:84
+msgid "Steps pages"
+msgstr "步骤分页"
+
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:87
 msgid "No steps were assigned to this subagent in this project."
 msgstr "在此项目中没有步骤分配给该子代理。"
@@ -8078,7 +8367,21 @@ msgstr "在此项目中没有步骤分配给该子代理。"
 msgid "No tool calls recorded for this session in this project."
 msgstr "此会话在此项目中没有记录任何工具调用。"
 
-#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:12
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:7
+#, python-format
+msgid "%(num)s usage entry"
+msgid_plural "%(num)s usage entries"
+msgstr[0] "%(num)s 条使用记录"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:11
+msgid "AI usage pages"
+msgstr "AI 使用分页"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:14
+msgid "No AI usage you can see of this session is on this issue."
+msgstr "此会话中没有你可见的、属于此工作项的 AI 使用。"
+
+#: specivo/templates/themes/default/pages/agent_sessions/_usage.html:16
 msgid "No AI usage you can see is linked to this session."
 msgstr "没有你可见的 AI 使用与此会话关联。"
 
@@ -8175,7 +8478,7 @@ msgstr "按量计费费用"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:593
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:64
 #: specivo/templates/themes/default/pages/projects/_ai_spend_card.html:17
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:194
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:142
 #: specivo/web/pages/ai_usage/charts.py:199
 msgid "API-equivalent value"
 msgstr "API 等价价值"
@@ -8202,7 +8505,7 @@ msgstr "相同令牌按量付费的价格"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:585
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:76
 #: specivo/templates/themes/default/pages/projects/_ai_spend_card.html:21
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:192
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:140
 msgid "Tokens"
 msgstr "令牌"
 
@@ -8228,9 +8531,9 @@ msgstr "%(first)s 至 %(last)s"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:88
 #: specivo/templates/themes/default/pages/ai_usage/report.html:324
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:202
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:227
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:28
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:138
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:86
 msgid "Wall clock"
 msgstr "墙钟时间"
 
@@ -8250,24 +8553,9 @@ msgstr "智能体时间，实测"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:90
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:51
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:164
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:112
 msgid "How agent time is measured"
 msgstr "智能体时间如何测量"
-
-#: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:93
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:203
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:105
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:114
-#: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:32
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:52
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:78
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:88
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:107
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:119
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:142
-#: specivo/templates/themes/default/pages/projects/agent_sessions.html:105
-msgid "Agent time"
-msgstr "智能体时间"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:95
 #, python-format
@@ -8419,7 +8707,7 @@ msgstr "标有 * 的时段有无价格的条目。"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:50
 #: specivo/templates/themes/default/pages/auth/preferences.html:76
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:36
-#: specivo/web/pages/admin.py:1147
+#: specivo/web/pages/admin.py:1162
 msgid "Sessions"
 msgstr "会话"
 
@@ -8560,7 +8848,7 @@ msgid "REST API"
 msgstr "REST API"
 
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:31
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:26
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
 msgid "MCP"
 msgstr "MCP"
 
@@ -9043,15 +9331,6 @@ msgstr "AI 使用记录"
 msgid "Filtered by:"
 msgstr "筛选条件："
 
-#: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:25
-#: specivo/templates/themes/default/pages/ai_usage/report.html:89
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:217
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:84
-#: specivo/web/pages/ai_spend_reports/form.py:466
-#: specivo/web/pages/ai_spend_reports/view.py:218
-msgid "No issue"
-msgstr "无工作项"
-
 #: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:29
 #: specivo/templates/themes/default/pages/ai_usage/project.html:76
 #: specivo/templates/themes/default/pages/ai_usage/report.html:89
@@ -9340,11 +9619,6 @@ msgstr "清除"
 msgid "Move the selected entries to"
 msgstr "将所选记录移动到"
 
-#: specivo/templates/themes/default/pages/ai_usage/my.html:100
-#: specivo/templates/themes/default/pages/issues/form.html:384
-msgid "Search issues..."
-msgstr "搜索工作项……"
-
 #: specivo/templates/themes/default/pages/ai_usage/my.html:103
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:375
 #: specivo/templates/themes/default/pages/issues/detail.html:446
@@ -9466,7 +9740,7 @@ msgstr "按路由统计的支出"
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:72
 #: specivo/templates/themes/default/pages/auth/ai_reimbursement_claim.html:101
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:163
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:184
 #: specivo/web/pages/ai_spend_reports/view.py:280
 #: specivo/web/pages/ai_usage/filters.py:225
 msgid "Day"
@@ -9503,7 +9777,7 @@ msgid "Unallocated seat cost"
 msgstr "未分摊的席位费用"
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:87
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:216
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:241
 #: specivo/web/pages/ai_spend_reports/view.py:212
 msgid "An issue you cannot see"
 msgstr "您无法查看的工作项"
@@ -11091,9 +11365,9 @@ msgid "Signed in with a password"
 msgstr "通过密码登录"
 
 #: specivo/templates/themes/default/pages/auth/preferences.html:91
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:48
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:217
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:227
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:51
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:165
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:175
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:103
 msgid "Started"
 msgstr "开始于"
@@ -11435,7 +11709,7 @@ msgstr "暂无维基页面。"
 #: specivo/templates/themes/default/pages/issues/detail.html:345
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:47
 #: specivo/templates/themes/default/pages/time/list.html:55
-#: specivo/web/pages/admin.py:1142
+#: specivo/web/pages/admin.py:1157
 msgid "Agents"
 msgstr "智能体"
 
@@ -11611,7 +11885,6 @@ msgid_plural "and %(count)s more in the report"
 msgstr[0] "报告中另有 %(count)s 项"
 
 #: specivo/templates/themes/default/pages/dashboard/_spend.html:28
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:135
 #, python-format
 msgid "and %(count)s more"
 msgid_plural "and %(count)s more"
@@ -11885,103 +12158,93 @@ msgstr "摘要（可选）"
 msgid "e.g. Agreed on approach"
 msgstr "例如：已就方案达成一致"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:18
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:26
 msgid "Read"
 msgstr "读取"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:21
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:29
 msgid "Shell"
 msgstr "Shell"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:22
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:111
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:123
-msgid "Tests"
-msgstr "测试"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:23
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:31
 msgid "Git"
 msgstr "Git"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:24
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:32
 msgid "Web"
 msgstr "Web"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:25
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:33
 msgid "Subagents"
 msgstr "子代理"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:27
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:35
 #: specivo/web/pages/ai_usage/charts.py:93
 #: specivo/web/pages/ai_usage/charts.py:102
 #: specivo/web/pages/ai_usage/charts.py:128
 msgid "Other"
 msgstr "其他"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:42
 msgid "file changed"
 msgid_plural "files changed"
 msgstr[0] "个文件已更改"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:34
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:42
 msgid "file edits by day and thread"
 msgstr "按天和线程统计的文件编辑"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:38
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:46
 msgid "test run"
 msgid_plural "test runs"
 msgstr[0] "次测试运行"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:41
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:49
 msgid "subagent spawned"
 msgid_plural "subagents spawned"
 msgstr[0] "个已启动的子代理"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:47
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:55
 msgid "Tool runs by kind, with their time in tool runs"
 msgstr "按类型统计的工具运行及其耗时"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:61
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:72
+#, python-format
+msgid "Show more (%(shown)s of %(total)s shown)"
+msgstr "显示更多（已显示 %(shown)s 条，共 %(total)s 条）"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:75
+#, python-format
+msgid "All %(total)s shown"
+msgstr "已显示全部 %(total)s 条"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:82
 msgid "Commands"
 msgstr "命令"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:63
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
 #, python-format
 msgid "%(count)s run"
 msgid_plural "%(count)s runs"
 msgstr[0] "%(count)s 次运行"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:69
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:91
 msgid "MCP servers"
 msgstr "MCP 服务器"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:71
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:93
 #, python-format
 msgid "%(count)s call"
 msgid_plural "%(count)s calls"
 msgstr[0] "%(count)s 次调用"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:77
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:107
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:116
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:110
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:122
-msgid "Files"
-msgstr "文件"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:80
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:86
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:103
 #, python-format
 msgid "%(count)s edit"
 msgid_plural "%(count)s edits"
 msgstr[0] "%(count)s 次编辑"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:84
-#, python-format
-msgid "Show all %(total)s files"
-msgstr "显示全部 %(total)s 个文件"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:91
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:107
 #, python-format
 msgid ""
 "%(count)s more file outside the repository or with a secret-looking name,"
@@ -11991,102 +12254,94 @@ msgid_plural ""
 " not named"
 msgstr[0] "另有 %(count)s 个文件位于仓库之外或名称看起来像密钥，未列出名称"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:114
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:182
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:133
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:130
 msgid "On the agent's machine"
 msgstr "在智能体的机器上"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:115
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:134
 msgid "reported by the ai-usage reporter"
 msgstr "由 ai-usage 上报程序上报"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:119
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:138
 msgid ""
 "Very much activity was reported for this page: the oldest days are left "
 "out, so these numbers may be low."
 msgstr "此页面上报的活动非常多：最早的几天未包含在内，因此这些数字可能偏低。"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:121
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:140
 #, python-format
 msgid ""
 "Tool time: %(duration)s. The times here are time inside tool runs only; "
 "the model's thinking and writing between them is not included."
 msgstr "工具时间：%(duration)s。这里的时间仅为工具运行内部的时间，不包括工具运行之间模型的思考和书写。"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:126
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:145
 #, python-format
 msgid ""
 "Timeline of the work from %(start)s to %(end)s, coloured by kind; listed "
 "below"
 msgstr "从 %(start)s 到 %(end)s 的工作时间线，按类型着色；下方以列表列出"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:130
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
 #, python-format
 msgid "Timeline as a list (%(count)s span)"
 msgid_plural "Timeline as a list (%(count)s spans)"
 msgstr[0] "以列表显示时间线（%(count)s 个时段）"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:134
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:153
 #, python-format
 msgid "%(count)s more short span is left out of the bar and the list"
 msgid_plural "%(count)s more short spans are left out of the bar and the list"
 msgstr[0] "另有 %(count)s 个较短的时段未显示在时间条和列表中"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:143
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:77
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:87
-msgid "Threads"
-msgstr "线程"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:149
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:105
-msgid "Subagent"
-msgstr "子代理"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:151
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:172
 #, python-format
 msgid "%(duration)s in tool runs"
 msgstr "工具运行耗时 %(duration)s"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:164
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:206
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:106
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:115
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:109
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:121
-msgid "Tool runs"
-msgstr "工具运行"
-
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:165
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:205
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:147
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:186
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:230
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:95
 msgid "Tool time"
 msgstr "工具时间"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:166
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:207
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:187
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:232
 msgid "File edits"
 msgstr "文件编辑"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:167
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:208
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:188
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:233
 msgid "Lines"
 msgstr "行数"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:168
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:209
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:189
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:234
 msgid "Test runs"
 msgstr "测试运行"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:195
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:214
+msgid "Threads pages"
+msgstr "线程分页"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:219
 msgid "By issue"
 msgstr "按工作项"
 
-#: specivo/templates/themes/default/pages/issues/_agent_activity.html:196
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:221
 msgid ""
 "Wall clock and agent time are the measured time on each issue; tool time "
 "is the time inside tool runs only."
 msgstr "墙钟时间和智能体时间是每个工作项上的实测时间；工具时间仅为工具运行内部的时间。"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:259
+msgid "No activity you can see on this issue."
+msgstr "此工作项上没有你可见的动态。"
+
+#: specivo/templates/themes/default/pages/issues/_agent_activity.html:263
+msgid "By issue pages"
+msgstr "按工作项分页"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:28
 msgid "Interrupted"
@@ -12109,7 +12364,7 @@ msgid "No agent session you can see worked on this issue."
 msgstr "没有你可见的代理会话处理过此工作项。"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:60
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:33
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:36
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:125
 msgid "Parent session"
 msgstr "父会话"
@@ -12184,17 +12439,6 @@ msgstr "处理过此工作项的会话"
 msgid "Worked on this issue"
 msgstr "处理过此工作项"
 
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:108
-#: specivo/templates/themes/default/pages/issues/_agents_tab.html:117
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:59
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:79
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:90
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:112
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
-#: specivo/templates/themes/default/pages/projects/agent_sessions.html:107
-msgid "Specivo steps"
-msgstr "Specivo 步骤"
-
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:123
 #, python-format
 msgid "and %(count)s more on this issue"
@@ -12212,7 +12456,7 @@ msgid_plural "Part of a session with %(count)s other subagents"
 msgstr[0] "所属会话还有 %(count)s 个其他子代理"
 
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:135
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:170
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:118
 msgid "In Specivo"
 msgstr "在 Specivo 中"
 
@@ -12801,7 +13045,7 @@ msgid "No time entries logged."
 msgstr "尚未记录任何工时条目。"
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:16
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:134
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:82
 msgid "Agent time (measured)"
 msgstr "实测智能体时间"
 
@@ -12820,21 +13064,21 @@ msgid "Includes the sub-issues you can see."
 msgstr "包含你可见的子工作项。"
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:43
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:161
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:109
 #, python-format
 msgid "Partly measured: %(count)s usage entry has no measured time."
 msgid_plural "Partly measured: %(count)s usage entries have no measured time."
 msgstr[0] "部分实测：%(count)s 条使用记录没有实测时间。"
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:44
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:110
 #, python-format
 msgid "Measured with more than one definition version (%(versions)s)."
 msgstr "使用了多个定义版本进行测量（%(versions)s）。"
 
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:45
 #: specivo/templates/themes/default/pages/issues/_tab_time_agent.html:50
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:111
 msgid "Of the usage you can see."
 msgstr "仅限你可见的使用记录。"
 
@@ -13088,18 +13332,10 @@ msgstr "每页 %(opt)s 条"
 msgid "Showing %(from)s–%(to)s of %(total)s"
 msgstr "显示第 %(from)s–%(to)s 条，共 %(total)s 条"
 
-#: specivo/templates/themes/default/pages/issues/detail.html:382
-msgid "Previous"
-msgstr "上一页"
-
 #: specivo/templates/themes/default/pages/issues/detail.html:384
 #, python-format
 msgid "Page %(page)s of %(total)s"
 msgstr "第 %(page)s 页，共 %(total)s 页"
-
-#: specivo/templates/themes/default/pages/issues/detail.html:386
-msgid "Next"
-msgstr "下一页"
 
 #: specivo/templates/themes/default/pages/issues/detail.html:399
 #, python-brace-format
@@ -13906,31 +14142,31 @@ msgid "Subagent #%(id)s"
 msgstr "子代理 #%(id)s"
 
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:8
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:20
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:23
 #, python-format
 msgid "Agent session #%(id)s"
 msgstr "代理会话 #%(id)s"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:19
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:22
 #, python-format
 msgid "Subagent %(name)s (#%(id)s)"
 msgstr "子代理 %(name)s（#%(id)s）"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:19
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:22
 #, python-format
 msgid "Subagent %(thread)s (#%(id)s)"
 msgstr "子代理 %(thread)s（#%(id)s）"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:25
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:28
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:21
 msgid "How to set it up"
 msgstr "如何设置"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:33
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:36
 msgid "Subagent of"
 msgstr "隶属于"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:34
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:37
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:127
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:128
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:156
@@ -13938,85 +14174,64 @@ msgstr "隶属于"
 msgid "Session #%(id)s"
 msgstr "会话 #%(id)s"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:38
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:214
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
 msgid "Client"
 msgstr "客户端"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:44
 msgid "Client session id"
 msgstr "客户端会话 ID"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:47
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:50
 msgid "State"
 msgstr "状态"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:49
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:218
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:228
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:52
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:166
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:104
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:143
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:168
 msgid "Last activity"
 msgstr "最近活动"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:54
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:57
 msgid ""
 "Measured: the active seconds of this subagent's thread, as the reporter "
 "measured them."
 msgstr "实测：该子代理线程的活跃秒数，由上报程序测量。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:56
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:59
 msgid ""
 "About: the length of this subagent's active spans, as the reporter sent "
 "them. Measured time is reported per session, not per subagent."
 msgstr "约：该子代理活跃时段的长度，按上报程序发送的数据计算。实测时间按会话上报，不按子代理上报。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:61
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:64
 #, python-format
 msgid "Counted over the newest %(count)s steps of the session's connections."
 msgstr "基于会话各连接最新的 %(count)s 个步骤统计。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:64
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:67
 #, python-format
 msgid ""
 "The reported work runs from %(start)s to %(end)s, beyond the session's "
 "connections to Specivo."
 msgstr "上报的工作从 %(start)s 持续到 %(end)s，超出了会话与 Specivo 的连接时间范围。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Worked"
-msgstr "已参与"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Only Specivo steps name this issue"
-msgstr "只有 Specivo 步骤提到此工作项"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:85
-msgid "Touched"
-msgstr "已触及"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:96
-msgid "No issue you can see."
-msgstr "没有你能看到的工作项。"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:101
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:77
 #, python-format
 msgid "Subagent (%(count)s)"
 msgid_plural "Subagents (%(count)s)"
 msgstr[0] "子代理 (%(count)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:108
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
-msgid "Tokens and cost"
-msgstr "Token 与费用"
-
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:152
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:100
 msgid "Outside tool runs, roughly"
 msgstr "工具运行之外（约）"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:159
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:107
 msgid ""
 "Measured from the agent's own logs by the ai-usage reporter, over this "
 "session's AI usage in this project. Wall clock counts time when agents "
@@ -14025,7 +14240,7 @@ msgstr ""
 "由 ai-usage 上报程序根据智能体自己的日志测量，统计此会话在本项目中的 AI "
 "使用。墙钟时间对智能体并行工作的时间只计一次；智能体时间累加每个智能体。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:160
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:108
 msgid ""
 "Tool time is the time inside tool runs, as under \"On the agent's "
 "machine\". The rest of the agent time is mostly the model thinking and "
@@ -14033,55 +14248,55 @@ msgid ""
 "time."
 msgstr "工具时间是工具运行内部的时间，与“在智能体的机器上”中的相同。智能体时间的其余部分主要是模型在思考和书写；这个值是粗略的，因为并行的工具运行各自计时。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:172
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
 msgid ""
 "The tool calls of the parent's connections assigned to this subagent, "
 "from the security audit log: which tool ran and on what, never its "
 "arguments or results. Calls in other projects are not shown."
 msgstr "父会话各连接中分配给该子代理的工具调用，来自安全审计日志：显示运行了哪个工具、作用于什么对象，绝不显示其参数或结果。其他项目中的调用不显示。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:172
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:120
 msgid ""
 "The session's tool calls from the security audit log, over all its "
 "connections: which tool ran and on what, never its arguments or results. "
 "Calls in other projects are not shown."
 msgstr "此会话在其所有连接上的工具调用，来自安全审计日志：显示运行了哪个工具、作用于什么对象，绝不显示其参数或结果。其他项目中的调用不显示。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
 msgid "Steps are listed on the parent session."
 msgstr "步骤列在父会话上。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:176
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:124
 msgid "Open the parent session"
 msgstr "打开父会话"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:131
 msgid ""
 "Reported by the ai-usage reporter: what this subagent did on its own "
 "machine, over its issues and days in this project."
 msgstr "由 ai-usage 上报程序上报：该子代理在自己的机器上做了什么，涵盖它在本项目中的工作项和日期。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:131
 msgid ""
 "Reported by the ai-usage reporter: what the agent and its subagents did "
 "on its own machine during this session, over all its issues and days in "
 "this project."
 msgstr "由 ai-usage 上报程序上报：此会话期间智能体及其子代理在自己的机器上做了什么，涵盖它在本项目中的所有工作项和日期。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:190
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:138
 msgid "Tokens and cost (breakdown of the session's usage)"
 msgstr "Token 与费用（会话使用量的细分）"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:193
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:141
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:108
 msgid "Cost"
 msgstr "费用"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:195
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:143
 msgid "Models"
 msgstr "模型"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:196
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:144
 msgid ""
 "This subagent's share of the session's usage, from the tokens the "
 "reporter sent for its thread, priced like the session's usage entries of "
@@ -14091,56 +14306,56 @@ msgstr ""
 "该子代理在会话使用量中的份额，根据上报程序为其线程发送的 token "
 "计算，计价方式与会话中同一天、同一模型的使用记录相同。会话的总计仍是其使用记录的总计；其子代理和主线程加起来可能更少。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:196
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:144
 msgid "See the session's usage"
 msgstr "查看会话的使用量"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:201
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:149
 msgid "Usage is reported per session, not per subagent."
 msgstr "使用量按会话上报，不按子代理上报。"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:201
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:149
 msgid "See the parent session's usage"
 msgstr "查看父会话的使用量"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:209
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:157
 msgid "Connections"
 msgstr "连接"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:216
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:164
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "Match"
 msgstr "匹配"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:219
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:229
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:167
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:177
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:66
 msgid "Calls"
 msgstr "调用"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "The connection named this client session"
 msgstr "该连接声明了此客户端会话"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "Declared"
 msgstr "已声明"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "The issues the connection marked match the session's work on them"
 msgstr "连接标记的工作项与会话在这些工作项上的工作相符"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 #, python-format
 msgid "Issue marks (%(count)s)"
 msgid_plural "Issue marks (%(count)s)"
 msgstr[0] "工作项标记 (%(count)s)"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:226
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:174
 msgid "This connection"
 msgstr "本连接"
 
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:235
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:183
 msgid ""
 "No Specivo connection matched this session. Its usage and work come from "
 "the ai-usage reporter only."
@@ -16809,13 +17024,6 @@ msgstr "父页面"
 msgid "(none — root level)"
 msgstr "（无——根级别）"
 
-#: specivo/templates/themes/default/pages/wiki/edit.html:145
-#: specivo/templates/themes/default/pages/wiki/index.html:13
-#: specivo/templates/themes/default/pages/wiki/show.html:335
-#: specivo/templates/themes/default/pages/wiki/show.html:377
-msgid "Pages"
-msgstr "页面"
-
 #: specivo/templates/themes/default/pages/wiki/history.html:4
 #: specivo/templates/themes/default/pages/wiki/history.html:16
 #, python-format
@@ -17090,117 +17298,117 @@ msgstr "你有未保存的回复或评论编辑。仍要加载新的更新并丢
 msgid "You have unsaved changes on this page. Reload anyway and lose them?"
 msgstr "此页面上有未保存的更改。仍要重新加载并丢弃这些更改吗？"
 
-#: specivo/web/pages/admin.py:256
+#: specivo/web/pages/admin.py:271
 msgid ""
 "Account deactivated. The user was signed out everywhere and their API "
 "keys were switched off."
 msgstr "账户已停用。该用户已在所有位置退出登录，其 API 密钥已关闭。"
 
-#: specivo/web/pages/admin.py:259
+#: specivo/web/pages/admin.py:274
 msgid ""
 "Account reactivated. The user can sign in again. API keys stay inactive: "
 "activate them again or create new ones."
 msgstr "账户已重新启用。该用户可以再次登录。API 密钥仍保持停用：请重新启用或创建新密钥。"
 
-#: specivo/web/pages/admin.py:262
+#: specivo/web/pages/admin.py:277
 msgid "Email address changed. A notice went to the old and the new address."
 msgstr "电子邮件地址已更改。已向旧地址和新地址发送通知。"
 
-#: specivo/web/pages/admin.py:264
+#: specivo/web/pages/admin.py:279
 msgid ""
 "Email address changed. A notice went to the new address; the old one "
 "cannot receive mail."
 msgstr "电子邮件地址已更改。通知已发送到新地址；旧地址无法接收邮件。"
 
-#: specivo/web/pages/admin.py:266
+#: specivo/web/pages/admin.py:281
 msgid ""
 "Saved. The agent's AI usage is now billed through that person's accounts "
 "and plans."
 msgstr "已保存。智能体的 AI 用量现在通过此人的账户和套餐计费。"
 
-#: specivo/web/pages/admin.py:267
+#: specivo/web/pages/admin.py:282
 msgid "Saved. The agent's AI usage is billed through its own accounts again."
 msgstr "已保存。智能体的 AI 用量重新通过其自己的账户计费。"
 
-#: specivo/web/pages/admin.py:275
+#: specivo/web/pages/admin.py:290
 msgid "You cannot deactivate your own account."
 msgstr "您不能停用自己的账户。"
 
-#: specivo/web/pages/admin.py:278
+#: specivo/web/pages/admin.py:293
 msgid "This is already the user's email address."
 msgstr "这已经是该用户的电子邮件地址。"
 
-#: specivo/web/pages/admin.py:280
+#: specivo/web/pages/admin.py:295
 msgid "This system account is reserved and cannot be changed."
 msgstr "此系统账户为保留账户，无法更改。"
 
-#: specivo/web/pages/admin.py:281
+#: specivo/web/pages/admin.py:296
 msgid "Choose an active person (not a service account) for the agent to work for."
 msgstr "请选择一位在用的人员（不能是服务账号）作为智能体的服务对象。"
 
-#: specivo/web/pages/admin.py:1140
+#: specivo/web/pages/admin.py:1155
 msgid "Sign-in"
 msgstr "登录"
 
-#: specivo/web/pages/admin.py:1141
+#: specivo/web/pages/admin.py:1156
 msgid "Access"
 msgstr "访问"
 
-#: specivo/web/pages/admin.py:1143
+#: specivo/web/pages/admin.py:1158
 msgid "Issues and wiki"
 msgstr "工作项和维基"
 
-#: specivo/web/pages/admin.py:1146
+#: specivo/web/pages/admin.py:1161
 msgid "Provisioning"
 msgstr "预配"
 
-#: specivo/web/pages/admin.py:1149
+#: specivo/web/pages/admin.py:1164
 msgid "API requests"
 msgstr "API 请求"
 
-#: specivo/web/pages/admin.py:1340
+#: specivo/web/pages/admin.py:1355
 msgid "Unknown category."
 msgstr "未知类别。"
 
-#: specivo/web/pages/admin.py:1342
+#: specivo/web/pages/admin.py:1357
 msgid "Unknown event type."
 msgstr "未知事件类型。"
 
-#: specivo/web/pages/admin.py:1364
+#: specivo/web/pages/admin.py:1379
 msgid "No user has this login now. Showing the events that name it."
 msgstr "当前没有用户使用此登录名。正在显示提及该登录名的事件。"
 
-#: specivo/web/pages/admin.py:1385
+#: specivo/web/pages/admin.py:1400
 msgid ""
 "No project has this key now. Showing the events of the project that had "
 "it."
 msgstr "当前没有项目使用此标识。正在显示曾使用该标识的项目的事件。"
 
-#: specivo/web/pages/admin.py:1405
+#: specivo/web/pages/admin.py:1420
 msgid "The from time is not a valid time."
 msgstr "起始时间无效。"
 
-#: specivo/web/pages/admin.py:1407
+#: specivo/web/pages/admin.py:1422
 msgid "The to time is not a valid time."
 msgstr "结束时间无效。"
 
-#: specivo/web/pages/admin.py:1411
+#: specivo/web/pages/admin.py:1426
 msgid "The from date is not a valid date."
 msgstr "起始日期无效。"
 
-#: specivo/web/pages/admin.py:1415
+#: specivo/web/pages/admin.py:1430
 msgid "Enter a from date for the from time."
 msgstr "请为起始时间填写起始日期。"
 
-#: specivo/web/pages/admin.py:1419
+#: specivo/web/pages/admin.py:1434
 msgid "The to date is not a valid date."
 msgstr "结束日期无效。"
 
-#: specivo/web/pages/admin.py:1426
+#: specivo/web/pages/admin.py:1441
 msgid "Enter a to date for the to time."
 msgstr "请为结束时间填写结束日期。"
 
-#: specivo/web/pages/admin.py:1428
+#: specivo/web/pages/admin.py:1443
 msgid "The IP address is too long."
 msgstr "IP 地址过长。"
 

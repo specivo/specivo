@@ -83,11 +83,18 @@ jobs:
           path: complexity-report.md
 
   test:
+    name: test (${{ matrix.postgres }})
     runs-on: ubuntu-latest
     needs: lint
+    # Specivo supports the current and the previous PostgreSQL major; both run
+    # the whole suite. One failing major does not cancel the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [pg18, pg19]
     services:
       postgres:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:${{ matrix.postgres }}
         env:
           POSTGRES_DB: specivo_test
           POSTGRES_USER: specivo
@@ -155,7 +162,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-report
+          name: coverage-report-${{ matrix.postgres }}
           path: coverage.xml
 
       - name: Coverage summary
@@ -164,7 +171,7 @@ jobs:
 
       # New and changed lines in a pull request must be covered by tests.
       - name: Coverage of changed lines
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && matrix.postgres == 'pg18'
         run: |
           uv run diff-cover coverage.xml \
             --compare-branch="origin/${{ github.base_ref }}" \
@@ -173,11 +180,18 @@ jobs:
           cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
 
   test-e2e:
+    name: test-e2e (${{ matrix.postgres }})
     runs-on: ubuntu-latest
     needs: test
+    # Specivo supports the current and the previous PostgreSQL major; both run
+    # the whole suite. One failing major does not cancel the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [pg18, pg19]
     services:
       postgres:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:${{ matrix.postgres }}
         env:
           POSTGRES_DB: specivo_test
           POSTGRES_USER: specivo
@@ -237,7 +251,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-traces
+          name: playwright-traces-${{ matrix.postgres }}
           path: test-results/
           retention-days: 7
 
@@ -268,3 +282,35 @@ jobs:
         run: |
           docker compose ps -a
           docker compose logs --tail 200
+
+  # Moves a seeded PostgreSQL 18 stack to 19 with scripts/pg-upgrade.sh, checks the
+  # data and the rollback, and that a plain image change is refused.
+  compose-pg-upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Upgrade PostgreSQL 18 to 19
+        env:
+          SPECIVO_VERSION: ci-smoke
+        run: tests/compose/pg_upgrade_smoke.sh
+
+  # Runs the stack on a PostgreSQL of its own compose project (TLS only, a role that
+  # is not a superuser, the bundled db turned off), on each supported major.
+  compose-external-db:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [pg18, pg19]
+    name: compose-external-db (${{ matrix.postgres }})
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Specivo on an external PostgreSQL
+        env:
+          SPECIVO_VERSION: ci-smoke
+          EXT_PG_IMAGE: pgvector/pgvector:${{ matrix.postgres }}
+        run: tests/compose/external_db_smoke.sh

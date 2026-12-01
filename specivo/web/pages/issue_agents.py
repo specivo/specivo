@@ -62,7 +62,8 @@ from specivo.services.agent_timeline_service import (
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, ai_usage_visibility, check_permission
 from specivo.web.deps import PERMISSION_DENIED, get_templates, require_user
-from specivo.web.pages.agent_activity_view import activity_view
+from specivo.web.pages.agent_activity_view import ActivityNav, ActivityState, activity_view, paged_activity
+from specivo.web.pages.agent_session_sections import join_query
 from specivo.web.pages.agent_sessions import (
     _about,
     _detail_items,
@@ -168,8 +169,26 @@ def _member_view(project: Project, page: AgentPage, member: IssueMember, now: da
     }
 
 
+def _activity_nav(state: TabState, block_id: int) -> ActivityNav:
+    """The links of a block's "On the agent's machine": the tab page and partial, with the tab's state and
+    ``act`` (the block they apply to); the partial answers the whole tab, so the block's section is selected."""
+    return ActivityNav(
+        page_url=f"/issue/{state.issue_key}/{state.segment}/",
+        partial_url=f"/partials/issues/{state.issue_key}/{state.segment}/",
+        query=join_query(state.query(), [("act", str(block_id))]),
+        select=f"#sp-activity-{block_id}",
+    )
+
+
 def _block_view(
-    project: Project, page: AgentPage, block: AgentBlock, sees_all_cost: bool, now: datetime, locale: str
+    project: Project,
+    page: AgentPage,
+    block: AgentBlock,
+    sees_all_cost: bool,
+    now: datetime,
+    locale: str,
+    tab: TabState,
+    activity: ActivityState,
 ) -> dict[str, Any]:
     """One block as the template shows it.
 
@@ -211,14 +230,36 @@ def _block_view(
         "cost": _cost_view((page.costs or {}).get(block.id), locale),
         "has_connection": bool(block.window_ids),
         "timeline": _steps(project, page.steps.get(block.id), detail_url),
-        "activity": activity_view(page.activities.get(block.id), locale),
+        "activity": paged_activity(
+            activity_view(page.activities.get(block.id), locale), activity, _activity_nav(tab, block.id)
+        ),
     }
 
 
-def _blocks(project: Project, page: AgentPage, sees_all_cost: bool) -> list[dict[str, Any]]:
+def _blocks(
+    project: Project,
+    page: AgentPage,
+    sees_all_cost: bool,
+    tab: TabState,
+    activity: tuple[int | None, ActivityState],
+) -> list[dict[str, Any]]:
+    """The page's blocks; *activity* is the block the ``act_*`` paging applies to and its state."""
     locale = get_locale()
     now = utcnow()
-    return [_block_view(project, page, block, sees_all_cost, now, locale) for block in page.blocks]
+    chosen, state = activity
+    return [
+        _block_view(
+            project, page, block, sees_all_cost, now, locale, tab, state if block.id == chosen else ActivityState()
+        )
+        for block in page.blocks
+    ]
+
+
+def _activity_state(request: Request) -> tuple[int | None, ActivityState]:
+    """``act`` (the block id the activity's paging applies to) and its ``act_*`` state from the query."""
+    raw = request.query_params.get("act", "")
+    block = int(raw) if raw.isascii() and raw.isdecimal() and len(raw) <= 12 else None
+    return block, ActivityState.read(request.query_params)
 
 
 async def _context(
@@ -254,7 +295,7 @@ async def _context(
         "issue": issue,
         "project": project,
         "state": state,
-        "blocks": _blocks(project, page, visibility == AI_USAGE_VISIBILITY_ALL),
+        "blocks": _blocks(project, page, visibility == AI_USAGE_VISIBILITY_ALL, state, _activity_state(request)),
         "total": page.total,
         "first": state.offset + 1 if page.total else 0,
         "last": min(state.offset + state.limit, page.total),

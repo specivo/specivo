@@ -56,6 +56,7 @@ docker compose up -d
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
 | `POSTGRES_PASSWORD` | **Required** while the bundled `db` service is in use. The password of the bundled PostgreSQL, random, with letters, digits and `-._~` only. Compose builds `DATABASE_URL` from it and stops with a message when it is missing. See [Secrets](#secrets-secret_key). |
 | `POSTGRES_DB` / `POSTGRES_USER` | Database name and user of the bundled Postgres. Default `specivo`. |
+| `SPECIVO_PG_IMAGE` | Image of the bundled PostgreSQL, which sets its major version. Default `pgvector/pgvector:pg18`; `pgvector/pgvector:pg19` is also supported. Choose it before the first start, see [PostgreSQL version](#postgresql-version). |
 | `DATABASE_URL` | Not set by default: Compose builds `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`. Set it to use your own database; it then wins, and no `POSTGRES_PASSWORD` is needed. |
 | `VALKEY_PASSWORD` | **Required.** The password of the bundled Valkey: the server starts with it and refuses clients without it. Same character rules as `POSTGRES_PASSWORD`. |
 | `REDIS_URL` | Not set by default: Compose builds `redis://:<VALKEY_PASSWORD>@valkey:6379/0`, the bundled Valkey. Set it to use an external Redis-compatible server; it then wins. Where this guide says Valkey, it means the server in `REDIS_URL`. |
@@ -157,40 +158,225 @@ own database or cache server see [External database and Redis](#external-databas
 
 ## External database and Redis
 
-The bundled `db` and `valkey` services are convenient but optional. To use managed services instead,
-point the URLs at them. A URL you set wins over the one Compose builds from `POSTGRES_PASSWORD` and
-`VALKEY_PASSWORD`, so for your own database you need no `POSTGRES_PASSWORD`:
+The bundled `db` and `valkey` services are convenient but optional. To use your own servers or
+managed services instead, point the URLs at them. A URL you set wins over the one Compose builds from
+`POSTGRES_PASSWORD` and `VALKEY_PASSWORD`, so for your own database you need no `POSTGRES_PASSWORD`:
 
 ```bash
 # .env
-DATABASE_URL=postgresql+asyncpg://user:pass@db.example.com:5432/specivo
+DATABASE_URL=postgresql://specivo:pass@db.example.com:5432/specivo?sslmode=verify-full
+PGSSLROOTCERT=/run/specivo/db-ca.crt
 REDIS_URL=redis://:pass@cache.example.com:6379/0
 ```
 
-Put a password with characters other than letters, digits and `-._~` into the URL percent-encoded
-(`@` is `%40`, `/` is `%2F`). Specivo checks the password only when the URL names the bundled `db` or
-`valkey` host.
+Specivo connects through asyncpg, so a plain `postgresql://` or `postgres://` URL, as managed services
+hand them out, is used as `postgresql+asyncpg://`. Put a password with characters other than letters,
+digits and `-._~` into the URL percent-encoded (`@` is `%40`, `/` is `%2F`). Specivo checks the
+password's strength only when the URL names the bundled `db` or `valkey` host.
 
-Your PostgreSQL must have the **pgvector** extension available, since search relies on it. Use
-pgvector **0.8 or later**: semantic search only uses its vector index with 0.8's iterative index
-scans, and compares every embedding on older releases (the bundled `pgvector/pgvector:pg18` image
-ships 0.8). Once you
-point the URLs elsewhere, you can remove the `db` and `valkey` services from `docker-compose.yml` —
-they are declared as optional dependencies, so the app starts without them. If you leave the `valkey`
-service in, keep a `VALKEY_PASSWORD` in `.env` (any generated value): Compose still asks for it.
+Before you switch, run the [database check](#database-check) against the new database: it says
+whether Specivo can use it and, if not, what to change.
 
-It also needs the **pg_trgm** extension, which the similar issue suggestions use, and
-**btree_gist**, which keeps the periods of an [AI model price](ai-model-prices.md) from
-overlapping. Both ship with PostgreSQL itself. The database migrations create them, as they do
-pgvector, and stop if they cannot:
+### Turning the bundled services off {#turning-the-bundled-services-off}
 
-- Both are trusted extensions (PostgreSQL 13 and later), so a database role with `CREATE` on the
-  database can install them; no superuser is needed.
-- AWS RDS lists both among its supported extensions.
-- On Google Cloud SQL, the role needs `cloudsqlsuperuser`.
-- On Azure Database for PostgreSQL flexible server, an extension must first be added to the
-  `azure.extensions` server parameter; check that list for `pg_trgm` and `btree_gist` before you
-  migrate.
+With your own database, keep the bundled `db` from starting. Otherwise it starts beside yours with
+no password, refuses to create a database, and restarts in a loop (and `docker compose up --wait`
+reports it as unhealthy). Do not edit `docker-compose.yml`, which every upgrade replaces. Put this in
+`docker-compose.override.yml` next to it instead; Compose reads that file on its own:
+
+```yaml
+# docker-compose.override.yml
+services:
+  db:
+    profiles: [bundled-db]
+  # valkey:                      # also with your own Redis or Valkey server
+  #   profiles: [bundled-valkey]
+```
+
+A service with a profile that is not turned on is not started, and the `api` container lists `db`
+and `valkey` as optional dependencies, so the stack starts without them. `make configure` writes this
+file for you when you answer that you use your own database or cache server (an override file you
+wrote yourself is left alone; it prints the lines to add). Keep a `VALKEY_PASSWORD` in `.env` (any
+generated value) even with the `valkey` service off: Compose still asks for it.
+
+`scripts/pg-upgrade.sh` and the `docker compose exec db ...` commands in this guide are for the
+bundled database only. For backups of your own database, see
+[Backup & restore](backup-restore.md#with-your-own-database).
+
+### Versions and extensions
+
+The same PostgreSQL majors apply as for the bundled database: **18** and **19** are tested and
+supported, **15 to 17** may work (Specivo warns at start), and below 15 Specivo refuses to start. See
+[PostgreSQL version](#postgresql-version).
+
+The database needs four extensions:
+
+| Extension | Used for | Trusted |
+|---|---|---|
+| `vector` (pgvector **0.8** or later) | Semantic search and similar issues | No: a superuser creates it |
+| `pg_trgm` | Similar issue suggestions | Yes |
+| `ltree` | The project hierarchy | Yes |
+| `btree_gist` | Keeps the periods of an [AI model price](ai-model-prices.md) from overlapping | Yes |
+
+`pg_trgm`, `ltree` and `btree_gist` ship with PostgreSQL. pgvector does not: the server must have
+it installed. Use pgvector 0.8 or later: semantic search only uses its vector index with 0.8's
+iterative index scans, and compares every embedding on older releases (the bundled images ship 0.8).
+
+### The database role and its privileges {#database-role}
+
+Specivo does not need a superuser. The migrations run as the role in `DATABASE_URL`, and the app
+uses the same role. Two setups work; both were tested on PostgreSQL 18 and 19.
+
+**The role owns the database (simplest).** A superuser (or your cloud's admin role) runs, once:
+
+```sql
+CREATE ROLE specivo LOGIN PASSWORD '...';
+CREATE DATABASE specivo OWNER specivo;
+\c specivo
+CREATE EXTENSION vector;
+```
+
+The migrations then create `pg_trgm`, `ltree` and `btree_gist` themselves: they are trusted
+extensions, which the owner of a database may create. pgvector is not a trusted extension on
+PostgreSQL 18 or 19, so the superuser creates it. As the owner, the role also has `CREATE` on the
+`public` schema, where Specivo keeps its tables.
+
+**Someone else owns the database.** Then the role needs `USAGE` and `CREATE` on the `public` schema
+(PostgreSQL 15 and later no longer grant `CREATE` there to everyone), and either `CREATE` on the
+database, so that it can create the three trusted extensions, or all four extensions created for it:
+
+```sql
+\c specivo
+GRANT USAGE, CREATE ON SCHEMA public TO specivo;
+CREATE EXTENSION vector;
+CREATE EXTENSION pg_trgm;   -- or: GRANT CREATE ON DATABASE specivo TO specivo;
+CREATE EXTENSION ltree;
+CREATE EXTENSION btree_gist;
+```
+
+No other privilege is needed: not `CREATEDB`, `CREATEROLE`, `TEMPORARY`, nor a membership in a
+superuser-like role. When pgvector or one of the others is missing and the role cannot create it,
+the [database check](#database-check) stops the start and names the extension and the server's
+reason.
+
+### TLS {#database-tls}
+
+Set the TLS mode in the URL with libpq's `sslmode`, or asyncpg's `ssl`: Specivo accepts both and
+passes it as `ssl`. The modes are libpq's: `disable`, `allow`, `prefer` (the default),
+`require`, `verify-ca` and `verify-full`. Use `verify-full` for a database across a network you do
+not control: it checks the server's certificate and its host name.
+
+Other libpq-only options (`sslnegotiation`, `sslpassword`, `channel_binding`, `gssencmode` and
+the like) are refused too: asyncpg has no equivalent for them in the URL.
+
+asyncpg does not read certificate files from the URL. Specivo refuses a URL with `sslrootcert`,
+`sslcert`, `sslkey` or `sslcrl` and names the variable to set instead:
+
+| In a libpq URL | Set instead, in `.env` |
+|---|---|
+| `sslrootcert=` (the CA that signed the server's certificate) | `PGSSLROOTCERT=` |
+| `sslcert=`, `sslkey=` (a client certificate) | `PGSSLCERT=`, `PGSSLKEY=` |
+| `sslcrl=` | `PGSSLCRL=` |
+
+`.env` reaches the app containers, so these variables do too. The file itself must be inside the
+containers: mount it in `docker-compose.override.yml` into every service that connects to the
+database:
+
+```yaml
+# docker-compose.override.yml
+services:
+  db:
+    profiles: [bundled-db]
+  api:
+    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]
+  celery-worker:
+    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]
+  celery-embeddings:
+    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]
+  celery-beat:
+    volumes: ["./certs/db-ca.crt:/run/specivo/db-ca.crt:ro"]
+```
+
+The file must be readable by the app's user (uid 10001): `chmod 644` on a CA file is fine. With
+`verify-ca` or `verify-full` and no `PGSSLROOTCERT`, the connection fails: the system's CA store is
+not used on its own. When the server's certificate comes from a public CA, point `PGSSLROOTCERT` at
+the image's store, `/etc/ssl/certs/ca-certificates.crt`. `require` encrypts but checks nothing,
+unless a CA file is given; then it checks the certificate as `verify-ca` does, as in libpq.
+
+### Connection poolers {#connection-poolers}
+
+A pooler such as PgBouncer works in **session mode** only. **Transaction mode and statement mode
+are not supported.** Several background jobs (among them the search index rebuild, rebuilding the
+issue link graph and filling in agent sessions) hold a PostgreSQL session-level advisory lock across
+several transactions, so that only one of them runs at a time. In transaction mode the pooler hands each transaction to any server
+connection, so the lock is released on the wrong connection and stays held: those jobs then skip
+every later run until the pooler closes that server connection. (asyncpg's prepared statements
+themselves work through PgBouncer 1.21 and later with `max_prepared_statements` set; the advisory
+locks are what rule transaction mode out.)
+
+In session mode, size the pool for the app: the `api` container keeps up to 30 connections (10 in
+its pool plus 20 overflow), and each Celery worker process uses one or two while it runs a task.
+`celery-worker` runs one process per CPU, and `celery-embeddings` runs
+`EMBEDDING_WORKER_CONCURRENCY` (1 by default). A pool smaller than the total makes requests wait
+for a free connection.
+
+### Managed services
+
+What we know about the common ones. Check your provider's current extension list and pgvector
+version before you migrate:
+
+- **AWS RDS and Aurora PostgreSQL** list `vector`, `pg_trgm`, `ltree` and `btree_gist` among their
+  supported extensions. A user with the `rds_superuser` role creates `vector`; a master user has it.
+  For `verify-full`, download the RDS CA bundle and set `PGSSLROOTCERT` to it, as above.
+- **Google Cloud SQL for PostgreSQL**: the role that creates the extensions needs
+  `cloudsqlsuperuser` (the default `postgres` user has it).
+- **Azure Database for PostgreSQL flexible server**: an extension must first be allowed in the
+  `azure.extensions` server parameter; add `vector`, `pg_trgm`, `btree_gist` and `ltree` there
+  before you migrate.
+
+### Upgrading an external database {#upgrading-an-external-database}
+
+You upgrade your own database with your provider's or your own tools (`pg_upgrade`, a dump and
+restore, or a managed service's major version upgrade); `scripts/pg-upgrade.sh` is for the bundled
+database only. Specivo needs only two things:
+
+1. **A supported major.** Check the new server first:
+
+    ```bash
+    docker compose stop nginx api celery-worker celery-embeddings celery-beat
+    # ... upgrade the database ...
+    docker compose run --rm --no-deps --entrypoint python api -m specivo.cli.db_check
+    ```
+
+    `--entrypoint python` runs the check alone: the container's usual start would also migrate.
+
+    `pg_upgrade` keeps every extension at the version the old server had, even when the new
+    server ships a newer one. It writes the updates into `update_extensions.sql` in the directory
+    it ran from (with Debian's and Ubuntu's `pg_upgradecluster`, under
+    `/var/log/postgresql/pg_upgradecluster-<old>-<new>-<cluster>.*/`). Run that file as a
+    superuser against each database, for example `psql -d specivo -f update_extensions.sql`.
+    Without the file, or if the check says pgvector is older than 0.8, update the extension by
+    hand: `ALTER EXTENSION vector UPDATE;`.
+
+    Check the server settings too. `pg_upgrade` copies no configuration, and `pg_upgradecluster`
+    copies `postgresql.conf` but not the files in its `conf.d/` directory, so tuning kept there
+    (`shared_buffers`, `max_connections` and the like) is back at the defaults until you copy it
+    over and restart the server. Compare `SHOW max_connections;` on the new server with the old
+    value: Specivo's processes need their connections.
+
+2. **One search index rebuild** after the upgrade, once the stack is up again:
+
+    ```bash
+    docker compose up -d
+    docker compose exec api python -m specivo.cli.reindex_fts
+    ```
+
+    (or **Reindex now** under **Administration → Settings**). PostgreSQL 19 stems some words
+    differently from 18 (for example *organization*). The stored search vectors keep the old
+    stems after `pg_upgrade` and after a restore alike, since a restore loads the rows before the
+    triggers that fill the vectors exist, so searches miss those words until the rebuild.
+
+No Specivo setting changes, and `SPECIVO_PG_IMAGE` does not apply to your own database.
 
 ## The data directory
 
@@ -203,6 +389,71 @@ Everything that must survive a container restart lives under `SPECIVO_DATA_DIR` 
 - themes and the embedding model, if you fetch it
 
 Back this directory up alongside a database dump. See [Backup & restore](backup-restore.md).
+
+## PostgreSQL version
+
+Specivo is tested and supported on PostgreSQL **18** and **19**: the full test suite runs on both.
+PostgreSQL 15 to 17 may work but are not tested, and Specivo warns about them at start. Below 15 it
+does not work and does not start (see [Database check](#database-check)).
+
+The bundled database is PostgreSQL 18 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
+
+```bash
+# .env
+SPECIVO_PG_IMAGE=pgvector/pgvector:pg19
+```
+
+Set it **before the first start**. The image keeps each major's files in its own subdirectory
+(`<SPECIVO_DATA_DIR>/postgresql/18`, `.../19`), so on an install that already has data, changing
+`SPECIVO_PG_IMAGE` by hand is not enough: when the new major has no data of its own, the database
+refuses to start and says so. To move an
+existing database to a newer major, run `scripts/pg-upgrade.sh`, as described in
+[Upgrading PostgreSQL](upgrading.md#upgrading-postgresql).
+
+With your [own database](#external-database-and-redis), the same majors apply, and
+`SPECIVO_PG_IMAGE` does not apply: see [Upgrading an external database](#upgrading-an-external-database).
+
+## Database check {#database-check}
+
+Before it runs the database migrations, the `api` container checks the database it connects to and
+writes the result to its log (`docker compose logs api`):
+
+```text
+Checking the database at postgresql+asyncpg://specivo:***@db:5432/specivo...
+PostgreSQL 18.4, pgvector 0.8.1 (role specivo)
+Database check passed.
+```
+
+It **stops the start** when Specivo cannot use the database: the container exits, the log says why
+and how to fix it, and Docker restarts the container until the database is fixed. That happens when:
+
+- the server is older than PostgreSQL 15;
+- one of the extensions Specivo needs, `vector` (pgvector **0.8** or later), `pg_trgm`,
+  `btree_gist` and `ltree`, is not installed and the database role cannot create it: the server
+  does not provide it, provides a pgvector older than 0.8, or refuses the role. The check tries
+  each missing extension in a transaction that it rolls back, so the answer is the server's own.
+  pgvector is not a trusted extension: on your own database, unless it is already installed, a
+  superuser (or your cloud's admin role) creates it once with `CREATE EXTENSION vector;`;
+- pgvector is installed but older than 0.8. Install a newer pgvector on the server and run
+  `ALTER EXTENSION vector UPDATE;` as a superuser or the extension's owner.
+
+It **warns and starts** on PostgreSQL 15 to 17 and on a major newer than 19: those are not tested.
+
+**Administration → Admin Dashboard** shows the PostgreSQL and pgvector versions in its
+**Database** card, with the same warnings. The card shows the installed pgvector only.
+
+To check a database before you switch to it, for example a new external one, run the check
+against its URL. The exit code is 0 when Specivo can use the database (warnings included), 1 when
+it cannot, and 2 when the check cannot run (an invalid URL, or no connection). To keep the
+password out of your shell history and the process list, read the URL into a variable first:
+
+```bash
+read -rs NEW_DATABASE_URL     # paste postgresql://user:pass@db.example.com:5432/specivo
+docker compose exec -e NEW_DATABASE_URL="$NEW_DATABASE_URL" api \
+  sh -c 'python -m specivo.cli.db_check --database-url "$NEW_DATABASE_URL"'
+```
+
+Without `--database-url` it checks `DATABASE_URL`.
 
 ## Email (SMTP)
 

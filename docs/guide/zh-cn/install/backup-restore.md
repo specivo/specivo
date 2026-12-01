@@ -4,7 +4,7 @@ description: "本文介绍如何备份与恢复 Specivo：导出 PostgreSQL 数�
 
 # 备份与恢复 {#backup-restore}
 
-一份完整的 Specivo 备份包含两部分：**数据库转储**（所有工作项、维基页面、评论和历史记录）和 **数据目录**（附件以及内置数据库的文件）。两者要一起备份，才能保持一致。
+一份完整的 Specivo 备份包含两部分：**数据库转储**（所有工作项、维基页面、评论和历史记录）和 **数据目录**（附件以及内置数据库的文件）。两者要一起备份，才能保持一致。如果使用自己的数据库而不是内置数据库，转储和恢复方法参见[使用自己的数据库](#with-your-own-database)。
 
 ## 备份 {#back-up}
 
@@ -74,6 +74,31 @@ docker compose up -d
     转储只能恢复到它所来自的 **同一 Specivo 版本**（相同的 `SPECIVO_VERSION`），数据库结构
     必须与正在运行的镜像匹配。如果要把数据迁到更新的版本，先在原版本上恢复并确认正常，
     再[升级](upgrading.md)——升级会按正确顺序执行数据库迁移。
+
+## 使用自己的数据库 {#with-your-own-database}
+
+上面的命令使用的是内置的 `db` 容器。使用[自己的数据库](configuration.md#external-database-and-redis)时，请用与服务器主版本相同（或更新）的 PostgreSQL 客户端运行 `pg_dump` 和 `pg_restore`，例如该主版本的数据库镜像。先把密码读入一个变量，这样它不会留在 shell 历史记录中：
+
+```bash
+read -rs PGPASSWORD; export PGPASSWORD
+docker run --rm -e PGPASSWORD -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt \
+  -v "$PWD/certs/db-ca.crt:/ca.crt:ro" pgvector/pgvector:pg18 \
+  pg_dump -h db.example.com -U specivo -d specivo -Fc --exclude-extension=vector > specivo.dump
+```
+
+请使用你的数据库所需的 TLS 模式和 CA 文件（参见 [TLS](configuration.md#database-tls)）；如果数据库位于你信任的网络中，也可以去掉这三个 TLS 选项。`-Fc` 写出 pg_dump 的自定义格式，`pg_restore` 可以读取它。`--exclude-extension=vector`（pg_dump 17 及以上）把 pgvector 排除在转储之外：它是由超级用户创建的，非超级用户的角色无法恢复它。
+
+恢复时，从一个按[数据库角色及其权限](configuration.md#database-role)准备好的空数据库开始，其中 `vector` 已由超级用户创建，并且 Specivo 的应用容器已停止（`docker compose stop nginx api celery-worker celery-embeddings celery-beat`）：
+
+```bash
+docker run --rm -i -e PGPASSWORD -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt \
+  -v "$PWD/certs/db-ca.crt:/ca.crt:ro" pgvector/pgvector:pg18 \
+  pg_restore -h db.example.com -U specivo -d specivo --no-owner --no-acl --exit-on-error \
+  --single-transaction < specivo.dump
+docker compose up -d
+```
+
+`--no-owner --no-acl` 让每个恢复出来的对象都归执行恢复的角色所有。恢复过程会以该角色的身份创建 `pg_trgm`、`ltree` 和 `btree_gist`。恢复到另一个 PostgreSQL 主版本时，之后要重建搜索索引（`docker compose exec api python -m specivo.cli.reindex_fts`）。托管服务自带的快照同样可用；从快照恢复会保持扩展原样。
 
 ## 哪些内容依赖 `SECRET_KEY` {#what-depends-on-secret_key}
 

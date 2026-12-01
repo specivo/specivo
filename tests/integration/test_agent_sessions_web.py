@@ -259,7 +259,8 @@ async def test_parent_page_lists_every_issue_and_subagent(
     await db_session.commit()
     html = await _get(client, f"/projects/{tw.p.key}/agent-sessions/{built.main.id}/", tw.manager)
     assert html.count('data-testid="as-issue-row"') == 15
-    assert html.count('data-testid="as-subagent-row"') == 30
+    # The first page of the subagents; the heading counts them all.
+    assert html.count('data-testid="as-subagent-row"') == 20
     assert "Subagents (30)" in html
     # Agent time per issue, the Agent time block's split: 4 min on each.
     issues_table = html[html.index('data-testid="as-issues-table"') : html.index('id="as-subagents"')]
@@ -546,12 +547,12 @@ async def test_sections_page_in_place_above_twenty_items(
     assert html.count("data-entry-id=") == 20
     assert 'data-testid="as-usage-pager"' in html and "1–20 of 24" in html
     assert f'hx-get="{url}timeline/?page=2"' in html
-    assert f'hx-get="{url}usage/?page=2"' in html
+    assert f'hx-get="{url}usage/?usage_page=2"' in html
     assert f'href="{url}?usage_page=2"' in html
 
     older = await _get(client, f"{url}timeline/", w.manager, page="2")
     assert older.count('data-testid="as-timeline-row"') == 7 and "21–27 of 27" in older
-    everything = await _get(client, f"{url}usage/", w.manager, per_page="50")
+    everything = await _get(client, f"{url}usage/", w.manager, usage_per_page="50")
     assert everything.count("data-entry-id=") == 24
     page = await _get(client, url, w.manager, usage_page="2", per_page="50")
     assert page.count('data-testid="as-timeline-row"') == 27 and page.count("data-entry-id=") == 4

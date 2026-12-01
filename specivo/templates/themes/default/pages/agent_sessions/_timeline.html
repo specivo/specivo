@@ -81,7 +81,7 @@
     {% if t.total > t.rows | length %}<a class="sp-page-link" href="{{ base }}{{ t.more_url }}" data-testid="as-timeline-more">{% trans %}Show all{% endtrans %} &raquo;</a>{% endif %}
   </div>
   {% else %}
-  {{ section_pager(t.pager, ".sp-as-timeline", "as-timeline-pager") }}
+  {{ section_pager(t.pager, ".sp-as-timeline", "as-timeline-pager", {"nav": _("Steps pages")}) }}
   {% endif %}
   {% else %}
   <div class="sp-as-empty" data-testid="as-timeline-empty">{% if t.subagent %}{% trans %}No steps were assigned to this subagent in this project.{% endtrans %}{% else %}{% trans %}No tool calls recorded for this session in this project.{% endtrans %}{% endif %}</div>
