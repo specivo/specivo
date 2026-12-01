@@ -70,7 +70,9 @@ PROVENANCE_FK_COLUMNS: tuple[str, ...] = (
 class ProvenanceMixin:
     """Origin, creator, the person acted for, and confirmation of one stored link."""
 
-    origin: Mapped[str] = mapped_column(String(12), nullable=False, default=ORIGIN_UNKNOWN)
+    origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default=ORIGIN_UNKNOWN, server_default=text(f"'{ORIGIN_UNKNOWN}'")
+    )
     # Rule name, model name or importer; free text, never shown without escaping.
     origin_detail: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # NULL for ``text`` (the author of the text is read live) and for rows nobody made by hand.
@@ -97,6 +99,10 @@ class ProvenanceMixin:
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Confirmed before provenance was recorded: who is known, not whether in a browser or through a key.
+    confirmed_channel_unknown: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
 
 def provenance_table_args(table: str) -> tuple[CheckConstraint | Index, ...]:

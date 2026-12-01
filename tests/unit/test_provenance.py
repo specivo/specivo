@@ -170,6 +170,8 @@ class TestConfirmation:
         assert confirmation(origin, NOW, None) == CONFIRMATION_CONFIRMED
         # Accepted through a key, on behalf of a person or not: never "confirmed by a person".
         assert confirmation(origin, NOW, 5) == CONFIRMATION_AGENT_CONFIRMED
+        # Accepted before provenance: who is known, the channel is not.
+        assert confirmation(origin, NOW, None, channel_unknown=True) == "confirmed_channel_unknown"
 
     @pytest.mark.parametrize("origin", ["rule", "llm"])
     def test_rejected_wins(self, origin: str) -> None:

@@ -15,14 +15,20 @@ Backfill (never guesses a person; ``unknown`` when the data does not prove it):
 - ``entity_links``, text kinds: ``text``.
 - ``entity_links``, typed links: ``similarity`` with the embedding model as
   detail and ``confirmed_by_id`` / ``confirmed_at`` from the accepted
-  suggestion of the same pair, when there is one; else ``unknown``.
+  suggestion of the same pair, when there is one, with
+  ``confirmed_channel_unknown`` (the decision may have come through MCP, so it
+  never reads as a person's confirmation); else ``unknown``.
 - ``issue_relations``:
   1. the pair has an accepted suggestion: ``similarity``, confirmed as above;
   2. the newest history entry that added it (``journal_details.property =
      'relation'``, the other issue's key, current or old, in ``new_value``)
      carries an API key: ``agent`` with that user and key, and the user as
      "on behalf of" when it is a person (a service account's past
-     ``works_for_id`` is unknown, so nothing is recorded for it);
+     ``works_for_id`` is unknown, so nothing is recorded for it). Any label
+     of the type counts, from either issue: the history wrote the label as
+     the caller typed it, even after from and to were swapped. Two relations
+     of one type in opposite directions between the same pair may therefore
+     take each other's entry; both are then attributed to that entry's user;
   3. a history entry without a key: ``unknown`` with that entry's user as the
      creator. Relation history never recorded the key before this revision,
      so it cannot tell a person's click from an agent's call;
@@ -129,7 +135,7 @@ _BACKFILL_STEPS: tuple[tuple[str, str], ...] = (
     (
         "entity_links",
         "UPDATE entity_links l SET origin = 'similarity', origin_detail = left(s.model_name, 64),"
-        " confirmed_by_id = s.decided_by_id, confirmed_at = s.decided_at"
+        " confirmed_by_id = s.decided_by_id, confirmed_at = s.decided_at, confirmed_channel_unknown = true"
         " FROM entity_links l2 CROSS JOIN LATERAL ("
         + _ACCEPTED_SUGGESTION.format(
             a_issue="l2.source_issue_id",
@@ -137,15 +143,16 @@ _BACKFILL_STEPS: tuple[tuple[str, str], ...] = (
             b_issue="l2.target_issue_id",
             b_page="l2.target_wiki_page_id",
         )
-        + ") s WHERE l.id = l2.id AND l.origin IS NULL AND l.kind = 'typed_link' AND l.id BETWEEN :lo AND :hi",
+        + ") s WHERE l.id = l2.id AND l.origin IS NULL AND l.kind = 'typed_link'"
+        " AND l.id BETWEEN :lo AND :hi AND l2.id BETWEEN :lo AND :hi",
     ),
     (
         "issue_relations",
         "UPDATE issue_relations x SET origin = 'similarity', origin_detail = left(s.model_name, 64),"
-        " confirmed_by_id = s.decided_by_id, confirmed_at = s.decided_at"
+        " confirmed_by_id = s.decided_by_id, confirmed_at = s.decided_at, confirmed_channel_unknown = true"
         " FROM issue_relations r CROSS JOIN LATERAL ("
         + _ACCEPTED_SUGGESTION.format(a_issue="r.issue_from_id", a_page="NULL", b_issue="r.issue_to_id", b_page="NULL")
-        + ") s WHERE x.id = r.id AND x.origin IS NULL AND x.id BETWEEN :lo AND :hi",
+        + ") s WHERE x.id = r.id AND x.origin IS NULL AND x.id BETWEEN :lo AND :hi AND r.id BETWEEN :lo AND :hi",
     ),
     (
         "issue_relations",
@@ -155,13 +162,13 @@ _BACKFILL_STEPS: tuple[tuple[str, str], ...] = (
         " created_on_behalf_of_id = CASE WHEN h.api_key_id IS NOT NULL AND NOT h.is_service_account"
         " THEN h.user_id END"
         " FROM issue_relations r CROSS JOIN LATERAL (" + _RELATION_JOURNAL + ") h"
-        " WHERE x.id = r.id AND x.origin IS NULL AND x.id BETWEEN :lo AND :hi",
+        " WHERE x.id = r.id AND x.origin IS NULL AND x.id BETWEEN :lo AND :hi AND r.id BETWEEN :lo AND :hi",
     ),
     (
         "issue_relations",
         "UPDATE issue_relations x SET origin = 'import', origin_detail = left(src.source_system, 64)"
         " FROM issue_relations r CROSS JOIN LATERAL (" + _IMPORTED_SYSTEM + ") src"
-        " WHERE x.id = r.id AND x.origin IS NULL AND x.id BETWEEN :lo AND :hi",
+        " WHERE x.id = r.id AND x.origin IS NULL AND x.id BETWEEN :lo AND :hi AND r.id BETWEEN :lo AND :hi",
     ),
     (
         "issue_relations",
@@ -188,7 +195,7 @@ def backfill(connection: Connection, batch: int = _BATCH) -> None:
 
 
 def _add_provenance(table: str) -> None:
-    op.add_column(table, sa.Column("origin", sa.String(12), nullable=True))
+    op.add_column(table, sa.Column("origin", sa.String(12), nullable=True))  # default set after the backfill
     op.add_column(table, sa.Column("origin_detail", sa.String(64), nullable=True))
     for column, target in _FK_COLUMNS:
         op.add_column(
@@ -198,6 +205,9 @@ def _add_provenance(table: str) -> None:
         op.create_index(f"ix_{table}_{column}", table, [column], postgresql_where=sa.text(f"{column} IS NOT NULL"))
     op.add_column(table, sa.Column("created_autonomous", sa.Boolean(), nullable=False, server_default=sa.text("false")))
     op.add_column(table, sa.Column("confirmed_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column(
+        table, sa.Column("confirmed_channel_unknown", sa.Boolean(), nullable=False, server_default=sa.text("false"))
+    )
 
 
 def upgrade() -> None:
@@ -229,7 +239,7 @@ def upgrade() -> None:
     backfill(op.get_bind())
 
     for table in _LINK_TABLES:
-        op.alter_column(table, "origin", nullable=False)
+        op.alter_column(table, "origin", nullable=False, server_default=sa.text("'unknown'"))
         op.create_check_constraint(f"ck_{table}_origin", table, _origin_check())
 
 
@@ -245,5 +255,5 @@ def downgrade() -> None:
         for column, _target in _FK_COLUMNS:
             op.drop_index(f"ix_{table}_{column}", table_name=table)
             op.drop_column(table, column)
-        for column in ("origin", "origin_detail", "created_autonomous", "confirmed_at"):
+        for column in ("origin", "origin_detail", "created_autonomous", "confirmed_at", "confirmed_channel_unknown"):
             op.drop_column(table, column)

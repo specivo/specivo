@@ -4,7 +4,7 @@
 description, a comment, a wiki page) equal the rows parsed from its text now.
 A link still in the text keeps its row: its id and ``created_at`` (when it
 first appeared in the source) stay, and only a target that was resolved or
-moved, or a changed label, is updated. Links gone from the text are deleted,
+moved, a changed label or the source's project after a move, is updated. Links gone from the text are deleted,
 new ones inserted with origin ``text``. Typed links of the source are never
 touched. The caller (``EntityLinkService.rebuild_source``) holds the source's
 and the projects' advisory locks.
@@ -63,7 +63,9 @@ async def store_text_links(
     column = _source_column(source_type)
     existing = (
         await session.scalars(
-            select(EntityLink).where(getattr(EntityLink, column) == source_id, EntityLink.kind.in_(TEXT_KINDS))
+            select(EntityLink)
+            .where(getattr(EntityLink, column) == source_id, EntityLink.kind.in_(TEXT_KINDS))
+            .execution_options(populate_existing=True)
         )
     ).all()
     wanted = {row.key: row for row in rows}
@@ -76,6 +78,8 @@ async def store_text_links(
         for name in _MUTABLE_FIELDS:
             if getattr(link, name) != getattr(row, name):
                 setattr(link, name, getattr(row, name))
+        if link.source_project_id != project_id:  # the source moved to another project
+            link.source_project_id = project_id
     if gone:
         await session.execute(
             delete(EntityLink).where(EntityLink.id.in_(gone)).execution_options(synchronize_session=False)

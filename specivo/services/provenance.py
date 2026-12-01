@@ -12,7 +12,8 @@ Derived states (pure, see the unit tests):
 - :func:`confirmation`: ``explicit`` (person, agent, text, import, unknown),
   ``confirmed`` (accepted by a signed-in person), ``agent_confirmed``
   (accepted through an API key or MCP, on behalf of a person or not),
-  ``unconfirmed`` or ``rejected``. An agent accepting on behalf of a person
+  ``unconfirmed`` or ``rejected``; ``confirmed_channel_unknown`` for a link
+  accepted before provenance was recorded (who is known, the channel not). An agent accepting on behalf of a person
   does not count as confirmed by a person: only the person's own act does.
 - :func:`acting`: for origins an agent or a run can have, whether it acted
   ``on_behalf_of`` a person, ``autonomous``-ly, or ``unknown`` (a row older
@@ -43,6 +44,7 @@ if TYPE_CHECKING:
 CONFIRMATION_EXPLICIT = "explicit"
 CONFIRMATION_CONFIRMED = "confirmed"
 CONFIRMATION_AGENT_CONFIRMED = "agent_confirmed"
+CONFIRMATION_CHANNEL_UNKNOWN = "confirmed_channel_unknown"
 CONFIRMATION_UNCONFIRMED = "unconfirmed"
 CONFIRMATION_REJECTED = "rejected"
 
@@ -157,8 +159,14 @@ def confirmation(
     confirmed_at: datetime | None,
     confirmed_via_api_key_id: int | None,
     rejected_at: datetime | None = None,
+    *,
+    channel_unknown: bool = False,
 ) -> str:
-    """The confirmation state of a link (see the module docstring)."""
+    """The confirmation state of a link (see the module docstring).
+
+    *channel_unknown*: confirmed before provenance was recorded, so neither
+    ``confirmed`` (a person in a browser) nor ``agent_confirmed`` is proven.
+    """
     if rejected_at is not None:
         return CONFIRMATION_REJECTED
     if origin in EXPLICIT_ORIGINS:
@@ -167,6 +175,8 @@ def confirmation(
         return CONFIRMATION_UNCONFIRMED
     if confirmed_via_api_key_id is not None:
         return CONFIRMATION_AGENT_CONFIRMED
+    if channel_unknown:
+        return CONFIRMATION_CHANNEL_UNKNOWN
     return CONFIRMATION_CONFIRMED
 
 
@@ -196,7 +206,11 @@ def describe(row: Any) -> dict[str, Any]:
         "on_behalf_of_id": row.created_on_behalf_of_id,
         "acting": acting(row.origin, row.created_on_behalf_of_id, row.created_autonomous),
         "confirmation": confirmation(
-            row.origin, row.confirmed_at, row.confirmed_via_api_key_id, getattr(row, "rejected_at", None)
+            row.origin,
+            row.confirmed_at,
+            row.confirmed_via_api_key_id,
+            getattr(row, "rejected_at", None),
+            channel_unknown=row.confirmed_channel_unknown,
         ),
         "confirmed_by_id": row.confirmed_by_id,
         "confirmed_on_behalf_of_id": row.confirmed_on_behalf_of_id,

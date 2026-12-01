@@ -174,6 +174,9 @@ class TestRelationOrigin:
         assert describe(legacy)["acting"] == "unknown"
 
 
+# Serial: the refusal's audit row is committed on its own connection, and the
+# teardown of a test on another xdist worker deletes every audit row.
+@pytest.mark.serial
 class TestOnBehalfOfGuard:
     async def _audit(self, db: AsyncSession) -> list[SecurityAuditLog]:
         rows = await db.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "on_behalf_of_refused"))
@@ -182,6 +185,7 @@ class TestOnBehalfOfGuard:
     async def test_an_item_the_person_may_not_see_is_refused_and_not_named(self, db_session, cast):
         key, agent_session_id = await _key(db_session, cast.bot)
         secret_key, secret_subject = cast.secret.display_key, cast.secret.subject
+        bot_id, alex_id, secret_id = cast.bot.id, cast.alex.id, cast.secret.id
         with _through(cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
             await _relations.create(db_session, cast.a, cast.secret, "relates", actor=cast.bot)
         assert refused.value.code == "on_behalf_of_not_permitted"
@@ -192,12 +196,12 @@ class TestOnBehalfOfGuard:
         count = await db_session.scalar(select(func.count()).select_from(IssueRelation))
         assert count == 0
         [row] = await self._audit(db_session)
-        assert row.user_id == cast.bot.id
+        assert row.user_id == bot_id
         assert row.permission == "manage_issue_relations"
         assert row.details["reason"] == "on_behalf_of_not_permitted"
-        assert row.details["on_behalf_of"] == cast.alex.id
+        assert row.details["on_behalf_of"] == alex_id
         text = repr(row.details) + repr(row.resource_id) + repr(row.resource_type)
-        assert secret_key not in text and secret_subject not in text and str(cast.secret.id) not in text
+        assert secret_key not in text and secret_subject not in text and str(secret_id) not in text
 
     async def test_the_same_change_through_the_bot_s_own_permissions_alone_would_pass(self, db_session, cast):
         """Control for the test above: the bot may see and link the private issue itself."""
@@ -327,25 +331,54 @@ async def cross(db_session: AsyncSession, cast: Cast) -> CrossProject:
     return CrossProject(cast, persons, x)
 
 
+def _names(cross: CrossProject) -> dict:
+    """What a refusal must not name, read before the refusal's rollback expires the rows."""
+    return {
+        "bot": cross.cast.bot.id,
+        "projects": {cross.cast.world.home.id, cross.x.project_id},
+        "items": [(str(i.id), i.display_key, i.subject) for i in (cross.cast.a, cross.x)],
+    }
+
+
+async def _refusal_names_nothing(db: AsyncSession, names: dict) -> None:
+    """One audit row: the bot, the reason, the project refused in; no item named anywhere in it."""
+    [row] = (
+        await db.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "on_behalf_of_refused"))
+    ).scalars()
+    assert (row.user_id, row.details["reason"], row.permission) == (
+        names["bot"],
+        "on_behalf_of_not_permitted",
+        "manage_issue_relations",
+    )
+    assert row.project_id in names["projects"]
+    assert row.resource_id is None and row.resource_type is None
+    text = repr(row.details)
+    for item_id, key, subject in names["items"]:
+        assert item_id not in text and key not in text and subject not in text
+
+
 async def _bot_for(db: AsyncSession, cross: CrossProject, person: str) -> tuple[ApiKey, int]:
     cross.cast.bot.works_for_id = cross.persons[person].id
     await db.commit()
     return await _key(db, cross.cast.bot)
 
 
+# Serial: the refusal's audit row is committed on its own connection, and the
+# teardown of a test on another xdist worker deletes every audit row.
+@pytest.mark.serial
 class TestCrossProjectOnBehalfOf:
     """The person a service account works for needs the permission in the project of each item."""
 
     @pytest.mark.parametrize("person", ["source", "target"])
     async def test_a_relation_is_refused_unless_the_person_may_link_in_both_projects(self, db_session, cross, person):
         key, agent_session_id = await _bot_for(db_session, cross, person)
-        subject = cross.x.subject
+        names = _names(cross)
         with _through(cross.cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
             await _relations.create(db_session, cross.cast.a, cross.x, "relates", actor=cross.cast.bot)
         assert refused.value.code == "on_behalf_of_not_permitted"
-        assert subject not in refused.value.message
         await db_session.rollback()
         assert await db_session.scalar(select(func.count()).select_from(IssueRelation)) == 0
+        await _refusal_names_nothing(db_session, names)
 
     @pytest.mark.parametrize("person", ["source", "target"])
     async def test_a_cross_project_suggestion_is_refused_unless_the_person_may_link_in_both(
@@ -354,11 +387,12 @@ class TestCrossProjectOnBehalfOf:
         suggestion = await _suggest(db_session, cross.cast, cross.cast.a, cross.x)
         suggestion_id = suggestion.id
         key, agent_session_id = await _bot_for(db_session, cross, person)
-        subject = cross.x.subject
+        names = _names(cross)
         with _through(cross.cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
             await decide(db_session, cross.cast.bot, "accept", ("issue", cross.cast.a.id), ("issue", cross.x.id))
-        assert subject not in refused.value.message
+        assert refused.value.code == "on_behalf_of_not_permitted"
         await db_session.rollback()
+        await _refusal_names_nothing(db_session, names)
         assert await db_session.scalar(select(func.count()).select_from(IssueRelation)) == 0
         stored = await db_session.get(EntitySuggestion, suggestion_id)
         assert stored is not None and stored.status == "suggested"

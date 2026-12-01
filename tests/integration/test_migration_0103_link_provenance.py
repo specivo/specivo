@@ -54,7 +54,11 @@ _COLUMNS = (
     "confirmed_via_api_key_id",
     "confirmed_on_behalf_of_id",
     "confirmed_at",
+    "confirmed_channel_unknown",
 )
+
+
+_FLAGS = ("created_autonomous", "confirmed_channel_unknown")
 
 
 def _revisions() -> tuple[str, str]:
@@ -319,8 +323,9 @@ async def _snapshot(s: Seed) -> dict:
 
 
 def _expected(s: Seed) -> dict[str, dict]:
-    blank = dict.fromkeys(_COLUMNS) | {"created_autonomous": False}
-    confirmed = {"confirmed_by_id": s["person"], "confirmed_at": _DECIDED}
+    blank = dict.fromkeys(_COLUMNS) | {"created_autonomous": False, "confirmed_channel_unknown": False}
+    # Who accepted is known; whether in a browser or through MCP is not.
+    confirmed = {"confirmed_by_id": s["person"], "confirmed_at": _DECIDED, "confirmed_channel_unknown": True}
     return {
         "text_link": blank | {"origin": "text"},
         "typed_accepted": blank | {"origin": "similarity", "origin_detail": "mpv-e5"} | confirmed,
@@ -357,7 +362,11 @@ async def _rerun_backfill(batch: int, *, from_scratch: bool, s: Seed) -> None:
                 for table in _TABLES:
                     await conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN origin DROP NOT NULL"))
                     await conn.execute(text(f"ALTER TABLE {table} DROP CONSTRAINT ck_{table}_origin"))
-                resets = ", ".join(f"{c} = NULL" for c in _COLUMNS if c != "created_autonomous")
+                resets = (
+                    ", ".join(f"{c} = NULL" for c in _COLUMNS if c not in _FLAGS)
+                    + ", "
+                    + ", ".join(f"{c} = false" for c in _FLAGS)
+                )
                 await conn.execute(
                     text(f"UPDATE entity_links SET {resets} WHERE source_project_id = :p"), {"p": s["project"]}
                 )

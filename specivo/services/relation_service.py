@@ -207,9 +207,14 @@ class RelationService:
         provenance: Stamp | None,
         confirmed: ConfirmationStamp | None,
     ) -> dict[str, Any]:
-        """The provenance columns of a new relation; refuses an agent whose person could not make it."""
+        """The provenance columns of a new relation.
+
+        Refuses an agent whose person could not make it: that person needs
+        ``manage_issue_relations`` in the project of each issue.
+        """
         if actor is not None:
-            # The person a service account works for must be able to link in the project of each issue.
+            # The person a service account works for must be able to link in the project of each
+            # issue; the actor's own permission is the caller's check (the path issue's project).
             for project_id in sorted({issue_from.project_id, issue_to.project_id}):
                 await acting_principal.require(
                     session,
@@ -217,6 +222,7 @@ class RelationService:
                     Permission.MANAGE_ISSUE_RELATIONS,
                     project_id,
                     [_item(issue_from.id), _item(issue_to.id)],
+                    check_actor=False,
                 )
         if provenance is None:
             provenance = stamp(actor) if actor is not None else Stamp(origin=ORIGIN_UNKNOWN)

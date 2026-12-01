@@ -195,14 +195,17 @@ async def require(
     permission: Permission | str,
     project_id: int,
     items: Iterable[Item],
+    *,
+    check_actor: bool = True,
 ) -> None:
     """Refuse a write the person an agent acts for could not make themselves.
 
     A no-op unless *actor* is the current principal's actor and acts for
     somebody else (a service account working for a person). Then the actor
     and the person must both hold *permission* in *project_id* and see every
-    item, and the person must be active. A refusal is audited with the
-    permission and the person, never with the items.
+    item, and the person must be active (*check_actor* False: the caller
+    already checked the actor by its own rule, which may differ). A refusal
+    is audited with the permission and the person, never with the items.
     """
     principal = principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
@@ -214,7 +217,7 @@ async def require(
     if person is None or person.status != "active" or person.is_anonymous:
         await _refuse(session, actor, principal, permission, project_id, CODE_INACTIVE)
     wanted = list(items)
-    for user in (actor, person):
+    for user in (actor, person) if check_actor else (person,):
         if not await check_permission(user, project_id, permission, session) or not await _sees_all(
             session, user, wanted
         ):
@@ -238,20 +241,50 @@ async def _refuse(
     code: str,
 ) -> NoReturn:
     from specivo.core.i18n import gettext as _
-    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
-    await SecurityAuditService().log_event(
-        session,
-        AuditEvent.ON_BEHALF_OF_REFUSED,
-        user_id=actor.id,
-        project_id=project_id,
-        permission=str(permission),
-        details={"reason": code, "on_behalf_of": principal.on_behalf_of_id, "api_key_id": principal.api_key_id},
-    )
-    # Committed before the refusal, or the caller's rollback would discard the
-    # row (ADR 0004, section 18). The guard runs before the write it protects,
-    # so nothing of that write is pending here.
-    await session.commit()
+    await _audit_refusal(session, actor, principal, permission, project_id, code)
     if code == CODE_INACTIVE:
         raise OnBehalfOfError(code, _("The person this agent works for is not active."))
     raise OnBehalfOfError(code, _("The person this agent works for may not make this change."))
+
+
+async def _audit_refusal(
+    session: AsyncSession,
+    actor: User,
+    principal: ActingPrincipal,
+    permission: Permission | str,
+    project_id: int,
+    code: str,
+) -> None:
+    """Write the refusal's audit row in a session of its own, committed at once.
+
+    The caller's transaction is rolled back with the refusal, and must never be
+    committed half-way here, so the row goes through its own connection on the
+    caller's engine. A failing audit write is logged; the refusal stands.
+    """
+    import logging
+
+    from sqlalchemy.ext.asyncio import AsyncConnection
+    from sqlalchemy.ext.asyncio import AsyncSession as _Session
+
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    bind = session.bind
+    engine = bind.engine if isinstance(bind, AsyncConnection) else bind
+    try:
+        async with _Session(engine) as audit:
+            await SecurityAuditService().log_event(
+                audit,
+                AuditEvent.ON_BEHALF_OF_REFUSED,
+                user_id=actor.id,
+                project_id=project_id,
+                permission=str(permission),
+                details={
+                    "reason": code,
+                    "on_behalf_of": principal.on_behalf_of_id,
+                    "api_key_id": principal.api_key_id,
+                },
+            )
+            await audit.commit()
+    except Exception:  # an audit write never breaks the action it records
+        logging.getLogger(__name__).warning("Could not audit an on-behalf-of refusal", exc_info=True)

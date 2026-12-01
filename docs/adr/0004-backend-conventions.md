@@ -585,7 +585,7 @@ through, the person acted for (`created_on_behalf_of_id`, a snapshot) or `create
 the API key scope is (`authenticate_request`, the MCP tool session helper), reset with it, and bound explicitly by
 Celery tasks (`for_user`, `autonomous`). No request parameter sets origin or "on behalf of". A write path that
 stamps provenance calls `acting_principal.require` so a service account never does what the person it works for
-could not (403 `on_behalf_of_not_permitted` / `on_behalf_of_inactive`, audited as `on_behalf_of_refused`).
+could not (403 `on_behalf_of_not_permitted` / `on_behalf_of_inactive`, audited as `on_behalf_of_refused` in a session of its own), and the person needs the permission in the project of every item: a relation or an accepted suggestion between two projects needs it in both for that person, while the actor's own rule stays as before (create: the path issue's project; accept: both; delete: either).
 `journals.on_behalf_of_id` and `api_key_id` are filled from the same principal. `confirmation` and "on behalf of /
 autonomous / unknown" are derived, never stored. Text links are rebuilt as a diff, so a kept link keeps its row
 and `created_at`.

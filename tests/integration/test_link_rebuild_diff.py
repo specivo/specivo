@@ -88,6 +88,20 @@ async def test_an_unresolved_link_keeps_its_row_when_the_target_appears(db_sessi
     assert list((await _rows(db_session, source)).values()) == [(link_id, _at, "text", tides.id)]
 
 
+async def test_a_kept_link_follows_its_source_to_another_project(db_session, world):
+    target = await issue(db_session, world, world.home, "Target")
+    source = await issue(db_session, world, world.home, "Source", f"See {target.display_key}.")
+    await rebuild(db_session, source)
+    [(link_id, _at, _origin, _page)] = (await _rows(db_session, source)).values()
+
+    source.project_id = world.hidden.id  # what a move does to the column the rebuild reads
+    await db_session.commit()
+    await rebuild(db_session, source)
+    link = await db_session.get(EntityLink, link_id)
+    assert link is not None
+    assert link.source_project_id == world.hidden.id
+
+
 async def test_typed_links_survive_a_rebuild(db_session, world):
     handbook = await page(db_session, world, world.home, "Handbook")
     source = await issue(db_session, world, world.home, "Source", "Nothing linked yet.")
