@@ -1,7 +1,8 @@
 """Meeting links: a meeting attached to an issue or a wiki page.
 
-Attaching needs ``manage_meetings`` in the meeting's project (the router
-checks it) and, in the target's project, the right to change the target:
+Attaching and detaching need ``manage_meetings`` in the meeting's project
+(the router checks it) and, in the target's project, the right to change
+the target (one check for both, ``MeetingLinkService._authorize``):
 ``edit_issues`` for an issue, ``manage_wiki`` for a page. A target the actor
 may not see answers 404 exactly like one that does not exist; a visible
 target they may not change answers 403. An agent acting for a person is
@@ -74,13 +75,8 @@ class MeetingLinkService:
             raise _target_not_found() from exc
         if kind not in (ISSUE, WIKI_PAGE):
             raise _target_not_found()
-        project_id = await _target_project(session, kind, int(target_id))
-        permission = Permission.EDIT_ISSUES if kind == ISSUE else Permission.MANAGE_WIKI
-        if not await check_module_permission(session, actor, project_id, permission):
-            raise PermissionDeniedError(_("You may not change the item you are attaching the meeting to"))
         item = (kind, int(target_id))
-        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        await guard(session, actor, permission, project_id, items=[item])
+        await self._authorize(session, meeting, item, actor)
         link = MeetingLink(
             meeting_id=meeting.id,
             target_issue_id=item[1] if kind == ISSUE else None,
@@ -104,7 +100,7 @@ class MeetingLinkService:
         visible = await self._visible(session, actor, [item])
         if item not in visible:
             raise NotFoundError(_("Link not found"))
-        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await self._authorize(session, meeting, item, actor)
         await session.delete(link)
         await session.flush()
 
@@ -144,6 +140,24 @@ class MeetingLinkService:
             if ids:
                 nodes.update(await item_type(kind).describe(session, ids))
         return nodes
+
+    @staticmethod
+    async def _authorize(session: AsyncSession, meeting: Meeting, item: tuple[str, int], actor: User) -> None:
+        """The one check of attaching and detaching: the right to change the target, and the agent guard.
+
+        The caller has checked ``manage_meetings`` on the meeting and that the
+        actor sees the target. Here: ``edit_issues`` (an issue) or
+        ``manage_wiki`` (a page) in the target's project, else 403; then
+        ``meeting_access.guard`` for the meeting's project and the meeting,
+        and for the target's project and the target.
+        """
+        kind, target_id = item
+        project_id = await _target_project(session, kind, target_id)
+        permission = Permission.EDIT_ISSUES if kind == ISSUE else Permission.MANAGE_WIKI
+        if not await check_module_permission(session, actor, project_id, permission):
+            raise PermissionDeniedError(_("You may not change the item the meeting is attached to"))
+        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await guard(session, actor, permission, project_id, items=[item])
 
     @staticmethod
     def _item(link: MeetingLink) -> tuple[str, int]:

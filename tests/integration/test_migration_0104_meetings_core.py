@@ -77,6 +77,7 @@ async def _cleanup() -> None:
         await _execute("DELETE FROM projects WHERE key = :key", key=key)
     for name in _ROLES:
         await _execute("DELETE FROM roles WHERE name = :name", name=name)
+    await _execute("DELETE FROM users WHERE login = 'mig0104_reader'")
 
 
 async def _seed() -> None:
@@ -166,9 +167,19 @@ async def test_upgrade_grants_and_enables_and_the_downgrade_removes_everything()
             "INSERT INTO meetings (project_id, number, title, starts_at, lock_version)"
             " SELECT id, 1, 'Kick-off', now(), 1 FROM projects WHERE key = 'MGA'"
         )
+        await _execute(
+            "INSERT INTO users (login, email, display_name, status, is_admin)"
+            " VALUES ('mig0104_reader', 'reader@example.com', 'Reader', 'active', false)"
+        )
+        await _execute(
+            "INSERT INTO notifications (user_id, kind, reason, project_id, meeting_id, group_key)"
+            " SELECT u.id, 'meeting', 'participant', m.project_id, m.id, 'meeting:meeting:' || m.id"
+            " FROM users u, meetings m WHERE u.login = 'mig0104_reader'"
+        )
 
         _alembic("downgrade", down)
         assert await _tables() == set()
+        assert (await _execute("SELECT count(*) FROM notifications WHERE kind = 'meeting'"))[0][0] == 0
         assert not await _column("projects", "meeting_sequence")
         assert not await _column("notifications", "meeting_id")
         assert await _modules() == set()

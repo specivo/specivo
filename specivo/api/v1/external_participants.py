@@ -3,7 +3,9 @@
 Under ``/projects/{key}/external-participants/``. Part of the meetings
 module: with it off, or without ``view_meetings``, every route answers 404.
 Listing needs ``view_meetings``; creating, editing and deleting need
-``manage_meetings`` (403 otherwise).
+``manage_meetings`` (403 otherwise). People who appear only in meetings the
+caller may not open are left out of lists and reads, and cannot be changed
+or deleted by them (404); see ``external_participant_service``.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ async def list_external_participants(
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[ExternalParticipantOut]:
     project = await _project(db, project_key, current_user, Permission.VIEW_MEETINGS, request)
-    rows, total = await _service.list_for_project(db, project.id, q, offset, limit)
+    rows, total = await _service.list_for_project(db, project.id, current_user, q, offset, limit)
     items = [ExternalParticipantOut.model_validate(row) for row in rows]
     return PaginatedResponse[ExternalParticipantOut](total_count=total, offset=offset, limit=limit, items=items)
 
@@ -68,6 +70,18 @@ async def create_external_participant(
     return ExternalParticipantOut.model_validate(row)
 
 
+@router.get(f"{_BASE}/{{participant_id}}/", response_model=ExternalParticipantOut)
+async def get_external_participant(
+    project_key: str,
+    participant_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> ExternalParticipantOut:
+    project = await _project(db, project_key, current_user, Permission.VIEW_MEETINGS, request)
+    return ExternalParticipantOut.model_validate(await _service.get(db, project.id, participant_id, current_user))
+
+
 @router.patch(f"{_BASE}/{{participant_id}}/", response_model=ExternalParticipantOut)
 async def update_external_participant(
     project_key: str,
@@ -78,7 +92,7 @@ async def update_external_participant(
     db: AsyncSession = DB_SESSION,
 ) -> ExternalParticipantOut:
     project = await _project(db, project_key, current_user, Permission.MANAGE_MEETINGS, request)
-    row = await _service.get(db, project.id, participant_id)
+    row = await _service.get(db, project.id, participant_id, current_user, to_change=True)
     row = await _service.update(db, row, data)
     return ExternalParticipantOut.model_validate(row)
 
@@ -92,6 +106,6 @@ async def delete_external_participant(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     project = await _project(db, project_key, current_user, Permission.MANAGE_MEETINGS, request)
-    row = await _service.get(db, project.id, participant_id)
+    row = await _service.get(db, project.id, participant_id, current_user, to_change=True)
     await _service.delete(db, row)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

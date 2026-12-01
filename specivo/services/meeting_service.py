@@ -29,6 +29,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -49,7 +50,7 @@ from specivo.schemas.meeting import (
     TranscriptStatus,
 )
 from specivo.services import acting_principal, domain_events, meeting_participants
-from specivo.services.meeting_access import guard, meeting_not_found
+from specivo.services.meeting_access import guard, meeting_not_found, person_sees
 from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -125,6 +126,25 @@ def _principal_details(actor: User) -> dict[str, Any]:
     return {}
 
 
+async def _lock(session: AsyncSession, meeting: Meeting) -> None:
+    """Take the meeting's row lock (writers queue on it); a meeting deleted meanwhile is not found."""
+    try:
+        await session.refresh(meeting, with_for_update=True)
+    except InvalidRequestError as exc:
+        raise meeting_not_found() from exc
+
+
+async def _may_list_user(session: AsyncSession, reader: User, user_id: int) -> bool:
+    """Whether *reader* may be told who *user_id* is (filtering by someone shown as "Someone" would name them)."""
+    from specivo.services.permission_service import visible_users_clause
+
+    stmt = select(User.id).where(User.id == user_id)
+    clause = await visible_users_clause(session, reader)
+    if clause is not None:
+        stmt = stmt.where(clause)
+    return await session.scalar(stmt) is not None
+
+
 class MeetingService:
     """See the module docstring."""
 
@@ -161,6 +181,8 @@ class MeetingService:
         if filters.status is not None:
             stmt = stmt.where(Meeting.status == filters.status)
         if filters.participant_id is not None:
+            if not await _may_list_user(session, reader, filters.participant_id):
+                return [], 0
             stmt = stmt.where(
                 select(MeetingParticipant.id)
                 .where(
@@ -257,6 +279,7 @@ class MeetingService:
         session.add(meeting)
         await session.flush()
         await meeting_participants.replace(session, meeting, wanted, actor)
+        await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, AuditEvent.MEETING_CREATED, meeting, actor)
         await domain_events.meeting_created(session, meeting, actor)
         return meeting
@@ -264,7 +287,7 @@ class MeetingService:
     async def update(self, session: AsyncSession, meeting: Meeting, data: MeetingUpdate, actor: User) -> Meeting:
         """Apply the fields *data* sets; 409 for a stale ``lock_version``, 422 for an end before the start."""
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        await session.refresh(meeting, with_for_update=True)
+        await _lock(session, meeting)
         if data.lock_version != meeting.lock_version:
             raise ConflictError(_("The meeting was changed by someone else; reload it and try again"))
         sent = await self._requested(session, meeting, data, actor)
@@ -279,6 +302,7 @@ class MeetingService:
         except StaleDataError as exc:
             raise ConflictError(_("The meeting was changed by someone else; reload it and try again")) from exc
         await session.refresh(meeting)
+        await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, AuditEvent.MEETING_UPDATED, meeting, actor, changed)
         await domain_events.meeting_updated(session, meeting, actor, changed, readers_before)
         return meeting
@@ -286,13 +310,22 @@ class MeetingService:
     async def replace_participants(
         self, session: AsyncSession, meeting: Meeting, entries: list[ParticipantIn], actor: User
     ) -> Meeting:
-        """Make *entries* the meeting's participants; the people added are notified."""
+        """Make *entries* the meeting's participants under the row lock; the people added are notified.
+
+        A change moves the meeting's ``lock_version``.
+        """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await _lock(session, meeting)
         wanted = await meeting_participants.resolve(session, meeting.project_id, entries, actor)
         readers_before = await reader_ids(session, meeting)
         result = await meeting_participants.replace(session, meeting, wanted, actor)
         if not result.changed:
             return meeting
+        # Touch the meeting: its lock_version moves, so an editor holding the old one reloads.
+        meeting.updated_at = func.now()
+        await session.flush()
+        await session.refresh(meeting)
+        await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, AuditEvent.MEETING_UPDATED, meeting, actor, ["participants"])
         await domain_events.meeting_updated(
             session, meeting, actor, ["participants"], readers_before, added_user_ids=result.added_user_ids

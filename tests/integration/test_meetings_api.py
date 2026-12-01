@@ -562,3 +562,151 @@ async def test_delete_cascades(client: AsyncClient, world: World, db_session: As
     for model in (MeetingParticipant, MeetingLink):
         assert await db_session.scalar(select(func.count()).select_from(model)) == 0
     assert await db_session.scalar(select(func.count()).select_from(Meeting).where(Meeting.id == created["id"])) == 0
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: detaching, external participants, agents after the write
+# ---------------------------------------------------------------------------
+
+
+async def _wiki_page(db_session: AsyncSession, world: World, title: str) -> str:
+    from specivo.services.wiki_service import WikiService
+
+    page, _content = await WikiService().create_page(
+        db_session, world.project.id, title, "Notes", world.user("manager")
+    )
+    await db_session.commit()
+    return f"wiki:{world.project.key}/{page.slug}"
+
+
+async def test_detaching_needs_the_same_rights_as_attaching(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    issue = await add_issue(db_session, world, "Shared")
+    page_ref = await _wiki_page(db_session, world, "Meeting notes page")
+    created = await create_meeting(client, world)
+    url = f"{world.base}{created['number']}/links/"
+    for target in (f"{world.project.key}-{issue.sequence_number}", page_ref):
+        resp = await call(client, world, "author", "POST", url, json={"target": target})
+        assert resp.status_code == 201, resp.text
+        # Attaching needs the right to change the target too.
+        refused = await call(client, world, "meeting_only", "POST", url, json={"target": target})
+        assert refused.status_code == 403
+    links = (await call(client, world, "meeting_only", "GET", url)).json()
+    assert len(links) == 2
+    for link in links:
+        for who, code in (
+            ("meeting_only", "permission_denied"),
+            ("agent_for_meeting_only", "on_behalf_of_not_permitted"),
+        ):
+            resp = await call(client, world, who, "DELETE", f"{url}{link['id']}/")
+            assert resp.status_code == 403, (who, link["target_type"], resp.text)
+            assert resp.json()["errors"][0]["code"] == code
+    assert await db_session.scalar(select(func.count()).select_from(MeetingLink)) == 2
+
+
+async def test_external_participant_of_a_restricted_meeting_is_hidden_and_locked(
+    client: AsyncClient, world: World
+) -> None:
+    hidden_name, open_name = "Hidden Counsel", "Open Guest"
+    await create_meeting(
+        client,
+        world,
+        title=SECRET,
+        visibility="participants",
+        participants=[{"user_id": world.user("participant").id}, {"external_name": hidden_name}],
+    )
+    await create_meeting(client, world, participants=[{"external_name": open_name}])
+    ext = f"/api/v1/projects/{world.project.key}/external-participants/"
+    as_participant = await call(client, world, "participant", "GET", ext)
+    hidden = next(p for p in as_participant.json()["items"] if p["name"] == hidden_name)
+    unused = (await call(client, world, "author", "POST", ext, json={"name": "Unused Person"})).json()
+
+    for params in ({}, {"q": "counsel"}):
+        listed = await call(client, world, "member", "GET", ext, params=params)
+        assert listed.status_code == 200
+        assert hidden_name not in listed.text
+    member_list = (await call(client, world, "member", "GET", ext)).json()
+    assert member_list["total_count"] == 2  # the open guest and the unused person
+    detail = await call(client, world, "member", "GET", f"{ext}{hidden['id']}/")
+    assert detail.status_code == 404 and hidden_name not in detail.text
+    assert hidden_name in (await call(client, world, "participant", "GET", ext, params={"q": "counsel"})).text
+    assert (await call(client, world, "participant", "GET", f"{ext}{hidden['id']}/")).status_code == 200
+
+    # The manager may manage meetings but cannot open the restricted one: 404 for changing the person.
+    for method, body in (("PATCH", {"organisation": "Renamed Ltd"}), ("DELETE", None)):
+        resp = await call(client, world, "manager", method, f"{ext}{hidden['id']}/", json=body)
+        assert resp.status_code == 404 and hidden_name not in resp.text
+    ok = await call(client, world, "manager", "PATCH", f"{ext}{unused['id']}/", json={"organisation": "Acme"})
+    assert ok.status_code == 200 and ok.json()["organisation"] == "Acme"
+    # Naming the hidden person by id in a meeting is refused like an unknown one.
+    resp = await call(
+        client,
+        world,
+        "manager",
+        "POST",
+        world.base,
+        json={"title": OPEN, "starts_at": "2026-12-03", "participants": [{"external_participant_id": hidden["id"]}]},
+    )
+    assert resp.status_code == 422 and hidden_name not in resp.text
+
+
+async def test_agent_cannot_leave_its_person_unable_to_open_the_meeting(client: AsyncClient, world: World) -> None:
+    author = world.user("author")
+    # Create a restricted meeting without the person: the account (author of it) could open it, the person not.
+    resp = await call(
+        client,
+        world,
+        "agent_for_deleter",
+        "POST",
+        world.base,
+        json={"title": SECRET, "starts_at": "2026-12-03", "visibility": "participants"},
+    )
+    assert resp.status_code == 403 and resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    listed = await call(client, world, "admin", "GET", world.base)
+    assert SECRET not in listed.text
+
+    agent_id = world.user("agent_for_deleter").id
+    created = await create_meeting(
+        client, world, participants=[{"user_id": world.user("deleter").id}, {"user_id": agent_id}]
+    )
+    url = f"{world.base}{created['number']}/"
+    resp = await call(
+        client,
+        world,
+        "agent_for_deleter",
+        "PATCH",
+        url,
+        json={"lock_version": created["lock_version"], "visibility": "participants"},
+    )
+    assert resp.status_code == 200  # the person is a participant, so still a reader
+    resp = await call(
+        client,
+        world,
+        "agent_for_deleter",
+        "PUT",
+        f"{url}participants/",
+        json={"participants": [{"user_id": author.id}, {"user_id": agent_id}]},
+    )
+    # The account would still see it, the person it works for would not.
+    assert resp.status_code == 403 and resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    still = await call(client, world, "deleter", "GET", url)
+    assert still.status_code == 200
+
+
+async def test_replacing_participants_moves_the_lock_version(client: AsyncClient, world: World) -> None:
+    created = await create_meeting(client, world)
+    url = f"{world.base}{created['number']}/"
+    put = await call(
+        client,
+        world,
+        "author",
+        "PUT",
+        f"{url}participants/",
+        json={"participants": [{"user_id": world.user("member").id}]},
+    )
+    assert put.json()["lock_version"] > created["lock_version"]
+    stale = await call(
+        client, world, "author", "PATCH", url, json={"lock_version": created["lock_version"], "title": "X"}
+    )
+    assert stale.status_code == 409

@@ -33,6 +33,7 @@ from specivo.schemas.meeting import (
     ParticipantRole,
     ParticipantUserOut,
 )
+from specivo.services import acting_principal
 from specivo.services.external_participant_service import ExternalParticipantService
 from specivo.services.permission_service import visible_users_clause
 from specivo.services.provenance import stamp
@@ -87,13 +88,23 @@ async def _usable_users(session: AsyncSession, actor: User, ids: set[int]) -> se
     return set((await session.execute(stmt)).scalars())
 
 
+async def _viewers(session: AsyncSession, actor: User) -> list[User]:
+    """The actor, and the person an agent acts for: both must be able to list the people named."""
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return [actor]
+    person = await session.get(User, principal.on_behalf_of_id)
+    return [actor] if person is None else [actor, person]
+
+
 async def _check_ids(session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User) -> None:
     """422 unless every user id is a usable user and every external id one of the project's."""
     user_ids = {e.user_id for e in entries if e.user_id is not None}
-    if user_ids - await _usable_users(session, actor, user_ids):
-        raise _unknown("user")
+    for viewer in await _viewers(session, actor):
+        if user_ids - await _usable_users(session, viewer, user_ids):
+            raise _unknown("user")
     external_ids = [e.external_participant_id for e in entries if e.external_participant_id is not None]
-    if set(external_ids) - set(await _externals.by_ids(session, project_id, external_ids)):
+    if set(external_ids) - set(await _externals.by_ids(session, project_id, external_ids, actor)):
         raise _unknown("external")
 
 

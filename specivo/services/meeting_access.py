@@ -15,7 +15,8 @@ the same everywhere:
   person must hold the permission and see those items, and then also checks
   that the person may open the meeting itself. A service account that is a
   participant of a restricted meeting therefore still cannot change it for
-  someone who is not. Refusals are 403 ``on_behalf_of_not_permitted`` and
+  someone who is not, and after the write (:func:`person_sees`) the
+  person must still be able to open the meeting. Refusals are 403 ``on_behalf_of_not_permitted`` and
   audited without naming the meeting or any item.
 """
 
@@ -80,8 +81,20 @@ async def guard(
     this once more for that project, with its own permission.
     """
     await acting_principal.require(session, actor, permission, project_id, list(items))
+    if meeting is not None:
+        await person_sees(session, actor, permission, meeting)
+
+
+async def person_sees(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:
+    """Refuse unless the person an agent acts for may open *meeting*; a no-op for anyone else.
+
+    Called before a write (the person must see what is changed) and again
+    after it (a write must not leave the person unable to open the meeting:
+    a restricted meeting without them, or one made restricted). A refusal
+    after the write raises, and the request's transaction is rolled back.
+    """
     principal = acting_principal.principal_for(actor.id)
-    if meeting is None or principal is None or not principal.acts_for_someone_else:
+    if principal is None or not principal.acts_for_someone_else:
         return
     from specivo.models.user import User as UserModel
     from specivo.services.meeting_visibility import is_visible
@@ -90,7 +103,7 @@ async def guard(
     if person is not None and await is_visible(session, meeting, person):
         return
     await acting_principal.audit_refusal(
-        session, actor, principal, permission, project_id, acting_principal.CODE_NOT_PERMITTED
+        session, actor, principal, permission, meeting.project_id, acting_principal.CODE_NOT_PERMITTED
     )
     raise acting_principal.OnBehalfOfError(
         acting_principal.CODE_NOT_PERMITTED, _("The person this agent works for may not make this change.")

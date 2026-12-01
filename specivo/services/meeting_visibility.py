@@ -29,6 +29,7 @@ from collections.abc import Iterable
 
 from sqlalchemy import and_, exists, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.meeting import MODULE_MEETINGS, VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
@@ -75,11 +76,9 @@ async def meeting_project_ids(session: AsyncSession, user: User) -> set[int]:
 
 
 def _participant_clause(user_id: int) -> ColumnElement[bool]:
-    return exists(
-        select(MeetingParticipant.id).where(
-            MeetingParticipant.meeting_id == Meeting.id, MeetingParticipant.user_id == user_id
-        )
-    )
+    # An alias, so the clause stays correlated to ``meetings`` inside queries over participants.
+    mine = aliased(MeetingParticipant)
+    return exists(select(mine.id).where(mine.meeting_id == Meeting.id, mine.user_id == user_id))
 
 
 async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnElement[bool]:

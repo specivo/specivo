@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping, Sequence
 
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,7 +65,9 @@ async def _recipients(
     session: AsyncSession, candidates: Collection[int], readers: Collection[int], actor_id: int | None
 ) -> list[User]:
     wanted = sorted(uid for uid in candidates if uid in readers and uid != actor_id)
-    return [u for uid in wanted if (u := await session.get(User, uid)) is not None]
+    if not wanted:
+        return []
+    return list((await session.execute(select(User).where(User.id.in_(wanted)).order_by(User.id))).scalars())
 
 
 async def _notify(

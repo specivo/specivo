@@ -13,6 +13,8 @@
 - ``agent``: a service account with Editor in ``<P>``, working for
   ``member``; ``agent_for_author``: one working for ``author``;
   ``agent_for_deleter``: one with Deleter working for ``deleter``;
+  ``meeting_only`` (views issues and the wiki, manages meetings, edits
+  neither) and ``agent_for_meeting_only`` (Editor) working for them;
 - an API key per person (``world.keys[login]``).
 
 Meetings are created by the tests through REST, so numbering, participants
@@ -99,10 +101,23 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
         "deleter": await _role(db, f"{prefix} Deleter", [*EDITOR, "delete_meetings"]),
         "manager": await _role(db, f"{prefix} Manager", ["*"]),
         "issues_only": await _role(db, f"{prefix} Issues only", ["view_issues"]),
+        "meeting_only": await _role(
+            db, f"{prefix} Meeting only", ["view_issues", "view_wiki", "view_meetings", "manage_meetings"]
+        ),
     }
     low = prefix.lower()
     users: dict[str, User] = {}
-    for name in ("author", "participant", "member", "manager", "issues_only", "outsider", "scoped", "deleter"):
+    for name in (
+        "author",
+        "participant",
+        "member",
+        "manager",
+        "issues_only",
+        "outsider",
+        "scoped",
+        "deleter",
+        "meeting_only",
+    ):
         users[name] = UserFactory.build(login=f"{low}_{name}", display_name=f"{prefix} {name}", status="active")
     users["admin"] = AdminUserFactory.build(login=f"{low}_admin", display_name=f"{prefix} admin", status="active")
     db.add_all(users.values())
@@ -122,7 +137,13 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
         status="active",
         works_for_id=users["deleter"].id,
     )
-    db.add_all([users["agent"], users["agent_for_author"], users["agent_for_deleter"]])
+    users["agent_for_meeting_only"] = ServiceAccountFactory.build(
+        login=f"{low}_agent_meeting_only",
+        display_name=f"{prefix} agent for meeting only",
+        status="active",
+        works_for_id=users["meeting_only"].id,
+    )
+    db.add_all([users["agent"], users["agent_for_author"], users["agent_for_deleter"], users["agent_for_meeting_only"]])
     await db.flush()
 
     for name, role in (
@@ -136,6 +157,8 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
         ("agent", "editor"),
         ("agent_for_author", "editor"),
         ("agent_for_deleter", "deleter"),
+        ("meeting_only", "meeting_only"),
+        ("agent_for_meeting_only", "editor"),
     ):
         await join(db, users[name], project, roles[role])
     await join(db, users["scoped"], other, roles["editor"])
