@@ -710,3 +710,94 @@ async def test_replacing_participants_moves_the_lock_version(client: AsyncClient
         client, world, "author", "PATCH", url, json={"lock_version": created["lock_version"], "title": "X"}
     )
     assert stale.status_code == 409
+
+
+async def _hidden_guest(client: AsyncClient, world: World, db_session: AsyncSession, name: str) -> ExternalParticipant:
+    """A guest who takes part only in a restricted meeting of the author, the participant and the deleter's agent."""
+    await create_meeting(
+        client,
+        world,
+        title=SECRET,
+        visibility="participants",
+        participants=[
+            {"user_id": world.user("participant").id},
+            {"user_id": world.user("agent_for_deleter").id},
+            {"external_name": name},
+        ],
+    )
+    hidden = await db_session.scalar(select(ExternalParticipant).where(ExternalParticipant.name == name))
+    assert hidden is not None
+    hidden.organisation = "Confidential Partner Ltd"
+    await db_session.commit()
+    return hidden
+
+
+async def _uses(db_session: AsyncSession, external_id: int) -> int:
+    return int(
+        await db_session.scalar(
+            select(func.count())
+            .select_from(MeetingParticipant)
+            .where(MeetingParticipant.external_participant_id == external_id)
+        )
+        or 0
+    )
+
+
+async def test_naming_a_hidden_namesake_creates_a_separate_person_and_reveals_nothing(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    hidden = await _hidden_guest(client, world, db_session, "Somchai P.")
+
+    def shape(body: dict) -> dict:
+        [person] = body["participants"]
+        external = dict(person["external"])
+        external.pop("id"), external.pop("name")
+        return {"role": person["role"], "user": person["user"], "external": external}
+
+    named = await create_meeting(client, world, who="deleter", participants=[{"external_name": "somchai p."}])
+    fresh = await create_meeting(client, world, who="deleter", participants=[{"external_name": "Brand New Person"}])
+    got = named["participants"][0]["external"]
+    assert got["id"] != hidden.id
+    assert "Confidential Partner Ltd" not in str(named)
+    assert shape(named) == shape(fresh)
+    assert await _uses(db_session, hidden.id) == 1
+    # The directory endpoint does the same: no 409 for a name the caller cannot see.
+    ext = f"/api/v1/projects/{world.project.key}/external-participants/"
+    created = await call(client, world, "deleter", "POST", ext, json={"name": "Somchai P."})
+    assert created.status_code == 409  # the caller's own "somchai p." from above is visible to them
+    other = await call(client, world, "manager", "POST", ext, json={"name": "SOMCHAI P."})
+    assert other.status_code == 409  # the manager can open the deleter's project meeting too
+    # The author sees both namesakes and gets the oldest, the one of their restricted meeting.
+    again = await create_meeting(client, world, participants=[{"external_name": "Somchai P."}])
+    assert again["participants"][0]["external"]["id"] == hidden.id
+
+
+async def test_an_agent_cannot_name_by_id_a_guest_its_person_cannot_see(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    hidden = await _hidden_guest(client, world, db_session, "Hidden Adviser")
+    # The account itself can see the guest (it is in that meeting); the deleter it works for cannot.
+    assert (
+        await call(
+            client,
+            world,
+            "agent_for_deleter",
+            "GET",
+            f"/api/v1/projects/{world.project.key}/external-participants/{hidden.id}/",
+        )
+    ).status_code == 200
+
+    async def attempt(external_id: int) -> tuple[int, dict]:
+        resp = await call(
+            client,
+            world,
+            "agent_for_deleter",
+            "POST",
+            world.base,
+            json={"title": OPEN, "starts_at": "2026-12-03", "participants": [{"external_participant_id": external_id}]},
+        )
+        return resp.status_code, resp.json()["errors"][0]
+
+    assert await attempt(hidden.id) == await attempt(99999999)
+    assert (await attempt(hidden.id))[0] == 422
+    assert await _uses(db_session, hidden.id) == 1

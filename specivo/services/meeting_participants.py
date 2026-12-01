@@ -104,8 +104,9 @@ async def _check_ids(session: AsyncSession, project_id: int, entries: Sequence[P
         if user_ids - await _usable_users(session, viewer, user_ids):
             raise _unknown("user")
     external_ids = [e.external_participant_id for e in entries if e.external_participant_id is not None]
-    if set(external_ids) - set(await _externals.by_ids(session, project_id, external_ids, actor)):
-        raise _unknown("external")
+    for viewer in await _viewers(session, actor):
+        if set(external_ids) - set(await _externals.by_ids(session, project_id, external_ids, viewer)):
+            raise _unknown("external")
 
 
 async def _key_for(session: AsyncSession, project_id: int, entry: ParticipantIn, actor: User) -> PersonKey:
@@ -113,7 +114,8 @@ async def _key_for(session: AsyncSession, project_id: int, entry: ParticipantIn,
         return ("user", entry.user_id)
     if entry.external_participant_id is not None:
         return ("external", entry.external_participant_id)
-    row = await _externals.find_or_create(session, project_id, entry.external_name or "", actor)
+    viewers = await _viewers(session, actor)
+    row = await _externals.find_or_create(session, project_id, entry.external_name or "", actor, viewers)
     return ("external", row.id)
 
 

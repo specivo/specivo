@@ -159,10 +159,9 @@ def _create_people() -> None:
         sa.CheckConstraint("length(btrim(name)) > 0", name="ck_external_participants_name"),
     )
     op.create_index(
-        "uq_external_participants_project_name",
+        "ix_external_participants_project_name",
         "external_participants",
         ["project_id", sa.text("lower(name)")],
-        unique=True,
     )
     _provenance_indexes("external_participants")
 

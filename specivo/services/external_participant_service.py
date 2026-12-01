@@ -1,8 +1,12 @@
 """External participants: named people without an account, kept per project and reused by name.
 
-A name is unique in its project ignoring case (``uq_external_participants_
-project_name``), so "alex kim" on the next meeting finds the "Alex Kim" of the
-last one. They are records about people, never principals: nothing grants
+A name is matched ignoring case, so "alex kim" on the next meeting finds the
+"Alex Kim" of the last one, but only among the people the actor (and the
+person an agent acts for) may see. A namesake used only in meetings they
+cannot open is never reused: a separate person is created, so nothing tells
+them the other exists. Names are therefore unique among the people one
+reader sees, not in SQL; writes of a name are serialised with an advisory
+lock. They are records about people, never principals: nothing grants
 them access. Rows carry provenance (who created them, through which key, on
 whose behalf). The callers check permissions (``meeting_access``).
 
@@ -18,7 +22,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from sqlalchemy import exists, func, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -34,12 +37,22 @@ from specivo.services.provenance import stamp
 SEARCH_LIMIT_MAX = 100
 
 
-def _name_taken() -> AppError:
+def _normal(name: str) -> str:
+    return " ".join(name.split())
+
+
+async def _lock_name(session: AsyncSession, project_id: int, name: str) -> None:
+    """Serialise writes of one name in one project until the transaction ends (names are not unique in SQL)."""
+    key = f"external_participant:{project_id}:{name.lower()}"
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+
+def _name_taken(field: str = "name") -> AppError:
     return AppError(
         code="name_exists",
         message=_("An external participant with this name already exists in the project."),
         status_code=409,
-        field="name",
+        field=field,
     )
 
 
@@ -114,43 +127,53 @@ class ExternalParticipantService:
         )
         return {row.id: row for row in rows.scalars()}
 
-    async def find_by_name(self, session: AsyncSession, project_id: int, name: str) -> ExternalParticipant | None:
-        return await session.scalar(
-            select(ExternalParticipant).where(
-                ExternalParticipant.project_id == project_id,
-                func.lower(ExternalParticipant.name) == name.strip().lower(),
-            )
+    async def find_visible_by_name(
+        self,
+        session: AsyncSession,
+        project_id: int,
+        name: str,
+        viewers: Sequence[User],
+        *,
+        other_than: int | None = None,
+    ) -> ExternalParticipant | None:
+        """The project's person called *name* (any case) whom every one of *viewers* may see; the oldest first."""
+        stmt = select(ExternalParticipant).where(
+            ExternalParticipant.project_id == project_id,
+            func.lower(ExternalParticipant.name) == _normal(name).lower(),
         )
+        for viewer in viewers:
+            stmt = stmt.where(await visible_clause(session, viewer))
+        if other_than is not None:
+            stmt = stmt.where(ExternalParticipant.id != other_than)
+        return await session.scalar(stmt.order_by(ExternalParticipant.id).limit(1))
 
     async def find_or_create(
-        self, session: AsyncSession, project_id: int, name: str, actor: User
+        self, session: AsyncSession, project_id: int, name: str, actor: User, viewers: Sequence[User] = ()
     ) -> ExternalParticipant:
-        """The project's external participant called *name* (any case), created when there is none.
+        """The person called *name* (any case) whom the actor and *viewers* may see, created when there is none.
 
-        Two requests naming a new person at once both end with the same row:
-        the loser of the insert race reads the winner's.
+        A namesake they may not see (someone only in meetings they cannot
+        open) is never reused, changed or hinted at: a new person is created
+        beside them, exactly as for a name nobody has. Names are serialised
+        per project, so two requests naming a new person at once end with one.
         """
-        name = " ".join(name.split())
-        found = await self.find_by_name(session, project_id, name)
+        name = _normal(name)
+        await _lock_name(session, project_id, name)
+        found = await self.find_visible_by_name(session, project_id, name, viewers or (actor,))
         if found is not None:
             return found
-        try:
-            async with session.begin_nested():
-                row = ExternalParticipant(project_id=project_id, name=name, **stamp(actor).columns())
-                session.add(row)
-                await session.flush()
-            return row
-        except IntegrityError:
-            found = await self.find_by_name(session, project_id, name)
-            if found is None:
-                raise
-            return found
+        row = ExternalParticipant(project_id=project_id, name=name, **stamp(actor).columns())
+        session.add(row)
+        await session.flush()
+        return row
 
     async def create(
         self, session: AsyncSession, project_id: int, data: ExternalParticipantCreate, actor: User
     ) -> ExternalParticipant:
-        name = " ".join(data.name.split())
-        if await self.find_by_name(session, project_id, name) is not None:
+        """A new person; 409 ``name_exists`` only when the actor can already see one of that name."""
+        name = _normal(data.name)
+        await _lock_name(session, project_id, name)
+        if await self.find_visible_by_name(session, project_id, name, (actor,)) is not None:
             raise _name_taken()
         row = ExternalParticipant(
             project_id=project_id,
@@ -159,32 +182,25 @@ class ExternalParticipantService:
             organisation=data.organisation,
             **stamp(actor).columns(),
         )
-        try:
-            async with session.begin_nested():
-                session.add(row)
-                await session.flush()
-        except IntegrityError as exc:
-            raise _name_taken() from exc
+        session.add(row)
+        await session.flush()
         return row
 
     async def update(
-        self, session: AsyncSession, row: ExternalParticipant, data: ExternalParticipantUpdate
+        self, session: AsyncSession, row: ExternalParticipant, data: ExternalParticipantUpdate, actor: User
     ) -> ExternalParticipant:
+        """Change the person; a new name may not be one the actor can already see on someone else (409)."""
         fields = data.model_dump(exclude_unset=True)
         if "name" in fields:
-            name = " ".join(str(fields["name"]).split())
-            other = await self.find_by_name(session, row.project_id, name)
-            if other is not None and other.id != row.id:
+            name = _normal(str(fields["name"]))
+            await _lock_name(session, row.project_id, name)
+            if await self.find_visible_by_name(session, row.project_id, name, (actor,), other_than=row.id):
                 raise _name_taken()
             row.name = name
         for key in ("email", "organisation"):
             if key in fields:
                 setattr(row, key, fields[key])
-        try:
-            async with session.begin_nested():
-                await session.flush()
-        except IntegrityError as exc:
-            raise _name_taken() from exc
+        await session.flush()
         return row
 
     async def delete(self, session: AsyncSession, row: ExternalParticipant) -> None:

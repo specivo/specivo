@@ -23,8 +23,8 @@ Tables
     participant per row, with ``role`` ``organizer`` or ``attendee``. Rows
     stay when the user leaves the project; they grant nothing by themselves.
 ``external_participants``
-    Named people without an account, per project, unique by name ignoring
-    case. They never get access to anything.
+    Named people without an account, per project, matched by name ignoring
+    case among the people a reader may see. They never get access to anything.
 ``meeting_links``
     The meeting attached to an issue or a wiki page (exactly one target),
     once per target, with the provenance of whoever attached it.
@@ -181,7 +181,8 @@ class ExternalParticipant(Base, TimestampMixin, ProvenanceMixin):
     __tablename__ = "external_participants"
 
     __table_args__ = (
-        Index("uq_external_participants_project_name", "project_id", func.lower(text("name")), unique=True),
+        # Not unique: a namesake hidden from the writer gets a row of its own (external_participant_service).
+        Index("ix_external_participants_project_name", "project_id", func.lower(text("name"))),
         CheckConstraint("length(btrim(name)) > 0", name="ck_external_participants_name"),
         *provenance_table_args("external_participants"),
     )
