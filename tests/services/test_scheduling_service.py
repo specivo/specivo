@@ -204,7 +204,7 @@ class TestPlanAndApply:
         assert (jb.user_id, jb.notes, jc.notes) == (cast.alex.id, None, None)
         assert await schedule_reason(db_session, jb) == ("follows", None, a.display_key)
         assert await schedule_reason(db_session, jc) == ("follows", "2", b.display_key)
-        assert ja.notes == "Rescheduled, with 2 following issues."
+        assert ja.notes is None  # no count of followers some readers may not see
         assert await schedule_reason(db_session, ja) is None
         assert await date_details(db_session, jb) == {
             "start_date": ("2026-12-06", "2026-12-09"),

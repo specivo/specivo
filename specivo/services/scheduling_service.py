@@ -62,7 +62,6 @@ from specivo.services.permission_service import Permission, check_permission
 from specivo.services.scheduling_planner import (
     BECAUSE_FOLLOWS,
     BECAUSE_PARENT,
-    BECAUSE_REQUESTED,
     CODE_CYCLE,
     CODE_TOO_LARGE,
     MAX_MOVES,
@@ -84,6 +83,8 @@ logger = logging.getLogger(__name__)
 MAX_LOADED = 5000
 #: Rounds of "lock, reload, lock what is new" before ``apply`` gives up as ``plan_changed``.
 _LOCK_ROUNDS = 3
+#: SQLSTATE of a ``NOWAIT`` lock another transaction holds.
+_LOCK_NOT_AVAILABLE = "55P03"
 
 PRECEDES = "precedes"
 CODE_PLAN_CHANGED = "plan_changed"
@@ -168,7 +169,7 @@ class PlanChangedError(AppError):
     def __init__(self) -> None:
         super().__init__(
             code=CODE_PLAN_CHANGED,
-            message=_("The issues changed since this plan was made. Preview the change again."),
+            message=_("The issues changed while this change was being planned. Plan it again."),
             status_code=409,
         )
 
@@ -306,6 +307,8 @@ async def _lock(session: AsyncSession, ids: Iterable[int], *, wait: bool) -> Non
         async with session.begin_nested():
             await session.execute(stmt.with_for_update(nowait=True))
     except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+            raise
         raise PlanChangedError() from exc
 
 
@@ -602,14 +605,11 @@ class SchedulingService:
         from specivo.services.issue_service import IssueService
 
         issues = IssueService()
-        many = len(plan.moves) > 1
         async with session.begin_nested(), notification_writer.batched(session):
             for move in plan.moves:
                 issue = loaded.issues[move.issue_id]
                 data = IssueUpdate(start_date=move.new_start, due_date=move.new_due, lock_version=issue.lock_version)
-                _, journal = await issues.update_with_journal(
-                    session, issue, data, access.actor, notes=_note(move, plan, many)
-                )
+                _, journal = await issues.update_with_journal(session, issue, data, access.actor)
                 detail = _reason_detail(journal, move)
                 if detail is not None:
                     session.add(detail)
@@ -656,13 +656,6 @@ class SchedulingService:
             project_id=first.project_id if first is not None else None,
             details=details,
         )
-
-
-def _note(move: PlannedMove, plan: Plan, many: bool) -> str | None:
-    """The history note of the requested issue when others moved with it; a follower's reason is a detail."""
-    if move.because == BECAUSE_REQUESTED and many:
-        return f"Rescheduled, with {len(plan.moves) - 1} following issues."
-    return None
 
 
 def _reason_detail(journal: Journal | None, move: PlannedMove) -> JournalDetail | None:

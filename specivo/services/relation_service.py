@@ -174,6 +174,8 @@ class RelationService:
                     field="relation_type",
                 )
 
+        await self._lock_for_cascade(session, canonical_type, actor, from_id, to_id)
+
         # Step 6: persist, with who made it (and refused if an agent's person could not)
         relation = IssueRelation(
             issue_from_id=from_id,
@@ -202,6 +204,21 @@ class RelationService:
 
                 await SchedulingService().cascade_new_relation(session, actor, issue_from)
         return relation
+
+    @staticmethod
+    async def _lock_for_cascade(
+        session: AsyncSession, canonical_type: str, actor: User | None, from_id: int, to_id: int
+    ) -> None:
+        """Before a ``precedes`` that will cascade: lock both issues ``FOR UPDATE`` in id order.
+
+        The cascade locks what it moves in id order; taking these two first, in
+        the same order, keeps the relation's own key-share locks from
+        interleaving with another cascade's and deadlocking.
+        """
+        if canonical_type == "precedes" and actor is not None:
+            await session.execute(
+                select(Issue.id).where(Issue.id.in_([from_id, to_id])).order_by(Issue.id).with_for_update()
+            )
 
     @staticmethod
     async def _provenance(
