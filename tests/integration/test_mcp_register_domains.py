@@ -10,7 +10,6 @@ unknown-tool or internal error.
 
 from __future__ import annotations
 
-import pkgutil
 from typing import Any
 
 import pytest
@@ -52,8 +51,7 @@ CALLS: dict[str, tuple[str, dict[str, Any]]] = {
 
 
 def test_every_register_module_has_a_call() -> None:
-    modules = {info.name for info in pkgutil.iter_modules(register.__path__)}
-    assert set(CALLS) == modules
+    assert sorted(CALLS) == register.domain_modules()
 
 
 @pytest.mark.asyncio(loop_scope="function")
