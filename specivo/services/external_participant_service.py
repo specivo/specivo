@@ -43,7 +43,8 @@ def _normal(name: str) -> str:
 
 async def _lock_name(session: AsyncSession, project_id: int, name: str) -> None:
     """Serialise writes of one name in one project until the transaction ends (names are not unique in SQL)."""
-    key = f"external_participant:{project_id}:{name.lower()}"
+    # Folded with SQL lower(), the function the name match uses, so both agree on every name.
+    key = func.concat(f"external_participant:{project_id}:", func.lower(name))
     await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
 
