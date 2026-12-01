@@ -196,6 +196,13 @@ ATTACHMENT_DETAIL = "attachment"
 # value the sprint's id and the new value its name at the time.
 SPRINT_DETAIL = "sprint"
 SPRINT_EVENTS = ("started", "completed")
+# ``JournalDetail.property`` of a move a scheduling cascade made. ``prop_key`` is
+# why (one of :data:`SCHEDULE_REASONS`), the new value the display key of the
+# predecessor or parent it moved with, the old value the relation's delay in
+# days (None for no delay). Readers are shown that key only when they may see
+# the issue (``ActivityLookups.schedule_ref``); others read a generic line.
+SCHEDULE_DETAIL = "schedule"
+SCHEDULE_REASONS = ("follows", "parent")
 # ``JournalDetail.property`` values of a change to a field the issue page shows
 # (a standard field, the description, or a custom field). Files, relations,
 # sprint events and the recurring source are history only.
@@ -218,6 +225,7 @@ class JournalDetail(Base):
     - ``"relation"``   — issue relation added or removed
     - ``"recurring"``  — issue generated from a recurring pattern
     - ``"sprint"``     — the issue's sprint was started or completed (see :data:`SPRINT_DETAIL`)
+    - ``"schedule"``   — moved by a scheduling cascade (see :data:`SCHEDULE_DETAIL`)
 
     A ``cf_user`` / ``cf_version`` value that is not an id is the source's text
     for a record that was not imported, shown as stored.

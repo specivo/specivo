@@ -701,6 +701,17 @@ traps existing data:
   are reported as warnings) and recurring generation (the template was validated when the pattern was
   saved). Moving an issue and changing its tracker re-validate nothing.
 
+**Cascaded dates have one writer.** Moving issues because another issue's dates changed (successors
+along `precedes`, with their `delay`) is done only by `specivo.services.scheduling_service`: pure
+planning rules in `scheduling_planner` (durations kept, `push` or `shift`, parents through their
+leaves, a cycle guard over `precedes` plus parent and child, at most 500 moves), `plan` to preview and
+`apply` to write. `apply` locks the issues involved in id order, re-plans and refuses with 409
+`plan_changed` when the `plan_token` differs, and is all or nothing: an issue the actor, or the person
+an agent acts for, may not edit refuses the whole cascade (403 `cascade_blocked`, invisible issues only
+counted). Each move goes through `IssueService.update_with_journal`; notifications for the cascade are
+written once per recipient (`notification_writer.batched`). A plain issue update still changes one
+issue; a new `precedes` relation runs the cascade in `push` mode.
+
 **Writing to someone else.** Text addressed to another person (notifications, mail) is rendered for
 that person, never in the locale of the request that caused it. Wrap the rendering in
 `recipient_locale(user.language)` (`specivo.core.i18n`): their language if the instance offers it,

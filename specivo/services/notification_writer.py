@@ -60,8 +60,9 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -93,7 +94,7 @@ from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
 from specivo.services import notification_email
 from specivo.services.notification_email import EMAIL_ONLY_KEY
-from specivo.services.notification_preferences import agent_activity, email_delay, resolve_channels
+from specivo.services.notification_preferences import Channels, agent_activity, email_delay, resolve_channels
 from specivo.services.notification_store import UPSERT_MERGED_DATA, lock_user_groups
 
 if TYPE_CHECKING:
@@ -115,6 +116,9 @@ REASON_RANK: dict[str, int] = {
     )
 }
 _KIND_RANK: dict[str, int] = {kind: rank for rank, kind in enumerate(KINDS)}
+
+#: ``session.info`` key of the open :func:`batched` block: the update events it holds back.
+_BATCH_KEY = "notification_writer_batch"
 
 _ATTR = "attr"
 _STATUS = "status_id"
@@ -149,6 +153,8 @@ class RowSpec:
     changes: list[dict[str, Any]] = field(default_factory=list)
     email_due_at: datetime | None = None
     done: bool = False
+    #: Updates of a batch (:func:`batched`) this row stands for, when more than one.
+    cascade_issues: int | None = None
 
     @property
     def group_key(self) -> str:
@@ -220,8 +226,12 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
     """
     if event.kind not in ("created", "updated", "commented"):
         return
+    batch = session.info.get(_BATCH_KEY)
+    if batch is not None and event.kind == "updated":
+        batch.append(event)
+        return
     try:
-        await _write(session, event)
+        await _store(session, await _rows(session, event))
     except DBAPIError:
         raise
     except Exception:  # notifications never fail the change itself
@@ -230,62 +240,133 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
         )
 
 
-async def _write(session: AsyncSession, event: IssueEvent) -> None:
+@asynccontextmanager
+async def batched(session: AsyncSession) -> AsyncIterator[None]:
+    """Write one notification per recipient for all issue updates made inside the block.
+
+    For one actor changing many issues at once (a scheduling cascade): each
+    recipient gets the row of the first update they would hear about (the
+    strongest, when another is stronger), and that row's event records in
+    ``cascade_issues`` how many of the updates reached them (only issues they
+    may see count), instead of one row per issue. Comments and new issues are
+    written as usual. Nothing is written when the block raises. Not reentrant:
+    an inner block joins the outer one.
+    """
+    if _BATCH_KEY in session.info:
+        yield
+        return
+    events: list[IssueEvent] = []
+    session.info[_BATCH_KEY] = events
+    try:
+        yield
+    finally:
+        session.info.pop(_BATCH_KEY, None)
+    try:
+        await _store(session, await _summary_rows(session, events))
+    except DBAPIError:
+        raise
+    except Exception:  # notifications never fail the change itself
+        logger.exception("Could not write the notifications of %d batched updates", len(events))
+
+
+async def _summary_rows(session: AsyncSession, events: Sequence[IssueEvent]) -> list[RowSpec]:
+    """One row per recipient over *events*: the strongest of their rows (the first on a tie), with the count."""
+    chosen: dict[int, RowSpec] = {}
+    counts: dict[int, int] = defaultdict(int)
+    for event in events:
+        for row in await _rows(session, event):
+            counts[row.user_id] += 1
+            current = chosen.get(row.user_id)
+            if current is None or _row_rank(row) < _row_rank(current):
+                chosen[row.user_id] = row
+    for user_id, row in chosen.items():
+        if counts[user_id] > 1:
+            row.cascade_issues = counts[user_id]
+    return list(chosen.values())
+
+
+def _row_rank(row: RowSpec) -> tuple[int, int, int]:
+    return REASON_RANK[row.reason], _KIND_RANK[row.kind], 0 if not row.done else 1
+
+
+async def _rows(session: AsyncSession, event: IssueEvent) -> list[RowSpec]:
+    """The rows *event* writes: one per recipient who may see it and wants it on some channel."""
     issue = event.issue
-    actor = event.actor
     candidates = await _candidates(session, event)
-    if actor is not None:
-        candidates.pop(actor.id, None)
-    if not candidates:
-        return
-
-    from specivo.services.issue_service import IssueService
-
-    users = await IssueService().users_who_can_view(session, issue, list(candidates))
-    journal = event.journal
-    if journal is not None and journal.is_private and users:
-        users = await _private_note_readers(session, issue, users, journal.user_id)
+    users = await _recipients(session, event, candidates)
     if not users:
-        return
-
+        return []
     chosen = {user.id: strongest(candidates[user.id]) for user in users}
     channels = await resolve_channels(
         session, issue.project_id, {(uid, category_for(c.kind, c.reason)) for uid, c in chosen.items()}
     )
-
-    now = utcnow()
+    journal, actor = event.journal, event.actor
+    template = RowSpec(
+        user_id=0,
+        kind="",
+        reason="",
+        project_id=issue.project_id,
+        issue_id=issue.id,
+        journal_id=journal.id if journal is not None else None,
+        actor_id=actor.id if actor is not None else None,
+        at=utcnow(),
+        changes=[change_entry(key, old, new) for key, old, new in _attr_changes(event)],
+    )
     automation = is_automation(actor)
-    changes = [change_entry(key, old, new) for key, old, new in _attr_changes(event)]
-    journal_id = journal.id if journal is not None else None
-    actor_id = actor.id if actor is not None else None
-    rows: list[RowSpec] = []
-    for user in users:
-        candidate = chosen[user.id]
-        category = category_for(candidate.kind, candidate.reason)
-        if automation and not agent_filter_allows(user, category):
-            continue
-        in_app, email = channels[(user.id, category)]
-        email = email and can_be_mailed(user)
-        if not in_app and not email:
-            continue
-        email_due_at = None
-        if email:
-            email_due_at = now if category == NotificationCategory.DIRECT else now + email_delay(user)
-        rows.append(
-            RowSpec(
-                user_id=user.id,
-                kind=candidate.kind,
-                reason=candidate.reason,
-                project_id=issue.project_id,
-                issue_id=issue.id,
-                journal_id=journal_id,
-                actor_id=actor_id,
-                at=now,
-                changes=changes,
-                email_due_at=email_due_at,
-                done=not in_app,
-            )
-        )
+    rows = [_row_for(template, user, chosen[user.id], channels, automation) for user in users]
+    return [row for row in rows if row is not None]
+
+
+async def _recipients(session: AsyncSession, event: IssueEvent, candidates: dict[int, list[Candidate]]) -> list[User]:
+    """The candidates other than the actor who may see the issue (and the note, for a private one)."""
+    if event.actor is not None:
+        candidates.pop(event.actor.id, None)
+    if not candidates:
+        return []
+
+    from specivo.services.issue_service import IssueService
+
+    users = await IssueService().users_who_can_view(session, event.issue, list(candidates))
+    journal = event.journal
+    if journal is not None and journal.is_private and users:
+        users = await _private_note_readers(session, event.issue, users, journal.user_id)
+    return users
+
+
+def _row_for(
+    template: RowSpec,
+    user: User,
+    candidate: Candidate,
+    channels: dict[tuple[int, str], Channels],
+    automation: bool,
+) -> RowSpec | None:
+    """*user*'s row for the event of *template*, or None when their preferences want it on no channel."""
+    category = category_for(candidate.kind, candidate.reason)
+    if automation and not agent_filter_allows(user, category):
+        return None
+    in_app, email = channels[(user.id, category)]
+    email = email and can_be_mailed(user)
+    if not in_app and not email:
+        return None
+    now = template.at
+    email_due_at = None
+    if email:
+        email_due_at = now if category == NotificationCategory.DIRECT else now + email_delay(user)
+    return replace(
+        template,
+        user_id=user.id,
+        kind=candidate.kind,
+        reason=candidate.reason,
+        email_due_at=email_due_at,
+        done=not in_app,
+    )
+
+
+async def _store(session: AsyncSession, rows: Sequence[RowSpec]) -> None:
+    """Write *rows*, announce them on each recipient's topic and hand the mail that is due now."""
+    if not rows:
+        return
+    now = max(row.at for row in rows)
     written = await upsert_rows(session, rows)
     for row in written:
         publish(
@@ -488,7 +569,13 @@ async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[Wr
             "event_count": 1,
             "data": {
                 "events": [
-                    event_entry(journal_id=row.journal_id, actor_id=row.actor_id, at=row.at, changes=row.changes)
+                    event_entry(
+                        journal_id=row.journal_id,
+                        actor_id=row.actor_id,
+                        at=row.at,
+                        changes=row.changes,
+                        cascade_issues=row.cascade_issues,
+                    )
                 ],
                 "actor_ids": [row.actor_id] if row.actor_id is not None else [],
                 **({EMAIL_ONLY_KEY: True} if row.done else {}),

@@ -43,7 +43,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue, IssueRefAlias
-from specivo.models.journal import ATTACHMENT_DETAIL, CF_USER, CF_VERSION, SPRINT_DETAIL, Journal, JournalDetail
+from specivo.models.journal import (
+    ATTACHMENT_DETAIL,
+    CF_USER,
+    CF_VERSION,
+    SCHEDULE_DETAIL,
+    SPRINT_DETAIL,
+    Journal,
+    JournalDetail,
+)
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.sprint import Sprint
@@ -107,6 +115,11 @@ def names_an_issue(detail: JournalDetail) -> bool:
     return detail.property == "relation" or is_parent_change(detail)
 
 
+def _keys_an_issue(detail: JournalDetail) -> bool:
+    """Whether *detail* may hold another issue's key: a parent, relation or scheduling cascade change."""
+    return names_an_issue(detail) or detail.property == SCHEDULE_DETAIL
+
+
 class ActivityLookups(dict[str, dict[str, str]]):
     """``{map: {id as text: name}}``, and how a field change reads through it."""
 
@@ -147,6 +160,25 @@ class ActivityLookups(dict[str, dict[str, str]]):
     def sprint_project_key(self, detail: JournalDetail) -> str | None:
         """The key of the project the sprint of a sprint started/completed change belongs to."""
         return self.get(SPRINT_PROJECTS, {}).get(str(detail.old_value))
+
+    def schedule_ref(self, detail: JournalDetail, *, anonymous: bool) -> str | None:
+        """The key of the issue a cascade move followed (or moved with), when this reader may see it, else None.
+
+        The move itself is always shown; only the key is left out, so the line
+        reads "follows a preceding issue" for a reader who may not see it.
+        Fails closed: without the lookups, or for a visitor without an
+        account, no key is shown.
+        """
+        if detail.property != SCHEDULE_DETAIL or anonymous or not detail.new_value:
+            return None
+        hidden = self.get(HIDDEN_PARENTS)
+        return None if hidden is None or detail.new_value in hidden else detail.new_value
+
+    def shown_value(self, detail: JournalDetail, value: str | None, *, anonymous: bool) -> str | None:
+        """*value* of *detail* as a reader may be given it raw: a cascade move's key only when it is visible."""
+        if detail.property == SCHEDULE_DETAIL and value is not None and value == detail.new_value:
+            return self.schedule_ref(detail, anonymous=anonymous)
+        return value
 
     def attachment_name(self, detail: JournalDetail) -> str | None:
         """Return the file name of an attachment change, or ``None`` when it has none to show."""
@@ -352,7 +384,7 @@ async def _hidden_parents(db: AsyncSession, user: User, journals: Iterable[Journ
     keys: dict[tuple[str, int], set[str]] = {}
     for journal in journals:
         for detail in journal.details:
-            if not names_an_issue(detail):
+            if not _keys_an_issue(detail):
                 continue
             for value in (detail.old_value, detail.new_value):
                 match = _ISSUE_KEY.match(value or "")
