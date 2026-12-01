@@ -17,7 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
 # Every `uses:` line of every workflow, except local ones.
-USES=$(grep -n -E '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/*.yml | grep -v -E 'uses:[[:space:]]*\./' || true)
+USES=$(grep -n -E '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/*.yml .github/workflows/*.yaml .github/actions/*/action.y*ml 2> /dev/null | grep -v -E 'uses:[[:space:]]*\./' || true)
 if [ -z "$USES" ]; then
     die "no workflow files with uses: lines were found under .github/workflows/"
 fi

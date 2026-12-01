@@ -7,7 +7,7 @@ GitHub Actions workflows:
 |---|---|---|---|
 | `trivy.yml`, job `repository` | push to `main`, pull requests, weekly, manual | `uv.lock` (vulnerabilities; `frontend/package-lock.json` holds only build-time dev dependencies, which Trivy skips), the Dockerfile (misconfigurations), the committed tree (secrets) | No. Results go to the Security tab (code scanning, category `trivy-fs`) |
 | `trivy.yml`, job `published-image` | weekly, manual | `specivo/specivo:latest` from Docker Hub | No. Category `trivy-image-latest` |
-| `release.yml`, job `scan-image` | release tag | the release image as pushed, by digest, for linux/amd64 (the same bytes that get signed and tagged) | **Yes.** Nothing is signed, tagged or released until it passes |
+| `release.yml`, job `scan-image` | release tag | a local linux/amd64 build of the release image, not pushed (built with `no-cache`) | **Yes.** Nothing is pushed to Docker Hub or GHCR until it passes |
 
 The release gate fails on HIGH or CRITICAL vulnerabilities **that have a fixed
 version** (`--ignore-unfixed`). A Debian package with no fix upstream doesn't
@@ -62,10 +62,15 @@ The `scan-image` job's log prints a table of the findings, and its
    an expiry, and don't widen the gate (`--severity`, `--exit-code`) to get a
    release out.
 
-A failing gate stops `sbom`, `sign`, `publish-tags` and `create-release`. The
-image was pushed by digest only, so no tag points at it and nothing pulls it by
-tag; the digest stays in the registry unreferenced. Once the fix is on the
-release branch, tag the release again from the fixed commit.
+A failing gate stops `build-and-push` and everything after it; nothing was
+published. Once the fix is on the release branch, tag the release again from
+the fixed commit.
+
+Known gap (follow-up): the gate scans a local amd64 build, while the pushed
+image is built again by `build-and-push`. The two are not guaranteed to be
+the same bytes. Scanning the pushed digest before any tag exists needs a
+staging step (an OCI layout pushed only after the scan) that has not been
+verified against the registries yet.
 
 ## SBOM and signatures on release
 
@@ -77,12 +82,10 @@ version (`vX.Y.Z` with an optional `-suffix`) fails the first step of
 
 | Job | What | Permissions |
 |---|---|---|
-| `build-and-push` | One build for both platforms, pushed by digest (no tag) to both registries with the same index digest. `sbom: true` and `provenance: mode=max` put the attestations on the index. No build cache is read or written. Outputs the digest | `packages: write` |
-| `scan-image` | Trivy scans `docker.io/specivo/specivo@<digest>` (the gate, above) | `contents: read` |
-| `sbom` | Trivy writes `specivo-<version>.cdx.json` (CycloneDX, `--scanners license`, so no vulnerability data) from the same digest. Outputs the file's SHA-256 | `contents: read` |
-| `sign` | Checks the SBOM against the SHA-256 that `sbom` output. cosign keyless: signs both image digests and the SBOM file, verifies them against the release identity, builds the offline bundle from the signed digest, then signs and verifies the bundle tarball | `id-token: write` (this job only) |
-| `publish-tags` | Adds the version tags to the signed digest on both registries with `docker buildx imagetools create`, and checks that each tag resolves to that digest. A final release gets `X.Y.Z`, `X.Y` and `latest`; a pre-release (`X.Y.Z-suffix`) gets only `X.Y.Z-suffix`, so `latest` and `X.Y` stay on the last final release | `packages: write` |
-| `create-release` | Verifies the signatures of the four files and both image digests against the release identity, then publishes the files that `sign` produced: the bundle, its signature, the SBOM and its signature | `contents: write`, `packages: read` |
+| `build-and-push` | Runs after the gate. Builds both platforms with `no-cache`, pushes the tags to Docker Hub and GHCR. `sbom: true` and `provenance: mode=max` put the attestations on the image index. Outputs the index digest. A pre-release gets only its exact version tag; `X.Y` and `latest` move for final releases only | `packages: write` |
+| `sbom` | Trivy writes `specivo-<version>.cdx.json` (CycloneDX, `--scanners license`, so no vulnerability data) from `docker.io/specivo/specivo@<digest>`. Outputs the file's SHA-256 | `contents: read` |
+| `sign` | Checks the SBOM against the SHA-256 that `sbom` output. cosign keyless: signs both image digests and the SBOM file, verifies them against the release identity and this commit, builds the offline bundle from the signed digest, then signs and verifies the bundle tarball | `id-token: write` (this job only) |
+| `create-release` | Verifies the signatures of both image digests and of the three files against the release identity and this commit, then publishes the files that `sign` produced | `contents: write`, `packages: read` |
 
 The SBOM and its signature are also inside the offline bundle under `sbom/`.
 The bundle is built after the SBOM is signed, so it can't contain its own

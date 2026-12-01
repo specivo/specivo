@@ -180,9 +180,11 @@ jobs:
       # New and changed lines in a pull request must be covered by tests.
       - name: Coverage of changed lines
         if: github.event_name == 'pull_request' && matrix.postgres == 'pg18'
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           uv run diff-cover coverage.xml \
-            --compare-branch="origin/${{ github.base_ref }}" \
+            --compare-branch="origin/${BASE_REF}" \
             --fail-under=80 \
             --format "markdown:diff-cover.md"
           cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
