@@ -21,9 +21,6 @@ Each release also has a blog post with the details.
 - Changed `DATABASE_URL` to accept `postgresql://` and libpq's `sslmode=`; libpq TLS file options in the URL are refused with the `PGSSL*` variable to set instead
 - Changed REST `PATCH` on an issue so that an explicit `null` estimate clears it; an omitted estimate stays as it was
 
-### Fixed
-- Fixed clearing a zero estimated hours in the issue form, which counted as a change under read-only field rules
-
 ### Internal
 - Ran CI on PostgreSQL 18 and 19 (checks are now named per major), added compose smoke tests for the PostgreSQL upgrade and an external database, and fixed a flaky attachment drop-zone E2E test
 - Translated the new strings and guide pages into Chinese, and the new strings into Spanish, French, Russian and Thai
