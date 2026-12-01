@@ -1,5 +1,5 @@
 .PHONY: configure up down logs status create-admin reset-password dev-up dev-down \
-       test test-serial test-all test-unit test-integration test-service test-cov lint format complexity coverage-diff quality \
+       test test-serial test-all test-unit test-integration test-service test-cov lint format complexity complexity-diff coverage-diff quality \
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
@@ -228,9 +228,18 @@ complexity:
 	$(RUN) radon cc specivo -n D -s --total-average
 	$(RUN) radon mi specivo -n B -s
 
-# Coverage of the lines changed since BASE (default: the release branch this
-# branch was cut from). Needs coverage.xml: run `make test-cov` first.
+# The release branch this branch was cut from (newest local release/*).
 BASE ?= $(shell git for-each-ref --sort=-committerdate --format='%(refname:short)' 'refs/heads/release/*' | head -1)
+
+# Structure check of the current change only (committed or not) against BASE:
+# functions graded C or worse that are new or more complex, maintainability
+# drops, new complexity noqa, modules over 800 lines that grew. Run it once the
+# code and its tests are written, before the first test run. Never fails.
+complexity-diff:
+	$(RUN) python scripts/complexity_diff.py --base $(BASE)
+
+# Coverage of the lines changed since BASE. Needs coverage.xml: run
+# `make test-cov` first.
 coverage-diff:
 	$(RUN) diff-cover coverage.xml --compare-branch=$(BASE) --fail-under=80
 
