@@ -1,0 +1,175 @@
+"""The link graph reads stay exactly as recorded in ``snapshots/entity_link_golden.json``.
+
+One fixture world holds every kind of item the graph knows: issues (one of
+them private), wiki pages, a broken wiki link, an attachment, commits and a
+tag. Two readers read it: an insider who may see the private issue (it is
+assigned to them) and the plain reader, who may not. For each the snapshot
+records ``get_links`` at depth 2 over the agent's default kinds (hubs on, as
+``specivo_get_links`` reads it), the REST default kinds at depth 1 (attachment
+edges included), the compact text, the project graph, and the shortest path
+between two issues whose shortest route runs through the private issue.
+
+It guards refactors of the read side: any change in output, order or
+visibility fails here. When a change is intended, regenerate the file and
+review its diff::
+
+    SPECIVO_UPDATE_LINK_SNAPSHOT=1 uv run pytest -n 0 tests/integration/test_entity_link_golden.py
+
+The plain reader's case also asserts directly that the private issue is
+absent from the nodes, the edges and the path, so a snapshot regenerated
+with a leak still fails.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.attachment import Attachment
+from specivo.models.relation import IssueRelation
+from specivo.models.repository import IssueCommitLink, RepositoryCommit
+from specivo.models.tag import Tag, TagLink
+from specivo.models.user import User
+from specivo.services.entity_link_query import compact_graph, compact_path, find_path
+from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, ITEM_KINDS, resolve_root
+from tests.factories.user import UserFactory
+from tests.fixtures.forge_hooks import make_integration
+from tests.integration.link_graph_helpers import World, build_world, grant, issue, links, page, rebuild
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+SNAPSHOT = Path(__file__).parent / "snapshots" / "entity_link_golden.json"
+_UPDATE = os.environ.get("SPECIVO_UPDATE_LINK_SNAPSHOT") == "1"
+
+SHA_PUBLIC = "c0ffee00" + "1" * 32
+SHA_PRIVATE = "deadbeef" + "2" * 32
+PRIVATE_TITLE = "Private rollout plan"
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> World:
+    return await build_world(db_session, "ELG")
+
+
+async def _build(db: AsyncSession, world: World) -> dict[str, Any]:
+    """The fixture world; returns the refs and ids the reads and the normalisation need."""
+    home = world.home
+    insider = UserFactory.build(login="elg_insider", status="active")
+    db.add(insider)
+    await db.flush()
+    await grant(db, insider, home, ["view_issues", "view_wiki"])
+
+    target = await issue(db, world, home, "Target")
+    bridge = await issue(db, world, home, "Bridge", f"Leads on to {target.display_key}")
+    private = await issue(db, world, home, PRIVATE_TITLE, f"Shortcut to {target.display_key}", private=True)
+    private.assigned_to_id = insider.id
+    blocked = await issue(db, world, home, "Blocked work")
+    notes = await page(db, world, home, "Design Notes", f"Background in {bridge.display_key}")
+    root = await issue(
+        db,
+        world,
+        home,
+        "Root",
+        f"See [[Design Notes]] and [[Missing Page]]; {private.display_key} and {blocked.display_key}. "
+        "![chart](chart.png)",
+    )
+    db.add(IssueRelation(issue_from_id=root.id, issue_to_id=blocked.id, relation_type="blocks"))
+    chart = Attachment(
+        container_type="Issue",
+        container_id=root.id,
+        filename="chart.png",
+        disk_filename="elg-chart-1",
+        filesize=1,
+        author_id=world.admin.id,
+    )
+    db.add(chart)
+    tag = Tag(project_id=home.id, name="rollout")
+    db.add(tag)
+    await db.flush()
+    db.add_all([TagLink(tag_id=tag.id, issue_id=root.id), TagLink(tag_id=tag.id, issue_id=private.id)])
+    integration = await make_integration(db, home)
+    public_commit = RepositoryCommit(integration_id=integration.id, sha=SHA_PUBLIC, message="Unblock the work\n\nbody")
+    private_commit = RepositoryCommit(integration_id=integration.id, sha=SHA_PRIVATE, message="Private rollout")
+    db.add_all([public_commit, private_commit])
+    await db.flush()
+    db.add(IssueCommitLink(commit_id=public_commit.id, issue_id=blocked.id, source="message"))
+    db.add(IssueCommitLink(commit_id=private_commit.id, issue_id=private.id, source="message"))
+    await db.commit()
+    await rebuild(db, target, bridge, private, blocked, notes, root)
+    return {
+        "insider": insider,
+        "root": root.display_key,
+        "target": target.display_key,
+        "private": private.display_key,
+        "chart_id": chart.id,
+    }
+
+
+def _normalise(data: Any, chart_id: int) -> Any:
+    """Replace the attachment's database id, the only id that leaks into refs and URLs."""
+    text = json.dumps(data, ensure_ascii=False, sort_keys=False)
+    text = text.replace(f"attachment:{chart_id}", "attachment:<chart>")
+    text = text.replace(f"/attachments/{chart_id}/", "/attachments/<chart>/")
+    return json.loads(text)
+
+
+async def _reads(db: AsyncSession, user: User, world: World, made: dict[str, Any]) -> dict[str, Any]:
+    root = await resolve_root(db, user, made["root"], hubs=True)
+    goal = await resolve_root(db, user, made["target"], hubs=True)
+    agent = await links.get_links(
+        db, user, root, depth=2, default_kinds=AGENT_DEFAULT_KINDS, count_attachments=True, limit=50
+    )
+    agent_dict = agent.as_dict()
+    agent_compact = compact_graph(agent)
+    rest = await links.get_links(db, user, root, default_kinds=ITEM_KINDS)
+    project = await links.get_project_graph(db, user, world.home.id)
+    path = await find_path(db, user, root, goal)
+    out = {
+        "agent_depth_2": agent_dict,
+        "agent_depth_2_compact": agent_compact.splitlines(),
+        "rest_depth_1": rest.as_dict(),
+        "project_graph": project.as_dict(),
+        "path": path.as_dict(),
+        "path_compact": compact_path(path).splitlines(),
+    }
+    return _normalise(out, made["chart_id"])
+
+
+def _refs_in(read: dict[str, Any]) -> set[str]:
+    refs: set[str] = set()
+    for graph in (read["agent_depth_2"], read["rest_depth_1"], read["project_graph"]):
+        refs |= {n["ref"] for n in graph["nodes"]}
+        refs |= {e["source"] for e in graph["edges"]} | {e["target"] for e in graph["edges"]}
+    path = read["path"]["path"] or {"nodes": [], "edges": []}
+    refs |= {n["ref"] for n in path["nodes"]}
+    refs |= {e["source"] for e in path["edges"]} | {e["target"] for e in path["edges"]}
+    return refs
+
+
+async def test_link_graph_reads_match_the_snapshot(db_session, world):
+    made = await _build(db_session, world)
+    current = {
+        "insider": await _reads(db_session, made["insider"], world, made),
+        "reader": await _reads(db_session, world.reader, world, made),
+    }
+
+    # The insider sees the private issue, and the shortest path runs through it.
+    assert made["private"] in _refs_in(current["insider"])
+    assert current["insider"]["path"]["path"]["hops"] == 2
+    # The plain reader never meets it: not as a node, not at either end of an edge, not on the path.
+    hidden = current["reader"]
+    assert made["private"] not in _refs_in(hidden)
+    assert PRIVATE_TITLE not in json.dumps(hidden)
+    assert SHA_PRIVATE[:12] not in json.dumps(hidden)
+    assert hidden["path"]["path"]["hops"] == 3
+
+    if _UPDATE:
+        SNAPSHOT.parent.mkdir(exist_ok=True)
+        SNAPSHOT.write_text(json.dumps(current, ensure_ascii=False, indent=1) + "\n")
+    recorded = json.loads(SNAPSHOT.read_text())
+    assert current == recorded

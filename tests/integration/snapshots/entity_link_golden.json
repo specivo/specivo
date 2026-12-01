@@ -1,0 +1,984 @@
+{
+ "insider": {
+  "agent_depth_2": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH",
+    "attachments": 1
+   },
+   "nodes": [
+    {
+     "ref": "wiki:ELGH/design-notes",
+     "type": "wiki_page",
+     "title": "Design Notes",
+     "status": null,
+     "url": "/projects/ELGH/wiki/design-notes/",
+     "project": "ELGH",
+     "attachments": 0
+    },
+    {
+     "ref": "ELGH-3",
+     "type": "issue",
+     "title": "Private rollout plan",
+     "status": "ELG New",
+     "url": "/issue/ELGH-3/",
+     "project": "ELGH",
+     "attachments": 0
+    },
+    {
+     "ref": "ELGH-4",
+     "type": "issue",
+     "title": "Blocked work",
+     "status": "ELG New",
+     "url": "/issue/ELGH-4/",
+     "project": "ELGH",
+     "attachments": 0
+    },
+    {
+     "ref": "attachment:<chart>",
+     "type": "attachment",
+     "title": "chart.png",
+     "status": null,
+     "url": "/api/v1/attachments/<chart>/download/",
+     "project": null
+    },
+    {
+     "ref": "tag:ELGH/rollout",
+     "type": "tag",
+     "title": "rollout",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "ELGH-2",
+     "type": "issue",
+     "title": "Bridge",
+     "status": "ELG New",
+     "url": "/issue/ELGH-2/",
+     "project": "ELGH",
+     "attachments": 0
+    },
+    {
+     "ref": "ELGH-1",
+     "type": "issue",
+     "title": "Target",
+     "status": "ELG New",
+     "url": "/issue/ELGH-1/",
+     "project": "ELGH",
+     "attachments": 0
+    },
+    {
+     "ref": "commit:deadbeef2222",
+     "type": "commit",
+     "title": "Private rollout",
+     "status": null,
+     "url": null,
+     "project": null
+    },
+    {
+     "ref": "user:elg_insider",
+     "type": "user",
+     "title": "Test User Elg_insider",
+     "status": null,
+     "url": null,
+     "project": null,
+     "degree": 1
+    },
+    {
+     "ref": "commit:c0ffee001111",
+     "type": "commit",
+     "title": "Unblock the work",
+     "status": null,
+     "url": null,
+     "project": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/design-notes",
+     "kind": "wiki_link",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/missing-page",
+     "kind": "wiki_link",
+     "direction": "out",
+     "broken": true
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-3",
+     "kind": "mention",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "mention",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment_link",
+     "direction": "out",
+     "label": "chart"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "relation",
+     "direction": "out",
+     "relation_type": "blocks"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/rollout",
+     "kind": "tagged",
+     "direction": "out"
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "ELGH-2",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-3",
+     "target": "ELGH-1",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-3",
+     "target": "commit:deadbeef2222",
+     "kind": "commit",
+     "direction": null
+    },
+    {
+     "source": "ELGH-3",
+     "target": "tag:ELGH/rollout",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "ELGH-3",
+     "target": "user:elg_insider",
+     "kind": "assigned_to",
+     "direction": null
+    },
+    {
+     "source": "ELGH-4",
+     "target": "commit:c0ffee001111",
+     "kind": "commit",
+     "direction": null
+    }
+   ],
+   "truncated": false
+  },
+  "agent_depth_2_compact": [
+   "root: ELGH-5 \"Root\" [ELG New] (files 1) (10 nodes, 13 edges)",
+   "ELGH-5 -wiki_link-> wiki:ELGH/design-notes \"Design Notes\"",
+   "ELGH-5 -wiki_link-> wiki:ELGH/missing-page (broken)",
+   "ELGH-5 -mention-> ELGH-3 \"Private rollout plan\" [ELG New]",
+   "ELGH-5 -mention-> ELGH-4 \"Blocked work\" [ELG New]",
+   "ELGH-5 -attachment_link-> attachment:<chart> \"chart.png\"",
+   "ELGH-5 -relation:blocks-> ELGH-4",
+   "ELGH-5 -tagged-> tag:ELGH/rollout (degree 2)",
+   "wiki:ELGH/design-notes -mention-> ELGH-2 \"Bridge\" [ELG New]",
+   "ELGH-3 -mention-> ELGH-1 \"Target\" [ELG New]",
+   "ELGH-3 -commit-> commit:deadbeef2222 \"Private rollout\"",
+   "ELGH-3 -tagged-> tag:ELGH/rollout",
+   "ELGH-3 -assigned_to-> user:elg_insider \"Test User Elg_insider\" (degree 1)",
+   "ELGH-4 -commit-> commit:c0ffee001111 \"Unblock the work\""
+  ],
+  "rest_depth_1": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH"
+   },
+   "nodes": [
+    {
+     "ref": "wiki:ELGH/design-notes",
+     "type": "wiki_page",
+     "title": "Design Notes",
+     "status": null,
+     "url": "/projects/ELGH/wiki/design-notes/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-3",
+     "type": "issue",
+     "title": "Private rollout plan",
+     "status": "ELG New",
+     "url": "/issue/ELGH-3/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-4",
+     "type": "issue",
+     "title": "Blocked work",
+     "status": "ELG New",
+     "url": "/issue/ELGH-4/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "attachment:<chart>",
+     "type": "attachment",
+     "title": "chart.png",
+     "status": null,
+     "url": "/api/v1/attachments/<chart>/download/",
+     "project": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/design-notes",
+     "kind": "wiki_link",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/missing-page",
+     "kind": "wiki_link",
+     "direction": "out",
+     "broken": true
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-3",
+     "kind": "mention",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "mention",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment_link",
+     "direction": "out",
+     "label": "chart"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "relation",
+     "direction": "out",
+     "relation_type": "blocks"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment",
+     "direction": "out"
+    }
+   ],
+   "truncated": false
+  },
+  "project_graph": {
+   "root": null,
+   "nodes": [
+    {
+     "ref": "ELGH-1",
+     "type": "issue",
+     "title": "Target",
+     "status": "ELG New",
+     "url": "/issue/ELGH-1/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-2",
+     "type": "issue",
+     "title": "Bridge",
+     "status": "ELG New",
+     "url": "/issue/ELGH-2/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-3",
+     "type": "issue",
+     "title": "Private rollout plan",
+     "status": "ELG New",
+     "url": "/issue/ELGH-3/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-4",
+     "type": "issue",
+     "title": "Blocked work",
+     "status": "ELG New",
+     "url": "/issue/ELGH-4/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-5",
+     "type": "issue",
+     "title": "Root",
+     "status": "ELG New",
+     "url": "/issue/ELGH-5/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "wiki:ELGH/design-notes",
+     "type": "wiki_page",
+     "title": "Design Notes",
+     "status": null,
+     "url": "/projects/ELGH/wiki/design-notes/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "commit:deadbeef2222",
+     "type": "commit",
+     "title": "Private rollout",
+     "status": null,
+     "url": null,
+     "project": null
+    },
+    {
+     "ref": "tag:ELGH/rollout",
+     "type": "tag",
+     "title": "rollout",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "user:elg_insider",
+     "type": "user",
+     "title": "Test User Elg_insider",
+     "status": null,
+     "url": null,
+     "project": null,
+     "degree": 1
+    },
+    {
+     "ref": "commit:c0ffee001111",
+     "type": "commit",
+     "title": "Unblock the work",
+     "status": null,
+     "url": null,
+     "project": null
+    },
+    {
+     "ref": "attachment:<chart>",
+     "type": "attachment",
+     "title": "chart.png",
+     "status": null,
+     "url": "/api/v1/attachments/<chart>/download/",
+     "project": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "ELGH-2",
+     "target": "ELGH-1",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-3",
+     "target": "ELGH-1",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-3",
+     "target": "commit:deadbeef2222",
+     "kind": "commit",
+     "direction": null
+    },
+    {
+     "source": "ELGH-3",
+     "target": "tag:ELGH/rollout",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "ELGH-3",
+     "target": "user:elg_insider",
+     "kind": "assigned_to",
+     "direction": null
+    },
+    {
+     "source": "ELGH-4",
+     "target": "ELGH-5",
+     "kind": "relation",
+     "direction": null,
+     "relation_type": "blocked"
+    },
+    {
+     "source": "ELGH-4",
+     "target": "commit:c0ffee001111",
+     "kind": "commit",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/design-notes",
+     "kind": "wiki_link",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/missing-page",
+     "kind": "wiki_link",
+     "direction": null,
+     "broken": true
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-3",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment_link",
+     "direction": null,
+     "label": "chart"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/rollout",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "ELGH-2",
+     "kind": "mention",
+     "direction": null
+    }
+   ],
+   "truncated": false
+  },
+  "path": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH"
+   },
+   "to": {
+    "ref": "ELGH-1",
+    "type": "issue",
+    "title": "Target",
+    "status": "ELG New",
+    "url": "/issue/ELGH-1/",
+    "project": "ELGH"
+   },
+   "path": {
+    "hops": 2,
+    "nodes": [
+     {
+      "ref": "ELGH-5",
+      "type": "issue",
+      "title": "Root",
+      "status": "ELG New",
+      "url": "/issue/ELGH-5/",
+      "project": "ELGH"
+     },
+     {
+      "ref": "ELGH-3",
+      "type": "issue",
+      "title": "Private rollout plan",
+      "status": "ELG New",
+      "url": "/issue/ELGH-3/",
+      "project": "ELGH"
+     },
+     {
+      "ref": "ELGH-1",
+      "type": "issue",
+      "title": "Target",
+      "status": "ELG New",
+      "url": "/issue/ELGH-1/",
+      "project": "ELGH"
+     }
+    ],
+    "edges": [
+     {
+      "source": "ELGH-5",
+      "target": "ELGH-3",
+      "kind": "mention",
+      "direction": null
+     },
+     {
+      "source": "ELGH-3",
+      "target": "ELGH-1",
+      "kind": "mention",
+      "direction": null
+     }
+    ]
+   },
+   "reason": null,
+   "explored": 6
+  },
+  "path_compact": [
+   "path: ELGH-5 -> ELGH-1, 2 hops",
+   "ELGH-5 \"Root\" [ELG New] -mention-> ELGH-3 \"Private rollout plan\" [ELG New]",
+   "ELGH-3 -mention-> ELGH-1 \"Target\" [ELG New]"
+  ]
+ },
+ "reader": {
+  "agent_depth_2": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH",
+    "attachments": 1
+   },
+   "nodes": [
+    {
+     "ref": "wiki:ELGH/design-notes",
+     "type": "wiki_page",
+     "title": "Design Notes",
+     "status": null,
+     "url": "/projects/ELGH/wiki/design-notes/",
+     "project": "ELGH",
+     "attachments": 0
+    },
+    {
+     "ref": "ELGH-4",
+     "type": "issue",
+     "title": "Blocked work",
+     "status": "ELG New",
+     "url": "/issue/ELGH-4/",
+     "project": "ELGH",
+     "attachments": 0
+    },
+    {
+     "ref": "attachment:<chart>",
+     "type": "attachment",
+     "title": "chart.png",
+     "status": null,
+     "url": "/api/v1/attachments/<chart>/download/",
+     "project": null
+    },
+    {
+     "ref": "tag:ELGH/rollout",
+     "type": "tag",
+     "title": "rollout",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 1
+    },
+    {
+     "ref": "ELGH-2",
+     "type": "issue",
+     "title": "Bridge",
+     "status": "ELG New",
+     "url": "/issue/ELGH-2/",
+     "project": "ELGH",
+     "attachments": 0
+    },
+    {
+     "ref": "commit:c0ffee001111",
+     "type": "commit",
+     "title": "Unblock the work",
+     "status": null,
+     "url": null,
+     "project": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/design-notes",
+     "kind": "wiki_link",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/missing-page",
+     "kind": "wiki_link",
+     "direction": "out",
+     "broken": true
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "mention",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment_link",
+     "direction": "out",
+     "label": "chart"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "relation",
+     "direction": "out",
+     "relation_type": "blocks"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/rollout",
+     "kind": "tagged",
+     "direction": "out"
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "ELGH-2",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-4",
+     "target": "commit:c0ffee001111",
+     "kind": "commit",
+     "direction": null
+    }
+   ],
+   "truncated": false
+  },
+  "agent_depth_2_compact": [
+   "root: ELGH-5 \"Root\" [ELG New] (files 1) (6 nodes, 8 edges)",
+   "ELGH-5 -wiki_link-> wiki:ELGH/design-notes \"Design Notes\"",
+   "ELGH-5 -wiki_link-> wiki:ELGH/missing-page (broken)",
+   "ELGH-5 -mention-> ELGH-4 \"Blocked work\" [ELG New]",
+   "ELGH-5 -attachment_link-> attachment:<chart> \"chart.png\"",
+   "ELGH-5 -relation:blocks-> ELGH-4",
+   "ELGH-5 -tagged-> tag:ELGH/rollout (degree 1)",
+   "wiki:ELGH/design-notes -mention-> ELGH-2 \"Bridge\" [ELG New]",
+   "ELGH-4 -commit-> commit:c0ffee001111 \"Unblock the work\""
+  ],
+  "rest_depth_1": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH"
+   },
+   "nodes": [
+    {
+     "ref": "wiki:ELGH/design-notes",
+     "type": "wiki_page",
+     "title": "Design Notes",
+     "status": null,
+     "url": "/projects/ELGH/wiki/design-notes/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-4",
+     "type": "issue",
+     "title": "Blocked work",
+     "status": "ELG New",
+     "url": "/issue/ELGH-4/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "attachment:<chart>",
+     "type": "attachment",
+     "title": "chart.png",
+     "status": null,
+     "url": "/api/v1/attachments/<chart>/download/",
+     "project": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/design-notes",
+     "kind": "wiki_link",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/missing-page",
+     "kind": "wiki_link",
+     "direction": "out",
+     "broken": true
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "mention",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment_link",
+     "direction": "out",
+     "label": "chart"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "relation",
+     "direction": "out",
+     "relation_type": "blocks"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment",
+     "direction": "out"
+    }
+   ],
+   "truncated": false
+  },
+  "project_graph": {
+   "root": null,
+   "nodes": [
+    {
+     "ref": "ELGH-1",
+     "type": "issue",
+     "title": "Target",
+     "status": "ELG New",
+     "url": "/issue/ELGH-1/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-2",
+     "type": "issue",
+     "title": "Bridge",
+     "status": "ELG New",
+     "url": "/issue/ELGH-2/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-4",
+     "type": "issue",
+     "title": "Blocked work",
+     "status": "ELG New",
+     "url": "/issue/ELGH-4/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "ELGH-5",
+     "type": "issue",
+     "title": "Root",
+     "status": "ELG New",
+     "url": "/issue/ELGH-5/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "wiki:ELGH/design-notes",
+     "type": "wiki_page",
+     "title": "Design Notes",
+     "status": null,
+     "url": "/projects/ELGH/wiki/design-notes/",
+     "project": "ELGH"
+    },
+    {
+     "ref": "commit:c0ffee001111",
+     "type": "commit",
+     "title": "Unblock the work",
+     "status": null,
+     "url": null,
+     "project": null
+    },
+    {
+     "ref": "attachment:<chart>",
+     "type": "attachment",
+     "title": "chart.png",
+     "status": null,
+     "url": "/api/v1/attachments/<chart>/download/",
+     "project": null
+    },
+    {
+     "ref": "tag:ELGH/rollout",
+     "type": "tag",
+     "title": "rollout",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 1
+    }
+   ],
+   "edges": [
+    {
+     "source": "ELGH-2",
+     "target": "ELGH-1",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-4",
+     "target": "ELGH-5",
+     "kind": "relation",
+     "direction": null,
+     "relation_type": "blocked"
+    },
+    {
+     "source": "ELGH-4",
+     "target": "commit:c0ffee001111",
+     "kind": "commit",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/design-notes",
+     "kind": "wiki_link",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "wiki:ELGH/missing-page",
+     "kind": "wiki_link",
+     "direction": null,
+     "broken": true
+    },
+    {
+     "source": "ELGH-5",
+     "target": "ELGH-4",
+     "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment_link",
+     "direction": null,
+     "label": "chart"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "attachment:<chart>",
+     "kind": "attachment",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/rollout",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "ELGH-2",
+     "kind": "mention",
+     "direction": null
+    }
+   ],
+   "truncated": false
+  },
+  "path": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH"
+   },
+   "to": {
+    "ref": "ELGH-1",
+    "type": "issue",
+    "title": "Target",
+    "status": "ELG New",
+    "url": "/issue/ELGH-1/",
+    "project": "ELGH"
+   },
+   "path": {
+    "hops": 3,
+    "nodes": [
+     {
+      "ref": "ELGH-5",
+      "type": "issue",
+      "title": "Root",
+      "status": "ELG New",
+      "url": "/issue/ELGH-5/",
+      "project": "ELGH"
+     },
+     {
+      "ref": "wiki:ELGH/design-notes",
+      "type": "wiki_page",
+      "title": "Design Notes",
+      "status": null,
+      "url": "/projects/ELGH/wiki/design-notes/",
+      "project": "ELGH"
+     },
+     {
+      "ref": "ELGH-2",
+      "type": "issue",
+      "title": "Bridge",
+      "status": "ELG New",
+      "url": "/issue/ELGH-2/",
+      "project": "ELGH"
+     },
+     {
+      "ref": "ELGH-1",
+      "type": "issue",
+      "title": "Target",
+      "status": "ELG New",
+      "url": "/issue/ELGH-1/",
+      "project": "ELGH"
+     }
+    ],
+    "edges": [
+     {
+      "source": "ELGH-5",
+      "target": "wiki:ELGH/design-notes",
+      "kind": "wiki_link",
+      "direction": null
+     },
+     {
+      "source": "wiki:ELGH/design-notes",
+      "target": "ELGH-2",
+      "kind": "mention",
+      "direction": null
+     },
+     {
+      "source": "ELGH-2",
+      "target": "ELGH-1",
+      "kind": "mention",
+      "direction": null
+     }
+    ]
+   },
+   "reason": null,
+   "explored": 5
+  },
+  "path_compact": [
+   "path: ELGH-5 -> ELGH-1, 3 hops",
+   "ELGH-5 \"Root\" [ELG New] -wiki_link-> wiki:ELGH/design-notes \"Design Notes\"",
+   "wiki:ELGH/design-notes -mention-> ELGH-2 \"Bridge\" [ELG New]",
+   "ELGH-2 -mention-> ELGH-1 \"Target\" [ELG New]"
+  ]
+ }
+}
