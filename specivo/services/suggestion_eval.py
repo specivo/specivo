@@ -351,8 +351,7 @@ async def evaluate(
 
 
 async def _visible(reader: Any, items: list[Item]) -> list[Item]:
-    await reader._load_issues({i for t, i in items if t == "issue"})
-    await reader._load_pages({i for t, i in items if t == "wiki_page"})
+    await reader.load(items)
     return [item for item in items if reader.visible(item)]
 
 

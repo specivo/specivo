@@ -60,7 +60,6 @@ from specivo.models.entity_link import (
 )
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
-from specivo.models.lookups import IssueStatus
 from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
@@ -75,6 +74,17 @@ from specivo.services.entity_link_nodes import (
     is_hub_ref,
     item_hub_edges,
     resolve_hub_root,
+)
+from specivo.services.entity_link_types import (
+    ATTACHMENT,
+    COMMIT,
+    EXPANDING_TYPES,
+    ISSUE,
+    ITEM_TYPES,
+    PULL_REQUEST,
+    WIKI_PAGE,
+    item_type,
+    resolve_item_ref,
 )
 from specivo.services.markdown_service import FoundLink, extract_links
 
@@ -112,7 +122,7 @@ AGENT_DEFAULT_KINDS = DEFAULT_KINDS - {KIND_ATTACHMENT}
 
 DIRECTIONS = ("in", "out", "both")
 
-# ("issue" | "wiki_page" | "attachment" | "commit" | "pull_request", id), or a structured node of
+# (item type, id) for the item types of ``entity_link_types``, or a structured node of
 # ``entity_link_nodes``: ("tag" | "version" | "sprint" | "user", id), ("component" | "metadata",
 # (project id, key, value)) and ("commit", "<sha12>") for a hand-entered commit no repository knows.
 NodeKey = tuple[str, Any]
@@ -415,7 +425,7 @@ class EntityLinkService:
             ).one_or_none()
             if row is None:
                 return None
-            return _Source(source_type, source_id, row.project_id, row.description or "", ("issue", source_id), "issue")
+            return _Source(source_type, source_id, row.project_id, row.description or "", (ISSUE, source_id), "issue")
         if source_type == SOURCE_JOURNAL:
             journal = (
                 await session.execute(
@@ -427,11 +437,11 @@ class EntityLinkService:
             if journal is None:
                 return None
             if journal.issue_id is not None:
-                owner: NodeKey = ("issue", journal.issue_id)
+                owner: NodeKey = (ISSUE, journal.issue_id)
                 scope = "issue"
                 project_id = await session.scalar(select(Issue.project_id).where(Issue.id == journal.issue_id))
             else:
-                owner = ("wiki_page", journal.wiki_page_id)
+                owner = (WIKI_PAGE, journal.wiki_page_id)
                 scope = "project"
                 project_id = await session.scalar(
                     select(Wiki.project_id)
@@ -457,7 +467,7 @@ class EntityLinkService:
                 .order_by(WikiContent.version.desc())
                 .limit(1)
             )
-            return _Source(source_type, source_id, page.project_id, text or "", ("wiki_page", source_id), "project")
+            return _Source(source_type, source_id, page.project_id, text or "", (WIKI_PAGE, source_id), "project")
         raise ValueError(f"Unknown link source type: {source_type!r}")
 
     async def _resolve(self, session: AsyncSession, source: _Source, found: Sequence[FoundLink]) -> list[_Row]:
@@ -526,8 +536,8 @@ class EntityLinkService:
             r
             for r in result
             if not (
-                (kind == "issue" and r.target_issue_id == owner_id)
-                or (kind == "wiki_page" and r.target_wiki_page_id == owner_id)
+                (kind == ISSUE and r.target_issue_id == owner_id)
+                or (kind == WIKI_PAGE and r.target_wiki_page_id == owner_id)
             )
         ]
 
@@ -850,7 +860,7 @@ class EntityLinkService:
                 parts.append(select(model.id.label("id")).where(model.id.in_(ids), model.parent_id.in_(ids)))
 
         ranked: list[tuple[int, NodeKey]] = []
-        for node_type, parts in (("issue", issue_parts), ("wiki_page", page_parts)):
+        for node_type, parts in ((ISSUE, issue_parts), (WIKI_PAGE, page_parts)):
             if not parts:
                 continue
             union = parts[0].union_all(*parts[1:]).subquery()
@@ -873,8 +883,8 @@ class EntityLinkService:
             recent_pages = await session.execute(
                 select(WikiPage.id).where(WikiPage.id.in_(page_ids)).order_by(WikiPage.id.desc()).limit(room)
             )
-            recent: list[NodeKey] = [("issue", i) for i in recent_issues.scalars()]
-            recent += [("wiki_page", p) for p in recent_pages.scalars()]
+            recent: list[NodeKey] = [(ISSUE, i) for i in recent_issues.scalars()]
+            recent += [(WIKI_PAGE, p) for p in recent_pages.scalars()]
             for node in recent:
                 if len(nodes) >= count:
                     break
@@ -883,8 +893,7 @@ class EntityLinkService:
                     taken.add(node)
 
         # The reader's own checks still decide (the same ones as every edge's ends).
-        await reader._load_issues({i for t, i in nodes if t == "issue"})
-        await reader._load_pages({i for t, i in nodes if t == "wiki_page"})
+        await reader.load(nodes)
         return sorted(node for node in nodes if reader.visible(node))
 
     async def _raw_edges(
@@ -915,9 +924,9 @@ class EntityLinkService:
         if direction == "in":
             edges.extend(await self._structured_edges_in(session, node, kinds))
             return edges
-        if node[0] == "issue":
+        if node[0] == ISSUE:
             edges.extend(await self._issue_edges_out(session, node, kinds))
-        elif node[0] == "wiki_page":
+        elif node[0] == WIKI_PAGE:
             edges.extend(await _hierarchy_edges(session, WikiPage, node, kinds))
             edges.extend(await _attachment_edges(session, "WikiPage", node, kinds))
             edges.extend(await item_hub_edges(session, node, kinds))
@@ -937,13 +946,13 @@ class EntityLinkService:
             if KIND_COMMIT in kinds:
                 stmt = select(IssueCommitLink.commit_id).where(IssueCommitLink.issue_id == node[1])
                 edges.extend(
-                    _RawEdge(node, ("commit", commit_id), KIND_COMMIT)
+                    _RawEdge(node, (COMMIT, commit_id), KIND_COMMIT)
                     for commit_id in (await session.execute(stmt)).scalars()
                 )
             if KIND_PULL_REQUEST in kinds:
                 stmt = select(IssuePullRequestLink.pull_request_id).where(IssuePullRequestLink.issue_id == node[1])
                 edges.extend(
-                    _RawEdge(node, ("pull_request", pr_id), KIND_PULL_REQUEST)
+                    _RawEdge(node, (PULL_REQUEST, pr_id), KIND_PULL_REQUEST)
                     for pr_id in (await session.execute(stmt)).scalars()
                 )
         linked = {e.target for e in edges if e.kind == KIND_COMMIT}
@@ -961,14 +970,14 @@ class EntityLinkService:
         """
         node_type, node_id = node
         model: type[Issue] | type[WikiPage]
-        if node_type == "issue":
+        if node_type == ISSUE:
             model = Issue
-        elif node_type == "wiki_page":
+        elif node_type == WIKI_PAGE:
             model = WikiPage
         else:
             return []
         edges: list[_RawEdge] = []
-        if node_type == "issue" and KIND_RELATION in kinds:
+        if node_type == ISSUE and KIND_RELATION in kinds:
             from specivo.services.relation_service import RELATION_TYPES
 
             symmetric = [name for name, info in RELATION_TYPES.items() if info["sym"] == name]
@@ -985,7 +994,7 @@ class EntityLinkService:
                 other = rel.issue_from_id if rel.issue_to_id == node_id else rel.issue_to_id
                 edges.append(
                     _RawEdge(
-                        ("issue", other),
+                        (ISSUE, other),
                         node,
                         KIND_RELATION,
                         relation_type=rel.relation_type,
@@ -1003,10 +1012,10 @@ class EntityLinkService:
 
     async def _text_edges_out(self, session: AsyncSession, node: NodeKey, kinds: frozenset[str]) -> list[_RawEdge]:
         node_type, node_id = node
-        if node_type == "issue":
+        if node_type == ISSUE:
             own = EntityLink.source_issue_id == node_id
             journals = select(Journal.id).where(Journal.issue_id == node_id)
-        elif node_type == "wiki_page":
+        elif node_type == WIKI_PAGE:
             own = EntityLink.source_wiki_page_id == node_id
             journals = select(Journal.id).where(Journal.wiki_page_id == node_id)
         else:
@@ -1034,7 +1043,7 @@ class EntityLinkService:
 
     async def _text_edges_in(self, session: AsyncSession, node: NodeKey, kinds: frozenset[str]) -> list[_RawEdge]:
         node_type, node_id = node
-        column = {"issue": EntityLink.target_issue_id, "wiki_page": EntityLink.target_wiki_page_id}.get(node_type)
+        column = {ISSUE: EntityLink.target_issue_id, WIKI_PAGE: EntityLink.target_wiki_page_id}.get(node_type)
         if column is None:
             return []
         rows = (
@@ -1047,13 +1056,13 @@ class EntityLinkService:
         edges = []
         for link, journal_issue_id, journal_page_id in rows:
             if link.source_issue_id is not None:
-                source: NodeKey = ("issue", link.source_issue_id)
+                source: NodeKey = (ISSUE, link.source_issue_id)
             elif link.source_wiki_page_id is not None:
-                source = ("wiki_page", link.source_wiki_page_id)
+                source = (WIKI_PAGE, link.source_wiki_page_id)
             elif journal_issue_id is not None:
-                source = ("issue", journal_issue_id)
+                source = (ISSUE, journal_issue_id)
             elif journal_page_id is not None:
-                source = ("wiki_page", journal_page_id)
+                source = (WIKI_PAGE, journal_page_id)
             else:
                 continue
             if source == node:
@@ -1174,7 +1183,7 @@ class _Walk:
 
 def _expands(node: NodeKey, explicit: frozenset[str]) -> bool:
     """Whether a neighbour is read again on the next hop: issues and pages, and hubs whose kind was asked for."""
-    if node[0] in ("issue", "wiki_page"):
+    if node[0] in EXPANDING_TYPES:
         return True
     return node[0] in HUB_TYPES and HUB_KIND_OF[node[0]] in explicit
 
@@ -1230,7 +1239,7 @@ def link_label(link: EntityLink) -> str | None:
 
 async def _similar_edges(session: AsyncSession, node: NodeKey, model_id: int) -> list[_RawEdge]:
     """The open suggested links of an issue or page, labelled with their score; the reader filters them."""
-    if node[0] not in ("issue", "wiki_page"):
+    if node[0] not in (ISSUE, WIKI_PAGE):
         return []
     from specivo.services.link_suggestion_service import pending_suggestions
 
@@ -1263,7 +1272,7 @@ async def _relation_edges(session: AsyncSession, node: NodeKey) -> list[_RawEdge
         else:
             other, label = rel.issue_from_id, RELATION_TYPES[rel.relation_type]["sym"]
         edges.append(
-            _RawEdge(node, ("issue", other), KIND_RELATION, relation_type=label, identity=(KIND_RELATION, rel.id))
+            _RawEdge(node, (ISSUE, other), KIND_RELATION, relation_type=label, identity=(KIND_RELATION, rel.id))
         )
     return edges
 
@@ -1292,7 +1301,7 @@ async def _attachment_edges(
         return []
     stmt = select(Attachment.id).where(Attachment.container_type == container_type, Attachment.container_id == node[1])
     return [
-        _RawEdge(node, ("attachment", attachment_id), KIND_ATTACHMENT)
+        _RawEdge(node, (ATTACHMENT, attachment_id), KIND_ATTACHMENT)
         for attachment_id in (await session.execute(stmt)).scalars()
     ]
 
@@ -1393,11 +1402,11 @@ def _edge_dict(edge: LinkEdge) -> dict[str, Any]:
 
 def _target_node(link: EntityLink) -> NodeKey | None:
     if link.target_issue_id is not None:
-        return ("issue", link.target_issue_id)
+        return (ISSUE, link.target_issue_id)
     if link.target_wiki_page_id is not None:
-        return ("wiki_page", link.target_wiki_page_id)
+        return (WIKI_PAGE, link.target_wiki_page_id)
     if link.target_attachment_id is not None:
-        return ("attachment", link.target_attachment_id)
+        return (ATTACHMENT, link.target_attachment_id)
     return None
 
 
@@ -1415,34 +1424,27 @@ class _Reader:
     def __init__(self, session: AsyncSession, user: User) -> None:
         self.session = session
         self.user = user
-        self._issues: dict[int, bool] = {}
-        self._pages: dict[int, bool] = {}
+        # Item type -> item id -> whether the reader may see it (``entity_link_types`` decides).
+        self._visible: dict[str, dict[Any, bool]] = {name: {} for name in ITEM_TYPES}
         self._journals: dict[int, bool] = {}
-        self._attachments: dict[int, bool] = {}
-        self._commits: dict[int, bool] = {}
-        self._pull_requests: dict[int, bool] = {}
         self._issue_projects: set[int] = set()
         self._wiki_projects: set[int] = set()
         self._scopes_loaded: set[int] = set()
         self.hubs = HubReader(session, user)
 
     async def filter(self, edges: list[_RawEdge]) -> list[_RawEdge]:
-        nodes: dict[str, set[int]] = defaultdict(set)
+        nodes: set[NodeKey] = set()
         journals: set[int] = set()
         for edge in edges:
             for endpoint in (edge.source, edge.target):
                 if endpoint is not None:
-                    nodes[endpoint[0]].add(endpoint[1])
+                    nodes.add(endpoint)
             if edge.via_journal_id is not None:
                 journals.add(edge.via_journal_id)
         await self._load_journals(journals)
-        await self._load_attachments(nodes.get("attachment", set()))
-        # Attachments and commits make the visibility of their containers matter too.
-        await self._load_issues(nodes.get("issue", set()))
-        await self._load_pages(nodes.get("wiki_page", set()))
-        await self._load_development("commit", {i for i in nodes.get("commit", set()) if isinstance(i, int)})
-        await self._load_development("pull_request", nodes.get("pull_request", set()))
-        await self.hubs.load((t, i) for t, ids in nodes.items() if t in HUB_TYPES for i in ids)
+        # Attachments, commits and pull requests make the visibility of their containers matter too.
+        await self.load(nodes)
+        await self.hubs.load(node for node in nodes if node[0] in HUB_TYPES)
         await self._load_broken_scopes({e.broken_project_id for e in edges if e.broken_ref is not None})
         # A hand-entered SHA never reveals a commit the reader could not see otherwise:
         # unless a visible issue links that commit, it stays a bare SHA.
@@ -1513,55 +1515,32 @@ class _Reader:
         )
         self._scopes_loaded |= wanted
 
+    async def load(self, nodes: Iterable[NodeKey]) -> None:
+        """Decide, in one batch per item type, which of the item *nodes* the reader may see.
+
+        Hub nodes are left to ``self.hubs``. The answers are cached: a node
+        is checked once per reader, however many reads share it.
+        """
+        by_type: dict[str, set[Any]] = defaultdict(set)
+        for node_type, node_id in nodes:
+            by_type[node_type].add(node_id)
+        for name, handler in ITEM_TYPES.items():
+            known = self._visible[name]
+            ids = {i for i in by_type.get(name, ()) if not handler.needs_no_check(i)} - known.keys()
+            if not ids:
+                continue
+            visible = await handler.load_visible(self, ids)
+            for item_id in ids:
+                known[item_id] = item_id in visible
+
     def visible(self, node: NodeKey) -> bool:
+        """Whether the reader may see *node*, as loaded; an unknown type is ``UnknownItemTypeError``."""
         node_type, node_id = node
         if node_type in HUB_TYPES:
             return self.hubs.visible(node)
-        if node_type == "commit" and isinstance(node_id, str):
-            return True  # a hand-entered SHA: shown with the issue it is written on
-        table = {
-            "issue": self._issues,
-            "wiki_page": self._pages,
-            "attachment": self._attachments,
-            "commit": self._commits,
-            "pull_request": self._pull_requests,
-        }[node_type]
-        return table.get(node_id, False)
-
-    async def _load_issues(self, ids: set[int]) -> None:
-        ids = ids - self._issues.keys()
-        if not ids:
-            return
-        from specivo.services.issue_service import IssueService
-
-        stmt = select(Issue.id).where(Issue.id.in_(ids))
-        clause = await IssueService().visible_issues_clause(self.session, self.user)
-        if clause is not None:
-            stmt = stmt.where(clause)
-        visible = set((await self.session.execute(stmt)).scalars().all())
-        for issue_id in ids:
-            self._issues[issue_id] = issue_id in visible
-
-    async def _load_pages(self, ids: set[int]) -> None:
-        ids = ids - self._pages.keys()
-        if not ids:
-            return
-        from specivo.services.permission_service import Permission, projects_granting
-
-        rows = (
-            await self.session.execute(
-                select(WikiPage.id, Project)
-                .join(Wiki, Wiki.id == WikiPage.wiki_id)
-                .join(Project, Project.id == Wiki.project_id)
-                .join(EnabledModule, and_(EnabledModule.project_id == Project.id, EnabledModule.name == "wiki"))
-                .where(WikiPage.id.in_(ids), WikiPage.deleted_at.is_(None))
-            )
-        ).all()
-        projects = {project.id: project for _, project in rows}
-        granted = await projects_granting(self.session, self.user, projects.values(), Permission.VIEW_WIKI)
-        visible = {page_id for page_id, project in rows if project.id in granted}
-        for page_id in ids:
-            self._pages[page_id] = page_id in visible
+        if item_type(node_type).needs_no_check(node_id):
+            return True
+        return self._visible[node_type].get(node_id, False)
 
     async def _load_journals(self, ids: set[int]) -> None:
         ids = ids - self._journals.keys()
@@ -1577,87 +1556,6 @@ class _Reader:
         }
         for journal_id in ids:
             self._journals[journal_id] = journal_id not in private or admin_reaches(self.user, private[journal_id])
-
-    async def _load_attachments(self, ids: set[int]) -> None:
-        ids = ids - self._attachments.keys()
-        if not ids:
-            return
-        if self.user.is_anonymous:
-            # The API leaves attachments out of every anonymous response.
-            for attachment_id in ids:
-                self._attachments[attachment_id] = False
-            return
-        rows = (
-            await self.session.execute(
-                select(Attachment.id, Attachment.container_type, Attachment.container_id).where(Attachment.id.in_(ids))
-            )
-        ).all()
-        journal_ids = {cid for _, ctype, cid in rows if ctype == "Journal"}
-        journal_parent: dict[int, tuple[int | None, int, bool]] = {}
-        if journal_ids:
-            for jid, issue_id, project_id, is_private in await self.session.execute(
-                select(Journal.id, Journal.issue_id, Journal.project_id, Journal.is_private).where(
-                    Journal.id.in_(journal_ids)
-                )
-            ):
-                journal_parent[jid] = (issue_id, project_id, is_private)
-        await self._load_issues(
-            {cid for _, ctype, cid in rows if ctype == "Issue"}
-            | {p[0] for p in journal_parent.values() if p[0] is not None}
-        )
-        await self._load_pages({cid for _, ctype, cid in rows if ctype == "WikiPage"})
-        for attachment_id, ctype, cid in rows:
-            if ctype == "Issue":
-                ok = self._issues.get(cid, False)
-            elif ctype == "WikiPage":
-                ok = self._pages.get(cid, False)
-            elif ctype == "Journal" and cid in journal_parent:
-                issue_id, journal_project_id, is_private = journal_parent[cid]
-                # As for downloads (``AttachmentService.can_view_container``):
-                # a comment's file follows its issue, a private note's is for
-                # admins only, and files on wiki comments are for admins only;
-                # an admin's project-limited key reaches only its projects.
-                admin = admin_reaches(self.user, journal_project_id)
-                if issue_id is None:  # noqa: SIM108
-                    ok = admin
-                else:
-                    ok = self._issues.get(issue_id, False) and (not is_private or admin)
-            else:
-                ok = False
-            self._attachments[attachment_id] = ok
-        for attachment_id in ids:
-            self._attachments.setdefault(attachment_id, False)
-
-    async def _load_development(self, node_type: str, ids: set[int]) -> None:
-        """A commit or pull request is visible when one of the issues it is linked to is."""
-        table = self._commits if node_type == "commit" else self._pull_requests
-        ids = ids - table.keys()
-        if not ids:
-            return
-        from specivo.models.repository import IssueCommitLink, IssuePullRequestLink
-
-        if node_type == "commit":
-            pairs = (
-                await self.session.execute(
-                    select(IssueCommitLink.commit_id, IssueCommitLink.issue_id).where(
-                        IssueCommitLink.commit_id.in_(ids)
-                    )
-                )
-            ).all()
-        else:
-            pairs = (
-                await self.session.execute(
-                    select(IssuePullRequestLink.pull_request_id, IssuePullRequestLink.issue_id).where(
-                        IssuePullRequestLink.pull_request_id.in_(ids)
-                    )
-                )
-            ).all()
-        await self._load_issues({issue_id for _, issue_id in pairs})
-        for item_id, issue_id in pairs:
-            if self._issues.get(issue_id, False):
-                table[item_id] = True
-        for item_id in ids:
-            table.setdefault(item_id, False)
 
     async def describe(
         self, graph: LinkGraph, root: NodeKey, nodes: list[NodeKey], *, count_attachments: bool = False
@@ -1713,68 +1611,15 @@ class _Reader:
         graph.raw_edges = []
 
     async def _describe_nodes(self, nodes: set[NodeKey]) -> dict[NodeKey, LinkNode]:
-        by_type: dict[str, set[int]] = defaultdict(set)
+        """The display data of the item *nodes*, by type; hubs are described by ``self.hubs``."""
+        by_type: dict[str, set[Any]] = defaultdict(set)
         for node_type, node_id in nodes:
             by_type[node_type].add(node_id)
         out: dict[NodeKey, LinkNode] = {}
-        if by_type["issue"]:
-            for issue_id, key, subject, status, project_key in await self.session.execute(
-                select(
-                    Issue.id,
-                    func.concat(Issue.project_key, "-", Issue.sequence_number),
-                    Issue.subject,
-                    IssueStatus.name,
-                    Issue.project_key,
-                )
-                .join(IssueStatus, IssueStatus.id == Issue.status_id)
-                .where(Issue.id.in_(by_type["issue"]))
-            ):
-                out[("issue", issue_id)] = LinkNode(key, "issue", subject, status, f"/issue/{key}/", project_key)
-        if by_type["wiki_page"]:
-            for page_id, slug, title, project_key in await self.session.execute(
-                select(WikiPage.id, WikiPage.slug, WikiPage.title, Project.key)
-                .join(Wiki, Wiki.id == WikiPage.wiki_id)
-                .join(Project, Project.id == Wiki.project_id)
-                .where(WikiPage.id.in_(by_type["wiki_page"]))
-            ):
-                out[("wiki_page", page_id)] = LinkNode(
-                    f"wiki:{project_key}/{slug}",
-                    "wiki_page",
-                    title,
-                    None,
-                    f"/projects/{project_key}/wiki/{slug}/",
-                    project_key,
-                )
-        if by_type["attachment"]:
-            for attachment_id, filename in await self.session.execute(
-                select(Attachment.id, Attachment.filename).where(Attachment.id.in_(by_type["attachment"]))
-            ):
-                out[("attachment", attachment_id)] = LinkNode(
-                    f"attachment:{attachment_id}",
-                    "attachment",
-                    filename,
-                    None,
-                    f"/api/v1/attachments/{attachment_id}/download/",
-                )
-        commit_ids = {i for i in by_type["commit"] if isinstance(i, int)}
-        if commit_ids or by_type["pull_request"]:
-            from specivo.models.repository import PullRequest, RepositoryCommit
-
-            for commit_id, sha, message, url in await self.session.execute(
-                select(RepositoryCommit.id, RepositoryCommit.sha, RepositoryCommit.message, RepositoryCommit.url).where(
-                    RepositoryCommit.id.in_(commit_ids)
-                )
-            ):
-                first = (message or "").splitlines()[0] if message else ""
-                out[("commit", commit_id)] = LinkNode(f"commit:{sha[:12]}", "commit", first, None, url or None)
-            for pr_id, number, title, url, state in await self.session.execute(
-                select(PullRequest.id, PullRequest.number, PullRequest.title, PullRequest.url, PullRequest.state).where(
-                    PullRequest.id.in_(by_type["pull_request"])
-                )
-            ):
-                out[("pull_request", pr_id)] = LinkNode(
-                    f"pr:{pr_id}", "pull_request", f"#{number} {title}".strip(), state, url or None
-                )
+        for name, handler in ITEM_TYPES.items():
+            ids = {i for i in by_type.get(name, ()) if not handler.needs_no_check(i)}
+            if ids:
+                out.update(await handler.describe(self.session, ids))
         return out
 
     async def _journal_refs(self, ids: set[int | None]) -> dict[int, tuple[str, str]]:
@@ -1822,41 +1667,17 @@ async def resolve_root(session: AsyncSession, user: User, ref: str, *, hubs: boo
     ``sprint:ACME/<name>``, ``user:<login>``) are resolved by
     ``entity_link_nodes.resolve_hub_root`` when *hubs* is true; otherwise
     they are not found, so an issue or page route never serves a hub.
+    Item refs go to their type's handler (``entity_link_types``); a ref of a
+    type that cannot be a root is not found.
 
     An issue the user may not see is not found (404), as everywhere else; a
     wiki the user may not read is refused like the wiki pages themselves.
     """
-    from specivo.core.exceptions import NotFoundError, PermissionDeniedError
-    from specivo.services.issue_service import IssueService
-    from specivo.services.permission_service import Permission, check_permission
-    from specivo.services.project_service import ProjectService
-    from specivo.services.wiki_service import WikiService
+    from specivo.core.exceptions import NotFoundError
 
     ref = ref.strip()
     if is_hub_ref(ref):
         if not hubs:
             raise NotFoundError(f"Issue {ref!r} not found")
         return await resolve_hub_root(session, user, ref)
-    if ref.lower().startswith("wiki:"):
-        rest = ref[len("wiki:") :]
-        if "/" not in rest:
-            raise ValueError("A wiki ref is 'wiki:PROJECT_KEY/slug'")
-        project_key, slug = rest.split("/", 1)
-        project_service = ProjectService()
-        project = await project_service.get_by_key(session, project_key.upper())
-        await project_service.require_project_access(session, project, user)
-        enabled = await session.scalar(
-            select(EnabledModule.id).where(EnabledModule.project_id == project.id, EnabledModule.name == "wiki")
-        )
-        if enabled is None:
-            raise NotFoundError(f"Wiki page '{slug}' not found")
-        if not await check_permission(user, project.id, Permission.VIEW_WIKI, session):
-            raise PermissionDeniedError("You do not have permission to view wiki pages")
-        page, _content = await WikiService().get_page(session, project.id, slug.strip("/"))
-        return ("wiki_page", page.id)
-    if ref.lower().startswith("issue:"):
-        ref = ref[len("issue:") :]
-    issue = await IssueService().get_by_display_key(session, ref.upper(), user=user)
-    if not await check_permission(user, issue.project_id, Permission.VIEW_ISSUES, session):
-        raise NotFoundError(f"Issue {ref!r} not found")
-    return ("issue", issue.id)
+    return await resolve_item_ref(session, user, ref)

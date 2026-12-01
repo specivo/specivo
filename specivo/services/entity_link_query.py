@@ -106,12 +106,12 @@ from specivo.services.entity_link_service import (
     _target_node,
     link_label,
 )
+from specivo.services.entity_link_types import EXPANDING_TYPES, ISSUE, WIKI_PAGE, item_type_of_search_hit
 
 # What a path follows when ``types`` is not given: links between items, no hubs.
 PATH_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD}
 NO_PATH = "no_path_within_4_hops"
 BUDGET_EXHAUSTED = "budget_exhausted"
-_ITEM_TYPES = ("issue", "wiki_page")
 
 # ---------------------------------------------------------------------------
 # Path finding
@@ -277,15 +277,15 @@ class _PathSearch:
         return min(meets, key=lambda meet: meet[0])[1] if meets else None
 
     def _steps_through(self, node: NodeKey) -> bool:
-        if node[0] in _ITEM_TYPES:
+        if node[0] in EXPANDING_TYPES:
             return True
         return node[0] in HUB_TYPES and HUB_KIND_OF[node[0]] in self.hub_kinds
 
     async def _edges(self, frontier: Sequence[NodeKey], budget: int) -> list[_RawEdge]:
         """The edges around *frontier*, in a fixed number of queries plus one per hub (at most a few hubs)."""
         cap = _RowCap(budget + 1)
-        issues = {n[1] for n in frontier if n[0] == "issue"}
-        pages = {n[1] for n in frontier if n[0] == "wiki_page"}
+        issues = {n[1] for n in frontier if n[0] == ISSUE}
+        pages = {n[1] for n in frontier if n[0] == WIKI_PAGE}
         edges = await item_edges(self.session, issues, pages, self.kinds, cap)
         if self.read_hub_kinds:
             hub_edges, hit = await hub_edges_of(self.session, issues, pages, self.read_hub_kinds, cap.limit)
@@ -343,8 +343,8 @@ async def item_edges(
         edges.extend(await _relations_of(session, issues, cap))
     if kinds & {KIND_PARENT, KIND_CHILD}:
         from_child = KIND_PARENT in kinds
-        edges.extend(await _hierarchy_of(session, "issue", issues, cap, from_child=from_child))
-        edges.extend(await _hierarchy_of(session, "wiki_page", pages, cap, from_child=from_child))
+        edges.extend(await _hierarchy_of(session, ISSUE, issues, cap, from_child=from_child))
+        edges.extend(await _hierarchy_of(session, WIKI_PAGE, pages, cap, from_child=from_child))
     return edges
 
 
@@ -358,8 +358,8 @@ async def _relations_of(session: AsyncSession, issues: set[int], cap: _RowCap) -
     rows = cap.check((await session.execute(stmt)).scalars().all())
     return [
         _RawEdge(
-            ("issue", rel.issue_from_id),
-            ("issue", rel.issue_to_id),
+            (ISSUE, rel.issue_from_id),
+            (ISSUE, rel.issue_to_id),
             KIND_RELATION,
             relation_type=rel.relation_type,
             identity=(KIND_RELATION, rel.id),
@@ -374,7 +374,7 @@ async def _hierarchy_of(
     """The parent and the children of each issue (or each page) in *ids*."""
     if not ids:
         return []
-    model: type[Issue] | type[WikiPage] = Issue if node_type == "issue" else WikiPage
+    model: type[Issue] | type[WikiPage] = Issue if node_type == ISSUE else WikiPage
     stmt = (
         select(model.id, model.parent_id)
         .where(or_(model.id.in_(ids) & model.parent_id.is_not(None), model.parent_id.in_(ids)))
@@ -417,7 +417,7 @@ async def _text_edges(
     for link, journal_issue_id, journal_page_id in rows:
         source = _link_source(link, journal_issue_id, journal_page_id)
         target = _target_node(link)
-        if source is None or target is None or target[0] not in _ITEM_TYPES or source == target:
+        if source is None or target is None or target[0] not in EXPANDING_TYPES or source == target:
             continue
         edges.append(
             _RawEdge(
@@ -435,13 +435,13 @@ async def _text_edges(
 def _link_source(link: EntityLink, journal_issue_id: int | None, journal_page_id: int | None) -> NodeKey | None:
     """The issue or page whose text (or comment) holds *link*."""
     if link.source_issue_id is not None:
-        return ("issue", link.source_issue_id)
+        return (ISSUE, link.source_issue_id)
     if link.source_wiki_page_id is not None:
-        return ("wiki_page", link.source_wiki_page_id)
+        return (WIKI_PAGE, link.source_wiki_page_id)
     if journal_issue_id is not None:
-        return ("issue", journal_issue_id)
+        return (ISSUE, journal_issue_id)
     if journal_page_id is not None:
-        return ("wiki_page", journal_page_id)
+        return (WIKI_PAGE, journal_page_id)
     return None
 
 
@@ -607,7 +607,7 @@ async def apply_filter(
     if not flt:
         return graph
     root_ref = graph.root.ref if graph.root else None
-    issue_ids = {key[1]: ref for ref, key in graph.keys.items() if key[0] == "issue" and ref != root_ref}
+    issue_ids = {key[1]: ref for ref, key in graph.keys.items() if key[0] == ISSUE and ref != root_ref}
     facts = await _issue_facts(session, set(issue_ids))
     _check_filter_keys(flt, facts.values())
     me = (user.login or "").lower()
@@ -620,7 +620,7 @@ async def apply_filter(
 
 def _with_joined_nodes(graph: LinkGraph, kept: set[str]) -> set[str]:
     """*kept* plus the nodes that are neither issues nor pages and have an edge to one of *kept*."""
-    items = {ref for ref, key in graph.keys.items() if key[0] in _ITEM_TYPES}
+    items = {ref for ref, key in graph.keys.items() if key[0] in EXPANDING_TYPES}
     joined = set(kept)
     for edge in graph.edges:
         if edge.broken:
@@ -724,8 +724,6 @@ def compact_path(result: PathResult) -> str:
 # Search with one-hop context
 # ---------------------------------------------------------------------------
 
-_SEARCH_NODE_TYPES = {"issue": "issue", "wiki": "wiki_page"}
-
 
 async def expand_hits(session: AsyncSession, user: User, hits: Sequence[Any]) -> dict[int, LinkGraph]:
     """The one-hop neighbours of the first ``SEARCH_EXPAND_HITS`` issue and wiki-page *hits*, by hit index.
@@ -740,7 +738,7 @@ async def expand_hits(session: AsyncSession, user: User, hits: Sequence[Any]) ->
     out: dict[int, LinkGraph] = {}
     seen: set[NodeKey] = set()
     for index, hit in enumerate(hits):
-        node_type = _SEARCH_NODE_TYPES.get(hit.result_type)
+        node_type = item_type_of_search_hit(hit.result_type)
         if node_type is None or (node_type, hit.id) in seen:
             continue
         root: NodeKey = (node_type, hit.id)
