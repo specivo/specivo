@@ -65,6 +65,39 @@ A failing gate stops `build-and-push` and `create-release`; nothing was
 published. Once the fix is on the release branch, tag the release again from
 the fixed commit.
 
+## SBOM and signatures on release
+
+`release.yml` adds jobs after the gate above. A tag that is not a release
+version (`vX.Y.Z` with an optional `-suffix`) fails the first step of
+`scan-image`, so nothing is built or pushed for it.
+
+| Job | What | Permissions |
+|---|---|---|
+| `build-and-push` | `sbom: true` and `provenance: mode=max` on the build: SBOM and provenance attestations on the image index, for both registries. Outputs the pushed digest | `packages: write` |
+| `sbom` | Trivy writes `specivo-<version>.cdx.json` (CycloneDX, `--scanners license`, so no vulnerability data) from `docker.io/specivo/specivo@<digest>` | `contents: read` |
+| `sign` | cosign keyless: signs both image digests and the SBOM file, verifies them against the release identity, builds the offline bundle from the signed digest, then signs and verifies the bundle tarball | `id-token: write` (this job only) |
+| `create-release` | Publishes the files that `sign` produced: the bundle, its signature, the SBOM and its signature | `contents: write` |
+
+The SBOM and its signature are also inside the offline bundle under `sbom/`.
+The bundle is built after the SBOM is signed, so it can't contain its own
+signature. Its signature is a release asset next to the tarball.
+
+The identity pattern (`RELEASE_IDENTITY_REGEXP` in `release.yml`, with
+`RELEASE_REPOSITORY`) and the public verification commands are in
+[docs/deployment.md](../deployment.md#software-bill-of-materials-and-signatures).
+Change both together.
+
+To make the same SBOM locally, from an image built on your machine (not
+signed):
+
+```bash
+make sbom                                   # specivo/specivo:<VERSION> (or IMAGE=...)
+```
+
+`make bundle` runs it and puts the file in `sbom/`; that bundle is not signed.
+Local Trivy may be a different version from `TRIVY_VERSION`; run the release's
+version when you need the output to match CI.
+
 ## Reading the weekly report
 
 Findings from `trivy.yml` appear under Security → Code scanning. They don't
