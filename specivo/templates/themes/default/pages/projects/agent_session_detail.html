@@ -8,6 +8,9 @@
 {% block title %}{% if is_sub %}{% trans id=session.id %}Subagent #{{ id }}{% endtrans %}{% else %}{% trans id=session.id %}Agent session #{{ id }}{% endtrans %}{% endif %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
 {% block content %}
+{# The sections load in place and push their state to the URL; hx-history="false" keeps snapshots of this
+   page (audit steps) out of the browser's storage: going back reloads the page from its URL. #}
+<div class="sp-as-page" hx-history="false">
 {{ breadcrumbs([
   {"label": _("Projects"), "url": base ~ "/projects/"},
   {"label": project.name, "url": base ~ "/projects/" ~ project.key ~ "/"},
@@ -68,66 +71,11 @@
 </div>
 
 <h2 class="sp-as-section-title" id="as-issues">{% trans %}Issues{% endtrans %}</h2>
-<div class="card" data-testid="as-issues-table">
-  {% if issues %}
-  <table class="sp-table sp-asd-table">
-    <thead><tr>
-      <th scope="col">{% trans %}Issue{% endtrans %}</th>
-      <th scope="col">{% trans %}Role{% endtrans %}</th>
-      {% if not is_sub %}<th scope="col">{% trans %}Threads{% endtrans %}</th>{% endif %}
-      {% if not is_sub %}<th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>{% endif %}
-      <th scope="col" class="sp-as-num">{% trans %}Specivo steps{% endtrans %}</th>
-    </tr></thead>
-    <tbody>
-      {% for i in issues %}
-      <tr data-testid="as-issue-row" data-issue-id="{{ i.issue_id or '' }}">
-        <td class="sp-asd-main">{% if i.key %}<a class="issue-key" href="{{ base }}/issue/{{ i.key }}/">{{ i.key }}</a> {{ i.subject }}{% else %}<span class="sp-text-muted">{% trans %}No issue{% endtrans %}</span>{% endif %}</td>
-        <td data-label="{{ _('Role') }}">{% if i.role == "worked" %}{% trans %}Worked{% endtrans %}{% else %}<span title="{{ _('Only Specivo steps name this issue') }}">{% trans %}Touched{% endtrans %}</span>{% endif %}</td>
-        {% if not is_sub %}
-        <td data-label="{{ _('Threads') }}"><span class="sp-asd-threads">{% for t in i.threads %}<span class="sp-asd-thread">{% if t.kind == "main" %}{% trans %}Main{% endtrans %}{% else %}{{ member_name(t) }}{% endif %}</span>{% endfor %}</span></td>
-        <td data-label="{{ _('Agent time') }}" class="sp-as-num">{{ measured(i.measured) }}</td>
-        {% endif %}
-        <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if session.steps_counted %}{{ i.steps }}{% else %}–{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <div class="sp-as-empty">{% trans %}No issue you can see.{% endtrans %}</div>
-  {% endif %}
-</div>
+{% include "pages/agent_sessions/_issues.html" %}
 
-{% if children %}
+{% if subagents.loaded %}
 <h2 class="sp-as-section-title" id="as-subagents">{% trans count=child_total %}Subagent ({{ count }}){% pluralize %}Subagents ({{ count }}){% endtrans %}</h2>
-<div class="card" data-testid="as-subagents">
-  <table class="sp-table sp-asd-table">
-    <thead><tr>
-      <th scope="col">{% trans %}Subagent{% endtrans %}</th>
-      <th scope="col">{% trans %}Issues{% endtrans %}</th>
-      <th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>
-      <th scope="col" class="sp-as-num">{% trans %}Tokens and cost{% endtrans %}</th>
-      <th scope="col" class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
-      <th scope="col" class="sp-as-num">{% trans %}Files{% endtrans %}</th>
-      <th scope="col" class="sp-as-num">{% trans %}Tests{% endtrans %}</th>
-      <th scope="col" class="sp-as-num">{% trans %}Specivo steps{% endtrans %}</th>
-    </tr></thead>
-    <tbody>
-      {% for c in children %}
-      <tr data-testid="as-subagent-row" data-session-id="{{ c.id }}">
-        <td class="sp-asd-main"><a href="{{ base }}{{ c.url }}" data-testid="as-subagent-link">{{ member_name(c) }}</a> {{ work_state(c.state) }}</td>
-        <td data-label="{{ _('Issues') }}">{{ issue_chips(c.issues) }}</td>
-        <td data-label="{{ _('Agent time') }}" class="sp-as-num">{% if c.kind == "subagent" %}{{ about(c.about) }}{% else %}–{% endif %}</td>
-        <td data-label="{{ _('Tokens and cost') }}" class="sp-as-num">{{ breakdown_cell(c.breakdown) if c.kind == "subagent" else "–" }}</td>
-        <td data-label="{{ _('Tool runs') }}" class="sp-as-num">{{ c.work.runs if c.work else "–" }}</td>
-        <td data-label="{{ _('Files') }}" class="sp-as-num">{{ c.work.files if c.work else "–" }}</td>
-        <td data-label="{{ _('Tests') }}" class="sp-as-num">{% if c.work and c.work.tests %}{{ c.work.tests }}{% if c.work.tests_failed %} <span class="sp-agent-activity-failed">({% trans count=c.work.tests_failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %})</span>{% endif %}{% else %}–{% endif %}</td>
-        <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if c.steps_counted %}{{ c.steps }}{% else %}–{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% if child_total > children | length %}<div class="sp-as-pager">{% trans shown=children | length, total=child_total %}The newest {{ shown }} of {{ total }}{% endtrans %}</div>{% endif %}
-</div>
+{% include "pages/agent_sessions/_subagents.html" %}
 {% endif %}
 
 {% if agent_time %}
@@ -182,7 +130,7 @@
 <h2 class="sp-as-section-title" id="agent-activity-{{ session.id }}">{% trans %}On the agent's machine{% endtrans %}</h2>
 <p class="sp-text-muted-xs sp-asd-note">{% if is_sub %}{% trans %}Reported by the ai-usage reporter: what this subagent did on its own machine, over its issues and days in this project.{% endtrans %}{% else %}{% trans %}Reported by the ai-usage reporter: what the agent and its subagents did on its own machine during this session, over all its issues and days in this project.{% endtrans %}{% endif %}</p>
 <div class="card sp-card-pad sp-as-activity" data-testid="as-activity">
-  {% with a = activity, b = {"id": session.id}, activity_hl = 2, activity_head = false %}{% include "pages/issues/_agent_activity.html" %}{% endwith %}
+  {% include "pages/agent_sessions/_activity.html" %}
 </div>
 {% endif %}
 
@@ -236,4 +184,5 @@
   {% endif %}
 </div>
 {% endif %}
+</div>
 {% endblock %}

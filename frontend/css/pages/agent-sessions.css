@@ -216,3 +216,13 @@
   .sp-asd-table td.sp-asd-main { display: block; text-align: left; font-weight: 500; }
   .sp-asd-table td.sp-asd-main::before { content: none; }
 }
+
+/* Agent session page: the issue filter above a section's table (Issues, Subagents, AI usage, By issue),
+   and the "Show more" link under a capped list of "On the agent's machine". */
+.sp-as-filter { margin-bottom: var(--sp-space-sm); }
+.sp-as-filter .sp-filter-combo { min-width: 16rem; }
+.sp-agent-activity-more-link { display: inline-block; margin-top: 2px; font-size: var(--sp-font-size-sm); }
+.sp-agent-activity .sp-as-pager { padding: var(--sp-space-sm) 0; }
+@media (max-width: 640px) {
+  .sp-as-filter .sp-filter-combo { min-width: 0; width: 100%; }
+}

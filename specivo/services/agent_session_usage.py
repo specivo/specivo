@@ -140,16 +140,20 @@ async def session_entries(
     offset: int = 0,
     limit: int = 50,
     project: Project | None = None,
+    issue_id: int | None = None,
 ) -> tuple[list[AiUsageEntry], int]:
     """The entries of *agent_session*'s client session that *viewer* may read, newest day first.
 
     *agent_session* is a connection window or an agent sessions read model
     row: both name the client session by user and client session id. With
     *project*, only that project's entries, as its session page and list
-    count them. Returns ``(page, total)``. Excluded entries are listed too
-    (the table marks them), as on the AI usage pages.
+    count them. With *issue_id*, only the entries on that issue (the caller
+    checks the reader may see it). Returns ``(page, total)``. Excluded entries
+    are listed too (the table marks them), as on the AI usage pages.
     """
     conditions: list[ColumnElement[bool]] = [belongs_to(agent_session), *await _readable(session, viewer, project)]
+    if issue_id is not None:
+        conditions.append(AiUsageEntry.issue_id == issue_id)
     total = await session.scalar(select(func.count()).select_from(AiUsageEntry).where(*conditions)) or 0
     rows = await session.execute(
         select(AiUsageEntry)

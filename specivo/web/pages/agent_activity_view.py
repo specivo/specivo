@@ -10,16 +10,34 @@ here produces markup: the template escapes every name.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
+from urllib.parse import parse_qsl
 
 from specivo.core.i18n import format_duration
 from specivo.services.agent_work_summary import ActivityTotals, BlockActivity, ThreadActivity
+from specivo.web.pages.agent_session_sections import (
+    SectionQuery,
+    SessionIssue,
+    issue_filter,
+    join_query,
+    page_of,
+    pager,
+    section_paging,
+    with_query,
+)
 from specivo.web.pages.ai_usage._common import _fmt_int
+from specivo.web.pagination import Paging
 
-#: Edited files listed before the rest are folded under "Show all".
-FILES_SHOWN = 20
-#: Timeline segments listed in the text alternative of the bar.
-SPANS_LISTED = 100
+#: Items of each long list (files, commands, MCP servers, commits, spans, days) shown before "Show more",
+#: and how many more each "Show more" loads.
+LIST_STEP = 20
+#: The lists capped that way, by their query parameter (``act_<name>``).
+LISTS = ("files", "commands", "mcp", "commits", "spans", "days")
+#: The most items of one list a URL may ask for.
+_LIST_MAX = 100_000
+#: Prefix of the activity's query parameters on the session page and the issue's Agents tab.
+ACTIVITY_PREFIX = "act_"
 #: The narrowest a timeline segment is drawn, in percent of the bar, so a short span stays visible.
 _MIN_SEGMENT_PCT = 0.4
 
@@ -48,8 +66,7 @@ def totals_view(totals: ActivityTotals, locale: str) -> dict[str, Any]:
             {"server": m.server, "count": m.count, "duration": format_duration(m.seconds, locale)}
             for m in totals.mcp_servers
         ],
-        "files_shown": files[:FILES_SHOWN],
-        "files_more": files[FILES_SHOWN:],
+        "files": files,
         "files_total": len(files),
         "files_outside": totals.files_outside,
         "commits": [
@@ -140,7 +157,6 @@ def activity_view(
         "totals": totals_view(activity.totals, locale),
         "threads": [_thread_view(thread, locale) for thread in activity.threads],
         "segments": segments,
-        "spans_listed": segments[:SPANS_LISTED],
         "axis_start": activity.axis_start,
         "axis_end": activity.axis_end,
         "truncated": activity.truncated,
@@ -150,4 +166,183 @@ def activity_view(
     }
 
 
-__all__ = ["FILES_SHOWN", "SPANS_LISTED", "activity_view", "totals_view"]
+def _count(text: str | None) -> int:
+    """A list's shown count from the query: a multiple of :data:`LIST_STEP`, at least one step."""
+    value = text or ""
+    if not (value.isascii() and value.isdecimal() and len(value) <= 6):
+        return LIST_STEP
+    number = min(max(int(value), LIST_STEP), _LIST_MAX)
+    return (number + LIST_STEP - 1) // LIST_STEP * LIST_STEP
+
+
+@dataclass(frozen=True)
+class ActivityState:
+    """The URL state of "On the agent's machine": the threads' page, the by-issue table's page and issue filter,
+    how many items of each long list are shown, and the thread opened by a "Show more" inside it.
+
+    Parameters (all under :data:`ACTIVITY_PREFIX`): ``act_threads_page``/``act_threads_per_page``,
+    ``act_by_page``/``act_by_per_page``/``act_by_issue``, ``act_files``, ``act_commands``, ``act_mcp``,
+    ``act_commits``, ``act_spans``, ``act_days`` and ``act_open``.
+    """
+
+    threads: Paging = field(default_factory=section_paging)
+    by_issue: SectionQuery = field(default_factory=lambda: SectionQuery(f"{ACTIVITY_PREFIX}by_", section_paging()))
+    shown: tuple[tuple[str, int], ...] = tuple((name, LIST_STEP) for name in LISTS)
+    open: int | None = None
+
+    @classmethod
+    def read(cls, params: Mapping[str, str]) -> ActivityState:
+        p = ACTIVITY_PREFIX
+        opened = params.get(f"{p}open", "")
+        return cls(
+            threads=section_paging(params.get(f"{p}threads_page", ""), params.get(f"{p}threads_per_page", "")),
+            by_issue=SectionQuery.read(f"{p}by_", params),
+            shown=tuple((name, _count(params.get(f"{p}{name}"))) for name in LISTS),
+            open=int(opened) if opened.isascii() and opened.isdecimal() and len(opened) <= 6 else None,
+        )
+
+    def count(self, name: str) -> int:
+        return dict(self.shown).get(name, LIST_STEP)
+
+    def more(self, name: str, thread: int | None = None) -> ActivityState:
+        """This state with one more step of list *name* (opened in *thread* when the link is inside one)."""
+        shown = tuple((n, c + LIST_STEP if n == name else c) for n, c in self.shown)
+        return replace(self, shown=shown, open=thread)
+
+    def pairs(self, *, without: str = "") -> list[tuple[str, str]]:
+        """The state as query pairs, defaults left out; *without* ``threads`` or ``by`` leaves that pager's page out."""
+        p = ACTIVITY_PREFIX
+        out: list[tuple[str, str]] = []
+        if without != "threads":
+            out += [(f"{p}threads_{k}", v) for k, v in self.threads.params()]
+        out += self.by_issue.filter_pairs()
+        if without != "by":
+            out += [(f"{p}by_{k}", v) for k, v in self.by_issue.paging.params()]
+        out += [(f"{p}{name}", str(count)) for name, count in self.shown if count != LIST_STEP]
+        if self.open is not None:
+            out.append((f"{p}open", str(self.open)))
+        return out
+
+
+@dataclass(frozen=True)
+class ActivityNav:
+    """Where the activity's links go: the page (``href``, without JavaScript) and the partial (``hx-get``).
+
+    Both take the same parameters: *query* (the embedding page's own, kept)
+    plus the :class:`ActivityState`. *select* is the ``hx-select`` of a partial
+    that answers more than the section (the issue's Agents tab). With
+    *suggest_url* the by-issue table has the issue filter, suggesting and
+    matching *issues* only.
+    """
+
+    page_url: str
+    partial_url: str
+    query: str = ""
+    select: str = ""
+    suggest_url: str = ""
+    issues: Mapping[str, SessionIssue] = field(default_factory=dict)
+
+    def link(self, state: ActivityState) -> dict[str, str]:
+        query = join_query(self.query, state.pairs())
+        return {"href": with_query(self.page_url, query), "hx": with_query(self.partial_url, query)}
+
+
+def _capped(items: list[Any], count: int, more: dict[str, str]) -> dict[str, Any]:
+    return {"items": items[:count], "total": len(items), "more": more if len(items) > count else None}
+
+
+def _lists(totals: dict[str, Any], state: ActivityState, nav: ActivityNav, thread: int | None) -> dict[str, Any]:
+    """*totals* with its long lists capped (``<name>_list``: items, total, the "Show more" link or None)."""
+    out = dict(totals)
+    for name, key in (("files", "files"), ("commands", "commands"), ("mcp", "mcp_servers"), ("commits", "commits")):
+        out[f"{name}_list"] = _capped(totals[key], state.count(name), nav.link(state.more(name, thread)))
+    return out
+
+
+def paged_activity(view: dict[str, Any] | None, state: ActivityState, nav: ActivityNav) -> dict[str, Any] | None:
+    """:func:`activity_view`'s *view* as one page: threads and by-issue rows paged, long lists capped.
+
+    The totals, the chips and the bar stay those of all the activity.
+    """
+    if view is None:
+        return None
+    out = dict(view)
+    out["nav"] = nav
+    out["totals"] = _lists(view["totals"], state, nav, None)
+    segments = view["segments"]
+    out["spans"] = _capped(segments, state.count("spans"), nav.link(state.more("spans")))
+    out["spans_open"] = state.count("spans") > LIST_STEP
+
+    all_threads = view["threads"]
+    page, threads_paging = page_of(all_threads, state.threads)
+    state = replace(state, threads=threads_paging)
+    threads = []
+    for offset, thread in enumerate(page):
+        index = threads_paging.offset + offset
+        item = dict(thread)
+        item["index"] = index
+        item["open"] = state.open == index
+        item["totals"] = _lists(thread["totals"], state, nav, index)
+        item["days_list"] = _capped(thread["days"], state.count("days"), nav.link(state.more("days", index)))
+        threads.append(item)
+    out["threads"] = threads
+    out["several"] = len(all_threads) > 1
+    out["threads_pager"] = pager(
+        len(all_threads),
+        threads_paging,
+        nav.page_url,
+        nav.partial_url,
+        f"{ACTIVITY_PREFIX}threads_",
+        join_query(nav.query, state.pairs(without="threads")),
+        prefixed_partial=True,
+        select=nav.select,
+    )
+
+    rows = view["by_issue"]
+    out["by_issue_filter"] = None
+    q = state.by_issue
+    if rows and nav.suggest_url:
+        if q.issue:
+            # Only a visible issue of the session matches: a key the reader may not see matches nothing.
+            rows = [r for r in rows if r["kind"] == "issue" and r["key"] == q.issue and q.issue in nav.issues]
+        keep = [(k, v) for k, v in state.pairs(without="by") if not k.startswith(q.prefix)]
+        out["by_issue_filter"] = issue_filter(
+            q,
+            nav.issues,
+            page_url=with_query(nav.page_url, ""),
+            partial_url=nav.partial_url,
+            suggest_url=nav.suggest_url,
+            testid="activity-by-issue-filter",
+            keep=[*_pairs(nav.query), *keep],
+            select=nav.select,
+        )
+    by_page, by_paging = page_of(rows, q.paging)
+    state = replace(state, by_issue=q.with_paging(by_paging))
+    out["by_issue_rows"] = by_page
+    out["by_issue_pager"] = pager(
+        len(rows),
+        by_paging,
+        nav.page_url,
+        nav.partial_url,
+        q.prefix,
+        join_query(nav.query, state.pairs(without="by")),
+        prefixed_partial=True,
+        select=nav.select,
+    )
+    return out
+
+
+def _pairs(query: str) -> list[tuple[str, str]]:
+    return parse_qsl(query)
+
+
+__all__ = [
+    "ACTIVITY_PREFIX",
+    "LISTS",
+    "LIST_STEP",
+    "ActivityNav",
+    "ActivityState",
+    "activity_view",
+    "paged_activity",
+    "totals_view",
+]

@@ -1,0 +1,43 @@
+{# The Subagents section of an agent session page, one page at a time (loads in place through .../subagents/).
+   Context: `subagents` from specivo.web.pages.agent_sessions.subagents_context. The heading's count is
+   written by the page: it stays the total, whatever the page or the filter. #}
+{% from "pages/agent_sessions/_macros.html" import work_state, issue_chips, about, breakdown_cell, member_name with context %}
+{% from "pages/agent_sessions/_pager.html" import section_pager with context %}
+{% from "pages/agent_sessions/_issue_filter.html" import issue_filter with context %}
+<div class="sp-as-section" data-testid="as-subagents-section">
+  {% if subagents.loaded > 1 or subagents.filter.chip %}{{ issue_filter(subagents.filter, ".sp-as-section") }}{% endif %}
+  <div class="card" data-testid="as-subagents">
+    {% if subagents.rows %}
+    <table class="sp-table sp-asd-table">
+      <thead><tr>
+        <th scope="col">{% trans %}Subagent{% endtrans %}</th>
+        <th scope="col">{% trans %}Issues{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Agent time{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Tokens and cost{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Tool runs{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Files{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Tests{% endtrans %}</th>
+        <th scope="col" class="sp-as-num">{% trans %}Specivo steps{% endtrans %}</th>
+      </tr></thead>
+      <tbody>
+        {% for c in subagents.rows %}
+        <tr data-testid="as-subagent-row" data-session-id="{{ c.id }}">
+          <td class="sp-asd-main"><a href="{{ base }}{{ c.url }}" data-testid="as-subagent-link">{{ member_name(c) }}</a> {{ work_state(c.state) }}</td>
+          <td data-label="{{ _('Issues') }}">{{ issue_chips(c.issues) }}</td>
+          <td data-label="{{ _('Agent time') }}" class="sp-as-num">{% if c.kind == "subagent" %}{{ about(c.about) }}{% else %}–{% endif %}</td>
+          <td data-label="{{ _('Tokens and cost') }}" class="sp-as-num">{{ breakdown_cell(c.breakdown) if c.kind == "subagent" else "–" }}</td>
+          <td data-label="{{ _('Tool runs') }}" class="sp-as-num">{{ c.work.runs if c.work else "–" }}</td>
+          <td data-label="{{ _('Files') }}" class="sp-as-num">{{ c.work.files if c.work else "–" }}</td>
+          <td data-label="{{ _('Tests') }}" class="sp-as-num">{% if c.work and c.work.tests %}{{ c.work.tests }}{% if c.work.tests_failed %} <span class="sp-agent-activity-failed">({% trans count=c.work.tests_failed %}{{ count }} failed{% pluralize %}{{ count }} failed{% endtrans %})</span>{% endif %}{% else %}–{% endif %}</td>
+          <td data-label="{{ _('Specivo steps') }}" class="sp-as-num">{% if c.steps_counted %}{{ c.steps }}{% else %}–{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {{ section_pager(subagents.pager, ".sp-as-section", "as-subagents-pager", {"newer": _("Previous"), "older": _("Next")}) }}
+    {% else %}
+    <div class="sp-as-empty" data-testid="as-subagents-no-match">{% trans %}No subagent of this session worked on this issue.{% endtrans %}</div>
+    {% endif %}
+    {% if subagents.child_total > subagents.loaded %}<div class="sp-as-pager">{% trans shown=subagents.loaded, total=subagents.child_total %}Listed from the newest {{ shown }} of {{ total }}{% endtrans %}</div>{% endif %}
+  </div>
+</div>

@@ -1,0 +1,35 @@
+{# The issue filter of an agent session page's section (Issues, Subagents, AI usage, "By issue").
+   f: specivo.web.pages.agent_session_sections.issue_filter. One GET form: without JS it loads the page
+   (f.page_url), with htmx it loads the section in place (f.partial_url, swapped into `target`).
+   No issue chosen: a filterCombobox whose suggestions (f.suggest_url) are the session's issues the
+   reader may see; picking one submits the form. An issue chosen: a chip with a link that clears it. #}
+{% from "components/filter_combobox.html" import filter_combobox %}
+{% macro issue_filter(f, target) -%}
+<form method="get" action="{{ base }}{{ f.page_url }}" class="sp-form-row sp-as-filter" role="search"
+      aria-label="{{ _('Filter by issue') }}"
+      hx-get="{{ base }}{{ f.partial_url }}" hx-target="closest {{ target }}" hx-swap="outerHTML"
+      {%- if f.select %} hx-select="{{ f.select }}"{% endif %} data-testid="{{ f.testid }}">
+  {% for name, value in f.keep %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <div class="sp-form-field">
+    {% if f.chip %}
+    <span class="filter-label" aria-hidden="true">{% trans %}Issue{% endtrans %}</span>
+    <span class="sp-filter-chip" data-filter-chip="{{ f.name }}" data-testid="{{ f.testid }}-chip">
+      <span class="sp-filter-chip-label"><span class="sp-visually-hidden">{% trans %}Issue{% endtrans %}: </span>{{ f.chip.label }}</span>
+      <input type="hidden" name="{{ f.name }}" value="{{ f.chip.value }}">
+      <a href="{{ base }}{{ f.chip.clear_url }}" class="sp-filter-chip-clear"
+         hx-get="{{ base }}{{ f.chip.clear_hx }}" hx-target="closest {{ target }}" hx-swap="outerHTML"
+         {%- if f.select %} hx-select="{{ f.select }}"{% endif %}
+         aria-label="{% trans field=_('Issue') %}Clear the %(field)s filter{% endtrans %}"
+         title="{% trans field=_('Issue') %}Clear the %(field)s filter{% endtrans %}"
+         data-testid="{{ f.testid }}-clear">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </a>
+    </span>
+    {% else %}
+    <label class="filter-label" for="{{ f.input_id }}">{% trans %}Issue{% endtrans %}</label>
+    {{ filter_combobox(f.name, _("Issue"), _("Search issues..."), base ~ f.suggest_url, "issue",
+         input_id=f.input_id) }}
+    {% endif %}
+  </div>
+</form>
+{%- endmacro %}
