@@ -35,6 +35,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-11-25 — recorded short MCP tool descriptions with the full help on demand (§4).
 **Revised:** 2026-11-28 — recorded the REST request audit for API keys and tokens, and its place in the middleware stack (§8, §18).
 **Revised:** 2026-11-28 — recorded that ingest pushes open no agent session, that MCP and REST calls never share a window, and the window's `client_kind` (§4).
+**Revised:** 2026-12-01 — recorded where MCP tools are registered: `specivo.mcp.app` and one `specivo.mcp.register` module per domain (§4).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -501,6 +502,14 @@ and no client recovers from it. The legacy SSE transport has no session continui
 each SSE stream is served born initialized too (`serve_initialized_connection`): a client that reconnects its
 stream does not repeat `initialize`.
 
+**Where MCP tools live.** `specivo.mcp.app` holds the server instance (`mcp`) and `_get_session_and_user`. Each
+domain's `@mcp.tool` wrappers sit in one module of `specivo.mcp.register` (`issues`, `wiki`, `links`, `ai_usage`, ...);
+a wrapper declares the advertised form and calls the implementation in `specivo.mcp.tools`. `specivo.mcp.server`
+imports every register module (`register.import_all`) and has no wrappers of its own, so adding a tool means
+editing or creating one register module (plus its entries in the toolset and annotation tables).
+`tests/unit/test_mcp_tools_list_snapshot.py` compares the advertised tools, their help, the resources and the
+setup guide with a checked-in snapshot; regenerate it when a change to them is intended.
+
 **The MCP tool listing is kept lean.** Clients without a tool search put all of `tools/list` into the prompt on every
 turn. `SpecivoMCPServer` (`specivo.mcp.compact_server`) registers tools without structured output (every tool
 returns text, so no `outputSchema` and no `structuredContent`) and advertises compacted input schemas: no `title`,
@@ -826,7 +835,7 @@ Consequences:
 - A yield dependency that takes the session (`get_reader`, `get_web_reader`) must itself be declared with `scope="function"`; FastAPI refuses to start otherwise.
 - Explicit `await db.commit()` calls left in some endpoints from before this rule are harmless (the second commit is a no-op with `expire_on_commit=False`) but no longer needed.
 
-MCP tool calls do not use `get_db`: `_get_session_and_user()` in `specivo.mcp.server` commits inside the tool function, before the tool result is returned.
+MCP tool calls do not use `get_db`: `_get_session_and_user()` in `specivo.mcp.app` commits inside the tool function, before the tool result is returned.
 
 Engine settings: `pool_pre_ping=True`, `pool_size=10`, `max_overflow=20`, `expire_on_commit=False`.
 

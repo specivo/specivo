@@ -7,7 +7,7 @@ A client treats anything but an explicit ``readOnlyHint: true`` as a write, so a
 tool without hints costs an approval.
 
 The table is the one place the classification lives. Each ``@mcp.tool`` in
-``specivo.mcp.server`` passes ``annotations=TOOL_ANNOTATIONS["<name>"]``, and
+``specivo.mcp.register`` passes ``annotations=TOOL_ANNOTATIONS["<name>"]``, and
 ``tests/unit/test_mcp_tool_annotations.py`` fails when a registered tool has no entry.
 
 Rules:

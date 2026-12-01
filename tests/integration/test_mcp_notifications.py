@@ -29,8 +29,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import get_locale
 from specivo.core.utils import utcnow
+from specivo.mcp import app as mcp_app
 from specivo.mcp import server
 from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.guide import specivo_setup_guide
+from specivo.mcp.register.notifications import specivo_notifications
 from specivo.mcp.tools import _notifications
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
@@ -80,7 +83,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     yield
     mcp_raw_key_var.reset(token)
@@ -178,7 +181,7 @@ async def _row(
 
 
 async def _call(**kwargs: Any) -> str:
-    return await server.specivo_notifications(**kwargs)
+    return await specivo_notifications(**kwargs)
 
 
 async def _refused(**kwargs: Any) -> str:
@@ -509,7 +512,7 @@ async def test_the_tool_is_in_core_with_a_short_description_and_full_help() -> N
     assert (tool.annotations.read_only_hint, tool.annotations.idempotent_hint) == (False, True)
     assert (tool.annotations.destructive_hint, tool.annotations.open_world_hint) == (False, False)
 
-    help_text = await server.specivo_setup_guide(tool="specivo_notifications")
+    help_text = await specivo_setup_guide(tool="specivo_notifications")
     assert help_text.startswith("# specivo_notifications (toolset: core)")
     for param in ("op", "state", "kind", "project_key", "issue_ref", "ids", "limit"):
         assert f"- `{param}` (" in help_text

@@ -2,7 +2,7 @@
 
 Each ``_*`` function accepts an explicit ``session`` and ``user``, delegates
 to the service layer, and returns a formatted string. The ``@mcp.tool()``
-wrappers in ``specivo.mcp.server`` resolve auth and session, then call them.
+wrappers in ``specivo.mcp.register`` resolve auth and session, then call them.
 
 The names are re-exported here so ``from specivo.mcp.tools import _show_issue``
 keeps working for tests and plugins; new code imports from the domain module.

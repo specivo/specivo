@@ -2,8 +2,8 @@
 
 The ``_*`` tool functions in this package accept an explicit ``session`` and
 ``user``, delegate to the service layer, and return a formatted string. The
-MCP ``@mcp.tool()`` wrappers in ``server.py`` resolve auth and session, then
-call them.
+MCP ``@mcp.tool()`` wrappers in ``specivo.mcp.register`` resolve auth and
+session, then call them.
 """
 
 from __future__ import annotations

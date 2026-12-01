@@ -16,8 +16,10 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.mcp import server
+from specivo.mcp import app as mcp_app
 from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.sprints import specivo_list_sprint_issues
+from specivo.mcp.register.versions import specivo_list_version_issues
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
@@ -34,7 +36,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     yield
     mcp_raw_key_var.reset(token)
@@ -49,12 +51,10 @@ async def _key(db: AsyncSession, user: User) -> str:
 async def _lists(w: World, project_key: str, sprint_id: int, version_id: int) -> dict[str, str]:
     """Every sprint and version list of P, rendered with full fields."""
     return {
-        "sprint": await server.specivo_list_sprint_issues(project_key=project_key, sprint_id=sprint_id, fields="full"),
-        "backlog": await server.specivo_list_sprint_issues(project_key=project_key, sprint_id=0, fields="full"),
-        "version": await server.specivo_list_version_issues(
-            project_key=project_key, version_id=version_id, fields="full"
-        ),
-        "unversioned": await server.specivo_list_version_issues(project_key=project_key, version_id=0, fields="full"),
+        "sprint": await specivo_list_sprint_issues(project_key=project_key, sprint_id=sprint_id, fields="full"),
+        "backlog": await specivo_list_sprint_issues(project_key=project_key, sprint_id=0, fields="full"),
+        "version": await specivo_list_version_issues(project_key=project_key, version_id=version_id, fields="full"),
+        "unversioned": await specivo_list_version_issues(project_key=project_key, version_id=0, fields="full"),
     }
 
 
@@ -100,10 +100,10 @@ async def test_lists_are_not_found_for_a_key_limited_to_another_project(
     mcp_raw_key_var.set(w.limited_raw)
 
     for call in (
-        server.specivo_list_sprint_issues(project_key=p_key, sprint_id=sprint_id),
-        server.specivo_list_sprint_issues(project_key=p_key, sprint_id=0),
-        server.specivo_list_version_issues(project_key=p_key, version_id=version_id),
-        server.specivo_list_version_issues(project_key=p_key, version_id=0),
+        specivo_list_sprint_issues(project_key=p_key, sprint_id=sprint_id),
+        specivo_list_sprint_issues(project_key=p_key, sprint_id=0),
+        specivo_list_version_issues(project_key=p_key, version_id=version_id),
+        specivo_list_version_issues(project_key=p_key, version_id=0),
     ):
         with pytest.raises(ToolError) as exc:
             await call

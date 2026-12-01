@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import server
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.register.links import specivo_get_links
+from specivo.mcp.register.search import specivo_search
 from specivo.mcp.tools import _get_links, _read_wiki, _show_issue
 from specivo.models.relation import IssueRelation
 from tests.integration.link_graph_helpers import World, build_world, comment, issue, page, rebuild, wiki_ref
@@ -83,7 +85,7 @@ async def test_inline_lines_are_capped(db_session, world, monkeypatch):
 def test_the_tool_is_registered_and_announced():
     guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
     assert "specivo_get_links" in guide
-    assert server.specivo_get_links.__doc__ and "backlinks" in server.specivo_get_links.__doc__
+    assert specivo_get_links.__doc__ and "backlinks" in specivo_get_links.__doc__
 
 
 async def _attach(db_session: AsyncSession, world: World, item, name: str) -> None:
@@ -174,7 +176,7 @@ async def test_get_links_from_a_version_with_its_assignees_and_tags(db_session, 
 def test_the_tool_documents_structured_nodes():
     guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
     assert "version:ACME/<name>" in guide
-    doc = server.specivo_get_links.__doc__ or ""
+    doc = specivo_get_links.__doc__ or ""
     assert "degree" in doc and "attachments" in doc
 
 
@@ -261,6 +263,6 @@ def test_the_tools_document_expand_paths_filters_and_compact():
     guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
     for needle in ("expand=1", 'to="wiki:ACME/<slug>"', "filter=", 'format="compact"', "depth=3"):
         assert needle in guide
-    doc = server.specivo_get_links.__doc__ or ""
+    doc = specivo_get_links.__doc__ or ""
     assert "to=<ref>" in doc and "no_path_within_4_hops" in doc and "compact" in doc
-    assert "expand=1" in (server.specivo_search.__doc__ or "")
+    assert "expand=1" in (specivo_search.__doc__ or "")
