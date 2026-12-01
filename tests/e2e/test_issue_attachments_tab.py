@@ -87,11 +87,21 @@ def test_the_zone_is_open_and_takes_two_uploads_in_a_row(admin_page: Page, issue
     tracker.assert_no_errors()
 
 
-@pytest.mark.skipif(
-    os.environ.get("CI") == "true",
-    reason="Opens no file picker on GitHub runners most of the time; passes locally. Being fixed separately.",
-)
+def _arm_file_chooser(page: Page) -> None:
+    """Make Playwright intercept file pickers from now on.
+
+    Playwright switches interception on when the first ``filechooser`` listener is
+    added, and sends that request without waiting for an answer. A key press sent
+    right after ``expect_file_chooser()`` can reach the page first: the app opens
+    the picker, nothing is intercepted, and the event never fires (about 1 run in
+    15 on a quiet machine, most runs under CPU load). With a listener in place
+    before the page is used, later ``expect_file_chooser()`` calls change nothing.
+    """
+    page.on("filechooser", lambda _chooser: None)
+
+
 def test_enter_and_space_on_the_zone_open_the_file_picker(admin_page: Page, issue_ref: str) -> None:
+    _arm_file_chooser(admin_page)
     panel = _open_tab(admin_page, issue_ref)
     zone = panel.get_by_test_id("attachments-upload-zone")
     zone.focus()
