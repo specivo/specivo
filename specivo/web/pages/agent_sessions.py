@@ -28,10 +28,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated, Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import prefixed
@@ -79,7 +79,19 @@ from specivo.services.agent_work_summary import BlockActivity, VisibleActivity
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import SecurityAuditService, project_rows_clause
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
-from specivo.web.pages.agent_activity_view import activity_view
+from specivo.web.pages.agent_activity_view import ActivityNav, ActivityState, activity_view, paged_activity
+from specivo.web.pages.agent_session_sections import (
+    SECTION_PAGE_SIZES,
+    SectionQuery,
+    SessionIssue,
+    issue_filter,
+    join_query,
+    page_of,
+    pager,
+    push_url,
+    section_paging,
+    suggestions,
+)
 from specivo.web.pages.ai_issue_usage import AGENT_TIME_GUIDE_URL
 from specivo.web.pages.ai_spend_reports.view import _short_int
 from specivo.web.pagination import Paging, clamp_to_last, paging_from_text
@@ -97,12 +109,8 @@ REPORTER_GUIDE_URL = "https://specivo.io/docs/specivo/ai-agents/reporting-ai-usa
 #: Reported work further than this outside a session's connections is called out in the header.
 CONNECTION_SLACK = timedelta(minutes=2)
 
-#: Page sizes of a session page's sections (tool calls, AI usage); the first is the default.
-SECTION_PAGE_SIZES = (20, 50, 100)
 #: Tool calls per page of the timeline, unless the reader picks another size.
 TIMELINE_PAGE_SIZE = SECTION_PAGE_SIZES[0]
-#: A section shows its pager only with more items than this.
-SECTION_PAGER_MIN = 20
 _PAGE_SIZES = (10, 25, 50)
 #: Issue chips shown on a list row before "+N".
 ISSUE_CHIPS = 3
@@ -484,24 +492,6 @@ def _detail_items(details: dict[str, Any]) -> list[tuple[str, str]]:
     return items
 
 
-def section_paging(page: str = "", per_page: str = "") -> Paging:
-    """A section's page from the query text: page 1 and the first of ``SECTION_PAGE_SIZES`` unless valid."""
-    return paging_from_text(page, per_page, default=SECTION_PAGE_SIZES[0], sizes=SECTION_PAGE_SIZES)
-
-
-def _pager(total: int, paging: Paging, page_url: str, partial_url: str, prefix: str, query: str = "") -> dict[str, Any]:
-    """What ``pages/agent_sessions/_pager.html`` renders for one section; *query*: other parameters kept."""
-    return {
-        "total": total,
-        "paging": paging,
-        "page_url": page_url,
-        "partial_url": partial_url,
-        "prefix": prefix,
-        "query": query,
-        "min": SECTION_PAGER_MIN,
-    }
-
-
 async def timeline_context(
     db: AsyncSession,
     user: User,
@@ -568,7 +558,7 @@ async def timeline_context(
             for step in page.steps
         ],
         "total": page.total,
-        "pager": _pager(page.total, paging, page_url, f"{page_url}timeline/", "", query),
+        "pager": pager(page.total, paging, page_url, f"{page_url}timeline/", "", query),
         "show_threads": show_threads,
         "filters": _thread_filters(names, chosen, f"{page_url}timeline/") if show_threads else [],
         "subagent": source.fixed is not None,
@@ -611,27 +601,53 @@ async def usage_context(
     project: Project,
     page_id: int,
     main_row: AgentWorkSession,
-    paging: Paging | None = None,
+    q: SectionQuery | None = None,
+    issues: dict[str, SessionIssue] | None = None,
 ) -> dict[str, Any]:
-    """The context ``pages/agent_sessions/_usage.html`` renders: one page of the client session's AI usage."""
+    """The context ``pages/agent_sessions/_usage.html`` renders: one page of the client session's AI usage.
+
+    *q* (``usage_page``, ``usage_per_page``, ``usage_issue``) pages it and filters it by issue; the filter
+    matches only *issues* (the session's issues the reader may see): any other key lists nothing.
+    """
     from specivo.services.ai_usage_service import AiUsageService
     from specivo.web.pages.ai_usage.rows import _rows
 
-    paging = paging or section_paging()
-    entries, total = await session_entries(
-        db, user, main_row, offset=paging.offset, limit=paging.limit, project=project
-    )
-    if paging.past_end(total):
-        paging = clamp_to_last(paging, total)
+    q = q or SectionQuery("usage_", section_paging())
+    known = issues or {}
+    paging = q.paging
+    chosen = known.get(q.issue) if q.issue else None
+    entries: list[Any] = []
+    total = 0
+    if not q.issue or chosen is not None:
+        issue_id = chosen.issue_id if chosen else None
         entries, total = await session_entries(
-            db, user, main_row, offset=paging.offset, limit=paging.limit, project=project
+            db, user, main_row, offset=paging.offset, limit=paging.limit, project=project, issue_id=issue_id
         )
+        if paging.past_end(total):
+            paging = clamp_to_last(paging, total)
+            entries, total = await session_entries(
+                db, user, main_row, offset=paging.offset, limit=paging.limit, project=project, issue_id=issue_id
+            )
     refs = await AiUsageService().references(db, user, entries)
     page_url = f"{_base_url(project)}{page_id}/"
+    partial_url = f"{page_url}usage/"
     return {
         "rows": await _rows(db, user, entries, refs),
+        "total": total,
         "return_to": page_url,
-        "pager": _pager(total, paging, page_url, f"{page_url}usage/", "usage_"),
+        "pager": pager(
+            total, paging, page_url, partial_url, q.prefix, join_query(q.filter_pairs()), prefixed_partial=True
+        ),
+        "filter": issue_filter(
+            q,
+            known,
+            page_url=page_url,
+            partial_url=partial_url,
+            suggest_url=f"{page_url}issues/search/",
+            testid="as-usage-filter",
+            keep=_size_keep(q.with_paging(paging)),
+        ),
+        "state": q.with_paging(paging),
     }
 
 
@@ -639,18 +655,22 @@ def activity_context(
     activity: BlockActivity | None,
     labels: dict[int, tuple[str, str]],
     agent_time: SessionAgentTime | None = None,
+    state: ActivityState | None = None,
+    nav: ActivityNav | None = None,
 ) -> dict[str, Any] | None:
-    """The session's "On the agent's machine" view (``pages/issues/_agent_activity.html``); ``None`` without any.
+    """The session's "On the agent's machine" view (``pages/issues/_agent_activity.html``), one page of it;
+    ``None`` without any.
 
     *labels* from ``AgentTimelineService.session_issue_labels``. With *agent_time*, the "By
-    issue" table also shows each issue's measured time.
+    issue" table also shows each issue's measured time. *state* and *nav*: its paging and links.
     """
     if activity is None:
         return None
     measured: dict[int | None, dict[str, Any]] = {}
     if agent_time is not None:
         measured = {issue_id: cell for issue_id, t in agent_time.by_issue.items() if (cell := measured_cell(t))}
-    return activity_view(activity, get_locale(), labels, measured)
+    view = activity_view(activity, get_locale(), labels, measured)
+    return paged_activity(view, state or ActivityState(), nav or ActivityNav(page_url="", partial_url=""))
 
 
 def agent_time_view(agent_time: SessionAgentTime, visible: VisibleActivity | None) -> dict[str, Any] | None:
@@ -786,6 +806,262 @@ async def agent_session_by_connection(
     return RedirectResponse(prefixed(f"{_base_url(project)}{target}/"), status_code=303)
 
 
+# ---------------------------------------------------------------------------
+# The session page's sections
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class SessionBase:
+    """What every section of a session page starts from: the row, its visible children and the scope.
+
+    One decision for web and REST (``reads.session_scope``): a stub shows
+    nothing of its own, and a subagent of a stub main row shows nothing of the
+    main row's client, connections, steps, time or usage.
+    """
+
+    row: AgentWorkSession
+    children: list[AgentWorkSession]
+    child_total: int
+    scope: reads.SessionScope
+
+    @property
+    def is_subagent(self) -> bool:
+        return self.row.thread_kind == THREAD_SUBAGENT
+
+    @property
+    def connection_only(self) -> bool:
+        return self.row.identity == IDENTITY_CONNECTION
+
+    @property
+    def links(self) -> dict[int, list[reads.LinkView]]:
+        return self.scope.links
+
+    @property
+    def own(self) -> reads.Member:
+        return reads.Member(row=self.row, links=self.links.get(self.row.id, []), main_stub=self.scope.main_stub)
+
+    def child_members(self) -> list[reads.Member]:
+        """The children as members; a subagent of a stub main row shares nothing with it, not even its steps."""
+        return [
+            reads.Member(
+                row=child,
+                links=self.links.get(child.id, []),
+                main_stub=child.thread_kind == THREAD_SUBAGENT and not self.links.get(reads.main_id_of(child)),
+            )
+            for child in self.children
+        ]
+
+    def issues_members(self) -> list[tuple[AgentWorkSession, list[reads.LinkView]]]:
+        """The rows whose links make the Issues section: the row and, for a parent, its children."""
+        own = [(self.row, self.links.get(self.row.id, []))]
+        return own + ([] if self.is_subagent else [(c, self.links.get(c.id, [])) for c in self.children])
+
+    @property
+    def steps_counted(self) -> bool:
+        return self.own.steps_shown and not self.scope.stub
+
+
+async def session_base(db: AsyncSession, user: User, project: Project, row: AgentWorkSession) -> SessionBase:
+    """The :class:`SessionBase` of *row* for *user* (a subagent's children are the subagents it started)."""
+    children, child_total = await reads.children_of(db, project, user, row)
+    scope = await reads.session_scope(db, project, user, row, [c.id for c in children])
+    return SessionBase(row, children, child_total, scope)
+
+
+def session_issues(rows: list[dict[str, Any]]) -> dict[str, SessionIssue]:
+    """The session's issues the reader may see, by key, in the Issues section's order: what every filter
+    suggests and matches. The rows come from visible links only."""
+    return {
+        r["key"]: SessionIssue(issue_id=r["issue_id"], key=r["key"], subject=r["subject"])
+        for r in rows
+        if r["key"] and r["issue_id"] is not None
+    }
+
+
+def _page_url(project: Project, row_id: int) -> str:
+    return f"{_base_url(project)}{row_id}/"
+
+
+def _size_keep(q: SectionQuery) -> list[tuple[str, str]]:
+    """The page size of *q* as the filter form keeps it (a new filter starts at page one)."""
+    return [(f"{q.prefix}{k}", v) for k, v in q.paging.params() if k == "per_page"]
+
+
+def issues_context(project: Project, base: SessionBase, rows: list[dict[str, Any]], q: SectionQuery) -> dict[str, Any]:
+    """The context ``pages/agent_sessions/_issues.html`` renders: one page of the Issues section.
+
+    *rows* from :func:`_issues_table`; *q*: ``issues_page``, ``issues_per_page`` and ``issues_issue``
+    (a key: the table narrows to that row, or to nothing when it is not one of the rows).
+    """
+    known = session_issues(rows)
+    shown = [r for r in rows if r["key"] == q.issue] if q.issue else rows
+    page, paging = page_of(shown, q.paging)
+    page_url = _page_url(project, base.row.id)
+    partial_url = f"{page_url}issues/"
+    return {
+        "rows": page,
+        "total": len(shown),
+        "all_total": len(rows),
+        "is_sub": base.is_subagent,
+        "steps_counted": base.steps_counted,
+        "pager": pager(
+            len(shown), paging, page_url, partial_url, q.prefix, join_query(q.filter_pairs()), prefixed_partial=True
+        ),
+        "filter": issue_filter(
+            q,
+            known,
+            page_url=page_url,
+            partial_url=partial_url,
+            suggest_url=f"{page_url}issues/search/",
+            testid="as-issues-filter",
+            keep=_size_keep(q),
+        ),
+        "state": q.with_paging(paging),
+    }
+
+
+@dataclass
+class _Figures:
+    """Work activity per thread and session, and the subagents' usage breakdowns, of one page of subagents."""
+
+    by_thread: dict[reads.ThreadKey, reads.ThreadWork]
+    by_session: dict[reads.ClientKey, reads.ThreadWork]
+    breakdowns: dict[reads.ThreadKey, ThreadUsage]
+
+
+def _subagent_page(
+    base: SessionBase, q: SectionQuery, known: dict[str, SessionIssue]
+) -> tuple[list[reads.Member], Paging, int]:
+    """The children on *q*'s page: with an issue filter, only those with a visible link to that issue.
+
+    The filter matches only *known* (the issues the filter suggests), so it agrees with its suggestions.
+    """
+    members = base.child_members()
+    if q.issue and q.issue not in known:
+        members = []
+    elif q.issue:
+        members = [m for m in members if any(link.issue_key == q.issue for link in m.issue_links())]
+    page, paging = page_of(members, q.paging)
+    return page, paging, len(members)
+
+
+async def _figures(
+    db: AsyncSession, user: User, project: Project, base: SessionBase, page: list[reads.Member]
+) -> _Figures:
+    """The work and breakdowns of the row itself and of the children on *page* only (two queries at most)."""
+    main = base.scope.main
+    keys = [k for k in [reads.client_key(main)] if k is not None]
+    keys += [k for m in page if not m.is_subagent and (k := reads.client_key(m.row)) is not None]
+    by_thread, by_session = await reads.work_by_thread(db, user, project, keys)
+    priced = [
+        key
+        for m in [base.own, *page]
+        if m.is_subagent and m.links and not m.main_stub and (key := reads.thread_key_of(m.row)) is not None
+    ]
+    breakdowns = await thread_usage(db, user, project, priced, by_thread, by_session)
+    return _Figures(by_thread, by_session, breakdowns)
+
+
+def subagents_context(
+    project: Project,
+    base: SessionBase,
+    q: SectionQuery,
+    page: list[reads.Member],
+    paging: Paging,
+    matched: int,
+    figures: _Figures,
+    known: dict[str, SessionIssue],
+) -> dict[str, Any]:
+    """The context ``pages/agent_sessions/_subagents.html`` renders: one page of the Subagents section.
+
+    *q*: ``subagents_page``, ``subagents_per_page`` and ``subagents_issue`` (only the subagents with a
+    visible link to that issue). The heading's count stays ``child_total``.
+    """
+    now = utcnow()
+    base_url = _base_url(project)
+    rows = []
+    for member in page:
+        child = member.row
+        child_stub = not member.links
+        thread_key = reads.thread_key_of(child)
+        child_key = reads.client_key(child)
+        is_session = child.thread_kind != THREAD_SUBAGENT
+        work = None
+        if child_key is not None and thread_key is not None and not child_stub:
+            work = figures.by_session.get(child_key) if is_session else figures.by_thread.get(thread_key)
+        rows.append(
+            {
+                "id": child.id,
+                "url": f"{base_url}{child.id}/",
+                **_member_label(child, stub=child_stub),
+                "state": member.state(now),
+                "issues": _issue_chips(member.issue_links()),
+                "about": None if is_session else _about(work),
+                "breakdown": _breakdown_cell(figures.breakdowns.get(thread_key)) if thread_key is not None else None,
+                "work": _work_cell(work),
+                "steps": member.step_count,
+                "steps_counted": member.steps_shown,
+            }
+        )
+    page_url = _page_url(project, base.row.id)
+    partial_url = f"{page_url}subagents/"
+    return {
+        "rows": rows,
+        "total": matched,
+        "loaded": len(base.children),
+        "child_total": base.child_total,
+        "pager": pager(
+            matched, paging, page_url, partial_url, q.prefix, join_query(q.filter_pairs()), prefixed_partial=True
+        ),
+        "filter": issue_filter(
+            q,
+            known,
+            page_url=page_url,
+            partial_url=partial_url,
+            suggest_url=f"{page_url}issues/search/",
+            testid="as-subagents-filter",
+            keep=_size_keep(q),
+        ),
+        "state": q.with_paging(paging),
+    }
+
+
+def _activity_nav(project: Project, row_id: int, known: dict[str, SessionIssue]) -> ActivityNav:
+    page_url = _page_url(project, row_id)
+    return ActivityNav(
+        page_url=page_url,
+        partial_url=f"{page_url}activity/",
+        suggest_url=f"{page_url}issues/search/",
+        issues=known,
+    )
+
+
+async def _activity_parts(
+    db: AsyncSession, user: User, project: Project, base: SessionBase
+) -> tuple[SessionAgentTime | None, BlockActivity | None, dict[int, tuple[str, str]]]:
+    """The session's measured agent time (a main row's only), its work activity and the labels of its issues."""
+    scope = base.scope
+    agent_time = (
+        None
+        if base.is_subagent or not scope.shows_own_work
+        else await _agent_time.for_session(db, user, project, scope.main)
+    )
+    activity = (
+        None
+        if scope.stub
+        else await _timeline.activity_for_session(
+            db, user, project, scope.main, thread=base.row.thread if base.is_subagent else None
+        )
+    )
+    labels = await _timeline.session_issue_labels(db, user, activity, agent_time.by_issue if agent_time else ())
+    return agent_time, activity, labels
+
+
+def _issues_rows(base: SessionBase, agent_time: SessionAgentTime | None) -> list[dict[str, Any]]:
+    return _issues_table(base.issues_members(), agent_time)
+
+
 @router.get("/projects/{project_key}/agent-sessions/{session_id}/", response_class=HTMLResponse)
 async def agent_session_detail(
     request: Request,
@@ -794,90 +1070,40 @@ async def agent_session_detail(
     project: ProjectForReader,
     page: str = "",
     per_page: str = "",
-    usage_page: str = "",
-    usage_per_page: str = "",
     thread: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """One session (a parent, a subagent or a "connection only" one): its issues, subagents, time, steps and usage.
 
-    Needs manage_project. ``page``/``per_page`` page the steps (``thread`` filters them by thread),
-    ``usage_page``/``usage_per_page`` the AI usage;
-    each section also loads its pages in place (``.../timeline/``, ``.../usage/``).
+    Needs manage_project. Each section keeps its state in the query and loads its pages in place:
+    ``page``/``per_page``/``thread`` the steps (``.../timeline/``); ``issues_page``/``issues_per_page``/
+    ``issues_issue`` the Issues (``.../issues/``); ``subagents_*`` the Subagents (``.../subagents/``);
+    ``usage_*`` the AI usage (``.../usage/``); ``act_*`` "On the agent's machine" (``.../activity/``,
+    see ``ActivityState``). Every ``*_issue`` filter takes an issue key of the session.
     """
     row = await _managed_row(request, db, user, project, session_id)
-    is_subagent = row.thread_kind == THREAD_SUBAGENT
-    connection_only = row.identity == IDENTITY_CONNECTION
-    # A subagent's children are the subagents it started.
-    children, child_total = await reads.children_of(db, project, user, row)
-    # One decision for web and REST (reads.session_scope): a stub shows nothing of its own, and a subagent
-    # of a stub main row shows nothing of the main row's client, connections, steps, time or usage.
-    scope = await reads.session_scope(db, project, user, row, [c.id for c in children])
+    params = request.query_params
+    base = await session_base(db, user, project, row)
+    is_subagent, connection_only = base.is_subagent, base.connection_only
+    scope = base.scope
     main, links, stub = scope.main, scope.links, scope.stub
     main_own = scope.main_own
     connections = scope.connections
     window_ids = [c.id for c in connections]
     stub_times = scope.times
 
-    agent_time = (
-        None if is_subagent or not scope.shows_own_work else await _agent_time.for_session(db, user, project, main)
-    )
-    activity = (
-        None
-        if stub
-        else await _timeline.activity_for_session(db, user, project, main, thread=row.thread if is_subagent else None)
-    )
-    labels = await _timeline.session_issue_labels(db, user, activity, agent_time.by_issue if agent_time else ())
+    agent_time, activity, labels = await _activity_parts(db, user, project, base)
     visible = VisibleActivity.of(activity, labels)
+    issue_rows = _issues_rows(base, agent_time)
+    known = session_issues(issue_rows)
 
-    keys = [k for k in [reads.client_key(main)] if k is not None]
-    keys += [k for c in children if c.thread_kind != THREAD_SUBAGENT and (k := reads.client_key(c)) is not None]
-    by_thread, by_session = await reads.work_by_thread(db, user, project, keys)
-    # A subagent of a stub main row shares nothing with it, not even the steps assigned to it, nor its usage.
-    child_members = [
-        reads.Member(
-            row=child,
-            links=links.get(child.id, []),
-            main_stub=child.thread_kind == THREAD_SUBAGENT and not links.get(reads.main_id_of(child)),
-        )
-        for child in children
-    ]
-    own = reads.Member(row=row, links=links.get(row.id, []), main_stub=scope.main_stub)
-    priced = [
-        key
-        for m in [own, *child_members]
-        if m.is_subagent and m.links and not m.main_stub and (key := reads.thread_key_of(m.row)) is not None
-    ]
-    breakdowns = await thread_usage(db, user, project, priced, by_thread, by_session)
-    now = utcnow()
-    base = _base_url(project)
-    child_rows = []
-    for member in child_members:
-        child = member.row
-        child_stub = not member.links
-        thread_key = reads.thread_key_of(child)
-        child_key = reads.client_key(child)
-        is_session = child.thread_kind != THREAD_SUBAGENT
-        work = None
-        if child_key is not None and thread_key is not None and not child_stub:
-            work = by_session.get(child_key) if is_session else by_thread.get(thread_key)
-        child_rows.append(
-            {
-                "id": child.id,
-                "url": f"{base}{child.id}/",
-                **_member_label(child, stub=child_stub),
-                "state": member.state(now),
-                "issues": _issue_chips(member.issue_links()),
-                "about": None if is_session else _about(work),
-                "breakdown": _breakdown_cell(breakdowns.get(thread_key)) if thread_key is not None else None,
-                "work": _work_cell(work),
-                "steps": member.step_count,
-                "steps_counted": member.steps_shown,
-            }
-        )
+    subagents_q = SectionQuery.read("subagents_", params)
+    sub_page, sub_paging, matched = _subagent_page(base, subagents_q, known)
+    figures = await _figures(db, user, project, base, sub_page)
+    own = base.own
     own_fields = scope.own
     own_thread = reads.thread_key_of(row)
-    issues_members = [(row, own.links)] + ([] if is_subagent else [(c, links.get(c.id, [])) for c in children])
+    now = utcnow()
 
     await _audit.log_resource_viewed(
         db,
@@ -891,10 +1117,14 @@ async def agent_session_detail(
     )
     timeline = None
     if scope.shows_own_work:
-        child_stubs = [(c, not links.get(c.id)) for c in children]
+        child_stubs = [(c, not links.get(c.id)) for c in base.children]
         timeline = await timeline_context(
             db, user, project, row.id, step_source(scope, child_stubs), section_paging(page, per_page), thread
         )
+    usage = None
+    if not (is_subagent or connection_only or not scope.shows_own_work):
+        usage = await usage_context(db, user, project, row.id, main, SectionQuery.read("usage_", params), known)
+    by_thread = figures.by_thread
     return get_templates().TemplateResponse(
         request,
         "pages/projects/agent_session_detail.html",
@@ -921,26 +1151,28 @@ async def agent_session_detail(
                 "last_activity_at": (stub_times[1] if stub_times else None) if stub else own.last_activity_at,
                 "ended_at": None if stub else row.ended_at,
                 "steps": own.step_count,
-                "steps_counted": own.steps_shown and not stub,
+                "steps_counted": base.steps_counted,
                 "steps_truncated": row.steps_truncated and scope.shows_own_work,
                 "step_read_limit": STEP_READ_LIMIT,
                 # A stub subagent (seen only for a subagent it started) shows no time or work of its own.
                 "about": _about(by_thread.get(own_thread)) if is_subagent and own_thread and not stub else None,
                 "work": _work_cell(by_thread.get(own_thread)) if is_subagent and own_thread and not stub else None,
-                "breakdown": _breakdown_cell(breakdowns.get(own_thread)) if is_subagent and own_thread else None,
+                "breakdown": (
+                    _breakdown_cell(figures.breakdowns.get(own_thread)) if is_subagent and own_thread else None
+                ),
                 # Where a subagent's session usage is: its main row, when the reader may see it.
                 "main_id": main.id if is_subagent and scope.shows_own_work and main.id != row.id else None,
             },
             "parent": await _parent_view(db, user, project, row),
-            "issues": _issues_table(issues_members, agent_time),
-            "children": child_rows,
-            "child_total": child_total,
+            "issues": issues_context(project, base, issue_rows, SectionQuery.read("issues_", params)),
+            "subagents": subagents_context(project, base, subagents_q, sub_page, sub_paging, matched, figures, known),
+            "child_total": base.child_total,
             "connections": connections,
             "timeline": timeline,
-            "usage": None
-            if is_subagent or connection_only or not scope.shows_own_work
-            else await usage_context(db, user, project, row.id, main, section_paging(usage_page, usage_per_page)),
-            "activity": activity_context(activity, labels, agent_time),
+            "usage": usage,
+            "activity": activity_context(
+                activity, labels, agent_time, ActivityState.read(params), _activity_nav(project, row.id, known)
+            ),
             "agent_time": agent_time_view(agent_time, visible) if agent_time else None,
             "connection": connection_view(connections, agent_time, activity, visible),
             "agent_time_guide_url": AGENT_TIME_GUIDE_URL,
@@ -966,16 +1198,14 @@ async def agent_session_timeline(
     """
     row = await _managed_row(request, db, user, project, session_id)
     source = await session_step_source(db, project, user, row)
-    return get_templates().TemplateResponse(
-        request,
-        "pages/agent_sessions/_timeline.html",
-        context={
-            "user": user,
-            "timeline": await timeline_context(
-                db, user, project, row.id, source, section_paging(page, per_page), thread
-            ),
-        },
+    timeline = await timeline_context(db, user, project, row.id, source, section_paging(page, per_page), thread)
+    response = get_templates().TemplateResponse(
+        request, "pages/agent_sessions/_timeline.html", context={"user": user, "timeline": timeline}
     )
+    shown = timeline["pager"]
+    pairs = parse_qsl(shown["query"]) + shown["paging"].params()
+    push_url(request, response, _page_url(project, row.id), ("page", "per_page", "thread"), pairs)
+    return response
 
 
 @router.get("/projects/{project_key}/agent-sessions/{session_id}/usage/", response_class=HTMLResponse)
@@ -984,22 +1214,118 @@ async def agent_session_usage(
     session_id: int,
     user: WebUser,
     project: ProjectForReader,
-    page: str = "",
-    per_page: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """One page of the session's AI usage alone, for the session page's in-place paging. Needs manage_project."""
+    """One page of the session's AI usage alone, for the session page's in-place paging. Needs manage_project.
+
+    Takes the page's ``usage_page``, ``usage_per_page`` and ``usage_issue``.
+    """
     row = await _managed_row(request, db, user, project, session_id)
-    scope = await reads.session_scope(db, project, user, row)
-    if not scope.shows_own_work:
+    base = await session_base(db, user, project, row)
+    if not base.scope.shows_own_work:
         # A stub's usage is its own work: not shown (as on its page).
         raise HTTPException(status_code=404, detail="Agent session not found")
-    main = scope.main
-    return get_templates().TemplateResponse(
-        request,
-        "pages/agent_sessions/_usage.html",
-        context={
-            "user": user,
-            "usage": await usage_context(db, user, project, row.id, main, section_paging(page, per_page)),
-        },
+    known = session_issues(_issues_rows(base, None))
+    q = SectionQuery.read("usage_", request.query_params)
+    usage = await usage_context(db, user, project, row.id, base.scope.main, q, known)
+    response = get_templates().TemplateResponse(
+        request, "pages/agent_sessions/_usage.html", context={"user": user, "usage": usage}
     )
+    push_url(request, response, _page_url(project, row.id), q.prefix, usage["state"].pairs())
+    return response
+
+
+@router.get("/projects/{project_key}/agent-sessions/{session_id}/issues/", response_class=HTMLResponse)
+async def agent_session_issues(
+    request: Request,
+    session_id: int,
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """One page of the session's Issues section alone (``issues_page``, ``issues_per_page``, ``issues_issue``)."""
+    row = await _managed_row(request, db, user, project, session_id)
+    base = await session_base(db, user, project, row)
+    agent_time = (
+        None
+        if base.is_subagent or not base.scope.shows_own_work
+        else await _agent_time.for_session(db, user, project, base.scope.main)
+    )
+    q = SectionQuery.read("issues_", request.query_params)
+    issues = issues_context(project, base, _issues_rows(base, agent_time), q)
+    response = get_templates().TemplateResponse(
+        request, "pages/agent_sessions/_issues.html", context={"user": user, "issues": issues}
+    )
+    push_url(request, response, _page_url(project, row.id), q.prefix, issues["state"].pairs())
+    return response
+
+
+@router.get("/projects/{project_key}/agent-sessions/{session_id}/subagents/", response_class=HTMLResponse)
+async def agent_session_subagents(
+    request: Request,
+    session_id: int,
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """One page of the session's Subagents section alone (``subagents_page``, ``subagents_per_page``,
+    ``subagents_issue``)."""
+    row = await _managed_row(request, db, user, project, session_id)
+    base = await session_base(db, user, project, row)
+    q = SectionQuery.read("subagents_", request.query_params)
+    known = session_issues(_issues_rows(base, None))
+    page, paging, matched = _subagent_page(base, q, known)
+    figures = await _figures(db, user, project, base, page)
+    subagents = subagents_context(project, base, q, page, paging, matched, figures, known)
+    response = get_templates().TemplateResponse(
+        request, "pages/agent_sessions/_subagents.html", context={"user": user, "subagents": subagents}
+    )
+    push_url(request, response, _page_url(project, row.id), q.prefix, subagents["state"].pairs())
+    return response
+
+
+@router.get("/projects/{project_key}/agent-sessions/{session_id}/activity/", response_class=HTMLResponse)
+async def agent_session_activity(
+    request: Request,
+    session_id: int,
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """ "On the agent's machine" alone, one page of it (the ``act_*`` parameters, see ``ActivityState``)."""
+    row = await _managed_row(request, db, user, project, session_id)
+    base = await session_base(db, user, project, row)
+    agent_time, activity, labels = await _activity_parts(db, user, project, base)
+    if activity is None:
+        raise HTTPException(status_code=404, detail="Agent session not found")
+    known = session_issues(_issues_rows(base, None))
+    state = ActivityState.read(request.query_params)
+    view = activity_context(activity, labels, agent_time, state, _activity_nav(project, row.id, known))
+    response = get_templates().TemplateResponse(
+        request,
+        "pages/agent_sessions/_activity.html",
+        context={"user": user, "activity": view, "session": {"id": row.id}},
+    )
+    push_url(request, response, _page_url(project, row.id), "act_", view["state"].pairs() if view else [])
+    return response
+
+
+@router.get("/projects/{project_key}/agent-sessions/{session_id}/issues/search/")
+async def agent_session_issue_search(
+    request: Request,
+    session_id: int,
+    user: WebUser,
+    project: ProjectForReader,
+    q: str = "",
+    offset: int = 0,
+    limit: int = 20,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """The issue filters' suggestions: the session's issues *user* may see, matching *q*. Needs manage_project.
+
+    Only the rows of the session's Issues section (visible links), never other issues of the project.
+    """
+    row = await _managed_row(request, db, user, project, session_id)
+    base = await session_base(db, user, project, row)
+    known = session_issues(_issues_rows(base, None))
+    return JSONResponse(suggestions(known.values(), q[:100], offset, limit))

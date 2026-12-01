@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import timedelta
 
@@ -134,9 +135,18 @@ async def test_names_level_lists_commands_servers_and_files(
     assert ">pytest</code>" in html and ">git commit</code>" in html
     assert ">specivo</code>" in html
     # One thread: its names are the block's and are listed once.
-    assert html.count('data-testid="activity-file"') == 25
+    # 20 of the 25 files, and "Show more" loading the block's activity again with more of them.
+    assert html.count('data-testid="activity-file"') == 20
     assert 'data-testid="activity-files-more"' in html
-    assert "Show all 25 files" in html
+    assert "Show more (20 of 25 shown)" in html
+    block = re.search(r'id="sp-activity-(\d+)"', html).group(1)
+    assert f'hx-select="#sp-activity-{block}"' in html
+    more = re.search(r'hx-get="([^"]*act_files=40[^"]*)"', html).group(1).replace("&amp;", "&")
+    assert f"act={block}" in more
+    again = await client.get(more, cookies=_cookie(world.w.manager))
+    assert again.status_code == 200
+    assert again.text.count('data-testid="activity-file"') == 25
+    assert 'data-testid="activity-files-more"' not in again.text
     assert "1 more file outside the repository" in html
     assert 'data-testid="activity-commits"' not in html
 

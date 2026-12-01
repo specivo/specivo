@@ -266,8 +266,13 @@ def test_agents_tab_shows_the_work_activity(admin_page: Page, activity_issue: di
     expect(commit).to_contain_text("feat: count the <otters>")
     files = work.get_by_test_id("activity-file-list").first
     expect(files.locator('[data-testid="activity-file"]:visible')).to_have_count(20)
-    files.get_by_test_id("activity-files-more").locator(":scope > summary").click()
+    # "Show more" loads the block's activity again, in place, with the next files.
+    more = files.get_by_test_id("activity-files-more")
+    expect(more).to_contain_text("Show more (20 of 22 shown)")
+    more.click()
     expect(files.locator('[data-testid="activity-file"]:visible')).to_have_count(22)
+    expect(files.get_by_test_id("activity-files-more")).to_have_count(0)
+    expect(block.get_by_test_id("agent-steps")).to_contain_text("update_issue")
     expect(work.get_by_test_id("activity-commands")).to_contain_text("pytest")
     # One thread on one day: its entry is a line, its numbers are the block's.
     expect(work.get_by_test_id("activity-thread")).to_contain_text("Main thread")

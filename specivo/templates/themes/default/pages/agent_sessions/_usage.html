@@ -1,13 +1,17 @@
-{# The AI usage of one agent session, one page at a time (loads in place through .../usage/).
-   Context: `usage` from specivo.web.pages.agent_sessions.usage_context. #}
+{# The AI usage of one agent session, one page at a time (loads in place through .../usage/), with the
+   issue filter. Context: `usage` from specivo.web.pages.agent_sessions.usage_context. #}
 {% from "pages/ai_usage/_macros.html" import entry_table with context %}
-{% from "pages/agent_sessions/_pager.html" import section_pager %}
+{% from "pages/agent_sessions/_pager.html" import section_pager with context %}
+{% from "pages/agent_sessions/_issue_filter.html" import issue_filter with context %}
 <div class="sp-as-usage" data-testid="as-usage">
+  {% if usage.filter and (usage.rows or usage.filter.chip) %}{{ issue_filter(usage.filter, ".sp-as-usage", ngettext("%(num)s usage entry", "%(num)s usage entries", usage.total) % {"num": usage.total}) }}{% endif %}
   {% if usage.rows %}
   <div class="card">
     {{ entry_table(usage.rows, usage.return_to, show_project=True) }}
-    {{ section_pager(usage.pager, ".sp-as-usage", "as-usage-pager") }}
+    {{ section_pager(usage.pager, ".sp-as-usage", "as-usage-pager", {"nav": _("AI usage pages")}) }}
   </div>
+  {% elif usage.filter and usage.filter.chip %}
+  <div class="card sp-as-empty" data-testid="as-usage-no-match">{% trans %}No AI usage you can see of this session is on this issue.{% endtrans %}</div>
   {% else %}
   <div class="card sp-as-empty" data-testid="as-usage-empty">{% trans %}No AI usage you can see is linked to this session.{% endtrans %}</div>
   {% endif %}
