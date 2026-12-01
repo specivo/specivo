@@ -4,7 +4,7 @@
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
        install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
-       build bundle sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
+       build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
 # Load environment from .env (if it exists). The shell environment overrides it.
@@ -341,7 +341,8 @@ build:
 	docker build -t specivo/specivo:dev .
 
 bundle:
-	@VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
+	@set -e; \
+	VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
 	echo "Building image..."; \
 	docker build -t specivo/specivo:$$VERSION .; \
 	echo "Saving image to tar..."; \
@@ -349,22 +350,14 @@ bundle:
 	echo "Generating SBOM..."; \
 	$(MAKE) --no-print-directory sbom; \
 	echo "Creating bundle..."; \
-	mkdir -p _bundle/nginx _bundle/scripts _bundle/docs _bundle/sbom; \
-	cp specivo-image.tar _bundle/; \
-	cp specivo-$$VERSION.cdx.json _bundle/sbom/; \
-	cp docker-compose.yml _bundle/; \
-	cp .env.example _bundle/; \
-	cp Makefile _bundle/; \
-	cp -r nginx/* _bundle/nginx/; \
-	cp scripts/configure.py _bundle/scripts/; \
-	cp scripts/entrypoint.sh _bundle/scripts/; \
-	cp scripts/download-model.sh _bundle/scripts/; \
-	cp scripts/pg-upgrade.sh _bundle/scripts/; \
-	cp docs/INSTALL.md _bundle/docs/ 2>/dev/null || true; \
-	echo "$$VERSION" > _bundle/VERSION; \
-	tar czf specivo-$$VERSION-bundle.tar.gz -C _bundle .; \
-	rm -rf _bundle specivo-image.tar; \
+	scripts/make-bundle.sh "$$VERSION" specivo-image.tar specivo-$$VERSION.cdx.json specivo-$$VERSION-bundle.tar.gz; \
+	rm -f specivo-image.tar; \
 	echo "Bundle created: specivo-$$VERSION-bundle.tar.gz"
+
+# Builds a bundle from dummy inputs and checks its file list and executable bits.
+# The bundle's file list is defined once, in scripts/make-bundle.sh.
+bundle-check:  ## Check the offline bundle's file list with dummy inputs (no image build)
+	scripts/check-bundle.sh
 
 # CycloneDX SBOM of an image built on this machine, with the settings of the
 # release workflow (release.yml, job sbom): inventory only, no vulnerability
