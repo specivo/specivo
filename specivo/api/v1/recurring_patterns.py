@@ -17,7 +17,6 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.security import get_current_user
@@ -37,7 +36,6 @@ from specivo.schemas.recurring_pattern import (
 )
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
-from specivo.services.recurrence import expand_occurrences
 from specivo.services.recurring_pattern_service import RecurringPatternService
 
 router = APIRouter(tags=["recurring-patterns"])
@@ -221,17 +219,9 @@ async def preview_occurrences(
     await _require_view_issues(project, current_user, db)
     pattern = await _get_pattern_in_project(pattern_id, project, db)
 
-    settings = get_settings()
-    window_days = days if days is not None else pattern.creation_lead_time_days
-    window_days = min(window_days, settings.recurring_tasks_max_lead_time_days)
-
+    window_days = _pattern_service.preview_window_days(pattern, days)
     now = utcnow()
-    window_end = now + timedelta(days=window_days)
-
-    # Load skip exceptions (EXDATEs) so the preview reflects reality.
-    exdates, _overrides = await _pattern_service._load_exceptions(db, pattern.id)
-
-    occurrences = expand_occurrences(_pattern_service.build_spec(pattern), now, window_end, exdates)
+    occurrences = await _pattern_service.upcoming_occurrences(db, pattern, now, now + timedelta(days=window_days))
     return OccurrencePreview(occurrences=occurrences, count=len(occurrences))
 
 

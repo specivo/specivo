@@ -80,6 +80,7 @@ from specivo.services.recurrence import (
     expand_occurrences,
     next_assignee,
 )
+from specivo.services.recurring_occurrences import RecurringOccurrenceReader
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ logger = logging.getLogger(__name__)
 _VALIDATION_WINDOW_DAYS = 1
 
 
-class RecurringPatternService:
+class RecurringPatternService(RecurringOccurrenceReader):
     """Service layer for recurring patterns and their generated issues."""
 
     def __init__(self) -> None:
@@ -337,34 +338,6 @@ class RecurringPatternService:
         """
         await session.delete(pattern)
         await session.flush()
-
-    # ------------------------------------------------------------------
-    # Spec adapter
-    # ------------------------------------------------------------------
-
-    def build_spec(self, pattern: RecurringPattern) -> RecurrenceSpec:
-        """Adapt an ORM pattern to the engine's frozen RecurrenceSpec.
-
-        This is the ``from_pattern`` adapter the DB-free engine deliberately
-        omitted: it maps ORM column names (``rrule_interval`` / ``rrule_count``)
-        onto the spec's ``interval`` / ``count`` and copies the BY* parts.
-        """
-        return RecurrenceSpec(
-            freq=pattern.freq,
-            dtstart=pattern.dtstart,
-            timezone=pattern.timezone,
-            interval=pattern.rrule_interval,
-            byday=list(pattern.byday) if pattern.byday else None,
-            bymonthday=list(pattern.bymonthday) if pattern.bymonthday else None,
-            bymonth=list(pattern.bymonth) if pattern.bymonth else None,
-            bysetpos=list(pattern.bysetpos) if pattern.bysetpos else None,
-            count=pattern.rrule_count,
-            until=pattern.until,
-            working_day_adjustment=pattern.working_day_adjustment,
-            working_days=list(pattern.working_days),
-            holiday_calendar=list(pattern.holiday_calendar) if pattern.holiday_calendar else None,
-            rrule_raw=pattern.rrule_raw,
-        )
 
     # ------------------------------------------------------------------
     # Materialisation — the heart of generation
@@ -870,32 +843,6 @@ class RecurringPatternService:
                 filtered.append(uid)
                 seen.add(uid)
         return {**rotation, "user_ids": filtered}
-
-    async def _load_exceptions(
-        self, session: AsyncSession, pattern_id: int
-    ) -> tuple[set[datetime], dict[datetime, RecurrenceException]]:
-        """Return (skip EXDATE set, {occurrence_at: override exception})."""
-        result = await session.execute(
-            select(RecurrenceException).where(RecurrenceException.recurring_pattern_id == pattern_id)
-        )
-        exdates: set[datetime] = set()
-        overrides: dict[datetime, RecurrenceException] = {}
-        for exc in result.scalars().all():
-            if exc.kind == "skip":
-                exdates.add(exc.occurrence_at)
-            elif exc.kind == "override":
-                overrides[exc.occurrence_at] = exc
-        return exdates, overrides
-
-    async def _existing_occurrences(self, session: AsyncSession, pattern_id: int) -> set[datetime]:
-        """Set of occurrence instants that already have a materialised issue."""
-        result = await session.execute(
-            select(Issue.original_occurrence_at).where(
-                Issue.recurring_pattern_id == pattern_id,
-                Issue.original_occurrence_at.is_not(None),
-            )
-        )
-        return {row for row in result.scalars().all() if row is not None}
 
     async def _issue_for_occurrence(
         self, session: AsyncSession, pattern_id: int, occurrence_at: datetime
