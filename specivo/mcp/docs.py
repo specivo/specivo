@@ -272,9 +272,10 @@ Issues have three built-in estimates, in decimal hours (1.5 = 1 h 30 min): `esti
 filled from `estimated_hours`). Use them, never a metadata key, for estimates.
 - `specivo_show_issue` shows the estimates and `Spent hours:` (people's logged time, as the issue
   page's "Time logged"; not agent-logged entries or measured agent time).
-- `specivo_list_version_issues`, `specivo_list_sprint_issues` and `specivo_list_issues` end each issue
-  line with `[hours: est 4h, orig 4h, rem 2h, spent 1.5h]` and add a `Hours (N issues): ...` total of
-  the whole listing under the header, so "how many hours is this release" is one call.
+- `specivo_list_version_issues`, `specivo_list_sprint_issues` (with `fields` default or full) and
+  `specivo_list_issues` end each issue line with `[hours: est 4h, orig 4h, rem 2h, spent 1.5h]` and add
+  a `Hours (N issues): ...` total of the whole listing under the header, so "how many hours is this
+  release" is one call.
 
 ### Sub-issues (parent and children)
 - `specivo_create_issue(..., parent_ref="ACME-12")` -- create a child of `ACME-12`

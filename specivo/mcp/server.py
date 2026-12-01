@@ -690,7 +690,9 @@ async def specivo_update_issue(  # noqa: PLR0913
     this agent session works on, even when the call changes nothing.
     estimated_hours, original_estimate_hours and remaining_estimate_hours set
     the issue's built-in estimates in decimal hours (needs edit_issues, as on
-    the issue page); 0 clears one, a negative value is refused. Each changes
+    the issue page); 0 clears one, a negative value is refused. Values are
+    rounded to 0.01 h. 0 clears all three, but an original or remaining
+    estimate stored as 0 (from the issue page) is shown as 0h. Each changes
     only when given (the original estimate is never filled from
     estimated_hours), and every change is recorded in the issue's history.
     """

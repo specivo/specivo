@@ -10,8 +10,9 @@ who hold ``view_time_entries`` in the project, as on the issue page.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import Select, func, not_, select
@@ -25,6 +26,9 @@ from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.time_entry_service import TimeEntryService, agent_logged_clause
+
+#: Largest estimate the columns hold (``Numeric(10, 2)``).
+MAX_ESTIMATE_HOURS = 99_999_999
 
 #: MCP parameter name -> issue column.
 ESTIMATE_PARAMS: dict[str, str] = {
@@ -40,16 +44,22 @@ def estimate_fields(values: dict[str, float | None]) -> dict[str, Decimal | None
     """The ``IssueCreate`` / ``IssueUpdate`` fields for the estimate parameters a tool call passed.
 
     *values* maps MCP parameter names to what the caller sent; ``None`` means
-    omitted and is left out. ``0`` clears the estimate (a null column). A
-    negative value is refused, naming the parameter.
+    omitted and is left out. ``0`` clears the estimate (a null column).
+    Values are rounded to two decimals (0.01 h); a negative, non-finite or
+    too large value, or a positive one that rounds to 0, is refused, naming
+    the parameter.
     """
     fields: dict[str, Decimal | None] = {}
     for param, value in values.items():
         if value is None:
             continue
-        if value < 0:
-            raise ValidationError(f"{param} must be 0 or more hours (0 clears it)", field=param)
-        hours = Decimal(str(value)).quantize(Decimal("0.01"))
+        if not math.isfinite(value) or not 0 <= value <= MAX_ESTIMATE_HOURS:
+            raise ValidationError(
+                f"{param} must be between 0 and {MAX_ESTIMATE_HOURS} hours (0 clears it)", field=param
+            )
+        hours = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if value > 0 and hours == 0:
+            raise ValidationError(f"{param} must be at least 0.01 hours, or 0 to clear it", field=param)
         fields[ESTIMATE_PARAMS[param]] = hours if hours > 0 else None
     return fields
 

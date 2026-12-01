@@ -15,7 +15,7 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import PermissionDeniedError, ValidationError
+from specivo.core.exceptions import AppError, PermissionDeniedError, ValidationError
 from specivo.mcp.tools import _create_issue, _list_issues, _show_issue, _update_issue
 from specivo.mcp.tools.sprints import _list_sprint_issues
 from specivo.mcp.tools.versions import _list_version_issues
@@ -26,6 +26,7 @@ from specivo.models.role import Role
 from specivo.models.sprint import Sprint
 from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
+from specivo.models.workflow import WorkflowFieldRule
 from specivo.schemas.issue import IssueUpdate
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import clear_role_cache
@@ -234,6 +235,15 @@ async def test_update_without_edit_issues_is_refused(db_session: AsyncSession, w
     assert issue.estimated_hours is None
 
 
+@pytest.mark.parametrize("value", [100_000_000, float("inf"), 0.001])
+async def test_update_refuses_estimates_out_of_range(db_session: AsyncSession, world: dict, value: float) -> None:
+    issue = await _issue(db_session, world, 8, "Range", estimated_hours=Decimal("2"))
+    with pytest.raises(ValidationError, match="estimated_hours"):
+        await _update_issue(db_session, world["editor"], issue.display_key, estimated_hours=value)
+    issue = await _reload(db_session, issue.id)
+    assert issue.estimated_hours == Decimal("2.00")
+
+
 # --- the service: an explicit null clears, an omitted estimate stays -----------
 
 
@@ -246,6 +256,46 @@ async def test_service_clears_an_estimate_sent_as_null_and_keeps_omitted_ones(
     issue = await _reload(db_session, issue.id)
     assert issue.original_estimate is None
     assert issue.estimated_hours == Decimal("3.00")
+
+
+async def _readonly_estimate(db: AsyncSession, w: dict) -> None:
+    role_id = (await db.execute(select(Role.id).where(Role.name == "Mcpest Editor"))).scalar_one()
+    db.add(
+        WorkflowFieldRule(
+            tracker_id=w["tracker"].id,
+            role_id=role_id,
+            status_id=w["status"].id,
+            field_name="estimated_hours",
+            rule="readonly",
+        )
+    )
+    await db.commit()
+
+
+async def test_a_null_for_a_zero_estimated_hours_is_no_change(db_session: AsyncSession, world: dict) -> None:
+    """The edit form sends null for a zero estimate: neither a readonly rule nor the history sees a change."""
+    issue = await _issue(db_session, world, 9, "Zero estimate", estimated_hours=Decimal("0"))
+    await _readonly_estimate(db_session, world)
+    data = IssueUpdate(subject="Zero estimate, renamed", estimated_hours=None, lock_version=issue.lock_version)
+    await IssueService().update(db_session, issue, data, world["editor"])
+    issue = await _reload(db_session, issue.id)
+    assert issue.subject == "Zero estimate, renamed"
+    assert issue.estimated_hours == Decimal("0.00")
+    keys = (
+        await db_session.execute(
+            select(JournalDetail.prop_key)
+            .join(Journal, Journal.id == JournalDetail.journal_id)
+            .where(Journal.issue_id == issue.id)
+        )
+    ).scalars()
+    assert "estimated_hours" not in set(keys)
+
+
+async def test_a_readonly_rule_refuses_clearing_an_estimate(db_session: AsyncSession, world: dict) -> None:
+    issue = await _issue(db_session, world, 10, "Locked estimate", estimated_hours=Decimal("3"))
+    await _readonly_estimate(db_session, world)
+    with pytest.raises(AppError, match="estimated_hours"):
+        await _update_issue(db_session, world["editor"], issue.display_key, estimated_hours=0)
 
 
 async def test_workflow_field_rules_see_an_explicit_null_estimate_as_a_change() -> None:

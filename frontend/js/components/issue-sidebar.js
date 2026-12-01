@@ -16,8 +16,9 @@ export function issueSidebar(initial) {
             },
 
             /* Save an hours field from its "<ref>H" and "<ref>M" inputs; the button
-               names both in data-field and data-ref. Blank inputs send null
-               (no change), so a zero is only sent when one was typed. */
+               names both in data-field and data-ref. Blank inputs send null,
+               which clears the estimate; a zero estimated hours is sent as
+               null too (it reads as no estimate). */
             saveHours(event) {
                 var field = event.currentTarget.dataset.field;
                 var ref = event.currentTarget.dataset.ref;

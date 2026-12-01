@@ -181,8 +181,9 @@ async def _list_sprint_issues(
     is_backlog = sprint_id == 0
 
     if is_backlog:
+        # The clause backlog_issues narrows by, so the totals cover the listed issues.
         base_where = [Issue.project_id == project.id, Issue.sprint_id.is_(None)]
-        visibility = await _issue_svc.project_visible_issues_clause(session, user, project)
+        visibility = await _issue_svc.visible_issues_clause(session, user)
         if visibility is not None:
             base_where.append(visibility)
         issues, total = await _sprint_svc.backlog_issues(

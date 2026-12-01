@@ -97,7 +97,11 @@ def _apply_estimates(issue: Issue, data: IssueUpdate) -> None:
     """Copy the estimates *data* sends onto *issue*; an explicit null clears one, an omitted one stays."""
     for name in ISSUE_ESTIMATE_FIELDS:
         if name in data.model_fields_set:
-            setattr(issue, name, getattr(data, name))
+            value = getattr(data, name)
+            if name == "estimated_hours" and not value and not issue.estimated_hours:
+                # A zero estimated hours reads as none: clearing it changes nothing.
+                continue
+            setattr(issue, name, value)
 
 
 #: The list filters that compare one issue column with a value; ``"none"``

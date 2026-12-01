@@ -291,6 +291,9 @@ class WorkflowService:
         for field_name, rule in sorted(rules.items()):
             requested, new_val = _requested_value(update_data, field_name)
             current_val = getattr(issue, field_name, None)
+            if field_name == "estimated_hours" and requested and not new_val and not current_val:
+                # Zero estimated hours reads as none, so clearing it is no change.
+                requested = False
             if rule == "required":
                 if status_changes:
                     refused = _is_empty(new_val if requested else current_val)
