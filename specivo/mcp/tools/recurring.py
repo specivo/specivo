@@ -7,7 +7,6 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.config import get_settings
 from specivo.core.exceptions import (
     NotFoundError,
     ValidationError,
@@ -16,7 +15,6 @@ from specivo.core.utils import utcnow
 from specivo.mcp.tools._common import _get_project, _log_tool, _recurring_pattern_svc, _require_permission
 from specivo.models.user import User
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
-from specivo.services.recurrence import expand_occurrences
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -72,9 +70,8 @@ async def _list_recurring_patterns(session: AsyncSession, user: User, project_ke
         # Cheap next-occurrence hint: expand a short window from now.
         next_hint = ""
         try:
-            exdates, _ = await _recurring_pattern_svc._load_exceptions(session, p.id)
             window_end = now + timedelta(days=p.creation_lead_time_days)
-            occ = expand_occurrences(_recurring_pattern_svc.build_spec(p), now, window_end, exdates)
+            occ = await _recurring_pattern_svc.upcoming_occurrences(session, p, now, window_end)
             if occ:
                 next_hint = f"  next: {occ[0].isoformat()}"
         except Exception:  # noqa: BLE001
@@ -290,16 +287,11 @@ async def _list_recurrence_occurrences(
     await _require_permission(session, user, project.id, "view_issues")
     pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
 
-    settings = get_settings()
-    window_days = days if days is not None else pattern.creation_lead_time_days
-    window_days = min(window_days, settings.recurring_tasks_max_lead_time_days)
-
+    window_days = _recurring_pattern_svc.preview_window_days(pattern, days)
     now = utcnow()
-    window_end = now + timedelta(days=window_days)
-
-    # Skip exceptions (EXDATEs) so the preview matches generation reality.
-    exdates, _overrides = await _recurring_pattern_svc._load_exceptions(session, pattern.id)
-    occurrences = expand_occurrences(_recurring_pattern_svc.build_spec(pattern), now, window_end, exdates)
+    occurrences = await _recurring_pattern_svc.upcoming_occurrences(
+        session, pattern, now, now + timedelta(days=window_days)
+    )
 
     lines = [
         f"Upcoming occurrences for '{pattern.name}' (ID: {pattern_id}), "

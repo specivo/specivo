@@ -12,7 +12,9 @@ detail page tests). A manager who can manage recurring tasks sees the page.
 
 from __future__ import annotations
 
+import re
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -272,3 +274,26 @@ async def test_recurring_list_anonymous_redirects_to_login(
     )
     assert resp.status_code == 302
     assert resp.headers["location"] == f"/login/?next=%2Fprojects%2F{project.key}%2Frecurring-patterns%2F"
+
+
+@pytest.mark.integration
+async def test_recurring_detail_page_lists_pinned_occurrences(
+    manager_client: AsyncClient,
+    project: Project,
+    lookups: tuple[Tracker, IssueStatus, IssuePriority],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The detail page shows the first five occurrences of the capped lead-time window."""
+    # A Wednesday: the first weekly-on-Monday occurrence after it is 2026-03-09.
+    fixed_now = datetime(2026, 3, 4, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr("specivo.web.pages.recurring.utcnow", lambda: fixed_now)
+    tracker, _status, _priority = lookups
+    pattern = await _create_pattern(manager_client, project.key, tracker.id)
+
+    resp = await manager_client.get(f"/projects/{project.key}/recurring-patterns/{pattern['id']}/")
+    assert resp.status_code == 200, resp.text
+    shown = re.findall(r"skipOccurrence\('([^']+)'\)", resp.text)
+    first = datetime(2026, 3, 9, 9, 0, tzinfo=UTC)
+    assert shown == [(first + timedelta(days=7 * k)).isoformat() for k in range(5)]
+    # Eight Mondays fall in the 60-day window, so the page says it shows only the next ones.
+    assert "Showing the next occurrences within the look-ahead window." in resp.text

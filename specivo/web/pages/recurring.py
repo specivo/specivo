@@ -23,7 +23,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.core.utils import utcnow
@@ -32,7 +31,6 @@ from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
-from specivo.services.recurrence import expand_occurrences
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from specivo.services.settings_service import SettingsService
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
@@ -274,15 +272,9 @@ async def recurring_detail(
     # Upcoming occurrences preview (server-rendered for no-JS / SEO). Bound by
     # the pattern's lead time, capped at the server's configured maximum, so a
     # single page render can never expand an unbounded series.
-    settings = get_settings()
-    window_days = min(
-        pattern.creation_lead_time_days,
-        settings.recurring_tasks_max_lead_time_days,
-    )
     now = utcnow()
-    window_end = now + timedelta(days=window_days)
-    exdates, _overrides = await _pattern_svc._load_exceptions(db, pattern.id)
-    all_occurrences = expand_occurrences(_pattern_svc.build_spec(pattern), now, window_end, exdates)
+    window_end = now + timedelta(days=_pattern_svc.preview_window_days(pattern))
+    all_occurrences = await _pattern_svc.upcoming_occurrences(db, pattern, now, window_end)
     upcoming = all_occurrences[:_PREVIEW_COUNT]
 
     # Already-generated instances for this pattern (newest occurrence first).
