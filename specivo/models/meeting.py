@@ -6,6 +6,9 @@ people who take part. Transcripts, speakers, media, series and proposals build
 on this table in later revisions; the columns they need that belong to the
 meeting itself (``series_id``, ``occurrence_at``, the media columns,
 ``transcript_status``, ``verified_*``) exist already and stay empty here.
+The transcript itself is in ``specivo.models.passage``; the meeting keeps
+``passage_sequence`` (the last passage number handed out) and
+``transcript_warning_counts`` (the parser's warnings by code).
 
 Who may open a meeting is decided in one place,
 ``specivo.services.meeting_visibility`` (``visible_meetings_clause``), and
@@ -49,6 +52,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
@@ -126,6 +130,7 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
         CheckConstraint(VISIBILITY_CHECK_SQL, name="ck_meetings_visibility"),
         CheckConstraint(TIMES_CHECK_SQL, name="ck_meetings_times"),
         CheckConstraint("number > 0", name="ck_meetings_number"),
+        CheckConstraint("passage_sequence >= 0", name="ck_meetings_passage_sequence"),
         # The list of a project, by date.
         Index("ix_meetings_project_starts_at", "project_id", "starts_at"),
         *(
@@ -170,6 +175,10 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
     verified_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # The last passage number handed out; numbers are never reused, also after a replace (transcript_service).
+    passage_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    # Warning counts of the transcript's imports by parser code (a replace resets them, an append adds).
+    transcript_warning_counts: Mapped[dict[str, int] | None] = mapped_column(JSONB, nullable=True)
 
     def __repr__(self) -> str:
         return f"<Meeting id={self.id} project_id={self.project_id} number={self.number}>"

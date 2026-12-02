@@ -1,4 +1,4 @@
-"""Meetings API: list, create, read, update and delete meetings, replace participants, attach links.
+"""Meetings API: meetings, participants, links, and transcripts (preview, import, passages).
 
 All routes are under ``/projects/{key}/meetings/`` and address a meeting by
 its number. With the meetings module off, or without ``view_meetings``, every
@@ -6,6 +6,12 @@ route answers 404; a meeting the caller may not open is 404 too and is left
 out of lists and counts. Writes need ``manage_meetings`` (deleting:
 ``delete_meetings``) and answer 403 without it. See
 ``specivo.services.meeting_access`` and ``meeting_visibility``.
+
+Transcripts: ``POST /{n}/transcript/preview/`` and ``POST /{n}/transcript/``
+need ``manage_meetings`` and take multipart (``file``) or JSON
+(``content``), at most ``MEETING_TRANSCRIPT_MAX_SIZE_MB`` (413); a fatal
+parse error is 422 ``transcript_invalid``. ``GET /{n}/passages/`` needs only
+to be able to open the meeting. The body is read only after those checks.
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.api.v1.transcript_upload import read_upload
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ValidationError
@@ -33,16 +40,25 @@ from specivo.schemas.meeting import (
     MeetingUpdate,
     ParticipantsReplace,
 )
+from specivo.schemas.transcript import (
+    PassageOut,
+    TranscriptContentIn,
+    TranscriptImportOut,
+    TranscriptOptions,
+    TranscriptPreviewOut,
+)
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_service import MeetingFilters, MeetingService
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
+from specivo.services.transcript_service import PassageFilters, TranscriptService, release_connection
 
 router = APIRouter(tags=["meetings"])
 _projects = ProjectService()
 _meetings = MeetingService()
 _links = MeetingLinkService()
+_transcripts = TranscriptService()
 
 _BASE = "/projects/{project_key}/meetings"
 
@@ -229,3 +245,80 @@ async def remove_link(
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     await _links.remove(db, meeting, link_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# Transcript and passages
+# ---------------------------------------------------------------------------
+
+_OPTION_PROPERTIES = TranscriptOptions.model_json_schema()["properties"]
+_UPLOAD_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {"file": {"type": "string", "format": "binary"}, **_OPTION_PROPERTIES},
+                }
+            },
+            "application/json": {"schema": TranscriptContentIn.model_json_schema()},
+        },
+    }
+}
+
+
+@router.post(f"{_BASE}/{{number}}/transcript/preview/", response_model=TranscriptPreviewOut, openapi_extra=_UPLOAD_BODY)
+async def preview_transcript(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TranscriptPreviewOut:
+    """Parse a transcript and report what an import would store; nothing is stored."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    await release_connection(db)  # no pooled connection is held while the body arrives
+    upload = await read_upload(request)
+    return await _transcripts.preview(db, meeting, current_user, upload)
+
+
+@router.post(
+    f"{_BASE}/{{number}}/transcript/",
+    response_model=TranscriptImportOut,
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=_UPLOAD_BODY,
+)
+async def import_transcript(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TranscriptImportOut:
+    """Import a transcript, ``mode`` ``replace`` (409 ``transcript_has_links`` without ``force``) or ``append``."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    await release_connection(db)  # no pooled connection is held while the body arrives
+    upload = await read_upload(request)
+    return await _transcripts.import_(db, meeting, current_user, upload)
+
+
+@router.get(f"{_BASE}/{{number}}/passages/", response_model=PaginatedResponse[PassageOut])
+async def list_passages(
+    project_key: str,
+    number: int,
+    request: Request,
+    speaker: str | None = Query(None, max_length=200, description="A speaker label as written in the transcript"),
+    from_number: int | None = Query(None, gt=0, description="Start at this passage, in reading order"),
+    q: str | None = Query(None, max_length=200, description="Words the text contains (ignoring case)"),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(MAX_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PaginatedResponse[PassageOut]:
+    """The meeting's passages in reading order; text and speaker labels are plain text."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
+    filters = PassageFilters(speaker=speaker, from_number=from_number, q=(q or "").strip() or None)
+    items, total = await _transcripts.list_passages(db, meeting, filters, offset, limit)
+    return PaginatedResponse[PassageOut](total_count=total, offset=offset, limit=limit, items=items)

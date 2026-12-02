@@ -115,7 +115,8 @@ def _check_times(starts_at: datetime, ends_at: datetime | None) -> None:
         raise ValidationError(_("The end must not be before the start"), field="ends_at")
 
 
-def _principal_details(actor: User) -> dict[str, Any]:
+def principal_details(actor: User) -> dict[str, Any]:
+    """What an audit row of a write through an API key says about the principal: on whose behalf, or autonomous."""
     principal = acting_principal.principal_for(actor.id)
     if principal is None or principal.api_key_id is None:
         return {}
@@ -126,7 +127,7 @@ def _principal_details(actor: User) -> dict[str, Any]:
     return {}
 
 
-async def _lock(session: AsyncSession, meeting: Meeting) -> None:
+async def lock_meeting(session: AsyncSession, meeting: Meeting) -> None:
     """Take the meeting's row lock (writers queue on it); a meeting deleted meanwhile is not found."""
     try:
         await session.refresh(meeting, with_for_update=True)
@@ -224,6 +225,7 @@ class MeetingService:
                 location=m.location,
                 status=cast("MeetingStatus", m.status),
                 transcript_status=cast("TranscriptStatus", m.transcript_status),
+                transcript_warning_counts=m.transcript_warning_counts,
                 visibility=cast("MeetingVisibility", m.visibility),
                 agenda=m.agenda,
                 notes=m.notes,
@@ -287,7 +289,7 @@ class MeetingService:
     async def update(self, session: AsyncSession, meeting: Meeting, data: MeetingUpdate, actor: User) -> Meeting:
         """Apply the fields *data* sets; 409 for a stale ``lock_version``, 422 for an end before the start."""
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        await _lock(session, meeting)
+        await lock_meeting(session, meeting)
         if data.lock_version != meeting.lock_version:
             raise ConflictError(_("The meeting was changed by someone else; reload it and try again"))
         sent = await self._requested(session, meeting, data, actor)
@@ -315,7 +317,7 @@ class MeetingService:
         A change moves the meeting's ``lock_version``.
         """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        await _lock(session, meeting)
+        await lock_meeting(session, meeting)
         wanted = await meeting_participants.resolve(session, meeting.project_id, entries, actor)
         readers_before = await reader_ids(session, meeting)
         result = await meeting_participants.replace(session, meeting, wanted, actor)
@@ -389,7 +391,7 @@ class MeetingService:
         details: dict[str, Any] = {"number": meeting.number, "visibility": meeting.visibility}
         if changed is not None:
             details["changed"] = list(changed)
-        details.update(_principal_details(actor))
+        details.update(principal_details(actor))
         await _audit.log_event(
             session,
             event,

@@ -19,6 +19,7 @@ Function                    Called from
 :func:`meeting_updated`     ``MeetingService.update``,
                             ``MeetingService.replace_participants``
 :func:`meeting_deleted`     ``MeetingService.delete``, before the delete
+:func:`transcript_imported` ``TranscriptService.import_``
 ==========================  ===================================================
 
 Meetings have no webhooks yet. Their notifications go to user participants
@@ -423,6 +424,15 @@ async def meeting_deleted(session: AsyncSession, meeting: Meeting, actor: User |
     if is_suppressed(session):
         return
     _publish_meeting(session, MessageType.MEETING_DELETED, meeting, actor, set(readers))
+
+
+async def transcript_imported(session: AsyncSession, meeting: Meeting, actor: User | None) -> None:
+    """``meeting.updated`` (changed ``transcript``) to the readers; a notification to each user participant.
+
+    Carries ids and the field name only: no passage, count or speaker label
+    goes into a row or an event.
+    """
+    await meeting_updated(session, meeting, actor, ["transcript"], ())
 
 
 def _publish_meeting(

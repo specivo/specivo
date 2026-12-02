@@ -409,6 +409,11 @@ class Settings(BaseSettings):
     attachment_upload_dir: str = "data/attachments"
     attachment_max_size_mb: int = 50
 
+    # Meeting transcripts: the largest file a preview or an import accepts
+    # (413 above it). The parsers' own limit is 5 MiB (``TRANSCRIPT_MAX_BYTES``),
+    # so this can only lower it.
+    meeting_transcript_max_size_mb: int = Field(default=5, ge=1, le=5)
+
     # Avatar photos
     avatar_upload_dir: str = "data/avatars"
     avatar_max_size_mb: int = 5
