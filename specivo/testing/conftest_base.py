@@ -386,8 +386,13 @@ async def client(
 
 
 @pytest_asyncio.fixture
-async def unauth_client() -> AsyncGenerator[AsyncClient]:
-    """HTTP client with no DB override — for testing public endpoints."""
+async def unauth_client(db_engine: AsyncEngine) -> AsyncGenerator[AsyncClient]:  # noqa: ARG001
+    """HTTP client with no DB override — for testing public endpoints.
+
+    ``db_engine`` is requested only for its audit-row tracking: the app still writes
+    audit rows (failed logins, reset requests) through its own engine, and those must
+    be deleted after the test like any other test's rows.
+    """
     transport = ASGITransport(app=_test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
