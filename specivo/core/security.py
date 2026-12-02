@@ -835,59 +835,45 @@ async def get_reader(
 # ---------------------------------------------------------------------------
 
 
-#: One ``auth_failure`` row per client address and reason in this many seconds.
-AUTH_FAILURE_AUDIT_WINDOW_SECONDS = 60
+async def audit_refused_credential(
+    session: AsyncSession, reason: str, *, source: str | None = None, **request_columns: str | None
+) -> None:
+    """Record a presented credential that was refused as ``auth_failure``; never raises.
 
-
-async def first_auth_failure_in_window(ip: str | None, reason: str) -> bool:
-    """Whether this is the first refusal for *ip* and *reason* in the window.
-
-    A ``SET NX EX`` in Redis, so a script retrying a bad token or key writes
-    one row a minute, not one per request. When Redis cannot be asked the
-    answer is yes: losing the throttle is better than losing the row.
+    Throttled per client address (an IPv6 /64), *source* and *reason*
+    (``specivo.services.audit_throttle.write_per_address``): one row a
+    minute, the next one carrying ``details["suppressed"]``, the number left
+    out, or a summary row once the address stops. Inside a request the row
+    is held and written after the response by ``AuditBatchMiddleware``;
+    elsewhere in a session of its own on *session*'s engine, so a refusal's
+    rollback never takes it along. Without Valkey every refusal is written.
+    The REST path (no *source*), MCP (``mcp``) and the realtime socket
+    (``realtime``) are throttled apart. *request_columns* (``ip_address``,
+    ``request_id``, ``user_agent``) win over the bound audit context's.
     """
     try:
-        from specivo.core.redis import get_redis
+        from specivo.services import audit_throttle
+        from specivo.services.security_audit_service import AuditEvent
 
-        redis = await get_redis()
-        key = f"audit:auth_failure:{ip or '-'}:{reason}"
-        return bool(await redis.set(key, "1", nx=True, ex=AUTH_FAILURE_AUDIT_WINDOW_SECONDS))
+        details = {"reason": reason} if source is None else {"reason": reason, "source": source}
+        name = reason if source is None else f"{source}:{reason}"
+        await audit_throttle.write_per_address(
+            session, AuditEvent.AUTH_FAILURE, name, details=details, user_id=None, **request_columns
+        )
     except Exception:
-        logger.debug("Auth failure audit throttle unavailable", exc_info=True)
-        return True
+        logger.warning("Security audit logging failed for a refused credential", exc_info=True)
 
 
 async def _log_auth_failure(db: AsyncSession, reason: str, request: Request) -> None:
-    """Log a refused credential (a bad API key or token) to the security audit trail.
+    """Log a refused credential (a bad API key or token) presented to the REST API or a page.
 
-    Only credentials that were presented and refused are recorded, at most
-    once a minute per client address and reason; a request with no
-    credentials and an expired browser session are routine and are not.
-
-    Non-critical — swallows exceptions to never block auth flow.
-    Uses batch mode (request.state.audit_events) when available so the
-    AuditBatchMiddleware flushes the event in its own session after the
-    response, surviving the outer transaction rollback caused by the 401 error.
+    Only credentials that were presented and refused are recorded (see
+    :func:`audit_refused_credential`); a request with no credentials and an
+    expired browser session are routine and are not.
     """
-    try:
-        from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+    from specivo.services.security_audit_service import SecurityAuditService
 
-        audit = SecurityAuditService()
-        info = audit.request_info(request)
-        if not await first_auth_failure_in_window(info["ip_address"], reason):
-            return
-        await audit.log_event(
-            session=db,
-            event_type=AuditEvent.AUTH_FAILURE,
-            user_id=None,
-            ip_address=info["ip_address"],
-            request_id=info["request_id"],
-            user_agent=info["user_agent"],
-            details={"reason": reason},
-            request=request,
-        )
-    except Exception:
-        logger.warning("Security audit logging failed for auth failure", exc_info=True)
+    await audit_refused_credential(db, reason, **SecurityAuditService.request_info(request))
 
 
 def token_remaining_ttl(exp: int) -> int:

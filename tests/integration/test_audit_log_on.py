@@ -568,12 +568,12 @@ async def test_repeated_bad_token_from_one_ip_writes_one_row(client: AsyncClient
 async def test_auth_failure_is_written_when_redis_is_down(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import specivo.core.redis as redis_module
+    from specivo.services import audit_throttle
 
     async def _down() -> None:
         raise ConnectionError("redis is down")
 
-    monkeypatch.setattr(redis_module, "get_redis", _down)
+    monkeypatch.setattr(audit_throttle, "get_redis", _down)
     for _ in range(2):
         assert (await client.get("/api/v1/my/api-keys/", headers=_bearer("not-a-jwt"))).status_code == 401
 
@@ -662,7 +662,7 @@ async def _mcp_http(db_engine):
         assert manager is not None
         # The throttle remembers refusals for a minute, across tests.
         redis = await get_redis()
-        async for key in redis.scan_iter(match="audit:auth_failure:*"):
+        async for key in redis.scan_iter(match="audit:throttle:auth_failure:*"):
             await redis.delete(key)
         try:
             async with manager.run():
@@ -776,11 +776,18 @@ async def test_repeated_mcp_refusals_write_one_row(db_engine) -> None:
 @pytest.mark.serial
 async def test_mcp_refusal_does_not_hide_a_rest_refusal(db_engine) -> None:
     """The two paths throttle apart: one from each in a minute means two rows."""
-    from specivo.core.security import first_auth_failure_in_window
-
     async with _mcp_http(db_engine) as http:
         await _mcp_initialize(http, "not-a-specivo-key")
-        assert await first_auth_failure_in_window("127.0.0.1", "api_key_invalid") is True
+        refused = await http.get("/api/v1/my/api-keys/", headers=_bearer("spv_" + "w" * 40))
+        assert refused.status_code == 401
+
+        async with db_engine.connect() as conn:
+            stmt = only_own_audit_rows(select(SecurityAuditLog.details)).where(
+                SecurityAuditLog.event_type == AuditEvent.AUTH_FAILURE.value,
+                SecurityAuditLog.ip_address == "127.0.0.1",
+            )
+            details = sorted((await conn.execute(stmt)).scalars(), key=len)
+        assert details == [{"reason": "api_key_invalid"}, {"reason": "api_key_invalid", "source": "mcp"}]
 
 
 @pytest.mark.serial

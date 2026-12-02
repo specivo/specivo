@@ -401,7 +401,7 @@ async def realtime_socket(websocket: WebSocket) -> None:
     inbound = _Inbound(websocket, runtime.limits)
     try:
         await websocket.accept()
-        owner = await _authenticate(websocket, runtime, inbound, ip)
+        owner = await _authenticate(websocket, runtime, inbound)
     except WebSocketDisconnect:
         owner = None
     finally:
@@ -440,9 +440,7 @@ async def realtime_socket(websocket: WebSocket) -> None:
         await hub.unregister(connection_id)
 
 
-async def _authenticate(
-    websocket: WebSocket, runtime: RealtimeRuntime, inbound: _Inbound, ip: str
-) -> TicketOwner | None:
+async def _authenticate(websocket: WebSocket, runtime: RealtimeRuntime, inbound: _Inbound) -> TicketOwner | None:
     """Wait for ``auth``; returns the ticket's owner, or None after closing the socket."""
     try:
         envelope = await asyncio.wait_for(inbound.receive(), timeout=runtime.limits.auth_deadline_seconds)
@@ -466,7 +464,7 @@ async def _authenticate(
         return None
     owner = await redeem_ticket(envelope.payload.get("ticket"))
     if owner is None:
-        await _audit_refused_ticket(websocket, runtime, ip)
+        await _audit_refused_ticket(websocket, runtime)
         await _close(websocket, CLOSE_UNAUTHENTICATED, "invalid ticket")
         return None
     if not await _session_usable(runtime, owner):
@@ -494,26 +492,16 @@ async def _session_usable(runtime: RealtimeRuntime, owner: TicketOwner) -> bool:
         return False
 
 
-async def _audit_refused_ticket(websocket: WebSocket, runtime: RealtimeRuntime, ip: str) -> None:
-    """Record a refused ticket: the first per address and reason in the window, like other auth failures."""
+async def _audit_refused_ticket(websocket: WebSocket, runtime: RealtimeRuntime) -> None:
+    """Record a refused ticket like other refused credentials: throttled per address, with a count of repeats."""
     try:
-        from specivo.core.security import first_auth_failure_in_window
-        from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+        from specivo.core.security import audit_refused_credential
+        from specivo.services.security_audit_service import SecurityAuditService
 
-        if not await first_auth_failure_in_window(ip, AUDIT_REASON_TICKET):
-            return
-        audit = SecurityAuditService()
-        info = audit.request_info(cast(Request, websocket))
+        info = SecurityAuditService.request_info(cast(Request, websocket))
+        # No request audit context on a socket: the row is decided at once, in a session of its own.
         async with runtime.open_session() as session:
-            await audit.log_event(
-                session=session,
-                event_type=AuditEvent.AUTH_FAILURE,
-                ip_address=info["ip_address"],
-                request_id=info["request_id"],
-                user_agent=info["user_agent"],
-                details={"reason": AUDIT_REASON_TICKET, "source": "realtime"},
-            )
-            await session.commit()
+            await audit_refused_credential(session, AUDIT_REASON_TICKET, source="realtime", **info)
     except Exception:
         logger.warning("Security audit logging failed for a refused realtime ticket", exc_info=True)
 

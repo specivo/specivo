@@ -76,7 +76,8 @@ async def _close_window(key: str) -> None:
     """End the key's window as if its minute had passed (and make it due, if it is waiting)."""
     redis = await get_redis()
     await redis.delete(f"{KEY_PREFIX}{key}")
-    await redis.zadd(DUE_KEY, {key: 0}, xx=True)
+    now, _ = await redis.time()
+    await redis.zadd(DUE_KEY, {key: now}, xx=True)
 
 
 async def _repeat(key: str, ips: list[str | None]) -> None:
@@ -202,7 +203,8 @@ async def test_keys_that_keep_going_do_not_hold_back_one_that_stopped(
     await _repeat(stopped, ["198.51.100.2", "198.51.100.2"])
     await _close_window(stopped)
     redis = await get_redis()
-    await redis.zadd(DUE_KEY, {busy: 0, stopped: 1})  # busy is met first, while its window is open
+    now, _ = await redis.time()
+    await redis.zadd(DUE_KEY, {busy: now - 2, stopped: now - 1})  # busy is met first, while its window is open
     monkeypatch.setattr(audit_throttle, "SWEEP_LIMIT", 1)
 
     assert await _sweep_apart(db_engine) == 0

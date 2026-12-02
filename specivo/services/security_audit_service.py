@@ -39,6 +39,7 @@ from specivo.models.security_audit import SecurityAuditLog
 if TYPE_CHECKING:
     from specivo.models.project import Project
     from specivo.models.user import User
+    from specivo.services.audit_throttle import HeldEvent
 
 logger = logging.getLogger(__name__)
 
@@ -774,9 +775,9 @@ class _AuditContext:
     # The ASGI scope state: the request id is set there by an inner middleware,
     # so it is read when an event is recorded, not when the context is bound.
     state: Mapping[str, Any] = field(default_factory=dict)
-    # Throttled events kept back until the request is done, ``(key, event)``; None when nothing
+    # Throttled events kept back until the request is done, ``(key, event, policy)``; None when nothing
     # writes them after the work (``audit_scope``, or the request is done): written at once then.
-    held: list[tuple[str, dict[str, Any]]] | None = None
+    held: list[HeldEvent] | None = None
 
     @property
     def request_id(self) -> str | None:
@@ -816,7 +817,7 @@ def reset_audit_context(token: Token[_AuditContext | None]) -> None:
     _audit_context.reset(token)
 
 
-def release_audit_context(token: Token[_AuditContext | None]) -> list[tuple[str, dict[str, Any]]]:
+def release_audit_context(token: Token[_AuditContext | None]) -> list[HeldEvent]:
     """Undo :func:`bind_audit_context` and return the throttled events held back in it.
 
     The context then holds nothing more: a task that still runs in it (a tool
@@ -830,7 +831,7 @@ def release_audit_context(token: Token[_AuditContext | None]) -> list[tuple[str,
     return held or []
 
 
-def held_throttled_events() -> list[tuple[str, dict[str, Any]]] | None:
+def held_throttled_events() -> list[HeldEvent] | None:
     """Where this request holds throttled events back (``specivo.services.audit_throttle``); None outside one."""
     context = _audit_context.get()
     return context.held if context is not None else None
@@ -1122,39 +1123,6 @@ class SecurityAuditService:
             user_agent=info["user_agent"],
             details=details,
             request=request,
-        )
-
-    async def log_auth_failure(
-        self,
-        session: AsyncSession,
-        reason: str,
-        ip_address: str | None = None,
-        request_id: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> SecurityAuditLog:
-        """Log an authentication failure (user_id is NULL)."""
-        merged_details: dict[str, Any] = {"reason": reason}
-        if details:
-            merged_details.update(details)
-        return await self.log_event(
-            session=session,
-            event_type=AuditEvent.AUTH_FAILURE,
-            user_id=None,
-            ip_address=ip_address,
-            request_id=request_id,
-            details=merged_details,
-        )
-
-    async def log_refused_mcp_key(self, session: AsyncSession, reason: str) -> SecurityAuditLog:
-        """Log an API key the MCP endpoint refused, written now with where the request came from."""
-        info = current_request_info()
-        return await self._persist(
-            session,
-            event_type=AuditEvent.AUTH_FAILURE,
-            ip_address=info["ip_address"],
-            request_id=info["request_id"],
-            user_agent=info["user_agent"],
-            details={"reason": reason, "source": "mcp"},
         )
 
     async def log_login_success(

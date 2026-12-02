@@ -94,11 +94,13 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.notifications.sweep_notification_emails",
                 "schedule": _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS,
             },
-            # Throttled audit rows (on_behalf_of_refused): the count of a key that stopped repeating is
-            # written as a summary row once its window has closed, not only on the key's next row.
+            # Throttled audit rows (on_behalf_of_refused, auth_failure): the count of a key that stopped
+            # repeating is written as a summary row once its window has closed, not only on its next row.
             "sweep-audit-throttle": {
                 "task": "specivo.tasks.audit_throttle.sweep_audit_throttle",
                 "schedule": _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS,
+                # A run still queued when the next is due is dropped, never stacked up.
+                "options": {"expires": _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS - 10},
             },
             "sweep-repository-deliveries": {
                 "task": "specivo.tasks.repositories.sweep_repository_deliveries",
