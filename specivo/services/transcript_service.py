@@ -11,14 +11,17 @@ Preview
     change the meeting.
 
 Import
-    Checks the "on behalf of" guard, ends the read transaction (no database
-    connection is held while parsing), parses (no lock is held while parsing; see
+    The caller has run :func:`specivo.services.transcript_access.authorize`
+    (the router does, before it reads the body). The import ends the read
+    transaction (no database connection is held while parsing), parses (no lock is held while parsing; see
     :mod:`specivo.services.transcript_parsing` for threads and memory), then
     takes the meeting's row lock, so two imports of one meeting run one after
     the other and never interleave their numbers, and writes everything in
     one savepoint: either the whole transcript is stored or nothing is. The
-    guard runs again under the lock, and the acted-for person must still be
-    able to open the meeting after the write.
+    complete access check (``transcript_access.recheck``: credentials, project,
+    module, visibility, ``manage_meetings``, "on behalf of") runs again under
+    the lock from fresh rows, and the acted-for person must still be able to
+    open the meeting after the write.
 
     - ``replace`` removes the meeting's passages first. It is refused with
       409 ``transcript_has_links`` while any passage carries a link, a
@@ -52,8 +55,9 @@ Import
 
 An agent acting for a person (a service account whose key works for
 someone) may preview and import only when that person may manage meetings in
-the project and open this meeting (``meeting_access.guard``); else 403
-``on_behalf_of_not_permitted``, before the file is parsed.
+the project and open this meeting (``meeting_access.guard``, part of
+``transcript_access``); else 403 ``on_behalf_of_not_permitted``, before the
+file is read.
 
 Passage text is plain text and is returned exactly as stored; every renderer
 escapes it.
@@ -90,8 +94,8 @@ from specivo.schemas.transcript import (
     TranscriptImportOut,
     TranscriptPreviewOut,
 )
-from specivo.services import acting_principal, domain_events, transcript_parsing
-from specivo.services.meeting_access import guard, person_sees
+from specivo.services import acting_principal, domain_events, transcript_access, transcript_parsing
+from specivo.services.meeting_access import person_sees
 from specivo.services.meeting_service import lock_meeting, principal_details
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -226,10 +230,6 @@ def _escape_like(value: str) -> str:
 class TranscriptService:
     """See the module docstring."""
 
-    async def authorize(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
-        """The "on behalf of" guard of a preview or an import (the caller checked ``manage_meetings``)."""
-        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-
     async def _check_room(self, session: AsyncSession, meeting: Meeting, upload: TranscriptUpload, adding: int) -> None:
         if upload.mode != MODE_APPEND:
             return
@@ -244,11 +244,11 @@ class TranscriptService:
     # Preview
     # ------------------------------------------------------------------
 
-    async def preview(
-        self, session: AsyncSession, meeting: Meeting, actor: User, upload: TranscriptUpload
-    ) -> TranscriptPreviewOut:
-        """The parse report of *upload*; stores nothing. 422 ``transcript_invalid`` for a fatal error."""
-        await self.authorize(session, meeting, actor)
+    async def preview(self, session: AsyncSession, upload: TranscriptUpload) -> TranscriptPreviewOut:
+        """The parse report of *upload*; stores nothing. 422 ``transcript_invalid`` for a fatal error.
+
+        The caller ran ``transcript_access.authorize`` for the meeting first.
+        """
         await release_connection(session)
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
@@ -277,14 +277,16 @@ class TranscriptService:
     async def import_(
         self, session: AsyncSession, meeting: Meeting, actor: User, upload: TranscriptUpload
     ) -> TranscriptImportOut:
-        """Store *upload* as the meeting's transcript (``replace``) or after it (``append``); see the module."""
-        await self.authorize(session, meeting, actor)
+        """Store *upload* as the meeting's transcript (``replace``) or after it (``append``); see the module.
+
+        The caller ran ``transcript_access.authorize``; the whole check runs again
+        here under the meeting's row lock, after the parse, before any write.
+        """
         await release_connection(session)
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
-        await lock_meeting(session, meeting)
-        # Again under the lock: the meeting may have changed while the file was parsed.
-        await self.authorize(session, meeting, actor)
+        await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
+        meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor)
         async with session.begin_nested():
             replaced = await self._clear(session, meeting, upload)
             await self._check_room(session, meeting, upload, len(result.passages))

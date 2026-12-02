@@ -1,0 +1,90 @@
+"""The one complete access check of a transcript preview or import, run again under the meeting's lock.
+
+An import reads its upload and parses it with no database connection held,
+which can take seconds. Anything may change meanwhile: the caller's roles or
+membership, their API key (revoked, expired, narrowed to other projects), the
+meeting's visibility, or the meeting itself. So the same check runs before the
+body is read (:func:`authorize`, from the router and later MCP) and again
+after the parse, with the meeting's row lock held (:func:`recheck`), from
+fresh rows, before anything is written:
+
+1. the caller is still an active user, and the API key the call came through
+   is still active, unexpired and its project limit is resolved again
+   (401 otherwise);
+2. the project exists and the caller reaches it within the key's limit, the
+   ``meetings`` module is on and the caller holds ``view_meetings`` (404);
+3. the caller may open the meeting (404, also for a deleted meeting);
+4. the caller holds ``manage_meetings`` (403);
+5. "on behalf of": the person an agent works for holds it too and may open
+   the meeting (403 ``on_behalf_of_not_permitted``).
+
+Every refusal uses the module's usual answers, which name neither the meeting
+nor anything in it.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.exceptions import UnauthorizedError
+from specivo.core.i18n import gettext as _
+from specivo.models.auth import ApiKey
+from specivo.models.meeting import Meeting
+from specivo.models.project import Project
+from specivo.models.user import User
+from specivo.services import acting_principal
+from specivo.services.api_key_scope import activate_api_key_scope
+from specivo.services.meeting_access import guard, meeting_not_found, require_access
+from specivo.services.meeting_service import MeetingService
+from specivo.services.permission_service import Permission, clear_role_cache
+from specivo.services.project_service import ProjectService
+
+_projects = ProjectService()
+_meetings = MeetingService()
+
+
+def _key_usable(key: ApiKey | None, actor: User) -> bool:
+    if key is None or not key.is_active or key.user_id != actor.id:
+        return False
+    return key.expires_at is None or key.expires_at > datetime.now(UTC)
+
+
+async def _refresh_credentials(session: AsyncSession, actor: User) -> None:
+    """401 unless the caller and the API key the call came through are still usable; the key's limit read again."""
+    current = await session.get(User, actor.id, populate_existing=True)
+    if current is None or current.status != "active":
+        raise UnauthorizedError(_("Your account is not active."))
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or principal.api_key_id is None:
+        return
+    key = await session.get(ApiKey, principal.api_key_id, populate_existing=True)
+    if key is None or not _key_usable(key, actor):
+        raise UnauthorizedError(_("The API key is no longer valid."))
+    await activate_api_key_scope(session, key)
+
+
+async def _check(session: AsyncSession, project: Project, number: int, actor: User) -> Meeting:
+    clear_role_cache(session)
+    await _refresh_credentials(session, actor)
+    await _projects.require_project_access(session, project, actor)
+    await require_access(session, actor, project)
+    meeting = await _meetings.get_for_reader(session, project, number, actor)
+    await require_access(session, actor, project, Permission.MANAGE_MEETINGS)
+    await guard(session, actor, Permission.MANAGE_MEETINGS, project.id, meeting=meeting)
+    return meeting
+
+
+async def authorize(session: AsyncSession, project_key: str, number: int, actor: User) -> tuple[Project, Meeting]:
+    """The project and meeting *actor* may preview and import into; see the module docstring."""
+    project = await _projects.get_by_key(session, project_key.upper())
+    return project, await _check(session, project, number, actor)
+
+
+async def recheck(session: AsyncSession, project_id: int, number: int, actor: User) -> Meeting:
+    """The same check again from fresh rows, after the meeting's row lock is taken; 404 for a deleted meeting."""
+    project = await session.get(Project, project_id, populate_existing=True)
+    if project is None:
+        raise meeting_not_found()
+    return await _check(session, project, number, actor)
