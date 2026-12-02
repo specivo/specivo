@@ -28,10 +28,8 @@ never a fallback. The person cannot be deleted while an agent works for them
 whose person is missing, deactivated, locked or otherwise not active is
 refused as a whole (:func:`activate_checked`, 403
 ``on_behalf_of_inactive``, audited): the agent opens nothing and writes
-nothing until an administrator reassigns it or makes it autonomous. The one
-exception is a reporter's push to an ingest endpoint
-(``specivo.core.api_audit.is_ingest_call``): the AI usage the agent spent is
-still recorded (billed as unknown), so the accounts stay complete.
+nothing until an administrator reassigns it or makes it autonomous, with no
+exception: a reporter's usage or activity push is refused too.
 
 Lifetime
 --------
@@ -160,16 +158,17 @@ def activate(user: User, api_key: ApiKey, agent_session_id: int | None = None) -
 
 
 async def activate_checked(
-    session: AsyncSession, user: User, api_key: ApiKey, agent_session_id: int | None = None, ingest: bool = False
+    session: AsyncSession, user: User, api_key: ApiKey, agent_session_id: int | None = None
 ) -> ActingPrincipal:
     """:func:`activate`, then :func:`require_active_person`: how every API key call starts.
 
-    *ingest* is a reporter's push of usage or activity: it is not refused, so
-    what the agent spent is still recorded while its person is not active.
+    No call is exempt, a reporter's ingest push included: usage attributed on
+    behalf of a person who is gone would reopen the gap. The reporter keeps
+    refused records on its machine and sends them once the agent is
+    reassigned (a 403 stops its push without marking anything delivered).
     """
     principal = activate(user, api_key, agent_session_id)
-    if not ingest:
-        await require_active_person(session, user, principal)
+    await require_active_person(session, user, principal)
     return principal
 
 
