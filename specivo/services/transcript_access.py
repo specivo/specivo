@@ -19,13 +19,20 @@ fresh rows, before anything is written:
    the meeting (403 ``on_behalf_of_not_permitted``).
 
 Every refusal uses the module's usual answers, which name neither the meeting
-nor anything in it.
+nor anything in it. A permission refusal is audited with the HTTP request
+when there is one, as on the other meetings routes.
+
+Not checked again (accepted, each changes rarely and the window is the few
+seconds of a parse): a browser session revoked meanwhile (the account and its
+roles are checked again), the instance's "API keys refused" SSO policy and a
+key's IP allowlist.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import UnauthorizedError
@@ -54,7 +61,8 @@ def _key_usable(key: ApiKey | None, actor: User) -> bool:
 async def _refresh_credentials(session: AsyncSession, actor: User) -> None:
     """401 unless the caller and the API key the call came through are still usable; the key's limit read again."""
     current = await session.get(User, actor.id, populate_existing=True)
-    if current is None or current.status != "active":
+    # The rule of authentication itself: only a deactivated account is refused (a locked one keeps its keys).
+    if current is None or current.is_system_principal or current.status == "deactivated":
         raise UnauthorizedError(_("Your account is not active."))
     principal = acting_principal.principal_for(actor.id)
     if principal is None or principal.api_key_id is None:
@@ -63,28 +71,39 @@ async def _refresh_credentials(session: AsyncSession, actor: User) -> None:
     if key is None or not _key_usable(key, actor):
         raise UnauthorizedError(_("The API key is no longer valid."))
     await activate_api_key_scope(session, key)
+    # A service account may have been given another person to work for meanwhile.
+    acting_principal.activate(current, key, principal.agent_session_id)
 
 
-async def _check(session: AsyncSession, project: Project, number: int, actor: User) -> Meeting:
+async def _check(session: AsyncSession, project: Project, number: int, actor: User, request: Request | None) -> Meeting:
     clear_role_cache(session)
     await _refresh_credentials(session, actor)
     await _projects.require_project_access(session, project, actor)
-    await require_access(session, actor, project)
+    await require_access(session, actor, project, request=request)
     meeting = await _meetings.get_for_reader(session, project, number, actor)
-    await require_access(session, actor, project, Permission.MANAGE_MEETINGS)
+    await require_access(session, actor, project, Permission.MANAGE_MEETINGS, request=request)
     await guard(session, actor, Permission.MANAGE_MEETINGS, project.id, meeting=meeting)
     return meeting
 
 
-async def authorize(session: AsyncSession, project_key: str, number: int, actor: User) -> tuple[Project, Meeting]:
-    """The project and meeting *actor* may preview and import into; see the module docstring."""
+async def authorize(
+    session: AsyncSession, project_key: str, number: int, actor: User, request: Request | None = None
+) -> tuple[Project, Meeting]:
+    """The project and meeting *actor* may preview and import into; see the module docstring.
+
+    *request* is the HTTP request when there is one: a permission refusal is
+    then audited with it (address, user agent, route), as on every meetings
+    route. MCP and tasks pass none, as for their other checks.
+    """
     project = await _projects.get_by_key(session, project_key.upper())
-    return project, await _check(session, project, number, actor)
+    return project, await _check(session, project, number, actor, request)
 
 
-async def recheck(session: AsyncSession, project_id: int, number: int, actor: User) -> Meeting:
+async def recheck(
+    session: AsyncSession, project_id: int, number: int, actor: User, request: Request | None = None
+) -> Meeting:
     """The same check again from fresh rows, after the meeting's row lock is taken; 404 for a deleted meeting."""
     project = await session.get(Project, project_id, populate_existing=True)
     if project is None:
         raise meeting_not_found()
-    return await _check(session, project, number, actor)
+    return await _check(session, project, number, actor, request)

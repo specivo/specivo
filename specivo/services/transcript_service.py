@@ -70,6 +70,7 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from fastapi import Request
 from sqlalchemy import Select, delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -275,7 +276,12 @@ class TranscriptService:
     # ------------------------------------------------------------------
 
     async def import_(
-        self, session: AsyncSession, meeting: Meeting, actor: User, upload: TranscriptUpload
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        actor: User,
+        upload: TranscriptUpload,
+        request: Request | None = None,
     ) -> TranscriptImportOut:
         """Store *upload* as the meeting's transcript (``replace``) or after it (``append``); see the module.
 
@@ -286,7 +292,7 @@ class TranscriptService:
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
         await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
-        meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor)
+        meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor, request)
         async with session.begin_nested():
             replaced = await self._clear(session, meeting, upload)
             await self._check_room(session, meeting, upload, len(result.passages))

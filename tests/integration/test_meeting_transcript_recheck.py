@@ -26,6 +26,7 @@ from specivo.models.meeting import Meeting
 from specivo.models.member import Member, MemberRole
 from specivo.models.passage import Passage
 from specivo.models.role import Role
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import transcripts
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
@@ -146,3 +147,167 @@ async def test_an_import_is_checked_again_after_the_parse(
         return
     assert stored == 0
     assert TITLE not in resp.text and TEXT not in resp.text
+
+
+# ---------------------------------------------------------------------------
+# Refusals are audited like the other meetings routes
+# ---------------------------------------------------------------------------
+
+
+def _without_route(details: dict | None) -> dict | None:
+    if details is None:
+        return None
+    return {k: v for k, v in details.items() if k not in ("route", "method")}
+
+
+async def _audit_rows(db: AsyncSession, user_id: int) -> list[tuple[object, ...]]:
+    """The caller's audit rows, then deleted.
+
+    Without what differs per request: id, request id, time, and the route and
+    method of the request audit row (``api_request``), which name the route
+    called; the last item of each tuple is that route.
+    """
+    rows = list(
+        (
+            await db.execute(
+                select(SecurityAuditLog).where(SecurityAuditLog.user_id == user_id).order_by(SecurityAuditLog.id)
+            )
+        ).scalars()
+    )
+    await db.execute(delete(SecurityAuditLog).where(SecurityAuditLog.user_id == user_id))
+    await db.commit()
+    return [
+        (
+            r.event_type,
+            r.user_id,
+            r.resource_type,
+            r.resource_id,
+            r.project_id,
+            r.permission,
+            r.ip_address,
+            r.user_agent,
+            _without_route(r.details),
+            r.request_id is not None,
+            (r.details or {}).get("route"),
+        )
+        for r in rows
+    ]
+
+
+def _same_but_route(on_import: list[tuple[object, ...]], on_update: list[tuple[object, ...]]) -> None:
+    """Field by field equal, except the route of the request row, which names each route."""
+    assert [r[:-1] for r in on_import] == [r[:-1] for r in on_update]
+    assert [r[-1] for r in on_import if r[0] == "api_request"] == [
+        "/api/v1/projects/{project_key}/meetings/{number}/transcript/"
+    ]
+    assert [r[-1] for r in on_update if r[0] == "api_request"] == ["/api/v1/projects/{project_key}/meetings/{number}/"]
+
+
+def _denials(rows: list[tuple[object, ...]]) -> list[tuple[object, ...]]:
+    return [r for r in rows if r[0] == "access_denied"]
+
+
+async def _patch(client: AsyncClient, world: World, who: str, number: int) -> int:
+    meeting = await call(client, world, "author", "GET", f"{world.base}{number}/")
+    resp = await call(
+        client,
+        world,
+        who,
+        "PATCH",
+        f"{world.base}{number}/",
+        json={"lock_version": meeting.json()["lock_version"], "location": "Room 4"},
+    )
+    return resp.status_code
+
+
+async def _import(client: AsyncClient, world: World, who: str, number: int) -> int:
+    resp = await call(client, world, who, "POST", f"{world.base}{number}/transcript/", files={"file": ("a.vtt", VTT)})
+    assert TITLE not in resp.text and TEXT not in resp.text
+    return resp.status_code
+
+
+@pytest.mark.parametrize(
+    ("who", "status", "audited"),
+    [
+        ("issues_only", 404, True),  # in the project without view_meetings: audited refusal of view_meetings
+        ("outsider", 404, False),  # not in the project: 404 without a row, on every route
+        ("member", 403, True),  # may open the meeting, lacks manage_meetings
+    ],
+)
+async def test_a_refused_import_is_audited_like_a_refused_update(
+    client: AsyncClient, world: World, db_session: AsyncSession, who: str, status: int, audited: bool
+) -> None:
+    number = int((await create_meeting(client, world, title=TITLE))["number"])
+    user_id = world.user(who).id
+    await _audit_rows(db_session, user_id)
+
+    assert await _patch(client, world, who, number) == status
+    on_update = await _audit_rows(db_session, user_id)
+    assert await _import(client, world, who, number) == status
+    on_import = await _audit_rows(db_session, user_id)
+
+    _same_but_route(on_import, on_update)
+    assert bool(_denials(on_import)) is audited
+    if audited:
+        [row] = _denials(on_import)
+        assert row[1] == user_id and row[4] == world.project.id
+        assert row[6] == "127.0.0.1" and row[7] and row[9] is True  # address, user agent, request id
+
+
+async def _import_while(
+    client: AsyncClient,
+    world: World,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+    change: Change,
+) -> int:
+    started, release = threading.Event(), threading.Event()
+    real = transcripts.parse
+
+    def held(*args: object) -> object:
+        started.set()
+        assert release.wait(10)
+        return real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(transcripts, "parse", held)
+    task = asyncio.create_task(_import(client, world, CALLER, number))
+    for _ in range(500):
+        if started.is_set():
+            break
+        await asyncio.sleep(0.01)
+    assert started.is_set()
+    await change(db, world, number)
+    await db.commit()
+    release.set()
+    status = await task
+    monkeypatch.setattr(transcripts, "parse", real)
+    return status
+
+
+@pytest.mark.parametrize(("change", "status"), [(_lose_manage, 403), (_restrict, 404)], ids=["manage", "restricted"])
+async def test_a_refusal_after_the_parse_is_audited_like_a_refused_update(
+    client: AsyncClient,
+    world: World,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Change,
+    status: int,
+) -> None:
+    number = int((await create_meeting(client, world, title=TITLE))["number"])
+    user_id = world.user(CALLER).id
+    await _audit_rows(db_session, user_id)
+
+    assert await _import_while(client, world, db_session, monkeypatch, number, change) == status
+    on_import = await _audit_rows(db_session, user_id)
+    assert await _patch(client, world, CALLER, number) == status
+    on_update = await _audit_rows(db_session, user_id)
+
+    _same_but_route(on_import, on_update)
+    # Losing manage_meetings is an audited permission refusal; a meeting that became
+    # restricted is a 404 without a row, as on every route.
+    assert len(_denials(on_import)) == (1 if change is _lose_manage else 0)
+    assert (
+        await db_session.scalar(select(func.count()).select_from(Passage).where(Passage.project_id == world.project.id))
+        == 0
+    )

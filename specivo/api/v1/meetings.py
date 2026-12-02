@@ -279,7 +279,7 @@ async def preview_transcript(
     db: AsyncSession = DB_SESSION,
 ) -> TranscriptPreviewOut:
     """Parse a transcript and report what an import would store; nothing is stored."""
-    _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user)
+    _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     await release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
     return await _transcripts.preview(db, upload)
@@ -299,10 +299,10 @@ async def import_transcript(
     db: AsyncSession = DB_SESSION,
 ) -> TranscriptImportOut:
     """Import a transcript, ``mode`` ``replace`` (409 ``transcript_has_links`` without ``force``) or ``append``."""
-    _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user)
+    _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     await release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
-    return await _transcripts.import_(db, meeting, current_user, upload)
+    return await _transcripts.import_(db, meeting, current_user, upload, request)
 
 
 @router.get(f"{_BASE}/{{number}}/passages/", response_model=PaginatedResponse[PassageOut])
