@@ -36,14 +36,14 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import and_, false, func, or_, select, true, update
+from sqlalchemy import and_, exists, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
@@ -72,6 +72,24 @@ _UNRESOLVED = and_(
     EntityLink.target_wiki_page_id.is_(None),
     EntityLink.target_attachment_id.is_(None),
 )
+
+
+def _wiki_target_has_wiki() -> Any:
+    """Keep a wiki page target only while its project has the wiki module on.
+
+    A missing page in a project whose wiki is switched off is not reported to
+    anyone, admins included; a target naming no known project is kept.
+    """
+    from specivo.services.permission_service import Permission, permission_module
+
+    return or_(
+        EntityLink.target_type != "wiki_page",
+        EntityLink.target_project_id.is_(None),
+        exists().where(
+            EnabledModule.project_id == EntityLink.target_project_id,
+            EnabledModule.name == permission_module(Permission.VIEW_WIKI),
+        ),
+    )
 
 
 def rebuild_lock_key(project_id: int | None) -> str:
@@ -382,7 +400,9 @@ async def top_unresolved(
     comment or wiki page the viewer could not open is left out: an issue
     outside ``visible_issues_clause``, a private note for anyone but an
     admin (whose project-limited key reaches only its projects), a wiki page
-    without ``view_wiki``. Only targets *targets* keeps are listed
+    without ``view_wiki`` or in a project whose wiki module is off (admins
+    included). A missing page of a project whose wiki is off is not listed
+    either (``_wiki_target_has_wiki``). Only targets *targets* keeps are listed
     (``visible_targets_clause``), so the list never tells which issues or
     projects exist where the viewer cannot look.
     """
@@ -396,7 +416,7 @@ async def top_unresolved(
         .scalars()
         .all()
     )
-    wiki_projects = await projects_granting(session, user, projects, Permission.VIEW_WIKI)
+    wiki_projects = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
 
     private_notes = is_global_admin(user) if project_id is None else admin_reaches(user, project_id)
     journal = Journal.__table__.alias("link_journal")
@@ -421,6 +441,7 @@ async def top_unresolved(
         .where(
             _scope(project_id),
             _UNRESOLVED,
+            _wiki_target_has_wiki(),
             or_(issue_branch, wiki_branch),
             or_(journal.c.id.is_(None), journal.c.is_private.is_(False), true() if private_notes else false()),
             true() if targets is None else targets,

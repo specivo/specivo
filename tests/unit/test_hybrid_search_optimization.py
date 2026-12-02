@@ -114,8 +114,8 @@ async def test_search_with_skip_count_returns_zero_total():
     async def tracking_execute(stmt, params=None):
         sql_text = str(stmt) if hasattr(stmt, "text") else str(stmt)
         execute_calls.append(sql_text)
-        # Return empty result set
-        mock_result = AsyncMock()
+        # Return empty result set (a Result's accessors are synchronous)
+        mock_result = MagicMock()
         mock_result.mappings.return_value.all.return_value = []
         mock_result.scalar_one.return_value = 0
         return mock_result

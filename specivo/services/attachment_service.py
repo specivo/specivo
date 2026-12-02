@@ -624,7 +624,7 @@ class AttachmentService:
         example to a single container) before executing it.
 
         - Wiki-page attachments take part only when *reader* holds
-          ``view_wiki`` in the project.
+          ``view_wiki`` in the project and its wiki module is on.
         - Issue attachments take part only for issues *reader* may see,
           judged by ``IssueService.project_visible_issues_clause`` — the
           predicate behind the project issue list.
@@ -636,7 +636,7 @@ class AttachmentService:
         from specivo.models.issue import Issue
         from specivo.models.wiki import Wiki, WikiPage
         from specivo.services.issue_service import IssueService
-        from specivo.services.permission_service import Permission, check_permission
+        from specivo.services.permission_service import Permission, check_module_permission
 
         if reader.is_anonymous:
             return None
@@ -649,7 +649,7 @@ class AttachmentService:
             issue_branch = and_(issue_branch, issue_visibility)
         branches.append(issue_branch)
 
-        if await check_permission(reader, project.id, Permission.VIEW_WIKI, session):
+        if await check_module_permission(session, reader, project.id, Permission.VIEW_WIKI):
             branches.append(and_(Attachment.container_type == "WikiPage", Wiki.project_id == project.id))
 
         return (
@@ -744,9 +744,11 @@ class AttachmentService:
           not a private note (private notes are shown to admins only).
           Comments on wiki pages carry no attachments outside admin access,
           as before.
-        - ``WikiPage``: *user* holds ``view_wiki`` in the page's project.
+        - ``WikiPage``: the page's project has the wiki module on and *user*
+          holds ``view_wiki`` there (``check_module_permission``; the module
+          binds admins too).
 
-        Admins may open everything, the anonymous user nothing. A missing
+        Admins may open everything else, the anonymous user nothing. A missing
         container or an unknown type answers False. With a project-limited API
         key, an admin's reach stops at the key's projects
         (``specivo.services.api_key_scope``).
@@ -756,10 +758,8 @@ class AttachmentService:
         from specivo.models.wiki import Wiki, WikiPage
         from specivo.services.api_key_scope import is_global_admin
         from specivo.services.issue_service import IssueService
-        from specivo.services.permission_service import Permission, check_permission
+        from specivo.services.permission_service import Permission, check_module_permission
 
-        if is_global_admin(user):
-            return True
         if user.is_anonymous:
             return False
 
@@ -773,7 +773,10 @@ class AttachmentService:
             ).scalar_one_or_none()
             if project_id is None:
                 return False
-            return await check_permission(user, project_id, Permission.VIEW_WIKI, session)
+            return await check_module_permission(session, user, project_id, Permission.VIEW_WIKI)
+
+        if is_global_admin(user):
+            return True
 
         if container_type == "Journal":
             row = (

@@ -50,6 +50,7 @@ from specivo.schemas.search import (
 )
 from specivo.services.api_key_scope import scope_project_ids
 from specivo.services.permission_service import Permission
+from specivo.services.search_module_gate import WIKI_GATE
 from specivo.services.similarity_threshold import min_similarity_for
 from specivo.services.wiki_utils import WIKI_LINK_RE
 
@@ -455,10 +456,12 @@ class SearchService:
         """Return the bind parameters the visibility CTE and clauses expect.
 
         ``current_user_id`` is NULL for the anonymous user: it holds no
-        membership, and must never match an issue's author or assignee.
+        membership, and must never match an issue's author or assignee. The
+        module gates' parameters are there for everyone, admins included.
         """
+        gates = await WIKI_GATE.params(session)
         if user.is_admin:
-            return {"current_user_id": user.id}
+            return {"current_user_id": user.id, **gates}
 
         from specivo.services.anonymous_access_service import is_anonymous_access_enabled
 
@@ -466,6 +469,7 @@ class SearchService:
             "current_user_id": None if user.is_anonymous else user.id,
             "viewer_is_anonymous": user.is_anonymous,
             "anonymous_access_enabled": await is_anonymous_access_enabled(session),
+            **gates,
         }
 
     def _visibility_cte_sql(self, user: User) -> str:
@@ -542,10 +546,18 @@ class SearchService:
                          OR (uv.visibility_level = 1 AND {own})))"""  # noqa: S608
 
     @staticmethod
-    def _wiki_visible_sql(project_id_column: str) -> str:
-        """Return a predicate, without a leading AND, admitting the wiki of the project in *project_id_column*."""
+    def _wiki_visible_sql(user: User, project_id_column: str) -> str:
+        """Return a predicate, without a leading AND, admitting the wiki of the project in *project_id_column*.
+
+        The wiki module must be on in the project (``WIKI_GATE``), for admins
+        too; a non-admin also needs ``view_wiki`` there (``user_visibility``).
+        """
+        gate = WIKI_GATE.sql(project_id_column)
+        if user.is_admin:
+            return gate
         return (
             f"EXISTS (SELECT 1 FROM user_visibility uv WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki)"  # noqa: S608
+            f" AND {gate}"
         )
 
     def _issue_visibility_cte_clause(self, user: User, alias: str = "i") -> str:
@@ -555,10 +567,8 @@ class SearchService:
         return f"AND {self._issue_visible_sql(alias)}"
 
     def _wiki_visibility_cte_clause(self, user: User, alias: str = "w") -> str:
-        """SQL AND clause for wiki visibility. Needs the ``_visibility_cte_sql()`` prefix."""
-        if user.is_admin:
-            return ""
-        return f"AND {self._wiki_visible_sql(f'{alias}.project_id')}"
+        """SQL AND clause for wiki visibility. Needs the ``_visibility_cte_sql()`` prefix (none for admins)."""
+        return f"AND {self._wiki_visible_sql(user, f'{alias}.project_id')}"
 
     def _comment_visibility_clause(self, user: User, journal_alias: str = "j", issue_alias: str = "ci") -> str:
         """SQL AND clause for comment visibility. Needs the ``_visibility_cte_sql()`` prefix.
@@ -579,11 +589,14 @@ class SearchService:
 
         *attachment* aliases ``attachments``; *issue*, *wiki_page* and *wiki*
         alias the LEFT JOINed container rows. The anonymous user never sees
-        attachments. An attachment on a wiki page in the trash is hidden from
-        everyone, administrators included, like the page itself.
+        attachments. An attachment on a wiki page in the trash, or in a project
+        whose wiki module is off, is hidden from everyone, administrators
+        included, like the page itself.
         """
         if user.is_admin:
-            return f"AND ({attachment}.container_type <> 'WikiPage' OR {wiki_page}.deleted_at IS NULL)"
+            wiki_visible = self._wiki_visible_sql(user, f"{wiki}.project_id")
+            live_wiki_page = f"({wiki_page}.deleted_at IS NULL AND {wiki_visible})"
+            return f"AND ({attachment}.container_type <> 'WikiPage' OR {live_wiki_page})"
         if user.is_anonymous:
             return "AND 1=0"
 
@@ -594,7 +607,7 @@ class SearchService:
                 OR
                 ({attachment}.container_type = 'WikiPage' AND {wiki_page}.id IS NOT NULL
                  AND {wiki_page}.deleted_at IS NULL
-                 AND {self._wiki_visible_sql(f"{wiki}.project_id")})
+                 AND {self._wiki_visible_sql(user, f"{wiki}.project_id")})
             )
         """
 

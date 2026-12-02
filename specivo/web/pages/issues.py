@@ -31,7 +31,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from, is_plain_number, visible_issue_keys
 from specivo.services.journal_service import JournalService
 from specivo.services.notification_service import NotificationService
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission, check_module_permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
 from specivo.services.relation_service import RelationService
@@ -282,7 +282,7 @@ async def issues_list(  # noqa: PLR0913
         # anonymous visitors.
         if not await check_permission(user, project.id, Permission.VIEW_ISSUES, db):
             return refuse_anonymous_web(request)
-        anon_can_view_wiki = await check_permission(user, project.id, Permission.VIEW_WIKI, db)
+        anon_can_view_wiki = await check_module_permission(db, user, project.id, Permission.VIEW_WIKI)
 
     if view_set in ISSUE_LIST_VIEWS:
         return await _switch_issue_list_view(request, db, user, view_set)
@@ -505,7 +505,7 @@ async def _issue_page_permissions(db: AsyncSession, user: User, project: Project
     anonymous = user.is_anonymous
     anon_can_view_wiki = False
     if anonymous:
-        anon_can_view_wiki = await check_permission(user, project.id, Permission.VIEW_WIKI, db)
+        anon_can_view_wiki = await check_module_permission(db, user, project.id, Permission.VIEW_WIKI)
     # Relation controls are shown only to readers the relations API would accept.
     can_manage_relations = not anonymous and await check_permission(
         user, project.id, Permission.MANAGE_ISSUE_RELATIONS, db

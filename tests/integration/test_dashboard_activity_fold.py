@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.journal import Journal, JournalDetail
+from specivo.models.project import EnabledModule
 from specivo.models.repository import IssueCommitLink, RepositoryCommit
 from specivo.models.time_entry import TimeEntry, TimeEntryActivity
 from specivo.models.wiki import Wiki, WikiPage
@@ -149,6 +150,8 @@ async def test_activity_sources_feed_the_groups(db_session: AsyncSession) -> Non
     activity = TimeEntryActivity(name="Act Review", position=3)
     db.add_all([tracker, status, priority, done, admin, dev, project, activity])
     await db.flush()
+    # Wiki activity shows only while the project's wiki module is on.
+    db.add(EnabledModule(project_id=project.id, name="wiki"))
     t0 = utcnow() - timedelta(hours=2)
     issue = IssueFactory.build(
         project_id=project.id,

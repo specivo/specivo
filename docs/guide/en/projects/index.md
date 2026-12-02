@@ -34,6 +34,16 @@ re-keyed, so `OLD-12` becomes `ACME-12`. Old references keep working and lead to
 new key: links to `/issue/OLD-12/`, `OLD-12` written in descriptions and comments, and `OLD-12` in
 commit messages. The old key stays reserved for this project, so no other project can take it.
 
+### Modules
+
+The **Modules** tab of the project settings switches the project's areas on and off, such as the
+wiki. Switching a module off hides its content from everyone, administrators included, wherever it
+would show. For the wiki that means its pages, their attachments, snippets and counts leave
+[search](../issues/finding.md) (keyword, semantic and the `specivo_search` MCP tool), the
+dashboard, the project list, the link graph and the unresolved-links report, and the wiki pages
+answer *Permission denied*. Nothing is deleted: switch the module back on and the pages show again
+at once, with no reindexing.
+
 ## Member roles
 
 People join a project with a **role** that decides what they can do there. Specivo ships with four:

@@ -108,7 +108,7 @@ async def list_tags(
     db: AsyncSession = DB_SESSION,
 ) -> list[TagWithUsageOut]:
     project = await _get_project(project_key, current_user, db)
-    rows = await _tag_service.list_with_usage(db, project.id)
+    rows = await _tag_service.list_with_usage(db, project.id, current_user)
     return [
         TagWithUsageOut(
             id=tag.id,

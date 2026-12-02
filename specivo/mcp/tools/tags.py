@@ -28,7 +28,7 @@ from specivo.services.security_audit_service import AuditEvent
 async def _list_tags(session: AsyncSession, user: User, project_key: str) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "view_issues")
-    rows = await _tag_svc.list_with_usage(session, project.id)
+    rows = await _tag_svc.list_with_usage(session, project.id, user)
     lines = [f"Tags for {project.key} ({len(rows)} total):", ""]
     for tag, issue_count, wiki_count in rows:
         color = f"  {tag.color}" if tag.color else ""
