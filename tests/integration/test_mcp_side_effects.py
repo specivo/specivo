@@ -25,6 +25,7 @@ from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.issue_service import IssueService
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -119,7 +120,11 @@ async def test_mcp_audit_rows_name_the_project_and_the_event(db_session: AsyncSe
 
     rows = (
         await db_session.execute(
-            select(SecurityAuditLog.event_type, SecurityAuditLog.project_id, SecurityAuditLog.details["tool"].astext)
+            only_own_audit_rows(
+                select(
+                    SecurityAuditLog.event_type, SecurityAuditLog.project_id, SecurityAuditLog.details["tool"].astext
+                )
+            )
         )
     ).all()
     by_tool = {tool: (event, project_id) for event, project_id, tool in rows if tool}

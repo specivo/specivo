@@ -636,7 +636,9 @@ async def test_mcp_tool_call_over_http_records_where_it_came_from(mcp_key, db_en
 
 async def _refused_mcp_rows(db_engine) -> list[Any]:
     async with db_engine.connect() as conn:
-        stmt = select(SecurityAuditLog.details, SecurityAuditLog.ip_address, SecurityAuditLog.user_agent).where(
+        stmt = only_own_audit_rows(
+            select(SecurityAuditLog.details, SecurityAuditLog.ip_address, SecurityAuditLog.user_agent)
+        ).where(
             SecurityAuditLog.event_type == AuditEvent.AUTH_FAILURE.value,
             SecurityAuditLog.details["source"].astext == "mcp",
         )
