@@ -27,6 +27,7 @@ from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.sso import login as login_module
 from specivo.services.sso.events import subject_hash
+from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.factories.user import TEST_PASSWORD, UserFactory
 from specivo.testing.oidc_mock import MockIdP
 from specivo.testing.sso import TX_COOKIE, SsoLoginDriver, link_identity
@@ -63,7 +64,7 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> Captured:
 
 
 async def _rows(db: AsyncSession, event: AuditEvent | None = None) -> list[SecurityAuditLog]:
-    stmt = select(SecurityAuditLog).order_by(SecurityAuditLog.id)
+    stmt = only_own_audit_rows(select(SecurityAuditLog)).order_by(SecurityAuditLog.id)
     if event is not None:
         stmt = stmt.where(SecurityAuditLog.event_type == event.value)
     return list((await db.execute(stmt)).scalars().all())

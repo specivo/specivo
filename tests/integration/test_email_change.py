@@ -29,6 +29,7 @@ from specivo.models.user import User
 from specivo.services.email_change_service import EmailChangeService, mask_email
 from specivo.services.repository_hooks import _matched_users
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import TEST_PASSWORD, UserFactory
 
 pytestmark = pytest.mark.integration
@@ -73,7 +74,9 @@ async def _user(db: AsyncSession, **fields: Any) -> User:
 
 
 async def _events(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
-    rows = await db.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value))
+    rows = await db.execute(
+        only_own_audit_rows(select(SecurityAuditLog)).where(SecurityAuditLog.event_type == event.value)
+    )
     return list(rows.scalars().all())
 
 

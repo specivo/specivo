@@ -32,6 +32,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
@@ -100,7 +101,9 @@ async def _refused(w: World, who: str, op: str, **kw: Any) -> str:
 
 async def _audit(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event.value)
+        .order_by(SecurityAuditLog.id)
     )
     return list(rows.scalars().all())
 

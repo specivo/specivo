@@ -38,6 +38,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
 
@@ -139,7 +140,9 @@ async def w(db_session: AsyncSession) -> World:
 
 async def _audit(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event)
+        .order_by(SecurityAuditLog.id)
     )
     return list(rows.scalars().all())
 

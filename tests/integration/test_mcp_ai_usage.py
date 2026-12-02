@@ -27,6 +27,7 @@ from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.ai_usage_service import AiUsageInput, AiUsageService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.test_ai_usage_api import World, build_world
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -111,7 +112,9 @@ async def test_log_writes_an_mcp_entry(db_session: AsyncSession, w: World) -> No
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED.value)
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED.value
+                )
             )
         )
         .scalars()
@@ -269,7 +272,7 @@ async def test_update_exclude_and_include(db_session: AsyncSession, w: World) ->
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog.event_type).where(
+                only_own_audit_rows(select(SecurityAuditLog.event_type)).where(
                     SecurityAuditLog.event_type.in_(
                         [
                             AuditEvent.AI_USAGE_CHANGED.value,
@@ -415,7 +418,9 @@ async def test_same_key_twice_records_one_entry(db_session: AsyncSession, w: Wor
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED.value)
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED.value
+                )
             )
         )
         .scalars()
@@ -534,7 +539,9 @@ async def test_update_sets_and_clears_a_billing_override(db_session: AsyncSessio
     changed = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_CHANGED.value)
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_CHANGED.value
+                )
             )
         )
         .scalars()
@@ -544,7 +551,7 @@ async def test_update_sets_and_clears_a_billing_override(db_session: AsyncSessio
     overridden = (
         (
             await db_session.execute(
-                select(SecurityAuditLog)
+                only_own_audit_rows(select(SecurityAuditLog))
                 .where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_BILLING_OVERRIDDEN.value)
                 .order_by(SecurityAuditLog.id)
             )

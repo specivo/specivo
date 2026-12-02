@@ -19,6 +19,7 @@ from specivo.models.ai_provider import ProjectAiProvider
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.concept_extraction import ENABLED_BY_SETTING, ENABLED_SETTING, extract_project
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import TEST_PASSWORD
 from tests.integration.concept_helpers import FakeModel, _no_queued_extraction, concept, enable
 from tests.integration.link_graph_helpers import World, build_world, grant, issue
@@ -60,7 +61,9 @@ async def test_only_an_administrator_sets_the_provider_and_the_key_never_comes_b
 
     audit = (
         await db_session.execute(
-            select(SecurityAuditLog).where(SecurityAuditLog.event_type == "project_ai_provider_changed")
+            only_own_audit_rows(select(SecurityAuditLog)).where(
+                SecurityAuditLog.event_type == "project_ai_provider_changed"
+            )
         )
     ).scalar_one()
     assert audit.details["api_key"] == "set" and audit.details["host"] == "models.example.test"

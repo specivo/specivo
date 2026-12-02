@@ -39,6 +39,7 @@ from specivo.services.agent_activity_service import AgentActivityService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -516,7 +517,7 @@ async def test_on_behalf_allowed_and_audited_without_content(
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(
+                only_own_audit_rows(select(SecurityAuditLog)).where(
                     SecurityAuditLog.event_type == AuditEvent.AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER.value
                 )
             )

@@ -30,6 +30,7 @@ from specivo.mcp.register.ai_spend import specivo_ai_spend_budgets
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.services.test_ai_spend_billing_reports import Billing, build_billing
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -125,7 +126,7 @@ async def test_a_person_manages_the_budget_of_their_own_account(
     assert removed.startswith("Removed #")
 
     rows = await db_session.execute(
-        select(SecurityAuditLog)
+        only_own_audit_rows(select(SecurityAuditLog))
         .where(SecurityAuditLog.event_type == AuditEvent.AI_SPEND_BUDGETS_CHANGED.value)
         .order_by(SecurityAuditLog.created_at, SecurityAuditLog.id)
     )

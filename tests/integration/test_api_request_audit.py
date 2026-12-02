@@ -25,6 +25,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
@@ -108,7 +109,9 @@ async def _patch(client: AsyncClient, world: World, **fields: object):
 
 async def _rows(db: AsyncSession, event_type: AuditEvent) -> list[SecurityAuditLog]:
     result = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event_type.value).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event_type.value)
+        .order_by(SecurityAuditLog.id)
     )
     return list(result.scalars().all())
 
@@ -183,7 +186,7 @@ async def test_no_body_query_or_secret_is_stored(client: AsyncClient, db_session
     await client.get(f"/api/v1/issues/{world.issue_key}/?q={query_marker}")
     await api_audit.flush_open_windows()
 
-    rows = (await db_session.execute(select(SecurityAuditLog))).scalars().all()
+    rows = (await db_session.execute(only_own_audit_rows(select(SecurityAuditLog)))).scalars().all()
     assert rows
     dump = json.dumps(
         [
@@ -271,7 +274,7 @@ async def test_a_browser_session_is_not_logged(
     rows = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(
+                only_own_audit_rows(select(SecurityAuditLog)).where(
                     SecurityAuditLog.event_type.in_([AuditEvent.API_REQUEST.value, AuditEvent.API_KEY_USED.value])
                 )
             )

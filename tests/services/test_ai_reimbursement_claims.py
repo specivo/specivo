@@ -37,6 +37,7 @@ from specivo.services.ai_reimbursement_claim_service import (
     parse_month,
 )
 from specivo.services.security_audit_service import EVENT_CATEGORIES, AuditCategory, AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import ServiceAccountFactory
 from tests.services.test_ai_spend_billing_reports import Billing, build_billing
 from tests.services.test_ai_spend_reports import rate
@@ -61,7 +62,9 @@ def mails() -> Iterator[MagicMock]:
 
 async def _audit(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event.value)
+        .order_by(SecurityAuditLog.id)
     )
     return list(rows.scalars().all())
 

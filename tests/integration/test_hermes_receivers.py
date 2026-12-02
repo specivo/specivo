@@ -23,6 +23,7 @@ from specivo.models.hermes_receiver import HermesReceiver
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.hermes_receiver_service import HERMES_RECEIVER_SECRET_PURPOSE, SUBSCRIBED_EVENTS
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory, UserFactory
 
@@ -33,7 +34,7 @@ MY = "/api/v1/my/hermes-receivers/"
 
 async def _audit_rows(db: AsyncSession, prefix: str = "hermes_receiver_") -> list[SecurityAuditLog]:
     stmt = (
-        select(SecurityAuditLog)
+        only_own_audit_rows(select(SecurityAuditLog))
         .where(SecurityAuditLog.event_type.startswith(prefix))
         .order_by(SecurityAuditLog.id)
         .execution_options(populate_existing=True)

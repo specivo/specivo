@@ -21,6 +21,7 @@ from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.services.issue_service import IssueService
 from specivo.services.wiki_service import WikiService
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -287,7 +288,11 @@ class TestTagEntityTool:
 
         await _tag(db_session, admin, issue.display_key, "add", "tracked")
         rows = (
-            (await db_session.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "tag_added")))
+            (
+                await db_session.execute(
+                    only_own_audit_rows(select(SecurityAuditLog)).where(SecurityAuditLog.event_type == "tag_added")
+                )
+            )
             .scalars()
             .all()
         )

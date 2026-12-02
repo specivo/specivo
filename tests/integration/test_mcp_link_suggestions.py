@@ -19,6 +19,7 @@ from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.search import EmbeddingModel
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.link_suggestion_service import compute_for_project, default_model_id
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import UserFactory
 from tests.integration.link_graph_helpers import World, build_world, issue, page, wiki_ref
 from tests.integration.link_suggestion_helpers import (
@@ -117,7 +118,9 @@ async def test_link_suggestion_accepts_and_audits(db_session, world):
     assert row.status == "accepted"
     log = (
         await db_session.execute(
-            select(SecurityAuditLog).where(SecurityAuditLog.event_type == "link_suggestion_accepted")
+            only_own_audit_rows(select(SecurityAuditLog)).where(
+                SecurityAuditLog.event_type == "link_suggestion_accepted"
+            )
         )
     ).scalar_one()
     assert log.details["tool"] == "link_suggestion"
@@ -148,7 +151,9 @@ async def test_link_suggestion_dismisses_and_refuses_without_permission(db_sessi
     assert "will not be suggested again" in out
     assert (await db_session.execute(select(EntitySuggestion.status))).scalar_one() == "dismissed"
     logged = await db_session.scalar(
-        select(SecurityAuditLog.id).where(SecurityAuditLog.event_type == "link_suggestion_dismissed")
+        only_own_audit_rows(select(SecurityAuditLog.id)).where(
+            SecurityAuditLog.event_type == "link_suggestion_dismissed"
+        )
     )
     assert logged is not None
 
