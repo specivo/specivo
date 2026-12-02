@@ -1038,9 +1038,11 @@ logged and never fails the request. An endpoint that audits itself once per batc
   reason, project and permission. The rest are counted in Valkey with their distinct client addresses (at most
   10, never part of the key) and written as `suppressed` and `ips` (`ips_omitted` past the cap) on the key's next
   row, or, when the key stops, as a `summary: true` row without request columns by the `sweep-audit-throttle`
-  beat task once the window has closed. Whichever comes first takes the count atomically, so it is written once.
-  A row that cannot be stored gives its count (plus itself) back and reopens its window. Without Valkey every
-  refusal is written.
+  beat task once the window has closed (it finds the keys in a sorted set scored by window end, never by
+  scanning). Whichever comes first takes the count atomically, so it is written once (only a Valkey answer
+  that arrives after the throttle stopped waiting can lose one). A row that cannot be stored gives its count
+  (plus itself) back and reopens its window; the sweep stops at the first row the database refuses. Without
+  Valkey every refusal is written.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise
