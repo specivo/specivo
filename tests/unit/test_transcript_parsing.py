@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 
 import pytest
 
@@ -22,66 +23,19 @@ LARGE = SMALL + b"NOTE " + b"x" * TRANSCRIPT_LARGE_PARSE_BYTES + b"\n"
 
 
 @pytest.fixture
-def held(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
-    """Parses wait for the returned event (at most five seconds), then run the real parser."""
-    release = threading.Event()
-    real = transcripts.parse
-
-    def parse(content: bytes, filename: str | None = None, fmt: str | None = None) -> transcripts.ParseResult:
-        release.wait(5)
-        return real(content, filename, fmt)
-
-    monkeypatch.setattr(transcripts, "parse", parse)
-    return release
-
-
-async def test_a_second_large_parse_waits_and_then_gets_503(
-    held: threading.Event, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(transcript_parsing, "TRANSCRIPT_PARSE_WAIT_SECONDS", 0.2)
-    first = asyncio.create_task(transcript_parsing.parse(LARGE, "a.vtt", None))
-    await asyncio.sleep(0.05)
-
-    with pytest.raises(AppError) as caught:
-        await transcript_parsing.parse(LARGE, "b.vtt", None)
-    assert (caught.value.status_code, caught.value.code) == (503, "transcript_busy")
-    assert caught.value.headers == {"Retry-After": "10"}
-
-    # Small files do not queue behind the large one, and the event loop stays free meanwhile.
-    small = asyncio.create_task(transcript_parsing.parse(SMALL, "c.vtt", None))
-    await asyncio.sleep(0.05)
-    held.set()
-    assert (await small).ok
-    assert (await first).ok
-    # The slot is free again.
-    assert (await transcript_parsing.parse(LARGE, "d.vtt", None)).ok
-
-
-async def test_a_queued_large_parse_runs_once_the_slot_is_free(held: threading.Event) -> None:
-    first = asyncio.create_task(transcript_parsing.parse(LARGE, "a.vtt", None))
-    second = asyncio.create_task(transcript_parsing.parse(LARGE, "b.vtt", None))
-    await asyncio.sleep(0.1)
-    assert not first.done() and not second.done()
-    held.set()
-    results = await asyncio.gather(first, second)
-    assert all(r.ok for r in results)
-
-
-# ---------------------------------------------------------------------------
-# Cancelled requests keep their slot until the thread returns
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
 def tracked(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, dict[str, int]]:
-    """Parses block on the returned event; ``stats`` records how many run at once and how many returned."""
+    """Parses block on the returned event (at most ten seconds), then run the real parser.
+
+    ``stats`` records how many parses started, run at once and returned, so tests wait on those instead of sleeping.
+    """
     release = threading.Event()
-    stats = {"running": 0, "peak": 0, "returned": 0}
+    stats = {"started": 0, "running": 0, "peak": 0, "returned": 0}
     lock = threading.Lock()
     real = transcripts.parse
 
     def parse(content: bytes, filename: str | None = None, fmt: str | None = None) -> transcripts.ParseResult:
         with lock:
+            stats["started"] += 1
             stats["running"] += 1
             stats["peak"] = max(stats["peak"], stats["running"])
         try:
@@ -100,11 +54,59 @@ def _large_threads() -> int:
     return sum(1 for t in threading.enumerate() if t.name.startswith(transcript_parsing.LARGE_THREAD_PREFIX))
 
 
-async def _until(condition, seconds: float = 5.0) -> None:
+async def _until(condition: Callable[[], bool], seconds: float = 5.0) -> None:
+    """Poll *condition* (set by another thread or task) until it holds; fail after *seconds*."""
     deadline = asyncio.get_running_loop().time() + seconds
     while not condition():
         assert asyncio.get_running_loop().time() < deadline, "condition not reached"
         await asyncio.sleep(0.01)
+
+
+async def _yield_to_loop(turns: int = 5) -> None:
+    """Let ready tasks run: a few event loop turns, not a time to wait."""
+    for _ in range(turns):
+        await asyncio.sleep(0)
+
+
+async def test_a_second_large_parse_waits_and_then_gets_503(
+    tracked: tuple[threading.Event, dict[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held, stats = tracked
+    monkeypatch.setattr(transcript_parsing, "TRANSCRIPT_PARSE_WAIT_SECONDS", 0.2)
+    first = asyncio.create_task(transcript_parsing.parse(LARGE, "a.vtt", None))
+    await _until(lambda: stats["running"] == 1)
+
+    with pytest.raises(AppError) as caught:
+        await transcript_parsing.parse(LARGE, "b.vtt", None)
+    assert (caught.value.status_code, caught.value.code) == (503, "transcript_busy")
+    assert caught.value.headers == {"Retry-After": "10"}
+
+    # Small files do not queue behind the large one, and the event loop stays free meanwhile.
+    small = asyncio.create_task(transcript_parsing.parse(SMALL, "c.vtt", None))
+    await _until(lambda: stats["running"] == 2)  # the small parse started although the large one still runs
+    held.set()
+    assert (await small).ok
+    assert (await first).ok
+    # The slot is free again.
+    assert (await transcript_parsing.parse(LARGE, "d.vtt", None)).ok
+
+
+async def test_a_queued_large_parse_runs_once_the_slot_is_free(
+    tracked: tuple[threading.Event, dict[str, int]],
+) -> None:
+    release, stats = tracked
+    first = asyncio.create_task(transcript_parsing.parse(LARGE, "a.vtt", None))
+    await _until(lambda: stats["running"] == 1)  # the first parse holds the slot
+    second = asyncio.create_task(transcript_parsing.parse(LARGE, "b.vtt", None))
+    await _yield_to_loop()  # the second request reaches the slot and has to wait for it
+    assert transcript_parsing.large_slots().locked()
+    assert not first.done() and not second.done()
+    assert stats["started"] == 1
+
+    release.set()
+    results = await asyncio.gather(first, second)
+    assert all(r.ok for r in results)
+    assert stats["started"] == 2 and stats["peak"] == 1  # one after the other, never together
 
 
 async def test_a_cancelled_parse_keeps_its_slot_until_the_thread_returns(
@@ -128,7 +130,7 @@ async def test_a_cancelled_parse_keeps_its_slot_until_the_thread_returns(
 
     # A burst of requests dropped while they wait never starts another parse thread.
     burst = [asyncio.create_task(transcript_parsing.parse(LARGE, f"{i}.vtt", None)) for i in range(5)]
-    await asyncio.sleep(0.05)
+    await _yield_to_loop()  # every request of the burst is waiting for the slot
     for task in burst:
         task.cancel()
     await asyncio.gather(*burst, return_exceptions=True)
