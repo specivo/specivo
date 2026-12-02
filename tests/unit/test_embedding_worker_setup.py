@@ -21,6 +21,13 @@ import yaml
 
 from specivo.tasks import EMBEDDING_QUEUE, celery_app
 from specivo.tasks.embeddings import _consumes_embedding_queue
+from tests.fixtures.release_bundle import (
+    BUNDLE_TOOLS_MISSING,
+    MAKE_BUNDLE,
+    build_bundle,
+    make_bundle_recipe,
+    release_bundle_step,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -160,27 +167,6 @@ def test_make_help_lists_the_container_targets(bundle_dir):
 # ---------------------------------------------------------------------------
 
 
-def _bundle_paths(script: str, target: str) -> set[str]:
-    """Paths inside the bundle that the ``cp`` lines of *script* produce."""
-    files = set()
-    for src, dest in re.findall(rf"^\s*cp (?:-r )?(\S+) {target}/(\S*?);?(?:\s|$)", script, re.M):
-        files.add(f"{dest}{Path(src).name}" if dest.endswith("/") or not dest else dest)
-    return files
-
-
-def _release_bundle_files() -> set[str]:
-    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
-    steps = workflow["jobs"]["create-release"]["steps"]
-    script = next(s["run"] for s in steps if s.get("name") == "Create offline deployment bundle")
-    return _bundle_paths(script, "bundle")
-
-
-def _make_bundle_files() -> set[str]:
-    makefile = (ROOT / "Makefile").read_text()
-    recipe = makefile[makefile.index("\nbundle:") : makefile.index("# Embedding model")]
-    return _bundle_paths(recipe.replace("\t", ""), "_bundle")
-
-
 BUNDLE_ESSENTIALS = {
     "Makefile",
     "docker-compose.yml",
@@ -191,17 +177,31 @@ BUNDLE_ESSENTIALS = {
 }
 
 
-def test_release_workflow_and_make_bundle_ship_the_same_layout():
-    assert BUNDLE_ESSENTIALS <= _release_bundle_files()
-    assert BUNDLE_ESSENTIALS <= _make_bundle_files()
+@pytest.fixture(scope="module")
+def release_bundle_files(tmp_path_factory) -> set[str]:
+    """Files of a bundle built as the release workflow builds it (with the SBOM signature)."""
+    return build_bundle(tmp_path_factory.mktemp("release-bundle"), signed=True)
 
 
-def test_install_guide_only_tells_bundle_users_to_run_what_the_bundle_has():
+def test_release_workflow_and_make_bundle_build_the_bundle_with_one_script():
+    assert MAKE_BUNDLE in release_bundle_step()
+    assert MAKE_BUNDLE in make_bundle_recipe()
+
+
+@pytest.mark.skipif(BUNDLE_TOOLS_MISSING, reason="sh or tar is not installed")
+@pytest.mark.parametrize("signed", [False, True], ids=["make-bundle", "release"])
+def test_release_workflow_and_make_bundle_ship_the_same_layout(tmp_path, signed):
+    assert BUNDLE_ESSENTIALS <= build_bundle(tmp_path, signed=signed)
+
+
+@pytest.mark.skipif(BUNDLE_TOOLS_MISSING, reason="sh or tar is not installed")
+def test_install_guide_only_tells_bundle_users_to_run_what_the_bundle_has(release_bundle_files):
     guide = (ROOT / "docs" / "INSTALL.md").read_text()
-    bundle = _release_bundle_files()
+    bundle = release_bundle_files
     assert "python3 scripts/configure.py" in guide and "scripts/configure.py" in bundle
     assert "python3 configure.py" not in guide
     assert "docker compose exec api python -m specivo.cli.download_model" in guide
     for script in re.findall(r"\b(scripts/[\w.-]+)", guide):
+        script = script.rstrip(".")  # a path at the end of a sentence
         assert script in bundle, script
     assert "specivo-models.tar.gz" not in guide
