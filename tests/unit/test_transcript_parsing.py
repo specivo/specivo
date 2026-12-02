@@ -65,3 +65,78 @@ async def test_a_queued_large_parse_runs_once_the_slot_is_free(held: threading.E
     held.set()
     results = await asyncio.gather(first, second)
     assert all(r.ok for r in results)
+
+
+# ---------------------------------------------------------------------------
+# Cancelled requests keep their slot until the thread returns
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tracked(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, dict[str, int]]:
+    """Parses block on the returned event; ``stats`` records how many run at once and how many returned."""
+    release = threading.Event()
+    stats = {"running": 0, "peak": 0, "returned": 0}
+    lock = threading.Lock()
+    real = transcripts.parse
+
+    def parse(content: bytes, filename: str | None = None, fmt: str | None = None) -> transcripts.ParseResult:
+        with lock:
+            stats["running"] += 1
+            stats["peak"] = max(stats["peak"], stats["running"])
+        try:
+            release.wait(10)
+            return real(content, filename, fmt)
+        finally:
+            with lock:
+                stats["running"] -= 1
+                stats["returned"] += 1
+
+    monkeypatch.setattr(transcripts, "parse", parse)
+    return release, stats
+
+
+def _large_threads() -> int:
+    return sum(1 for t in threading.enumerate() if t.name.startswith(transcript_parsing.LARGE_THREAD_PREFIX))
+
+
+async def _until(condition, seconds: float = 5.0) -> None:
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not condition():
+        assert asyncio.get_running_loop().time() < deadline, "condition not reached"
+        await asyncio.sleep(0.01)
+
+
+async def test_a_cancelled_parse_keeps_its_slot_until_the_thread_returns(
+    tracked: tuple[threading.Event, dict[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release, stats = tracked
+    monkeypatch.setattr(transcript_parsing, "TRANSCRIPT_PARSE_WAIT_SECONDS", 0.2)
+    slots = transcript_parsing.large_slots()
+
+    first = asyncio.create_task(transcript_parsing.parse(LARGE, "a.vtt", None))
+    await _until(lambda: stats["running"] == 1)
+    first.cancel()  # the client went away; its thread cannot be stopped
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    # The thread still runs, so the slot is still taken and a new large parse is refused.
+    assert stats["running"] == 1 and slots.locked()
+    with pytest.raises(AppError) as caught:
+        await transcript_parsing.parse(LARGE, "b.vtt", None)
+    assert caught.value.code == "transcript_busy"
+
+    # A burst of requests dropped while they wait never starts another parse thread.
+    burst = [asyncio.create_task(transcript_parsing.parse(LARGE, f"{i}.vtt", None)) for i in range(5)]
+    await asyncio.sleep(0.05)
+    for task in burst:
+        task.cancel()
+    await asyncio.gather(*burst, return_exceptions=True)
+    assert stats["peak"] == 1
+    assert _large_threads() <= transcript_parsing.TRANSCRIPT_LARGE_PARSE_SLOTS
+
+    release.set()
+    await _until(lambda: stats["returned"] == 1)
+    await _until(lambda: not slots.locked())  # freed by the thread's completion, not by the cancel
+    assert (await transcript_parsing.parse(LARGE, "c.vtt", None)).ok
+    assert stats["peak"] == 1

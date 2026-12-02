@@ -265,6 +265,8 @@ TRANSCRIPT_ERRORS_SHOWN = 20
 # ``transcript_busy`` after that). Smaller files parse in a thread at once.
 TRANSCRIPT_LARGE_PARSE_BYTES = 1024 * 1024
 TRANSCRIPT_LARGE_PARSE_SLOTS = 1
+# Threads that parse smaller files (each takes at most about 26 MB).
+TRANSCRIPT_SMALL_PARSE_THREADS = 4
 TRANSCRIPT_PARSE_WAIT_SECONDS = 30.0
 # Room for the multipart envelope and the form fields around an uploaded file.
 TRANSCRIPT_UPLOAD_OVERHEAD_BYTES = 64 * 1024
