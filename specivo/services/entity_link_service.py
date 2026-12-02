@@ -829,7 +829,10 @@ class EntityLinkService:
             room = count - len(nodes)
             taken = set(nodes)
             recent_issues = await session.execute(
-                select(Issue.id).where(Issue.id.in_(issue_ids)).order_by(Issue.updated_at.desc()).limit(room)
+                select(Issue.id)
+                .where(Issue.id.in_(issue_ids))
+                .order_by(Issue.updated_at.desc(), Issue.id.desc())
+                .limit(room)
             )
             recent_pages = await session.execute(
                 select(WikiPage.id).where(WikiPage.id.in_(page_ids)).order_by(WikiPage.id.desc()).limit(room)
@@ -895,13 +898,21 @@ class EntityLinkService:
             from specivo.models.repository import IssueCommitLink, IssuePullRequestLink
 
             if KIND_COMMIT in kinds:
-                stmt = select(IssueCommitLink.commit_id).where(IssueCommitLink.issue_id == node[1])
+                stmt = (
+                    select(IssueCommitLink.commit_id)
+                    .where(IssueCommitLink.issue_id == node[1])
+                    .order_by(IssueCommitLink.commit_id)
+                )
                 edges.extend(
                     _RawEdge(node, (COMMIT, commit_id), KIND_COMMIT)
                     for commit_id in (await session.execute(stmt)).scalars()
                 )
             if KIND_PULL_REQUEST in kinds:
-                stmt = select(IssuePullRequestLink.pull_request_id).where(IssuePullRequestLink.issue_id == node[1])
+                stmt = (
+                    select(IssuePullRequestLink.pull_request_id)
+                    .where(IssuePullRequestLink.issue_id == node[1])
+                    .order_by(IssuePullRequestLink.pull_request_id)
+                )
                 edges.extend(
                     _RawEdge(node, (PULL_REQUEST, pr_id), KIND_PULL_REQUEST)
                     for pr_id in (await session.execute(stmt)).scalars()
@@ -934,12 +945,14 @@ class EntityLinkService:
             symmetric = [name for name, info in RELATION_TYPES.items() if info["sym"] == name]
             for rel in (
                 await session.execute(
-                    select(IssueRelation).where(
+                    select(IssueRelation)
+                    .where(
                         or_(
                             IssueRelation.issue_to_id == node_id,
                             (IssueRelation.issue_from_id == node_id) & IssueRelation.relation_type.in_(symmetric),
                         )
                     )
+                    .order_by(IssueRelation.id)
                 )
             ).scalars():
                 other = rel.issue_from_id if rel.issue_to_id == node_id else rel.issue_to_id
@@ -957,7 +970,9 @@ class EntityLinkService:
             if parent_id is not None:
                 edges.append(_hierarchy_edge(node_type, node_id, parent_id, from_child=False))
         if KIND_PARENT in kinds:
-            for child_id in (await session.execute(select(model.id).where(model.parent_id == node_id))).scalars():
+            for child_id in (
+                await session.execute(select(model.id).where(model.parent_id == node_id).order_by(model.id))
+            ).scalars():
                 edges.append(_hierarchy_edge(node_type, child_id, node_id, from_child=True))  # noqa: PERF401
         return edges
 
@@ -972,7 +987,9 @@ class EntityLinkService:
         else:
             return []
         rows = await session.execute(
-            select(EntityLink).where(or_(own, EntityLink.source_journal_id.in_(journals)), EntityLink.kind.in_(kinds))
+            select(EntityLink)
+            .where(or_(own, EntityLink.source_journal_id.in_(journals)), EntityLink.kind.in_(kinds))
+            .order_by(EntityLink.id)
         )
         edges = []
         for link in rows.scalars():
@@ -1002,6 +1019,7 @@ class EntityLinkService:
                 select(EntityLink, Journal.issue_id, Journal.wiki_page_id)
                 .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
                 .where(column == node_id, EntityLink.kind.in_(kinds))
+                .order_by(EntityLink.id)
             )
         ).all()
         edges = []
@@ -1213,7 +1231,9 @@ async def _relation_edges(session: AsyncSession, node: NodeKey) -> list[_RawEdge
 
     node_id = node[1]
     rows = await session.execute(
-        select(IssueRelation).where(or_(IssueRelation.issue_from_id == node_id, IssueRelation.issue_to_id == node_id))
+        select(IssueRelation)
+        .where(or_(IssueRelation.issue_from_id == node_id, IssueRelation.issue_to_id == node_id))
+        .order_by(IssueRelation.id)
     )
     edges: list[_RawEdge] = []
     for rel in rows.scalars():
@@ -1239,7 +1259,9 @@ async def _hierarchy_edges(
         if parent_id is not None:
             edges.append(_hierarchy_edge(node_type, node_id, parent_id, from_child=True))
     if KIND_CHILD in kinds:
-        children = (await session.execute(select(model.id).where(model.parent_id == node_id))).scalars()
+        children = (
+            await session.execute(select(model.id).where(model.parent_id == node_id).order_by(model.id))
+        ).scalars()
         edges.extend(_hierarchy_edge(node_type, child_id, node_id, from_child=False) for child_id in children)
     return edges
 
@@ -1250,7 +1272,11 @@ async def _attachment_edges(
     """The attachments of the issue or page, when *kinds* asks for them."""
     if KIND_ATTACHMENT not in kinds:
         return []
-    stmt = select(Attachment.id).where(Attachment.container_type == container_type, Attachment.container_id == node[1])
+    stmt = (
+        select(Attachment.id)
+        .where(Attachment.container_type == container_type, Attachment.container_id == node[1])
+        .order_by(Attachment.id)
+    )
     return [
         _RawEdge(node, (ATTACHMENT, attachment_id), KIND_ATTACHMENT)
         for attachment_id in (await session.execute(stmt)).scalars()
