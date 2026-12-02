@@ -25,6 +25,7 @@ from typing import cast
 from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.account_status import require_api_key_account
 from specivo.core.constants import API_KEY_ENTROPY_BYTES, API_KEY_MAX_PER_USER, API_KEY_PREFIX
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -249,17 +250,8 @@ class ApiKeyService:
 
         _check_ip_allowlist(key.ip_allowlist, client_ip)
 
-        # Per spec: locked accounts can still use API keys.
-        # Locking is brute-force protection targeting password login.
-        # Only deactivated accounts (admin action) block all auth methods. The
-        # anonymous user and the other ``$`` system accounts are refused
-        # explicitly as well: they never hold a key.
-        if user.is_system_principal or user.status == "deactivated":
-            raise AppError(
-                code="api_key_invalid",
-                message=_("Invalid API key"),
-                status_code=401,
-            )
+        # Locked accounts keep their keys; deactivated and system accounts are refused.
+        require_api_key_account(user)
 
         if await sso_api_keys_refused(session, user):
             raise sso_api_keys_refused_error()

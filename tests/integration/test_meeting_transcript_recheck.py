@@ -27,6 +27,7 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.passage import Passage
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.user import User
 from specivo.services import transcripts
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
@@ -311,3 +312,99 @@ async def test_a_refusal_after_the_parse_is_audited_like_a_refused_update(
         await db_session.scalar(select(func.count()).select_from(Passage).where(Passage.project_id == world.project.id))
         == 0
     )
+
+
+# ---------------------------------------------------------------------------
+# The account rule of the way the caller signed in
+# ---------------------------------------------------------------------------
+
+STATUSES = ("locked", "pending_verification", "deactivated")
+
+
+async def _session_headers(client: AsyncClient, world: World) -> dict[str, str]:
+    from tests.factories.user import TEST_PASSWORD
+
+    resp = await client.post("/api/v1/auth/login/", json={"login": world.user(CALLER).login, "password": TEST_PASSWORD})
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+async def _held_import(
+    client: AsyncClient,
+    world: World,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+    headers: dict[str, str],
+    status: str | None,
+) -> int:
+    """Import as *headers* while the parse is held; the caller's account gets *status* meanwhile."""
+    started, release = threading.Event(), threading.Event()
+    real = transcripts.parse
+
+    def held(*args: object) -> object:
+        started.set()
+        assert release.wait(10)
+        return real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(transcripts, "parse", held)
+    task = asyncio.create_task(
+        client.post(f"{world.base}{number}/transcript/", headers=headers, files={"file": ("a.vtt", VTT)})
+    )
+    for _ in range(500):
+        if started.is_set():
+            break
+        await asyncio.sleep(0.01)
+    assert started.is_set()
+    if status is not None:
+        await db.execute(update(User).where(User.id == world.user(CALLER).id).values(status=status))
+        await db.commit()
+    release.set()
+    resp = await task
+    monkeypatch.setattr(transcripts, "parse", real)
+    assert TITLE not in resp.text and TEXT not in resp.text
+    return resp.status_code
+
+
+async def _passages(db: AsyncSession, world: World) -> int:
+    return int(
+        await db.scalar(select(func.count()).select_from(Passage).where(Passage.project_id == world.project.id)) or 0
+    )
+
+
+@pytest.mark.parametrize("status", [*STATUSES, None], ids=[*STATUSES, "control"])
+async def test_a_session_caller_must_stay_active(
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, status: str | None
+) -> None:
+    number = int((await create_meeting(client, world, title=TITLE))["number"])
+    headers = await _session_headers(client, world)
+
+    code = await _held_import(client, world, db_session, monkeypatch, number, headers, status)
+
+    if status is None:
+        assert code == 201 and await _passages(db_session, world) == 1
+    else:
+        assert code == 401 and await _passages(db_session, world) == 0
+
+
+@pytest.mark.parametrize("status", [*STATUSES, None], ids=[*STATUSES, "control"])
+async def test_an_api_key_caller_follows_the_api_key_rule(
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, status: str | None
+) -> None:
+    number = int((await create_meeting(client, world, title=TITLE))["number"])
+    headers = {"Authorization": f"Bearer {world.keys[CALLER]}"}
+
+    code = await _held_import(client, world, db_session, monkeypatch, number, headers, status)
+
+    # The same key with the same account state on another meetings route.
+    lock_version = (await call(client, world, "author", "GET", f"{world.base}{number}/")).json()["lock_version"]
+    plain = await client.patch(
+        f"{world.base}{number}/", headers=headers, json={"lock_version": lock_version, "location": "Room 4"}
+    )
+    if status == "deactivated":
+        assert (code, plain.status_code) == (401, 401)
+        assert await _passages(db_session, world) == 0
+    else:
+        # A locked or unverified account keeps its keys, here as on every route.
+        assert (code, plain.status_code) == (201, 200)
+        assert await _passages(db_session, world) == 1

@@ -8,9 +8,11 @@ body is read (:func:`authorize`, from the router and later MCP) and again
 after the parse, with the meeting's row lock held (:func:`recheck`), from
 fresh rows, before anything is written:
 
-1. the caller is still an active user, and the API key the call came through
-   is still active, unexpired and its project limit is resolved again
-   (401 otherwise);
+1. the caller's account may still act the way it signed in
+   (``core.account_status``: a session needs ``active``, an API key anything
+   but ``deactivated``), and the API key the call came through is still
+   active and unexpired, its project limit and the person it works for
+   resolved again (401 otherwise);
 2. the project exists and the caller reaches it within the key's limit, the
    ``meetings`` module is on and the caller holds ``view_meetings`` (404);
 3. the caller may open the meeting (404, also for a deleted meeting);
@@ -35,6 +37,7 @@ from datetime import UTC, datetime
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.account_status import require_api_key_account, require_session_account
 from specivo.core.exceptions import UnauthorizedError
 from specivo.core.i18n import gettext as _
 from specivo.models.auth import ApiKey
@@ -59,14 +62,19 @@ def _key_usable(key: ApiKey | None, actor: User) -> bool:
 
 
 async def _refresh_credentials(session: AsyncSession, actor: User) -> None:
-    """401 unless the caller and the API key the call came through are still usable; the key's limit read again."""
+    """401 unless the caller may still act the way it signed in; the API key and its limit read again.
+
+    The account rule is the one of that way of signing in (``core.account_status``):
+    a session needs an active account, an API key any but a deactivated one.
+    """
     current = await session.get(User, actor.id, populate_existing=True)
-    # The rule of authentication itself: only a deactivated account is refused (a locked one keeps its keys).
-    if current is None or current.is_system_principal or current.status == "deactivated":
+    if current is None:
         raise UnauthorizedError(_("Your account is not active."))
     principal = acting_principal.principal_for(actor.id)
     if principal is None or principal.api_key_id is None:
+        require_session_account(current)
         return
+    require_api_key_account(current)
     key = await session.get(ApiKey, principal.api_key_id, populate_existing=True)
     if key is None or not _key_usable(key, actor):
         raise UnauthorizedError(_("The API key is no longer valid."))

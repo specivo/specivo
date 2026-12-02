@@ -51,6 +51,7 @@ from fastapi import Depends, Request, Response
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.account_status import require_session_account
 from specivo.core.client_ip import get_client_ip
 from specivo.core.config import get_settings
 from specivo.core.constants import API_KEY_PREFIX, JWT_ALGORITHM
@@ -373,36 +374,9 @@ async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
             status_code=401,
         )
 
-    # Nobody signs in as the anonymous user or another ``$`` system account
-    # such as ``$git``, so no genuine token names one. Refused explicitly
-    # rather than through the anonymous user's deactivated status below,
-    # which this check must not depend on.
-    if user.is_system_principal:
-        raise AppError(
-            code="auth_token_invalid",
-            message="Invalid access token",
-            status_code=401,
-        )
-
-    # Locked accounts cannot use JWT auth (per spec: locking blocks JWT, not API keys)
-    if user.status == "locked":
-        raise AppError(
-            code="auth_account_locked",
-            message="Account is locked. Contact an administrator.",
-            status_code=401,
-        )
-
-    if user.status != "active":
-        _status_codes = {
-            "deactivated": "auth_account_deactivated",
-            "pending_verification": "auth_email_not_verified",
-        }
-        code = _status_codes.get(user.status, "auth_token_invalid")
-        raise AppError(
-            code=code,
-            message=f"Account is not active (status: {user.status})",
-            status_code=401,
-        )
+    # Nobody signs in as a ``$`` system account; locked and unverified accounts
+    # cannot use a session (locking blocks JWT, not API keys).
+    require_session_account(user)
 
     return user
 
