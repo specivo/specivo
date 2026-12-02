@@ -392,3 +392,41 @@ async def test_module_off_hides_every_route_from_everyone(
             resp = await call(client, world, who, method, _url(world, number, tail), files=files)
             assert resp.status_code == 404, (who, tail, resp.text)
             _hidden(resp)
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: hostile JSON, slow bodies
+# ---------------------------------------------------------------------------
+
+
+async def test_deeply_nested_json_is_a_422_not_a_crash(client: AsyncClient, world: World) -> None:
+    number = (await create_meeting(client, world))["number"]
+    body = b"[" * 1_000_000
+    resp = await client.post(
+        _url(world, number, "transcript/"),
+        content=body,
+        headers={"Authorization": f"Bearer {world.keys['author']}", "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422, resp.text[:300]
+
+
+async def test_a_body_that_arrives_too_slowly_is_408(
+    client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.api.v1 import transcript_upload
+
+    monkeypatch.setattr(transcript_upload, "TRANSCRIPT_BODY_READ_SECONDS", 0.2)
+    number = (await create_meeting(client, world))["number"]
+
+    async def trickle():
+        yield b'{"content": "WEBVTT'
+        await asyncio.sleep(1)
+        yield b'"}'
+
+    resp = await client.post(
+        _url(world, number, "transcript/"),
+        content=trickle(),
+        headers={"Authorization": f"Bearer {world.keys['author']}", "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 408
+    assert resp.json()["errors"][0]["code"] == "request_timeout"

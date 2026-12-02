@@ -481,3 +481,58 @@ async def test_twenty_thousand_passages_go_in_with_bounded_statements(db_session
         )
     )
     assert tuple(last.one()) == (20_000, 20_000, "Line 19999.")
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: long folded labels, many speakers, unused speakers, the meeting cap
+# ---------------------------------------------------------------------------
+
+
+async def test_a_label_that_folds_longer_still_fits(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    label = "ß" * 200  # folds to 400 characters
+    await _import(db_session, meeting, admin, canonical([(label, 0, 1000, "Guten Tag.")]))
+    stored = (
+        await db_session.execute(
+            select(MeetingSpeaker.label, MeetingSpeaker.label_normalized).where(MeetingSpeaker.meeting_id == meeting.id)
+        )
+    ).one()
+    assert tuple(stored) == (label, "s" * 200)
+
+
+async def test_many_distinct_speakers_are_inserted_in_batches(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    rows: list[Row] = [(f"Person {i}", i * 10, i * 10 + 5, "Yes.") for i in range(12_000)]
+    out = await _import(db_session, meeting, admin, canonical(rows))
+    assert out.imported == 12_000 and len(out.speakers) == 12_000
+    assert await _count(db_session, MeetingSpeaker, meeting) == 12_000
+
+
+async def test_a_replace_drops_speakers_left_without_passages(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+    await db_session.execute(delete(Passage).where(Passage.meeting_id == meeting.id))
+    await db_session.commit()
+
+    out = await _import(db_session, meeting, admin, canonical(SECOND))
+
+    assert out.replaced == 0
+    labels = (
+        await db_session.execute(select(MeetingSpeaker.label).where(MeetingSpeaker.meeting_id == meeting.id))
+    ).scalars()
+    assert sorted(labels) == ["Priya Nair", "Somchai Jaidee"]
+
+
+async def test_appends_stop_at_the_meeting_cap(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _project, admin, meeting = world
+    monkeypatch.setattr(transcript_service, "TRANSCRIPT_MAX_MEETING_PASSAGES", 4)
+    await _import(db_session, meeting, admin, canonical(FIRST))
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND), mode="append")
+    assert (caught.value.status_code, caught.value.code) == (422, "transcript_too_long")
+    assert await _count(db_session, Passage, meeting) == 3
+    # A replace starts over, so it is never refused by the cap of what it replaces.
+    out = await _import(db_session, meeting, admin, canonical(SECOND))
+    assert out.passage_count == 2

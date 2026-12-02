@@ -11,18 +11,22 @@ Preview
     change the meeting.
 
 Import
-    Parses first (no lock is held while parsing; see
+    Checks the "on behalf of" guard, ends the read transaction (no database
+    connection is held while parsing), parses (no lock is held while parsing; see
     :mod:`specivo.services.transcript_parsing` for threads and memory), then
     takes the meeting's row lock, so two imports of one meeting run one after
     the other and never interleave their numbers, and writes everything in
-    one savepoint: either the whole transcript is stored or nothing is.
+    one savepoint: either the whole transcript is stored or nothing is. The
+    guard runs again under the lock, and the acted-for person must still be
+    able to open the meeting after the write.
 
     - ``replace`` removes the meeting's passages first. It is refused with
       409 ``transcript_has_links`` while any passage carries a link, a
       decision or an action item (the checks registered with
       :func:`register_link_check`; none exist yet), unless ``force`` is set,
       which the audit row records.
-    - ``append`` adds the passages after the last one.
+    - ``append`` adds the passages after the last one; a meeting holds at
+      most ``TRANSCRIPT_MAX_MEETING_PASSAGES`` (422 ``transcript_too_long``).
     - ``offset_ms`` is added to every time in both modes (an append of the
       second half of a recording).
 
@@ -39,7 +43,7 @@ Import
     Speaker labels become ``meeting_speakers`` rows, one per distinct label as
     written (case-sensitive) and unmapped; a label the meeting already has
     keeps its row and its mapping. A replace removes the speakers no passage
-    uses any more. The meeting becomes ``held`` with ``transcript_status``
+    uses any more (also when it replaced no passage). The meeting becomes ``held`` with ``transcript_status``
     ``imported`` (a verified transcript is unverified), its warning counts
     are stored (a replace resets them, an append adds to them), one
     ``passage_revisions`` row of action ``import`` records who imported, and
@@ -68,6 +72,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.constants import (
     TRANSCRIPT_ERRORS_SHOWN,
     TRANSCRIPT_INSERT_BATCH,
+    TRANSCRIPT_MAX_MEETING_PASSAGES,
     TRANSCRIPT_MAX_TIME_MS,
     TRANSCRIPT_PREVIEW_PASSAGES,
 )
@@ -86,7 +91,7 @@ from specivo.schemas.transcript import (
     TranscriptPreviewOut,
 )
 from specivo.services import acting_principal, domain_events, transcript_parsing
-from specivo.services.meeting_access import guard
+from specivo.services.meeting_access import guard, person_sees
 from specivo.services.meeting_service import lock_meeting, principal_details
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -96,6 +101,7 @@ MODE_REPLACE: ImportMode = "replace"
 MODE_APPEND: ImportMode = "append"
 CODE_INVALID = "transcript_invalid"
 CODE_HAS_LINKS = "transcript_has_links"
+CODE_TOO_LONG = "transcript_too_long"
 
 #: A check whether any passage of a meeting carries a link, a decision or an action item.
 LinkCheck = Callable[[AsyncSession, int], Awaitable[bool]]
@@ -143,6 +149,15 @@ class PassageFilters:
     q: str | None = None
 
 
+async def release_connection(session: AsyncSession) -> None:
+    """End the read transaction so no pooled connection is held while a file is read or parsed.
+
+    Sessions keep their objects loaded across a commit (``expire_on_commit``
+    is off); the import reloads the meeting under its row lock afterwards.
+    """
+    await session.commit()
+
+
 def _issue_out(issue: ParseIssue) -> ParseIssueOut:
     return ParseIssueOut(line=issue.line, code=issue.code, message=issue.message, path=issue.path)
 
@@ -156,6 +171,7 @@ def _invalid(result: ParseResult) -> AppError:
         details={
             "format": result.format,
             "errors": [e.to_dict() for e in result.errors[:TRANSCRIPT_ERRORS_SHOWN]],
+            # Counted among the errors the parser reports, which stop at TRANSCRIPT_MAX_REPORTED_ISSUES.
             "error_count": len(result.errors),
         },
     )
@@ -210,6 +226,20 @@ def _escape_like(value: str) -> str:
 class TranscriptService:
     """See the module docstring."""
 
+    async def authorize(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
+        """The "on behalf of" guard of a preview or an import (the caller checked ``manage_meetings``)."""
+        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+
+    async def _check_room(self, session: AsyncSession, meeting: Meeting, upload: TranscriptUpload, adding: int) -> None:
+        if upload.mode != MODE_APPEND:
+            return
+        if await self.count(session, meeting) + adding > TRANSCRIPT_MAX_MEETING_PASSAGES:
+            raise AppError(
+                code=CODE_TOO_LONG,
+                message=_("A meeting holds at most %(count)d passages.") % {"count": TRANSCRIPT_MAX_MEETING_PASSAGES},
+                status_code=422,
+            )
+
     # ------------------------------------------------------------------
     # Preview
     # ------------------------------------------------------------------
@@ -218,7 +248,8 @@ class TranscriptService:
         self, session: AsyncSession, meeting: Meeting, actor: User, upload: TranscriptUpload
     ) -> TranscriptPreviewOut:
         """The parse report of *upload*; stores nothing. 422 ``transcript_invalid`` for a fatal error."""
-        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await self.authorize(session, meeting, actor)
+        await release_connection(session)
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
         return TranscriptPreviewOut(
@@ -247,14 +278,19 @@ class TranscriptService:
         self, session: AsyncSession, meeting: Meeting, actor: User, upload: TranscriptUpload
     ) -> TranscriptImportOut:
         """Store *upload* as the meeting's transcript (``replace``) or after it (``append``); see the module."""
-        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await self.authorize(session, meeting, actor)
+        await release_connection(session)
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
         await lock_meeting(session, meeting)
+        # Again under the lock: the meeting may have changed while the file was parsed.
+        await self.authorize(session, meeting, actor)
         async with session.begin_nested():
             replaced = await self._clear(session, meeting, upload)
-            first_number = await self._store(session, meeting, result, upload, replaced)
+            await self._check_room(session, meeting, upload, len(result.passages))
+            first_number = await self._store(session, meeting, result, upload)
             await self._record(session, meeting, actor, result, upload, replaced, first_number)
+        await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, meeting, actor, result, upload, replaced)
         await domain_events.transcript_imported(session, meeting, actor)
         return TranscriptImportOut(
@@ -294,7 +330,6 @@ class TranscriptService:
         meeting: Meeting,
         result: ParseResult,
         upload: TranscriptUpload,
-        replaced: int,
     ) -> int:
         """Insert the speakers and passages and move the meeting on; the first new passage number."""
         speakers = await self._speaker_ids(session, meeting, (s.label for s in result.speakers))
@@ -316,7 +351,7 @@ class TranscriptService:
         ]
         for begin in range(0, len(rows), TRANSCRIPT_INSERT_BATCH):
             await session.execute(insert(Passage).values(rows[begin : begin + TRANSCRIPT_INSERT_BATCH]))
-        if replaced:
+        if upload.mode == MODE_REPLACE:
             await self._drop_unused_speakers(session, meeting)
         meeting.passage_sequence = first_number + len(rows) - 1
         meeting.transcript_status = TRANSCRIPT_IMPORTED
@@ -334,17 +369,10 @@ class TranscriptService:
         """The speaker id of every label, creating unmapped rows for the labels the meeting does not have."""
         known = await self._speakers_by_label(session, meeting)
         new = [label for label in dict.fromkeys(labels) if label not in known]
-        if new:
-            await session.execute(
-                insert(MeetingSpeaker).values(
-                    [
-                        {"meeting_id": meeting.id, "label": label, "label_normalized": normalize_label(label)}
-                        for label in new
-                    ]
-                )
-            )
-            known = await self._speakers_by_label(session, meeting)
-        return known
+        rows = [{"meeting_id": meeting.id, "label": label, "label_normalized": normalize_label(label)} for label in new]
+        for begin in range(0, len(rows), TRANSCRIPT_INSERT_BATCH):
+            await session.execute(insert(MeetingSpeaker).values(rows[begin : begin + TRANSCRIPT_INSERT_BATCH]))
+        return await self._speakers_by_label(session, meeting) if new else known
 
     async def _speakers_by_label(self, session: AsyncSession, meeting: Meeting) -> dict[str, int]:
         rows = await session.execute(

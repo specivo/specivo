@@ -22,7 +22,8 @@ Adds:
 No existing data changes: meetings start with ``passage_sequence = 0`` and no
 transcript. The downgrade drops the three tables and the two columns, so
 every imported transcript is lost; meetings whose ``transcript_status`` is
-not ``none`` are set back to ``none`` because their passages are gone.
+not ``none`` are set back to ``none`` (and unverified) because their
+passages are gone.
 """
 
 from __future__ import annotations
@@ -187,7 +188,10 @@ def downgrade() -> None:
     op.drop_table("passage_revisions")
     op.drop_table("passages")
     op.drop_table("meeting_speakers")
-    op.execute("UPDATE meetings SET transcript_status = 'none' WHERE transcript_status <> 'none'")
+    op.execute(
+        "UPDATE meetings SET transcript_status = 'none', verified_by_id = NULL, verified_at = NULL"
+        " WHERE transcript_status <> 'none'"
+    )
     op.drop_constraint("ck_meetings_passage_sequence", "meetings", type_="check")
     op.drop_column("meetings", "transcript_warning_counts")
     op.drop_column("meetings", "passage_sequence")

@@ -267,7 +267,11 @@ TRANSCRIPT_LARGE_PARSE_BYTES = 1024 * 1024
 TRANSCRIPT_LARGE_PARSE_SLOTS = 1
 # Threads that parse smaller files (each takes at most about 26 MB).
 TRANSCRIPT_SMALL_PARSE_THREADS = 4
-TRANSCRIPT_PARSE_WAIT_SECONDS = 30.0
+TRANSCRIPT_PARSE_WAIT_SECONDS = 10.0
+# The longest a transcript upload body may take to arrive (408 after it).
+TRANSCRIPT_BODY_READ_SECONDS = 120.0
+# Passages one meeting holds at most (appends stop there).
+TRANSCRIPT_MAX_MEETING_PASSAGES = 100_000
 # Room for the multipart envelope and the form fields around an uploaded file.
 TRANSCRIPT_UPLOAD_OVERHEAD_BYTES = 64 * 1024
 # Passages inserted per INSERT statement (bounded statement count for 20,000 passages).

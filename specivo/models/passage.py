@@ -107,8 +107,12 @@ REVISION_OPTIONAL_FKS: tuple[str, ...] = (
 
 
 def normalize_label(label: str) -> str:
-    """The form of a speaker label used for matching: case-folded, whitespace collapsed."""
-    return " ".join(label.split()).casefold()
+    """The form of a speaker label used for matching: case-folded, whitespace collapsed.
+
+    Case folding can lengthen a label ("ß" becomes "ss"), so the result is cut
+    to the column's length.
+    """
+    return " ".join(label.split()).casefold()[:TRANSCRIPT_MAX_SPEAKER_CHARS]
 
 
 class MeetingSpeaker(Base, TimestampMixin):

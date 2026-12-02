@@ -11,11 +11,14 @@ multipart envelope, and for JSON the escaping of ``content`` (up to twice the
 file size, as ``\\u0e01`` takes six bytes for three).
 
 Callers run this after the access checks, so a reader who may not open the
-meeting gets its 404 without the body being read.
+meeting gets its 404 without the body being read, and after ending the
+request's read transaction, so a slow upload holds no database connection.
+A body that takes longer than ``TRANSCRIPT_BODY_READ_SECONDS`` is 408.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator, Mapping
 
@@ -25,7 +28,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from specivo.core.config import get_settings
-from specivo.core.constants import TRANSCRIPT_UPLOAD_OVERHEAD_BYTES
+from specivo.core.constants import TRANSCRIPT_BODY_READ_SECONDS, TRANSCRIPT_UPLOAD_OVERHEAD_BYTES
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.schemas.transcript import TranscriptContentIn, TranscriptOptions
@@ -62,15 +65,21 @@ def _check_declared(request: Request, bound: int) -> None:
 
 
 async def _read_body(request: Request, bound: int) -> bytes:
-    """The whole body, or 413 once it passes *bound* bytes (declared or actually sent)."""
+    """The whole body, or 413 once it passes *bound* bytes (declared or actually sent), 408 when it is too slow."""
     _check_declared(request, bound)
     chunks: list[bytes] = []
     size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > bound:
-            raise too_large()
-        chunks.append(chunk)
+    try:
+        async with asyncio.timeout(TRANSCRIPT_BODY_READ_SECONDS):
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > bound:
+                    raise too_large()
+                chunks.append(chunk)
+    except TimeoutError as exc:
+        raise AppError(
+            code="request_timeout", message=_("The upload took too long; try again."), status_code=408
+        ) from exc
     return b"".join(chunks)
 
 
@@ -113,8 +122,8 @@ async def _from_json(request: Request) -> TranscriptUpload:
     limit = file_limit()
     body = await _read_body(request, 2 * limit + TRANSCRIPT_UPLOAD_OVERHEAD_BYTES)
     try:
-        data = json.loads(body)
-    except ValueError as exc:
+        data = await asyncio.to_thread(json.loads, body)  # up to twice the file limit: off the event loop
+    except (ValueError, RecursionError) as exc:
         raise ValidationError(_("The request body is not valid JSON")) from exc
     if not isinstance(data, dict):
         raise ValidationError(_("Send a JSON object with the transcript as 'content'"))

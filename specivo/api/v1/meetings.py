@@ -40,13 +40,19 @@ from specivo.schemas.meeting import (
     MeetingUpdate,
     ParticipantsReplace,
 )
-from specivo.schemas.transcript import PassageOut, TranscriptContentIn, TranscriptImportOut, TranscriptPreviewOut
+from specivo.schemas.transcript import (
+    PassageOut,
+    TranscriptContentIn,
+    TranscriptImportOut,
+    TranscriptOptions,
+    TranscriptPreviewOut,
+)
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_service import MeetingFilters, MeetingService
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
-from specivo.services.transcript_service import PassageFilters, TranscriptService
+from specivo.services.transcript_service import PassageFilters, TranscriptService, release_connection
 
 router = APIRouter(tags=["meetings"])
 _projects = ProjectService()
@@ -245,6 +251,7 @@ async def remove_link(
 # Transcript and passages
 # ---------------------------------------------------------------------------
 
+_OPTION_PROPERTIES = TranscriptOptions.model_json_schema()["properties"]
 _UPLOAD_BODY = {
     "requestBody": {
         "required": True,
@@ -253,13 +260,7 @@ _UPLOAD_BODY = {
                 "schema": {
                     "type": "object",
                     "required": ["file"],
-                    "properties": {
-                        "file": {"type": "string", "format": "binary"},
-                        "format": {"type": "string", "enum": ["vtt", "srt", "whisperx_json", "plain", "specivo_json"]},
-                        "mode": {"type": "string", "enum": ["replace", "append"]},
-                        "offset_ms": {"type": "integer", "minimum": 0},
-                        "force": {"type": "boolean"},
-                    },
+                    "properties": {"file": {"type": "string", "format": "binary"}, **_OPTION_PROPERTIES},
                 }
             },
             "application/json": {"schema": TranscriptContentIn.model_json_schema()},
@@ -278,6 +279,7 @@ async def preview_transcript(
 ) -> TranscriptPreviewOut:
     """Parse a transcript and report what an import would store; nothing is stored."""
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    await release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
     return await _transcripts.preview(db, meeting, current_user, upload)
 
@@ -297,6 +299,7 @@ async def import_transcript(
 ) -> TranscriptImportOut:
     """Import a transcript, ``mode`` ``replace`` (409 ``transcript_has_links`` without ``force``) or ``append``."""
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    await release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
     return await _transcripts.import_(db, meeting, current_user, upload)
 

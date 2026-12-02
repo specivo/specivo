@@ -92,7 +92,7 @@ class TranscriptImportOut(BaseModel):
     speakers: list[SpeakerCountOut] = Field(description="The meeting's speaker labels with their passage counts")
     warnings: list[ParseIssueOut]
     warning_counts: dict[str, int] = Field(description="This import's warnings by code")
-    transcript_status: str
+    transcript_status: Literal["none", "imported", "verified"]
     meeting_lock_version: int
 
 
