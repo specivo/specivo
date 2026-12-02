@@ -173,7 +173,10 @@ async def audit_hidden_write(
     either: for every agent acting for a person both checks run, whatever
     the first one found, so a hidden meeting and one that does not exist
     take the same queries; and in a request the row itself is written after
-    the response (``acting_principal.audit_refusal``).
+    the response (``acting_principal.audit_refusal``). That last part needs
+    the request's audit context: a meeting write reached without one (a
+    future MCP tool on a transport that drops it) would decide and write the
+    row before answering, and must hold it back the same way.
     """
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:

@@ -699,6 +699,22 @@ ANONYMOUS_SEARCH_MAX_LIMIT = 25
 ANONYMOUS_SEARCH_MAX_OFFSET = 500
 
 
+def presents_api_key(request: Request) -> bool:
+    """Whether *request* authenticates with an API key, parsed as :func:`authenticate_request` does.
+
+    Web pages are for browser sessions and never accept one
+    (``specivo.web.deps.get_current_user_optional`` answers "not signed in"
+    without resolving it): no page renders with the key's user, project limit
+    or acting principal, and an agent's key refused on behalf of its person
+    writes no audit row there. It still counts in :func:`has_credentials`, so
+    such a request is never served as the anonymous visitor either. Never
+    fall back to the session cookie for it: a request with a Bearer header
+    is not CSRF-checked.
+    """
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    return scheme == "Bearer" and token.startswith(API_KEY_PREFIX)
+
+
 def has_credentials(request: Request) -> bool:
     """Return True if the request carries anything that claims to be a credential.
 

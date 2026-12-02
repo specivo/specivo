@@ -19,6 +19,8 @@ same events.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -38,6 +40,7 @@ from specivo.models.user import User
 from specivo.services import acting_principal, api_key_scope, audit_throttle
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
+from specivo.services.security_audit_service import AuditEvent, bind_audit_context, release_audit_context
 from tests.integration.meeting_world import World, build_world, call, create_meeting, forget_audit_throttle
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -148,6 +151,138 @@ async def test_a_refusal_outside_a_request_is_throttled_and_written_apart(
     assert [row.details.get("suppressed") for row in rows] == [None, 4]
     assert {row.permission for row in rows} == {"manage_meetings"}
     assert {row.project_id for row in rows} == {world.project.id}
+
+
+async def test_refusals_for_other_projects_or_permissions_are_not_folded_into_one_row(
+    db_session: AsyncSession, world: World
+) -> None:
+    """Within one window, each project and permission an agent is refused for gets its own row."""
+    agent = world.user("agent")
+    principal = acting_principal.ActingPrincipal(actor_id=agent.id, api_key_id=None, on_behalf_of_id=agent.works_for_id)
+    attempts = [
+        ("manage_meetings", world.project.id),
+        ("manage_meetings", world.project.id),
+        ("manage_meetings", world.other.id),
+        ("edit_issues", world.project.id),
+        ("edit_issues", world.project.id),
+    ]
+    token = bind_audit_context([], hold_throttled=True)
+    try:
+        for permission, project_id in attempts:
+            await acting_principal.audit_refusal(
+                db_session, agent, principal, permission, project_id, acting_principal.CODE_NOT_PERMITTED
+            )
+    finally:
+        held = release_audit_context(token)
+    written = await audit_throttle.admit_held(held)
+    assert [(e["permission"], e["project_id"]) for e in written] == [
+        ("manage_meetings", world.project.id),
+        ("manage_meetings", world.other.id),
+        ("edit_issues", world.project.id),
+    ]
+    assert all(e["user_id"] == agent.id and "suppressed" not in e["details"] for e in written)
+
+    # The next window of a key carries its own repeats only.
+    await forget_audit_throttle()
+    token = bind_audit_context([], hold_throttled=True)
+    try:
+        await acting_principal.audit_refusal(
+            db_session, agent, principal, "edit_issues", world.project.id, acting_principal.CODE_NOT_PERMITTED
+        )
+    finally:
+        held = release_audit_context(token)
+    [again] = await audit_throttle.admit_held(held)
+    assert again["details"]["suppressed"] == 1
+
+
+async def test_a_valkey_that_does_not_answer_lets_the_row_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Hung:
+        async def eval(self, *_args: Any) -> int:
+            await asyncio.sleep(3600)
+            return -1
+
+    async def hung() -> Hung:
+        return Hung()
+
+    monkeypatch.setattr(audit_throttle, "get_redis", hung)
+    monkeypatch.setattr(audit_throttle, "VALKEY_TIMEOUT_SECONDS", 0.05)
+    assert await audit_throttle.admit("on_behalf_of_refused:test:hung") == 0
+
+
+async def test_a_request_holds_a_bounded_number_of_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Past :data:`audit_throttle.MAX_HELD` an event is decided and written at once, not held."""
+    written: list[dict] = []
+
+    async def write_apart(_session: Any, _event_type: Any, fields: dict) -> None:
+        written.append(fields)
+
+    monkeypatch.setattr(audit_throttle, "_write_apart", write_apart)
+    token = bind_audit_context([], hold_throttled=True)
+    try:
+        for n in range(audit_throttle.MAX_HELD + 3):
+            await audit_throttle.write(
+                None,  # type: ignore[arg-type]
+                f"cap-test:{n}",
+                AuditEvent.ON_BEHALF_OF_REFUSED,
+                user_id=None,
+                details={"n": n},
+            )
+    finally:
+        held = release_audit_context(token)
+    assert len(held) == audit_throttle.MAX_HELD
+    assert [fields["details"]["n"] for fields in written] == list(
+        range(audit_throttle.MAX_HELD, audit_throttle.MAX_HELD + 3)
+    )
+
+
+async def test_a_request_that_fails_after_a_refusal_still_writes_its_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A held refusal is decided and written when the request ends in an unhandled error too."""
+    flushed: list[list[dict]] = []
+
+    async def flush(_self: AuditBatchMiddleware, events: list[dict], _app: object = None) -> None:
+        flushed.append(list(events))
+
+    async def failing_app(_scope: Any, _receive: Any, _send: Any) -> None:
+        await audit_throttle.write(
+            None,  # type: ignore[arg-type]
+            "fail-test:1",
+            AuditEvent.ON_BEHALF_OF_REFUSED,
+            user_id=None,
+            details={"reason": "on_behalf_of_inactive"},
+        )
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(AuditBatchMiddleware, "_flush_events", flush)
+    scope = {"type": "http", "headers": [], "client": ("127.0.0.1", 50000)}
+    with pytest.raises(RuntimeError, match="boom"):
+        await AuditBatchMiddleware(failing_app)(scope, None, None)  # type: ignore[arg-type]
+    [[row]] = flushed
+    assert row["event_type"] == "on_behalf_of_refused" and row["details"] == {"reason": "on_behalf_of_inactive"}
+
+
+async def test_a_task_that_outlives_its_request_writes_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After the request is done, its context holds nothing more: a late event is decided and written at once."""
+    written: list[dict] = []
+
+    async def write_apart(_session: Any, _event_type: Any, fields: dict) -> None:
+        written.append(fields)
+
+    monkeypatch.setattr(audit_throttle, "_write_apart", write_apart)
+    token = bind_audit_context([], hold_throttled=True)
+    late = contextvars.copy_context()  # what a task started during the request carries
+    assert release_audit_context(token) == []
+
+    async def in_late_task() -> None:
+        await audit_throttle.write(
+            None,  # type: ignore[arg-type]
+            "late-test:1",
+            AuditEvent.ON_BEHALF_OF_REFUSED,
+            user_id=None,
+            details={"n": 1},
+        )
+
+    await asyncio.get_running_loop().create_task(in_late_task(), context=late)
+    assert [fields["details"] for fields in written] == [{"n": 1}]
 
 
 # ---------------------------------------------------------------------------

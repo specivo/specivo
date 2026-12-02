@@ -687,6 +687,9 @@ class AuditBatchMiddleware:
     single DB round-trip in a session of its own (from the ``get_db`` dependency, so a
     test's override applies).
 
+    Throttled events (``specivo.services.audit_throttle``) are held back apart
+    and decided only then, so the request asks Valkey nothing for them.
+
     Errors during flush are logged as warnings but never fail the response.
     """
 
@@ -715,15 +718,22 @@ class AuditBatchMiddleware:
         )
         try:
             await self.app(scope, receive, send)
-        finally:
-            held = release_audit_context(token)
+        except Exception:
+            # A request that fails past the exception handlers keeps its audit trail (a refusal
+            # held back before a 500 included). Cancellation is not an Exception: nothing runs then.
+            await self._finish(scope, buffer, release_audit_context(token))
+            raise
+        except BaseException:
+            release_audit_context(token)
+            raise
+        await self._finish(scope, buffer, release_audit_context(token))
 
-        # Throttled events (specivo.services.audit_throttle) are decided only now, after the response.
+    async def _finish(self, scope: Scope, buffer: list[dict], held: list[tuple[str, dict]]) -> None:
+        """Decide the held throttled events (``specivo.services.audit_throttle``), then write the buffer."""
         if held:
             from specivo.services.audit_throttle import admit_held
 
             buffer.extend(await admit_held(held))
-        # Flush collected audit events after the response.
         events = scope["state"].get("audit_events", [])
         if events:
             await self._flush_events(events, scope.get("app"))

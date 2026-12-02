@@ -600,11 +600,12 @@ async def test_redirect_respects_a_limited_key(client: AsyncClient, db_session: 
         session=db_session, user_id=world.reader.id, name="srcref-out", scopes={"projects": [world.own.key]}
     )
     await db_session.commit()
-    resp = await client.get("/imported/rt/123/", headers={"Authorization": f"Bearer {inside}"})
-    assert resp.status_code == 302
-    assert resp.headers["location"] == f"/issue/{world.visible.display_key}/"
-    resp = await client.get("/imported/rt/123/", headers={"Authorization": f"Bearer {outside}"})
-    assert resp.status_code == 404
+    # Web routes do not accept API keys: either key is asked to sign in and learns nothing about the issue.
+    for raw in (inside, outside):
+        resp = await client.get("/imported/rt/123/", headers={"Authorization": f"Bearer {raw}"})
+        assert resp.status_code == 302
+        assert resp.headers["location"].startswith("/login/")
+        assert world.visible.display_key not in resp.headers["location"]
 
 
 @pytest.mark.parametrize(

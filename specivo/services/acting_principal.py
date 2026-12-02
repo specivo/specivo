@@ -352,9 +352,14 @@ async def audit_refusal(
     bound audit context.
 
     An agent that keeps retrying would write a row per call, so the rows are
-    throttled per actor, API key and reason: one a minute, the next one
-    carrying how many were left out (``details["suppressed"]``;
-    ``specivo.services.audit_throttle``). In a request the row is kept back
+    throttled per actor, API key, reason, project and permission: one a
+    minute, the next one carrying how many were left out
+    (``details["suppressed"]``; ``specivo.services.audit_throttle``). So
+    every project and permission an agent was refused for shows in the
+    trail, with the time of its first refusal; only repeats of the same
+    refusal are counted instead of written. The keys stay bounded: a
+    project here is one the agent reached (an unknown one is refused
+    before), and permissions are a fixed set. In a request the row is kept back
     and written after the response by the request's audit flush, so the
     refusal holds no second connection and costs the same before the
     response whether a row is written or not. Elsewhere it goes through a
@@ -366,7 +371,8 @@ async def audit_refusal(
 
     await audit_throttle.write(
         session,
-        f"{AuditEvent.ON_BEHALF_OF_REFUSED}:{actor.id}:{principal.api_key_id or '-'}:{code}",
+        f"{AuditEvent.ON_BEHALF_OF_REFUSED}:{actor.id}:{principal.api_key_id or '-'}:{code}"
+        f":{project_id or '-'}:{permission or '-'}",
         AuditEvent.ON_BEHALF_OF_REFUSED,
         user_id=actor.id,
         project_id=project_id,

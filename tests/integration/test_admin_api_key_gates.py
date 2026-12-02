@@ -268,10 +268,11 @@ async def test_gate_refuses_api_key_requests_only() -> None:
 
 
 async def test_web_reactivate_form_refuses_a_key(key_client: AsyncClient, db_session: AsyncSession) -> None:
-    """The web form is no side door: a Bearer key carries no session cookie and so no CSRF check."""
+    """The web form is no side door: web pages do not accept a key, so it is asked to sign in."""
     target = await _user(db_session, status="deactivated")
     resp = await key_client.post(f"/admin/users/{target.id}/reactivate/", follow_redirects=False)
-    assert resp.status_code == 403, resp.text
+    assert resp.status_code == 307, resp.text
+    assert "/login/" in resp.headers["location"]
     await db_session.refresh(target)
     assert target.status == "deactivated"
 

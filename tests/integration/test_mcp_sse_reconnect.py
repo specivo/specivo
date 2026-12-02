@@ -183,3 +183,33 @@ async def test_a_fresh_client_still_gets_a_normal_handshake(app: FastAPI) -> Non
         assert result["serverInfo"]["name"]
         assert "tools" in result["capabilities"]
         tg.cancel_scope.cancel()
+
+
+async def test_a_stream_is_served_without_the_get_requests_audit_context(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tool calls on a stream must not hold throttled audit events on the GET, which ends only with the stream."""
+    from specivo.services.security_audit_service import (
+        bind_audit_context,
+        held_throttled_events,
+        release_audit_context,
+    )
+
+    seen: list[object] = []
+    serve = mount.serve_initialized_connection
+
+    async def spy(*args: Any, **kwargs: Any) -> None:
+        seen.append(held_throttled_events())
+        await serve(*args, **kwargs)
+
+    monkeypatch.setattr(mount, "serve_initialized_connection", spy)
+    token = bind_audit_context([], hold_throttled=True)  # what AuditBatchMiddleware binds for the GET
+    try:
+        async with anyio.create_task_group() as tg:
+            client = _SseClient(app, tg)
+            await client.connect()
+            await _handshake(client)
+            tg.cancel_scope.cancel()
+    finally:
+        release_audit_context(token)
+    assert seen == [None]

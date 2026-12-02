@@ -5,8 +5,18 @@ retrying a call refused on behalf of its person (``on_behalf_of_refused``).
 The first event of a key in a window (:data:`WINDOW_SECONDS`) is written;
 the others in that window are only counted, and the next row written for the
 key carries that count as ``details["suppressed"]`` (absent when nothing was
-left out). A count whose key never refuses again is not written anywhere; it
-expires with :data:`COUNT_TTL_SECONDS`.
+left out).
+
+The count of the last window of a key is written only when the key comes
+back, within :data:`COUNT_TTL_SECONDS`; a key that never does loses that
+tail count. Accepted: what the trail is for is kept, since the first event
+of every key is always written (who, which key, what, when it started), and
+a key that keeps going writes a row with its count every minute; only how
+many times it repeated in its final minute can be missing. Writing the tail
+without a later event would need a sweep over the expired windows. Likewise,
+when the row cannot be stored after its throttle let it through (the
+database fails), the row and the count it carried are lost, and the key's
+window stays open: like every audit write, this one never fails the action.
 
 The window and the count live in Valkey, like the throttle of refused
 credentials (``specivo.core.security.first_auth_failure_in_window``). When
@@ -26,6 +36,7 @@ the caller's transaction, which a refusal rolls back.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -42,6 +53,10 @@ logger = logging.getLogger(__name__)
 WINDOW_SECONDS = 60
 #: How long a count of left-out events waits for the key's next row.
 COUNT_TTL_SECONDS = 7 * 24 * 3600
+#: At most this many events are held back per request; more are decided at once.
+MAX_HELD = 32
+#: How long the throttle waits for Valkey before writing the row anyway.
+VALKEY_TIMEOUT_SECONDS = 0.5
 #: Valkey key prefix of the windows (``<prefix><key>``) and counts (``<prefix><key>:suppressed``).
 KEY_PREFIX = "audit:throttle:"
 
@@ -63,12 +78,14 @@ async def admit(key: str) -> int | None:
     """None when the event of *key* is left out; else how many were left out since the key's last row.
 
     Atomic in Valkey, so concurrent requests write one row per window
-    between them. 0 when Valkey cannot be asked (the row is written).
+    between them. 0 when Valkey cannot be asked or does not answer within
+    :data:`VALKEY_TIMEOUT_SECONDS` (the row is written).
     """
     try:
         redis = await get_redis()
         window = f"{KEY_PREFIX}{key}"
-        result = int(await redis.eval(_ADMIT, 2, window, f"{window}:suppressed", WINDOW_SECONDS, COUNT_TTL_SECONDS))
+        answer = redis.eval(_ADMIT, 2, window, f"{window}:suppressed", WINDOW_SECONDS, COUNT_TTL_SECONDS)
+        result = int(await asyncio.wait_for(answer, VALKEY_TIMEOUT_SECONDS))
     except Exception:
         logger.debug("Audit throttle unavailable; writing the row", exc_info=True)
         return 0
@@ -114,7 +131,7 @@ def _hold(key: str, event_type: AuditEvent, fields: dict[str, Any]) -> bool:
     from specivo.services.security_audit_service import current_request_info, held_throttled_events
 
     held = held_throttled_events()
-    if held is None:
+    if held is None or len(held) >= MAX_HELD:
         return False
     held.append((key, {"event_type": str(event_type), "details": {}, **fields, **current_request_info()}))
     return True

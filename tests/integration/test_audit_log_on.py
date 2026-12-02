@@ -390,7 +390,7 @@ async def test_audit_logs_api_refused_for_project_limited_admin_key(
     assert resp.status_code == 403
     # Web pages never accept an API key: the page asks to sign in instead.
     page = await client.get("/admin/audit-log/", headers=_bearer(raw))
-    assert page.status_code in (302, 303, 307)
+    assert page.status_code == 307
     assert "/login/" in page.headers["location"]
 
 
