@@ -14,6 +14,13 @@ import yaml
 from pydantic import ValidationError
 
 from specivo.core.config import Settings, kill_token_problem
+from tests.fixtures.release_bundle import (
+    BUNDLE_TOOLS_MISSING,
+    MAKE_BUNDLE,
+    build_bundle,
+    make_bundle_recipe,
+    release_bundle_step,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -559,8 +566,22 @@ def test_env_files_with_secrets_are_ignored_by_git_and_docker():
         assert "!.env.example" in lines
 
 
-def test_the_release_bundle_takes_only_the_example_env_file():
-    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-    assert "cp .env.example bundle/" in workflow
-    assert ".env.bak" not in workflow
-    assert "cp .env " not in workflow
+@pytest.mark.skipif(BUNDLE_TOOLS_MISSING, reason="sh or tar is not installed")
+@pytest.mark.parametrize("signed", [False, True], ids=["make-bundle", "release"])
+def test_the_release_bundle_takes_only_the_example_env_file(tmp_path, signed):
+    files = build_bundle(tmp_path, signed=signed)
+    env_files = {name for name in files if Path(name).name.startswith(".env")}
+    assert env_files == {".env.example"}
+
+
+def test_the_bundle_script_names_no_env_file_but_the_example():
+    script = (ROOT / MAKE_BUNDLE).read_text()
+    assert set(re.findall(r"\.env[\w.-]*", script)) == {".env.example"}
+
+
+def test_the_release_workflow_and_make_bundle_copy_no_bundle_files_themselves():
+    """Both call the shared script, so neither can add a file such as ``.env`` beside it."""
+    for recipe in (release_bundle_step(), make_bundle_recipe()):
+        assert MAKE_BUNDLE in recipe
+        assert not re.search(r"\bcp\b", recipe), recipe
+        assert ".env" not in recipe, recipe
