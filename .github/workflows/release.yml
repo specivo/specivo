@@ -719,4 +719,4 @@ jobs:
       - name: Delete the untagged digest from GHCR
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh scripts/delete-untagged-digest.sh
+        run: bash scripts/delete-untagged-digest.sh

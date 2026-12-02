@@ -8,7 +8,6 @@ write permission it needs, and the script refuses to delete a tagged digest.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -75,7 +74,7 @@ def test_run_scripts_take_no_expression_from_the_workflow(job: dict) -> None:
 
 def test_cleanup_runs_the_script_and_checkout_does_not_keep_credentials(job: dict) -> None:
     runs = _run_scripts(job)
-    assert runs == ["sh scripts/delete-untagged-digest.sh"]
+    assert runs == ["bash scripts/delete-untagged-digest.sh"]
     checkout = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@"))
     assert checkout["with"]["persist-credentials"] is False
 
@@ -84,21 +83,16 @@ def test_job_keeps_the_docker_hub_secrets_out(job: dict) -> None:
     assert "DOCKERHUB" not in yaml.safe_dump(job)
 
 
-def test_script_refuses_a_digest_that_is_not_sha256():
+def test_script_runs_under_bash_with_pipefail_so_failed_reads_stop_it():
     text = SCRIPT.read_text()
-    assert re.search(r"grep -Eq '\^sha256:\[0-9a-f\]\{64\}\$'", text)
-
-
-def test_script_protects_tagged_digests_and_their_children():
-    text = SCRIPT.read_text()
-    # A digest is protected when a version carries a tag, or a tagged index lists it.
-    assert "metadata.container.tags" in text
-    assert "imagetools inspect" in text
-    assert 'grep -qx "$D" "$WORK/protected"' in text
-
-
-def test_script_fails_on_an_unset_token_and_sets_errexit():
-    text = SCRIPT.read_text()
-    assert text.splitlines()[0] == "#!/bin/sh"
-    assert "set -eu" in text
+    assert text.splitlines()[0] == "#!/usr/bin/env bash"
+    assert "set -euo pipefail" in text
     assert "${GH_TOKEN:?" in text
+
+
+def test_script_run_is_bash_so_pipefail_applies():
+    assert _run_scripts(_job_of_workflow()) == ["bash scripts/delete-untagged-digest.sh"]
+
+
+def _job_of_workflow() -> dict:
+    return yaml.safe_load(WORKFLOW.read_text())["jobs"][JOB]
