@@ -15,6 +15,13 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
+#: Tables that only migrations use, with no model: autogenerate must not drop them.
+_MIGRATION_ONLY_TABLES = frozenset({"relation_history_fix_0107"})
+
+
+def _include_object(_obj, name, type_, reflected, compare_to) -> bool:
+    return not (type_ == "table" and reflected and compare_to is None and name in _MIGRATION_ONLY_TABLES)
+
 
 def _sync_url(url: str) -> str:
     """Return a synchronous DB URL for offline DDL rendering.
@@ -32,6 +39,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=_include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -43,6 +51,7 @@ def do_run_migrations(connection) -> None:
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
+        include_object=_include_object,
         # Include schema comparison for new column types/constraints
         compare_type=True,
     )

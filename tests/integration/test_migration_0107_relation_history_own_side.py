@@ -206,6 +206,23 @@ async def _seed() -> list[tuple[str, str, str]]:
     await s.pair(x, y, "duplicates", "duplicated", at)
     await s.pair(y, x, "duplicated", "duplicates", at)
 
+    # Twins made in one transaction, one deleted since: two candidate entries per side, left alone.
+    x, y = await s.issue(), await s.issue()
+    at = s.at()
+    await s.relation(y[0], x[0], "duplicates", at)
+    await s.pair(x, y, "duplicates", "duplicated", at)
+    await s.pair(y, x, "duplicated", "duplicates", at)
+
+    # "X follows Y" and "X follows Z" in one transaction: each entry goes with its own relation.
+    x, y, z = await s.issue(), await s.issue(), await s.issue()
+    at = s.at()
+    await s.relation(y[0], x[0], "precedes", at)
+    await s.relation(z[0], x[0], "precedes", at)
+    await s.pair(y, x, "follows", "precedes", at)
+    await s.pair(z, x, "follows", "precedes", at)
+    expected += [(y[1], "follows", "precedes"), (z[1], "follows", "precedes")]
+    expected += [(x[1], "precedes", "follows"), (x[1], "precedes", "follows")]
+
     # The other issue's key changed since: moved (issue alias) and project renamed (project alias).
     x, y = await s.issue(), await s.issue()
     await _execute(

@@ -25,10 +25,12 @@ still exist. An entry belongs to a relation when all of these hold:
   (``project_key_aliases``).
 
 A relation is fixed only when its ``issue_from`` entry shows the reversed
-type, which the fixed code never writes there; its ``issue_to`` entry (the
-canonical type) is swapped with it. A relation whose opposite-direction twin
-(same type, issues swapped) was inserted in the same transaction is skipped,
-since the entries could belong to either. Entries written since the fix show
+type, which the fixed code never writes there, and its ``issue_to`` entry
+shows the canonical type: both are swapped together. It is skipped when either
+side has no such entry or more than one (a twin in the opposite direction made
+in the same transaction and deleted since, for example), and when its twin
+(same type, issues swapped) was inserted in the same transaction and still
+exists: the entries could belong to either. Entries written since the fix show
 the canonical type on the ``issue_from`` side and never match. Entries of a
 deleted or re-created relation have no relation with their timestamp and stay
 as they are: a buggy pair then looks exactly like a correct pair of the
@@ -36,7 +38,8 @@ opposite type. "Removed" entries were always written with the stored type.
 
 Every changed row is recorded in ``relation_history_fix_0107`` (detail id, the
 key before and after), kept until the downgrade, which restores exactly those
-rows (still showing the value this revision wrote) and drops the table.
+rows (still showing the value this revision wrote) and drops the table. The
+table is not a model: ``alembic/env.py`` keeps autogenerate from dropping it.
 """
 
 from __future__ import annotations
@@ -92,24 +95,30 @@ candidates AS (
     )
 ),
 from_side AS (
-    SELECT r.id AS relation_id, e.detail_id, r.reversed AS old_prop_key, r.canonical AS new_prop_key
+    SELECT r.id AS relation_id, e.detail_id, r.reversed AS old_prop_key, r.canonical AS new_prop_key,
+           count(*) OVER (PARTITION BY r.id) AS matches
     FROM candidates r
     CROSS JOIN LATERAL ({
     _ADDED_ENTRY.format(side="r.issue_from_id", label="r.reversed", keys=_ISSUE_KEYS.format(issue="r.issue_to_id"))
 }) e
 ),
 to_side AS (
-    SELECT e.detail_id, r.canonical AS old_prop_key, r.reversed AS new_prop_key
+    SELECT r.id AS relation_id, e.detail_id, r.canonical AS old_prop_key, r.reversed AS new_prop_key,
+           count(*) OVER (PARTITION BY r.id) AS matches
     FROM candidates r
     CROSS JOIN LATERAL ({
     _ADDED_ENTRY.format(side="r.issue_to_id", label="r.canonical", keys=_ISSUE_KEYS.format(issue="r.issue_from_id"))
 }) e
-    WHERE r.id IN (SELECT relation_id FROM from_side)
+),
+fixed AS (
+    SELECT relation_id FROM from_side WHERE matches = 1
+    INTERSECT
+    SELECT relation_id FROM to_side WHERE matches = 1
 )
 INSERT INTO {_FIX_TABLE} (journal_detail_id, old_prop_key, new_prop_key)
-SELECT detail_id, old_prop_key, new_prop_key FROM from_side
+SELECT detail_id, old_prop_key, new_prop_key FROM from_side WHERE relation_id IN (SELECT relation_id FROM fixed)
 UNION ALL
-SELECT detail_id, old_prop_key, new_prop_key FROM to_side
+SELECT detail_id, old_prop_key, new_prop_key FROM to_side WHERE relation_id IN (SELECT relation_id FROM fixed)
 ON CONFLICT (journal_detail_id) DO NOTHING
 """  # noqa: S608 - fixed SQL fragments, no input
 
@@ -140,11 +149,17 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Only rows still showing what the upgrade wrote; a detail deleted since is simply gone.
+    # Without the record (dropped by hand) nothing can be restored exactly, so nothing is.
     op.execute(
         """
-        UPDATE journal_details d SET prop_key = f.old_prop_key
-        FROM relation_history_fix_0107 f
-        WHERE d.id = f.journal_detail_id AND d.prop_key = f.new_prop_key
+        DO $$
+        BEGIN
+            IF to_regclass('relation_history_fix_0107') IS NOT NULL THEN
+                UPDATE journal_details d SET prop_key = f.old_prop_key
+                FROM relation_history_fix_0107 f
+                WHERE d.id = f.journal_detail_id AND d.prop_key = f.new_prop_key;
+            END IF;
+        END $$
         """
     )
-    op.execute(f"DROP TABLE {_FIX_TABLE}")
+    op.execute(f"DROP TABLE IF EXISTS {_FIX_TABLE}")
