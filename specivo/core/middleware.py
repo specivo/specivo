@@ -698,7 +698,7 @@ class AuditBatchMiddleware:
             await self.app(scope, receive, send)
             return
 
-        from specivo.services.security_audit_service import bind_audit_context, reset_audit_context
+        from specivo.services.security_audit_service import bind_audit_context, release_audit_context
 
         # Initialise the per-request audit event buffer. The same list is bound
         # to the context, so code without the request (record_event) fills it too.
@@ -711,12 +711,18 @@ class AuditBatchMiddleware:
             ip_address=client_ip_from_scope(scope),
             user_agent=user_agent,
             state=state,
+            hold_throttled=True,
         )
         try:
             await self.app(scope, receive, send)
         finally:
-            reset_audit_context(token)
+            held = release_audit_context(token)
 
+        # Throttled events (specivo.services.audit_throttle) are decided only now, after the response.
+        if held:
+            from specivo.services.audit_throttle import admit_held
+
+            buffer.extend(await admit_held(held))
         # Flush collected audit events after the response.
         events = scope["state"].get("audit_events", [])
         if events:

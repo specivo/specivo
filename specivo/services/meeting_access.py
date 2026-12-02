@@ -14,7 +14,9 @@ the same everywhere:
 - **A write by an agent to a meeting only its person may not open** is 404
   like any hidden meeting, and still audited as before the read rule hid it
   (:func:`audit_hidden_write`: ``on_behalf_of_refused`` with
-  ``on_behalf_of_not_permitted``, the actor, key and person, no meeting).
+  ``on_behalf_of_not_permitted``, the actor, key and person, no meeting),
+  throttled and written after the response, with the same queries before
+  it as a 404 for a meeting that does not exist.
 - **Can open, lacks the write permission** (``manage_meetings``,
   ``delete_meetings``): 403.
 - **An agent acting for a person** (a service account whose key works for
@@ -166,15 +168,21 @@ async def audit_hidden_write(
     anyone else, nor when the agent could not make the write by its own
     rights either (it could not open the meeting, or lacks *permission*): a
     404 or 403 that is not a refusal on behalf of somebody.
+
+    The answer must not tell the agent which case it was in, by its timing
+    either: for every agent acting for a person both checks run, whatever
+    the first one found, so a hidden meeting and one that does not exist
+    take the same queries; and in a request the row itself is written after
+    the response (``acting_principal.audit_refusal``).
     """
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return
     from specivo.services.meeting_visibility import opens_alone
 
-    if not await opens_alone(session, actor, project_id, number):
-        return
-    if not await check_permission(actor, project_id, permission, session):
+    opens = await opens_alone(session, actor, project_id, number)
+    permitted = await check_permission(actor, project_id, permission, session)
+    if not (opens and permitted):
         return
     await acting_principal.audit_refusal(
         session, actor, principal, permission, project_id, acting_principal.CODE_NOT_PERMITTED

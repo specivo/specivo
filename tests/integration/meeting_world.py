@@ -209,3 +209,20 @@ async def create_meeting(client: AsyncClient, world: World, who: str = "author",
     resp = await call(client, world, who, "POST", world.base, json=body)
     assert resp.status_code == 201, resp.text
     return resp.json()
+
+
+async def forget_audit_throttle() -> None:
+    """Start every throttled audit key's window afresh, as if the minute had passed.
+
+    Refusals on behalf of a person write one row a minute per actor, key and
+    reason (``specivo.services.audit_throttle``); a test that wants a row for
+    each of several refusals calls this between them. The test's Valkey
+    database is its worker's own.
+    """
+    from specivo.core.redis import get_redis
+    from specivo.services.audit_throttle import KEY_PREFIX
+
+    redis = await get_redis()
+    windows = [key async for key in redis.scan_iter(f"{KEY_PREFIX}*") if not key.endswith(":suppressed")]
+    if windows:
+        await redis.delete(*windows)

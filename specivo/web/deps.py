@@ -622,6 +622,23 @@ async def require_user(
     return user_obj  # type: ignore[return-value]
 
 
+def presents_api_key(request: Request) -> bool:
+    """Whether *request* authenticates with an API key (``Authorization: Bearer spv_...``).
+
+    Web pages are for browser sessions and never accept one: such a request
+    is not signed in (:func:`get_current_user_optional` returns None without
+    resolving the key), so no page renders with the key's user, project limit
+    or acting principal, and an agent's key refused on behalf of its person
+    writes no audit row here. It still counts as a credential
+    (``has_credentials``), so it is never served as the anonymous visitor
+    either: the page asks to sign in.
+    """
+    from specivo.core.constants import API_KEY_PREFIX
+
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    return scheme == "Bearer" and token.startswith(API_KEY_PREFIX)
+
+
 async def get_current_user_optional(
     request: Request,
     db: AsyncSession,
@@ -630,6 +647,7 @@ async def get_current_user_optional(
 
     Returns the User model if authenticated, None otherwise.
     Used by web pages that work for both logged-in and anonymous visitors.
+    A request with an API key is never signed in here (:func:`presents_api_key`).
 
     Raises a 302 ``HTTPException`` — the redirect the web layer already uses —
     when the resolved user must change their password and the request is not
@@ -645,6 +663,8 @@ async def get_current_user_optional(
     from specivo.core.exceptions import AppError
     from specivo.core.security import authenticate_request
 
+    if presents_api_key(request):
+        return None
     try:
         # The forced password-change gate is off here on purpose. It answers
         # with 403, which this function would read as "not signed in" and turn

@@ -38,7 +38,15 @@ from specivo.services.api_key_scope import end_scope_context, start_scope_contex
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.user import TEST_PASSWORD, ServiceAccountFactory, UserFactory
-from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, join
+from tests.integration.meeting_world import (
+    World,
+    add_issue,
+    build_world,
+    call,
+    create_meeting,
+    forget_audit_throttle,
+    join,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -203,10 +211,10 @@ async def test_an_agent_whose_person_is_deactivated_opens_and_writes_nothing(
         assert resp.status_code == 403, (method, path, resp.text)
         assert resp.json()["errors"][0]["code"] == "on_behalf_of_inactive"
         assert OPEN not in resp.text and "Roadmap" not in resp.text
-    refusals = (await _refusals(db_session, world.user("agent_for_author")))[before:]
-    assert len(refusals) == 6
-    assert {row.details["reason"] for row in refusals} == {"on_behalf_of_inactive"}
-    assert {row.details["on_behalf_of"] for row in refusals} == {world.user("author").id}
+    # Six refusals of one agent, key and reason in a minute: one row (the audit is throttled).
+    [refusal] = (await _refusals(db_session, world.user("agent_for_author")))[before:]
+    assert refusal.details["reason"] == "on_behalf_of_inactive"
+    assert refusal.details["on_behalf_of"] == world.user("author").id
     assert (await db_session.scalar(select(MeetingLink.id).where(MeetingLink.meeting_id == opened["id"]))) is None
     # Another agent, whose person is active, is untouched.
     assert (await call(client, world, "agent_for_deleter", "GET", meeting_url)).status_code == 200
@@ -294,6 +302,7 @@ async def test_a_refused_write_on_a_hidden_meeting_is_404_and_audited_like_a_403
     assert resp.json()["errors"][0]["code"] == "not_found"
     assert SECRET not in resp.text
     [hidden] = (await _refusals(db_session, agent))[start:]
+    await forget_audit_throttle()
 
     # The reference: a 403 refusal of the same agent elsewhere (its person may not manage meetings).
     resp = await call(client, world, "agent", "POST", world.base, json={"title": OPEN, "starts_at": "2026-12-03"})
@@ -322,6 +331,7 @@ async def test_a_refused_write_on_a_hidden_meeting_is_404_and_audited_like_a_403
         ("PUT", f"{url}participants/", {"participants": []}),
         ("DELETE", url, None),
     ):
+        await forget_audit_throttle()
         resp = await call(client, world, "agent", method, path, json=body)
         assert resp.status_code == 404, (method, resp.text)
     rows = (await _refusals(db_session, agent))[start + 2 :]
