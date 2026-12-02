@@ -92,6 +92,9 @@ def _read_timing(line: str, number: int, report: Report) -> tuple[int | None, in
     end = parse_timecode(fields[0]) if fields else None
     if end is None:
         report.warn(IssueCode.BAD_TIMESTAMP, number, "The end time is missing or unreadable; only the start is kept.")
+    elif end < start:
+        report.warn(IssueCode.BAD_TIMESTAMP, number, "The end is before the start; the cue is kept without times.")
+        return None, None
     return start, end
 
 

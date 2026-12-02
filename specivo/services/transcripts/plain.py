@@ -26,7 +26,7 @@ from specivo.services.transcripts.result import IssueCode, RawCue, Report, ensur
 from specivo.services.transcripts.speakers import split_colon_prefix
 from specivo.services.transcripts.timecode import parse_timecode
 
-_TIME = r"[0-9]{1,7}(?::[0-9]{1,3}){1,2}(?:[.,][0-9]{1,3})?"
+_TIME = r"[0-9]{1,7}(?::[0-9]{2}){1,2}(?:[.,][0-9]{1,3})?"
 _TIME_ONLY = re.compile(rf"\[({_TIME})\]|\(({_TIME})\)|({_TIME})", re.ASCII)
 _LEADING_TIME = re.compile(rf"(?:\[({_TIME})\]|\(({_TIME})\)|({_TIME}))\s+(.*)", re.ASCII)
 _ZOOM_HEADER = re.compile(rf"\[([^\[\]]{{1,{TRANSCRIPT_MAX_SPEAKER_CHARS}}})\]\s+({_TIME})", re.ASCII)

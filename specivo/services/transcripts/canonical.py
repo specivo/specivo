@@ -41,7 +41,7 @@ def _check_header(data: dict[str, Any], report: Report) -> None:
     if data.get("format", FORMAT_NAME) != FORMAT_NAME:
         report.error(IssueCode.INVALID_STRUCTURE, None, f'"format" must be "{FORMAT_NAME}".', "$.format")
     version = data.get("version", VERSION)
-    if version != VERSION or isinstance(version, bool):
+    if type(version) is not int or version != VERSION:
         report.error(IssueCode.INVALID_STRUCTURE, None, f'"version" must be {VERSION}.', "$.version")
 
 

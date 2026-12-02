@@ -90,8 +90,16 @@ def test_end_before_start_drops_both_times() -> None:
     result = parse(_vtt("00:00:05.000 --> 00:00:04.000\nhi"), "x.vtt")
 
     assert _rows(result) == [(None, None, None, "hi")]
-    assert _warnings(result) == [(4, "bad_timestamp")]
-    assert result.warnings[0].message == "The end is before the start; the passage is kept without times."
+    # Reported on the timing line.
+    assert _warnings(result) == [(3, "bad_timestamp")]
+    assert result.warnings[0].message == "The end is before the start; the cue is kept without times."
+
+
+def test_json_end_before_start_drops_both_times() -> None:
+    result = parse(b'{"passages": [{"text": "a", "start_ms": 10, "end_ms": 5}]}', "a.json")
+
+    assert _rows(result) == [(None, None, None, "a")]
+    assert [(w.code, w.path) for w in result.warnings if w.code != "no_speaker"] == [("bad_timestamp", "$.passages[0]")]
 
 
 def test_block_without_timing_line() -> None:
@@ -136,6 +144,13 @@ def test_plain_bad_time_keeps_the_passage() -> None:
 
     assert _rows(result) == [("Alex", None, None, "hi"), ("Priya", 62000, None, "yes")]
     assert _warnings(result) == [(1, "bad_timestamp")]
+
+
+def test_plain_score_like_line_is_text_not_a_time() -> None:
+    result = parse(b"Alex: the score was\n2:1\n", "a.txt")
+
+    assert _rows(result) == [("Alex", None, None, "the score was 2:1")]
+    assert result.warnings == ()
 
 
 def test_plain_time_without_a_name_is_text() -> None:
@@ -192,6 +207,27 @@ def test_markup_settings_and_blocks() -> None:
     assert _rows(result) == [(None, 1000, 2000, "Bold under col ไทย Xx & <i>")]
     assert _warnings(result) == [(13, "markup_stripped")]
     assert result.warnings[0].message == "12 formatting tags were removed from cue text."
+
+
+@pytest.mark.parametrize(
+    ("cue", "text"),
+    [
+        ("hello <<<<<<<<<i>i>i>i>i>i>i>i>i> world", "hello i> world"),
+        ("<<i>i>x", "x"),
+        ("a<i/>b <b.x/>c", "ab c"),
+    ],
+)
+def test_nested_and_self_closing_vtt_tags_leave_no_markup(cue: str, text: str) -> None:
+    result = parse(_vtt(f"00:00:01.000 --> 00:00:02.000\n{cue}"), "x.vtt")
+
+    assert result.passages[0].text == text
+
+
+def test_srt_strike_and_self_closing_tags() -> None:
+    result = parse(b"1\n00:00:01,000 --> 00:00:02,000\n<s>old</s> new<i/>\n", "x.srt")
+
+    assert result.passages[0].text == "old new"
+    assert [(w.line, w.code) for w in result.warnings][0] == (3, "markup_stripped")
 
 
 def test_unknown_tags_are_text_not_markup() -> None:
@@ -260,6 +296,19 @@ def test_invalid_utf8_reports_the_line() -> None:
 
     assert _errors(result) == [(2, "bad_encoding", None)]
     assert result.passages == ()
+
+
+def test_invalid_utf8_line_counts_lone_cr() -> None:
+    result = parse(b"a\rb\r\nc\r\xff\n", "a.txt")
+
+    assert _errors(result) == [(4, "bad_encoding", None)]
+
+
+def test_double_bom_is_still_detected() -> None:
+    result = parse(codecs.BOM_UTF8 * 2 + b"WEBVTT\n\n00:01.000 --> 00:02.000\nhi\n")
+
+    assert result.format == "vtt"
+    assert _rows(result) == [(None, 1000, 2000, "hi")]
 
 
 def test_utf16_without_bom_is_bad_encoding() -> None:
@@ -364,6 +413,43 @@ def test_json_time_values_out_of_range_are_bad_timestamp() -> None:
         ("bad_timestamp", "$.segments[1].start"),
         ("bad_timestamp", "$.segments[1].end"),
     ]
+
+
+@pytest.mark.parametrize("start", [b"1e306", b"1" + b"0" * 400, b"2147484", b"-0.001"])
+def test_whisper_huge_or_negative_seconds_are_bad_timestamp(start: bytes) -> None:
+    result = parse(b'{"segments": [{"start": ' + start + b', "end": 1, "text": "x"}]}', "a.json")
+
+    assert _rows(result) == [(None, None, 1000, "x")]
+    assert [(w.code, w.path) for w in result.warnings if w.code != "no_speaker"] == [
+        ("bad_timestamp", "$.segments[0].start")
+    ]
+
+
+def test_largest_whisper_time_is_kept() -> None:
+    result = parse(b'{"segments": [{"start": 0, "end": 2147483.647, "text": "x"}]}', "a.json")
+
+    assert _rows(result) == [(None, 0, 2147483647, "x")]
+
+
+def test_canonical_version_must_be_the_integer_one() -> None:
+    result = parse(b'{"version": 1.0, "passages": [{"text": "a"}]}', "a.json")
+
+    assert _errors(result) == [(None, "invalid_structure", "$.version")]
+
+
+def test_lone_surrogates_and_invisible_characters_are_removed() -> None:
+    content = b'{"passages": [{"text": "hi \\ud800 there\\u200b\\u2060", "speaker": "A\\udfff"}]}'
+
+    result = parse(content, "a.json")
+
+    assert _rows(result) == [("A", None, None, "hi there")]
+
+
+def test_only_invisible_characters_is_an_empty_cue() -> None:
+    result = parse("Alex: one\n\nPriya: \u200b\u200e".encode(), "a.txt")
+
+    assert _rows(result) == [("Alex", None, None, "one")]
+    assert _warnings(result) == [(3, "empty_cue")]
 
 
 def test_canonical_negative_ms_is_bad_timestamp() -> None:

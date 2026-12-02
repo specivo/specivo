@@ -36,7 +36,8 @@ def decode(content: bytes) -> str:
         text = _decode_utf8(content.removeprefix(codecs.BOM_UTF8))
     if _looks_binary(text):
         raise fatal(IssueCode.NOT_TEXT, "The file is not text.")
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    # A second byte order mark (a file saved twice with one) is dropped too.
+    return text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _decode_utf16(content: bytes) -> str:
@@ -57,7 +58,8 @@ def _decode_utf8(body: bytes) -> str:
     try:
         return body.decode("utf-8")
     except UnicodeDecodeError as exc:
-        line = body.count(b"\n", 0, exc.start) + 1
+        before = body[: exc.start]
+        line = before.count(b"\n") + before.count(b"\r") - before.count(b"\r\n") + 1
         raise fatal(
             IssueCode.BAD_ENCODING,
             f"The file is not valid UTF-8 (byte {exc.start}); save it as UTF-8.",

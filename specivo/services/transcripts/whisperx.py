@@ -31,7 +31,7 @@ def _seconds(segment: dict[str, Any], key: str, path: str, report: Report) -> in
     if not is_number(value):
         report.error(IssueCode.INVALID_STRUCTURE, None, f'"{key}" must be a number of seconds.', f"{path}.{key}")
         return None
-    millis = seconds_to_ms(float(value))
+    millis = seconds_to_ms(value)
     if millis is None:
         report.warn(
             IssueCode.BAD_TIMESTAMP, None, f'"{key}" is out of range; the passage has no {key} time.', f"{path}.{key}"

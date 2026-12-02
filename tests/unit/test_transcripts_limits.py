@@ -21,13 +21,14 @@ from specivo.core.constants import (
     TRANSCRIPT_MAX_REPORTED_ISSUES,
 )
 from specivo.services.transcripts import FATAL_CODES, FORMATS, ParseResult, parse, to_canonical_json
-from specivo.services.transcripts.text import split_long
+from specivo.services.transcripts.text import SRT_TAGS, VTT_TAGS, split_long
 
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "transcripts"
 
-_MARKUP = re.compile(r"</?(?:c|i|b|u|v|lang|ruby|rt|font)(?:[.\s][^<>]*)?>|\{\\", re.IGNORECASE)
+_INVISIBLE = re.compile("[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufeff\u200b\ud800-\udfff]")
+_CUE_TAGS = {"vtt": VTT_TAGS, "srt": SRT_TAGS}
 
 
 def _cues(count: int) -> bytes:
@@ -203,6 +204,13 @@ _ALPHABET = [
     '"text"',
     '"start"',
     "1e309",
+    "1e306",
+    "9" * 400,
+    "\\ud800",
+    "\u200b",
+    "<<<<<<<<<<i>i>i>i>i>i>i>i>i>i>",
+    "<s>",
+    "<i/>",
     "NaN",
     "null",
     "true",
@@ -229,12 +237,16 @@ def _assert_well_formed(result: ParseResult) -> None:
         assert passage.position == index
         assert passage.text and passage.text == passage.text.strip()
         assert len(passage.text) <= TRANSCRIPT_MAX_PASSAGE_CHARS
-        assert not _MARKUP.search(passage.text) or result.format in ("plain", "whisperx_json", "specivo_json")
-        assert not any(ch < " " for ch in passage.text)
+        cue_tags = _CUE_TAGS.get(result.format or "")
+        assert cue_tags is None or not cue_tags.search(passage.text)
+        assert not _INVISIBLE.search(passage.text)
+        passage.text.encode("utf-8")
         if passage.start_ms is not None and passage.end_ms is not None:
             assert 0 <= passage.start_ms <= passage.end_ms
         if passage.speaker is not None:
             assert 0 < len(passage.speaker) <= 200
+            assert not _INVISIBLE.search(passage.speaker)
+            passage.speaker.encode("utf-8")
 
 
 @pytest.mark.parametrize("seed", range(400))

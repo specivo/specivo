@@ -38,8 +38,14 @@ def parse_timecode(value: str) -> int | None:
 
 
 def seconds_to_ms(value: float) -> int | None:
-    """Milliseconds for a number of seconds (WhisperX ``start``/``end``), or ``None``."""
-    if not math.isfinite(value) or value < 0:
+    """Milliseconds for a number of seconds (WhisperX ``start``/``end``), or ``None``.
+
+    Range checks come before any arithmetic, so huge integers and floats
+    near the float limit give ``None`` instead of an ``OverflowError``.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value < 0 or value > TRANSCRIPT_MAX_TIME_MS / _MS_PER_SECOND:
         return None
     millis = round(value * _MS_PER_SECOND)
     return millis if millis <= TRANSCRIPT_MAX_TIME_MS else None
