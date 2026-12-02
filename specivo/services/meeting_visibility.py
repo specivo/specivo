@@ -11,6 +11,13 @@ A reader may open a meeting when all of these hold:
    the reader is one of its user participants or its author. Administrators
    open every meeting; a project manager who is neither does not.
 
+5. **an agent acting for a person** (a service account whose key works for
+   someone, ``acting_principal``): the person may open the meeting too, by
+   rules 1 to 4, and is active. A meeting is readable only when both may
+   open it. With no acting principal (a browser session), a person's own
+   key, or an autonomous service account (no ``works_for_id``), the reader's
+   own rights alone decide.
+
 For anyone else the meeting does not exist: reads answer 404 and lists and
 counts leave it out. :func:`visible_meetings_clause` is the SQL form, a
 predicate over ``meetings`` like ``IssueService.visible_issues_clause``;
@@ -38,6 +45,7 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
+from specivo.services import acting_principal
 from specivo.services.api_key_scope import scope_clause
 from specivo.services.permission_service import Permission, projects_granting, role_grants, user_memberships
 
@@ -82,7 +90,36 @@ def _participant_clause(user_id: int) -> ColumnElement[bool]:
 
 
 async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnElement[bool]:
-    """A predicate over ``meetings`` selecting every meeting *user* may open; see the module docstring."""
+    """A predicate over ``meetings`` selecting every meeting *user* may open; see the module docstring.
+
+    The one read rule of meetings. When *user* is an agent acting for a person
+    (rule 5), the predicate also requires that the person may open the
+    meeting, so the agent never reads a meeting, its participants, links or
+    transcript that its person could not (a confused deputy). A missing or
+    inactive person opens nothing.
+
+    Every reader of meeting content goes through this predicate (or
+    :func:`is_visible` / :func:`visible_ids`, built on it) with the
+    authenticated user, never with a user it resolved itself: the meetings
+    list with its counts and pages, a meeting's detail, participants and
+    links, passages and their search, transcript preview and import, the
+    external-participant directory, and notifications naming a meeting. Later
+    readers reuse it the same way: the MCP meetings tools, quotes on issue
+    and wiki pages, passage search, the context pack, graph edges through
+    meetings, and the calendar, agenda and ICS feeds.
+    """
+    clause = await _reader_clause(session, user)
+    principal = acting_principal.principal_for(user.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return clause
+    person = await session.get(User, principal.on_behalf_of_id)
+    if person is None or person.status != "active" or person.is_anonymous:
+        return false()
+    return and_(clause, await _reader_clause(session, person))
+
+
+async def _reader_clause(session: AsyncSession, user: User) -> ColumnElement[bool]:
+    """Rules 1 to 4 for *user* alone."""
     if user.is_admin:
         enabled = select(EnabledModule.project_id).where(EnabledModule.name == MODULE_MEETINGS)
         clause: ColumnElement[bool] = Meeting.project_id.in_(enabled)
@@ -102,7 +139,7 @@ async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnEl
 
 
 async def is_visible(session: AsyncSession, meeting: Meeting, user: User) -> bool:
-    """Whether *user* may open *meeting*."""
+    """Whether *user* may open *meeting* (and, for an agent acting for a person, that person too)."""
     clause = await visible_meetings_clause(session, user)
     found = await session.scalar(select(Meeting.id).where(Meeting.id == meeting.id, clause))
     return found is not None
@@ -118,12 +155,19 @@ async def visible_ids(session: AsyncSession, user: User, ids: Iterable[int]) -> 
 
 
 async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
-    """Every active user who may open *meeting* now, regardless of any API key limit.
+    """Every active user who may open *meeting* now, regardless of any API key limit or acting principal.
 
     The audience of the meeting's live events: active administrators, plus the
     active members whose roles (held directly or through a group) grant
     ``view_meetings``, narrowed to its user participants and its author when
     it is visible to participants only. Nobody when the module is off.
+
+    Recipients, not readers of content: a live event carries ids only and goes
+    to browser sessions only (API keys get no realtime ticket), and a
+    notification row is rendered for whoever reads it through
+    :func:`visible_meetings_clause`, so an agent reading its notifications
+    for a person who may not open the meeting gets the "no longer
+    accessible" fallback, without title or link.
     """
     enabled = await session.scalar(
         select(EnabledModule.id).where(

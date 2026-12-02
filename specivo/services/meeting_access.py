@@ -6,7 +6,9 @@ the same everywhere:
 - **Module off, or no** ``view_meetings``: 404, for every route of the
   project, administrators included for a switched-off module
   (:func:`require_access`). A meeting the reader may not open is 404 as well
-  (``MeetingService.get_for_reader``).
+  (``MeetingService.get_for_reader``). For an agent acting for a person,
+  "may open" already means both may (``meeting_visibility``, rule 5), so a
+  meeting its person may not open is 404 for reads and writes alike.
 - **Can open, lacks the write permission** (``manage_meetings``,
   ``delete_meetings``): 403.
 - **An agent acting for a person** (a service account whose key works for
@@ -14,10 +16,11 @@ the same everywhere:
   and every issue or page the write touches, so both the account and the
   person must hold the permission and see those items, and then also checks
   that the person may open the meeting itself. A service account that is a
-  participant of a restricted meeting therefore still cannot change it for
-  someone who is not, and after the write (:func:`person_sees`) the
-  person must still be able to open the meeting. Refusals are 403 ``on_behalf_of_not_permitted`` and
-  audited without naming the meeting or any item.
+  participant of a restricted meeting therefore cannot read or change it for
+  someone who is not (404), and after the write (:func:`person_sees`) the
+  person must still be able to open the meeting. Refusals of the guard are
+  403 ``on_behalf_of_not_permitted`` and audited without naming the meeting
+  or any item.
 """
 
 from __future__ import annotations
@@ -88,9 +91,10 @@ async def guard(
 async def person_sees(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:
     """Refuse unless the person an agent acts for may open *meeting*; a no-op for anyone else.
 
-    Called before a write (the person must see what is changed) and again
-    after it (a write must not leave the person unable to open the meeting:
-    a restricted meeting without them, or one made restricted). A refusal
+    Called before a write (the person must see what is changed; the read rule
+    already hides such a meeting, so this is a second line) and again after
+    it (a write must not leave the person unable to open the meeting: a
+    restricted meeting without them, or one made restricted). A refusal
     after the write raises, and the request's transaction is rolled back.
     """
     principal = acting_principal.principal_for(actor.id)

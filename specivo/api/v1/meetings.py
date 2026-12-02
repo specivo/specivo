@@ -3,7 +3,9 @@
 All routes are under ``/projects/{key}/meetings/`` and address a meeting by
 its number. With the meetings module off, or without ``view_meetings``, every
 route answers 404; a meeting the caller may not open is 404 too and is left
-out of lists and counts. Writes need ``manage_meetings`` (deleting:
+out of lists and counts. An agent acting for a person opens only the
+meetings that person may open too (``meeting_visibility``, rule 5), on every
+route. Writes need ``manage_meetings`` (deleting:
 ``delete_meetings``) and answer 403 without it. See
 ``specivo.services.meeting_access`` and ``meeting_visibility``.
 

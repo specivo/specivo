@@ -15,10 +15,11 @@ fresh rows, before anything is written:
    resolved again (401 otherwise);
 2. the project exists and the caller reaches it within the key's limit, the
    ``meetings`` module is on and the caller holds ``view_meetings`` (404);
-3. the caller may open the meeting (404, also for a deleted meeting);
+3. the caller may open the meeting (404, also for a deleted meeting), and
+   so may the person an agent works for (``meeting_visibility``, rule 5);
 4. the caller holds ``manage_meetings`` (403);
-5. "on behalf of": the person an agent works for holds it too and may open
-   the meeting (403 ``on_behalf_of_not_permitted``).
+5. "on behalf of": the person an agent works for holds it too
+   (403 ``on_behalf_of_not_permitted``).
 
 Every refusal uses the module's usual answers, which name neither the meeting
 nor anything in it. A permission refusal is audited with the HTTP request

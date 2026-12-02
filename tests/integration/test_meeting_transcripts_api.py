@@ -297,11 +297,12 @@ async def test_an_agent_participant_cannot_import_for_a_person_who_cannot_open_t
 ) -> None:
     """The service account is a participant; the person it works for manages meetings but is not one."""
     number = await _restricted(client, world, "agent_for_deleter")
-    assert (await call(client, world, "agent_for_deleter", "GET", _url(world, number, ""))).status_code == 200
+    read = await call(client, world, "agent_for_deleter", "GET", _url(world, number, "passages/"))
+    assert read.status_code == 404
+    _hidden(read)
     for preview in (True, False):
         resp = await _upload(client, world, "agent_for_deleter", number, VTT, preview=preview, mode="append")
-        assert resp.status_code == 403, resp.text
-        assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+        assert resp.status_code == 404, resp.text
         _hidden(resp)
         assert "We ship" not in resp.text
     count = await db_session.scalar(
@@ -359,14 +360,9 @@ async def test_visibility_matrix_of_a_restricted_meeting(client: AsyncClient, wo
         _hidden(resp)
 
     # A service account that is a participant itself, working for a member who may not open the
-    # meeting: preview and import are refused (the person's rights bind every write) with nothing
-    # of the meeting in the body. Reading follows the account's own rights, as for the meeting
-    # itself (design, open question 9: the person's rights bind the writes that stamp provenance).
-    listed, preview, imported = await answers("agent")
-    assert listed.status_code == 200
-    for resp in (preview, imported):
-        assert resp.status_code == 403
-        assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    # meeting: the meeting does not exist for it, for reading the transcript as for writing it.
+    for resp in await answers("agent"):
+        assert resp.status_code == 404, resp.text
         _hidden(resp)
 
     # Service accounts that are no participants: 404, whoever they work for (here the author).
