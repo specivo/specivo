@@ -220,9 +220,9 @@ async def forget_audit_throttle() -> None:
     database is its worker's own.
     """
     from specivo.core.redis import get_redis
-    from specivo.services.audit_throttle import KEY_PREFIX
+    from specivo.services.audit_throttle import KEY_PREFIX, is_window_key
 
     redis = await get_redis()
-    windows = [key async for key in redis.scan_iter(f"{KEY_PREFIX}*") if not key.endswith(":suppressed")]
+    windows = [key async for key in redis.scan_iter(f"{KEY_PREFIX}*") if is_window_key(key)]
     if windows:
         await redis.delete(*windows)

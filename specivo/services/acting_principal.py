@@ -353,8 +353,10 @@ async def audit_refusal(
 
     An agent that keeps retrying would write a row per call, so the rows are
     throttled per actor, API key, reason, project and permission: one a
-    minute, the next one carrying how many were left out
-    (``details["suppressed"]``; ``specivo.services.audit_throttle``). So
+    minute, the next one carrying how many were left out and their
+    distinct addresses (``details["suppressed"]``, ``details["ips"]``;
+    ``specivo.services.audit_throttle``), or, when the agent stops, a
+    summary row written by the throttle's sweep. So
     every project and permission an agent was refused for shows in the
     trail, with the time of its first refusal; only repeats of the same
     refusal are counted instead of written. The keys stay bounded: a

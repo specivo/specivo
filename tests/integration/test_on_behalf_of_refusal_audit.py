@@ -105,7 +105,8 @@ async def test_a_hundred_retries_in_a_minute_write_one_row_and_the_next_row_coun
     assert (await call(client, world, "agent_for_author", "GET", world.base)).status_code == 403
     rows = await _refusals(db_session, agent)
     assert len(rows) == 2
-    assert rows[1].details == {**first.details, "suppressed": 99}
+    # The 99 came from the same client address as the first.
+    assert rows[1].details == {**first.details, "suppressed": 99, "ips": [first.ip_address]}
     assert rows[1].request_id and rows[1].ip_address
 
     # Another agent's refusals are throttled apart: its first one is written.
@@ -174,7 +175,7 @@ async def test_refusals_for_other_projects_or_permissions_are_not_folded_into_on
             )
     finally:
         held = release_audit_context(token)
-    written = await audit_throttle.admit_held(held)
+    written = [admission.row for admission in await audit_throttle.admit_held(held)]
     assert [(e["permission"], e["project_id"]) for e in written] == [
         ("manage_meetings", world.project.id),
         ("manage_meetings", world.other.id),
@@ -192,29 +193,30 @@ async def test_refusals_for_other_projects_or_permissions_are_not_folded_into_on
     finally:
         held = release_audit_context(token)
     [again] = await audit_throttle.admit_held(held)
-    assert again["details"]["suppressed"] == 1
+    assert again.row["details"]["suppressed"] == 1
 
 
 async def test_a_valkey_that_does_not_answer_lets_the_row_through(monkeypatch: pytest.MonkeyPatch) -> None:
     class Hung:
-        async def eval(self, *_args: Any) -> int:
+        async def eval(self, *_args: Any) -> None:
             await asyncio.sleep(3600)
-            return -1
 
     async def hung() -> Hung:
         return Hung()
 
     monkeypatch.setattr(audit_throttle, "get_redis", hung)
     monkeypatch.setattr(audit_throttle, "VALKEY_TIMEOUT_SECONDS", 0.05)
-    assert await audit_throttle.admit("on_behalf_of_refused:test:hung") == 0
+    event = {"event_type": "on_behalf_of_refused", "details": {"n": 1}}
+    admission = await audit_throttle.admit("on_behalf_of_refused:test:hung", event)
+    assert admission is not None and admission.row == event and admission.mark is None
 
 
 async def test_a_request_holds_a_bounded_number_of_events(monkeypatch: pytest.MonkeyPatch) -> None:
     """Past :data:`audit_throttle.MAX_HELD` an event is decided and written at once, not held."""
     written: list[dict] = []
 
-    async def write_apart(_session: Any, _event_type: Any, fields: dict) -> None:
-        written.append(fields)
+    async def write_apart(_session: Any, row: dict) -> None:
+        written.append(row)
 
     monkeypatch.setattr(audit_throttle, "_write_apart", write_apart)
     token = bind_audit_context([], hold_throttled=True)
@@ -239,8 +241,9 @@ async def test_a_request_that_fails_after_a_refusal_still_writes_its_row(monkeyp
     """A held refusal is decided and written when the request ends in an unhandled error too."""
     flushed: list[list[dict]] = []
 
-    async def flush(_self: AuditBatchMiddleware, events: list[dict], _app: object = None) -> None:
+    async def flush(_self: AuditBatchMiddleware, events: list[dict], _app: object = None) -> bool:
         flushed.append(list(events))
+        return True
 
     async def failing_app(_scope: Any, _receive: Any, _send: Any) -> None:
         await audit_throttle.write(
@@ -264,8 +267,8 @@ async def test_a_task_that_outlives_its_request_writes_at_once(monkeypatch: pyte
     """After the request is done, its context holds nothing more: a late event is decided and written at once."""
     written: list[dict] = []
 
-    async def write_apart(_session: Any, _event_type: Any, fields: dict) -> None:
-        written.append(fields)
+    async def write_apart(_session: Any, row: dict) -> None:
+        written.append(row)
 
     monkeypatch.setattr(audit_throttle, "_write_apart", write_apart)
     token = bind_audit_context([], hold_throttled=True)
@@ -301,11 +304,11 @@ def _statements_before_the_audit_flush(db: AsyncSession) -> Iterator[list[str]]:
         if not flushing:
             statements.append(re.sub(r"sa_savepoint_\d+", "sa_savepoint", statement))
 
-    async def flush_and_mark(self: AuditBatchMiddleware, events: list[dict], app: object = None) -> None:
+    async def flush_and_mark(self: AuditBatchMiddleware, events: list[dict], app: object = None) -> bool:
         nonlocal flushing
         flushing = True
         try:
-            await flush(self, events, app)
+            return await flush(self, events, app)
         finally:
             flushing = False
 
