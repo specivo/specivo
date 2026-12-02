@@ -163,9 +163,10 @@ async def activate_checked(
     """:func:`activate`, then :func:`require_active_person`: how every API key call starts.
 
     No call is exempt, a reporter's ingest push included: usage attributed on
-    behalf of a person who is gone would reopen the gap. The reporter keeps
-    refused records on its machine and sends them once the agent is
-    reassigned (a 403 stops its push without marking anything delivered).
+    behalf of a person who is gone would reopen the gap. A 403 stops the
+    reporter's push without marking anything delivered, so it sends the
+    records again on a later run, while the AI tool still keeps the logs they
+    come from.
     """
     principal = activate(user, api_key, agent_session_id)
     await require_active_person(session, user, principal)
