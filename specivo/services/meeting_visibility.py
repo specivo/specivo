@@ -16,7 +16,8 @@ A reader may open a meeting when all of these hold:
    rules 1 to 4, and is active. A meeting is readable only when both may
    open it. With no acting principal (a browser session), a person's own
    key, or an autonomous service account (no ``works_for_id``), the reader's
-   own rights alone decide.
+   own rights alone decide. (An agent whose person is not active never gets
+   this far: its calls are refused, ``acting_principal.require_active_person``.)
 
 For anyone else the meeting does not exist: reads answer 404 and lists and
 counts leave it out. :func:`visible_meetings_clause` is the SQL form, a
@@ -103,7 +104,8 @@ async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnEl
     authenticated user, never with a user it resolved itself: the meetings
     list with its counts and pages, a meeting's detail, participants and
     links, passages and their search, transcript preview and import, the
-    external-participant directory, and notifications naming a meeting. Readers still to be
+    external-participant directory, and notifications naming a meeting (their rows and counts,
+    ``notification_store.reader_inbox_clause``). Readers still to be
     built are to reuse it the same way: the MCP meetings tools, quotes on issue
     and wiki pages, passage search, the context pack, graph edges through
     meetings, and the calendar, agenda and ICS feeds.
@@ -140,6 +142,19 @@ async def _reader_clause(session: AsyncSession, user: User) -> ColumnElement[boo
     )
 
 
+async def opens_alone(session: AsyncSession, user: User, project_id: int, number: int) -> bool:
+    """Whether *user* may open meeting *number* of *project_id* by its own rights (rules 1 to 4), ignoring rule 5.
+
+    Not a read check: only for telling, after a 404, whether an agent was
+    stopped by the person it acts for (``meeting_access.audit_hidden_write``).
+    """
+    clause = await _reader_clause(session, user)
+    found = await session.scalar(
+        select(Meeting.id).where(Meeting.project_id == project_id, Meeting.number == number, clause)
+    )
+    return found is not None
+
+
 async def is_visible(session: AsyncSession, meeting: Meeting, user: User) -> bool:
     """Whether *user* may open *meeting* (and, for an agent acting for a person, that person too)."""
     clause = await visible_meetings_clause(session, user)
@@ -166,10 +181,10 @@ async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
 
     Recipients, not readers of content: a live event carries ids only and goes
     to browser sessions only (API keys get no realtime ticket), and a
-    notification row is rendered for whoever reads it through
-    :func:`visible_meetings_clause`, so an agent reading its notifications
-    for a person who may not open the meeting gets the "no longer
-    accessible" fallback, without title or link.
+    notification row is read through :func:`visible_meetings_clause`: an
+    agent reading its notifications for a person who may not open the
+    meeting does not get the row at all, nor count it
+    (``notification_store.reader_inbox_clause``).
     """
     enabled = await session.scalar(
         select(EnabledModule.id).where(
@@ -221,6 +236,7 @@ __all__ = [
     "is_visible",
     "meeting_project_ids",
     "meeting_ref",
+    "opens_alone",
     "parse_meeting_ref",
     "reader_ids",
     "visible_ids",

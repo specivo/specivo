@@ -110,9 +110,13 @@ class User(Base, TimestampMixin):
     is_service_account: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # The person a service account (an agent) works for: the AI usage the agent
     # reports is billed through that person's billing accounts and plans
-    # (``specivo.services.ai_billing_resolution``). Set by administrators.
+    # (``specivo.services.ai_billing_resolution``), and the agent acts on that
+    # person's behalf (``specivo.services.acting_principal``). Set by
+    # administrators. ``NO ACTION`` on delete: the person cannot be deleted
+    # while an agent works for them, so an agent never turns autonomous by
+    # accident; an administrator reassigns it or clears this first.
     works_for_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey("users.id", ondelete="NO ACTION"), nullable=True
     )
     # Set when somebody other than the account owner chose the current password
     # (an administrator, an import). The owner is refused everything except the

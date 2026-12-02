@@ -50,7 +50,7 @@ from specivo.schemas.meeting import (
     TranscriptStatus,
 )
 from specivo.services import acting_principal, domain_events, meeting_participants
-from specivo.services.meeting_access import guard, meeting_not_found, person_sees
+from specivo.services.meeting_access import audit_hidden_write, guard, meeting_not_found, person_sees
 from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -153,13 +153,22 @@ class MeetingService:
     # Reading
     # ------------------------------------------------------------------
 
-    async def get_for_reader(self, session: AsyncSession, project: Project, number: int, reader: User) -> Meeting:
-        """Meeting *number* of *project* if *reader* may open it; else 404, the same for a missing one."""
+    async def get_for_reader(
+        self, session: AsyncSession, project: Project, number: int, reader: User, *, write: Permission | None = None
+    ) -> Meeting:
+        """Meeting *number* of *project* if *reader* may open it; else 404, the same for a missing one.
+
+        *write* is the permission of the write the meeting is read for: a 404
+        that only the person an agent acts for caused is then audited
+        (``meeting_access.audit_hidden_write``); the answer stays 404.
+        """
         clause = await visible_meetings_clause(session, reader)
         meeting = await session.scalar(
             select(Meeting).where(Meeting.project_id == project.id, Meeting.number == number, clause)
         )
         if meeting is None:
+            if write is not None:
+                await audit_hidden_write(session, reader, write, project.id, number)
             raise meeting_not_found()
         return meeting
 

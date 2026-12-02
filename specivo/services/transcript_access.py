@@ -81,7 +81,8 @@ async def _refresh_credentials(session: AsyncSession, actor: User) -> None:
         raise UnauthorizedError(_("The API key is no longer valid."))
     await activate_api_key_scope(session, key)
     # A service account may have been given another person to work for meanwhile.
-    acting_principal.activate(current, key, principal.agent_session_id)
+    refreshed = acting_principal.activate(current, key, principal.agent_session_id)
+    await acting_principal.require_active_person(session, current, refreshed)
 
 
 async def _check(session: AsyncSession, project: Project, number: int, actor: User, request: Request | None) -> Meeting:
@@ -89,7 +90,7 @@ async def _check(session: AsyncSession, project: Project, number: int, actor: Us
     await _refresh_credentials(session, actor)
     await _projects.require_project_access(session, project, actor)
     await require_access(session, actor, project, request=request)
-    meeting = await _meetings.get_for_reader(session, project, number, actor)
+    meeting = await _meetings.get_for_reader(session, project, number, actor, write=Permission.MANAGE_MEETINGS)
     await require_access(session, actor, project, Permission.MANAGE_MEETINGS, request=request)
     await guard(session, actor, Permission.MANAGE_MEETINGS, project.id, meeting=meeting)
     return meeting
