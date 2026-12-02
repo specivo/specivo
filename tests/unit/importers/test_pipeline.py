@@ -489,3 +489,24 @@ class TestSummary:
         text = summary.format_text()
         assert "File missing" in text
         assert "attachment=8" in text
+
+
+@async_test
+class TestActingPrincipal:
+    async def test_an_import_runs_autonomously_and_leaves_no_principal_behind(self):
+        """Nobody in Specivo starts an import: what it writes acts for nobody, never for an assumed person."""
+        from specivo.services import acting_principal
+        from specivo.services.acting_principal import ActingPrincipal
+
+        adapter, factory = FakeAdapter(), FakeSessionFactory()
+        seen: list[ActingPrincipal | None] = []
+
+        async def record(ctx):
+            seen.append(acting_principal.current())
+
+        for dry_run in (False, True):
+            pipeline = _pipeline(factory, adapter, dry_run=dry_run)
+            pipeline.register(ImportPhase.RELATIONS, record)
+            await pipeline.run()
+        assert seen == [ActingPrincipal(actor_id=None, autonomous=True)] * 2
+        assert acting_principal.current() is None

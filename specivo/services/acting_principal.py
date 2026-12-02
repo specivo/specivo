@@ -15,9 +15,18 @@ A person's own API key (REST or MCP)                   the person   the person  
 A service account's key, ``works_for_id`` set          the account  works_for_id    no
 A service account's key, no ``works_for_id``           the account  --              yes
 A signed-in browser session                            no principal: the writer is the person
+                                                       (:func:`sign_in` marks it)
 A Celery task started by a person (:func:`for_user`)   --           that person     no
 A Celery task nobody started (:func:`autonomous`)      --           --              yes
+Code that set none of the above                        nothing is claimed: ``unknown``
 =====================================================  ===========  ==============  ==========
+
+A person is never assumed: a write counts as the person's own only when
+:func:`sign_in` marked that person for the request (``authenticate_request``
+does, for a browser session or a login token). Code outside a request (a
+Celery task, a command, startup code) that sets neither a principal nor a
+signed-in person gets origin ``unknown``
+(:func:`specivo.services.provenance.stamp`).
 
 The value is a snapshot: changing ``works_for_id`` later does not rewrite
 what was written.
@@ -38,7 +47,8 @@ the MCP tool session helper for MCP, both through :func:`activate_checked`),
 next to the key's project limit
 (``specivo.services.api_key_scope``), and reset with it: by
 ``ApiKeyScopeMiddleware`` around every HTTP request and by the MCP helper
-around every tool call. Nothing a caller sends sets it; there is no request
+around every tool call. The signed-in person (:func:`sign_in`) has the same
+lifetime. Nothing a caller sends sets it; there is no request
 parameter for origin or "on behalf of".
 
 The guard (:func:`require`)
@@ -101,11 +111,42 @@ class ActingPrincipal:
 
 
 _current: ContextVar[ActingPrincipal | None] = ContextVar("specivo_acting_principal", default=None)
+#: The person signed in for this request (browser session or login token), set by :func:`sign_in`.
+_signed_in: ContextVar[int | None] = ContextVar("specivo_signed_in_user", default=None)
+
+#: What :func:`start_context` returns and :func:`end_context` restores.
+ContextTokens = tuple[Token[ActingPrincipal | None], Token[int | None]]
 
 
 def current() -> ActingPrincipal | None:
     """The acting principal of this call, or None (a browser session, or code outside any request)."""
     return _current.get()
+
+
+def sign_in[U: User](user: U) -> U:
+    """Mark *user* as the person signed in for this request (dropped with :func:`end_context`); return it.
+
+    Called by ``authenticate_request`` for a browser session or a login
+    token, never for an API key. Only with this mark does a write without a
+    principal count as the person's own act.
+    """
+    _signed_in.set(user.id)
+    return user
+
+
+def is_signed_in(user_id: int) -> bool:
+    """Whether *user_id* is the signed-in person of this request and no principal is current."""
+    return _current.get() is None and _signed_in.get() == user_id
+
+
+@contextmanager
+def signed_in(user_id: int) -> Iterator[None]:
+    """Run a block as *user_id*'s signed-in session (tests, and code acting for a person outside a request)."""
+    token = _signed_in.set(user_id)
+    try:
+        yield
+    finally:
+        _signed_in.reset(token)
 
 
 def principal_for(user_id: int) -> ActingPrincipal | None:
@@ -192,14 +233,16 @@ async def require_active_person(session: AsyncSession, actor: User, principal: A
     await _refuse(session, actor, principal, None, None, CODE_INACTIVE)
 
 
-def start_context() -> Token[ActingPrincipal | None]:
-    """Start a call with no principal; pass the token to :func:`end_context`."""
-    return _current.set(None)
+def start_context() -> ContextTokens:
+    """Start a call with no principal and nobody signed in; pass the tokens to :func:`end_context`."""
+    return _current.set(None), _signed_in.set(None)
 
 
-def end_context(token: Token[ActingPrincipal | None]) -> None:
-    """Restore the principal that was current before :func:`start_context`."""
-    _current.reset(token)
+def end_context(tokens: ContextTokens) -> None:
+    """Restore the principal and signed-in person that were current before :func:`start_context`."""
+    principal_token, signed_in_token = tokens
+    _signed_in.reset(signed_in_token)
+    _current.reset(principal_token)
 
 
 @contextmanager

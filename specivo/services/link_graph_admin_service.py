@@ -142,23 +142,14 @@ async def run_full_rebuild(
     run's locks; this only does the work and writes the last result.
     """
     from specivo.core.utils import utcnow
-    from specivo.services.entity_link_index import defer_entity_links
-    from specivo.services.entity_link_service import EntityLinkService
+    from specivo.services import acting_principal
 
-    service = EntityLinkService()
     started = time.monotonic()
     started_at = utcnow().isoformat()
-    async with factory() as session:
-        keys = await source_keys(session, project_id)
-    total = len(keys)
-    failures: list[tuple[tuple[str, int], str]] = []
-    for i in range(0, total, LINK_REBUILD_BATCH):
-        batch = keys[i : i + LINK_REBUILD_BATCH]
-        async with factory() as session:
-            defer_entity_links(session)
-            failures.extend(await service.rebuild_sources(session, batch, commit_each=True))
-        if progress is not None:
-            await progress(min(i + LINK_REBUILD_BATCH, total), total)
+    # Started from settings, the backfill or the command line, the rebuild is
+    # autonomous: a rule it runs acts for nobody (text links name their author).
+    with acting_principal.autonomous():
+        total, failures = await _rebuild_in_batches(factory, project_id, progress)
 
     async with factory() as session:
         # Links into the project itself: the summary is shown to anyone who
@@ -183,6 +174,30 @@ async def run_full_rebuild(
         await mark_rebuilt(session, project_id)
         await session.commit()
     return summary
+
+
+async def _rebuild_in_batches(
+    factory: async_sessionmaker[AsyncSession],
+    project_id: int | None,
+    progress: Callable[[int, int], Awaitable[None]] | None,
+) -> tuple[int, list[tuple[tuple[str, int], str]]]:
+    """Rebuild every source of the scope in batches; return how many there were and the failures."""
+    from specivo.services.entity_link_index import defer_entity_links
+    from specivo.services.entity_link_service import EntityLinkService
+
+    service = EntityLinkService()
+    async with factory() as session:
+        keys = await source_keys(session, project_id)
+    total = len(keys)
+    failures: list[tuple[tuple[str, int], str]] = []
+    for i in range(0, total, LINK_REBUILD_BATCH):
+        batch = keys[i : i + LINK_REBUILD_BATCH]
+        async with factory() as session:
+            defer_entity_links(session)
+            failures.extend(await service.rebuild_sources(session, batch, commit_each=True))
+        if progress is not None:
+            await progress(min(i + LINK_REBUILD_BATCH, total), total)
+    return total, failures
 
 
 async def mark_rebuilt(session: AsyncSession, project_id: int | None) -> None:

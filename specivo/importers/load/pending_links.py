@@ -254,8 +254,16 @@ async def resolve_links_file(session: AsyncSession, path: Path, *, dry_run: bool
     linked, as an import does. The scope comes from the file. A dry run does
     the work inside a savepoint it rolls back, and on a copy of the file.
     Otherwise the session is committed and then the file. Raises
-    :class:`LinksFileError` for a file that cannot be used.
+    :class:`LinksFileError` for a file that cannot be used. Run by an
+    administrator's command, it is autonomous (``acting_principal``).
     """
+    from specivo.services import acting_principal
+
+    with acting_principal.autonomous():
+        return await _resolve_links_file(session, path, dry_run=dry_run)
+
+
+async def _resolve_links_file(session: AsyncSession, path: Path, *, dry_run: bool) -> LinksOutcome:
     from specivo.importers.load.issue_links import LinkResult, resolve_waiting_links
 
     if not os.path.lexists(path):  # noqa: ASYNC240

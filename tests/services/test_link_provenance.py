@@ -103,7 +103,8 @@ async def _relation_journals(db: AsyncSession, *issues: Issue) -> list[Journal]:
 
 class TestRelationOrigin:
     async def test_a_person_in_the_browser(self, db_session, cast):
-        relation = await _relations.create(db_session, cast.a, cast.b, "blocks", actor=cast.alex)
+        with acting_principal.signed_in(cast.alex.id):
+            relation = await _relations.create(db_session, cast.a, cast.b, "blocks", actor=cast.alex)
         await db_session.commit()
         await db_session.refresh(relation)
         assert (relation.origin, relation.created_by_id, relation.created_via_api_key_id) == (
@@ -153,6 +154,18 @@ class TestRelationOrigin:
         assert stored.created_autonomous is False
         for journal in await _relation_journals(db_session, cast.a, cast.b):
             assert (journal.user_id, journal.on_behalf_of_id) == (cast.bot.id, cast.alex.id)
+
+    async def test_nothing_proves_who_acted_outside_a_request(self, db_session, cast):
+        """A write with no principal and nobody signed in (a task or command that set none) is ``unknown``."""
+        relation = await _relations.create(db_session, cast.a, cast.b, "blocks", actor=cast.alex)
+        await db_session.commit()
+        await db_session.refresh(relation)
+        assert (relation.origin, relation.created_by_id, relation.created_via_api_key_id) == ("unknown", None, None)
+        assert (relation.created_on_behalf_of_id, relation.created_autonomous) == (None, False)
+        assert describe(relation)["acting"] == "unknown"
+        # The history entries still name the user the code passed: that is what history records.
+        journals = await _relation_journals(db_session, cast.a, cast.b)
+        assert [journal.user_id for journal in journals] == [cast.alex.id, cast.alex.id]
 
     async def test_autonomous_and_unknown_are_told_apart(self, db_session, cast):
         key, agent_session_id = await _key(db_session, cast.loner)
@@ -260,7 +273,8 @@ async def _suggest(db: AsyncSession, cast: Cast, first: Issue | WikiPage, second
 class TestAcceptedSuggestions:
     async def test_a_relation_accepted_in_the_browser_is_confirmed_by_the_person(self, db_session, cast):
         await _suggest(db_session, cast, cast.a, cast.b)
-        decision = await decide(db_session, cast.alex, "accept", ("issue", cast.a.id), ("issue", cast.b.id))
+        with acting_principal.signed_in(cast.alex.id):
+            decision = await decide(db_session, cast.alex, "accept", ("issue", cast.a.id), ("issue", cast.b.id))
         await db_session.commit()
         relation = await db_session.get(IssueRelation, decision.relation_id)
         await db_session.refresh(relation)
@@ -269,6 +283,15 @@ class TestAcceptedSuggestions:
         assert relation.confirmed_at is not None
         assert relation.confirmed_via_api_key_id is None
         assert describe(relation)["confirmation"] == "confirmed"
+
+    async def test_an_accept_outside_a_request_does_not_claim_a_browser(self, db_session, cast):
+        await _suggest(db_session, cast, cast.a, cast.b)
+        decision = await decide(db_session, cast.alex, "accept", ("issue", cast.a.id), ("issue", cast.b.id))
+        await db_session.commit()
+        relation = await db_session.get(IssueRelation, decision.relation_id)
+        await db_session.refresh(relation)
+        assert (relation.confirmed_by_id, relation.confirmed_channel_unknown) == (cast.alex.id, True)
+        assert describe(relation)["confirmation"] == "confirmed_channel_unknown"
 
     async def test_a_typed_link_accepted_through_a_key_is_agent_confirmed(self, db_session, cast):
         handbook = await page(db_session, cast.world, cast.world.home, "Harbour handbook")

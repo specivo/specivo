@@ -4,9 +4,10 @@
   person; a service account on behalf of its ``works_for_id``, or
   autonomously without one; the Celery helpers bind "for a user" and
   "autonomous" and restore what was there;
-- ``provenance.stamp``: ``person`` without a principal, ``agent`` with the
-  actor's key principal, nothing borrowed from a principal of somebody else,
-  a run's ``llm`` stamp from the task's principal;
+- ``provenance.stamp``: ``person`` for the signed-in person, ``agent`` with
+  the actor's key principal, ``unknown`` with no creator when neither proves
+  who acted (never an assumed person), nothing borrowed from a principal of
+  somebody else, a run's ``llm`` stamp from the task's principal;
 - ``provenance.confirmation`` and ``provenance.acting`` for every origin and
   column combination.
 """
@@ -89,10 +90,31 @@ class TestResolve:
         acting_principal.end_context(token)
         assert acting_principal.current() is None
 
+    def test_a_signed_in_person_is_dropped_with_its_context(self) -> None:
+        token = acting_principal.start_context()
+        acting_principal.sign_in(_user(7))
+        assert acting_principal.is_signed_in(7)
+        assert not acting_principal.is_signed_in(4)
+        acting_principal.end_context(token)
+        assert not acting_principal.is_signed_in(7)
+
 
 class TestStamp:
     def test_a_person_in_a_browser(self) -> None:
-        assert stamp(_user(7)) == Stamp(origin="person", created_by_id=7)
+        with acting_principal.signed_in(7):
+            assert stamp(_user(7)) == Stamp(origin="person", created_by_id=7)
+
+    def test_nobody_signed_in_and_no_principal_is_unknown_with_no_creator(self, caplog) -> None:
+        """Outside a request, a task or command that set no principal claims nobody, and says so in the log."""
+        with caplog.at_level("WARNING", logger="specivo.services.provenance"):
+            assert stamp(_user(7)) == Stamp(origin="unknown")
+        assert "origin 'unknown'" in caplog.text
+        # Somebody else signed in does not make the actor a person either.
+        with acting_principal.signed_in(4):
+            assert stamp(_user(7)) == Stamp(origin="unknown")
+        # Nor does a task acting for the actor: the task did not prove the actor did it.
+        with acting_principal.for_user(7):
+            assert stamp(_user(7)) == Stamp(origin="unknown")
 
     def test_an_agent_through_a_person_s_key(self) -> None:
         with acting_principal.bound(acting_principal.resolve(_user(7), _key(70), 700)):
@@ -118,7 +140,7 @@ class TestStamp:
 
     def test_a_principal_of_somebody_else_is_never_borrowed(self) -> None:
         with acting_principal.bound(acting_principal.resolve(_user(7), _key(70))):
-            assert stamp(_user(4)) == Stamp(origin="person", created_by_id=4)
+            assert stamp(_user(4)) == Stamp(origin="unknown")
 
     def test_text_links_carry_no_creator(self) -> None:
         with acting_principal.bound(acting_principal.resolve(_user(7), _key(70))):
@@ -147,12 +169,16 @@ class TestStamp:
             stamp(None)
 
     def test_confirmation_stamp_records_the_key_only_for_the_actor_s_own_call(self) -> None:
-        browser = confirmation_stamp(_user(7))
+        with acting_principal.signed_in(7):
+            browser = confirmation_stamp(_user(7))
         assert (browser.confirmed_by_id, browser.confirmed_via_api_key_id, browser.confirmed_on_behalf_of_id) == (
             7,
             None,
             None,
         )
+        assert browser.confirmed_channel_unknown is False
+        # Neither signed in nor through a key: who is known, the channel is not.
+        assert confirmation_stamp(_user(7)).confirmed_channel_unknown is True
         with acting_principal.bound(acting_principal.resolve(_user(8, service=True, works_for=3), _key(80))):
             agent = confirmation_stamp(_user(8))
         assert (agent.confirmed_by_id, agent.confirmed_via_api_key_id, agent.confirmed_on_behalf_of_id) == (8, 80, 3)

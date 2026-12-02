@@ -362,18 +362,23 @@ class ImportPipeline:
             run_id=summary.run_id,
         )
 
+        # Nobody in Specivo starts an import (it runs from the command line):
+        # whatever it writes with a principal's provenance is autonomous.
+        from specivo.services import acting_principal
+
         await self._adapter.connect()
         try:
-            if self._options.dry_run:
-                # One transaction for the whole run, rolled back unconditionally:
-                # a dry run must exercise the real writes and persist none of them.
-                async with self._session_factory() as shared:
-                    try:
-                        await self._run_phases(summary, shared, id_map)
-                    finally:
-                        await shared.rollback()
-            else:
-                await self._run_phases(summary, None, id_map)
+            with acting_principal.autonomous():
+                if self._options.dry_run:
+                    # One transaction for the whole run, rolled back unconditionally:
+                    # a dry run must exercise the real writes and persist none of them.
+                    async with self._session_factory() as shared:
+                        try:
+                            await self._run_phases(summary, shared, id_map)
+                        finally:
+                            await shared.rollback()
+                else:
+                    await self._run_phases(summary, None, id_map)
         finally:
             await self._adapter.close()
             summary.finished_at = datetime.now(UTC)

@@ -22,8 +22,9 @@ Origins
 API key or MCP), ``text`` is parsed from what someone wrote, ``rule`` comes
 from a deterministic rule, ``similarity`` from an accepted suggestion, ``llm``
 from a model's reading, ``import`` from an import bundle, and ``unknown`` marks
-rows older than provenance that could not be attributed. A row inserted
-without a stamp gets ``unknown``: it is the only honest default.
+rows older than provenance that could not be attributed, and writes made with
+no principal and nobody signed in (``stamp`` never assumes a person). A row
+inserted without a stamp gets ``unknown``: it is the only honest default.
 """
 
 from __future__ import annotations
