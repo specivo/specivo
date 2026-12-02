@@ -23,6 +23,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.relation_service import RelationService
 from tests.factories.user import TEST_PASSWORD, ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant, issue
 
@@ -114,6 +115,14 @@ async def test_a_browser_session_records_the_person(client, db_session, cast):
     relation = await _stored(db_session, (await _relate(client, cast.a, cast.b))["id"])
     assert (relation.origin, relation.created_by_id, relation.created_via_api_key_id) == ("person", cast.alex.id, None)
     assert (relation.created_agent_session_id, relation.created_on_behalf_of_id) == (None, None)
+
+
+async def test_the_signed_in_person_is_dropped_with_the_request(client, db_session, cast):
+    """After the request, the same person writing outside it (a task, a command) is not taken for signed in."""
+    await _use_browser(client, cast.alex)
+    await _relate(client, cast.a, cast.b)
+    relation = await RelationService().create(db_session, cast.a, cast.c, "relates", actor=cast.alex)
+    assert (relation.origin, relation.created_by_id) == ("unknown", None)
 
 
 async def test_a_person_s_key_records_the_agent_the_key_and_the_person(client, db_session, cast):

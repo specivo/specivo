@@ -546,9 +546,12 @@ async def authenticate_request(
          refresh using the ``refresh_token`` cookie.
     3. Neither → 401 Unauthorized
 
-    Returns the authenticated ``User`` model instance.
+    Returns the authenticated ``User`` model instance; a session or login
+    token also marks it signed in for the request (``acting_principal.sign_in``).
     Raises ``AppError(401)`` on any auth failure.
     """
+    from specivo.services import acting_principal
+
     auth_header = request.headers.get("Authorization", "")
     token: str | None = None
     use_api_key = False
@@ -571,7 +574,7 @@ async def authenticate_request(
             if refreshed is not None:
                 if enforce_password_change:
                     _enforce_password_change(refreshed, request)
-                return refreshed
+                return acting_principal.sign_in(refreshed)
         # Not audited: a request without credentials is routine (a signed-out
         # tab, a probe), and would be one row per request.
         raise AppError(
@@ -617,8 +620,6 @@ async def authenticate_request(
         await _track_agent_session(request, db, api_key.id, user.id)
         # Who acts, and for whom (specivo.services.acting_principal), dropped with the scope above;
         # an agent whose person is not active is refused here (403), on every route.
-        from specivo.services import acting_principal
-
         agent_session_id = getattr(request.state, "agent_session_id", None)
         await acting_principal.activate_checked(db, user, api_key, agent_session_id)
 
@@ -638,7 +639,7 @@ async def authenticate_request(
             if refreshed is not None:
                 if enforce_password_change:
                     _enforce_password_change(refreshed, request)
-                return refreshed
+                return acting_principal.sign_in(refreshed)
             # Not audited: a browser session that ran out is routine.
             raise
         await _log_auth_failure(db, "invalid_jwt", request)
@@ -650,7 +651,7 @@ async def authenticate_request(
 
     if enforce_password_change:
         _enforce_password_change(user, request)
-    return user
+    return acting_principal.sign_in(user)
 
 
 # ---------------------------------------------------------------------------

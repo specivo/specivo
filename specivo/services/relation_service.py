@@ -97,7 +97,8 @@ class RelationService:
 
         Provenance: *provenance* when given (an import passes origin
         ``import``, an accepted suggestion ``similarity`` with *confirmed*),
-        else the act of *actor* (``person``, or ``agent`` through a key; see
+        else the act of *actor* (``agent`` through the actor's key, ``person``
+        when the actor is signed in for the request, else ``unknown``; see
         ``provenance.stamp``), else ``unknown``. A service account acting for
         a person is refused what that person could not do
         (``acting_principal.require``).
@@ -197,7 +198,7 @@ class RelationService:
         )
 
         if actor is not None:
-            await self._record_change(session, actor, issue_from, issue_to, relation_type, added=True)
+            await self._record_change(session, actor, issue_from, issue_to, canonical_type, added=True)
             # Step 7: a new "precedes" moves the successors it now requires (scheduling cascade, push).
             if canonical_type == "precedes":
                 from specivo.services.scheduling_service import SchedulingService
@@ -253,7 +254,13 @@ class RelationService:
     async def _record_change(
         self, session: AsyncSession, actor: User, issue_from: Issue, issue_to: Issue, relation_type: str, *, added: bool
     ) -> None:
-        """Note the relation in both issues' history, each from its own side (``blocks`` / ``blocked``)."""
+        """Note the relation in both issues' history, each from its own side (``blocks`` / ``blocked``).
+
+        *relation_type* is the stored (canonical) type, read from *issue_from*'s
+        side: after a ``follows`` was stored as ``precedes`` with the issues
+        swapped, *issue_from* is the predecessor and gets ``precedes``, the
+        other issue ``follows``.
+        """
         from specivo.services.journal_service import JournalService
 
         journals = JournalService()

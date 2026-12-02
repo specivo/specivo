@@ -45,13 +45,16 @@ def rebuild_entity_links(self, sources: list[list]) -> None:
 
 
 async def _rebuild_async(keys: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    from specivo.services import acting_principal
     from specivo.services.entity_link_service import EntityLinkService
     from specivo.tasks._async import task_session
 
     service = EntityLinkService()
-    async with task_session() as session:
-        sources = await service.expand_keys(session, keys)
-        failures = await service.rebuild_sources(session, sources, commit_each=True)
+    # Queued after somebody's commit, but nobody starts the rebuild itself: autonomous.
+    with acting_principal.autonomous():
+        async with task_session() as session:
+            sources = await service.expand_keys(session, keys)
+            failures = await service.rebuild_sources(session, sources, commit_each=True)
     logger.info("Rebuilt links of %d source(s), %d failed", len(sources), len(failures))
     return [key for key, _reason in failures]
 

@@ -22,6 +22,7 @@ Derived states (pure, see the unit tests):
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -40,6 +41,8 @@ from specivo.services import acting_principal
 
 if TYPE_CHECKING:
     from specivo.models.user import User
+
+logger = logging.getLogger(__name__)
 
 CONFIRMATION_EXPLICIT = "explicit"
 CONFIRMATION_CONFIRMED = "confirmed"
@@ -86,6 +89,7 @@ class ConfirmationStamp:
     confirmed_at: datetime
     confirmed_via_api_key_id: int | None = None
     confirmed_on_behalf_of_id: int | None = None
+    confirmed_channel_unknown: bool = False
 
     def columns(self) -> dict[str, Any]:
         return asdict(self)
@@ -95,24 +99,54 @@ def stamp(actor: User | None, origin: str | None = None, detail: str | None = No
     """The provenance of a link *actor* makes now (or a run makes, with *actor* None).
 
     Without *origin* the link is a deliberate act of *actor*: ``agent`` when
-    the current principal is *actor* calling through an API key, else
-    ``person``. With an origin (``text``, ``rule``, ``similarity``, ``llm``,
-    ``import``), *actor* is whoever is recorded as its creator, if anyone.
-    The key, agent session and person acted for come from the principal, only
-    when it belongs to *actor*; a model or rule run with no actor takes the
-    task's principal (on behalf of who started it, or autonomous).
+    the current principal is *actor* calling through an API key, ``person``
+    when *actor* is the signed-in person of this request
+    (``acting_principal.sign_in``), else ``unknown`` (see below). With an
+    origin (``text``, ``rule``, ``similarity``, ``llm``, ``import``), *actor*
+    is whoever is recorded as its creator, if anyone. The key, agent session
+    and person acted for come from the principal, only when it belongs to
+    *actor*; a model or rule run with no actor takes the task's principal (on
+    behalf of who started it, or autonomous).
+
+    **Nothing proves who acted: ``unknown``, not an error.** A deliberate act
+    with neither an API key principal of *actor* nor *actor* signed in (code
+    outside a request, a Celery task or a command that set no principal) is
+    stored as origin ``unknown`` with no creator, and a warning is logged.
+    ``person`` is never assumed, and the write is not refused: provenance
+    records what is known, and ``unknown`` is the label the design keeps for
+    links nobody can attribute; refusing would turn a missing record into a
+    lost write, and refusing only in tests would test a path production does
+    not take. Every task and command that writes links sets its principal
+    (``acting_principal.for_user`` or ``autonomous``), so the warning marks a
+    caller to fix.
     """
     if origin is not None and origin not in ORIGINS:
         raise ValueError(f"Unknown link origin: {origin!r}")
     principal = _principal(actor, origin)
-    origin = origin or (ORIGIN_AGENT if principal is not None and principal.api_key_id is not None else ORIGIN_PERSON)
-    if origin == ORIGIN_TEXT:
-        # The author of a text link is the author of the text, read live.
+    if origin is None:
+        origin = _deliberate_origin(actor, principal)
+    if origin in (ORIGIN_TEXT, ORIGIN_UNKNOWN):
+        # The author of a text link is the author of the text, read live; an
+        # unknown act names nobody.
         return Stamp(origin=origin, origin_detail=detail)
     created_by_id = actor.id if actor is not None else None
     if principal is None or origin == ORIGIN_PERSON:
         return Stamp(origin=origin, origin_detail=detail, created_by_id=created_by_id)
     return _principal_stamp(origin, detail, created_by_id, principal)
+
+
+def _deliberate_origin(actor: User | None, principal: acting_principal.ActingPrincipal | None) -> str:
+    """``agent``, ``person`` or ``unknown`` for a link *actor* makes on purpose (see :func:`stamp`)."""
+    if principal is not None and principal.api_key_id is not None:
+        return ORIGIN_AGENT
+    if actor is not None and acting_principal.is_signed_in(actor.id):
+        return ORIGIN_PERSON
+    logger.warning(
+        "A link by user %s was written with no acting principal and nobody signed in; stored as origin "
+        "'unknown' (set acting_principal.for_user or autonomous around the task or command that writes it)",
+        actor.id if actor is not None else None,
+    )
+    return ORIGIN_UNKNOWN
 
 
 def _principal_stamp(
@@ -140,12 +174,21 @@ def _principal(actor: User | None, origin: str | None) -> acting_principal.Actin
 
 
 def confirmation_stamp(actor: User) -> ConfirmationStamp:
-    """The ``confirmed_*`` values of *actor* accepting a link now (through a key or in a browser)."""
+    """The ``confirmed_*`` values of *actor* accepting a link now (through a key or in a browser).
+
+    As with :func:`stamp`, a browser is never assumed: with neither *actor*'s
+    key principal nor *actor* signed in, who confirmed is recorded and the
+    channel is not (``confirmed_channel_unknown``).
+    """
     from specivo.core.utils import utcnow
 
     principal = acting_principal.principal_for(actor.id)
     if principal is None or principal.api_key_id is None:
-        return ConfirmationStamp(confirmed_by_id=actor.id, confirmed_at=utcnow())
+        return ConfirmationStamp(
+            confirmed_by_id=actor.id,
+            confirmed_at=utcnow(),
+            confirmed_channel_unknown=not acting_principal.is_signed_in(actor.id),
+        )
     return ConfirmationStamp(
         confirmed_by_id=actor.id,
         confirmed_at=utcnow(),
