@@ -241,3 +241,16 @@ REACTION_EMOJI = {
     "eyes": "\U0001f440",
     "tada": "\U0001f389",
 }
+
+# Transcript parsers (services/transcripts): limits for uploaded transcript files.
+TRANSCRIPT_MAX_BYTES = 5 * 1024 * 1024
+TRANSCRIPT_MAX_PASSAGES = 20_000
+# A longer passage is split at sentence ends.
+TRANSCRIPT_MAX_PASSAGE_CHARS = 10_000
+TRANSCRIPT_MAX_SPEAKER_CHARS = 200
+# A "Name:" prefix longer than this is text, not a speaker label.
+TRANSCRIPT_MAX_NAME_PREFIX_CHARS = 80
+# Passage times are stored as PostgreSQL integers (milliseconds, about 596 hours).
+TRANSCRIPT_MAX_TIME_MS = 2_147_483_647
+# Warnings and errors kept in a parse report; the counts per code cover all of them.
+TRANSCRIPT_MAX_REPORTED_ISSUES = 200

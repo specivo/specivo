@@ -222,6 +222,13 @@ source_modules = [
 forbidden_modules = ["specivo.realtime.hub", "specivo.realtime.broker", "specivo.realtime.topics"]
 
 [[tool.importlinter.contracts]]
+name = "Transcript parsers stay pure (no ORM, no database)"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["specivo.services.transcripts"]
+forbidden_modules = ["specivo.models", "specivo.core.database"]
+
+[[tool.importlinter.contracts]]
 name = "Core does not depend on entry points"
 type = "forbidden"
 allow_indirect_imports = true
