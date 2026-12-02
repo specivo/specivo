@@ -246,3 +246,43 @@ def test_a_failed_delete_stops_the_run_with_a_summary(tmp_path: Path) -> None:
     result = _run(reg)
     assert result.returncode != 0
     assert "deleting" in reg.summary() and "failed" in reg.summary()
+
+
+@needs_tools
+def test_a_delete_failing_after_an_earlier_one_says_so(tmp_path: Path) -> None:
+    reg = build_release(tmp_path)
+    gh = tmp_path / "bin" / "gh"
+    # The first delete succeeds, the second fails.
+    gh.write_text(
+        GH_SHIM.replace(
+            'echo "$*" >> "$STUB_LOG"; exit 0',
+            'echo "$*" >> "$STUB_LOG"; grep -q "/105$" <<< "$*" && exit 1; exit 0',
+        )
+    )
+    gh.chmod(0o755)
+    result = _run(reg)
+    assert result.returncode != 0
+    assert len(reg.deletes()) == 2
+    summary = reg.summary()
+    assert "after 1 deletion(s)" in summary
+    assert "Aborted, nothing was deleted" not in summary
+
+
+@needs_tools
+def test_dry_run_true_deletes_nothing(tmp_path: Path) -> None:
+    reg = build_release(tmp_path)
+    result = _run(reg, DRY_RUN="true")
+    assert result.returncode == 0, result.stderr
+    assert reg.deletes() == []
+    assert "Would delete" in reg.summary()
+
+
+@needs_tools
+def test_a_tagged_index_with_a_non_string_media_type_stops_the_run(tmp_path: Path) -> None:
+    # jq's test() fails on a number, so the run must stop rather than treat the index as a leaf.
+    odd = json.dumps({"mediaType": 7, "manifests": []}, sort_keys=True).encode()
+    reg = build_release(tmp_path, tagged_content=odd)
+    result = _run(reg)
+    assert result.returncode != 0
+    assert reg.deletes() == []
+    assert "could not read" in reg.summary()

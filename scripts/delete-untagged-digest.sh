@@ -36,8 +36,31 @@ say() {
 
 # Stops before any delete. The summary says so, so nobody reads a partial run as done.
 die() {
+    echo "::error title=Release cleanup::$*"
     say "Aborted, nothing was deleted: $*"
     exit 1
+}
+
+# Exit status 0 (true) or 1 (false) from a jq test. Any other status is a parse
+# or runtime error, which stops the run rather than reading as "no".
+jq_test() {
+    local rc=0
+    jq -e "$2" "$1" > /dev/null 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+        die "could not read $1 as JSON (jq exit $rc)."
+    fi
+    return "$rc"
+}
+
+# Exit status 0 when the file holds the line, 1 when it does not. Any other
+# grep status is an error and stops the run.
+in_file() {
+    local rc=0
+    grep -qxF -- "$1" "$2" || rc=$?
+    if [ "$rc" -gt 1 ]; then
+        die "could not read $2 (grep exit $rc)."
+    fi
+    return "$rc"
 }
 
 sha256_of() {
@@ -125,7 +148,7 @@ fi
 
 # The release digest is already tagged (publish-tags ran): the release is
 # published, so nothing of it is deleted, its children included.
-if grep -qxF "$IMAGE_DIGEST" "$WORK/tagged"; then
+if in_file "$IMAGE_DIGEST" "$WORK/tagged"; then
     say "Kept $IMAGE_DIGEST: a tag points to it. Nothing was deleted."
     exit 0
 fi
@@ -139,9 +162,10 @@ while IFS= read -r tagged_digest; do
     [ -n "$tagged_digest" ] || continue
     n=$((n + 1))
     fetch_manifest "$tagged_digest" "$WORK/tagged-$n.json"
-    if jq -e '((.mediaType // "") | test("index|manifest.list")) or has("manifests")' \
-        "$WORK/tagged-$n.json" > /dev/null 2>&1; then
+    if jq_test "$WORK/tagged-$n.json" '((.mediaType // "") | test("index|manifest.list")) or has("manifests")'; then
         require_index "$tagged_digest" "$WORK/tagged-$n.json"
+        # Only one level is protected. buildx writes a flat index; a nested
+        # index would need its own children listed here.
         jq -r '.manifests[].digest' "$WORK/tagged-$n.json" >> "$WORK/protected"
     fi
 done < "$WORK/tagged"
@@ -156,7 +180,7 @@ jq -r '.manifests[].digest' "$WORK/release.json" >> "$WORK/candidates"
 : > "$WORK/plan"
 while IFS= read -r candidate; do
     [ -n "$candidate" ] || continue
-    if grep -qxF "$candidate" "$WORK/protected"; then
+    if in_file "$candidate" "$WORK/protected"; then
         echo "keep $candidate" >> "$WORK/plan"
         continue
     fi
@@ -177,11 +201,14 @@ while read -r action digest id; do
         skip)
             say "Skipped $digest: no GHCR package version has that digest." ;;
         delete)
-            if [ "$DRY_RUN" = 1 ]; then
+            if [ -n "$DRY_RUN" ] && [ "$DRY_RUN" != 0 ]; then
                 say "Would delete $digest (GHCR version $id)."
             else
                 if ! gh api -X DELETE "$API/$id" > /dev/null; then
-                    die "deleting $digest (GHCR version $id) failed. Check the token has admin access to the package."
+                    # Earlier deletes in this run may have succeeded, so say so.
+                    echo "::error title=Release cleanup::delete of $digest failed"
+                    say "Stopped: deleting $digest (GHCR version $id) failed after $DELETED deletion(s) in this run. Check the token has admin access to the package, then list the remaining untagged digests by hand."
+                    exit 1
                 fi
                 say "Deleted $digest (GHCR version $id)."
                 DELETED=$((DELETED + 1))
