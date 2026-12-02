@@ -174,12 +174,14 @@ class TestRelationOrigin:
         assert describe(legacy)["acting"] == "unknown"
 
 
-# Serial: the refusal's audit row is committed on its own connection, and the
-# teardown of a test on another xdist worker deletes every audit row.
-@pytest.mark.serial
 class TestOnBehalfOfGuard:
-    async def _audit(self, db: AsyncSession) -> list[SecurityAuditLog]:
-        rows = await db.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "on_behalf_of_refused"))
+    async def _audit(self, db: AsyncSession, bot_id: int) -> list[SecurityAuditLog]:
+        """The refusals of *bot_id* only: other workers write the same event type for their own bots."""
+        rows = await db.execute(
+            select(SecurityAuditLog).where(
+                SecurityAuditLog.event_type == "on_behalf_of_refused", SecurityAuditLog.user_id == bot_id
+            )
+        )
         return list(rows.scalars())
 
     async def test_an_item_the_person_may_not_see_is_refused_and_not_named(self, db_session, cast):
@@ -195,7 +197,7 @@ class TestOnBehalfOfGuard:
 
         count = await db_session.scalar(select(func.count()).select_from(IssueRelation))
         assert count == 0
-        [row] = await self._audit(db_session)
+        [row] = await self._audit(db_session, bot_id)
         assert row.user_id == bot_id
         assert row.permission == "manage_issue_relations"
         assert row.details["reason"] == "on_behalf_of_not_permitted"
@@ -224,10 +226,11 @@ class TestOnBehalfOfGuard:
         cast.alex.status = "deactivated"
         await db_session.commit()
         key, agent_session_id = await _key(db_session, cast.bot)
+        bot_id = cast.bot.id
         with _through(cast.bot, key, agent_session_id), pytest.raises(OnBehalfOfError) as refused:
             await _relations.create(db_session, cast.a, cast.b, "relates", actor=cast.bot)
         assert refused.value.code == "on_behalf_of_inactive"
-        assert [row.details["reason"] for row in await self._audit(db_session)] == ["on_behalf_of_inactive"]
+        assert [row.details["reason"] for row in await self._audit(db_session, bot_id)] == ["on_behalf_of_inactive"]
 
     async def test_deleting_is_guarded_too(self, db_session, cast):
         relation = await _relations.create(db_session, cast.a, cast.b, "relates", actor=cast.alex)
@@ -343,7 +346,11 @@ def _names(cross: CrossProject) -> dict:
 async def _refusal_names_nothing(db: AsyncSession, names: dict) -> None:
     """One audit row: the bot, the reason, the project refused in; no item named anywhere in it."""
     [row] = (
-        await db.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "on_behalf_of_refused"))
+        await db.execute(
+            select(SecurityAuditLog).where(
+                SecurityAuditLog.event_type == "on_behalf_of_refused", SecurityAuditLog.user_id == names["bot"]
+            )
+        )
     ).scalars()
     assert (row.user_id, row.details["reason"], row.permission) == (
         names["bot"],
@@ -363,9 +370,6 @@ async def _bot_for(db: AsyncSession, cross: CrossProject, person: str) -> tuple[
     return await _key(db, cross.cast.bot)
 
 
-# Serial: the refusal's audit row is committed on its own connection, and the
-# teardown of a test on another xdist worker deletes every audit row.
-@pytest.mark.serial
 class TestCrossProjectOnBehalfOf:
     """The person a service account works for needs the permission in the project of each item."""
 
