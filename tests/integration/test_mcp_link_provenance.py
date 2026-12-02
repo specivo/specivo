@@ -4,7 +4,8 @@ The key is authenticated and the acting principal bound exactly as for a real
 client: a person's key records origin ``agent`` with the key, the agent
 session and the person; a service account that works for nobody is
 autonomous. The principal is dropped after each call, so a second call with
-another key does not inherit it.
+another key does not inherit it. A relation given in reverse is recorded in
+each issue's history from that issue's side.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from specivo.services import acting_principal
 from specivo.services.api_key_service import ApiKeyService
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import build_world, grant, issue
+from tests.integration.relation_history_helpers import REVERSED, SIDES, relation_history
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
 
@@ -91,3 +93,25 @@ async def test_mcp_records_the_agent_and_does_not_leak_into_the_next_call(use_te
     by_loner = await _relation(db_session, ids["b"], ids["c"])
     assert (by_loner.origin, by_loner.created_by_id, by_loner.created_via_api_key_id) == ("agent", loner_id, loner_key)
     assert (by_loner.created_on_behalf_of_id, by_loner.created_autonomous) == (None, True)
+
+
+@pytest.mark.parametrize(("given", "other_side"), [s for s in SIDES if s[0] in REVERSED])
+async def test_mcp_history_names_a_reversed_relation_from_each_issue_s_side(
+    use_test_session, db_session, client, given, other_side
+):
+    """``follows`` and the other reversed types are stored swapped; each issue's history still reads its own side."""
+    world = await build_world(db_session, "LPH")
+    alex = UserFactory.build(login="lph_alex", status="active")
+    db_session.add(alex)
+    await db_session.commit()
+    await grant(db_session, alex, world.home, ["view_issues", "manage_issue_relations"])
+    a = await issue(db_session, world, world.home, "Harbour survey")
+    b = await issue(db_session, world, world.home, "Dock repairs")
+    _key_id, raw = await _raw_key(db_session, alex)
+
+    mcp_raw_key_var.set(raw)
+    await specivo_add_relation(issue_ref=a.display_key, issue_to_key=b.display_key, relation_type=given)
+
+    client.headers["Authorization"] = f"Bearer {raw}"
+    assert await relation_history(client, a) == [(given, b.display_key, None)]
+    assert await relation_history(client, b) == [(other_side, a.display_key, None)]
