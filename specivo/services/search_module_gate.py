@@ -27,8 +27,8 @@ from specivo.models.project import EnabledModule
 from specivo.services.permission_catalogue import PERMISSION_MODULES, permission_module
 from specivo.services.permission_service import Permission
 
-#: ``alias.column`` or ``column``: lower-case SQL identifiers, nothing else.
-_COLUMN_RE = re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$")
+#: ``alias.column`` or ``column``: lower-case SQL identifiers, nothing else (always ``fullmatch``).
+_COLUMN_RE = re.compile(r"[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?")
 
 #: Every module some permission depends on.
 _KNOWN_MODULES: frozenset[str] = frozenset(m for m in PERMISSION_MODULES.values() if m is not None)
@@ -68,7 +68,7 @@ class ModuleGate:
 
     def sql(self, project_id_column: str) -> str:
         """A predicate, without a leading AND, true when the project in *project_id_column* has the module on."""
-        if not _COLUMN_RE.match(project_id_column):
+        if not _COLUMN_RE.fullmatch(project_id_column):
             raise ValueError(f"Not a column reference: {project_id_column!r}")
         return f"{project_id_column} = ANY(:{self.param})"
 

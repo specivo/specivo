@@ -1429,29 +1429,35 @@ class _Reader:
         to its existing issues, which are left out, which of them exist. So
         for them a missing target is left out exactly like a hidden one. An
         attachment named by id has no project to judge by and is left out.
+        A missing wiki page of a project whose wiki module is off is left out
+        for everyone, admins included.
         """
         if edge.broken_ref is None:
             return False
+        project_id = edge.broken_project_id
+        if edge.broken_target_type == TARGET_WIKI_PAGE:
+            return project_id in self._wiki_projects
         if is_global_admin(self.user):
             return True
-        project_id = edge.broken_project_id
         if project_id is None:
             return False
         if edge.broken_target_type == TARGET_ISSUE:
             return project_id in self._issue_projects
-        if edge.broken_target_type == TARGET_WIKI_PAGE:
-            return project_id in self._wiki_projects
         return project_id in self._issue_projects or project_id in self._wiki_projects
 
     async def _load_broken_scopes(self, project_ids: set[int | None]) -> None:
-        """Record in which of *project_ids* the reader may view issues, and read the wiki."""
+        """Record in which of *project_ids* the reader may view issues, and read the wiki (module on).
+
+        A global admin needs only the wiki answer: the wiki module binds admins too.
+        """
         from specivo.services.permission_service import Permission, projects_granting
 
         wanted = {p for p in project_ids if p is not None} - self._scopes_loaded
-        if not wanted or is_global_admin(self.user):
+        if not wanted:
             return
         projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
-        self._issue_projects |= await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES)
+        if not is_global_admin(self.user):
+            self._issue_projects |= await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES)
         self._wiki_projects |= await projects_granting(
             self.session, self.user, projects, Permission.VIEW_WIKI, module=True
         )

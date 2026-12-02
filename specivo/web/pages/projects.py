@@ -17,7 +17,12 @@ from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import Permission, check_module_permission, check_permission
+from specivo.services.permission_service import (
+    Permission,
+    check_module_permission,
+    check_permission,
+    projects_with_module,
+)
 from specivo.services.project_service import ProjectService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import HoursSplit, TimeEntryService
@@ -50,6 +55,21 @@ _time_svc = TimeEntryService()
 _STATUS_LABELS = {1: "active", 5: "closed", 9: "archived"}
 
 
+def _anonymous_modules(project: Project, wiki_on: set[int]) -> dict[str, bool]:
+    """Which of the two readable areas *project* offers an anonymous visitor.
+
+    Read off the row already loaded rather than resolved per project: every
+    project in the anonymous list is public, active and opted in, so its
+    ``anonymous_permissions`` is exactly what the anonymous role grants. A wiki
+    opted in is still hidden while its module is off (*wiki_on* lacks it).
+    """
+    opted_in = project.anonymous_permissions or ()
+    return {
+        "issue_tracking": Permission.VIEW_ISSUES in opted_in,
+        "wiki": Permission.VIEW_WIKI in opted_in and project.id in wiki_on,
+    }
+
+
 @router.get("/projects/", response_class=HTMLResponse)
 async def projects_list(
     request: Request,
@@ -78,6 +98,7 @@ async def projects_list(
     # project opts in to its issues and its wiki being read, not to publishing
     # its team or how much work it is hiding.
     project_stats = {} if anonymous else await _svc.load_project_stats(db, all_project_ids, reader=user)
+    wiki_on = await projects_with_module(db, all_project_ids, "wiki")
 
     by_parent: dict[int | None, list] = {}
     for p in projects:
@@ -85,18 +106,7 @@ async def projects_list(
         open_count = pstats.get("open_count", 0)
         closed_count = pstats.get("closed_count", 0)
         total_issues = open_count + closed_count
-        if anonymous:
-            # Which of the two readable areas this project opted in to, read
-            # off the row already loaded rather than resolved per project:
-            # every project in this list is public, active and opted in, so
-            # the column is exactly what the anonymous role grants.
-            opted_in = p.anonymous_permissions or ()
-            modules = {
-                "issue_tracking": Permission.VIEW_ISSUES in opted_in,
-                "wiki": Permission.VIEW_WIKI in opted_in,
-            }
-        else:
-            modules = pstats.get("modules", {})
+        modules = _anonymous_modules(p, wiki_on) if anonymous else pstats.get("modules", {})
         item = {
             "project": p,
             "status_label": _STATUS_LABELS.get(p.status, "unknown"),
@@ -439,7 +449,7 @@ async def _settings_recurring_and_tags(db: AsyncSession, project: Project, user:
             "issue_count": issue_count,
             "wiki_count": wiki_count,
         }
-        for tag, issue_count, wiki_count in await _tag_svc.list_with_usage(db, project.id)
+        for tag, issue_count, wiki_count in await _tag_svc.list_with_usage(db, project.id, user)
     ]
     return {
         "recurring_patterns_data": [_pattern_summary(p) for p in recurring_patterns],

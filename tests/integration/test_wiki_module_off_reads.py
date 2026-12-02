@@ -12,7 +12,9 @@ The MCP search tool is covered in ``test_mcp_search_wiki_module`` (serial).
 
 from __future__ import annotations
 
+import io
 import json
+import re
 
 import pytest
 from httpx import AsyncClient
@@ -46,6 +48,8 @@ from tests.integration.wiki_module_off_helpers import (
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 SEARCH_URL = "/api/v1/search/"
+#: The project list's page count of a project with exactly one wiki page.
+ONE_WIKI_PAGE = re.compile(r"(?<!\d)1 wiki page(?!s)")
 
 
 @pytest.fixture
@@ -182,7 +186,7 @@ async def test_the_dashboard_lists_no_page_of_the_switched_off_wiki(client, db_s
 async def test_project_page_counts_skip_the_switched_off_wiki(client, db_session, ww):
     for user in _viewers(ww):
         _, body = await _web(client, user, "/projects/")
-        assert body.count("1 wiki page") == 2, user.login
+        assert len(ONE_WIKI_PAGE.findall(body)) == 2, user.login
 
     await wiki_off(db_session, ww.a)
 
@@ -192,7 +196,7 @@ async def test_project_page_counts_skip_the_switched_off_wiki(client, db_session
         assert stats[ww.b.id]["wiki_page_count"] == 1
         status, body = await _web(client, user, "/projects/")
         assert status == 200
-        assert body.count("1 wiki page") == 1, user.login
+        assert len(ONE_WIKI_PAGE.findall(body)) == 1, user.login
 
 
 # ---------------------------------------------------------------------------
@@ -286,3 +290,54 @@ async def test_wiki_attachments_and_the_sitemap_follow_the_module(db_session, ww
     assert ww.a.key not in [p.key for p in await readable_projects(db_session, anonymous)]
     await wiki_on(db_session, ww.a)
     assert ww.a.key in [p.key for p in await readable_projects(db_session, anonymous)]
+
+
+async def test_attachments_of_the_switched_off_wiki_leave_search_and_the_attachment_map(client, db_session, ww):
+    admin = ww.world.admin
+    headers = {"Authorization": f"Bearer {_token(admin)}"}
+    for wiki_page, name in ((ww.a_page, "alpha-marmalade.txt"), (ww.b_page, "beta-harbour.txt")):
+        resp = await client.post(
+            "/api/v1/attachments/",
+            files={"file": (name, io.BytesIO(f"{TERM} attachment body".encode()), "text/plain")},
+            data={"container_type": "WikiPage", "container_id": str(wiki_page.id), "description": f"{TERM} file"},
+            headers=headers,
+        )
+        assert resp.status_code == 201, resp.text
+    attachments = AttachmentService()
+    for user in _viewers(ww):
+        _, body = await _api_search(client, user, mode="keyword", scope="attachments")
+        assert "alpha-marmalade.txt" in body, user.login
+
+    await wiki_off(db_session, ww.a)
+
+    for user in _viewers(ww):
+        for mode in ("keyword", "semantic", "hybrid"):
+            data, body = await _api_search(client, user, mode=mode, scope="attachments")
+            assert "alpha-marmalade.txt" not in body and a_leaks(body) == [], (user.login, mode)
+        _, body = await _api_search(client, user, mode="keyword", scope="attachments")
+        assert "beta-harbour.txt" in body
+        assert await attachments.build_project_attachment_map(db_session, ww.a, user) == {}
+        assert "beta-harbour.txt" in await attachments.build_project_attachment_map(db_session, ww.b, user)
+
+
+async def test_tag_usage_counts_skip_the_switched_off_wiki(client, db_session, ww):
+    from specivo.models.tag import Tag, TagLink
+    from specivo.services.tag_service import TagService
+
+    tag = Tag(project_id=ww.a.id, name="ledger")
+    db_session.add(tag)
+    await db_session.flush()
+    db_session.add(TagLink(tag_id=tag.id, wiki_page_id=ww.a_page.id))
+    await db_session.commit()
+    for user in _viewers(ww):
+        assert [row[2] for row in await TagService().list_with_usage(db_session, ww.a.id, user)] == [1]
+
+    await wiki_off(db_session, ww.a)
+
+    for user in _viewers(ww):
+        assert [row[2] for row in await TagService().list_with_usage(db_session, ww.a.id, user)] == [0]
+        resp = await client.get(
+            f"/api/v1/projects/{ww.a.key}/tags/", headers={"Authorization": f"Bearer {_token(user)}"}
+        )
+        assert resp.status_code == 200, resp.text
+        assert [row["wiki_count"] for row in resp.json()] == [0]

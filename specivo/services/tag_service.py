@@ -9,9 +9,9 @@ recolor, delete) is gated at the API/MCP layer.
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, literal, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,8 +19,15 @@ from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeni
 from specivo.models.project import Project
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
+from specivo.models.wiki import WikiPage
 from specivo.schemas.tag import TagCreate, TagUpdate
-from specivo.services.permission_service import ModuleAccess, Permission, check_permission, module_access
+from specivo.services.permission_service import (
+    ModuleAccess,
+    Permission,
+    check_module_permission,
+    check_permission,
+    module_access,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -93,13 +100,21 @@ class TagService:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
-    async def list_with_usage(self, session: AsyncSession, project_id: int) -> list[tuple[Tag, int, int]]:
-        """List tags with (issue_count, wiki_count) usage, ordered by name."""
+    async def list_with_usage(self, session: AsyncSession, project_id: int, reader: User) -> list[tuple[Tag, int, int]]:
+        """List tags with (issue_count, wiki_count) usage, ordered by name.
+
+        ``wiki_count`` counts wiki pages outside the trash, and is 0 unless
+        *reader* may read the project's wiki with its module on (admins too).
+        """
+        wiki_count: Any = literal(0)
+        if await check_module_permission(session, reader, project_id, Permission.VIEW_WIKI):
+            live_page = select(WikiPage.id).where(WikiPage.id == TagLink.wiki_page_id, WikiPage.deleted_at.is_(None))
+            wiki_count = func.count().filter(and_(TagLink.wiki_page_id.is_not(None), live_page.exists()))
         stmt = (
             select(
                 Tag,
                 func.count(TagLink.issue_id).label("issue_count"),
-                func.count(TagLink.wiki_page_id).label("wiki_count"),
+                wiki_count.label("wiki_count"),
             )
             .outerjoin(TagLink, TagLink.tag_id == Tag.id)
             .where(Tag.project_id == project_id)

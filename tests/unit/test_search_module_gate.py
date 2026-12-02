@@ -26,7 +26,9 @@ def test_a_second_module_gets_its_own_parameter():
     assert meetings.sql("mt.project_id") == "mt.project_id = ANY(:gate_meetings_project_ids)"
 
 
-@pytest.mark.parametrize("column", ["w.project_id OR 1=1", "w.project_id; --", "W.Project_Id", "", "a.b.c", "1"])
+@pytest.mark.parametrize(
+    "column", ["w.project_id OR 1=1", "w.project_id; --", "W.Project_Id", "", "a.b.c", "1", "w.project_id\n"]
+)
 def test_anything_but_a_column_reference_is_refused(column):
     with pytest.raises(ValueError, match="Not a column reference"):
         WIKI_GATE.sql(column)

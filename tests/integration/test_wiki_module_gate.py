@@ -119,10 +119,9 @@ async def test_broken_wiki_links_are_hidden_when_the_wiki_is_off(db_session, wor
 
     await _wiki_off(db_session, world.home)
 
-    assert (await links.get_links(db_session, world.reader, ("issue", root.id))).edges == []
-    # A global admin is shown every missing target, as before.
-    admin_graph = await links.get_links(db_session, world.admin, ("issue", root.id))
-    assert [(e.target, e.broken) for e in admin_graph.edges] == [(wiki_ref(world.home, "nowhere"), True)]
+    # The switched-off wiki binds a global admin too.
+    for user in (world.reader, world.admin):
+        assert (await links.get_links(db_session, user, ("issue", root.id))).edges == []
 
 
 # ---------------------------------------------------------------------------
