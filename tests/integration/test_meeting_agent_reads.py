@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.meeting import Meeting
 from specivo.models.role import Role
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
@@ -45,7 +46,7 @@ VTT = (
 
 #: Agents that may not read the meeting for their person, and those that may.
 REFUSED = ("agent",)
-ALLOWED = ("agent_for_deleter", "autonomous")
+ALLOWED = ("agent_for_deleter", "autonomous", "agent_for_admin")
 
 
 @pytest.fixture
@@ -61,6 +62,18 @@ async def world(db_session: AsyncSession) -> World:
     )
     w.users["autonomous"] = autonomous
     w.keys["autonomous"] = raw
+    # A participant working for an administrator (the admin branch of the read rule).
+    for_admin = ServiceAccountFactory.build(
+        login="mar_agent_admin", display_name="MAR agent for admin", status="active", works_for_id=w.user("admin").id
+    )
+    db_session.add(for_admin)
+    await db_session.flush()
+    await join(db_session, for_admin, w.project, editor)
+    _key, raw = await ApiKeyService().create_key(
+        db_session, for_admin.id, "mar-agent-admin", scopes=None, check_scope_access=False
+    )
+    w.users["agent_for_admin"] = for_admin
+    w.keys["agent_for_admin"] = raw
     await db_session.commit()
     clear_role_cache(db_session)
     return w
@@ -71,7 +84,7 @@ def _participants(w: World, *names: str) -> list[dict]:
 
 
 #: The meeting's user participants; ``member`` (P) is not one of them.
-PARTICIPANTS = ("participant", "deleter", "agent", "agent_for_deleter", "autonomous")
+PARTICIPANTS = ("participant", "deleter", "agent", "agent_for_deleter", "autonomous", "agent_for_admin")
 
 
 async def _restricted(client: AsyncClient, w: World, db: AsyncSession) -> int:
@@ -145,7 +158,9 @@ async def test_every_meeting_route_is_bound_by_the_person_the_agent_works_for(
     p_session = await _session(client, world, "member")
     q_session = await _session(client, world, "deleter")
 
-    for who in (*REFUSED, p_session):
+    # The agent for the author is no participant itself, though its person may open the meeting.
+    # P's own key reads with P's rights, like P's session.
+    for who in (*REFUSED, "agent_for_author", "member", p_session):
         for method, path, kw in _reads(world, number):
             resp = await _as(client, world, who, method, path, **kw)
             assert resp.status_code == 404, (who, method, path, resp.text)
@@ -162,7 +177,7 @@ async def test_every_meeting_route_is_bound_by_the_person_the_agent_works_for(
         assert len(links.json()) == 1
         assert PHRASE in passages.text
         assert search.json()["total_count"] == 1 and PHRASE in search.text
-        assert preview.json()
+        assert preview.json()["passage_count"] == 2
 
 
 async def test_an_agent_writes_nothing_to_a_meeting_its_person_cannot_open(
@@ -175,15 +190,20 @@ async def test_an_agent_writes_nothing_to_a_meeting_its_person_cannot_open(
     for method, path, body in (
         ("PATCH", url, {"lock_version": lock, "title": "Renamed"}),
         ("PUT", f"{url}participants/", {"participants": []}),
-        ("POST", f"{url}links/", {"target": f"{world.project.key}-1"}),
+        ("POST", f"{url}links/", {"target": f"{world.project.key}-{world.issues['Linked'].sequence_number}"}),
     ):
         resp = await call(client, world, "agent", method, path, json=body)
         assert resp.status_code == 404, (method, resp.text)
         _hidden(resp)
     resp = await call(client, world, "agent", "POST", f"{url}transcript/", files={"file": ("call.vtt", VTT)})
-    assert resp.status_code == 404
+    assert resp.status_code == 404, resp.text
     _hidden(resp)
     assert (await call(client, world, "deleter", "GET", url)).json()["title"] == SECRET
+    # On a meeting both may open, the account's own permissions still answer 403 (it lacks delete_meetings).
+    open_meeting = await create_meeting(client, world, title="Open sync")
+    resp = await call(client, world, "agent", "DELETE", f"{world.base}{open_meeting['number']}/")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "permission_denied"
 
 
 # ---------------------------------------------------------------------------
@@ -244,11 +264,14 @@ async def test_a_guest_of_only_that_meeting_is_hidden_from_the_agent(
     assert found.status_code == 200 and found.json()["total_count"] == 1
     guest_id = found.json()["items"][0]["id"]
 
+    allowed_total = (await call(client, world, "agent_for_deleter", "GET", ext)).json()["total_count"]
     for who in REFUSED:
         for params in ({}, {"q": "orchid"}):
             resp = await call(client, world, who, "GET", ext, params=params)
             assert resp.status_code == 200
             _hidden(resp)
+        listed = (await call(client, world, who, "GET", ext)).json()
+        assert listed["total_count"] == allowed_total - 1
         resp = await call(client, world, who, "GET", f"{ext}{guest_id}/")
         assert resp.status_code == 404
         _hidden(resp)
@@ -326,3 +349,23 @@ async def test_an_agent_whose_person_is_deactivated_reads_no_meeting(
     listed = await call(client, world, "agent", "GET", world.base)
     assert listed.json()["total_count"] == 0
     assert (await call(client, world, "agent_for_deleter", "GET", url)).status_code == 200
+
+
+async def test_a_guest_of_a_restricted_meeting_without_author_stays_locked(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """A deleted author (``author_id`` NULL) must not make the meeting's guests editable by non-participants."""
+    number = await _restricted(client, world, db_session)
+    await db_session.execute(
+        update(Meeting).where(Meeting.project_id == world.project.id, Meeting.number == number).values(author_id=None)
+    )
+    await db_session.commit()
+    ext = f"/api/v1/projects/{world.project.key}/external-participants/"
+    guest_id = (await call(client, world, "participant", "GET", ext, params={"q": "orchid"})).json()["items"][0]["id"]
+    # The manager manages meetings but is no participant; the agent's person may not manage them at all.
+    for who, status in (("manager", 404), ("agent", 403)):
+        resp = await call(client, world, who, "PATCH", f"{ext}{guest_id}/", json={"organisation": "Renamed Ltd"})
+        assert resp.status_code == status, (who, resp.text)
+        _hidden(resp)
+    detail = await call(client, world, "participant", "GET", f"{ext}{guest_id}/")
+    assert detail.status_code == 200 and detail.json()["organisation"] != "Renamed Ltd"

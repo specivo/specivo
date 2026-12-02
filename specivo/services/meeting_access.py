@@ -8,7 +8,9 @@ the same everywhere:
   (:func:`require_access`). A meeting the reader may not open is 404 as well
   (``MeetingService.get_for_reader``). For an agent acting for a person,
   "may open" already means both may (``meeting_visibility``, rule 5), so a
-  meeting its person may not open is 404 for reads and writes alike.
+  meeting its person may not open is 404 for reads and writes alike, and an
+  agent whose person is inactive finds no meeting (404 before the guard's
+  403 ``on_behalf_of_inactive``, which still answers a create).
 - **Can open, lacks the write permission** (``manage_meetings``,
   ``delete_meetings``): 403.
 - **An agent acting for a person** (a service account whose key works for

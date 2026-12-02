@@ -103,8 +103,8 @@ async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnEl
     authenticated user, never with a user it resolved itself: the meetings
     list with its counts and pages, a meeting's detail, participants and
     links, passages and their search, transcript preview and import, the
-    external-participant directory, and notifications naming a meeting. Later
-    readers reuse it the same way: the MCP meetings tools, quotes on issue
+    external-participant directory, and notifications naming a meeting. Readers still to be
+    built are to reuse it the same way: the MCP meetings tools, quotes on issue
     and wiki pages, passage search, the context pack, graph edges through
     meetings, and the calendar, agenda and ICS feeds.
     """
@@ -112,8 +112,9 @@ async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnEl
     principal = acting_principal.principal_for(user.id)
     if principal is None or not principal.acts_for_someone_else:
         return clause
-    person = await session.get(User, principal.on_behalf_of_id)
-    if person is None or person.status != "active" or person.is_anonymous:
+    # Read afresh: a check repeated within one request (the import's recheck) must see a changed status.
+    person = await session.get(User, principal.on_behalf_of_id, populate_existing=True)
+    if person is None or person.status != "active" or person.is_system_principal:
         return false()
     return and_(clause, await _reader_clause(session, person))
 
@@ -132,7 +133,8 @@ async def _reader_clause(session: AsyncSession, user: User) -> ColumnElement[boo
         Meeting.project_id.in_(sorted(granted)),
         or_(
             Meeting.visibility != VISIBILITY_PARTICIPANTS,
-            Meeting.author_id == user.id,
+            # Never NULL for a meeting whose author was deleted, so ``~clause`` stays two-valued.
+            Meeting.author_id.is_not_distinct_from(user.id),
             _participant_clause(user.id),
         ),
     )
