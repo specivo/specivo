@@ -359,8 +359,15 @@ class TestAuthentication:
             .scalars()
             .all()
         )
-        # First failure per address and reason in the window only.
-        assert [r.details["reason"] for r in rows] == ["realtime_ticket_invalid"]
+        # First failure per address and reason in the window only; the repeat is counted for the next row.
+        assert [r.details for r in rows] == [{"reason": "realtime_ticket_invalid", "source": "realtime"}]
+        r = await redis_client()
+        try:
+            pattern = "audit:throttle:auth_failure:*:realtime:realtime_ticket_invalid:suppressed"
+            counts = [await r.get(name) async for name in r.scan_iter(match=pattern)]
+        finally:
+            await r.aclose()
+        assert counts in ([b"1"], ["1"])
         assert runtime.hub.connection_count == 0
 
     async def test_expired_ticket_closes_4401(self, client: AsyncClient, world, runtime):

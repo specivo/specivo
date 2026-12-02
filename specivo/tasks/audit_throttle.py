@@ -13,7 +13,12 @@ from specivo.tasks._async import run_async, task_session
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(ignore_result=True)
+#: A sweep that hangs (Valkey or the database not answering) is stopped before the next one is due.
+SOFT_TIME_LIMIT_SECONDS = 90
+TIME_LIMIT_SECONDS = 110
+
+
+@celery_app.task(ignore_result=True, soft_time_limit=SOFT_TIME_LIMIT_SECONDS, time_limit=TIME_LIMIT_SECONDS)
 def sweep_audit_throttle() -> int:
     """Write one summary row per throttled audit key whose window closed with events left out."""
     from specivo.services.audit_throttle import sweep

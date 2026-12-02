@@ -28,7 +28,14 @@ from specivo.core.redis import get_redis
 from specivo.core.security import audit_refused_credential
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import audit_throttle
-from specivo.services.audit_throttle import ADDRESSES_SUFFIX, COUNT_SUFFIX, DUE_KEY, KEY_PREFIX, ROW_SUFFIX
+from specivo.services.audit_throttle import (
+    ADDRESSES_SUFFIX,
+    COUNT_SUFFIX,
+    DUE_KEY,
+    KEY_PREFIX,
+    PER_ADDRESS_DUE_KEY,
+    ROW_SUFFIX,
+)
 from specivo.services.security_audit_service import (
     AuditEvent,
     bind_audit_context,
@@ -57,10 +64,11 @@ async def _rows(db: AsyncSession, ip_prefix: str) -> list[SecurityAuditLog]:
 
 
 async def _close_window(key: str) -> None:
-    """End the key's window as if its minute had passed (and make it due, if a count waits)."""
+    """End the per-address key's window as if its minute had passed (and make it due, if a count waits)."""
     redis = await get_redis()
     await redis.delete(f"{KEY_PREFIX}{key}")
-    await redis.zadd(DUE_KEY, {key: 0}, xx=True)
+    now, _ = await redis.time()
+    await redis.zadd(PER_ADDRESS_DUE_KEY, {key: now}, xx=True)
 
 
 async def _sweep(engine: AsyncEngine) -> int:
@@ -117,7 +125,7 @@ async def test_rest_reasons_and_addresses_are_counted_apart(client: AsyncClient,
                 bad_jwt = {"Authorization": "Bearer not-a-jwt"}
                 assert (await http.get("/api/v1/my/api-keys/", headers=bad_jwt)).status_code == 401
 
-    rows = await _rows(db_session, "198.51.100.7")
+    rows = [r for r in await _rows(db_session, "198.51.100.7") if r.ip_address in ("198.51.100.72", "198.51.100.73")]
     assert sorted((r.ip_address, r.details["reason"]) for r in rows) == [
         ("198.51.100.72", "api_key_invalid"),
         ("198.51.100.72", "invalid_jwt"),
@@ -255,11 +263,81 @@ async def test_a_summary_row_that_fails_gives_its_count_back_with_its_own_ttl(
     assert summary.details["suppressed"] == 2 and summary.ip_address == ip
 
 
-async def test_a_short_ttl_never_shortens_the_due_index(db_session: AsyncSession) -> None:
-    """The due index is shared: a per-address key must not make it expire before a longer count."""
-    await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.93")
-    await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.93")
-    assert await (await get_redis()).ttl(DUE_KEY) > audit_throttle.PER_ADDRESS_COUNT_TTL_SECONDS
+async def test_per_address_keys_wait_in_an_index_of_their_own(db_session: AsyncSession) -> None:
+    """A spray of addresses never touches the index (and the sweep budget) of the other keys."""
+    for _ in range(2):
+        await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.93")
+    redis = await get_redis()
+    assert not await redis.exists(DUE_KEY)
+    assert await redis.zrange(PER_ADDRESS_DUE_KEY, 0, -1) == ["auth_failure:198.51.100.93:invalid_jwt"]
+    assert 0 < await redis.ttl(PER_ADDRESS_DUE_KEY) <= audit_throttle.PER_ADDRESS_COUNT_TTL_SECONDS
+
+
+async def test_a_full_per_address_index_keeps_only_the_count(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the cap a new key holds its window and count only; its next row still carries the count."""
+    monkeypatch.setattr(audit_throttle, "MAX_PER_ADDRESS_DUE", 1)
+    for ip in ("198.51.100.101", "198.51.100.102"):
+        for _ in range(3):
+            await audit_refused_credential(db_session, "invalid_jwt", ip_address=ip)
+    redis = await get_redis()
+    turned_away = "auth_failure:198.51.100.102:invalid_jwt"
+    assert await redis.zrange(PER_ADDRESS_DUE_KEY, 0, -1) == ["auth_failure:198.51.100.101:invalid_jwt"]
+    assert not await redis.exists(f"{KEY_PREFIX}{turned_away}{ROW_SUFFIX}")
+    assert await redis.get(f"{KEY_PREFIX}{turned_away}{COUNT_SUFFIX}") == "2"
+
+    await redis.delete(f"{KEY_PREFIX}{turned_away}")
+    await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.102")
+    last = (await _rows(db_session, "198.51.100.102"))[-1]
+    assert last.details == {"reason": "invalid_jwt", "suppressed": 2}
+
+
+async def test_the_sweep_drops_index_entries_whose_counts_expired(db_engine: AsyncEngine) -> None:
+    redis = await get_redis()
+    now, _ = await redis.time()
+    old = now - audit_throttle.PER_ADDRESS_COUNT_TTL_SECONDS - 5
+    await redis.zadd(PER_ADDRESS_DUE_KEY, {"auth_failure:198.51.100.103:invalid_jwt": old})
+    await redis.zadd(DUE_KEY, {"on_behalf_of_refused:kept": old})  # within the 7 days of its own index
+
+    assert await _sweep(db_engine) == 0
+    assert await redis.zcard(PER_ADDRESS_DUE_KEY) == 0
+    assert await redis.zcard(DUE_KEY) == 0  # met by the claim (nothing to write), not pruned unread
+
+
+async def test_a_failed_per_address_row_gives_its_count_back_without_reopening_the_window(
+    db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the database fails, repeats from the address do not each wait for it again."""
+    ip = "198.51.100.104"
+    key = f"auth_failure:{ip}:invalid_jwt"
+
+    async def database_down(_session: Any, _row: dict) -> None:
+        raise ConnectionError("database down")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(audit_throttle, "_write_apart", database_down)
+        await audit_refused_credential(db_session, "invalid_jwt", ip_address=ip)
+        await audit_refused_credential(db_session, "invalid_jwt", ip_address=ip)  # left out: window still open
+
+    redis = await get_redis()
+    assert await redis.exists(f"{KEY_PREFIX}{key}")
+    assert await redis.get(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}") == "2"
+    await _close_window(key)
+    assert await _sweep(db_engine) == 1
+    [summary] = await _rows(db_session, ip)
+    assert summary.details == {"reason": "invalid_jwt", "suppressed": 2, "summary": True}
+    assert summary.ip_address == ip
+
+
+async def test_a_count_given_back_never_shortens_a_newer_counts_ttl() -> None:
+    redis = await get_redis()
+    key = "auth_failure:198.51.100.105:invalid_jwt"
+    count = f"{KEY_PREFIX}{key}{COUNT_SUFFIX}"
+    await redis.set(count, "3", ex=3000)
+    await audit_throttle._give_back(key, "", 2, "{}", [], count_ttl=10)
+    assert await redis.get(count) == "5"
+    assert await redis.ttl(count) > 10
 
 
 # ---------------------------------------------------------------------------

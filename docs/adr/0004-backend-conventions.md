@@ -1036,7 +1036,12 @@ logged and never fails the request. An endpoint that audits itself once per batc
   reason, key `auth_failure:<address>:<reason>`. The next row carries `suppressed`; when the address stops, the
   sweep writes a `summary: true` row that keeps `ip_address` (the key's address; for a /64 its last one, and
   `ips` lists the /64's distinct addresses). No address set is kept for an IPv4 key, since the key holds the
-  address, and a count waits at most an hour. MCP refusals (a malformed token, or a key refused when a session
+  address. A count expires an hour after its last repeat. Per-address keys wait in a due index of their own
+  (`audit:throttle-due:addr`, at most 50,000 keys; past that a key keeps only its window and count, which its
+  next row carries), so a spray of addresses never delays other summaries; the sweep drops index entries
+  whose counts have expired. A row the database refuses gives its count back without reopening the window,
+  so while the database is down a repeat does not wait for it again. Clients behind one address (a NAT, a
+  /64, or `-` when no peer address is known) share a key. MCP refusals (a malformed token, or a key refused when a session
   opens or a tool runs) are throttled apart with `source: mcp` (`auth_failure:<address>:mcp:<reason>`), refused
   realtime tickets with `source: realtime`. In a request the row is held and written after the response;
   elsewhere in a session of its own, because the caller's rolls back. Without Valkey every refusal is written.

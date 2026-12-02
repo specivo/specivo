@@ -776,14 +776,18 @@ async def test_repeated_mcp_refusals_write_one_row(db_engine) -> None:
 @pytest.mark.serial
 async def test_mcp_refusal_does_not_hide_a_rest_refusal(db_engine) -> None:
     """The two paths throttle apart: one from each in a minute means two rows."""
-    from specivo.services import audit_throttle
-
     async with _mcp_http(db_engine) as http:
         await _mcp_initialize(http, "not-a-specivo-key")
-        assert len(await _refused_mcp_rows(db_engine)) == 1
-        # The REST key of the same address and reason is still free: its next refusal is written.
-        rest = {"event_type": AuditEvent.AUTH_FAILURE.value, "details": {"reason": "api_key_invalid"}}
-        assert await audit_throttle.admit("auth_failure:127.0.0.1:api_key_invalid", rest) is not None
+        refused = await http.get("/api/v1/my/api-keys/", headers=_bearer("spv_" + "w" * 40))
+        assert refused.status_code == 401
+
+        async with db_engine.connect() as conn:
+            stmt = only_own_audit_rows(select(SecurityAuditLog.details)).where(
+                SecurityAuditLog.event_type == AuditEvent.AUTH_FAILURE.value,
+                SecurityAuditLog.ip_address == "127.0.0.1",
+            )
+            details = sorted((await conn.execute(stmt)).scalars(), key=len)
+        assert details == [{"reason": "api_key_invalid"}, {"reason": "api_key_invalid", "source": "mcp"}]
 
 
 @pytest.mark.serial

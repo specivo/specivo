@@ -99,18 +99,20 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-async def _reject(db: DbSession, request: Request, reason: str, receiver: HermesReceiver | None = None) -> None:
-    """Audit a refused delivery (buffered by the request, so it survives the error answer)."""
-    details: dict[str, Any] = {"reason": reason, "event": (request.headers.get(_EVENT_HEADER) or "")[:64] or None}
-    if receiver is not None:
-        details["receiver_id"] = receiver.id
+async def _reject(db: DbSession, request: Request, reason: str, receiver: HermesReceiver) -> None:
+    """Audit a refused delivery to a known receiver (buffered by the request, so it survives the error answer)."""
+    details: dict[str, Any] = {
+        "reason": reason,
+        "event": (request.headers.get(_EVENT_HEADER) or "")[:64] or None,
+        "receiver_id": receiver.id,
+    }
     try:
         await _audit.log_event(
             db,
             AuditEvent.HERMES_EVENT_REJECTED,
-            user_id=receiver.user_id if receiver is not None else None,
+            user_id=receiver.user_id,
             resource_type="hermes_receiver",
-            resource_id=receiver.id if receiver is not None else None,
+            resource_id=receiver.id,
             details=details,
             request=request,
         )

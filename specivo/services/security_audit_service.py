@@ -775,7 +775,7 @@ class _AuditContext:
     # The ASGI scope state: the request id is set there by an inner middleware,
     # so it is read when an event is recorded, not when the context is bound.
     state: Mapping[str, Any] = field(default_factory=dict)
-    # Throttled events kept back until the request is done, ``(key, event)``; None when nothing
+    # Throttled events kept back until the request is done, ``(key, event, policy)``; None when nothing
     # writes them after the work (``audit_scope``, or the request is done): written at once then.
     held: list[HeldEvent] | None = None
 
