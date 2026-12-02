@@ -729,23 +729,26 @@ class AuditBatchMiddleware:
         await self._finish(scope, buffer, release_audit_context(token))
 
     async def _finish(self, scope: Scope, buffer: list[dict], held: list[tuple[str, dict]]) -> None:
-        """Decide the held throttled events (``specivo.services.audit_throttle``), then write the buffer."""
-        if held:
-            from specivo.services.audit_throttle import admit_held
+        """Decide the held throttled events (``specivo.services.audit_throttle``), then write the buffer.
 
-            buffer.extend(await admit_held(held))
+        When the write fails, the throttle gets back the counts the admitted events carried.
+        """
+        from specivo.services import audit_throttle
+
+        admitted = await audit_throttle.admit_held(held) if held else []
+        buffer.extend(admission.row for admission in admitted)
         events = scope["state"].get("audit_events", [])
-        if events:
-            await self._flush_events(events, scope.get("app"))
+        if events and not await self._flush_events(events, scope.get("app")):
+            await audit_throttle.restore_all(admitted)
 
-    async def _flush_events(self, events: list[dict], app: object = None) -> None:
+    async def _flush_events(self, events: list[dict], app: object = None) -> bool:
         """Batch INSERT all collected audit events in a session of their own.
 
         The session comes from the ``get_db`` dependency, honouring the app's
         ``dependency_overrides`` like every endpoint does: in production a new
         session that commits on its own (so the events survive a request whose
         transaction rolled back), in tests a session on the test's rolled-back
-        connection (so the rows stay inside the test).
+        connection (so the rows stay inside the test). False when the write failed.
         """
         try:
             from contextlib import asynccontextmanager
@@ -759,6 +762,8 @@ class AuditBatchMiddleware:
                 session.add_all(bounded_log(event_data) for event_data in events)
         except Exception:
             logger.warning("Batch audit flush failed", exc_info=True)
+            return False
+        return True
 
 
 class TokenRefreshMiddleware:

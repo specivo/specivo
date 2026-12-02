@@ -37,6 +37,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-11-28 — recorded that ingest pushes open no agent session, that MCP and REST calls never share a window, and the window's `client_kind` (§4).
 **Revised:** 2026-12-01 — recorded where MCP tools are registered: `specivo.mcp.app` and one `specivo.mcp.register` module per domain (§4).
 **Revised:** 2026-12-01 — recorded link provenance: `ProvenanceMixin`, the acting principal and its guard (§4), and the `on_behalf_of_refused` audit event (§18).
+**Revised:** 2026-12-02 — recorded the `on_behalf_of_refused` throttle: counts with their addresses, the summary row of a key that stopped, and the count given back when a row fails (§18).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -1033,6 +1034,13 @@ logged and never fails the request. An endpoint that audits itself once per batc
   most once a minute per client address and reason (Redis `SET NX EX 60`; written anyway when Redis is down).
   MCP refusals (a malformed token, or a key refused when a session opens or a tool runs) are written the same
   way with `source: mcp`, throttled apart from REST, in their own session because the tool's rolls back.
+- `on_behalf_of_refused` repeats (`specivo.services.audit_throttle`): one row a minute per actor, API key,
+  reason, project and permission. The rest are counted in Valkey with their distinct client addresses (at most
+  10, never part of the key) and written as `suppressed` and `ips` (`ips_omitted` past the cap) on the key's next
+  row, or, when the key stops, as a `summary: true` row without request columns by the `sweep-audit-throttle`
+  beat task once the window has closed. Whichever comes first takes the count atomically, so it is written once.
+  A row that cannot be stored gives its count (plus itself) back and reopens its window. Without Valkey every
+  refusal is written.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise

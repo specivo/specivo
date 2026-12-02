@@ -30,6 +30,8 @@ _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
 _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
+# Mirrors specivo.services.audit_throttle.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
+_AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS = 120
 
 # Queue for the tasks that run the embedding model. Each worker process that
 # embeds loads its own copy of the model (several hundred MB), so these tasks go
@@ -91,6 +93,12 @@ celery_app.config_from_object(
             "sweep-notification-emails": {
                 "task": "specivo.tasks.notifications.sweep_notification_emails",
                 "schedule": _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS,
+            },
+            # Throttled audit rows (on_behalf_of_refused): the count of a key that stopped repeating is
+            # written as a summary row once its window has closed, not only on the key's next row.
+            "sweep-audit-throttle": {
+                "task": "specivo.tasks.audit_throttle.sweep_audit_throttle",
+                "schedule": _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS,
             },
             "sweep-repository-deliveries": {
                 "task": "specivo.tasks.repositories.sweep_repository_deliveries",
@@ -178,6 +186,7 @@ from specivo.tasks import (  # noqa: E402, F401
     agent_sessions,
     ai_model_prices,
     ai_usage,
+    audit_throttle,
     cleanup,
     concepts,
     embeddings,
