@@ -273,24 +273,32 @@ async def test_per_address_keys_wait_in_an_index_of_their_own(db_session: AsyncS
     assert 0 < await redis.ttl(PER_ADDRESS_DUE_KEY) <= audit_throttle.PER_ADDRESS_COUNT_TTL_SECONDS
 
 
-async def test_a_full_per_address_index_keeps_only_the_count(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+async def test_a_full_per_address_index_fails_closed(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Past the cap a new key holds its window and count only; its next row still carries the count."""
+    """Past the cap an event of a key outside the index is written at once, never left where no sweep finds it."""
     monkeypatch.setattr(audit_throttle, "MAX_PER_ADDRESS_DUE", 1)
-    for ip in ("198.51.100.101", "198.51.100.102"):
-        for _ in range(3):
-            await audit_refused_credential(db_session, "invalid_jwt", ip_address=ip)
-    redis = await get_redis()
+    monkeypatch.setattr(audit_throttle, "_last_overflow_warning", float("-inf"))
+    for _ in range(3):
+        await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.101")
     turned_away = "auth_failure:198.51.100.102:invalid_jwt"
-    assert await redis.zrange(PER_ADDRESS_DUE_KEY, 0, -1) == ["auth_failure:198.51.100.101:invalid_jwt"]
-    assert not await redis.exists(f"{KEY_PREFIX}{turned_away}{ROW_SUFFIX}")
-    assert await redis.get(f"{KEY_PREFIX}{turned_away}{COUNT_SUFFIX}") == "2"
+    await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.102")  # opens its window
+    # A count that waited before the index filled up is carried by the next row written.
+    redis = await get_redis()
+    await redis.set(f"{KEY_PREFIX}{turned_away}{COUNT_SUFFIX}", "4", ex=600)
+    for _ in range(2):  # inside the window, but the full index cannot take the key: written at once
+        await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.102")
 
-    await redis.delete(f"{KEY_PREFIX}{turned_away}")
-    await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.102")
-    last = (await _rows(db_session, "198.51.100.102"))[-1]
-    assert last.details == {"reason": "invalid_jwt", "suppressed": 2}
+    assert await redis.zrange(PER_ADDRESS_DUE_KEY, 0, -1) == ["auth_failure:198.51.100.101:invalid_jwt"]
+    assert len(await _rows(db_session, "198.51.100.101")) == 1
+    rows = await _rows(db_session, "198.51.100.102")
+    assert [r.details for r in rows] == [
+        {"reason": "invalid_jwt"},
+        {"reason": "invalid_jwt", "suppressed": 4},
+        {"reason": "invalid_jwt"},
+    ]
+    assert not await redis.exists(f"{KEY_PREFIX}{turned_away}{COUNT_SUFFIX}", f"{KEY_PREFIX}{turned_away}{ROW_SUFFIX}")
+    assert sum("is full" in r.getMessage() for r in caplog.records) == 1
 
 
 async def test_the_sweep_drops_index_entries_whose_counts_expired(db_engine: AsyncEngine) -> None:

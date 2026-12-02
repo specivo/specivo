@@ -63,6 +63,7 @@ import asyncio
 import json
 import logging
 import secrets
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -86,9 +87,12 @@ COUNT_TTL_SECONDS = 7 * 24 * 3600
 #: The same for keys built per client address (:func:`write_per_address`): there is one per address an
 #: attacker can use, so a count they leave expires an hour after its last repeat if no sweep takes it.
 PER_ADDRESS_COUNT_TTL_SECONDS = 3600
-#: At most this many per-address keys wait for the sweep (:data:`PER_ADDRESS_DUE_KEY`). Past it a new key
-#: keeps only its window and count (no row template, no due entry): its next row still carries the count.
+#: At most this many per-address keys wait for the sweep (:data:`PER_ADDRESS_DUE_KEY`). Past it the
+#: throttle fails closed: an event of a key not in the index is written at once (with any count it has
+#: waiting), never left out where no sweep would find it.
 MAX_PER_ADDRESS_DUE = 50_000
+#: At most one warning about a full due index in this many seconds (per process).
+_OVERFLOW_WARNING_SECONDS = 60
 #: At most this many events are held back per request; more are decided at once.
 MAX_HELD = 32
 #: How long the throttle waits for Valkey before writing the row anyway.
@@ -156,9 +160,10 @@ end
 # KEYS: window, count, addresses, row template, due index.
 # ARGV: [1] window mark, [2] window seconds, [3] count TTL, [4] address cap, [5] row template, [6] address or '',
 #       [7] the key (its member in the due index), [8] due index TTL, [9] due index cap (0: none).
-# Written: {count, addresses} of the events left out since the key's last row, all taken. Left out: nil.
+# Written: {count, addresses} of the events left out since the key's last row, all taken; with a third
+# element 1 when it is written only because the due index is full (fail closed). Left out: nil.
 # The row template is kept only while a count waits in the due index, so a key without one costs its
-# window only, and a key the full index turns away its window and count.
+# window only.
 _ADMIT = (
     _ADD_ADDRESS
     + """
@@ -169,15 +174,19 @@ if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
   redis.call('ZREM', KEYS[5], ARGV[7])
   return {n and tonumber(n) or 0, ips}
 end
+if not due_add(KEYS[5], ARGV[7], window_end(KEYS[1]), tonumber(ARGV[9]), ARGV[8]) then
+  local n = redis.call('GETDEL', KEYS[2])
+  local ips = redis.call('SMEMBERS', KEYS[3])
+  redis.call('DEL', KEYS[3], KEYS[4])
+  return {n and tonumber(n) or 0, ips, 1}
+end
 redis.call('INCR', KEYS[2])
 redis.call('EXPIRE', KEYS[2], ARGV[3])
 if ARGV[6] ~= '' then
   add_address(KEYS[3], ARGV[6], tonumber(ARGV[4]))
   redis.call('EXPIRE', KEYS[3], ARGV[3])
 end
-if due_add(KEYS[5], ARGV[7], window_end(KEYS[1]), tonumber(ARGV[9]), ARGV[8]) then
-  redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3])
-end
+redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3])
 return false
 """
 )
@@ -252,7 +261,7 @@ class Policy:
     count_ttl: int = COUNT_TTL_SECONDS
     #: The due index the sweep finds the key's count in (one of :data:`DUE_KEY`, :data:`PER_ADDRESS_DUE_KEY`).
     due_key: str = DUE_KEY
-    #: At most this many keys wait in that index (0: no cap); past it a new key keeps only its count.
+    #: At most this many keys wait in that index (0: no cap); past it an event of a key outside it is written.
     max_due: int = 0
     #: Whether a row that cannot be stored reopens its window (so the next event writes at once). Not for
     #: keys anyone can repeat: while the database fails, each repeat would wait for it again.
@@ -345,6 +354,8 @@ async def admit(
     if result is None:
         return None
     suppressed, addresses = int(result[0]), tuple(result[1])
+    if len(result) > 2:
+        _warn_overflow(policy.due_key)
     return Admission(
         key=key,
         row=_with_count(event, suppressed, addresses),
@@ -353,6 +364,18 @@ async def admit(
         addresses=addresses,
         policy=policy,
     )
+
+
+_last_overflow_warning = 0.0
+
+
+def _warn_overflow(due_key: str) -> None:
+    """Log that *due_key* is full and events are written at once, at most once a minute."""
+    global _last_overflow_warning
+    now = time.monotonic()
+    if now - _last_overflow_warning >= _OVERFLOW_WARNING_SECONDS:
+        _last_overflow_warning = now
+        logger.warning("Audit throttle: due index %s is full; writing every event of keys outside it", due_key)
 
 
 async def _give_back(
@@ -472,8 +495,10 @@ async def write_per_address(
     the distinct addresses of a /64 are counted). Summary rows keep
     ``ip_address``. *details* must be the same for every event of a key:
     whatever varies goes into *name*, or is left out. The keys wait in a due
-    index of their own, capped (:data:`MAX_PER_ADDRESS_DUE`), and a row that
-    cannot be stored gives its count back without reopening its window.
+    index of their own, capped (:data:`MAX_PER_ADDRESS_DUE`; when it is full,
+    an event of a key outside it is written at once, so no count is left
+    where the sweep cannot find it), and a row that cannot be stored gives
+    its count back without reopening its window.
     Clients behind one address (a NAT, a /64, a proxy that gives no peer
     address: ``-``) share a key, so a row's count can stand for several.
     """

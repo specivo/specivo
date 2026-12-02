@@ -1037,8 +1037,8 @@ logged and never fails the request. An endpoint that audits itself once per batc
   sweep writes a `summary: true` row that keeps `ip_address` (the key's address; for a /64 its last one, and
   `ips` lists the /64's distinct addresses). No address set is kept for an IPv4 key, since the key holds the
   address. A count expires an hour after its last repeat. Per-address keys wait in a due index of their own
-  (`audit:throttle-due:addr`, at most 50,000 keys; past that a key keeps only its window and count, which its
-  next row carries), so a spray of addresses never delays other summaries; the sweep drops index entries
+  (`audit:throttle-due:addr`, at most 50,000 keys; when it is full the throttle fails closed: every event of a
+  key outside the index is written at once, with any count it had waiting, and a warning is logged), so a spray of addresses never delays other summaries; the sweep drops index entries
   whose counts have expired. A row the database refuses gives its count back without reopening the window,
   so while the database is down a repeat does not wait for it again. Clients behind one address (a NAT, a
   /64, or `-` when no peer address is known) share a key. MCP refusals (a malformed token, or a key refused when a session
