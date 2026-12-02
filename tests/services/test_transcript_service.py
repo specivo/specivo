@@ -104,7 +104,7 @@ async def test_preview_reports_and_stores_nothing(db_session: AsyncSession, worl
     before = (meeting.lock_version, meeting.updated_at, meeting.status, meeting.transcript_status)
     content = (FIXTURES / "teams.vtt").read_bytes()
 
-    out = await _service.preview(db_session, meeting, admin, TranscriptUpload(content=content, filename="teams.vtt"))
+    out = await _service.preview(db_session, TranscriptUpload(content=content, filename="teams.vtt"))
 
     assert out.format == "vtt" and out.passage_count == 3
     assert [(p.speaker, p.text) for p in out.passages] == [
@@ -125,7 +125,7 @@ async def test_preview_reports_and_stores_nothing(db_session: AsyncSession, worl
 async def test_preview_returns_twenty_passages_of_a_longer_file(db_session: AsyncSession, world) -> None:
     _project, admin, meeting = world
     rows: list[Row] = [("Alex Kim", i * 1000, i * 1000 + 500, f"Line {i}.") for i in range(30)]
-    out = await _service.preview(db_session, meeting, admin, TranscriptUpload(content=canonical(rows)))
+    out = await _service.preview(db_session, TranscriptUpload(content=canonical(rows)))
     assert out.passage_count == 30
     assert [p.text for p in out.passages] == [f"Line {i}." for i in range(20)]
 
