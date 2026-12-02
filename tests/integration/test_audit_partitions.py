@@ -3,8 +3,8 @@
 Serial: the partition DDL locks the shared ``security_audit_logs`` parent.
 Each test runs in a transaction of its own that is rolled back, so the tables
 it creates or drops come back as they were. The usual ``db_session`` is not
-used: its teardown deletes audit rows from another connection, which would
-wait on this transaction's locks.
+used: the engine fixture's teardown deletes audit rows from another
+connection when a test wrote any, which would wait on this transaction's locks.
 
 Months far from today are used so no real partition is in the way.
 """
