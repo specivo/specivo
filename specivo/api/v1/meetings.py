@@ -79,7 +79,8 @@ async def _meeting(
     """The meeting the caller may open, after the module and the view check; then *permission* (403)."""
     project = await _project(db, project_key, user)
     await require_access(db, user, project, request=request)
-    meeting = await _meetings.get_for_reader(db, project, number, user)
+    write = None if permission is Permission.VIEW_MEETINGS else permission
+    meeting = await _meetings.get_for_reader(db, project, number, user, write=write)
     if permission is not Permission.VIEW_MEETINGS:
         await require_access(db, user, project, permission, request=request)
     return project, meeting

@@ -22,10 +22,20 @@ A Celery task nobody started (:func:`autonomous`)      --           --          
 The value is a snapshot: changing ``works_for_id`` later does not rewrite
 what was written.
 
+"Autonomous" is only ever an administrator's choice (no ``works_for_id``),
+never a fallback. The person cannot be deleted while an agent works for them
+(``fk_users_works_for_id`` is ``ON DELETE NO ACTION``), and a key of an agent
+whose person is missing, deactivated, locked or otherwise not active is
+refused as a whole (:func:`activate_checked`, 403
+``on_behalf_of_inactive``, audited): the agent opens nothing and writes
+nothing until an administrator reassigns it or makes it autonomous, with no
+exception: a reporter's usage or activity push is refused too.
+
 Lifetime
 --------
 Set right after an API key authenticates (``authenticate_request`` for REST,
-the MCP tool session helper for MCP), next to the key's project limit
+the MCP tool session helper for MCP, both through :func:`activate_checked`),
+next to the key's project limit
 (``specivo.services.api_key_scope``), and reset with it: by
 ``ApiKeyScopeMiddleware`` around every HTTP request and by the MCP helper
 around every tool call. Nothing a caller sends sets it; there is no request
@@ -147,6 +157,41 @@ def activate(user: User, api_key: ApiKey, agent_session_id: int | None = None) -
     return principal
 
 
+async def activate_checked(
+    session: AsyncSession, user: User, api_key: ApiKey, agent_session_id: int | None = None
+) -> ActingPrincipal:
+    """:func:`activate`, then :func:`require_active_person`: how every API key call starts.
+
+    No call is exempt, a reporter's ingest push included: usage attributed on
+    behalf of a person who is gone would reopen the gap. A 403 stops the
+    reporter's push without marking anything delivered, so it sends the
+    records again on a later run, while the AI tool still keeps the logs they
+    come from.
+    """
+    principal = activate(user, api_key, agent_session_id)
+    await require_active_person(session, user, principal)
+    return principal
+
+
+async def require_active_person(session: AsyncSession, actor: User, principal: ActingPrincipal) -> None:
+    """Refuse every call of an agent whose person is missing or not active (403 ``on_behalf_of_inactive``).
+
+    A no-op unless *principal* acts for somebody else. The agent never falls
+    back to its own rights: it opens nothing and writes nothing until an
+    administrator reassigns it or makes it autonomous. The person is read
+    afresh, so a deactivation takes effect on the next call. Audited like a
+    refused write, without a permission or a project.
+    """
+    if not principal.acts_for_someone_else:
+        return
+    from specivo.models.user import User as UserModel
+
+    person = await session.get(UserModel, principal.on_behalf_of_id, populate_existing=True)
+    if person is not None and person.status == "active" and not person.is_system_principal:
+        return
+    await _refuse(session, actor, principal, None, None, CODE_INACTIVE)
+
+
 def start_context() -> Token[ActingPrincipal | None]:
     """Start a call with no principal; pass the token to :func:`end_context`."""
     return _current.set(None)
@@ -214,7 +259,7 @@ async def require(
     from specivo.services.permission_service import check_permission
 
     person = await session.get(UserModel, principal.on_behalf_of_id)
-    if person is None or person.status != "active" or person.is_anonymous:
+    if person is None or person.status != "active" or person.is_system_principal:
         await _refuse(session, actor, principal, permission, project_id, CODE_INACTIVE)
     wanted = list(items)
     for user in (actor, person) if check_actor else (person,):
@@ -236,8 +281,8 @@ async def _refuse(
     session: AsyncSession,
     actor: User,
     principal: ActingPrincipal,
-    permission: Permission | str,
-    project_id: int,
+    permission: Permission | str | None,
+    project_id: int | None,
     code: str,
 ) -> NoReturn:
     from specivo.core.i18n import gettext as _
@@ -252,11 +297,16 @@ async def audit_refusal(
     session: AsyncSession,
     actor: User,
     principal: ActingPrincipal,
-    permission: Permission | str,
-    project_id: int,
+    permission: Permission | str | None,
+    project_id: int | None,
     code: str,
 ) -> None:
     """Write the refusal's audit row in a session of its own, committed at once.
+
+    The row (``on_behalf_of_refused``) names the actor, the project and the
+    permission (None for a whole call refused), and in ``details`` the reason
+    code, the person acted for and the API key; the IP address, request id
+    and user agent come from the bound audit context.
 
     The caller's transaction is rolled back with the refusal, and must never be
     committed half-way here, so the row goes through its own connection on the
@@ -278,7 +328,7 @@ async def audit_refusal(
                 AuditEvent.ON_BEHALF_OF_REFUSED,
                 user_id=actor.id,
                 project_id=project_id,
-                permission=str(permission),
+                permission=None if permission is None else str(permission),
                 details={
                     "reason": code,
                     "on_behalf_of": principal.on_behalf_of_id,

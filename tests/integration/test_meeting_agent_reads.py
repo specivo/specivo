@@ -5,7 +5,7 @@ open it; otherwise the meeting does not exist for it (404, left out of lists
 and counts). Driven through REST as non-admin users, over every read path:
 the list (count and pages), the participant filter, detail, links, passages
 and their search, transcript preview, the external-participant directory and
-notifications naming the meeting.
+notifications naming the meeting (left out of the agent's list and counts).
 
 The cast, on a restricted meeting with a transcript holding :data:`PHRASE`:
 
@@ -290,8 +290,9 @@ async def test_notifications_name_the_meeting_only_when_the_person_may_open_it(
     refused = await call(client, world, "agent", "GET", "/api/v1/notifications/", params={"state": "all"})
     assert refused.status_code == 200
     _hidden(refused)
-    rows = [item for item in refused.json()["items"] if item["kind"] == "meeting"]
-    assert rows and all(item["accessible"] is False for item in rows)
+    # The row about the meeting is left out altogether, from the list and the counts.
+    assert [item for item in refused.json()["items"] if item["kind"] == "meeting"] == []
+    assert refused.json()["unread_count"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -338,16 +339,16 @@ async def test_the_agent_follows_its_person_joining_and_leaving_the_meeting(
 async def test_an_agent_whose_person_is_deactivated_reads_no_meeting(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
-    """An agent working for an inactive person opens nothing, not even an open meeting."""
+    """An agent working for an inactive person opens nothing, not even an open meeting: its calls are refused."""
     open_meeting = await create_meeting(client, world, title="Open sync")
     url = f"{world.base}{open_meeting['number']}/"
     assert (await call(client, world, "agent", "GET", url)).status_code == 200
     world.user("member").status = "deactivated"
     await db_session.commit()
-    resp = await call(client, world, "agent", "GET", url)
-    assert resp.status_code == 404 and "Open sync" not in resp.text
-    listed = await call(client, world, "agent", "GET", world.base)
-    assert listed.json()["total_count"] == 0
+    for path in (url, world.base):
+        resp = await call(client, world, "agent", "GET", path)
+        assert resp.status_code == 403 and resp.json()["errors"][0]["code"] == "on_behalf_of_inactive"
+        assert "Open sync" not in resp.text
     assert (await call(client, world, "agent_for_deleter", "GET", url)).status_code == 200
 
 

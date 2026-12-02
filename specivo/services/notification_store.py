@@ -6,7 +6,9 @@ Writing rows from events is not here (that is the notification writer, behind
 
 Every read and write is limited to the user's own rows and, for a
 project-limited API key, to the rows of its projects (:func:`inbox_clause`);
-rows without a project are outside such a key.
+rows without a project are outside such a key. For an agent acting for a
+person, the rows about a meeting that person may not open are left out too
+(:func:`reader_inbox_clause`), from pages, counts and state changes alike.
 
 **Paging** is by cursor over ``(last_event_at, id)``, newest first, never by
 offset: the list changes while it is read. A row inserted between two page
@@ -47,6 +49,7 @@ from sqlalchemy import (
     bindparam,
     delete,
     exists,
+    false,
     func,
     or_,
     select,
@@ -59,11 +62,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
+from specivo.models.meeting import Meeting
 from specivo.models.notification import KINDS, MAX_ACTORS, MAX_EVENTS, Notification, merge_data
+from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
 from specivo.schemas.notification import MAX_NOTIFICATION_ID
+from specivo.services import acting_principal
 from specivo.services.api_key_scope import scope_clause
 
 logger = logging.getLogger(__name__)
@@ -105,6 +111,45 @@ def inbox_clause(user_id: int) -> ColumnElement[bool]:
         exists(select(Issue.id).where(Issue.id == Notification.issue_id, issue_limit)),
     )
     return and_(own, limit, issue_in_scope)
+
+
+async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
+    """:func:`inbox_clause`, narrowed for an agent acting for a person to the meetings both may open.
+
+    A service account working for a person may take part in a meeting that
+    person may not open; the rows about it are then left out of its pages,
+    counts and state changes, so it learns neither that it takes part nor how
+    active the meeting is. The rule is the meetings read rule
+    (``meeting_visibility.visible_meetings_clause``, rule 5), applied in SQL.
+    Anyone else (a browser session, a person's own key, an autonomous agent)
+    gets :func:`inbox_clause` unchanged, without a query.
+
+    The agent's clause is built once per session and principal (kept in
+    ``session.info``), so a list with its counts, or a change with the new
+    unread count, pays for the meetings rule once.
+    """
+    clause = inbox_clause(user_id)
+    principal = acting_principal.principal_for(user_id)
+    if principal is None or not principal.acts_for_someone_else:
+        return clause
+    cache: dict[tuple[int, acting_principal.ActingPrincipal], ColumnElement[bool]]
+    cache = session.info.setdefault("notification_meetings_clause", {})
+    meetings = cache.get((user_id, principal))
+    if meetings is None:
+        meetings = await _visible_meeting_rows(session, user_id)
+        cache[(user_id, principal)] = meetings
+    return and_(clause, meetings)
+
+
+async def _visible_meeting_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
+    """Rows about no meeting, or about one *user_id* may open by the meetings read rule."""
+    from specivo.services.meeting_visibility import visible_meetings_clause
+
+    reader = await session.get(User, user_id)
+    if reader is None:
+        return false()
+    visible = select(Meeting.id).where(await visible_meetings_clause(session, reader))
+    return or_(Notification.meeting_id.is_(None), Notification.meeting_id.in_(visible))
 
 
 #: ``ON CONFLICT DO UPDATE`` value of ``data`` when an event merges into the unread row of its group:
@@ -301,7 +346,8 @@ class NotificationStore:
     ) -> Page:
         """One page of rows, newest first; ``next_cursor`` is None on the last page."""
         limit = _limit(limit)
-        stmt = select(Notification).where(inbox_clause(user_id), *(filters or NotificationFilter()).clauses())
+        inbox = await reader_inbox_clause(session, user_id)
+        stmt = select(Notification).where(inbox, *(filters or NotificationFilter()).clauses())
         if cursor:
             after = Cursor.decode(cursor)
             stmt = stmt.where(tuple_(Notification.last_event_at, Notification.id) < (after.last_event_at, after.id))
@@ -313,16 +359,19 @@ class NotificationStore:
 
     async def get(self, session: AsyncSession, user_id: int, notification_id: int) -> Notification | None:
         """One of the user's rows, or None for an id that is not theirs (or outside the key's limit)."""
-        stmt = select(Notification).where(Notification.id == notification_id, inbox_clause(user_id))
+        inbox = await reader_inbox_clause(session, user_id)
+        stmt = select(Notification).where(Notification.id == notification_id, inbox)
         return (await session.execute(stmt)).scalar_one_or_none()
 
     async def unread_count(self, session: AsyncSession, user_id: int) -> int:
-        stmt = select(func.count()).select_from(Notification).where(inbox_clause(user_id), _UNREAD)
+        inbox = await reader_inbox_clause(session, user_id)
+        stmt = select(func.count()).select_from(Notification).where(inbox, _UNREAD)
         return int((await session.execute(stmt)).scalar_one())
 
     async def counts(self, session: AsyncSession, user_id: int, project_ids: tuple[int, ...] | None = None) -> Counts:
         """Unread rows in total and per kind, in one query; only of *project_ids* when given."""
-        stmt = select(Notification.kind, func.count()).where(inbox_clause(user_id), _UNREAD).group_by(Notification.kind)
+        inbox = await reader_inbox_clause(session, user_id)
+        stmt = select(Notification.kind, func.count()).where(inbox, _UNREAD).group_by(Notification.kind)
         if project_ids is not None:
             stmt = stmt.where(Notification.project_id.in_(project_ids))
         by_kind = dict.fromkeys(KINDS, 0)
@@ -415,7 +464,7 @@ class NotificationStore:
     ) -> int:
         stmt = (
             update(Notification)
-            .where(inbox_clause(user_id), *where)
+            .where(await reader_inbox_clause(session, user_id), *where)
             .values(**values, updated_at=func.now())
             .returning(Notification.id)
             .execution_options(synchronize_session="fetch")
@@ -451,11 +500,12 @@ class NotificationStore:
         folds the others into it. Constant queries plus one statement per
         merged group.
         """
+        inbox = await reader_inbox_clause(session, user_id)
         targets = list(
             (
                 await session.execute(
                     select(Notification)
-                    .where(inbox_clause(user_id), *where)
+                    .where(inbox, *where)
                     .order_by(Notification.id)
                     .with_for_update()
                     .execution_options(populate_existing=True)
@@ -473,7 +523,7 @@ class NotificationStore:
                 (
                     await session.execute(
                         select(Notification)
-                        .where(inbox_clause(user_id), Notification.group_key.in_(keys), _UNREAD)
+                        .where(inbox, Notification.group_key.in_(keys), _UNREAD)
                         .order_by(Notification.id)
                         .with_for_update()
                         .execution_options(populate_existing=True)
