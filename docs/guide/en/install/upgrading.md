@@ -181,6 +181,17 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.18.0
+
+### Relation history shows each side again
+
+From 0.14.0 to 0.17.x, a relation created as `follows`, `blocked`, `duplicated` or `copied_from`
+was written to both issues' history with the type turned round ("A follows B" read "precedes B" on
+A). Migration `0107` corrects these entries for every relation that still exists. You don't need
+to do anything: it runs on its own when the `api` container starts.
+
+Entries of relations deleted since can't be told apart from correct ones and keep the turned type.
+
 ## Upgrading to 0.17.0
 
 ### The bundled database is now PostgreSQL 19
