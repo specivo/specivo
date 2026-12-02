@@ -100,8 +100,10 @@ The gate and the push use one build. The layout is built once, the gate scans
 it, and only then is that same layout pushed by digest. `push-by-digest` checks
 that each registry serves the layout's index digest, so the scanned bytes are
 the pushed bytes. The rescan then checks the published digest again. Limit: the
-layout is passed between jobs as a workflow artifact, so its integrity relies on
-the digest checks above, not on a separate signature.
+layout is passed between jobs as a workflow artifact. `scan-image` and
+`push-by-digest` hash every blob against its file name before they use the
+layout, and the pushed index must hash to the digest, so the artifact is trusted
+only as far as those hashes.
 
 The SBOM and its signature are also inside the offline bundle under `sbom/`.
 The bundle is built after the SBOM is signed, so it can't contain its own

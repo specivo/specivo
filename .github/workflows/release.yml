@@ -144,8 +144,11 @@ jobs:
           LAYOUT: ${{ github.workspace }}/oci-layout
         run: |
           test "$(jq -r '.manifests[0].digest' "$LAYOUT/index.json")" = "$DIGEST"
-          HEX=${DIGEST#sha256:}
-          test "$(sha256sum "$LAYOUT/blobs/sha256/$HEX" | cut -d' ' -f1)" = "$HEX"
+          # Every blob, not only the index: Trivy reads the manifest, config and
+          # layer files by name and does not hash them.
+          for F in "$LAYOUT"/blobs/sha256/*; do
+            test "$(sha256sum "$F" | cut -d' ' -f1)" = "$(basename "$F")"
+          done
 
       # Trivy 0.75 (the version tested locally) reads an OCI layout directory,
       # but it scans the first manifest in the index and ignores --platform for
@@ -251,7 +254,9 @@ jobs:
         run: |
           test "$(jq -r '.manifests[0].digest' "$LAYOUT/index.json")" = "$IMAGE_DIGEST"
           HEX=${IMAGE_DIGEST#sha256:}
-          test "$(sha256sum "$LAYOUT/blobs/sha256/$HEX" | cut -d' ' -f1)" = "$HEX"
+          for F in "$LAYOUT"/blobs/sha256/*; do
+            test "$(sha256sum "$F" | cut -d' ' -f1)" = "$(basename "$F")"
+          done
           jq -e --arg d "$SCANNED_AMD64" \
             'any(.manifests[]; .digest == $d and .platform.architecture == "amd64")' \
             "$LAYOUT/blobs/sha256/$HEX" > /dev/null
