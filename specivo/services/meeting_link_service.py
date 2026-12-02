@@ -31,7 +31,7 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.schemas.meeting import MeetingLinkOut
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_type, resolve_item_ref
-from specivo.services.meeting_access import guard
+from specivo.services.meeting_access import guard, lock_meeting, person_sees
 from specivo.services.permission_service import Permission, check_module_permission
 from specivo.services.provenance import stamp
 
@@ -149,7 +149,9 @@ class MeetingLinkService:
         actor sees the target. Here: ``edit_issues`` (an issue) or
         ``manage_wiki`` (a page) in the target's project, else 403; then
         ``meeting_access.guard`` for the meeting's project and the meeting,
-        and for the target's project and the target.
+        and for the target's project and the target; then the person's sight
+        of the meeting once more under the meeting's row lock, which every
+        change of who may open it takes.
         """
         kind, target_id = item
         project_id = await _target_project(session, kind, target_id)
@@ -158,6 +160,9 @@ class MeetingLinkService:
             raise PermissionDeniedError(_("You may not change the item the meeting is attached to"))
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
         await guard(session, actor, permission, project_id, items=[item])
+        # Again under the meeting's lock: the person may have lost the meeting since the check above.
+        await lock_meeting(session, meeting)
+        await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
 
     @staticmethod
     def _item(link: MeetingLink) -> tuple[str, int]:

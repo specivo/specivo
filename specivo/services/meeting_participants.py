@@ -54,10 +54,11 @@ class Wanted:
 
 @dataclass(frozen=True, slots=True)
 class Replaced:
-    """What replacing the list changed: the user ids added and removed."""
+    """What replacing the list changed: the user ids added and removed, and the external people removed."""
 
     added_user_ids: tuple[int, ...]
     removed_user_ids: tuple[int, ...]
+    removed_external_ids: tuple[int, ...]
     changed: bool
 
     @classmethod
@@ -67,6 +68,9 @@ class Replaced:
         return cls(
             added_user_ids=tuple(item.key[1] for item in new if item.key[0] == "user"),
             removed_user_ids=tuple(row.user_id for row in gone if row.user_id is not None),
+            removed_external_ids=tuple(
+                row.external_participant_id for row in gone if row.external_participant_id is not None
+            ),
             changed=bool(gone or new or recast),
         )
 
@@ -88,12 +92,13 @@ async def _usable_users(session: AsyncSession, actor: User, ids: set[int]) -> se
     return set((await session.execute(stmt)).scalars())
 
 
-async def _viewers(session: AsyncSession, actor: User) -> list[User]:
-    """The actor, and the person an agent acts for: both must be able to list the people named.
+async def viewers(session: AsyncSession, actor: User) -> list[User]:
+    """The actor, and the person an agent acts for: both must be able to see what a write names.
 
     For external participants the actor's own check already includes the
     person (``meeting_visibility``, rule 5); the person stays in the list for
-    users, whose visibility rule (``visible_users_clause``) knows no person.
+    users, whose visibility rule (``visible_users_clause``) knows no person,
+    and for a meeting's version (``MeetingService``).
     """
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
@@ -105,11 +110,11 @@ async def _viewers(session: AsyncSession, actor: User) -> list[User]:
 async def _check_ids(session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User) -> None:
     """422 unless every user id is a usable user and every external id one of the project's."""
     user_ids = {e.user_id for e in entries if e.user_id is not None}
-    for viewer in await _viewers(session, actor):
+    for viewer in await viewers(session, actor):
         if user_ids - await _usable_users(session, viewer, user_ids):
             raise _unknown("user")
     external_ids = [e.external_participant_id for e in entries if e.external_participant_id is not None]
-    for viewer in await _viewers(session, actor):
+    for viewer in await viewers(session, actor):
         if set(external_ids) - set(await _externals.by_ids(session, project_id, external_ids, viewer)):
             raise _unknown("external")
 
@@ -119,8 +124,8 @@ async def _key_for(session: AsyncSession, project_id: int, entry: ParticipantIn,
         return ("user", entry.user_id)
     if entry.external_participant_id is not None:
         return ("external", entry.external_participant_id)
-    viewers = await _viewers(session, actor)
-    row = await _externals.find_or_create(session, project_id, entry.external_name or "", actor, viewers)
+    seen_by = await viewers(session, actor)
+    row = await _externals.find_or_create(session, project_id, entry.external_name or "", actor, seen_by)
     return ("external", row.id)
 
 
@@ -175,6 +180,16 @@ async def replace(session: AsyncSession, meeting: Meeting, wanted: Sequence[Want
         row.role = role
     await session.flush()
     return Replaced.of(gone, new, recast)
+
+
+async def external_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:
+    """The ids of the meeting's external participants."""
+    rows = await session.execute(
+        select(MeetingParticipant.external_participant_id).where(
+            MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.external_participant_id.is_not(None)
+        )
+    )
+    return [eid for eid in rows.scalars() if eid is not None]
 
 
 async def user_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:

@@ -96,8 +96,8 @@ from specivo.schemas.transcript import (
     TranscriptPreviewOut,
 )
 from specivo.services import acting_principal, domain_events, transcript_access, transcript_parsing
-from specivo.services.meeting_access import person_sees
-from specivo.services.meeting_service import lock_meeting, principal_details
+from specivo.services.meeting_access import lock_meeting, person_sees
+from specivo.services.meeting_service import principal_details
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.transcripts import ParsedPassage, ParseIssue, ParseResult

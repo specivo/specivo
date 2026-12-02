@@ -35,6 +35,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from fastapi import Request
+from sqlalchemy.exc import InvalidRequestError
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
@@ -52,6 +53,18 @@ if TYPE_CHECKING:
 def meeting_not_found() -> NotFoundError:
     """The one 404 of a meeting the reader may not open, or of a project whose meetings they may not read."""
     return NotFoundError(_("Meeting not found"))
+
+
+async def lock_meeting(session: AsyncSession, meeting: Meeting) -> None:
+    """Take the meeting's row lock (writers queue on it); a meeting deleted meanwhile is not found.
+
+    Every write that can change who may open the meeting (its fields, its
+    participants) takes it, so a check made under it holds until the commit.
+    """
+    try:
+        await session.refresh(meeting, with_for_update=True)
+    except InvalidRequestError as exc:
+        raise meeting_not_found() from exc
 
 
 async def require_access(
