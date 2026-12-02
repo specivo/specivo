@@ -774,6 +774,9 @@ class _AuditContext:
     # The ASGI scope state: the request id is set there by an inner middleware,
     # so it is read when an event is recorded, not when the context is bound.
     state: Mapping[str, Any] = field(default_factory=dict)
+    # Throttled events kept back until the request is done, ``(key, event)``; None when nothing
+    # writes them after the work (``audit_scope``, or the request is done): written at once then.
+    held: list[tuple[str, dict[str, Any]]] | None = None
 
     @property
     def request_id(self) -> str | None:
@@ -789,9 +792,12 @@ def bind_audit_context(
     ip_address: str | None = None,
     user_agent: str | None = None,
     state: Mapping[str, Any] | None = None,
+    hold_throttled: bool = False,
 ) -> Token[_AuditContext | None]:
     """Make ``events`` the buffer :func:`record_event` appends to in this context.
 
+    With *hold_throttled* (a request, whose buffer is written after the
+    response) throttled events are kept back too, for :func:`release_audit_context`.
     Returns the token for :func:`reset_audit_context`.
     """
     return _audit_context.set(
@@ -800,6 +806,7 @@ def bind_audit_context(
             ip_address=ip_address,
             user_agent=_cut(user_agent, _USER_AGENT_MAX),
             state=state if state is not None else {},
+            held=[] if hold_throttled else None,
         )
     )
 
@@ -807,6 +814,26 @@ def bind_audit_context(
 def reset_audit_context(token: Token[_AuditContext | None]) -> None:
     """Undo :func:`bind_audit_context`."""
     _audit_context.reset(token)
+
+
+def release_audit_context(token: Token[_AuditContext | None]) -> list[tuple[str, dict[str, Any]]]:
+    """Undo :func:`bind_audit_context` and return the throttled events held back in it.
+
+    The context then holds nothing more: a task that still runs in it (a tool
+    call answered on another stream) has its throttled events written at once.
+    """
+    context = _audit_context.get()
+    held = context.held if context is not None else None
+    if context is not None:
+        context.held = None
+    _audit_context.reset(token)
+    return held or []
+
+
+def held_throttled_events() -> list[tuple[str, dict[str, Any]]] | None:
+    """Where this request holds throttled events back (``specivo.services.audit_throttle``); None outside one."""
+    context = _audit_context.get()
+    return context.held if context is not None else None
 
 
 def current_request_id() -> str | None:

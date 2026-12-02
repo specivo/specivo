@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 
+import anyio
 from fastapi import FastAPI
 from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
 from mcp.server.auth.middleware.bearer_auth import (
@@ -42,6 +43,7 @@ from starlette.routing import Mount, Route, request_response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from specivo.core.config import get_settings
+from specivo.core.request_state import forget_request_state
 from specivo.mcp.auth import SpvTokenVerifier, resolve_key_owner
 from specivo.mcp.persistent_session_manager import (
     PersistentStreamableHTTPSessionManager,
@@ -235,7 +237,12 @@ def mount_mcp(app: FastAPI, *, prefix: str = "/mcp") -> None:
             sse_transport.connect_sse(request.scope, request.receive, send) as (read_stream, write_stream),
             server.lifespan(server) as lifespan_state,
         ):
-            try:
+
+            async def serve() -> None:
+                # The stream lives as long as the client stays connected: serve it in a
+                # task of its own without this GET's request state, so its tool calls do
+                # not hold audit events (or a scope) on a request that ends only then.
+                forget_request_state()
                 await serve_initialized_connection(
                     server,
                     read_stream,
@@ -244,6 +251,10 @@ def mount_mcp(app: FastAPI, *, prefix: str = "/mcp") -> None:
                     session_id=None,
                     protocol_version=None,
                 )
+
+            try:
+                async with anyio.create_task_group() as tasks:
+                    tasks.start_soon(serve)
             finally:
                 await write_stream.aclose()
         return Response()

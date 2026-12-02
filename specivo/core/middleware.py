@@ -687,6 +687,9 @@ class AuditBatchMiddleware:
     single DB round-trip in a session of its own (from the ``get_db`` dependency, so a
     test's override applies).
 
+    Throttled events (``specivo.services.audit_throttle``) are held back apart
+    and decided only then, so the request asks Valkey nothing for them.
+
     Errors during flush are logged as warnings but never fail the response.
     """
 
@@ -698,7 +701,7 @@ class AuditBatchMiddleware:
             await self.app(scope, receive, send)
             return
 
-        from specivo.services.security_audit_service import bind_audit_context, reset_audit_context
+        from specivo.services.security_audit_service import bind_audit_context, release_audit_context
 
         # Initialise the per-request audit event buffer. The same list is bound
         # to the context, so code without the request (record_event) fills it too.
@@ -711,13 +714,26 @@ class AuditBatchMiddleware:
             ip_address=client_ip_from_scope(scope),
             user_agent=user_agent,
             state=state,
+            hold_throttled=True,
         )
         try:
             await self.app(scope, receive, send)
-        finally:
-            reset_audit_context(token)
+        except Exception:
+            # A request that fails past the exception handlers keeps its audit trail (a refusal
+            # held back before a 500 included). Cancellation is not an Exception: nothing runs then.
+            await self._finish(scope, buffer, release_audit_context(token))
+            raise
+        except BaseException:
+            release_audit_context(token)
+            raise
+        await self._finish(scope, buffer, release_audit_context(token))
 
-        # Flush collected audit events after the response.
+    async def _finish(self, scope: Scope, buffer: list[dict], held: list[tuple[str, dict]]) -> None:
+        """Decide the held throttled events (``specivo.services.audit_throttle``), then write the buffer."""
+        if held:
+            from specivo.services.audit_throttle import admit_held
+
+            buffer.extend(await admit_held(held))
         events = scope["state"].get("audit_events", [])
         if events:
             await self._flush_events(events, scope.get("app"))

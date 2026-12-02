@@ -344,40 +344,38 @@ async def audit_refusal(
     project_id: int | None,
     code: str,
 ) -> None:
-    """Write the refusal's audit row in a session of its own, committed at once.
+    """Audit a refusal on behalf of a person: ``on_behalf_of_refused``, throttled, never in the caller's transaction.
 
-    The row (``on_behalf_of_refused``) names the actor, the project and the
-    permission (None for a whole call refused), and in ``details`` the reason
-    code, the person acted for and the API key; the IP address, request id
-    and user agent come from the bound audit context.
+    The row names the actor, the project and the permission (None for a whole
+    call refused), and in ``details`` the reason code, the person acted for
+    and the API key; the IP address, request id and user agent come from the
+    bound audit context.
 
-    The caller's transaction is rolled back with the refusal, and must never be
-    committed half-way here, so the row goes through its own connection on the
-    caller's engine. A failing audit write is logged; the refusal stands.
+    An agent that keeps retrying would write a row per call, so the rows are
+    throttled per actor, API key, reason, project and permission: one a
+    minute, the next one carrying how many were left out
+    (``details["suppressed"]``; ``specivo.services.audit_throttle``). So
+    every project and permission an agent was refused for shows in the
+    trail, with the time of its first refusal; only repeats of the same
+    refusal are counted instead of written. The keys stay bounded: a
+    project here is one the agent reached (an unknown one is refused
+    before), and permissions are a fixed set. In a request the row is kept back
+    and written after the response by the request's audit flush, so the
+    refusal holds no second connection and costs the same before the
+    response whether a row is written or not. Elsewhere it goes through a
+    session of its own (the caller's transaction is rolled back with the
+    refusal). A failing audit write is logged; the refusal stands.
     """
-    import logging
+    from specivo.services import audit_throttle
+    from specivo.services.security_audit_service import AuditEvent
 
-    from sqlalchemy.ext.asyncio import AsyncConnection
-    from sqlalchemy.ext.asyncio import AsyncSession as _Session
-
-    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-
-    bind = session.bind
-    engine = bind.engine if isinstance(bind, AsyncConnection) else bind
-    try:
-        async with _Session(engine) as audit:
-            await SecurityAuditService().log_event(
-                audit,
-                AuditEvent.ON_BEHALF_OF_REFUSED,
-                user_id=actor.id,
-                project_id=project_id,
-                permission=None if permission is None else str(permission),
-                details={
-                    "reason": code,
-                    "on_behalf_of": principal.on_behalf_of_id,
-                    "api_key_id": principal.api_key_id,
-                },
-            )
-            await audit.commit()
-    except Exception:  # an audit write never breaks the action it records
-        logging.getLogger(__name__).warning("Could not audit an on-behalf-of refusal", exc_info=True)
+    await audit_throttle.write(
+        session,
+        f"{AuditEvent.ON_BEHALF_OF_REFUSED}:{actor.id}:{principal.api_key_id or '-'}:{code}"
+        f":{project_id or '-'}:{permission or '-'}",
+        AuditEvent.ON_BEHALF_OF_REFUSED,
+        user_id=actor.id,
+        project_id=project_id,
+        permission=None if permission is None else str(permission),
+        details={"reason": code, "on_behalf_of": principal.on_behalf_of_id, "api_key_id": principal.api_key_id},
+    )

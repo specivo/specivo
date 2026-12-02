@@ -630,6 +630,7 @@ async def get_current_user_optional(
 
     Returns the User model if authenticated, None otherwise.
     Used by web pages that work for both logged-in and anonymous visitors.
+    A request with an API key is never signed in here (``specivo.core.security.presents_api_key``).
 
     Raises a 302 ``HTTPException`` — the redirect the web layer already uses —
     when the resolved user must change their password and the request is not
@@ -643,8 +644,10 @@ async def get_current_user_optional(
     ``TokenRefreshMiddleware`` can set the cookies on the response.
     """
     from specivo.core.exceptions import AppError
-    from specivo.core.security import authenticate_request
+    from specivo.core.security import authenticate_request, presents_api_key
 
+    if presents_api_key(request):
+        return None
     try:
         # The forced password-change gate is off here on purpose. It answers
         # with 403, which this function would read as "not signed in" and turn
