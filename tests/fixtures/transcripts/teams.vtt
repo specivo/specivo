@@ -1,0 +1,19 @@
+WEBVTT
+
+NOTE
+Exported by a meeting tool. Sample content only.
+
+STYLE
+::cue(v[voice="Alex Kim"]) { color: yellow; }
+
+1a2b3c4d-0001/12-0
+00:00:05.000 --> 00:00:08.500
+<v Alex Kim>We ship on Friday.</v>
+
+1a2b3c4d-0002/7-0
+00:00:09.000 --> 00:00:12.250 align:start position:10%
+<v.loud Priya Nair><i>Agreed</i>, the build is green.</v>
+
+1a2b3c4d-0003/3-0
+00:00:12.500 --> 00:00:15.000
+<v Somchai Jaidee>สวัสดีครับ ทุกคน</v>

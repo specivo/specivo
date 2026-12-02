@@ -1,0 +1,25 @@
+{
+  "segments": [
+    {
+      "start": 0.031,
+      "end": 2.5,
+      "text": " We ship on Friday.",
+      "speaker": "SPEAKER_00",
+      "words": [
+        {"word": "We", "start": 0.031, "end": 0.2, "score": 0.9, "speaker": "SPEAKER_00"},
+        {"word": "ship", "start": 0.25, "end": 0.6, "score": 0.95, "speaker": "SPEAKER_00"}
+      ]
+    },
+    {
+      "start": 2.75,
+      "end": 4,
+      "text": " Agreed, the build is green.",
+      "speaker": "SPEAKER_01",
+      "words": []
+    }
+  ],
+  "word_segments": [
+    {"word": "We", "start": 0.031, "end": 0.2, "score": 0.9}
+  ],
+  "language": "en"
+}

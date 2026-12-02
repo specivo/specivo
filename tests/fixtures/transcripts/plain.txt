@@ -1,0 +1,7 @@
+[00:00:05] Alex Kim: We ship on Friday.
+The build is green
+and the notes are in the wiki.
+
+00:00:20 Priya Nair: Agreed.
+(1:02) Dr. Lee: One question: who owns the release notes?
+Mary-Jane O'Neil: I do.
