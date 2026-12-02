@@ -12,22 +12,30 @@ whose behalf). The callers check permissions (``meeting_access``).
 
 Who sees whom: a person in no meeting, or in at least one meeting the
 reader may open (:func:`visible_clause`; lists, search, reads, and the ids a
-participant list may name). Changing or deleting a person also needs every
-meeting they are in to be one the actor may open (:func:`editable_clause`);
-anything else is 404, like the meetings themselves.
+participant list may name). A person is "in" a meeting as its participant or
+as the person a speaker of its transcript is mapped to. Changing or deleting
+a person also needs every meeting they are in to be one the actor may open
+(:func:`editable_clause`); anything else is 404, like the meetings themselves.
+
+A person who only ever appeared in restricted meetings must not become
+"in no meeting", and so visible to everyone, when the last of those meetings
+goes: :meth:`ExternalParticipantService.prune_orphans` deletes them when a
+restricted meeting is deleted or drops them from its participants, unless
+another meeting still names them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
+from specivo.models.passage import MeetingSpeaker
 from specivo.models.user import User
 from specivo.schemas.meeting import ExternalParticipantCreate, ExternalParticipantUpdate
 from specivo.services.meeting_visibility import visible_meetings_clause
@@ -48,6 +56,18 @@ async def _lock_name(session: AsyncSession, project_id: int, name: str) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
 
+async def lock_guest_changes(session: AsyncSession, project_id: int) -> None:
+    """Serialise, per project, the meeting writes that lock external people rows, until the transaction ends.
+
+    Taken before any such row lock (``by_ids``, ``find_or_create`` through a
+    participant list, :meth:`ExternalParticipantService.prune_orphans`), so
+    two of them that add and prune each other's people queue instead of
+    deadlocking. Re-entrant within a transaction.
+    """
+    key = f"external_participants:{project_id}"
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+
 def _name_taken(field: str = "name") -> AppError:
     return AppError(
         code="name_exists",
@@ -58,11 +78,18 @@ def _name_taken(field: str = "name") -> AppError:
 
 
 def _uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
-    """Whether the person takes part in a meeting meeting *conditions*."""
-    return exists(
-        select(MeetingParticipant.id)
-        .join(Meeting, Meeting.id == MeetingParticipant.meeting_id)
-        .where(MeetingParticipant.external_participant_id == ExternalParticipant.id, *conditions)
+    """Whether the person is in a meeting matching *conditions*: a participant, or a speaker of its transcript."""
+    return or_(
+        exists(
+            select(MeetingParticipant.id)
+            .join(Meeting, Meeting.id == MeetingParticipant.meeting_id)
+            .where(MeetingParticipant.external_participant_id == ExternalParticipant.id, *conditions)
+        ),
+        exists(
+            select(MeetingSpeaker.id)
+            .join(Meeting, Meeting.id == MeetingSpeaker.meeting_id)
+            .where(MeetingSpeaker.external_participant_id == ExternalParticipant.id, *conditions)
+        ),
     )
 
 
@@ -102,7 +129,18 @@ class ExternalParticipantService:
     async def get(
         self, session: AsyncSession, project_id: int, participant_id: int, reader: User, *, to_change: bool = False
     ) -> ExternalParticipant:
-        """The person if *reader* may see them (with *to_change*: may open every meeting they are in); else 404."""
+        """The person if *reader* may see them (with *to_change*: may open every meeting they are in); else 404.
+
+        With *to_change* the row is locked before the check, so a person added
+        to a meeting the reader may not open meanwhile is refused, not changed.
+        """
+        if to_change:
+            # Lock first, then check in a new statement: a meeting that named the person meanwhile is seen.
+            await session.execute(
+                select(ExternalParticipant.id)
+                .where(ExternalParticipant.id == participant_id, ExternalParticipant.project_id == project_id)
+                .with_for_update()
+            )
         clause = await (editable_clause if to_change else visible_clause)(session, reader)
         row = await session.scalar(
             select(ExternalParticipant).where(
@@ -116,15 +154,24 @@ class ExternalParticipantService:
     async def by_ids(
         self, session: AsyncSession, project_id: int, ids: Sequence[int], reader: User
     ) -> dict[int, ExternalParticipant]:
-        """The people of *ids* in the project that *reader* may see."""
+        """The people of *ids* in the project that *reader* may see.
+
+        The rows are share-locked until the transaction ends, so a concurrent
+        :meth:`prune_orphans` waits for this transaction (and then sees the
+        meeting it adds them to), or has deleted them already (then they are
+        unknown here). Callers in a meeting write take
+        :func:`lock_guest_changes` first, so this cannot deadlock with a prune.
+        """
         if not ids:
             return {}
         rows = await session.execute(
-            select(ExternalParticipant).where(
+            select(ExternalParticipant)
+            .where(
                 ExternalParticipant.project_id == project_id,
                 ExternalParticipant.id.in_(set(ids)),
                 await visible_clause(session, reader),
             )
+            .with_for_update(key_share=True, of=ExternalParticipant)
         )
         return {row.id: row for row in rows.scalars()}
 
@@ -146,7 +193,8 @@ class ExternalParticipantService:
             stmt = stmt.where(await visible_clause(session, viewer))
         if other_than is not None:
             stmt = stmt.where(ExternalParticipant.id != other_than)
-        return await session.scalar(stmt.order_by(ExternalParticipant.id).limit(1))
+        stmt = stmt.order_by(ExternalParticipant.id).limit(1).with_for_update(key_share=True, of=ExternalParticipant)
+        return await session.scalar(stmt)
 
     async def find_or_create(
         self, session: AsyncSession, project_id: int, name: str, actor: User, viewers: Sequence[User] = ()
@@ -221,3 +269,40 @@ class ExternalParticipantService:
             )
         await session.delete(row)
         await session.flush()
+
+    async def prune_orphans(self, session: AsyncSession, project_id: int, ids: Sequence[int]) -> int:
+        """Delete those of *ids* that no meeting names any more; how many went.
+
+        Called when a restricted meeting is deleted or drops people from its
+        participants (``MeetingService``), after that change is flushed: a
+        person who appeared only in restricted meetings would otherwise be
+        "in no meeting" and so shown to every meetings reader of the project.
+        A person another meeting still names (participant or mapped speaker)
+        stays. Also called when a transcript replace drops mapped speakers.
+        The project's guest lock (:func:`lock_guest_changes`) comes first,
+        then the rows are locked, so two such changes at once cannot
+        both see the other's meeting and both keep the person, and a request
+        naming the person waits (``by_ids`` share-locks it) or finds them gone.
+        """
+        if not ids:
+            return 0
+        await lock_guest_changes(session, project_id)
+        locked = await session.execute(
+            select(ExternalParticipant.id)
+            .where(ExternalParticipant.id.in_(set(ids)))
+            .order_by(ExternalParticipant.id)
+            .with_for_update()
+        )
+        candidates = list(locked.scalars())
+        if not candidates:
+            return 0
+        orphans = list(
+            (
+                await session.execute(
+                    select(ExternalParticipant.id).where(ExternalParticipant.id.in_(candidates), ~_uses())
+                )
+            ).scalars()
+        )
+        if orphans:
+            await session.execute(delete(ExternalParticipant).where(ExternalParticipant.id.in_(orphans)))
+        return len(orphans)

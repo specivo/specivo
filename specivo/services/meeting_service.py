@@ -29,14 +29,13 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_timezone
-from specivo.models.meeting import Meeting, MeetingParticipant
+from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
@@ -50,7 +49,15 @@ from specivo.schemas.meeting import (
     TranscriptStatus,
 )
 from specivo.services import acting_principal, domain_events, meeting_participants
-from specivo.services.meeting_access import audit_hidden_write, guard, meeting_not_found, person_sees
+from specivo.services.external_participant_service import ExternalParticipantService
+from specivo.services.meeting_access import (
+    audit_hidden_write,
+    guard,
+    lock_meeting,
+    meeting_not_found,
+    person_sees,
+    recheck_under_lock,
+)
 from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -71,6 +78,7 @@ UPDATABLE = (
 )
 
 _audit = SecurityAuditService()
+_externals = ExternalParticipantService()
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,14 +133,6 @@ def principal_details(actor: User) -> dict[str, Any]:
     if principal.autonomous:
         return {"autonomous": True}
     return {}
-
-
-async def lock_meeting(session: AsyncSession, meeting: Meeting) -> None:
-    """Take the meeting's row lock (writers queue on it); a meeting deleted meanwhile is not found."""
-    try:
-        await session.refresh(meeting, with_for_update=True)
-    except InvalidRequestError as exc:
-        raise meeting_not_found() from exc
 
 
 async def _may_list_user(session: AsyncSession, reader: User, user_id: int) -> bool:
@@ -332,6 +332,8 @@ class MeetingService:
         result = await meeting_participants.replace(session, meeting, wanted, actor)
         if not result.changed:
             return meeting
+        if meeting.visibility == VISIBILITY_PARTICIPANTS:
+            await _externals.prune_orphans(session, meeting.project_id, result.removed_external_ids)
         # Touch the meeting: its lock_version moves, so an editor holding the old one reloads.
         meeting.updated_at = func.now()
         await session.flush()
@@ -344,13 +346,24 @@ class MeetingService:
         return meeting
 
     async def delete(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
-        """Delete the meeting with its participants and links (database cascades)."""
+        """Delete the meeting with its participants and links (database cascades).
+
+        Checked again under the row lock, so an actor or an agent's person who
+        loses the meeting meanwhile (dropped from it, or it was made
+        restricted) stops the delete. External people only this restricted
+        meeting named (participants or mapped speakers) go with it
+        (``ExternalParticipantService.prune_orphans``).
+        """
         await guard(session, actor, Permission.DELETE_MEETINGS, meeting.project_id, meeting=meeting)
+        await recheck_under_lock(session, actor, Permission.DELETE_MEETINGS, meeting)
+        restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
+        externals = await meeting_participants.external_ids_of(session, meeting.id) if restricted else []
         readers = await reader_ids(session, meeting)
         await self._log(session, AuditEvent.MEETING_DELETED, meeting, actor)
         await domain_events.meeting_deleted(session, meeting, actor, readers)
         await session.delete(meeting)
         await session.flush()
+        await _externals.prune_orphans(session, meeting.project_id, externals)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -375,12 +388,15 @@ class MeetingService:
     async def _check_version(
         self, session: AsyncSession, project: Project, actor: User, version_id: int | None
     ) -> None:
+        """422 unless the actor, and the person an agent acts for, may both see the version from *project*."""
         if version_id is None:
             return
         from specivo.services.version_service import VersionService
 
-        if await VersionService().get_visible(session, project, actor, version_id) is None:
-            raise ValidationError(_("Unknown version"), field="fixed_version_id")
+        versions = VersionService()
+        for viewer in await meeting_participants.viewers(session, actor):
+            if await versions.get_visible(session, project, viewer, version_id) is None:
+                raise ValidationError(_("Unknown version"), field="fixed_version_id")
 
     async def _check_sprint(self, session: AsyncSession, project: Project, sprint_id: int | None) -> None:
         if sprint_id is None:

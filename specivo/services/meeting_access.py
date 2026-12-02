@@ -35,6 +35,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from fastapi import Request
+from sqlalchemy.exc import InvalidRequestError
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
@@ -52,6 +53,36 @@ if TYPE_CHECKING:
 def meeting_not_found() -> NotFoundError:
     """The one 404 of a meeting the reader may not open, or of a project whose meetings they may not read."""
     return NotFoundError(_("Meeting not found"))
+
+
+async def lock_meeting(session: AsyncSession, meeting: Meeting) -> None:
+    """Take the meeting's row lock (writers queue on it); a meeting deleted meanwhile is not found.
+
+    Every write of the meeting's fields or participants takes it, so a check
+    of the meeting made under it holds against those writes until the commit.
+    Membership, role, module and account changes do not take it; they race
+    with this check as with every other permission check.
+    """
+    try:
+        await session.refresh(meeting, with_for_update=True)
+    except InvalidRequestError as exc:
+        raise meeting_not_found() from exc
+
+
+async def recheck_under_lock(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:
+    """Lock the meeting and check again that the actor (and an agent's person) may still open it.
+
+    For writes that do not themselves change who may open the meeting (a
+    delete, a link): a participant change or restriction committed since the
+    first check refuses the write. The person's refusal is the guard's (403
+    ``on_behalf_of_not_permitted``, audited); the actor's own is 404.
+    """
+    from specivo.services.meeting_visibility import is_visible
+
+    await lock_meeting(session, meeting)
+    await person_sees(session, actor, permission, meeting)
+    if not await is_visible(session, meeting, actor):
+        raise meeting_not_found()
 
 
 async def require_access(

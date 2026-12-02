@@ -803,3 +803,24 @@ async def test_an_agent_cannot_name_by_id_a_guest_its_person_cannot_see(
     assert await attempt(hidden.id) == await attempt(99999999)
     assert (await attempt(hidden.id))[0] == 422
     assert await _uses(db_session, hidden.id) == 1
+
+
+# ---------------------------------------------------------------------------
+# Live updates and API keys
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("who", ["scoped", "member", "agent"])
+async def test_an_api_key_gets_no_live_channel(client: AsyncClient, world: World, who: str) -> None:
+    """Meeting live events reach browser sessions only: no key, limited to a project or not, gets a ticket.
+
+    So a key limited to one project can never receive an event about a meeting
+    of another project through the WebSocket; REST, MCP and webhooks carry no
+    meeting events.
+    """
+    await _restricted(client, world)
+    resp = await call(client, world, who, "POST", "/api/v1/realtime/ticket/")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "realtime_browser_only"
+    assert "ticket" not in resp.json()
+    assert SECRET not in resp.text

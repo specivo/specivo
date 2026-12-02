@@ -83,7 +83,7 @@ from specivo.core.constants import (
 )
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.models.meeting import STATUS_HELD, TRANSCRIPT_IMPORTED, Meeting
+from specivo.models.meeting import STATUS_HELD, TRANSCRIPT_IMPORTED, VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.passage import ACTION_IMPORT, MeetingSpeaker, Passage, PassageRevision, normalize_label
 from specivo.models.user import User
 from specivo.schemas.transcript import (
@@ -96,8 +96,9 @@ from specivo.schemas.transcript import (
     TranscriptPreviewOut,
 )
 from specivo.services import acting_principal, domain_events, transcript_access, transcript_parsing
-from specivo.services.meeting_access import person_sees
-from specivo.services.meeting_service import lock_meeting, principal_details
+from specivo.services.external_participant_service import ExternalParticipantService
+from specivo.services.meeting_access import lock_meeting, person_sees
+from specivo.services.meeting_service import principal_details
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.transcripts import ParsedPassage, ParseIssue, ParseResult
@@ -389,8 +390,16 @@ class TranscriptService:
         return {label: speaker_id for label, speaker_id in rows.all()}
 
     async def _drop_unused_speakers(self, session: AsyncSession, meeting: Meeting) -> None:
+        """Delete the speakers no passage uses; external people only they named in a restricted meeting go too."""
         used = select(Passage.id).where(Passage.speaker_id == MeetingSpeaker.id).exists()
-        await session.execute(delete(MeetingSpeaker).where(MeetingSpeaker.meeting_id == meeting.id, ~used))
+        dropped = await session.execute(
+            delete(MeetingSpeaker)
+            .where(MeetingSpeaker.meeting_id == meeting.id, ~used)
+            .returning(MeetingSpeaker.external_participant_id)
+        )
+        externals = [eid for eid in dropped.scalars() if eid is not None]
+        if externals and meeting.visibility == VISIBILITY_PARTICIPANTS:
+            await ExternalParticipantService().prune_orphans(session, meeting.project_id, externals)
 
     async def _last_position(self, session: AsyncSession, meeting: Meeting) -> int:
         last = await session.scalar(select(func.max(Passage.position)).where(Passage.meeting_id == meeting.id))
