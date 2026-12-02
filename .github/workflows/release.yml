@@ -691,3 +691,32 @@ jobs:
             **Software bill of materials:** `specivo-${{ steps.version.outputs.VERSION }}.cdx.json` (CycloneDX) with its Sigstore bundle `specivo-${{ steps.version.outputs.VERSION }}.cdx.json.sigstore.json`. Both are also inside the offline bundle under `sbom/`. See the [Deployment Guide](https://github.com/specivo/specivo/blob/main/docs/deployment.md#software-bill-of-materials-and-signatures) to verify them.
 
             See [Deployment Guide](https://github.com/specivo/specivo/blob/main/docs/deployment.md) for details.
+
+  # Runs when a job after push-by-digest failed or was cancelled, and the push
+  # itself succeeded: the release digest may then be in the registries with no
+  # tag. It deletes that digest, and the index's child manifests that no tag
+  # uses, from GHCR. Docker Hub is not handled here: the manual step is in the
+  # release runbook (step 4). It needs all the jobs above to have finished, so it
+  # never races publish-tags. continue-on-error keeps a cleanup failure from
+  # becoming a second red signal; the step summary says what is left.
+  cleanup-on-failure:
+    needs: [build-layout, push-by-digest, rescan-digest, sbom, sign, publish-tags, create-release]
+    if: ${{ (failure() || cancelled()) && needs.push-by-digest.result == 'success' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    # packages: write deletes GHCR versions with the job's own token. Nothing
+    # else in the job needs write access.
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_DIGEST: ${{ needs.build-layout.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Delete the untagged digest from GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/delete-untagged-digest.sh
