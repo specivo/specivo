@@ -63,7 +63,6 @@ import asyncio
 import json
 import logging
 import secrets
-import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -87,12 +86,10 @@ COUNT_TTL_SECONDS = 7 * 24 * 3600
 #: The same for keys built per client address (:func:`write_per_address`): there is one per address an
 #: attacker can use, so a count they leave expires an hour after its last repeat if no sweep takes it.
 PER_ADDRESS_COUNT_TTL_SECONDS = 3600
-#: At most this many per-address keys wait for the sweep (:data:`PER_ADDRESS_DUE_KEY`). Past it the
-#: throttle fails closed: an event of a key not in the index is written at once (with any count it has
-#: waiting), never left out where no sweep would find it.
+#: At most this many per-address keys wait for the sweep (:data:`PER_ADDRESS_DUE_KEY`). Past it a key
+#: outside the index is still throttled by its window, and its left-out events go to the overflow count
+#: of its event type (:data:`OVERFLOW_PREFIX`), which every sweep writes as one row.
 MAX_PER_ADDRESS_DUE = 50_000
-#: At most one warning about a full due index in this many seconds (per process).
-_OVERFLOW_WARNING_SECONDS = 60
 #: At most this many events are held back per request; more are decided at once.
 MAX_HELD = 32
 #: How long the throttle waits for Valkey before writing the row anyway.
@@ -120,12 +117,17 @@ PER_ADDRESS_DUE_KEY = "audit:throttle-due:addr"
 #: Each due index and how long its counts wait: what the index lives without a write, and the age past
 #: which its entries are dropped (their counts expired).
 _DUE_INDEXES = {DUE_KEY: COUNT_TTL_SECONDS, PER_ADDRESS_DUE_KEY: PER_ADDRESS_COUNT_TTL_SECONDS}
+#: ``<prefix><event type>`` counts the left-out events of keys a full due index could not take, and
+#: ``<prefix><event type>:ips`` their distinct addresses (capped); :data:`OVERFLOW_TYPES` lists the event
+#: types with such a count. Bounded by the event types, and drained by every sweep, whatever is due.
+OVERFLOW_PREFIX = "audit:throttle-overflow:"
+OVERFLOW_TYPES = "audit:throttle-overflow"
 #: Member of the address set that says more addresses were left out than it holds.
 _OMITTED = "+"
 #: Columns that describe the request an event came from, not the event; never in a summary row.
 _REQUEST_COLUMNS = ("ip_address", "request_id", "user_agent")
 #: What the throttle itself puts in ``details``.
-_COUNT_DETAILS = ("suppressed", "ips", "ips_omitted", "summary")
+_COUNT_DETAILS = ("suppressed", "ips", "ips_omitted", "summary", "overflow")
 _ADDRESS_MAX = 45
 
 # Adds ARGV-style address *ip* to the set *set*: at most *cap* real addresses, then the marker '+'.
@@ -155,15 +157,23 @@ end
 local function lengthen(key, ttl)
   if redis.call('TTL', key) < ttl then redis.call('EXPIRE', key, ttl) end
 end
+-- Adds *n* events of *event_type* and their *ips* to the overflow count (KEYS 6, 7, 8 of the scripts).
+local function overflow(keys, event_type, n, ttl, cap, ips)
+  redis.call('INCRBY', keys[6], n)
+  lengthen(keys[6], ttl)
+  redis.call('SADD', keys[8], event_type)
+  for _, ip in ipairs(ips) do if ip ~= '' then add_address(keys[7], ip, cap) end end
+  if redis.call('EXISTS', keys[7]) == 1 then lengthen(keys[7], ttl) end
+end
 """
 
-# KEYS: window, count, addresses, row template, due index.
+# KEYS: window, count, addresses, row template, due index, overflow count, overflow addresses, overflow types.
 # ARGV: [1] window mark, [2] window seconds, [3] count TTL, [4] address cap, [5] row template, [6] address or '',
-#       [7] the key (its member in the due index), [8] due index TTL, [9] due index cap (0: none).
-# Written: {count, addresses} of the events left out since the key's last row, all taken; with a third
-# element 1 when it is written only because the due index is full (fail closed). Left out: nil.
+#       [7] the key (its member in the due index), [8] due index TTL, [9] due index cap (0: none),
+#       [10] event type, [11] the event's address or ''.
+# Written: {count, addresses} of the events left out since the key's last row, all taken. Left out: nil.
 # The row template is kept only while a count waits in the due index, so a key without one costs its
-# window only.
+# window only. A key the full due index cannot take counts its left-out events in the overflow count.
 _ADMIT = (
     _ADD_ADDRESS
     + """
@@ -175,10 +185,8 @@ if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
   return {n and tonumber(n) or 0, ips}
 end
 if not due_add(KEYS[5], ARGV[7], window_end(KEYS[1]), tonumber(ARGV[9]), ARGV[8]) then
-  local n = redis.call('GETDEL', KEYS[2])
-  local ips = redis.call('SMEMBERS', KEYS[3])
-  redis.call('DEL', KEYS[3], KEYS[4])
-  return {n and tonumber(n) or 0, ips, 1}
+  overflow(KEYS, ARGV[10], 1, tonumber(ARGV[3]), tonumber(ARGV[4]), {ARGV[11]})
+  return false
 end
 redis.call('INCR', KEYS[2])
 redis.call('EXPIRE', KEYS[2], ARGV[3])
@@ -191,29 +199,35 @@ return false
 """
 )
 
-# KEYS: window, count, addresses, row template, due index.
+# KEYS: window, count, addresses, row template, due index, overflow count, overflow addresses, overflow types.
 # ARGV: [1] window mark to reopen or '', [2] events to give back, [3] count TTL, [4] address cap,
-#       [5] row template, [6] the key, [7] due index TTL, [8] due index cap (0: none), [9..] addresses.
-# A TTL is only ever lengthened: a newer count of the key keeps its own.
+#       [5] row template, [6] the key, [7] due index TTL, [8] due index cap (0: none), [9] event type,
+#       [10..] addresses.
+# A TTL is only ever lengthened: a newer count of the key keeps its own. When the full due index cannot
+# take the key, the events go to the overflow count.
 _RESTORE = (
     _ADD_ADDRESS
     + """
 if ARGV[1] ~= '' and redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('DEL', KEYS[1]) end
 local n = tonumber(ARGV[2])
+local ips = {}
+for i = 10, #ARGV do ips[#ips + 1] = ARGV[i] end
+if n > 0 and not due_add(KEYS[5], ARGV[6], window_end(KEYS[1]), tonumber(ARGV[8]), ARGV[7]) then
+  overflow(KEYS, ARGV[9], n, tonumber(ARGV[3]), tonumber(ARGV[4]), ips)
+  return 1
+end
 if n > 0 then
   redis.call('INCRBY', KEYS[2], n)
   lengthen(KEYS[2], tonumber(ARGV[3]))
-  if due_add(KEYS[5], ARGV[6], window_end(KEYS[1]), tonumber(ARGV[8]), ARGV[7]) then
-    if redis.call('EXISTS', KEYS[4]) == 0 then redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3]) end
-  end
+  if redis.call('EXISTS', KEYS[4]) == 0 then redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3]) end
 end
-for i = 9, #ARGV do add_address(KEYS[3], ARGV[i], tonumber(ARGV[4])) end
+for _, ip in ipairs(ips) do add_address(KEYS[3], ip, tonumber(ARGV[4])) end
 if redis.call('EXISTS', KEYS[3]) == 1 then lengthen(KEYS[3], tonumber(ARGV[3])) end
 return 1
 """
 )
 
-# KEYS: window, count, addresses, row template, due index. ARGV: [1] the key.
+# KEYS: window, count, addresses, row template, due index (the overflow keys are not used). ARGV: [1] the key.
 # Closed window with a count and a row template: {count, row template, addresses, the count's TTL}, all taken.
 # Else nil.
 # A window still open moves the key to its end in the due index; a key with nothing to write leaves it.
@@ -237,10 +251,39 @@ return {tonumber(n), row, ips, ttl}
 )
 
 
-def _keys(key: str, due_key: str = DUE_KEY) -> list[str]:
-    """The Valkey keys a script of *key* touches: its window, count, addresses, row template, and its due index."""
+# KEYS: overflow count, overflow addresses, overflow types. ARGV: [1] the event type.
+# {count, addresses}, both taken; nil when there is none. The type leaves the list either way.
+_CLAIM_OVERFLOW = """
+redis.call('SREM', KEYS[3], ARGV[1])
+local n = redis.call('GETDEL', KEYS[1])
+local ips = redis.call('SMEMBERS', KEYS[2])
+redis.call('DEL', KEYS[2])
+if not n then return false end
+return {tonumber(n), ips}
+"""
+
+# KEYS: as _CLAIM_OVERFLOW. ARGV: [1] event type, [2] events, [3] TTL, [4] address cap, [5..] addresses.
+_RESTORE_OVERFLOW = (
+    _ADD_ADDRESS
+    + """
+local ips = {}
+for i = 5, #ARGV do ips[#ips + 1] = ARGV[i] end
+overflow({'', '', '', '', '', KEYS[1], KEYS[2], KEYS[3]}, ARGV[1], tonumber(ARGV[2]), tonumber(ARGV[3]),
+  tonumber(ARGV[4]), ips)
+return 1
+"""
+)
+
+
+def _overflow_keys(event_type: str) -> list[str]:
+    """The overflow count, its addresses and the list of event types with one, for *event_type*."""
+    return [f"{OVERFLOW_PREFIX}{event_type}", f"{OVERFLOW_PREFIX}{event_type}{ADDRESSES_SUFFIX}", OVERFLOW_TYPES]
+
+
+def _keys(key: str, due_key: str = DUE_KEY, event_type: str = "") -> list[str]:
+    """The Valkey keys a script of *key* touches: its window, count, addresses, row template, due index, overflow."""
     window = f"{KEY_PREFIX}{key}"
-    return [window, *(f"{window}{suffix}" for suffix in _SUFFIXES), due_key]
+    return [window, *(f"{window}{suffix}" for suffix in _SUFFIXES), due_key, *_overflow_keys(event_type)]
 
 
 def is_window_key(name: str) -> bool:
@@ -261,7 +304,8 @@ class Policy:
     count_ttl: int = COUNT_TTL_SECONDS
     #: The due index the sweep finds the key's count in (one of :data:`DUE_KEY`, :data:`PER_ADDRESS_DUE_KEY`).
     due_key: str = DUE_KEY
-    #: At most this many keys wait in that index (0: no cap); past it an event of a key outside it is written.
+    #: At most this many keys wait in that index (0: no cap); past it a key outside it counts its left-out
+    #: events in the overflow count of its event type.
     max_due: int = 0
     #: Whether a row that cannot be stored reopens its window (so the next event writes at once). Not for
     #: keys anyone can repeat: while the database fails, each repeat would wait for it again.
@@ -335,8 +379,8 @@ async def admit(
         redis = await get_redis()
         answer = redis.eval(
             _ADMIT,
-            5,
-            *_keys(key, policy.due_key),
+            8,
+            *_keys(key, policy.due_key, str(event.get("event_type", ""))),
             mark,
             WINDOW_SECONDS,
             policy.count_ttl,
@@ -346,6 +390,8 @@ async def admit(
             key,
             _DUE_INDEXES[policy.due_key],
             policy.max_due,
+            str(event.get("event_type", "")),
+            _address(event),
         )
         result = await asyncio.wait_for(answer, wait)
     except Exception:
@@ -354,8 +400,6 @@ async def admit(
     if result is None:
         return None
     suppressed, addresses = int(result[0]), tuple(result[1])
-    if len(result) > 2:
-        _warn_overflow(policy.due_key)
     return Admission(
         key=key,
         row=_with_count(event, suppressed, addresses),
@@ -364,18 +408,6 @@ async def admit(
         addresses=addresses,
         policy=policy,
     )
-
-
-_last_overflow_warning = 0.0
-
-
-def _warn_overflow(due_key: str) -> None:
-    """Log that *due_key* is full and events are written at once, at most once a minute."""
-    global _last_overflow_warning
-    now = time.monotonic()
-    if now - _last_overflow_warning >= _OVERFLOW_WARNING_SECONDS:
-        _last_overflow_warning = now
-        logger.warning("Audit throttle: due index %s is full; writing every event of keys outside it", due_key)
 
 
 async def _give_back(
@@ -389,14 +421,16 @@ async def _give_back(
 ) -> None:
     """Add *events* and their *addresses* to *key*'s count and reopen its window if it still holds *mark*.
 
-    The count waits *count_ttl* seconds (the policy's when None), or longer if it already does.
+    The count waits *count_ttl* seconds (the policy's when None), or longer if it already does. When the
+    key's full due index cannot take it, the events go to the overflow count of the template's event type.
     """
+    event_type = str(json.loads(template).get("event_type", ""))
     try:
         redis = await get_redis()
         answer = redis.eval(
             _RESTORE,
-            5,
-            *_keys(key, policy.due_key),
+            8,
+            *_keys(key, policy.due_key, event_type),
             mark,
             events,
             policy.count_ttl if count_ttl is None else count_ttl,
@@ -405,6 +439,7 @@ async def _give_back(
             key,
             _DUE_INDEXES[policy.due_key],
             policy.max_due,
+            event_type,
             *dict.fromkeys(addresses),
         )
         await asyncio.wait_for(answer, HELD_VALKEY_TIMEOUT_SECONDS)
@@ -496,9 +531,10 @@ async def write_per_address(
     ``ip_address``. *details* must be the same for every event of a key:
     whatever varies goes into *name*, or is left out. The keys wait in a due
     index of their own, capped (:data:`MAX_PER_ADDRESS_DUE`; when it is full,
-    an event of a key outside it is written at once, so no count is left
-    where the sweep cannot find it), and a row that cannot be stored gives
-    its count back without reopening its window.
+    a key outside it is still throttled by its window, and its left-out
+    events go to the overflow count of the event type, which every sweep
+    writes as one row), and a row that cannot be stored gives its count
+    back without reopening its window.
     Clients behind one address (a NAT, a /64, a proxy that gives no peer
     address: ``-``) share a key, so a row's count can stand for several.
     """
@@ -562,7 +598,7 @@ class _Tail:
 
 
 async def _claim_tail(redis: Any, key: str, due_key: str = DUE_KEY) -> _Tail | None:
-    result = await redis.eval(_CLAIM_TAIL, 5, *_keys(key, due_key), key)
+    result = await redis.eval(_CLAIM_TAIL, 5, *_keys(key, due_key)[:5], key)
     if result is None:
         return None
     suppressed, template, addresses, ttl = result
@@ -604,7 +640,9 @@ async def _store(session: AsyncSession, row: dict[str, Any]) -> bool:
 async def sweep(session: AsyncSession) -> int:
     """Write a summary row for every key whose window closed with a count waiting; how many were written.
 
-    Each due index is read apart (at most :data:`SWEEP_LIMIT` keys each), so
+    The overflow counts (events of keys a full due index could not take)
+    are written first, one row per event type, every run. Then each due
+    index is read apart (at most :data:`SWEEP_LIMIT` keys each), so
     per-address keys never hold back the others. Each count is taken
     atomically (a window still open, or a count already taken by the key's
     next row or by another sweep, is skipped) and its row committed on its
@@ -616,13 +654,65 @@ async def sweep(session: AsyncSession) -> int:
     except Exception:
         logger.warning("Audit throttle sweep: Valkey unavailable", exc_info=True)
         return 0
-    written = 0
+    written, stored = await _sweep_overflow(session, redis)
     for due_key in _DUE_INDEXES:
-        count, stored = await _sweep_index(session, redis, due_key)
-        written += count
         if not stored:
             break
+        count, stored = await _sweep_index(session, redis, due_key)
+        written += count
     return written
+
+
+async def _sweep_overflow(session: AsyncSession, redis: Any) -> tuple[int, bool]:
+    """Write each overflow count as one row of its event type: how many, and False when the database refused one.
+
+    The row has ``details["overflow"]`` and ``details["summary"]`` set, the
+    count and the addresses (capped), and nothing else: it stands for
+    events of many keys (addresses, reasons) a full due index turned away.
+    """
+    try:
+        event_types = sorted(await redis.smembers(OVERFLOW_TYPES))
+    except Exception:
+        logger.warning("Audit throttle sweep: Valkey unavailable", exc_info=True)
+        return 0, True
+    written = 0
+    for event_type in event_types:
+        try:
+            result = await redis.eval(_CLAIM_OVERFLOW, 3, *_overflow_keys(event_type), event_type)
+        except Exception:
+            logger.warning("Audit throttle sweep: could not take an overflow count", exc_info=True)
+            continue
+        if result is None:
+            continue
+        suppressed, addresses = int(result[0]), tuple(result[1])
+        logger.warning(
+            "Audit throttle: a full due index turned away %d %s event(s); written as one overflow row",
+            suppressed,
+            event_type,
+        )
+        row = _with_count({"event_type": event_type, "details": {"overflow": True}}, suppressed, addresses)
+        row["details"]["summary"] = True
+        if not await _store(session, row):
+            await _give_back_overflow(redis, event_type, suppressed, addresses)
+            return written, False
+        written += 1
+    return written, True
+
+
+async def _give_back_overflow(redis: Any, event_type: str, events: int, addresses: tuple[str, ...]) -> None:
+    try:
+        await redis.eval(
+            _RESTORE_OVERFLOW,
+            3,
+            *_overflow_keys(event_type),
+            event_type,
+            events,
+            PER_ADDRESS_COUNT_TTL_SECONDS,
+            MAX_ADDRESSES,
+            *addresses,
+        )
+    except Exception:
+        logger.warning("Audit throttle sweep: could not give back %d overflow event(s)", events, exc_info=True)
 
 
 async def _sweep_index(session: AsyncSession, redis: Any, due_key: str) -> tuple[int, bool]:

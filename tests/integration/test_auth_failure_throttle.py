@@ -273,32 +273,76 @@ async def test_per_address_keys_wait_in_an_index_of_their_own(db_session: AsyncS
     assert 0 < await redis.ttl(PER_ADDRESS_DUE_KEY) <= audit_throttle.PER_ADDRESS_COUNT_TTL_SECONDS
 
 
-async def test_a_full_per_address_index_fails_closed(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_a_full_per_address_index_stays_bounded_and_loses_no_count(
+    db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Past the cap an event of a key outside the index is written at once, never left where no sweep finds it."""
+    """Past the cap, keys outside the index are still throttled by their window; their repeats go to one
+    overflow count per event type, which the sweep writes as one row."""
     monkeypatch.setattr(audit_throttle, "MAX_PER_ADDRESS_DUE", 1)
-    monkeypatch.setattr(audit_throttle, "_last_overflow_warning", float("-inf"))
-    for _ in range(3):
-        await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.101")
-    turned_away = "auth_failure:198.51.100.102:invalid_jwt"
-    await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.102")  # opens its window
-    # A count that waited before the index filled up is carried by the next row written.
+    sprayed = [f"198.51.100.{n}" for n in range(110, 130)]  # 20 addresses, the index takes the first only
+    for ip in sprayed:
+        for _ in range(10):
+            await audit_refused_credential(db_session, "invalid_jwt", ip_address=ip)
     redis = await get_redis()
-    await redis.set(f"{KEY_PREFIX}{turned_away}{COUNT_SUFFIX}", "4", ex=600)
-    for _ in range(2):  # inside the window, but the full index cannot take the key: written at once
-        await audit_refused_credential(db_session, "invalid_jwt", ip_address="198.51.100.102")
+    assert await redis.zcard(PER_ADDRESS_DUE_KEY) == 1
 
-    assert await redis.zrange(PER_ADDRESS_DUE_KEY, 0, -1) == ["auth_failure:198.51.100.101:invalid_jwt"]
-    assert len(await _rows(db_session, "198.51.100.101")) == 1
-    rows = await _rows(db_session, "198.51.100.102")
-    assert [r.details for r in rows] == [
-        {"reason": "invalid_jwt"},
-        {"reason": "invalid_jwt", "suppressed": 4},
-        {"reason": "invalid_jwt"},
+    # One row per address and window, whatever the spray: the throttle holds past the cap.
+    rows = [r for r in await _rows(db_session, "198.51.100.") if r.ip_address in sprayed]
+    assert len(rows) == len(sprayed)
+    assert all(r.details == {"reason": "invalid_jwt"} for r in rows)
+    # Nothing waits per key outside the index; the overflow count holds their repeats.
+    outside = f"auth_failure:{sprayed[1]}:invalid_jwt"
+    assert not await redis.exists(f"{KEY_PREFIX}{outside}{COUNT_SUFFIX}", f"{KEY_PREFIX}{outside}{ROW_SUFFIX}")
+    assert await redis.get(f"{audit_throttle.OVERFLOW_PREFIX}auth_failure") == str(19 * 9)
+
+    await _close_window(f"auth_failure:{sprayed[0]}:invalid_jwt")
+    assert await _sweep(db_engine) == 2
+    summaries = [
+        r
+        for r in await _rows_of_any_address(db_session)
+        if r.details.get("summary") and (r.ip_address in sprayed or r.details.get("overflow"))
     ]
-    assert not await redis.exists(f"{KEY_PREFIX}{turned_away}{COUNT_SUFFIX}", f"{KEY_PREFIX}{turned_away}{ROW_SUFFIX}")
-    assert sum("is full" in r.getMessage() for r in caplog.records) == 1
+    by_kind = {bool(r.details.get("overflow")): r for r in summaries}
+    assert by_kind[False].details == {"reason": "invalid_jwt", "suppressed": 9, "summary": True}
+    overflow = by_kind[True]
+    assert overflow.details["suppressed"] == 19 * 9  # left out in the spray, none lost
+    assert overflow.details["ips_omitted"] is True and len(overflow.details["ips"]) == audit_throttle.MAX_ADDRESSES
+    assert overflow.ip_address is None
+    # Drained: the next sweep finds nothing.
+    assert not await redis.exists(f"{audit_throttle.OVERFLOW_PREFIX}auth_failure", audit_throttle.OVERFLOW_TYPES)
+    assert await _sweep(db_engine) == 0
+
+
+async def test_an_overflow_row_that_fails_gives_its_count_back(
+    db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit_throttle, "MAX_PER_ADDRESS_DUE", 1)
+    for ip in ("198.51.100.131", "198.51.100.132"):
+        for _ in range(3):
+            await audit_refused_credential(db_session, "invalid_jwt", ip_address=ip)
+
+    async def broken(_session: AsyncSession, _row: dict) -> bool:
+        return False
+
+    with monkeypatch.context() as patched:
+        patched.setattr(audit_throttle, "_store", broken)
+        assert await _sweep(db_engine) == 0
+    redis = await get_redis()
+    assert await redis.get(f"{audit_throttle.OVERFLOW_PREFIX}auth_failure") == "2"
+
+    assert await _sweep(db_engine) == 1
+    [overflow] = [r for r in await _rows_of_any_address(db_session) if r.details.get("overflow")]
+    assert overflow.details == {"overflow": True, "suppressed": 2, "ips": ["198.51.100.132"], "summary": True}
+
+
+async def _rows_of_any_address(db: AsyncSession) -> list[SecurityAuditLog]:
+    stmt = only_own_audit_rows(
+        select(SecurityAuditLog)
+        .where(SecurityAuditLog.event_type == AuditEvent.AUTH_FAILURE.value)
+        .order_by(SecurityAuditLog.id)
+        .execution_options(populate_existing=True)
+    )
+    return list((await db.execute(stmt)).scalars())
 
 
 async def test_the_sweep_drops_index_entries_whose_counts_expired(db_engine: AsyncEngine) -> None:
