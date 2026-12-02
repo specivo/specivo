@@ -50,7 +50,14 @@ from specivo.schemas.meeting import (
 )
 from specivo.services import acting_principal, domain_events, meeting_participants
 from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_access import audit_hidden_write, guard, lock_meeting, meeting_not_found, person_sees
+from specivo.services.meeting_access import (
+    audit_hidden_write,
+    guard,
+    lock_meeting,
+    meeting_not_found,
+    person_sees,
+    recheck_under_lock,
+)
 from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -326,7 +333,7 @@ class MeetingService:
         if not result.changed:
             return meeting
         if meeting.visibility == VISIBILITY_PARTICIPANTS:
-            await _externals.prune_orphans(session, result.removed_external_ids)
+            await _externals.prune_orphans(session, meeting.project_id, result.removed_external_ids)
         # Touch the meeting: its lock_version moves, so an editor holding the old one reloads.
         meeting.updated_at = func.now()
         await session.flush()
@@ -341,14 +348,14 @@ class MeetingService:
     async def delete(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
         """Delete the meeting with its participants and links (database cascades).
 
-        Checked again under the row lock, so an agent's person who loses the
-        meeting meanwhile (dropped from it, or it was made restricted) stops
-        the delete. External people only this restricted meeting named go
-        with it (``ExternalParticipantService.prune_orphans``).
+        Checked again under the row lock, so an actor or an agent's person who
+        loses the meeting meanwhile (dropped from it, or it was made
+        restricted) stops the delete. External people only this restricted
+        meeting named (participants or mapped speakers) go with it
+        (``ExternalParticipantService.prune_orphans``).
         """
         await guard(session, actor, Permission.DELETE_MEETINGS, meeting.project_id, meeting=meeting)
-        await lock_meeting(session, meeting)
-        await person_sees(session, actor, Permission.DELETE_MEETINGS, meeting)
+        await recheck_under_lock(session, actor, Permission.DELETE_MEETINGS, meeting)
         restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
         externals = await meeting_participants.external_ids_of(session, meeting.id) if restricted else []
         readers = await reader_ids(session, meeting)
@@ -356,7 +363,7 @@ class MeetingService:
         await domain_events.meeting_deleted(session, meeting, actor, readers)
         await session.delete(meeting)
         await session.flush()
-        await _externals.prune_orphans(session, externals)
+        await _externals.prune_orphans(session, meeting.project_id, externals)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -386,8 +393,9 @@ class MeetingService:
             return
         from specivo.services.version_service import VersionService
 
+        versions = VersionService()
         for viewer in await meeting_participants.viewers(session, actor):
-            if await VersionService().get_visible(session, project, viewer, version_id) is None:
+            if await versions.get_visible(session, project, viewer, version_id) is None:
                 raise ValidationError(_("Unknown version"), field="fixed_version_id")
 
     async def _check_sprint(self, session: AsyncSession, project: Project, sprint_id: int | None) -> None:

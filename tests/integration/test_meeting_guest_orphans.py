@@ -117,7 +117,7 @@ async def test_a_guest_another_restricted_meeting_still_names_stays_hidden(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     first, guest_id = await _restricted_with_guest(client, world, db_session)
-    second = await create_meeting(
+    await create_meeting(
         client,
         world,
         title="Second shortlist review",
@@ -132,7 +132,6 @@ async def test_a_guest_another_restricted_meeting_still_names_stays_hidden(
     # The author, who may open the second meeting, still finds them.
     seen = await call(client, world, "author", "GET", f"{_directory(world)}{guest_id}/")
     assert seen.status_code == 200 and seen.json()["name"] == GUEST
-    assert second["number"] != first["number"]
 
 
 async def test_a_guest_mapped_as_a_speaker_elsewhere_stays_and_stays_hidden(
@@ -174,3 +173,62 @@ async def test_a_guest_of_an_open_meeting_stays_in_the_directory(
     assert await _exists(db_session, guest_id)
     seen = await call(client, world, "member", "GET", f"{_directory(world)}{guest_id}/")
     assert seen.status_code == 200 and seen.json()["name"] == GUEST
+
+
+async def test_a_guest_only_mapped_as_a_speaker_of_the_deleted_meeting_goes_with_it(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    meeting = await create_meeting(
+        client, world, title=SECRET, visibility="participants", participants=[{"user_id": world.user("deleter").id}]
+    )
+    created = await call(client, world, "deleter", "POST", _directory(world), json={"name": GUEST})
+    assert created.status_code == 201, created.text
+    guest_id = int(created.json()["id"])
+    db_session.add(
+        MeetingSpeaker(
+            meeting_id=meeting["id"],
+            label=GUEST,
+            label_normalized=normalize_label(GUEST),
+            external_participant_id=guest_id,
+            mapped_by=MAPPED_PERSON,
+        )
+    )
+    await db_session.commit()
+    for who in OUTSIDERS:
+        await _assert_hidden(client, world, who, guest_id)
+    resp = await call(client, world, "deleter", "DELETE", f"{world.base}{meeting['number']}/")
+    assert resp.status_code == 204
+    assert not await _exists(db_session, guest_id)
+    for who in OUTSIDERS:
+        await _assert_hidden(client, world, who, guest_id)
+
+
+async def test_a_directory_guest_dropped_from_a_restricted_meeting_is_deleted_too(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """Made through the directory first: once only a restricted meeting named them, the same rule applies."""
+    created = await call(client, world, "author", "POST", _directory(world), json={"name": GUEST})
+    guest_id = int(created.json()["id"])
+    meeting = await create_meeting(
+        client, world, title=SECRET, visibility="participants", participants=[{"external_participant_id": guest_id}]
+    )
+    resp = await call(
+        client, world, "author", "PUT", f"{world.base}{meeting['number']}/participants/", json={"participants": []}
+    )
+    assert resp.status_code == 200, resp.text
+    assert not await _exists(db_session, guest_id)
+    for who in OUTSIDERS:
+        await _assert_hidden(client, world, who, guest_id)
+
+
+async def test_the_same_name_after_a_prune_is_a_new_person(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    meeting, guest_id = await _restricted_with_guest(client, world, db_session)
+    assert (await call(client, world, "deleter", "DELETE", f"{world.base}{meeting['number']}/")).status_code == 204
+    again = await create_meeting(
+        client, world, who="deleter", title="Open sync", participants=[{"external_name": GUEST}]
+    )
+    external = again["participants"][0]["external"]
+    assert external["id"] != guest_id
+    assert external["organisation"] is None and ORGANISATION not in str(again)

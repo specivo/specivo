@@ -56,6 +56,18 @@ async def _lock_name(session: AsyncSession, project_id: int, name: str) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
 
+async def lock_guest_changes(session: AsyncSession, project_id: int) -> None:
+    """Serialise, per project, the meeting writes that lock external people rows, until the transaction ends.
+
+    Taken before any such row lock (``by_ids``, ``find_or_create`` through a
+    participant list, :meth:`ExternalParticipantService.prune_orphans`), so
+    two of them that add and prune each other's people queue instead of
+    deadlocking. Re-entrant within a transaction.
+    """
+    key = f"external_participants:{project_id}"
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+
 def _name_taken(field: str = "name") -> AppError:
     return AppError(
         code="name_exists",
@@ -66,7 +78,7 @@ def _name_taken(field: str = "name") -> AppError:
 
 
 def _uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
-    """Whether the person is in a meeting meeting *conditions*: a participant, or a speaker of its transcript."""
+    """Whether the person is in a meeting matching *conditions*: a participant, or a speaker of its transcript."""
     return or_(
         exists(
             select(MeetingParticipant.id)
@@ -117,7 +129,18 @@ class ExternalParticipantService:
     async def get(
         self, session: AsyncSession, project_id: int, participant_id: int, reader: User, *, to_change: bool = False
     ) -> ExternalParticipant:
-        """The person if *reader* may see them (with *to_change*: may open every meeting they are in); else 404."""
+        """The person if *reader* may see them (with *to_change*: may open every meeting they are in); else 404.
+
+        With *to_change* the row is locked before the check, so a person added
+        to a meeting the reader may not open meanwhile is refused, not changed.
+        """
+        if to_change:
+            # Lock first, then check in a new statement: a meeting that named the person meanwhile is seen.
+            await session.execute(
+                select(ExternalParticipant.id)
+                .where(ExternalParticipant.id == participant_id, ExternalParticipant.project_id == project_id)
+                .with_for_update()
+            )
         clause = await (editable_clause if to_change else visible_clause)(session, reader)
         row = await session.scalar(
             select(ExternalParticipant).where(
@@ -134,8 +157,10 @@ class ExternalParticipantService:
         """The people of *ids* in the project that *reader* may see.
 
         The rows are share-locked until the transaction ends, so a concurrent
-        :meth:`prune_orphans` either waits for the meeting that names them or
-        has deleted them already (then they are unknown here).
+        :meth:`prune_orphans` waits for this transaction (and then sees the
+        meeting it adds them to), or has deleted them already (then they are
+        unknown here). Callers in a meeting write take
+        :func:`lock_guest_changes` first, so this cannot deadlock with a prune.
         """
         if not ids:
             return {}
@@ -245,7 +270,7 @@ class ExternalParticipantService:
         await session.delete(row)
         await session.flush()
 
-    async def prune_orphans(self, session: AsyncSession, ids: Sequence[int]) -> int:
+    async def prune_orphans(self, session: AsyncSession, project_id: int, ids: Sequence[int]) -> int:
         """Delete those of *ids* that no meeting names any more; how many went.
 
         Called when a restricted meeting is deleted or drops people from its
@@ -253,12 +278,15 @@ class ExternalParticipantService:
         person who appeared only in restricted meetings would otherwise be
         "in no meeting" and so shown to every meetings reader of the project.
         A person another meeting still names (participant or mapped speaker)
-        stays. The rows are locked first, so two such changes at once cannot
+        stays. Also called when a transcript replace drops mapped speakers.
+        The project's guest lock (:func:`lock_guest_changes`) comes first,
+        then the rows are locked, so two such changes at once cannot
         both see the other's meeting and both keep the person, and a request
         naming the person waits (``by_ids`` share-locks it) or finds them gone.
         """
         if not ids:
             return 0
+        await lock_guest_changes(session, project_id)
         locked = await session.execute(
             select(ExternalParticipant.id)
             .where(ExternalParticipant.id.in_(set(ids)))

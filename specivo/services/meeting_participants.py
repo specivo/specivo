@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
+from specivo.models.passage import MeetingSpeaker
 from specivo.models.user import User
 from specivo.schemas.meeting import (
     ExternalParticipantOut,
@@ -34,7 +35,7 @@ from specivo.schemas.meeting import (
     ParticipantUserOut,
 )
 from specivo.services import acting_principal
-from specivo.services.external_participant_service import ExternalParticipantService
+from specivo.services.external_participant_service import ExternalParticipantService, lock_guest_changes
 from specivo.services.permission_service import visible_users_clause
 from specivo.services.provenance import stamp
 
@@ -133,6 +134,8 @@ async def resolve(
     session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User
 ) -> list[Wanted]:
     """The people *entries* name, in order, the first entry of each person kept; 422 for an unknown id."""
+    if any(e.user_id is None for e in entries):
+        await lock_guest_changes(session, project_id)
     await _check_ids(session, project_id, entries, actor)
     wanted: dict[PersonKey, Wanted] = {}
     for entry in entries:
@@ -183,10 +186,14 @@ async def replace(session: AsyncSession, meeting: Meeting, wanted: Sequence[Want
 
 
 async def external_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:
-    """The ids of the meeting's external participants."""
+    """The ids of the external people the meeting names: its participants and its mapped speakers."""
     rows = await session.execute(
-        select(MeetingParticipant.external_participant_id).where(
-            MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.external_participant_id.is_not(None)
+        select(MeetingParticipant.external_participant_id)
+        .where(MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.external_participant_id.is_not(None))
+        .union(
+            select(MeetingSpeaker.external_participant_id).where(
+                MeetingSpeaker.meeting_id == meeting_id, MeetingSpeaker.external_participant_id.is_not(None)
+            )
         )
     )
     return [eid for eid in rows.scalars() if eid is not None]
