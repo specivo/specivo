@@ -202,5 +202,6 @@ def test_install_guide_only_tells_bundle_users_to_run_what_the_bundle_has(releas
     assert "python3 configure.py" not in guide
     assert "docker compose exec api python -m specivo.cli.download_model" in guide
     for script in re.findall(r"\b(scripts/[\w.-]+)", guide):
+        script = script.rstrip(".")  # a path at the end of a sentence
         assert script in bundle, script
     assert "specivo-models.tar.gz" not in guide

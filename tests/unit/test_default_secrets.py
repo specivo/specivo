@@ -18,8 +18,10 @@ from tests.fixtures.release_bundle import (
     BUNDLE_TOOLS_MISSING,
     MAKE_BUNDLE,
     build_bundle,
+    lines_that_rewrite_the_bundle,
     make_bundle_recipe,
     release_bundle_step,
+    release_workflow_runs,
 )
 
 pytestmark = pytest.mark.unit
@@ -585,3 +587,20 @@ def test_the_release_workflow_and_make_bundle_copy_no_bundle_files_themselves():
         assert MAKE_BUNDLE in recipe
         assert not re.search(r"\bcp\b", recipe), recipe
         assert ".env" not in recipe, recipe
+
+
+def test_nothing_rewrites_the_bundle_after_the_script_built_it():
+    """A later step (``tar -rf ... .env``) could still slip a file into the finished tarball."""
+    workflow_runs = "\n".join(release_workflow_runs())
+    assert set(re.findall(r"\.env[\w.-]*", workflow_runs)) <= {".env.example"}
+    assert lines_that_rewrite_the_bundle(workflow_runs) == []
+    assert lines_that_rewrite_the_bundle((ROOT / "Makefile").read_text()) == []
+
+
+@pytest.mark.skipif(BUNDLE_TOOLS_MISSING, reason="sh or tar is not installed")
+def test_bundle_check_pins_the_exact_file_list():
+    """``make bundle-check`` lists every bundle file by hand, so a stray file of any name fails it."""
+    result = subprocess.run(
+        ["sh", str(ROOT / "scripts" / "check-bundle.sh")], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

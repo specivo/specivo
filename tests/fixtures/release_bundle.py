@@ -8,6 +8,7 @@ instead of parsing shell text. Needs ``sh`` and ``tar``; no image, no Docker.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tarfile
@@ -43,15 +44,15 @@ def build_bundle(work_dir: Path, *, signed: bool) -> set[str]:
         return {m.name.removeprefix("./") for m in tar.getmembers() if not m.isdir()}
 
 
+def release_workflow_runs() -> list[str]:
+    """The ``run`` scripts of every step of the release workflow."""
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
+    return [str(step["run"]) for job in workflow["jobs"].values() for step in job.get("steps", []) if "run" in step]
+
+
 def release_bundle_step() -> str:
     """The ``run`` script of the release workflow step that builds the bundle."""
-    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
-    runs = [
-        step["run"]
-        for job in workflow["jobs"].values()
-        for step in job.get("steps", [])
-        if MAKE_BUNDLE in step.get("run", "")
-    ]
+    runs = [run for run in release_workflow_runs() if MAKE_BUNDLE in run]
     assert len(runs) == 1, f"expected one release step that calls {MAKE_BUNDLE}, found {len(runs)}"
     return runs[0]
 
@@ -59,10 +60,27 @@ def release_bundle_step() -> str:
 def make_bundle_recipe() -> str:
     """The recipe of the Makefile's ``bundle`` target."""
     lines = (ROOT / "Makefile").read_text().splitlines()
-    start = lines.index("bundle:") + 1
+    start = next(i for i, line in enumerate(lines) if re.match(r"bundle:(?:\s|$)", line)) + 1
     recipe = []
     for line in lines[start:]:
         if not line.startswith("\t"):
             break
         recipe.append(line)
     return "\n".join(recipe)
+
+
+# A command that could add to, rewrite or replace a finished bundle tarball, at the
+# start of a shell command (not ``.tar`` inside a file name), or a redirect into one.
+_REWRITES = re.compile(
+    r"(?:^|[;&|(]\s*)(?:sudo\s+)?(?:tar|gzip|gunzip|zcat|cp|mv|rsync|install|dd)\b"
+    r"|>>?\s*\S*-bundle\.tar"
+)
+
+
+def lines_that_rewrite_the_bundle(text: str) -> list[str]:
+    """Lines of *text* that touch a ``-bundle.tar`` file other than through make-bundle.sh."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if "-bundle.tar" in line and MAKE_BUNDLE not in line and _REWRITES.search(line.strip())
+    ]
