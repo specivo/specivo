@@ -111,13 +111,18 @@ class DashboardScope:
 
 
 async def load_scope(session: AsyncSession, user: User) -> DashboardScope:
-    """The projects *user* may reach (by name), those whose wiki they may read, and the issue visibility clause."""
+    """The projects *user* may reach (by name), those whose wiki they may read, and the issue visibility clause.
+
+    A project whose wiki module is off counts as one whose wiki nobody may read, admins included.
+    """
     stmt = select(Project).order_by(Project.name)
     accessible = await ProjectService().accessible_projects_clause(session, user)
     if accessible is not None:
         stmt = stmt.where(accessible)
     projects = list((await session.execute(stmt)).scalars().all())
-    wiki_ids = await projects_granting(session, user, projects, Permission.VIEW_WIKI) if projects else set()
+    wiki_ids = set()
+    if projects:
+        wiki_ids = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
     return DashboardScope(
         user=user,
         projects=projects,

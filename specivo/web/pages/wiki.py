@@ -12,7 +12,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ConflictError, NotFoundError
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission, check_module_permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.tag_service import TagService
 from specivo.services.wiki_service import WikiService
@@ -78,14 +78,14 @@ async def wiki_index(
     except NotFoundError:
         raise HTTPException(status_code=404, detail="Project not found")  # noqa: B904
 
-    if user.is_anonymous and not await check_permission(user, project.id, Permission.VIEW_WIKI, db):
+    if user.is_anonymous and not await check_module_permission(db, user, project.id, Permission.VIEW_WIKI):
         # Reaching the project is not enough: one opted in to issues alone
         # refuses the wiki exactly as a project that does not exist does.
         return refuse_anonymous_web(request)
 
     # Create a missing Home page, but only for someone who may edit the wiki:
     # a GET by a reader must never write.
-    if await check_permission(user, project.id, Permission.MANAGE_WIKI, db):
+    if await check_module_permission(db, user, project.id, Permission.MANAGE_WIKI):
         await _wiki_svc.ensure_home_page(db, project.id, user)
 
     return redirect_to(
@@ -113,7 +113,7 @@ async def wiki_all_pages(
         raise HTTPException(status_code=404, detail="Project not found")  # noqa: B904
     await _project_svc.require_project_access(db, project, user)
 
-    if not await check_permission(user, project.id, "view_wiki", db, request=request):
+    if not await check_module_permission(db, user, project.id, "view_wiki", request=request):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     pages = await _wiki_svc.list_pages(db, project.id)
@@ -151,7 +151,7 @@ async def wiki_new(
 ) -> Response:
     """Render the wiki page creation form."""
 
-    if not await check_permission(user, project.id, "manage_wiki", db, request=request):
+    if not await check_module_permission(db, user, project.id, "manage_wiki", request=request):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     pages = await _wiki_svc.list_pages(db, project.id)
@@ -199,7 +199,7 @@ async def wiki_trash(
 ) -> Response:
     """Render the wiki trash (deleted pages) view."""
 
-    if not await check_permission(user, project.id, "delete_wiki_pages", db):
+    if not await check_module_permission(db, user, project.id, "delete_wiki_pages"):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     deleted_pages = await _wiki_svc.list_deleted_pages(db, project.id)
@@ -231,7 +231,7 @@ async def wiki_delete(
 ) -> Response:
     """Handle wiki page deletion (form POST)."""
 
-    if not await check_permission(user, project.id, "delete_wiki_pages", db):
+    if not await check_module_permission(db, user, project.id, "delete_wiki_pages"):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     page, _ = await _wiki_svc.get_page(db, project.id, slug)
@@ -258,7 +258,7 @@ async def wiki_restore(
 ) -> Response:
     """Restore a soft-deleted wiki page."""
 
-    if not await check_permission(user, project.id, "delete_wiki_pages", db):
+    if not await check_module_permission(db, user, project.id, "delete_wiki_pages"):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     try:
@@ -307,9 +307,9 @@ async def wiki_show(
         # One refusal for every reason: a project opted in to issues alone and
         # a page that does not exist answer exactly as a missing project does,
         # rather than with the 403/404 the signed-in path uses.
-        if not await check_permission(user, project.id, Permission.VIEW_WIKI, db):
+        if not await check_module_permission(db, user, project.id, Permission.VIEW_WIKI):
             return refuse_anonymous_web(request)
-    elif not await check_permission(user, project.id, "view_wiki", db, request=request):
+    elif not await check_module_permission(db, user, project.id, "view_wiki", request=request):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     try:
@@ -434,7 +434,7 @@ async def wiki_edit(
 ) -> Response:
     """Render the wiki page edit form."""
 
-    if not await check_permission(user, project.id, "manage_wiki", db, request=request):
+    if not await check_module_permission(db, user, project.id, "manage_wiki", request=request):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     try:
@@ -492,7 +492,7 @@ async def wiki_diff(
     """Render a side-by-side diff between two wiki page versions."""
     from difflib import unified_diff
 
-    if not await check_permission(user, project.id, "view_wiki", db, request=request):
+    if not await check_module_permission(db, user, project.id, "view_wiki", request=request):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     try:
@@ -546,7 +546,7 @@ async def wiki_history(
 ) -> Response:
     """Render the wiki page history (all versions)."""
 
-    if not await check_permission(user, project.id, "view_wiki", db, request=request):
+    if not await check_module_permission(db, user, project.id, "view_wiki", request=request):
         raise HTTPException(status_code=403, detail="Permission denied")
 
     try:

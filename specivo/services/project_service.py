@@ -1176,7 +1176,7 @@ class ProjectService:
           may see (``IssueService.visible_issues_clause``)
         - member_count — distinct **people** with access, direct or via a group
         - group_count — how many of the memberships are held by a group
-        - wiki_page_count — 0 where *reader* may not read the wiki (``view_wiki``);
+        - wiki_page_count — 0 where *reader* may not read the wiki (``view_wiki``, module on);
           pages in the trash are not counted
         - modules (dict of module_name -> bool)
         - members (list of dicts with user_id, display_name, avatar_url)
@@ -1291,9 +1291,9 @@ class ProjectService:
         for group_row in (await session.execute(group_stmt)).all():
             stats[group_row.project_id]["group_count"] = group_row.group_count
 
-        # --- Wiki page counts, where *reader* may read the wiki ---
+        # --- Wiki page counts, where *reader* may read the wiki and its module is on ---
         listed = (await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars().all()
-        wiki_readable = await projects_granting(session, reader, listed, Permission.VIEW_WIKI)
+        wiki_readable = await projects_granting(session, reader, listed, Permission.VIEW_WIKI, module=True)
         wiki_stmt = (
             select(Wiki.project_id, func.count(WikiPage.id).label("page_count"))
             .join(WikiPage, Wiki.id == WikiPage.wiki_id)

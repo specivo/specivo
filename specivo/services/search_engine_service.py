@@ -50,7 +50,7 @@ from specivo.models.setting import Setting
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission, check_module_permission, check_permission
 from specivo.services.project_service import ProjectService
 
 logger = logging.getLogger(__name__)
@@ -131,7 +131,7 @@ async def readable_projects(session: AsyncSession, anonymous: User) -> list[Read
     out: list[ReadableProject] = []
     for project in (await session.execute(stmt)).scalars():
         issues = await check_permission(anonymous, project.id, Permission.VIEW_ISSUES, session)
-        wiki = await check_permission(anonymous, project.id, Permission.VIEW_WIKI, session)
+        wiki = await check_module_permission(session, anonymous, project.id, Permission.VIEW_WIKI)
         if issues or wiki:
             out.append(ReadableProject(project.id, project.key, project.updated_at, issues, wiki))
     return out

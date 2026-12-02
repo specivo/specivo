@@ -17,7 +17,7 @@ from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission, check_module_permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import HoursSplit, TimeEntryService
@@ -181,7 +181,7 @@ async def project_detail(
         members: list[dict] = []
         modules = {
             "issue_tracking": await check_permission(user, project.id, Permission.VIEW_ISSUES, db),
-            "wiki": await check_permission(user, project.id, Permission.VIEW_WIKI, db),
+            "wiki": await check_module_permission(db, user, project.id, Permission.VIEW_WIKI),
         }
     else:
         # The overview card shows faces, so its number is people — anyone the

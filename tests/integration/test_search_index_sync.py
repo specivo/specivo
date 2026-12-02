@@ -25,6 +25,7 @@ from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.member import Member, MemberRole
+from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
@@ -90,6 +91,8 @@ async def world(db_session: AsyncSession) -> SimpleNamespace:
     bot = ServiceAccountFactory.build(login="six_bot", status="active")
     db_session.add_all([tracker, priority, project, other, admin, reader, bot])
     await db_session.flush()
+    # Search shows a project's wiki only while its wiki module is on.
+    db_session.add_all([EnabledModule(project_id=p.id, name="wiki") for p in (project, other)])
 
     role = Role(name="SIX Reader", permissions=["view_issues", "view_wiki"], builtin=0, issues_visibility="all")
     db_session.add(role)

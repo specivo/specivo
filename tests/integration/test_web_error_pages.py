@@ -14,7 +14,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
 from tests.factories.project import ProjectFactory
 
 # ---------------------------------------------------------------------------
@@ -34,6 +34,9 @@ async def _project(db_session: AsyncSession) -> Project:
     """Persisted test project for error page tests."""
     proj = ProjectFactory.build(key="ERR", identifier="error-page-test")
     db_session.add(proj)
+    await db_session.flush()
+    # The wiki routes answer 403 while the wiki module is off; this file tests a missing page.
+    db_session.add(EnabledModule(project_id=proj.id, name="wiki"))
     await db_session.commit()
     await db_session.refresh(proj)
     return proj
