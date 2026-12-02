@@ -516,6 +516,7 @@ class TestOnBehalfOf:
         other = await dated(db_session, cast, "Manufacture", dec(6), dec(9), project=cast.world.hidden)
         await precedes(db_session, a, other)
         key, agent_session_id = await _key(db_session, cast.bot)
+        bot_id = cast.bot.id
         changes = [Change(a.id, due=dec(7))]
         with through(cast.bot, key, agent_session_id):
             plan = await _scheduling.plan(db_session, cast.bot, changes)
@@ -529,7 +530,9 @@ class TestOnBehalfOf:
         refusals = (
             (
                 await db_session.execute(
-                    select(SecurityAuditLog).where(SecurityAuditLog.event_type == "on_behalf_of_refused")
+                    select(SecurityAuditLog).where(
+                        SecurityAuditLog.event_type == "on_behalf_of_refused", SecurityAuditLog.user_id == bot_id
+                    )
                 )
             )
             .scalars()

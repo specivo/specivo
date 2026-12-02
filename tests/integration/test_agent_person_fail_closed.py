@@ -42,10 +42,6 @@ from tests.integration.meeting_world import World, add_issue, build_world, call,
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-#: Tests that read refusal rows. Those rows are committed through a connection of their own, and every
-#: test's teardown deletes all audit rows, so a parallel worker could wipe them mid-test: run them serially.
-_AUDITED = pytest.mark.serial
-
 SECRET = "Quarterly merger briefing"
 OPEN = "Open planning sync"
 NOTIFICATIONS = "/api/v1/notifications/"
@@ -180,7 +176,6 @@ async def test_an_agent_gets_no_notification_row_or_count_for_a_meeting_its_pers
 # ---------------------------------------------------------------------------
 
 
-@_AUDITED
 async def test_an_agent_whose_person_is_deactivated_opens_and_writes_nothing(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
@@ -280,7 +275,6 @@ async def test_deleting_an_agents_person_is_refused_and_the_agent_stays_bound(
 _SAME = ("event_type", "user_id", "project_id", "permission", "ip_address", "user_agent", "resource_type")
 
 
-@_AUDITED
 async def test_a_refused_write_on_a_hidden_meeting_is_404_and_audited_like_a_403_refusal(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
@@ -336,7 +330,6 @@ async def test_a_refused_write_on_a_hidden_meeting_is_404_and_audited_like_a_403
     assert meeting is not None and meeting.title == SECRET
 
 
-@_AUDITED
 async def test_a_404_write_is_not_audited_when_the_agent_could_not_open_the_meeting_itself(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
@@ -350,7 +343,6 @@ async def test_a_404_write_is_not_audited_when_the_agent_could_not_open_the_meet
     assert len(await _refusals(db_session, who)) == start
 
 
-@_AUDITED
 async def test_a_404_write_is_not_audited_when_the_agent_lacks_the_permission_itself(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
