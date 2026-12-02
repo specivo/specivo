@@ -142,9 +142,9 @@ def _deliberate_origin(actor: User | None, principal: acting_principal.ActingPri
     if actor is not None and acting_principal.is_signed_in(actor.id):
         return ORIGIN_PERSON
     logger.warning(
-        "A link was written with no acting principal and nobody signed in; stored as origin 'unknown' "
-        "(set acting_principal.for_user or autonomous around the task or command that writes it)",
-        stack_info=True,
+        "A link by user %s was written with no acting principal and nobody signed in; stored as origin "
+        "'unknown' (set acting_principal.for_user or autonomous around the task or command that writes it)",
+        actor.id if actor is not None else None,
     )
     return ORIGIN_UNKNOWN
 

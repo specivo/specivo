@@ -255,7 +255,9 @@ async def resolve_links_file(session: AsyncSession, path: Path, *, dry_run: bool
     the work inside a savepoint it rolls back, and on a copy of the file.
     Otherwise the session is committed and then the file. Raises
     :class:`LinksFileError` for a file that cannot be used. Run by an
-    administrator's command, it is autonomous (``acting_principal``).
+    administrator's command, it is autonomous (``acting_principal``): a
+    defensive binding, since the relations it makes carry an explicit
+    ``import`` stamp.
     """
     from specivo.services import acting_principal
 

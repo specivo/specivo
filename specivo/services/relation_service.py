@@ -97,7 +97,8 @@ class RelationService:
 
         Provenance: *provenance* when given (an import passes origin
         ``import``, an accepted suggestion ``similarity`` with *confirmed*),
-        else the act of *actor* (``person``, or ``agent`` through a key; see
+        else the act of *actor* (``agent`` through the actor's key, ``person``
+        when the actor is signed in for the request, else ``unknown``; see
         ``provenance.stamp``), else ``unknown``. A service account acting for
         a person is refused what that person could not do
         (``acting_principal.require``).
