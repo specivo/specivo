@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.attachment import Attachment
@@ -217,3 +218,29 @@ async def test_link_graph_reads_match_the_snapshot(db_session, world):
         SNAPSHOT.write_text(json.dumps(current, ensure_ascii=False, indent=1) + "\n")
     recorded = json.loads(SNAPSHOT.read_text())
     assert current == recorded
+
+
+#: Planner settings that change how Postgres reads a table (a scan type, a join method). Which plan it
+#: picks moves with the table statistics, so on a long-lived database the same read can come back
+#: through another one.
+PLANNER_SETTINGS = (
+    "enable_seqscan",
+    "enable_indexscan",
+    "enable_bitmapscan",
+    "enable_hashjoin",
+    "enable_nestloop",
+    "enable_mergejoin",
+    "enable_hashagg",
+    "enable_sort",
+)
+
+
+async def test_link_graph_reads_do_not_depend_on_the_query_plan(db_session, world):
+    """Every read orders its rows on a unique key, so the snapshot holds whichever plan Postgres picks."""
+    made = await _build(db_session, world)
+    recorded = json.loads(SNAPSHOT.read_text())
+    for setting in PLANNER_SETTINGS:
+        await db_session.execute(text(f"SET LOCAL {setting} = off"))
+        for name, user in (("insider", made["insider"]), ("reader", world.reader), ("admin", world.admin)):
+            assert await _reads(db_session, user, world, made) == recorded[name], f"{setting} off, read as {name}"
+        await db_session.execute(text(f"RESET {setting}"))
