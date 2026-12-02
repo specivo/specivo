@@ -126,13 +126,15 @@ async def audit_hidden_write(
     """Audit a write an agent attempted on a meeting hidden from it only by the person it acts for.
 
     Called on the 404 of a write (``MeetingService.get_for_reader`` with
-    ``write``). The answer stays 404, so the agent learns nothing; the row is
-    the one :func:`person_sees` writes for a refused write (event
-    ``on_behalf_of_refused``, reason ``on_behalf_of_not_permitted``, the
-    actor, its API key, the person, the project and *permission*, never the
-    meeting). Nothing is written for anyone else, nor when the agent could
-    not open the meeting by its own rights either (a 404 that is not a
-    refusal on behalf of somebody).
+    ``write``; the transcript preview counts as one, it needs
+    ``manage_meetings`` too). The answer stays 404, so the agent learns
+    nothing; the row is the one :func:`person_sees` writes for a refused
+    write (event ``on_behalf_of_refused``, reason
+    ``on_behalf_of_not_permitted``, the actor, its API key, the person, the
+    project and *permission*, never the meeting). Nothing is written for
+    anyone else, nor when the agent could not make the write by its own
+    rights either (it could not open the meeting, or lacks *permission*): a
+    404 or 403 that is not a refusal on behalf of somebody.
     """
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
@@ -140,6 +142,8 @@ async def audit_hidden_write(
     from specivo.services.meeting_visibility import opens_alone
 
     if not await opens_alone(session, actor, project_id, number):
+        return
+    if not await check_permission(actor, project_id, permission, session):
         return
     await acting_principal.audit_refusal(
         session, actor, principal, permission, project_id, acting_principal.CODE_NOT_PERMITTED

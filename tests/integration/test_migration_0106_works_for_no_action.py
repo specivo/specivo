@@ -72,7 +72,8 @@ async def _seed() -> None:
 
 async def _on_delete() -> str:
     [(action,)] = await _execute(
-        "SELECT confdeltype FROM pg_constraint WHERE conname = 'fk_users_works_for_id' AND conrelid = 'users'::regclass"
+        "SELECT confdeltype::text FROM pg_constraint "
+        "WHERE conname = 'fk_users_works_for_id' AND conrelid = 'users'::regclass"
     )
     return str(action)
 

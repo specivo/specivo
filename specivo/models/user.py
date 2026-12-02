@@ -112,12 +112,10 @@ class User(Base, TimestampMixin):
     # reports is billed through that person's billing accounts and plans
     # (``specivo.services.ai_billing_resolution``), and the agent acts on that
     # person's behalf (``specivo.services.acting_principal``). Set by
-    # administrators. ``NO ACTION`` on delete: the person cannot be deleted
+    # administrators. No ``ON DELETE`` action (``NO ACTION``): the person cannot be deleted
     # while an agent works for them, so an agent never turns autonomous by
     # accident; an administrator reassigns it or clears this first.
-    works_for_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id", ondelete="NO ACTION"), nullable=True
-    )
+    works_for_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
     # Set when somebody other than the account owner chose the current password
     # (an administrator, an import). The owner is refused everything except the
     # way out until they replace it — see ``specivo.core.security`` for the API

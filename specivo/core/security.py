@@ -615,12 +615,12 @@ async def authenticate_request(
         }
 
         await _track_agent_session(request, db, api_key.id, user.id)
-        # Who acts, and for whom (specivo.services.acting_principal), dropped with the scope above;
-        # an agent whose person is not active is refused (403), never left to its own rights.
+        # Who acts, and for whom (specivo.services.acting_principal), dropped with the scope above.
+        from specivo.core.api_audit import is_ingest_call
         from specivo.services import acting_principal
 
-        principal = acting_principal.activate(user, api_key, getattr(request.state, "agent_session_id", None))
-        await acting_principal.require_active_person(db, user, principal)
+        agent_session_id = getattr(request.state, "agent_session_id", None)
+        await acting_principal.activate_checked(db, user, api_key, agent_session_id, is_ingest_call(request.scope))
 
         # No forced password-change check here, deliberately: an API key is not
         # a password, and an agent holding a valid one must not start failing

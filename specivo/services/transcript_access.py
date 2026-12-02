@@ -81,8 +81,7 @@ async def _refresh_credentials(session: AsyncSession, actor: User) -> None:
         raise UnauthorizedError(_("The API key is no longer valid."))
     await activate_api_key_scope(session, key)
     # A service account may have been given another person to work for meanwhile.
-    refreshed = acting_principal.activate(current, key, principal.agent_session_id)
-    await acting_principal.require_active_person(session, current, refreshed)
+    await acting_principal.activate_checked(session, current, key, principal.agent_session_id)
 
 
 async def _check(session: AsyncSession, project: Project, number: int, actor: User, request: Request | None) -> Meeting:

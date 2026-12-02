@@ -117,8 +117,7 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
                         await savepoint.rollback()
                     logger.debug("AgentSession tracking failed", exc_info=True)
                 # Who acts and for whom, for the provenance of what the tool writes.
-                principal = acting_principal.activate(user, api_key, agent_session_id)
-                await acting_principal.require_active_person(session, user, principal)
+                await acting_principal.activate_checked(session, user, api_key, agent_session_id)
                 session_token = agent_session_id_var.set(agent_session_id)
                 key_token = mcp_api_key_id_var.set(api_key.id)
                 try:

@@ -30,7 +30,8 @@ _FK = "fk_users_works_for_id"
 
 def upgrade() -> None:
     op.drop_constraint(_FK, "users", type_="foreignkey")
-    op.create_foreign_key(_FK, "users", "users", ["works_for_id"], ["id"], ondelete="NO ACTION")
+    # No ``ondelete``: PostgreSQL's default, NO ACTION, as the model declares it.
+    op.create_foreign_key(_FK, "users", "users", ["works_for_id"], ["id"])
 
 
 def downgrade() -> None:

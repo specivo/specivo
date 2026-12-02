@@ -27,11 +27,14 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.auth import ApiKey
 from specivo.models.meeting import Meeting, MeetingLink
 from specivo.models.notification import Notification
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.services import acting_principal, transcript_access
+from specivo.services.api_key_scope import end_scope_context, start_scope_context
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.user import TEST_PASSWORD, ServiceAccountFactory, UserFactory
@@ -39,12 +42,16 @@ from tests.integration.meeting_world import World, add_issue, build_world, call,
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
+#: Tests that read refusal rows. Those rows are committed through a connection of their own, and every
+#: test's teardown deletes all audit rows, so a parallel worker could wipe them mid-test: run them serially.
+_AUDITED = pytest.mark.serial
+
 SECRET = "Quarterly merger briefing"
 OPEN = "Open planning sync"
 NOTIFICATIONS = "/api/v1/notifications/"
 COUNTS = "/api/v1/notifications/counts/"
-#: The participants of both meetings; ``member`` (the person ``agent`` works for) is in neither.
-PARTICIPANTS = ("participant", "deleter", "agent", "agent_for_deleter")
+#: The participants of both meetings; ``member`` (the person ``agent`` and ``viewer_agent`` work for) is in neither.
+PARTICIPANTS = ("participant", "deleter", "agent", "agent_for_deleter", "viewer_agent")
 
 
 @pytest.fixture
@@ -69,6 +76,19 @@ async def world(db_session: AsyncSession) -> World:
     w.users["solo"] = solo
     w.users["agent_for_solo"] = agent_for_solo
     w.keys["agent_for_solo"] = raw
+    # An agent that may only read meetings, working for ``member`` like ``agent``.
+    viewer = (await db_session.execute(select(Role).where(Role.name == "MAF Viewer"))).scalar_one()
+    viewer_agent = ServiceAccountFactory.build(
+        login="maf_viewer_agent", display_name="MAF viewer agent", status="active", works_for_id=w.user("member").id
+    )
+    db_session.add(viewer_agent)
+    await db_session.flush()
+    await join(db_session, viewer_agent, w.project, viewer)
+    _key, raw = await ApiKeyService().create_key(
+        db_session, viewer_agent.id, "maf-viewer-agent", scopes=None, check_scope_access=False
+    )
+    w.users["viewer_agent"] = viewer_agent
+    w.keys["viewer_agent"] = raw
     await db_session.commit()
     clear_role_cache(db_session)
     return w
@@ -116,8 +136,9 @@ async def test_an_agent_gets_no_notification_row_or_count_for_a_meeting_its_pers
     assert listed.status_code == 200, listed.text
     assert SECRET not in listed.text
     body = listed.json()
-    assert [item["kind"] for item in body["items"]] == ["meeting"]
-    assert body["items"][0]["accessible"] is True and body["items"][0]["subject"]["title"] == OPEN
+    rows = [item for item in body["items"] if item["kind"] == "meeting"]
+    assert len(rows) == 1
+    assert rows[0]["accessible"] is True and rows[0]["subject"]["title"] == OPEN
     assert body["unread_count"] == 1
     counts = (await call(client, world, "agent", "GET", COUNTS)).json()
     assert counts["total"] == 1 and counts["by_kind"]["meeting"] == 1
@@ -159,6 +180,7 @@ async def test_an_agent_gets_no_notification_row_or_count_for_a_meeting_its_pers
 # ---------------------------------------------------------------------------
 
 
+@_AUDITED
 async def test_an_agent_whose_person_is_deactivated_opens_and_writes_nothing(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
@@ -258,6 +280,7 @@ async def test_deleting_an_agents_person_is_refused_and_the_agent_stays_bound(
 _SAME = ("event_type", "user_id", "project_id", "permission", "ip_address", "user_agent", "resource_type")
 
 
+@_AUDITED
 async def test_a_refused_write_on_a_hidden_meeting_is_404_and_audited_like_a_403_refusal(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
@@ -292,15 +315,15 @@ async def test_a_refused_write_on_a_hidden_meeting_is_404_and_audited_like_a_403
     assert hidden.request_id != reference.request_id
     assert hidden.resource_id is None and reference.resource_id is None
     assert hidden.details == reference.details
+    key_id = await db_session.scalar(select(ApiKey.id).where(ApiKey.user_id == agent.id))
     assert hidden.details == {
         "reason": "on_behalf_of_not_permitted",
         "on_behalf_of": world.user("member").id,
-        "api_key_id": hidden.details["api_key_id"],
+        "api_key_id": key_id,
     }
-    assert hidden.details["api_key_id"] is not None
-    assert SECRET not in str(hidden.details) and str(restricted["id"]) not in str(hidden.details)
 
-    # Each hidden write route is audited; the meeting is unchanged.
+    # Another hidden write is audited too; a delete is not, since the account itself lacks delete_meetings
+    # (its own refusal, not its person's). The meeting is unchanged.
     for method, path, body in (
         ("PUT", f"{url}participants/", {"participants": []}),
         ("DELETE", url, None),
@@ -308,11 +331,12 @@ async def test_a_refused_write_on_a_hidden_meeting_is_404_and_audited_like_a_403
         resp = await call(client, world, "agent", method, path, json=body)
         assert resp.status_code == 404, (method, resp.text)
     rows = (await _refusals(db_session, agent))[start + 2 :]
-    assert [row.permission for row in rows] == ["manage_meetings", "delete_meetings"]
+    assert [row.permission for row in rows] == ["manage_meetings"]
     meeting = await db_session.get(Meeting, restricted["id"], populate_existing=True)
     assert meeting is not None and meeting.title == SECRET
 
 
+@_AUDITED
 async def test_a_404_write_is_not_audited_when_the_agent_could_not_open_the_meeting_itself(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
@@ -324,3 +348,39 @@ async def test_a_404_write_is_not_audited_when_the_agent_could_not_open_the_meet
     resp = await call(client, world, "agent_for_author", "PATCH", url, json={"lock_version": 1, "title": "X"})
     assert resp.status_code == 404
     assert len(await _refusals(db_session, who)) == start
+
+
+@_AUDITED
+async def test_a_404_write_is_not_audited_when_the_agent_lacks_the_permission_itself(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """``viewer_agent`` opens the meeting alone but may not manage meetings: its own refusal, not its person's."""
+    restricted, _opened = await _meetings(client, world)
+    url = f"{world.base}{restricted['number']}/"
+    who = world.user("viewer_agent")
+    start = len(await _refusals(db_session, who))
+    resp = await call(client, world, "viewer_agent", "PATCH", url, json={"lock_version": 1, "title": "X"})
+    assert resp.status_code == 404
+    assert len(await _refusals(db_session, who)) == start
+
+
+async def test_the_transcript_recheck_refuses_once_the_person_is_deactivated(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """The import's recheck under the row lock reads the person afresh: deactivated meanwhile, refused."""
+    _restricted, opened = await _meetings(client, world)
+    agent, author = world.user("agent_for_author"), world.user("author")
+    key = (await db_session.execute(select(ApiKey).where(ApiKey.user_id == agent.id))).scalar_one()
+    principal = acting_principal.ActingPrincipal(actor_id=agent.id, api_key_id=key.id, on_behalf_of_id=author.id)
+    scope = start_scope_context()
+    try:
+        with acting_principal.bound(principal):
+            project, meeting = await transcript_access.authorize(db_session, world.project.key, opened["number"], agent)
+            assert meeting.id == opened["id"]
+            author.status = "deactivated"
+            await db_session.flush()
+            with pytest.raises(acting_principal.OnBehalfOfError) as refused:
+                await transcript_access.recheck(db_session, project.id, opened["number"], agent)
+    finally:
+        end_scope_context(scope)
+    assert refused.value.code == "on_behalf_of_inactive"

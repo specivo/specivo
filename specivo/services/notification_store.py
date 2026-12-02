@@ -122,19 +122,34 @@ async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElem
     active the meeting is. The rule is the meetings read rule
     (``meeting_visibility.visible_meetings_clause``, rule 5), applied in SQL.
     Anyone else (a browser session, a person's own key, an autonomous agent)
-    gets :func:`inbox_clause` unchanged.
+    gets :func:`inbox_clause` unchanged, without a query.
+
+    The agent's clause is built once per session and principal (kept in
+    ``session.info``), so a list with its counts, or a change with the new
+    unread count, pays for the meetings rule once.
     """
     clause = inbox_clause(user_id)
     principal = acting_principal.principal_for(user_id)
     if principal is None or not principal.acts_for_someone_else:
         return clause
+    cache: dict[tuple[int, acting_principal.ActingPrincipal], ColumnElement[bool]]
+    cache = session.info.setdefault("notification_meetings_clause", {})
+    meetings = cache.get((user_id, principal))
+    if meetings is None:
+        meetings = await _visible_meeting_rows(session, user_id)
+        cache[(user_id, principal)] = meetings
+    return and_(clause, meetings)
+
+
+async def _visible_meeting_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
+    """Rows about no meeting, or about one *user_id* may open by the meetings read rule."""
     from specivo.services.meeting_visibility import visible_meetings_clause
 
     reader = await session.get(User, user_id)
     if reader is None:
         return false()
     visible = select(Meeting.id).where(await visible_meetings_clause(session, reader))
-    return and_(clause, or_(Notification.meeting_id.is_(None), Notification.meeting_id.in_(visible)))
+    return or_(Notification.meeting_id.is_(None), Notification.meeting_id.in_(visible))
 
 
 #: ``ON CONFLICT DO UPDATE`` value of ``data`` when an event merges into the unread row of its group:

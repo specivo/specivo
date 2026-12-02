@@ -26,15 +26,18 @@ what was written.
 never a fallback. The person cannot be deleted while an agent works for them
 (``fk_users_works_for_id`` is ``ON DELETE NO ACTION``), and a key of an agent
 whose person is missing, deactivated, locked or otherwise not active is
-refused as a whole (:func:`require_active_person`, 403
+refused as a whole (:func:`activate_checked`, 403
 ``on_behalf_of_inactive``, audited): the agent opens nothing and writes
-nothing until an administrator reassigns it or makes it autonomous.
+nothing until an administrator reassigns it or makes it autonomous. The one
+exception is a reporter's push to an ingest endpoint
+(``specivo.core.api_audit.is_ingest_call``): the AI usage the agent spent is
+still recorded (billed as unknown), so the accounts stay complete.
 
 Lifetime
 --------
 Set right after an API key authenticates (``authenticate_request`` for REST,
-the MCP tool session helper for MCP, each followed by
-:func:`require_active_person`), next to the key's project limit
+the MCP tool session helper for MCP, both through :func:`activate_checked`),
+next to the key's project limit
 (``specivo.services.api_key_scope``), and reset with it: by
 ``ApiKeyScopeMiddleware`` around every HTTP request and by the MCP helper
 around every tool call. Nothing a caller sends sets it; there is no request
@@ -153,6 +156,20 @@ def activate(user: User, api_key: ApiKey, agent_session_id: int | None = None) -
     """Resolve the principal of an API key call and make it the current one (reset by the caller's context)."""
     principal = resolve(user, api_key, agent_session_id)
     _current.set(principal)
+    return principal
+
+
+async def activate_checked(
+    session: AsyncSession, user: User, api_key: ApiKey, agent_session_id: int | None = None, ingest: bool = False
+) -> ActingPrincipal:
+    """:func:`activate`, then :func:`require_active_person`: how every API key call starts.
+
+    *ingest* is a reporter's push of usage or activity: it is not refused, so
+    what the agent spent is still recorded while its person is not active.
+    """
+    principal = activate(user, api_key, agent_session_id)
+    if not ingest:
+        await require_active_person(session, user, principal)
     return principal
 
 
