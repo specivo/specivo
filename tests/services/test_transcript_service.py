@@ -1,0 +1,483 @@
+"""Transcript preview and import against the database, through the real parsers.
+
+Covers what the REST tests cannot see well: the stored rows themselves.
+Every fixture format is imported and read back in order with its text, times
+and speaker labels; replace and append number and place passages as the
+service docstring states (numbers never reused, positions restart on a
+replace); the link hook refuses a replace unless forced; a failing insert
+leaves nothing behind; 20,000 passages go in with a bounded number of
+statements; warnings are stored as counts.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import delete, event, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.exceptions import AppError
+from specivo.models.meeting import Meeting
+from specivo.models.passage import MeetingSpeaker, Passage, PassageRevision
+from specivo.models.project import EnabledModule, Project
+from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.user import User
+from specivo.realtime.envelope import MessageType
+from specivo.services import transcript_parsing, transcript_service
+from specivo.services.transcript_service import PassageFilters, TranscriptService, TranscriptUpload
+from specivo.services.transcripts import parse
+from tests.factories.meeting import MeetingFactory
+from tests.factories.project import ProjectFactory
+from tests.factories.user import AdminUserFactory
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "transcripts"
+_service = TranscriptService()
+
+Row = tuple[str | None, int | None, int | None, str]
+
+
+def canonical(rows: list[Row]) -> bytes:
+    """A ``specivo_json`` transcript of *rows* (speaker, start_ms, end_ms, text)."""
+    passages = [{"speaker": s, "start_ms": a, "end_ms": b, "text": t} for s, a, b, t in rows]
+    return json.dumps({"format": "specivo_json", "version": 1, "passages": passages}).encode()
+
+
+FIRST: list[Row] = [
+    ("Alex Kim", 0, 4000, "We ship on Friday."),
+    ("Priya Nair", 4500, 9000, "Agreed, the build is green."),
+    ("Alex Kim", 9500, 12000, "Then the notes go to the wiki."),
+]
+SECOND: list[Row] = [
+    ("Priya Nair", 0, 3000, "One more thing about the release."),
+    ("Somchai Jaidee", 3500, 6000, "สวัสดีครับ ทุกคน"),
+]
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> tuple[Project, User, Meeting]:
+    project = ProjectFactory.build(key="TRX", identifier="trx")
+    admin = AdminUserFactory.build(login="trx_admin", status="active")
+    db_session.add_all([project, admin])
+    await db_session.flush()
+    db_session.add(EnabledModule(project_id=project.id, name="meetings"))
+    meeting = MeetingFactory.build(project_id=project.id, number=1, author_id=admin.id, title="Release sync")
+    db_session.add(meeting)
+    await db_session.commit()
+    return project, admin, meeting
+
+
+async def _passages(
+    db: AsyncSession, meeting: Meeting
+) -> list[tuple[int, int, str | None, int | None, int | None, str]]:
+    rows = await db.execute(
+        select(Passage.number, Passage.position, MeetingSpeaker.label, Passage.start_ms, Passage.end_ms, Passage.text)
+        .outerjoin(MeetingSpeaker, MeetingSpeaker.id == Passage.speaker_id)
+        .where(Passage.meeting_id == meeting.id)
+        .order_by(Passage.position)
+    )
+    return [tuple(r) for r in rows.all()]  # type: ignore[misc]
+
+
+async def _count(db: AsyncSession, model: Any, meeting: Meeting) -> int:
+    return int(await db.scalar(select(func.count()).select_from(model).where(model.meeting_id == meeting.id)) or 0)
+
+
+async def _import(db: AsyncSession, meeting: Meeting, actor: User, content: bytes, **options: Any) -> Any:
+    return await _service.import_(db, meeting, actor, TranscriptUpload(content=content, **options))
+
+
+# ---------------------------------------------------------------------------
+# Preview
+# ---------------------------------------------------------------------------
+
+
+async def test_preview_reports_and_stores_nothing(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    before = (meeting.lock_version, meeting.updated_at, meeting.status, meeting.transcript_status)
+    content = (FIXTURES / "teams.vtt").read_bytes()
+
+    out = await _service.preview(db_session, meeting, admin, TranscriptUpload(content=content, filename="teams.vtt"))
+
+    assert out.format == "vtt" and out.passage_count == 3
+    assert [(p.speaker, p.text) for p in out.passages] == [
+        ("Alex Kim", "We ship on Friday."),
+        ("Priya Nair", "Agreed, the build is green."),
+        ("Somchai Jaidee", "สวัสดีครับ ทุกคน"),
+    ]
+    assert [(s.label, s.count) for s in out.speakers] == [("Alex Kim", 1), ("Priya Nair", 1), ("Somchai Jaidee", 1)]
+    assert out.warning_counts == {"markup_stripped": 1}
+    await db_session.commit()
+    await db_session.refresh(meeting)
+    assert (meeting.lock_version, meeting.updated_at, meeting.status, meeting.transcript_status) == before
+    assert meeting.passage_sequence == 0 and meeting.transcript_warning_counts is None
+    for model in (Passage, MeetingSpeaker, PassageRevision):
+        assert await _count(db_session, model, meeting) == 0, model.__name__
+
+
+async def test_preview_returns_twenty_passages_of_a_longer_file(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    rows: list[Row] = [("Alex Kim", i * 1000, i * 1000 + 500, f"Line {i}.") for i in range(30)]
+    out = await _service.preview(db_session, meeting, admin, TranscriptUpload(content=canonical(rows)))
+    assert out.passage_count == 30
+    assert [p.text for p in out.passages] == [f"Line {i}." for i in range(20)]
+
+
+# ---------------------------------------------------------------------------
+# Import: formats, order, read back
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "teams.vtt",
+        "zoom.vtt",
+        "generic.vtt",
+        "crlf_bom.srt",
+        "whisperx.json",
+        "whisper.json",
+        "plain.txt",
+        "meet.txt",
+        "zoom_captions.txt",
+        "canonical.json",
+    ],
+)
+async def test_every_format_is_stored_in_order_and_reads_back(db_session: AsyncSession, world, name: str) -> None:
+    _project, admin, meeting = world
+    content = (FIXTURES / name).read_bytes()
+    parsed = parse(content, name)
+    assert parsed.ok
+
+    out = await _import(db_session, meeting, admin, content, filename=name)
+
+    expected = [
+        (index + 1, index + 1, p.speaker, p.start_ms, p.end_ms, p.text) for index, p in enumerate(parsed.passages)
+    ]
+    assert await _passages(db_session, meeting) == expected
+    assert (out.first_number, out.last_number, out.imported) == (1, len(expected), len(expected))
+    assert [(s.label, s.count) for s in out.speakers] == [(s.label, s.count) for s in parsed.speakers]
+    # The service's read path returns the same rows.
+    listed, total = await _service.list_passages(db_session, meeting, PassageFilters(), 0, 200)
+    assert total == len(expected)
+    assert [(p.number, p.position, p.speaker, p.start_ms, p.end_ms, p.text) for p in listed] == expected
+
+
+async def test_markup_like_text_is_stored_and_returned_as_written(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    text = "<script>alert(1)</script> & <b>bold</b>"
+    await _import(db_session, meeting, admin, canonical([("Alex Kim", 0, 1000, text)]))
+    listed, _total = await _service.list_passages(db_session, meeting, PassageFilters(), 0, 10)
+    assert listed[0].text == text
+
+
+async def test_import_holds_the_meeting_unverifies_and_records_a_revision(
+    db_session: AsyncSession, world, realtime_recorder
+) -> None:
+    _project, admin, meeting = world
+    meeting.transcript_status = "verified"
+    meeting.verified_by_id = admin.id
+    await db_session.commit()
+    version = meeting.lock_version
+
+    out = await _import(db_session, meeting, admin, canonical(FIRST))
+
+    assert (meeting.status, meeting.transcript_status, meeting.verified_by_id) == ("held", "imported", None)
+    assert out.meeting_lock_version == meeting.lock_version > version
+    revision = (
+        await db_session.execute(select(PassageRevision).where(PassageRevision.meeting_id == meeting.id))
+    ).scalar_one()
+    assert revision.action == "import" and revision.passage_number is None
+    assert revision.user_id == admin.id
+    # A signed-in session: no key, nobody acted for, not autonomous.
+    assert (revision.api_key_id, revision.on_behalf_of_id, revision.autonomous) == (None, None, False)
+    assert revision.details is not None
+    assert {k: revision.details[k] for k in ("mode", "imported", "replaced", "first_number", "last_number")} == {
+        "mode": "replace",
+        "imported": 3,
+        "replaced": 0,
+        "first_number": 1,
+        "last_number": 3,
+    }
+    await db_session.commit()
+    events = [e for e in realtime_recorder.flush() if e.type == MessageType.MEETING_UPDATED]
+    assert events and events[-1].payload["changed"] == ["transcript"]
+    # Ids only: no text or label travels with the event.
+    assert "We ship" not in json.dumps(events[-1].payload) and "Alex" not in json.dumps(events[-1].payload)
+
+
+# ---------------------------------------------------------------------------
+# Speakers
+# ---------------------------------------------------------------------------
+
+
+async def test_one_speaker_row_per_label_as_written(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    rows: list[Row] = [
+        ("Alex Kim", 0, 1000, "First."),
+        ("alex  kim", 1000, 2000, "Second."),
+        ("SPEAKER_00", 2000, 3000, "Third."),
+        ("Alex Kim", 3000, 4000, "Fourth."),
+        (None, 4000, 5000, "Fifth."),
+    ]
+    out = await _import(db_session, meeting, admin, canonical(rows))
+
+    speakers = (
+        await db_session.execute(
+            select(
+                MeetingSpeaker.label, MeetingSpeaker.label_normalized, MeetingSpeaker.user_id, MeetingSpeaker.mapped_by
+            )
+            .where(MeetingSpeaker.meeting_id == meeting.id)
+            .order_by(MeetingSpeaker.id)
+        )
+    ).all()
+    # The parser collapses whitespace; labels stay case-sensitive, the normalised form is for matching later.
+    assert [tuple(s) for s in speakers] == [
+        ("Alex Kim", "alex kim", None, None),
+        ("alex kim", "alex kim", None, None),
+        ("SPEAKER_00", "speaker_00", None, None),
+    ]
+    assert [(s.label, s.count) for s in out.speakers] == [("Alex Kim", 2), ("alex kim", 1), ("SPEAKER_00", 1)]
+    listed, _ = await _service.list_passages(db_session, meeting, PassageFilters(speaker="Alex Kim"), 0, 10)
+    assert [p.text for p in listed] == ["First.", "Fourth."]
+
+
+async def test_replace_keeps_used_speaker_rows_and_drops_the_rest(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+    kept = await db_session.scalar(
+        select(MeetingSpeaker.id).where(MeetingSpeaker.meeting_id == meeting.id, MeetingSpeaker.label == "Priya Nair")
+    )
+
+    await _import(db_session, meeting, admin, canonical(SECOND))
+
+    rows = (
+        await db_session.execute(
+            select(MeetingSpeaker.label, MeetingSpeaker.id).where(MeetingSpeaker.meeting_id == meeting.id)
+        )
+    ).all()
+    assert {label: speaker_id for label, speaker_id in rows} == {
+        "Priya Nair": kept,
+        "Somchai Jaidee": next(i for label, i in rows if label == "Somchai Jaidee"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Replace and append: numbers and positions
+# ---------------------------------------------------------------------------
+
+
+async def test_replace_never_reuses_numbers_and_restarts_positions(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+
+    out = await _import(db_session, meeting, admin, canonical(SECOND), mode="replace")
+
+    assert (out.replaced, out.first_number, out.last_number, out.passage_count) == (3, 4, 5, 2)
+    assert await _passages(db_session, meeting) == [
+        (4, 1, "Priya Nair", 0, 3000, "One more thing about the release."),
+        (5, 2, "Somchai Jaidee", 3500, 6000, "สวัสดีครับ ทุกคน"),
+    ]
+    # An anchor to an old passage (#p1) now finds nothing rather than different words.
+    with pytest.raises(AppError) as caught:
+        await _service.list_passages(db_session, meeting, PassageFilters(from_number=1), 0, 10)
+    assert caught.value.status_code == 422
+    assert meeting.passage_sequence == 5
+
+
+async def test_append_continues_numbers_and_positions_and_shifts_times(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+
+    out = await _import(db_session, meeting, admin, canonical(SECOND), mode="append", offset_ms=3_600_000)
+
+    assert (out.replaced, out.first_number, out.last_number, out.passage_count) == (0, 4, 5, 5)
+    stored = await _passages(db_session, meeting)
+    assert stored[:3] == [(i + 1, i + 1, s, a, b, t) for i, (s, a, b, t) in enumerate(FIRST)]
+    assert stored[3:] == [
+        (4, 4, "Priya Nair", 3_600_000, 3_603_000, "One more thing about the release."),
+        (5, 5, "Somchai Jaidee", 3_603_500, 3_606_000, "สวัสดีครับ ทุกคน"),
+    ]
+    assert [(s.label, s.count) for s in out.speakers] == [("Alex Kim", 2), ("Priya Nair", 2), ("Somchai Jaidee", 1)]
+
+
+async def test_append_after_deletes_continues_numbering(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+    # Passages 2 and 3 are deleted (as the review tools will): their numbers stay used.
+    await db_session.execute(delete(Passage).where(Passage.meeting_id == meeting.id, Passage.number >= 2))
+    await db_session.commit()
+
+    out = await _import(db_session, meeting, admin, canonical(SECOND), mode="append")
+
+    assert (out.first_number, out.last_number) == (4, 5)
+    assert [(n, p) for n, p, *_rest in await _passages(db_session, meeting)] == [(1, 1), (4, 2), (5, 3)]
+
+
+async def test_an_offset_past_the_largest_time_is_refused(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(FIRST), mode="append", offset_ms=2_147_480_000)
+    assert caught.value.status_code == 422 and caught.value.field == "offset_ms"
+    assert await _count(db_session, Passage, meeting) == 0
+
+
+# ---------------------------------------------------------------------------
+# Replace while passages are linked
+# ---------------------------------------------------------------------------
+
+
+async def test_replace_is_refused_while_passages_are_linked_unless_forced(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+    assert not await transcript_service.transcript_has_links(db_session, meeting.id)
+
+    async def linked(_session: AsyncSession, meeting_id: int) -> bool:
+        return meeting_id == meeting.id
+
+    monkeypatch.setattr(transcript_service, "_link_checks", [])
+    transcript_service.register_link_check(linked)
+
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND))
+    assert (caught.value.status_code, caught.value.code) == (409, "transcript_has_links")
+    assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
+
+    # Appending touches no linked passage.
+    await _import(db_session, meeting, admin, canonical(SECOND), mode="append")
+
+    out = await _import(db_session, meeting, admin, canonical(SECOND), force=True)
+    assert (out.replaced, out.first_number) == (5, 6)
+    await db_session.commit()
+    audits = (
+        await db_session.execute(
+            select(SecurityAuditLog.details)
+            .where(
+                SecurityAuditLog.event_type == "meeting_transcript_imported",
+                SecurityAuditLog.resource_id == meeting.id,
+            )
+            .order_by(SecurityAuditLog.id)
+        )
+    ).scalars()
+    flags = [(d["mode"], d["force"]) for d in audits]
+    assert flags == [("replace", False), ("append", False), ("replace", True)]
+
+
+# ---------------------------------------------------------------------------
+# Warnings and fatal errors
+# ---------------------------------------------------------------------------
+
+
+async def test_a_fatal_error_stores_nothing_and_keeps_the_parser_codes(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    broken = b'{"segments": [{"start": "1.5", "end": 2, "text": "Hi"}, {"start": 3, "end": 4}]}'
+    expected = parse(broken, "call.json")
+    assert not expected.ok
+
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, broken, filename="call.json")
+
+    error = caught.value
+    assert (error.status_code, error.code) == (422, "transcript_invalid")
+    assert error.details is not None
+    assert error.details["errors"] == [e.to_dict() for e in expected.errors]
+    assert {e["code"] for e in error.details["errors"]} == {"invalid_structure"}
+    for model in (Passage, MeetingSpeaker, PassageRevision):
+        assert await _count(db_session, model, meeting) == 0
+    await db_session.refresh(meeting)
+    assert meeting.transcript_status == "none"
+
+
+async def test_warnings_are_stored_as_counts_replace_resets_append_adds(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    vtt = (
+        b"WEBVTT\n\n00:00:05.000 --> 00:00:04.000\nAlex Kim: Too early.\n\n"
+        b"00:00:06.000 --> 00:00:07.000\nAlex Kim: <i>Fine</i>.\n\n"
+        b"00:00:02.000 --> 00:00:03.000\nPriya Nair: Out of order.\n"
+    )
+    parsed = parse(vtt, "call.vtt")
+    assert parsed.ok and parsed.warning_counts
+
+    out = await _import(db_session, meeting, admin, vtt, filename="call.vtt")
+    assert out.warning_counts == parsed.warning_counts
+    assert [(w.line, w.code) for w in out.warnings] == [(w.line, w.code) for w in parsed.warnings]
+    assert meeting.transcript_warning_counts == parsed.warning_counts
+
+    await _import(db_session, meeting, admin, vtt, filename="call.vtt", mode="append")
+    assert meeting.transcript_warning_counts == {k: 2 * v for k, v in parsed.warning_counts.items()}
+
+    await _import(db_session, meeting, admin, canonical(FIRST))
+    assert meeting.transcript_warning_counts == {}
+
+
+# ---------------------------------------------------------------------------
+# Atomicity and bulk
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("broken", [150, 1150], ids=["first-batch", "second-batch"])
+async def test_a_failing_insert_leaves_nothing_behind(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch, broken: int
+) -> None:
+    """The broken passage fails the CHECK ``end_ms >= start_ms``; earlier batches are rolled back too."""
+    _project, admin, meeting = world
+    rows: list[Row] = [
+        ("Alex Kim" if i % 2 else "Priya Nair", i * 1000, i * 1000 + 900, f"Line {i}.") for i in range(1500)
+    ]
+    real = transcript_parsing.parse
+
+    async def broken_150th(content: bytes, filename: str | None, fmt: str | None):
+        result = await real(content, filename, fmt)
+        passages = list(result.passages)
+        passages[broken - 1] = dataclasses.replace(passages[broken - 1], start_ms=9000, end_ms=1000)
+        return dataclasses.replace(result, passages=tuple(passages))
+
+    monkeypatch.setattr(transcript_parsing, "parse", broken_150th)
+    with pytest.raises(IntegrityError):
+        await _import(db_session, meeting, admin, canonical(rows))
+
+    for model in (Passage, MeetingSpeaker, PassageRevision):
+        assert await _count(db_session, model, meeting) == 0, model.__name__
+    await db_session.refresh(meeting)
+    assert (meeting.passage_sequence, meeting.transcript_status, meeting.status) == (0, "none", "scheduled")
+
+
+async def test_twenty_thousand_passages_go_in_with_bounded_statements(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    rows: list[Row] = [(f"SPEAKER_{i % 7:02d}", i * 500, i * 500 + 400, f"Line {i}.") for i in range(20_000)]
+    content = canonical(rows)
+    statements: list[str] = []
+    connection = (await db_session.connection()).sync_connection
+    assert connection is not None
+
+    def count(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
+        statements.append(statement)
+
+    event.listen(connection, "before_cursor_execute", count)
+    started = time.monotonic()
+    try:
+        out = await _import(db_session, meeting, admin, content)
+    finally:
+        event.remove(connection, "before_cursor_execute", count)
+    elapsed = time.monotonic() - started
+
+    assert out.imported == 20_000 and out.last_number == 20_000
+    inserts = [s for s in statements if s.lstrip().upper().startswith("INSERT INTO PASSAGES")]
+    assert len(inserts) == 20
+    assert len(statements) < 60, len(statements)
+    assert elapsed < 60
+    last = await db_session.execute(
+        select(Passage.number, Passage.position, Passage.text).where(
+            Passage.meeting_id == meeting.id, Passage.number == 20_000
+        )
+    )
+    assert tuple(last.one()) == (20_000, 20_000, "Line 19999.")

@@ -37,6 +37,7 @@ from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, Me
 from specivo.models.member import Member, MemberRole
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.notification import Notification, NotificationPreference
+from specivo.models.passage import MeetingSpeaker, Passage, PassageRevision
 from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.reaction import Mention, Reaction
 from specivo.models.recurrence_exception import RecurrenceException
@@ -158,6 +159,9 @@ __all__ = [
     "Meeting",
     "MeetingLink",
     "MeetingParticipant",
+    "MeetingSpeaker",
+    "Passage",
+    "PassageRevision",
     "Member",
     "MemberRole",
     "Project",

@@ -254,3 +254,19 @@ TRANSCRIPT_MAX_NAME_PREFIX_CHARS = 80
 TRANSCRIPT_MAX_TIME_MS = 2_147_483_647
 # Warnings and errors kept in a parse report; the counts per code cover all of them.
 TRANSCRIPT_MAX_REPORTED_ISSUES = 200
+
+# Transcript preview and import (services/transcript_service).
+# Passages a preview returns; fatal errors a 422 ``transcript_invalid`` lists.
+TRANSCRIPT_PREVIEW_PASSAGES = 20
+TRANSCRIPT_ERRORS_SHOWN = 20
+# A transcript larger than this is a "large" parse: parsing 5 MiB of JSON can
+# take about 130 MB, so one process parses one large file at a time, off the
+# event loop, and a second waits up to TRANSCRIPT_PARSE_WAIT_SECONDS (503
+# ``transcript_busy`` after that). Smaller files parse in a thread at once.
+TRANSCRIPT_LARGE_PARSE_BYTES = 1024 * 1024
+TRANSCRIPT_LARGE_PARSE_SLOTS = 1
+TRANSCRIPT_PARSE_WAIT_SECONDS = 30.0
+# Room for the multipart envelope and the form fields around an uploaded file.
+TRANSCRIPT_UPLOAD_OVERHEAD_BYTES = 64 * 1024
+# Passages inserted per INSERT statement (bounded statement count for 20,000 passages).
+TRANSCRIPT_INSERT_BATCH = 1000

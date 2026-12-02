@@ -1,4 +1,4 @@
-"""factory_boy factories for meetings and external participants.
+"""factory_boy factories for meetings, external participants, speakers and passages.
 
 ``project_id`` must be overridden with a real project id. A meeting built
 here bypasses ``MeetingService.create``: give it a ``number`` that is unique
@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 import factory
 
 from specivo.models.meeting import ExternalParticipant, Meeting
+from specivo.models.passage import MeetingSpeaker, Passage, normalize_label
 
 
 class MeetingFactory(factory.Factory):
@@ -46,3 +47,34 @@ class ExternalParticipantFactory(factory.Factory):
     name = factory.Sequence(lambda n: f"Guest {n}")
     email = None
     organisation = None
+
+
+class MeetingSpeakerFactory(factory.Factory):
+    """An unmapped speaker label; override ``meeting_id``."""
+
+    class Meta:
+        model = MeetingSpeaker
+
+    meeting_id = 1
+    label = factory.Sequence(lambda n: f"Speaker {n}")
+    label_normalized = factory.LazyAttribute(lambda o: normalize_label(o.label))
+
+
+class PassageFactory(factory.Factory):
+    """A passage of a meeting; override ``meeting_id``, ``project_id`` and, for more than one, ``number``.
+
+    Built here it bypasses ``TranscriptService``: the meeting's
+    ``passage_sequence`` is not advanced, so give numbers above it.
+    """
+
+    class Meta:
+        model = Passage
+
+    meeting_id = 1
+    project_id = 1
+    number = factory.Sequence(lambda n: n + 1)
+    position = factory.LazyAttribute(lambda o: o.number)
+    speaker_id = None
+    start_ms = None
+    end_ms = None
+    text = factory.Sequence(lambda n: f"Passage text {n}.")

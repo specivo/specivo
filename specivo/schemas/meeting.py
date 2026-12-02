@@ -257,6 +257,7 @@ class MeetingOut(BaseModel):
     location: str | None
     status: MeetingStatus
     transcript_status: TranscriptStatus
+    transcript_warning_counts: dict[str, int] | None = None
     visibility: MeetingVisibility
     agenda: str | None
     notes: str | None
