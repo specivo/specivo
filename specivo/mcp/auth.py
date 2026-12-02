@@ -57,22 +57,21 @@ def key_principal(raw_key: str) -> str:
 
 
 async def _audit_refused_key(reason: str) -> None:
-    """Record a refused key as ``auth_failure``, at most once a minute per address and reason.
+    """Record a refused key as ``auth_failure`` with ``source: mcp``, throttled per address and reason.
 
-    Written in its own session: the tool call's session rolls back when the
-    key is refused. Throttled apart from REST, so a refusal on one path does
-    not hide one on the other. Never raises, and never records the key.
+    See ``specivo.core.security.audit_refused_credential``: held by the
+    request and written after the response, or written in a session of its
+    own (the tool call's session rolls back when the key is refused).
+    Throttled apart from REST, so a refusal on one path does not hide one
+    on the other. Never raises, and never records the key.
     """
     try:
         from specivo.core.database import get_session_factory
-        from specivo.core.security import first_auth_failure_in_window
-        from specivo.services.security_audit_service import SecurityAuditService, current_request_info
+        from specivo.core.security import audit_refused_credential
 
-        if not await first_auth_failure_in_window(current_request_info()["ip_address"], f"mcp:{reason}"):
-            return
+        # The session only names the engine for a row written at once; it opens no connection itself.
         async with get_session_factory()() as session:
-            await SecurityAuditService().log_refused_mcp_key(session, reason)
-            await session.commit()
+            await audit_refused_credential(session, reason, source="mcp")
     except Exception:
         logger.warning("Security audit logging failed for a refused MCP key", exc_info=True)
 

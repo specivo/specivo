@@ -254,7 +254,7 @@ async def test_an_unknown_token_is_404_and_audited_once_a_minute(client: AsyncCl
     from specivo.core.redis import get_redis
 
     redis = await get_redis()
-    for key in await redis.keys("audit:auth_failure:*:hermes_unknown_receiver"):
+    for key in await redis.keys("audit:throttle:hermes_event_rejected:*:unknown_receiver*"):
         await redis.delete(key)
     token = "x" * 43
     first = await post_event(client, token, payload("on_session_start", "sess-unknown"), "whatever")

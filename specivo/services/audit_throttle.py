@@ -24,8 +24,13 @@ an index of its own (:data:`DUE_KEY`, scored by when each window closes),
 touches only this module's keys, skips a window still open, and leaves a
 count it cannot attribute (no row template) to the key's next row.
 
-The address is never part of the key: forwarded headers can influence it,
-and the key must not grow with them.
+A caller's :class:`Policy` says what belongs to its keys. By default the
+address is not part of the key (forwarded headers can influence it, and the
+key must not grow with them), so the addresses are counted apart. Keys built
+per client address (:func:`write_per_address`, for refused credentials) hold
+the address themselves: they keep ``ip_address`` on their summary rows,
+count no address set (except the distinct addresses of an IPv6 /64), and
+wait a shorter time (:data:`PER_ADDRESS_COUNT_TTL_SECONDS`) for the sweep.
 
 When the row of an admitted event cannot be stored (the database fails),
 :func:`restore` gives back what the admission took: the count it carried
@@ -34,11 +39,9 @@ window the admission opened is reopened, so the next event (or the sweep)
 writes them. The sweep restores a count whose summary row fails the same
 way. Like every audit write, this never fails the action.
 
-The window, the count, the addresses and the row template live in Valkey,
-like the throttle of refused credentials
-(``specivo.core.security.first_auth_failure_in_window``). When Valkey cannot
-be asked the row is written: losing the throttle is better than losing the
-row.
+The window, the count, the addresses and the row template live in Valkey.
+When Valkey cannot be asked the row is written: losing the throttle is
+better than losing the row.
 
 Inside an HTTP request (:func:`write`) the event is held on the request's
 audit context and decided after the response, in
@@ -61,6 +64,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from specivo.core.client_ip import rate_limit_subject
 from specivo.core.redis import get_redis
 
 if TYPE_CHECKING:
@@ -75,7 +79,11 @@ logger = logging.getLogger(__name__)
 #: At most one row per key in this many seconds.
 WINDOW_SECONDS = 60
 #: How long a count of left-out events (with its addresses and row template) waits to be written.
+#: Also how long the due index lives without a write: no :class:`Policy` may wait longer.
 COUNT_TTL_SECONDS = 7 * 24 * 3600
+#: The same for keys built per client address (:func:`write_per_address`): one per address an attacker
+#: can use, so they are swept or dropped sooner. The sweep writes them within minutes when beat runs.
+PER_ADDRESS_COUNT_TTL_SECONDS = 3600
 #: At most this many events are held back per request; more are decided at once.
 MAX_HELD = 32
 #: How long the throttle waits for Valkey before writing the row anyway.
@@ -124,7 +132,7 @@ end
 
 # KEYS: window, count, addresses, row template, due index.
 # ARGV: [1] window mark, [2] window seconds, [3] count TTL, [4] address cap, [5] row template, [6] address or '',
-#       [7] the key (its member in the due index).
+#       [7] the key (its member in the due index), [8] due index TTL.
 # Written: {count, addresses} of the events left out since the key's last row, all taken. Left out: nil.
 # The row template is kept only while a count waits, so a key without one costs its window only.
 _ADMIT = (
@@ -145,14 +153,14 @@ if ARGV[6] ~= '' then
   redis.call('EXPIRE', KEYS[3], ARGV[3])
 end
 redis.call('ZADD', KEYS[5], window_end(KEYS[1]), ARGV[7])
-redis.call('EXPIRE', KEYS[5], ARGV[3])
+redis.call('EXPIRE', KEYS[5], ARGV[8])
 return false
 """
 )
 
 # KEYS: window, count, addresses, row template, due index.
 # ARGV: [1] window mark to reopen or '', [2] events to give back, [3] count TTL, [4] address cap,
-#       [5] row template, [6] the key, [7..] addresses.
+#       [5] row template, [6] the key, [7] due index TTL, [8..] addresses.
 _RESTORE = (
     _ADD_ADDRESS
     + """
@@ -163,16 +171,17 @@ if n > 0 then
   redis.call('EXPIRE', KEYS[2], ARGV[3])
   if redis.call('EXISTS', KEYS[4]) == 0 then redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3]) end
   redis.call('ZADD', KEYS[5], window_end(KEYS[1]), ARGV[6])
-  redis.call('EXPIRE', KEYS[5], ARGV[3])
+  redis.call('EXPIRE', KEYS[5], ARGV[7])
 end
-for i = 7, #ARGV do add_address(KEYS[3], ARGV[i], tonumber(ARGV[4])) end
+for i = 8, #ARGV do add_address(KEYS[3], ARGV[i], tonumber(ARGV[4])) end
 if redis.call('EXISTS', KEYS[3]) == 1 then redis.call('EXPIRE', KEYS[3], ARGV[3]) end
 return 1
 """
 )
 
 # KEYS: window, count, addresses, row template, due index. ARGV: [1] the key.
-# Closed window with a count and a row template: {count, row template, addresses}, all taken. Else nil.
+# Closed window with a count and a row template: {count, row template, addresses, the count's TTL}, all taken.
+# Else nil.
 # A window still open moves the key to its end in the due index; a key with nothing to write leaves it.
 _CLAIM_TAIL = (
     _ADD_ADDRESS
@@ -184,11 +193,12 @@ end
 redis.call('ZREM', KEYS[5], ARGV[1])
 local row = redis.call('GET', KEYS[4])
 if not row then return false end
+local ttl = redis.call('TTL', KEYS[2])
 local n = redis.call('GETDEL', KEYS[2])
 if not n then return false end
 local ips = redis.call('SMEMBERS', KEYS[3])
 redis.call('DEL', KEYS[3], KEYS[4])
-return {tonumber(n), row, ips}
+return {tonumber(n), row, ips, ttl}
 """
 )
 
@@ -205,6 +215,27 @@ def is_window_key(name: str) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class Policy:
+    """What belongs to a caller's keys, and how long their counts wait."""
+
+    #: Request columns the key is built from (the same, or of one group, for every event of it):
+    #: kept in the row template, so a summary row has them (from the key's last left-out event).
+    key_columns: tuple[str, ...] = ()
+    #: Whether the distinct addresses of the left-out events are counted (not when the key holds the address).
+    addresses: bool = True
+    #: How long a count waits to be written; at most :data:`COUNT_TTL_SECONDS`.
+    count_ttl: int = COUNT_TTL_SECONDS
+
+    def __post_init__(self) -> None:
+        if not 0 < self.count_ttl <= COUNT_TTL_SECONDS:
+            raise ValueError(f"count_ttl must be within 1..{COUNT_TTL_SECONDS} seconds")
+
+
+#: The policy of keys that name no request column (``on_behalf_of_refused``).
+DEFAULT_POLICY = Policy()
+
+
+@dataclass(frozen=True, slots=True)
 class Admission:
     """An event let through its throttle: the row to write, and what to give back if it cannot be stored."""
 
@@ -215,16 +246,19 @@ class Admission:
     mark: str | None = None
     suppressed: int = 0
     addresses: tuple[str, ...] = field(default_factory=tuple)
+    policy: Policy = DEFAULT_POLICY
 
 
-def _address(event: dict[str, Any]) -> str:
+def _address(event: dict[str, Any], policy: Policy = DEFAULT_POLICY) -> str:
+    """The event's address for the key's address set; '' when there is none or the policy counts none."""
     value = event.get("ip_address")
-    return str(value).replace("\x00", "")[:_ADDRESS_MAX] if value else ""
+    return str(value).replace("\x00", "")[:_ADDRESS_MAX] if value and policy.addresses else ""
 
 
-def _template(event: dict[str, Any]) -> str:
-    """The event without its request columns and count, as JSON: what a summary row of the key is made from."""
-    row = {k: v for k, v in event.items() if k not in _REQUEST_COLUMNS}
+def _template(event: dict[str, Any], policy: Policy = DEFAULT_POLICY) -> str:
+    """The event without its count and its request columns (but the key's), as JSON: what a summary row is made of."""
+    dropped = set(_REQUEST_COLUMNS) - set(policy.key_columns)
+    row = {k: v for k, v in event.items() if k not in dropped}
     row["details"] = {k: v for k, v in (event.get("details") or {}).items() if k not in _COUNT_DETAILS}
     return json.dumps(row, default=str)
 
@@ -241,7 +275,9 @@ def _with_count(event: dict[str, Any], suppressed: int, addresses: Iterable[str]
     return {**event, "details": details}
 
 
-async def admit(key: str, event: dict[str, Any], wait: float = VALKEY_TIMEOUT_SECONDS) -> Admission | None:
+async def admit(
+    key: str, event: dict[str, Any], wait: float = VALKEY_TIMEOUT_SECONDS, policy: Policy = DEFAULT_POLICY
+) -> Admission | None:
     """None when *event* is left out under *key*; else its :class:`Admission`.
 
     *event* is the full row (``event_type``, columns, ``details``, request
@@ -260,16 +296,17 @@ async def admit(key: str, event: dict[str, Any], wait: float = VALKEY_TIMEOUT_SE
             *_keys(key),
             mark,
             WINDOW_SECONDS,
-            COUNT_TTL_SECONDS,
+            policy.count_ttl,
             MAX_ADDRESSES,
-            _template(event),
-            _address(event),
+            _template(event, policy),
+            _address(event, policy),
             key,
+            COUNT_TTL_SECONDS,
         )
         result = await asyncio.wait_for(answer, wait)
     except Exception:
         logger.debug("Audit throttle unavailable; writing the row", exc_info=True)
-        return Admission(key=key, row=event)
+        return Admission(key=key, row=event, policy=policy)
     if result is None:
         return None
     suppressed, addresses = int(result[0]), tuple(result[1])
@@ -279,10 +316,18 @@ async def admit(key: str, event: dict[str, Any], wait: float = VALKEY_TIMEOUT_SE
         mark=mark,
         suppressed=suppressed,
         addresses=addresses,
+        policy=policy,
     )
 
 
-async def _give_back(key: str, mark: str, events: int, template: str, addresses: Iterable[str]) -> None:
+async def _give_back(
+    key: str,
+    mark: str,
+    events: int,
+    template: str,
+    addresses: Iterable[str],
+    count_ttl: int = COUNT_TTL_SECONDS,
+) -> None:
     """Add *events* and their *addresses* to *key*'s count and reopen its window if it still holds *mark*."""
     try:
         redis = await get_redis()
@@ -292,10 +337,11 @@ async def _give_back(key: str, mark: str, events: int, template: str, addresses:
             *_keys(key),
             mark,
             events,
-            COUNT_TTL_SECONDS,
+            count_ttl,
             MAX_ADDRESSES,
             template,
             key,
+            COUNT_TTL_SECONDS,
             *dict.fromkeys(addresses),
         )
         await asyncio.wait_for(answer, HELD_VALKEY_TIMEOUT_SECONDS)
@@ -312,9 +358,11 @@ async def restore(admission: Admission) -> None:
     """
     if admission.mark is None:
         return  # Valkey was not asked: it took nothing
-    own = _address(admission.row)
+    policy = admission.policy
+    own = _address(admission.row, policy)
     addresses = (*admission.addresses, own) if own else admission.addresses
-    await _give_back(admission.key, admission.mark, admission.suppressed + 1, _template(admission.row), addresses)
+    template = _template(admission.row, policy)
+    await _give_back(admission.key, admission.mark, admission.suppressed + 1, template, addresses, policy.count_ttl)
 
 
 async def restore_all(admissions: Iterable[Admission]) -> None:
@@ -322,35 +370,44 @@ async def restore_all(admissions: Iterable[Admission]) -> None:
     await asyncio.gather(*(restore(admission) for admission in admissions))
 
 
-async def admit_held(held: list[tuple[str, dict[str, Any]]]) -> list[Admission]:
-    """The held events (``(key, event)``) that pass their throttle; never raises."""
+#: A throttled event held back by a request: its key, the event, and its key's policy.
+type HeldEvent = tuple[str, dict[str, Any], Policy]
+
+
+async def admit_held(held: list[HeldEvent]) -> list[Admission]:
+    """The held events that pass their throttle; never raises."""
     admitted: list[Admission] = []
-    for key, event in held:
-        admission = await admit(key, event, HELD_VALKEY_TIMEOUT_SECONDS)
+    for key, event, policy in held:
+        admission = await admit(key, event, HELD_VALKEY_TIMEOUT_SECONDS, policy)
         if admission is not None:
             admitted.append(admission)
     return admitted
 
 
-async def write(session: AsyncSession, key: str, event_type: AuditEvent, **fields: Any) -> None:
+async def write(
+    session: AsyncSession, key: str, event_type: AuditEvent, *, policy: Policy = DEFAULT_POLICY, **fields: Any
+) -> None:
     """Write a throttled audit event under *key*; see the module docstring.
 
     *fields* are the event's columns (``user_id``, ``project_id``,
     ``permission``, ``details``; request columns given here win over the
     bound audit context's). Outside a request the row goes through a
     session of its own on *session*'s engine, committed at once. A failure
-    of Valkey or the database never raises; an unknown *event_type* does
-    (``ValueError``). While the database fails, each repeat tries again,
-    since a row that is not stored reopens its window.
+    of Valkey or the database never raises; an unknown *event_type*, or a
+    *key* ending like a key's own state (``:suppressed``, ``:ips``,
+    ``:row``), does (``ValueError``). While the database fails, each repeat
+    tries again, since a row that is not stored reopens its window.
     """
     from specivo.services.security_audit_service import _VALID_EVENTS, current_request_info
 
     if str(event_type) not in _VALID_EVENTS:
         raise ValueError(f"Unknown audit event type: {event_type!r}. Use AuditEvent enum.")
+    if key.endswith(_SUFFIXES):
+        raise ValueError(f"Audit throttle key {key!r} ends like a key's own state ({', '.join(_SUFFIXES)})")
     event = {"event_type": str(event_type), "details": {}, **current_request_info(), **fields}
-    if _hold(key, event):
+    if _hold(key, event, policy):
         return
-    admission = await admit(key, event)
+    admission = await admit(key, event, policy=policy)
     if admission is None:
         return
     try:
@@ -360,14 +417,41 @@ async def write(session: AsyncSession, key: str, event_type: AuditEvent, **field
         await restore(admission)
 
 
-def _hold(key: str, event: dict[str, Any]) -> bool:
+async def write_per_address(
+    session: AsyncSession, event_type: AuditEvent, name: str, *, details: dict[str, Any], **fields: Any
+) -> None:
+    """:func:`write` an event throttled per client address and *name*: key ``<event_type>:<address>:<name>``.
+
+    For events anyone can repeat without an account, such as a refused
+    credential: one row a minute per address and *name*. *fields* are the
+    other columns, as for :func:`write`. The address is the ``ip_address``
+    given in *fields*, else the bound audit context's, grouped by :func:`~specivo.core.client_ip.rate_limit_subject`
+    (an IPv6 /64 is one key, so a host cannot rotate through its addresses;
+    the distinct addresses of a /64 are counted). Summary rows keep
+    ``ip_address``. *details* must be the same for every event of a key:
+    whatever varies goes into *name*, or is left out.
+    """
+    from specivo.services.security_audit_service import current_request_info
+
+    ip = fields.get("ip_address", current_request_info()["ip_address"])
+    subject = rate_limit_subject(ip) if ip else "-"
+    policy = Policy(
+        key_columns=("ip_address",),
+        addresses=subject != ip and ip is not None,
+        count_ttl=PER_ADDRESS_COUNT_TTL_SECONDS,
+    )
+    key = f"{event_type}:{subject}:{name}"
+    await write(session, key, event_type, policy=policy, details=details, **fields)
+
+
+def _hold(key: str, event: dict[str, Any], policy: Policy) -> bool:
     """Keep the event back on the request's audit context; False outside one."""
     from specivo.services.security_audit_service import held_throttled_events
 
     held = held_throttled_events()
     if held is None or len(held) >= MAX_HELD:
         return False
-    held.append((key, event))
+    held.append((key, event, policy))
     return True
 
 
@@ -395,6 +479,8 @@ class _Tail:
     suppressed: int
     template: dict[str, Any]
     addresses: tuple[str, ...]
+    #: How long the count had left to wait when it was taken; a count given back waits no longer.
+    count_ttl: int
 
     def summary(self) -> dict[str, Any]:
         row = _with_count(self.template, self.suppressed, self.addresses)
@@ -405,8 +491,14 @@ async def _claim_tail(redis: Any, key: str) -> _Tail | None:
     result = await redis.eval(_CLAIM_TAIL, 5, *_keys(key), key)
     if result is None:
         return None
-    suppressed, template, addresses = result
-    return _Tail(key=key, suppressed=int(suppressed), template=json.loads(template), addresses=tuple(addresses))
+    suppressed, template, addresses, ttl = result
+    return _Tail(
+        key=key,
+        suppressed=int(suppressed),
+        template=json.loads(template),
+        addresses=tuple(addresses),
+        count_ttl=min(max(int(ttl), 1), COUNT_TTL_SECONDS),
+    )
 
 
 async def _due(redis: Any) -> list[str]:
@@ -458,7 +550,7 @@ async def sweep(session: AsyncSession) -> int:
         if tail is None:
             continue
         if not await _store(session, tail.summary()):
-            await _give_back(key, "", tail.suppressed, json.dumps(tail.template), tail.addresses)
+            await _give_back(key, "", tail.suppressed, json.dumps(tail.template), tail.addresses, tail.count_ttl)
             break
         written += 1
     return written

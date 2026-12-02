@@ -1030,13 +1030,22 @@ logged and never fails the request. An endpoint that audits itself once per batc
 - `access_granted` (the enum value stays so old rows read). `access_denied` is written, only where the
   caller passes `request`; anonymous paths pass none.
 - `auth_failure` for a request without credentials, or for an expired token on the cookie path. A presented
-  credential that is refused (a bad bearer token, an invalid, inactive or expired API key) is written, at
-  most once a minute per client address and reason (Redis `SET NX EX 60`; written anyway when Redis is down).
-  MCP refusals (a malformed token, or a key refused when a session opens or a tool runs) are written the same
-  way with `source: mcp`, throttled apart from REST, in their own session because the tool's rolls back.
+  credential that is refused (a bad bearer token, an invalid, inactive or expired API key) is written through
+  `specivo.core.security.audit_refused_credential`, on the shared throttle below
+  (`audit_throttle.write_per_address`): one row a minute per client address (an IPv6 /64 is one address) and
+  reason, key `auth_failure:<address>:<reason>`. The next row carries `suppressed`; when the address stops, the
+  sweep writes a `summary: true` row that keeps `ip_address` (the key's address; for a /64 its last one, and
+  `ips` lists the /64's distinct addresses). No address set is kept for an IPv4 key, since the key holds the
+  address, and a count waits at most an hour. MCP refusals (a malformed token, or a key refused when a session
+  opens or a tool runs) are throttled apart with `source: mcp` (`auth_failure:<address>:mcp:<reason>`), refused
+  realtime tickets with `source: realtime`. In a request the row is held and written after the response;
+  elsewhere in a session of its own, because the caller's rolls back. Without Valkey every refusal is written.
+  Hermes deliveries with an unknown receiver token (`hermes_event_rejected`, `reason: unknown_receiver`) use
+  the same per-address throttle. A per-address key's `details` are the same for every event of the key:
+  whatever varies goes into the key or is left out.
 - `on_behalf_of_refused` repeats (`specivo.services.audit_throttle`): one row a minute per actor, API key,
   reason, project and permission. The rest are counted in Valkey with their distinct client addresses (at most
-  10, never part of the key) and written as `suppressed` and `ips` (`ips_omitted` past the cap) on the key's next
+  10, not part of this key) and written as `suppressed` and `ips` (`ips_omitted` past the cap) on the key's next
   row, or, when the key stops, as a `summary: true` row without request columns by the `sweep-audit-throttle`
   beat task once the window has closed (it finds the keys in a sorted set scored by window end, never by
   scanning). Whichever comes first takes the count atomically, so it is written once (only a Valkey answer

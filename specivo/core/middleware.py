@@ -16,11 +16,14 @@ import re
 import secrets
 import time
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from specivo.core.client_ip import client_ip_from_scope
+
+if TYPE_CHECKING:
+    from specivo.services.audit_throttle import HeldEvent
 
 logger = logging.getLogger(__name__)
 
@@ -728,7 +731,7 @@ class AuditBatchMiddleware:
             raise
         await self._finish(scope, buffer, release_audit_context(token))
 
-    async def _finish(self, scope: Scope, buffer: list[dict], held: list[tuple[str, dict]]) -> None:
+    async def _finish(self, scope: Scope, buffer: list[dict], held: list[HeldEvent]) -> None:
         """Decide the held throttled events (``specivo.services.audit_throttle``), then write the buffer.
 
         When the write fails, the throttle gets back the counts the admitted events carried.
