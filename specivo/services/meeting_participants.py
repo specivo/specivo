@@ -89,7 +89,12 @@ async def _usable_users(session: AsyncSession, actor: User, ids: set[int]) -> se
 
 
 async def _viewers(session: AsyncSession, actor: User) -> list[User]:
-    """The actor, and the person an agent acts for: both must be able to list the people named."""
+    """The actor, and the person an agent acts for: both must be able to list the people named.
+
+    For external participants the actor's own check already includes the
+    person (``meeting_visibility``, rule 5); the person stays in the list for
+    users, whose visibility rule (``visible_users_clause``) knows no person.
+    """
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return [actor]

@@ -231,6 +231,8 @@ async def _sees(client: AsyncClient, w: World, who: str, number: int) -> tuple[i
         ("issues_only", 404, 404, -1),
         ("outsider", 404, 404, -1),
         ("scoped", 404, 404, -1),
+        # A participant service account working for the member: bound by the member.
+        ("agent", 404, 200, 1),
     ],
 )
 async def test_restricted_meeting_matrix(
@@ -340,21 +342,20 @@ async def test_agent_cannot_change_a_meeting_its_person_cannot_open(
 ) -> None:
     restricted = await _restricted(client, world)
     url = f"{world.base}{restricted['number']}/"
-    # The agent itself is a participant and an editor, so it can read the meeting ...
+    # The agent itself is a participant and an editor, but it works for a member who may not
+    # open the meeting: the meeting does not exist for it, for reads and writes alike.
     read = await call(client, world, "agent", "GET", url)
-    assert read.status_code == 200
-    # ... but it works for a member who may not open it, nor manage meetings.
+    assert read.status_code == 404 and SECRET not in read.text
     for method, path, body in (
         ("PATCH", url, {"lock_version": restricted["lock_version"], "title": "Renamed"}),
         ("PUT", f"{url}participants/", {"participants": []}),
+        ("DELETE", url, None),
     ):
         resp = await call(client, world, "agent", method, path, json=body)
-        assert resp.status_code == 403, (method, resp.text)
-        assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+        assert resp.status_code == 404, (method, resp.text)
         assert SECRET not in resp.text
-    # Deleting needs delete_meetings, which the account itself lacks: refused before the person is asked.
-    resp = await call(client, world, "agent", "DELETE", url)
-    assert resp.status_code == 403 and SECRET not in resp.text
+    assert (await call(client, world, "participant", "GET", url)).json()["title"] == SECRET
+    # Creating needs manage_meetings, which the member lacks.
     resp = await call(client, world, "agent", "POST", world.base, json={"title": OPEN, "starts_at": "2026-12-03"})
     assert resp.status_code == 403
     assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
@@ -371,7 +372,7 @@ async def test_agent_cannot_change_a_meeting_its_person_cannot_open(
 async def test_agent_participant_cannot_act_for_a_manager_who_may_not_open_the_meeting(
     client: AsyncClient, world: World
 ) -> None:
-    """The person holds every meetings permission but is no participant: only the meeting check refuses."""
+    """The person holds every meetings permission but is no participant: the meeting does not exist for the agent."""
     restricted = await create_meeting(
         client,
         world,
@@ -380,7 +381,8 @@ async def test_agent_participant_cannot_act_for_a_manager_who_may_not_open_the_m
         participants=[{"user_id": world.user("agent_for_deleter").id}],
     )
     url = f"{world.base}{restricted['number']}/"
-    assert (await call(client, world, "agent_for_deleter", "GET", url)).status_code == 200
+    read = await call(client, world, "agent_for_deleter", "GET", url)
+    assert read.status_code == 404 and SECRET not in read.text
     issue_key = await _issue_for_links(client, world)
     for method, path, body in (
         ("PATCH", url, {"lock_version": restricted["lock_version"], "title": "Renamed"}),
@@ -389,9 +391,9 @@ async def test_agent_participant_cannot_act_for_a_manager_who_may_not_open_the_m
         ("DELETE", url, None),
     ):
         resp = await call(client, world, "agent_for_deleter", method, path, json=body)
-        assert resp.status_code == 403, (method, resp.text)
-        assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+        assert resp.status_code == 404, (method, resp.text)
         assert SECRET not in resp.text
+    assert (await call(client, world, "author", "GET", url)).json()["title"] == SECRET
     # The same account may change a meeting its person can open.
     open_meeting = await create_meeting(client, world, participants=[{"user_id": world.user("deleter").id}])
     resp = await call(
@@ -776,16 +778,16 @@ async def test_an_agent_cannot_name_by_id_a_guest_its_person_cannot_see(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     hidden = await _hidden_guest(client, world, db_session, "Hidden Adviser")
-    # The account itself can see the guest (it is in that meeting); the deleter it works for cannot.
-    assert (
-        await call(
-            client,
-            world,
-            "agent_for_deleter",
-            "GET",
-            f"/api/v1/projects/{world.project.key}/external-participants/{hidden.id}/",
-        )
-    ).status_code == 200
+    # The account itself is in that meeting, but the deleter it works for cannot open it: the
+    # guest is hidden from the account too, as the meeting is.
+    detail = await call(
+        client,
+        world,
+        "agent_for_deleter",
+        "GET",
+        f"/api/v1/projects/{world.project.key}/external-participants/{hidden.id}/",
+    )
+    assert detail.status_code == 404 and "Hidden Adviser" not in detail.text
 
     async def attempt(external_id: int) -> tuple[int, dict]:
         resp = await call(
