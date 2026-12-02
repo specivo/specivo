@@ -7,7 +7,7 @@ GitHub Actions workflows:
 |---|---|---|---|
 | `trivy.yml`, job `repository` | push to `main`, pull requests, weekly, manual | `uv.lock` (vulnerabilities; `frontend/package-lock.json` holds only build-time dev dependencies, which Trivy skips), the Dockerfile (misconfigurations), the committed tree (secrets) | No. Results go to the Security tab (code scanning, category `trivy-fs`) |
 | `trivy.yml`, job `published-image` | weekly, manual | `specivo/specivo:latest` from Docker Hub | No. Category `trivy-image-latest` |
-| `release.yml`, job `scan-image` | release tag | a local linux/amd64 build of the release image, not pushed (built with `no-cache`) | **Yes.** Nothing is pushed to Docker Hub or GHCR until it passes |
+| `release.yml`, job `scan-image` | release tag | the linux/amd64 image inside the OCI layout that `build-layout` built, the same bytes `push-by-digest` then pushes (built with `no-cache`) | **Yes.** Nothing is pushed to Docker Hub or GHCR until it passes |
 | `release.yml`, job `rescan-digest` | release tag | the bytes that were pushed, by digest (`docker.io/specivo/specivo@<digest>`), same settings | **Yes.** Nothing is signed or tagged until it passes |
 
 The release gate fails on HIGH or CRITICAL vulnerabilities **that have a fixed
@@ -63,7 +63,7 @@ The `scan-image` job's log prints a table of the findings, and its
    an expiry, and don't widen the gate (`--severity`, `--exit-code`) to get a
    release out.
 
-A failing gate stops `build-and-push` and everything after it: nothing is pushed.
+A failing gate stops `push-by-digest` and everything after it: nothing is pushed.
 A failing `rescan-digest` happens after the push. It stops the signatures and
 the tags, so the digest is never tagged. What remains is an untagged digest in
 Docker Hub and GHCR, reachable only by its digest. Once the fix is on the
@@ -76,28 +76,34 @@ Since 0.18.0; earlier releases have no SBOM, no SBOM attestation and no
 signatures (only BuildKit's default minimal provenance), and the user docs say
 so. `release.yml` runs these jobs in order. A tag that is not a release
 version (`vX.Y.Z` with an optional `-suffix`) fails the first step of
-`scan-image`, so nothing is built or pushed for it.
+`build-layout`, so nothing is built or pushed for it.
 
 | Job | What | Permissions |
 |---|---|---|
-| `build-and-push` | Runs after the gate. Builds both platforms with `no-cache` and pushes by digest only (no tag) to Docker Hub and GHCR, with the same index digest. `sbom: true` and `provenance: mode=max` put the attestations on the index. Outputs the digest | `packages: write` |
+| `build-layout` | Builds both platforms once with `no-cache` into an OCI layout (a directory, not pushed), with `sbom: true` and `provenance: mode=max`. Records the layout's index digest as the job output and uploads the layout as an artifact | `contents: read` |
+| `scan-image` | Runs the gate on the linux/amd64 image in that layout. A copy of the layout that lists only that manifest is what Trivy reads, because Trivy 0.75 ignores `--platform` for layouts. Checks the layout's index digest first | `contents: read` |
+| `push-by-digest` | Runs after the gate passes. Copies the same layout to Docker Hub and GHCR with `docker buildx imagetools create --tag <repo>@<digest>`, so no tag is set. Then reads back what each registry serves and checks that the bytes hash to the digest, both platforms and both attestations are present, and the scanned amd64 manifest is in the index | `packages: write` |
 | `rescan-digest` | Trivy scans the pushed digest (`docker.io/specivo/specivo@<digest>`, linux/amd64) with the gate's settings. Nothing is signed or tagged unless it passes | `contents: read` |
 | `sbom` | Trivy writes `specivo-<version>.cdx.json` (CycloneDX, `--scanners license`, so no vulnerability data) from the same digest. Outputs the file's SHA-256 | `contents: read` |
 | `sign` | Checks the SBOM against the SHA-256 that `sbom` output. cosign keyless: signs both image digests and the SBOM file, verifies them against the release identity and this commit, builds the offline bundle from the signed digest, then signs and verifies the bundle tarball | `id-token: write` (this job only) |
 | `publish-tags` | After the signatures: `docker buildx imagetools create` tags the signed digest on both registries. A final release gets `X.Y.Z`, `X.Y` and `latest`; a pre-release gets only `X.Y.Z-suffix`. Each tag is resolved and must equal the signed digest | `packages: write` |
 | `create-release` | Verifies the signatures of both image digests and of the three files against the release identity and this commit, then publishes the files that `sign` produced. Runs after `publish-tags` | `contents: write`, `packages: read` |
 
-The digest is one job output, `build-and-push`'s `digest`, and every later job
+The digest is one job output, `build-layout`'s `digest`, and every later job
 reads it from there. The gate, the rescan, the SBOM, the signatures and the tags
 therefore refer to the same value.
 
 The gate and the rescan scan the linux/amd64 image only. The arm64 manifest of
 the index is not scanned here; it comes from the same Dockerfile and lockfile.
 
-Limitation: the gate scans a local build, the rescan scans the pushed digest,
-and both are built from the same commit with `no-cache`. They are not checked
-to be the same bytes. The rescan and the digest checks cover the published
-bytes; a gate-to-push byte check is recorded as a follow-up.
+The gate and the push use one build. The layout is built once, the gate scans
+it, and only then is that same layout pushed by digest. `push-by-digest` checks
+that each registry serves the layout's index digest, so the scanned bytes are
+the pushed bytes. The rescan then checks the published digest again. Limit: the
+layout is passed between jobs as a workflow artifact. `scan-image` and
+`push-by-digest` hash every blob against its file name before they use the
+layout, and the pushed index must hash to the digest, so the artifact is trusted
+only as far as those hashes.
 
 The SBOM and its signature are also inside the offline bundle under `sbom/`.
 The bundle is built after the SBOM is signed, so it can't contain its own

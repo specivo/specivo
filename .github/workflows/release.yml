@@ -33,20 +33,22 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
-  # Gate: build the image for linux/amd64 into the local Docker daemon, without
-  # pushing it, and fail on HIGH or CRITICAL vulnerabilities that have a fixed
-  # version. Nothing is pushed to a registry unless this passes. The arm64
-  # image is built from the same Dockerfile and lockfile, so its packages and
-  # versions are the same. See docs/development/security-scanning.md.
-  scan-image:
+  # Build the release image once, for linux/amd64 and linux/arm64, into an OCI
+  # image layout: a directory of blobs, not a registry push. The layout keeps
+  # the SBOM and provenance attestations, and it is the only copy of the image
+  # that later jobs use: the gate scans it, push-by-digest sends it to both
+  # registries, and the digest checks compare against the digest recorded here.
+  # No build cache is read or written.
+  build-layout:
+    needs: [ci]
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      SCAN_IMAGE: specivo-release-scan:${{ github.sha }}
+    outputs:
+      digest: ${{ steps.layout.outputs.digest }}
     steps:
       # Refuse tags that the signing identity cannot match (for example v1.2,
-      # v01.2.3 or a stray tag). Nothing is pushed for such a tag.
+      # v01.2.3 or a stray tag). Nothing is built for such a tag.
       - name: Check the tag is a release version
         env:
           TAG: ${{ github.ref_name }}
@@ -62,24 +64,119 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # No build cache: a release build must not reuse layers that an earlier
-      # run (for example on main) wrote.
-      - name: Build image for scanning (amd64, not pushed)
+      # Labels only: the tags are added by publish-tags, after the signatures
+      # have been verified.
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        with:
+          images: |
+            specivo/specivo
+            ghcr.io/specivo/specivo
+
+      # Written to a directory in the workspace, not pushed. mode=max provenance
+      # records the build's inputs (no secrets are passed as build args or
+      # secrets; see the Dockerfile).
+      - name: Build both platforms into an OCI layout (not pushed)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
-          push: false
-          load: true
-          tags: ${{ env.SCAN_IMAGE }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64,linux/arm64
+          outputs: type=oci,tar=false,dest=${{ github.workspace }}/oci-layout
           no-cache: true
+          sbom: true
+          provenance: mode=max
+
+      # The digest of the layout's index. It is checked against the index blob,
+      # so the value names exactly the bytes in the layout.
+      - name: Record the layout's index digest
+        id: layout
+        env:
+          LAYOUT: ${{ github.workspace }}/oci-layout
+        run: |
+          test "$(jq -e '.manifests | length' "$LAYOUT/index.json")" = "1"
+          DIGEST=$(jq -r '.manifests[0].digest' "$LAYOUT/index.json")
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Not a sha256 digest: $DIGEST" >&2
+            exit 1
+          fi
+          HEX=${DIGEST#sha256:}
+          test "$(sha256sum "$LAYOUT/blobs/sha256/$HEX" | cut -d' ' -f1)" = "$HEX"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "Layout index digest: $DIGEST"
+
+      - name: Upload the layout
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-layout
+          path: ${{ github.workspace }}/oci-layout
+          if-no-files-found: error
+          retention-days: 1
+
+  # Gate: scan the linux/amd64 image inside the layout that build-layout made,
+  # and fail on HIGH or CRITICAL vulnerabilities that have a fixed version.
+  # Nothing is pushed unless this passes. The layout is the one that
+  # push-by-digest sends: both jobs check its index digest. The arm64 image is in
+  # the same layout but is not scanned separately (see
+  # docs/development/security-scanning.md).
+  scan-image:
+    needs: [build-layout]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      # The digest of the linux/amd64 manifest that the gate scanned. The push
+      # job checks that the pushed index contains this manifest.
+      amd64: ${{ steps.scan-prep.outputs.amd64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oci-layout
+          path: ${{ github.workspace }}/oci-layout
+
+      - name: Check the layout is the one build-layout recorded
+        env:
+          DIGEST: ${{ needs.build-layout.outputs.digest }}
+          LAYOUT: ${{ github.workspace }}/oci-layout
+        run: |
+          test "$(jq -r '.manifests[0].digest' "$LAYOUT/index.json")" = "$DIGEST"
+          # Every blob, not only the index: Trivy reads the manifest, config and
+          # layer files by name and does not hash them.
+          for F in "$LAYOUT"/blobs/sha256/*; do
+            test "$(sha256sum "$F" | cut -d' ' -f1)" = "$(basename "$F")"
+          done
+
+      # Trivy 0.75 (the version tested locally) reads an OCI layout directory,
+      # but it scans the first manifest in the index and ignores --platform for
+      # layouts. So the gate gets a copy of the layout whose index lists only
+      # the linux/amd64 manifest. The blobs are the same files, so the manifest
+      # digest is the one in the pushed index.
+      - name: Prepare a linux/amd64 scan layout
+        id: scan-prep
+        env:
+          LAYOUT: ${{ github.workspace }}/oci-layout
+          SCAN: ${{ runner.temp }}/scan-amd64
+        run: |
+          rm -rf "$SCAN"
+          mkdir -p "$SCAN"
+          cp -r "$LAYOUT/blobs" "$LAYOUT/oci-layout" "$SCAN/"
+          INDEX_HEX=$(jq -r '.manifests[0].digest' "$LAYOUT/index.json" | sed 's/^sha256://')
+          AMD64=$(jq -c '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | if length == 1 then .[0] | del(.annotations) else error("expected one linux/amd64 manifest") end' "$LAYOUT/blobs/sha256/$INDEX_HEX")
+          jq -n --argjson m "$AMD64" '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: [$m]}' > "$SCAN/index.json"
+          AMD64_DIGEST=$(jq -r '.digest' <<< "$AMD64")
+          echo "amd64=$AMD64_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "Scanning $AMD64_DIGEST (linux/amd64) from the layout"
 
       - name: Write SARIF report
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: ${{ env.TRIVY_VERSION }}
           scan-type: image
-          image-ref: ${{ env.SCAN_IMAGE }}
+          input: ${{ runner.temp }}/scan-amd64
           trivy-config: trivy.yaml
           scanners: vuln
           severity: HIGH,CRITICAL
@@ -103,7 +200,7 @@ jobs:
           version: ${{ env.TRIVY_VERSION }}
           skip-setup-trivy: true
           scan-type: image
-          image-ref: ${{ env.SCAN_IMAGE }}
+          input: ${{ runner.temp }}/scan-amd64
           trivy-config: trivy.yaml
           scanners: vuln
           severity: HIGH,CRITICAL
@@ -112,22 +209,24 @@ jobs:
           exit-code: '1'
           cache: false
 
-  # Build the image once for both platforms and push it BY DIGEST ONLY to
-  # Docker Hub and GHCR: no tag is set, so nothing is reachable by tag yet.
-  # Both registries get the same index digest, and the SBOM and provenance
-  # attestations are pushed with it. The digest is the job output that every
-  # later job uses: the rescan, the SBOM, the signatures and the tags all refer
-  # to this one value.
-  build-and-push:
-    needs: [ci, scan-image]
+  # Push the layout that the gate passed, by digest, to Docker Hub and GHCR.
+  # The index goes up as it is, with its SBOM and provenance attestations, and
+  # no tag is set: nothing is reachable by tag until publish-tags, after signing.
+  # Then the job reads back what each registry serves and checks it: the bytes
+  # hash to the digest, both platforms are present, the attestations are on the
+  # index, and the amd64 manifest that was scanned is the one in it.
+  push-by-digest:
+    needs: [build-layout, scan-image]
     runs-on: ubuntu-latest
     # packages: write lets the job's own GITHUB_TOKEN push to ghcr.io; Docker
     # Hub uses its own secrets. No id-token here: signing is in its own job.
     permissions:
       contents: read
       packages: write
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
+    env:
+      IMAGE_DIGEST: ${{ needs.build-layout.outputs.digest }}
+      SCANNED_AMD64: ${{ needs.scan-image.outputs.amd64 }}
+      LAYOUT: ${{ github.workspace }}/oci-layout
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,38 +245,52 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Labels only. The tags are added by publish-tags, after the signatures
-      # have been verified.
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        id: meta
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          images: |
-            specivo/specivo
-            ghcr.io/specivo/specivo
+          name: oci-layout
+          path: ${{ github.workspace }}/oci-layout
 
-      # The name list is quoted for buildx: one build, pushed to both names
-      # without a tag. The digest output is the index digest.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        id: build
-        with:
-          context: .
-          labels: ${{ steps.meta.outputs.labels }}
-          platforms: linux/amd64,linux/arm64
-          outputs: |
-            type=image,"name=docker.io/specivo/specivo,ghcr.io/specivo/specivo",push=true,push-by-digest=true,name-canonical=true
-          no-cache: true
-          # SBOM and provenance attestations, pushed with the image. mode=max
-          # records the build's inputs (no secrets are passed as build args or
-          # secrets; see the Dockerfile).
-          sbom: true
-          provenance: mode=max
+      - name: Check the layout is still the one that was scanned
+        run: |
+          test "$(jq -r '.manifests[0].digest' "$LAYOUT/index.json")" = "$IMAGE_DIGEST"
+          HEX=${IMAGE_DIGEST#sha256:}
+          for F in "$LAYOUT"/blobs/sha256/*; do
+            test "$(sha256sum "$F" | cut -d' ' -f1)" = "$(basename "$F")"
+          done
+          jq -e --arg d "$SCANNED_AMD64" \
+            'any(.manifests[]; .digest == $d and .platform.architecture == "amd64")' \
+            "$LAYOUT/blobs/sha256/$HEX" > /dev/null
+
+      # Pushed by digest: buildx copies the index and its attestation manifests
+      # from the layout. The tag is the digest, so no tag is created.
+      - name: Push the layout by digest to Docker Hub and GHCR
+        run: |
+          for REPO in docker.io/specivo/specivo ghcr.io/specivo/specivo; do
+            docker buildx imagetools create --tag "$REPO@$IMAGE_DIGEST" \
+              "oci-layout://$LAYOUT@$IMAGE_DIGEST"
+          done
+
+      # Reads back what each registry serves. The bytes must hash to the digest
+      # (so the pushed index is the scanned one), both platforms must be listed,
+      # and the SBOM and provenance attestations must be present for both.
+      - name: Check that each registry serves the scanned digest
+        run: |
+          for REPO in docker.io/specivo/specivo ghcr.io/specivo/specivo; do
+            test "$(docker buildx imagetools inspect "$REPO@$IMAGE_DIGEST" --raw | sha256sum | cut -d' ' -f1)" = "${IMAGE_DIGEST#sha256:}"
+            docker buildx imagetools inspect "$REPO@$IMAGE_DIGEST" --raw | jq -e '
+              ([.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort) == ["amd64", "arm64"]
+              and ([.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length) == 2' > /dev/null
+            docker buildx imagetools inspect "$REPO@$IMAGE_DIGEST" --format '{{json .SBOM}}' | jq -e 'keys == ["linux/amd64", "linux/arm64"]' > /dev/null
+            docker buildx imagetools inspect "$REPO@$IMAGE_DIGEST" --format '{{json .Provenance}}' | jq -e 'keys == ["linux/amd64", "linux/arm64"]' > /dev/null
+            echo "$REPO serves $IMAGE_DIGEST with both platforms, SBOM and provenance"
+          done
 
   # Rescan the bytes that were pushed, by digest, with the same settings as the
   # gate. The gate scanned a local build; this checks what is actually
   # published. Nothing is signed or tagged unless this passes. If it fails, only
   # an untagged digest remains in the registries (see the Docs note).
   rescan-digest:
-    needs: [build-and-push]
+    needs: [build-layout, push-by-digest]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -191,7 +304,7 @@ jobs:
         with:
           version: ${{ env.TRIVY_VERSION }}
           scan-type: image
-          image-ref: docker.io/specivo/specivo@${{ needs.build-and-push.outputs.digest }}
+          image-ref: docker.io/specivo/specivo@${{ needs.build-layout.outputs.digest }}
           trivy-config: trivy.yaml
           scanners: vuln
           severity: HIGH,CRITICAL
@@ -215,7 +328,7 @@ jobs:
           version: ${{ env.TRIVY_VERSION }}
           skip-setup-trivy: true
           scan-type: image
-          image-ref: docker.io/specivo/specivo@${{ needs.build-and-push.outputs.digest }}
+          image-ref: docker.io/specivo/specivo@${{ needs.build-layout.outputs.digest }}
           trivy-config: trivy.yaml
           scanners: vuln
           severity: HIGH,CRITICAL
@@ -230,7 +343,7 @@ jobs:
   # linux/amd64 image (Debian and Python packages). The BuildKit SBOM
   # attestation on the registry is SPDX and covers both platforms.
   sbom:
-    needs: [build-and-push, rescan-digest]
+    needs: [build-layout, push-by-digest, rescan-digest]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -254,7 +367,7 @@ jobs:
         with:
           version: ${{ env.TRIVY_VERSION }}
           scan-type: image
-          image-ref: docker.io/specivo/specivo@${{ needs.build-and-push.outputs.digest }}
+          image-ref: docker.io/specivo/specivo@${{ needs.build-layout.outputs.digest }}
           trivy-config: trivy.yaml
           # Inventory only: no vulnerability data is written into the SBOM,
           # so the file does not go stale. Scan vulnerabilities with Trivy or
@@ -296,14 +409,14 @@ jobs:
   # from the signed digest and signs the bundle tarball too. Nothing is tagged
   # before all of this has passed.
   sign:
-    needs: [build-and-push, rescan-digest, sbom]
+    needs: [build-layout, push-by-digest, rescan-digest, sbom]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
       id-token: write
     env:
-      IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+      IMAGE_DIGEST: ${{ needs.build-layout.outputs.digest }}
       SBOM_SHA256: ${{ needs.sbom.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -428,13 +541,13 @@ jobs:
   # X.Y and latest. A pre-release (vX.Y.Z-suffix) gets only its exact version
   # tag, so latest and X.Y stay on the last final release.
   publish-tags:
-    needs: [build-and-push, rescan-digest, sign]
+    needs: [build-layout, push-by-digest, rescan-digest, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     env:
-      IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+      IMAGE_DIGEST: ${{ needs.build-layout.outputs.digest }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -481,13 +594,13 @@ jobs:
   # id-token, so it cannot sign: it only verifies and publishes. It runs after
   # publish-tags, so the release never names a tag that does not exist yet.
   create-release:
-    needs: [build-and-push, sign, publish-tags]
+    needs: [build-layout, sign, publish-tags]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: read
     env:
-      IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+      IMAGE_DIGEST: ${{ needs.build-layout.outputs.digest }}
     steps:
       - name: Extract version
         id: version
