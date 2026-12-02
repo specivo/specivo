@@ -243,4 +243,5 @@ async def test_link_graph_reads_do_not_depend_on_the_query_plan(db_session, worl
         await db_session.execute(text(f"SET LOCAL {setting} = off"))
         for name, user in (("insider", made["insider"]), ("reader", world.reader), ("admin", world.admin)):
             assert await _reads(db_session, user, world, made) == recorded[name], f"{setting} off, read as {name}"
-        await db_session.execute(text(f"RESET {setting}"))
+        assert (await db_session.execute(text(f"SHOW {setting}"))).scalar() == "off", setting
+        await db_session.execute(text(f"SET LOCAL {setting} = DEFAULT"))

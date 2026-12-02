@@ -186,7 +186,9 @@ async def item_hub_edges(
     edges: list[_RawEdge] = []
     if KIND_TAGGED in kinds:
         column = TagLink.issue_id if node[0] == "issue" else TagLink.wiki_page_id
-        tag_ids = (await session.execute(select(TagLink.tag_id).where(column == node[1]))).scalars()
+        tag_ids = (
+            await session.execute(select(TagLink.tag_id).where(column == node[1]).order_by(TagLink.tag_id))
+        ).scalars()
         edges.extend(_hub_edge(node, (NODE_TAG, tag_id), KIND_TAGGED) for tag_id in tag_ids)
     if node[0] == "issue" and kinds & (HUB_KINDS - {KIND_MENTIONS} | {"commit"}):
         edges.extend(await _issue_field_edges(session, node, kinds, set(linked_commits)))
@@ -263,7 +265,7 @@ async def hub_edges_of(
             await session.execute(
                 select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id)
                 .where(or_(*conditions))
-                .order_by(TagLink.tag_id)
+                .order_by(TagLink.tag_id, TagLink.id)
                 .limit(limit)
             )
         ).all()

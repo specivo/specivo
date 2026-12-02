@@ -829,7 +829,10 @@ class EntityLinkService:
             room = count - len(nodes)
             taken = set(nodes)
             recent_issues = await session.execute(
-                select(Issue.id).where(Issue.id.in_(issue_ids)).order_by(Issue.updated_at.desc()).limit(room)
+                select(Issue.id)
+                .where(Issue.id.in_(issue_ids))
+                .order_by(Issue.updated_at.desc(), Issue.id.desc())
+                .limit(room)
             )
             recent_pages = await session.execute(
                 select(WikiPage.id).where(WikiPage.id.in_(page_ids)).order_by(WikiPage.id.desc()).limit(room)
