@@ -14,6 +14,7 @@ from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.services.issue_service import IssueService
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -466,12 +467,16 @@ class TestMetadataGet:
         await _metadata(db_session, admin, issue.display_key, "k", "set", "v")
         await db_session.flush()
 
-        before = (await db_session.execute(select(func.count()).select_from(SecurityAuditLog))).scalar_one()
+        before = (
+            await db_session.execute(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog)))
+        ).scalar_one()
 
         await _metadata(db_session, admin, issue.display_key, "k", "get")
         await db_session.flush()
 
-        after = (await db_session.execute(select(func.count()).select_from(SecurityAuditLog))).scalar_one()
+        after = (
+            await db_session.execute(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog)))
+        ).scalar_one()
         assert after == before
 
 

@@ -34,6 +34,7 @@ from specivo.services.exchange_rate_service import (
     ExchangeRateService,
 )
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import AdminUserFactory, UserFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -104,7 +105,9 @@ async def _post_form(client: AsyncClient, user: User, url: str, data: dict[str, 
 
 async def _audit_rows(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     result = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event)
+        .order_by(SecurityAuditLog.id)
     )
     return list(result.scalars().all())
 

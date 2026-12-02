@@ -28,6 +28,7 @@ from specivo.services.auth_service import AuthService, _hash_token
 from specivo.services.email_change_service import can_receive_mail
 from specivo.services.repository_hooks import get_git_user
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, ServiceAccountFactory, UserFactory
 
 pytestmark = pytest.mark.integration
@@ -49,7 +50,9 @@ async def _agent(db: AsyncSession, login: str, email: str = PLACEHOLDER) -> User
 
 async def _email_events(db: AsyncSession) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == AuditEvent.EMAIL_CHANGED.value)
+        only_own_audit_rows(select(SecurityAuditLog)).where(
+            SecurityAuditLog.event_type == AuditEvent.EMAIL_CHANGED.value
+        )
     )
     return list(rows.scalars().all())
 

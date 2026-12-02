@@ -24,6 +24,7 @@ from specivo.mcp.server import mcp
 from specivo.mcp.tools import _log_tool
 from specivo.models.agent_session import AgentSession
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.test_mcp_transport import mcp_key  # noqa: F401
 
 pytestmark = [
@@ -38,7 +39,7 @@ async def _audit_rows(db_engine, tool: str) -> int:
     async with db_engine.connect() as conn:
         return int(
             await conn.scalar(
-                select(func.count())
+                only_own_audit_rows(select(func.count()))
                 .select_from(SecurityAuditLog)
                 .where(SecurityAuditLog.details["tool"].astext == tool)
             )

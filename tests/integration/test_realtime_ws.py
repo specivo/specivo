@@ -35,7 +35,7 @@ from specivo.realtime.publisher import publish_now
 from specivo.realtime.tickets import TICKET_KEY_PREFIX, ticket_key
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.project_service import Principal, ProjectService
-from specivo.testing.conftest_base import _test_app
+from specivo.testing.conftest_base import _test_app, only_own_audit_rows
 from specivo.testing.ws import TestWebSocket, WebSocketClosed, WebSocketRejected, realtime_runtime, ws_connect
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -351,7 +351,11 @@ class TestAuthentication:
             await ws.send_json(auth_message("not-a-ticket"))
             assert await ws.wait_closed() == 4401
         rows = (
-            (await db_session.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "auth_failure")))
+            (
+                await db_session.execute(
+                    only_own_audit_rows(select(SecurityAuditLog)).where(SecurityAuditLog.event_type == "auth_failure")
+                )
+            )
             .scalars()
             .all()
         )

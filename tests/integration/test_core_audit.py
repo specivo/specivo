@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import TEST_PASSWORD, UserFactory
 
 pytestmark = pytest.mark.integration
@@ -47,7 +48,7 @@ async def _login(client: AsyncClient, login: str, password: str):
 async def _get_audit_events(db: AsyncSession, event_type: str) -> list[SecurityAuditLog]:
     """Fetch audit events by type. Uses a fresh query to see committed data."""
     result = await db.execute(
-        select(SecurityAuditLog)
+        only_own_audit_rows(select(SecurityAuditLog))
         .where(SecurityAuditLog.event_type == event_type)
         .order_by(SecurityAuditLog.created_at.desc())
     )

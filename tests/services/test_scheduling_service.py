@@ -41,6 +41,7 @@ from specivo.services.scheduling_service import (
     SchedulingService,
 )
 from specivo.services.watcher_service import WatcherService
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant
 
@@ -215,7 +216,9 @@ class TestPlanAndApply:
         audit = (
             (
                 await db_session.execute(
-                    select(SecurityAuditLog).where(SecurityAuditLog.event_type == "schedule_applied")
+                    only_own_audit_rows(select(SecurityAuditLog)).where(
+                        SecurityAuditLog.event_type == "schedule_applied"
+                    )
                 )
             )
             .scalars()
@@ -500,7 +503,9 @@ class TestOnBehalfOf:
         (audit,) = (
             (
                 await db_session.execute(
-                    select(SecurityAuditLog).where(SecurityAuditLog.event_type == "schedule_applied")
+                    only_own_audit_rows(select(SecurityAuditLog)).where(
+                        SecurityAuditLog.event_type == "schedule_applied"
+                    )
                 )
             )
             .scalars()
@@ -569,7 +574,9 @@ class TestOnBehalfOf:
         (audit,) = (
             (
                 await db_session.execute(
-                    select(SecurityAuditLog).where(SecurityAuditLog.event_type == "schedule_applied")
+                    only_own_audit_rows(select(SecurityAuditLog)).where(
+                        SecurityAuditLog.event_type == "schedule_applied"
+                    )
                 )
             )
             .scalars()

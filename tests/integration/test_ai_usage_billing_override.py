@@ -27,6 +27,7 @@ from specivo.models.user import User
 from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
 from specivo.services.ai_usage_service import BILLING_OVERRIDE, AiUsageService, BillingOverride
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.test_ai_usage_api import World, build_world
 from tests.integration.test_ai_usage_web import _get, _post
 
@@ -124,7 +125,9 @@ async def _patch(client: AsyncClient, w: World, who: str, entry_id: int, body: d
 
 async def _events(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event.value)
+        .order_by(SecurityAuditLog.id)
     )
     return list(rows.scalars().all())
 

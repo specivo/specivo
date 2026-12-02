@@ -17,6 +17,7 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
@@ -43,14 +44,16 @@ def _clear_mcp_key() -> None:
 
 async def _get_mcp_audit_events(db: AsyncSession) -> list[SecurityAuditLog]:
     """Get all audit events with source=mcp in details."""
-    result = await db.execute(select(SecurityAuditLog).order_by(SecurityAuditLog.created_at.desc()))
+    result = await db.execute(
+        only_own_audit_rows(select(SecurityAuditLog)).order_by(SecurityAuditLog.created_at.desc())
+    )
     all_events = result.scalars().all()
     return [e for e in all_events if e.details.get("source") == "mcp"]
 
 
 async def _get_audit_events_by_type(db: AsyncSession, event_type: str) -> list[SecurityAuditLog]:
     result = await db.execute(
-        select(SecurityAuditLog)
+        only_own_audit_rows(select(SecurityAuditLog))
         .where(SecurityAuditLog.event_type == event_type)
         .order_by(SecurityAuditLog.created_at.desc())
     )

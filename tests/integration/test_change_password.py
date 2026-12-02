@@ -27,6 +27,7 @@ from specivo.models.auth import RefreshToken
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import TEST_PASSWORD, UserFactory
 
 pytestmark = pytest.mark.integration
@@ -74,7 +75,7 @@ async def _change_password(
 
 async def _audit_events(db: AsyncSession, event_type: str) -> list[SecurityAuditLog]:
     result = await db.execute(
-        select(SecurityAuditLog)
+        only_own_audit_rows(select(SecurityAuditLog))
         .where(SecurityAuditLog.event_type == event_type)
         .order_by(SecurityAuditLog.created_at.desc())
     )

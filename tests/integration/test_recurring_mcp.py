@@ -26,6 +26,7 @@ from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -347,7 +348,7 @@ class TestRecurringPatternAudit:
         assert after == before + 1
 
         result = await db_session.execute(
-            select(SecurityAuditLog)
+            only_own_audit_rows(select(SecurityAuditLog))
             .where(SecurityAuditLog.event_type == "recurring_pattern_created")
             .order_by(SecurityAuditLog.id.desc())
         )

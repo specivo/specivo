@@ -19,6 +19,7 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import Select
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -88,6 +89,34 @@ _test_app = _create_test_app()
 # ---------------------------------------------------------------------------
 
 
+_active_audit_rows: _AuditRowTracker | None = None
+
+
+def own_audit_row_ids() -> list[int]:
+    """Ids of the audit rows the running test has inserted so far.
+
+    Rows of other xdist workers, and rows an earlier or killed run left in the table, are not in it.
+    Only rows inserted through the ORM are seen (every production write path is); a Core or bulk
+    insert is not. Raises outside a test that uses ``db_engine`` (``db_session`` and the clients do).
+    """
+    if _active_audit_rows is None:
+        raise RuntimeError("own audit rows are only tracked in a test that uses the db_engine fixture")
+    return list(_active_audit_rows.ids)
+
+
+def only_own_audit_rows[T: Select](stmt: T) -> T:
+    """Restrict a ``select`` on ``SecurityAuditLog`` to the rows the running test inserted.
+
+    Use it for every audit read that is not already pinned to something the test made up (its own
+    user, project or resource). A read of *all* rows of an event type, or a before/after count of the
+    table, sees the rows other workers write at the same time. The id list is taken when the
+    statement is built, so flush a row the test just added before building the query.
+    """
+    from specivo.models.security_audit import SecurityAuditLog
+
+    return stmt.where(SecurityAuditLog.id.in_(own_audit_row_ids()))
+
+
 class _AuditRowTracker:
     """Record the id of every security audit row a test inserts, so it can delete exactly those.
 
@@ -99,9 +128,11 @@ class _AuditRowTracker:
     def __init__(self) -> None:
         from specivo.models.security_audit import SecurityAuditLog
 
+        global _active_audit_rows
         self._model = SecurityAuditLog
         self.ids: list[int] = []
         sa_event.listen(self._model, "after_insert", self._record)
+        _active_audit_rows = self
 
     def _record(self, _mapper, _connection, target) -> None:
         self.ids.append(target.id)
@@ -110,7 +141,10 @@ class _AuditRowTracker:
         """Detach the listener and delete the recorded rows (and nothing else)."""
         from sqlalchemy import text as _text
 
+        global _active_audit_rows
         sa_event.remove(self._model, "after_insert", self._record)
+        if _active_audit_rows is self:
+            _active_audit_rows = None
         if not self.ids:
             return
         try:

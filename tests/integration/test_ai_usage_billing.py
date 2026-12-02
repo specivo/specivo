@@ -37,6 +37,7 @@ from specivo.services.ai_usage_service import AiUsageInput, AiUsageService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
@@ -474,7 +475,7 @@ async def test_a_new_gateway_takes_the_routed_entries_and_reprices_them(
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(
+                only_own_audit_rows(select(SecurityAuditLog)).where(
                     SecurityAuditLog.event_type == AuditEvent.AI_USAGE_COSTS_RECOMPUTED.value
                 )
             )

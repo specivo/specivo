@@ -30,6 +30,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService, audit_scope, record_event
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, ServiceAccountFactory, UserFactory
 from tests.integration.test_issue_visibility_listings import World, build_world, go_live
 from tests.integration.test_mcp_transport import mcp_key  # noqa: F401
@@ -46,14 +47,15 @@ _LONG_USER_AGENT = "Agent/" + "x" * 3000
 
 
 async def _rows(db: AsyncSession, event: AuditEvent | None = None) -> list[SecurityAuditLog]:
-    stmt = select(SecurityAuditLog).order_by(SecurityAuditLog.id)
+    """The audit rows this test wrote (never rows of other workers or of an earlier run)."""
+    stmt = only_own_audit_rows(select(SecurityAuditLog)).order_by(SecurityAuditLog.id)
     if event is not None:
         stmt = stmt.where(SecurityAuditLog.event_type == event.value)
     return list((await db.execute(stmt)).scalars().all())
 
 
 async def _count(db: AsyncSession) -> int:
-    return int(await db.scalar(select(func.count()).select_from(SecurityAuditLog)) or 0)
+    return int(await db.scalar(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog))) or 0)
 
 
 async def _user(db: AsyncSession, factory: Any = UserFactory, **fields: Any) -> User:
@@ -368,7 +370,9 @@ async def test_nul_characters_do_not_break_the_audit_write(db_session: AsyncSess
 
 
 async def test_admin_can_list_audit_logs_api(admin_client: AsyncClient, db_session: AsyncSession) -> None:
-    resp = await admin_client.get("/api/v1/admin/audit-logs/", params={"event_type": "login_success"})
+    resp = await admin_client.get(
+        "/api/v1/admin/audit-logs/", params={"event_type": "login_success", "login": "admin_fixture_user"}
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["total_count"] >= 1
@@ -405,7 +409,8 @@ async def test_deleted_user_shows_as_id(admin_client: AsyncClient, db_session: A
     await db_session.commit()
 
     resp = await admin_client.get("/api/v1/admin/audit-logs/", params={"event_type": "sessions_revoked"})
-    [item] = resp.json()["items"]
+    # Other tests may have written sessions_revoked rows too: pick the one with this test's user id.
+    [item] = [i for i in resp.json()["items"] if i["user_id"] == 987654]
     assert item["user_id"] == 987654
     assert item["user_login"] is None
     assert item["project_key"] is None
@@ -428,7 +433,9 @@ async def test_audit_log_page_renders_for_admin(client: AsyncClient, db_session:
     await db_session.commit()
     token = await _token(client, admin.login)
 
-    page = await client.get("/admin/audit-log/", cookies={"access_token": token, "specivo_lang": "th"})
+    page = await client.get(
+        "/admin/audit-log/", params={"login": admin.login}, cookies={"access_token": token, "specivo_lang": "th"}
+    )
     assert page.status_code == 200, page.text
     assert 'lang="th"' in page.text
     assert "sso_logout" in page.text
@@ -629,7 +636,9 @@ async def test_mcp_tool_call_over_http_records_where_it_came_from(mcp_key, db_en
 
 async def _refused_mcp_rows(db_engine) -> list[Any]:
     async with db_engine.connect() as conn:
-        stmt = select(SecurityAuditLog.details, SecurityAuditLog.ip_address, SecurityAuditLog.user_agent).where(
+        stmt = only_own_audit_rows(
+            select(SecurityAuditLog.details, SecurityAuditLog.ip_address, SecurityAuditLog.user_agent)
+        ).where(
             SecurityAuditLog.event_type == AuditEvent.AUTH_FAILURE.value,
             SecurityAuditLog.details["source"].astext == "mcp",
         )
