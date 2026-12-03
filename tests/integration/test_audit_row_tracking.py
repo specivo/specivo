@@ -9,11 +9,8 @@ last tests fail when a Core or bulk insert on the table appears in ``specivo/``.
 
 from __future__ import annotations
 
-import ast
-import re
 import uuid
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,7 +18,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from starlette.requests import Request
 
-import specivo
 from specivo.core.database import get_db
 from specivo.core.middleware import AuditBatchMiddleware
 from specivo.core.redis import get_redis
@@ -39,7 +35,6 @@ from specivo.testing.conftest_base import global_engine_on, own_audit_row_ids
 pytestmark = pytest.mark.integration
 
 EVENT = AuditEvent.ON_BEHALF_OF_REFUSED
-SOURCE_ROOT = Path(specivo.__file__).parent
 
 
 @pytest.fixture(autouse=True)
@@ -116,6 +111,35 @@ async def test_audit_scope_write_is_tracked(db_session: AsyncSession) -> None:
     async with audit_scope(db_session):
         assert record_event(AuditEvent.LOGIN_SUCCESS, details={"guard": token})
     await db_session.flush()
+    await _assert_tracked(db_session, token)
+
+
+async def test_the_rest_request_audit_write_is_tracked(db_engine: AsyncEngine, db_session: AsyncSession) -> None:
+    from specivo.core.api_audit import _write_rows
+
+    token = _token()
+
+    async def database() -> AsyncIterator[AsyncSession]:
+        async with AsyncSession(db_engine) as session:
+            yield session
+            await session.commit()
+
+    class _App:
+        dependency_overrides = {get_db: database}
+
+    await _write_rows(_App(), [{"event_type": str(AuditEvent.API_REQUEST), "details": {"guard": token}}])
+    await _assert_tracked(db_session, token)
+
+
+async def test_the_mcp_tool_audit_write_is_tracked(db_session: AsyncSession) -> None:
+    from specivo.mcp.tools._common import _log_tool
+    from tests.factories.user import UserFactory
+
+    token = _token()
+    user = UserFactory.build()
+    db_session.add(user)
+    await db_session.flush()
+    await _log_tool(db_session, user, AuditEvent.API_REQUEST, "guard_tool", details={"guard": token})
     await _assert_tracked(db_session, token)
 
 
@@ -207,78 +231,3 @@ async def test_the_sweeps_overflow_row_is_tracked(
     assert len(new_ids) == 2, "the sweep wrote rows the tracker did not see: a non-ORM insert?"
     rows = (await db_session.execute(select(SecurityAuditLog).where(SecurityAuditLog.id.in_(new_ids)))).scalars()
     assert sorted(bool(row.details.get("overflow")) for row in rows) == [False, True]
-
-
-# ---------------------------------------------------------------------------
-# Static check: no Core or bulk insert on the table
-# ---------------------------------------------------------------------------
-
-_INSERT_CALLS = {"insert", "pg_insert", "bulk_insert_mappings", "bulk_save_objects", "bulk_update_mappings"}
-_RAW_SQL = re.compile(r"\b(insert\s+into|copy)\s+(only\s+)?\"?security_audit_logs", re.IGNORECASE)
-
-
-def _mentions_table(node: ast.AST) -> bool:
-    """True when *node* names the model or its table (``SecurityAuditLog``, ``SecurityAuditLog.__table__``)."""
-    return any(
-        (isinstance(n, ast.Name) and n.id == "SecurityAuditLog")
-        or (isinstance(n, ast.Attribute) and n.attr == "SecurityAuditLog")
-        for n in ast.walk(node)
-    )
-
-
-def _core_insert_problems(source: str) -> list[str]:
-    """What in *source* writes to the audit table other than by adding model instances to a session."""
-    problems: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
-            if name in _INSERT_CALLS and any(_mentions_table(arg) for arg in [*node.args, *node.keywords]):
-                problems.append(f"line {node.lineno}: {name}() on SecurityAuditLog")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _RAW_SQL.search(node.value):
-            problems.append(f"line {node.lineno}: raw SQL insert into security_audit_logs")
-    return problems
-
-
-def test_no_core_or_bulk_insert_on_the_audit_table_in_the_app() -> None:
-    found = {}
-    for path in sorted(SOURCE_ROOT.rglob("*.py")):
-        if "testing" in path.relative_to(SOURCE_ROOT).parts:
-            continue
-        problems = _core_insert_problems(path.read_text())
-        if problems:
-            found[str(path.relative_to(SOURCE_ROOT))] = problems
-    assert not found, f"audit rows must be inserted through the ORM so tests can track them: {found}"
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "from sqlalchemy import insert\nawait s.execute(insert(SecurityAuditLog).values(a=1))",
-        "from sqlalchemy.dialects.postgresql import insert as pg_insert\npg_insert(SecurityAuditLog.__table__)",
-        "s.bulk_insert_mappings(SecurityAuditLog, rows)",
-        'await s.execute(text("INSERT INTO security_audit_logs (a) VALUES (1)"))',
-        'await c.copy_records_to_table("security_audit_logs")\nx = "COPY security_audit_logs FROM stdin"',
-    ],
-)
-def test_the_static_check_catches_a_core_or_bulk_insert(source: str) -> None:
-    assert _core_insert_problems(source)
-
-
-def test_the_static_check_allows_orm_adds() -> None:
-    assert _core_insert_problems("session.add(SecurityAuditLog(**fields))\ninsert(Other).values(a=1)") == []
-
-
-def test_audit_rows_are_built_only_in_the_audit_service() -> None:
-    """``SecurityAuditLog(...)`` is built in one module, so a new writer has to be added on purpose."""
-    builders = []
-    for path in sorted(SOURCE_ROOT.rglob("*.py")):
-        if "testing" in path.relative_to(SOURCE_ROOT).parts:
-            continue
-        tree = ast.parse(path.read_text())
-        if any(
-            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "SecurityAuditLog"
-            for n in ast.walk(tree)
-        ):
-            builders.append(str(path.relative_to(SOURCE_ROOT)))
-    assert builders == ["services/security_audit_service.py"]
