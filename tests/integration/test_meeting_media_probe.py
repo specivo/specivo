@@ -395,6 +395,10 @@ async def test_a_recording_outside_the_recordings_directory_is_not_handed_over(
     attachment.disk_filename = attachment.disk_filename.removeprefix("meeting-media/")
     await db_session.flush()
     assert await claim(db_session, meeting.id, attachment_id, utcnow()) is None
+    # Marked failed for good, so the sweep does not keep coming back to it.
+    row = await _row(db_session, world, meeting.number)
+    assert row.media_probe_status == "failed" and row.media_probe["error"] == "outside_media_dir"
+    assert (meeting.id, attachment_id) not in await due_for_probe(db_session, utcnow() + timedelta(days=1), 1000)
 
 
 async def test_a_meeting_with_only_a_media_url_is_not_probed(
