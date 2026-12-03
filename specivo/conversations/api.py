@@ -18,6 +18,10 @@ here (:func:`register_ports`).
   replace import, the series memory of speakers.
 - **Policies** of the kinds register here.
 - **The orphan sweep** (:func:`sweep_orphans`).
+- **Partitions** of the passage tables per kind
+  (:mod:`~specivo.conversations.services.partitions`): the sibling groups
+  for the registry, create ahead, drop a past month, the health check's
+  missing months, the dashboard overview.
 """
 
 from __future__ import annotations
@@ -74,6 +78,13 @@ from specivo.conversations.services.orphan_sweep import PROJECT_GONE as FINDING_
 from specivo.conversations.services.orphan_sweep import Finding
 from specivo.conversations.services.orphan_sweep import sweep as sweep_orphans
 from specivo.conversations.services.orphan_sweep import sweep_batch as sweep_orphans_batch
+from specivo.conversations.services.partitions import FIXED_PARTITIONED_TABLES, KindPartitions, MonthUsage, kinds_in_use
+from specivo.conversations.services.partitions import MONTHS_AHEAD as PARTITION_MONTHS_AHEAD
+from specivo.conversations.services.partitions import drop_month as drop_partition_month
+from specivo.conversations.services.partitions import ensure as ensure_partitions
+from specivo.conversations.services.partitions import groups as partition_groups
+from specivo.conversations.services.partitions import missing_next_month as missing_partitions_next_month
+from specivo.conversations.services.partitions import overview as partition_overview
 from specivo.conversations.services.passage_hooks import (
     PassageLinkHooks,
     register_imported,
@@ -112,6 +123,16 @@ from specivo.conversations.services.transcript_text import (
 )
 
 __all__ = [
+    "partition_overview",
+    "missing_partitions_next_month",
+    "kinds_in_use",
+    "partition_groups",
+    "ensure_partitions",
+    "drop_partition_month",
+    "PARTITION_MONTHS_AHEAD",
+    "MonthUsage",
+    "KindPartitions",
+    "FIXED_PARTITIONED_TABLES",
     "ACCESS_MEMBERS",
     "ACCESS_PROJECT",
     "EVENT_SPEAKER_MAPPED",

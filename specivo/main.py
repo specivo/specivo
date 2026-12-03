@@ -50,6 +50,7 @@ from specivo.core.valkey_memory import recent_valkey_memory
 from specivo.hooks.router import hooks_router
 from specivo.schemas.common import HealthResponse
 from specivo.scim.router import scim_error_handler, scim_router
+from specivo.services.conversation_partitions import recent_status as recent_partition_status
 from specivo.services.scim.errors import ScimError
 from specivo.web.assets import load_asset_manifests, warn_if_bundles_missing
 from specivo.web.router import web_router
@@ -418,18 +419,26 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         (``redis_memory``: ``ok``, ``high`` past ``VALKEY_MEMORY_WARN_MB``, or
         ``unknown``), never the version or numbers. The bundled nginx serves
         this route only to internal networks.
-        Overall ``degraded`` when a part fails or the memory is high; the
-        answer is 200 either way, so the container health check does not
-        restart anything for it.
+        ``partitions``: ``missing`` when a conversation kind in use lacks next
+        month's partition (the daily task or a worker start creates it),
+        ``ok``, or ``unknown`` when the database could not be asked.
+        Overall ``degraded`` when a part fails, the memory is high or a
+        partition is missing; the answer is 200 either way, so the container
+        health check does not restart anything for it.
         """
         db_status = "ok"
         redis_status = "ok"
         memory_status = "unknown"
 
+        partitions_status = "unknown"
+
         try:
             engine = get_engine()
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
+                with suppress(Exception):  # a failed read leaves it unknown; the database itself answered
+                    async with AsyncSession(bind=conn) as session:
+                        partitions_status = await recent_partition_status(session)
         except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).error("Health check DB error: %s", exc)
             db_status = "error"
@@ -444,7 +453,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             with suppress(Exception):  # a server that refuses INFO is still up: memory unknown
                 memory_status = (await recent_valkey_memory(r, settings.valkey_memory_warn_mb)).status
 
-        healthy = db_status == "ok" and redis_status == "ok" and memory_status != "high"
+        healthy = (
+            db_status == "ok" and redis_status == "ok" and memory_status != "high" and partitions_status != "missing"
+        )
         overall = "ok" if healthy else "degraded"
 
         # Statuses only: no version, no numbers.
@@ -453,6 +464,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             database=db_status,
             redis=redis_status,
             redis_memory=memory_status,
+            partitions=partitions_status,
             version="",
         )
 

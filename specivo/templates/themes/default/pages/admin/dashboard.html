@@ -72,6 +72,47 @@
   {% endif %}
 </div>
 
+{# Conversation partitions: per kind, its months with row estimates and sizes #}
+{% if conversation_partitions %}
+<section class="sp-partitions" data-testid="admin-partitions" aria-labelledby="admin-partitions-heading">
+  <h2 id="admin-partitions-heading" class="sp-partitions__heading">{% trans %}Conversation storage{% endtrans %}</h2>
+  <p class="sp-stat-note">{% trans %}Month partitions of the conversation tables, per kind. Rows are the database's estimate, sizes include indexes.{% endtrans %}</p>
+  {% for entry in conversation_partitions %}
+  <div class="sp-partitions__kind" data-testid="admin-partitions-{{ entry.kind }}">
+    <h3 class="sp-partitions__kind-name">{{ entry.kind }}{% if not entry.in_use %} <span class="sp-stat-note">({% trans %}not in use{% endtrans %})</span>{% endif %}</h3>
+    {% if entry.missing_next_month %}
+    <p class="sp-stat-note sp-stat-note--warning" role="status" data-testid="admin-partitions-missing">{% trans %}Next month's partitions are missing. The daily partition task, or a restart of the Celery worker, creates them.{% endtrans %}</p>
+    {% endif %}
+    <div class="sp-table-scroll">
+      <table class="issue-table">
+        <thead>
+          <tr>
+            <th scope="col">{% trans %}Month{% endtrans %}</th>
+            <th scope="col">{% trans %}Rows (estimate){% endtrans %}</th>
+            <th scope="col">{% trans %}Size{% endtrans %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for usage in entry.months %}
+          <tr data-testid="admin-partitions-month">
+            <td>{{ usage.month.strftime("%Y-%m") }}</td>
+            <td>{% if usage.rows is none %}&mdash;{% else %}{{ "{:,}".format(usage.rows) }}{% endif %}</td>
+            <td>{{ usage.bytes | filesizeformat }}</td>
+          </tr>
+          {% endfor %}
+          <tr data-testid="admin-partitions-default">
+            <td>{% trans %}Other months (default){% endtrans %}</td>
+            <td>{% if entry.default.rows is none %}&mdash;{% else %}{{ "{:,}".format(entry.default.rows) }}{% endif %}</td>
+            <td>{{ entry.default.bytes | filesizeformat }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
 {# Admin sections #}
 <h2 style="font-family:var(--sp-font-display);font-size:var(--sp-font-size-lg);font-weight:600;margin-bottom:var(--sp-space-lg);">{% trans %}Administration{% endtrans %}</h2>
 

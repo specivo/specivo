@@ -7,14 +7,21 @@
   ``conversation_access_repaired`` for a meeting conversation whose access or
   members had drifted from the meeting's (repaired in the same transaction).
   Details hold ids and the finding, never text.
+- ensure_conversation_partitions: daily, and once when a worker starts:
+  for each conversation kind in use, its month partitions from the current
+  month to three ahead, and the months waiting in its default partition
+  (``specivo.services.conversation_partitions``). Audited as
+  ``conversation_partitions_created`` when it created any.
 """
 
 from __future__ import annotations
 
 import logging
 
+from celery.signals import worker_ready
+
 from specivo.core.locks import beat_lock
-from specivo.tasks import celery_app
+from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async
 
 logger = logging.getLogger(__name__)
@@ -49,3 +56,40 @@ async def _sweep_async() -> int:
     if found:
         logger.info("Conversation orphan sweep: %d findings", found)
     return found
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=300)
+def ensure_conversation_partitions(self) -> None:
+    """Create the month partitions of the conversation kinds in use; see the module docstring."""
+    try:
+        run_async(_ensure_partitions_async())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Conversation partition maintenance failed: %s", type(exc).__name__)
+        raise self.retry(exc=exc)  # noqa: B904
+
+
+async def _ensure_partitions_async() -> dict[str, list[str]]:
+    from specivo.services import acting_principal
+    from specivo.services.conversation_partitions import ensure_and_audit
+    from specivo.tasks._async import task_session
+
+    with acting_principal.autonomous():
+        async with task_session() as session:
+            created = await ensure_and_audit(session)
+            await session.commit()
+    return created
+
+
+@worker_ready.connect
+def _ensure_partitions_at_start(**_kwargs) -> None:
+    """Run the partition check once when a worker starts (the beat entry first fires a day later).
+
+    Not in the isolated media worker, which has no database.
+    """
+    if MEDIA_WORKER:
+        return
+    try:
+        run_async(_ensure_partitions_async())
+        logger.info("Conversation partitions checked at worker start")
+    except Exception as exc:  # a start-up check must not stop the worker  # noqa: BLE001
+        logger.warning("Conversation partition check at worker start failed: %s", type(exc).__name__)

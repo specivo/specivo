@@ -370,6 +370,9 @@ class AuditEvent(StrEnum):
     # The nightly conversations orphan sweep (``specivo.tasks.conversations``).
     CONVERSATION_ORPHAN_FOUND = "conversation_orphan_found"
     CONVERSATION_ACCESS_REPAIRED = "conversation_access_repaired"
+    # The daily partition task created month partitions of a conversation kind (details: ``kind``,
+    # ``created``: the partition names, ``autonomous``). Rows moved out of the default partition are logged.
+    CONVERSATION_PARTITIONS_CREATED = "conversation_partitions_created"
     # An event a receiver refused (``reason``: ``unknown_receiver``,
     # ``missing_signature``, ``invalid_signature``, ``secret_unreadable``,
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
@@ -669,6 +672,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
+            AuditEvent.CONVERSATION_PARTITIONS_CREATED,
         ],
         AuditCategory.ADMINISTRATION,
     ),
