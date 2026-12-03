@@ -40,6 +40,15 @@ someone confirmed does.
   redaction: a span wholly before the hidden range stays, one wholly after
   moves by the change in length, one that overlaps it is widened or cut to
   cover the placeholder.
+- **edit** (:meth:`PassageLinkHooks.on_edit`): a span whose exact words
+  are still in the new text moves with them (``remap_spans``: a diff of the
+  old and new text, then the quote looked for near where the diff puts it,
+  whole characters only, the redaction placeholder covered whole); a span
+  whose words changed is dropped and the link covers the whole passage,
+  ``span_dropped_at`` saying when. The same goes for links of every origin
+  and state; rule links carry no span, and the issue-key rule runs again
+  over the passage after the commit. A quote is read from the new text,
+  which holds only the placeholder where something was redacted.
 - **replace import**: refused with 409 ``transcript_has_links`` while the
   conversation holds a held link (:func:`conversation_has_links`); with
   ``force`` the passages go and their links with them
@@ -58,7 +67,7 @@ import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 
-from sqlalchemy import Update, and_, delete, exists, func, not_, or_, select, update
+from sqlalchemy import Update, and_, case, delete, exists, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -99,12 +108,16 @@ async def _length(session: AsyncSession, passage_id: uuid.UUID) -> int:
 
 
 def _clamp_spans(passage_id: uuid.UUID, length: int) -> Update:
-    """Spans of *passage_id* cut to *length*, its text's; a span left empty becomes the whole passage."""
+    """Spans of *passage_id* cut to *length*, its text's; one left empty becomes the whole passage, and says when."""
     start, end = func.least(PassageLink.span_start, length), func.least(PassageLink.span_end, length)
     return (
         update(PassageLink)
         .where(PassageLink.passage_id == passage_id, PassageLink.span_end.is_not(None))
-        .values(span_start=func.nullif(start, end), span_end=func.nullif(end, start))
+        .values(
+            span_start=func.nullif(start, end),
+            span_end=func.nullif(end, start),
+            span_dropped_at=case((start >= end, func.now()), else_=PassageLink.span_dropped_at),
+        )
         .execution_options(synchronize_session=False)
     )
 
@@ -268,6 +281,35 @@ class PassageLinkHooks:
                 span_start=PassageLink.span_start + delta, span_end=PassageLink.span_end + delta
             )
         )
+
+    async def on_edit(self, session: AsyncSession, passage_id: uuid.UUID, old_text: str, new_text: str) -> None:
+        links = list(
+            (
+                await session.execute(
+                    select(PassageLink)
+                    .where(PassageLink.passage_id == passage_id, PassageLink.span_end.is_not(None))
+                    .order_by(PassageLink.id)
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars()
+        )
+        if not links:
+            return
+        # The query keeps links with a span; the check constraint sets both ends together.
+        spans = conversations.remap_spans(
+            old_text,
+            new_text,
+            [(link.span_start or 0, link.span_end or 0) for link in links],
+            (conversations.REDACTED_PLACEHOLDER,),
+        )
+        for link, span in zip(links, spans, strict=True):
+            if span is None:
+                link.span_start = link.span_end = None
+                # The transaction's time, as in _clamp_spans.
+                link.span_dropped_at = func.now()
+            else:
+                link.span_start, link.span_end = span
+        await session.flush()
 
     async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID]) -> None:
         ids = list(passage_ids)

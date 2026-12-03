@@ -216,6 +216,7 @@ async def links_out(
             end_number=end_number,
             span_start=link.span_start,
             span_end=link.span_end,
+            span_dropped_at=link.span_dropped_at,
             link_type=cast("Any", link.link_type),
             target_type=cast("Any", items[link.id][0]),
             target_ref=nodes[items[link.id]].ref,

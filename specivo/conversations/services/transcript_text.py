@@ -31,11 +31,40 @@ A redacted span (:func:`redaction_span`) counts code points the same way and
 is widened, never narrowed, to whole user-perceived characters: its start
 moves back and its end forward to the nearest boundary, so no mark or joined
 half of a hidden character is left visible next to the placeholder.
+
+Spans after a text edit
+-----------------------
+A span of the old text (a passage link's) is carried into the new text by
+:func:`remap_spans`, or given up:
+
+- The two texts are aligned by a diff: the common start and end first, then
+  :class:`difflib.SequenceMatcher` over the changed middle (skipped when the
+  middle is too long to compare cheaply, :data:`MAX_DIFF_CELLS`). A span
+  whose code points all lie in one unchanged stretch moves with it.
+- Failing that, the exact quoted text is looked for near where the span's
+  start lands (as far after the last unchanged stretch before it as it was
+  in the old text): the nearest occurrence no further away than the quote's
+  own length is taken; failing that, the quote's only occurrence anywhere in
+  the new text (a big insertion before it, a sentence moved). The search goes outward from that place a bounded
+  number of times (:data:`MAX_NEARBY_TRIES`), and at most
+  :data:`MAX_REMAPPED_SPANS` spans of one passage are carried: past either
+  bound a span is given up, so one edit's work stays bounded.
+- A kept span always holds exactly the old quoted text and starts and ends
+  on whole user-perceived characters of the new text (a tone mark typed onto
+  its last Thai letter changes the words, so the span is given up).
+- An edge that falls inside one of the *whole* strings given (the redaction
+  placeholder) is moved out to cover that string whole, as a redaction does.
+
+None means the words changed: the caller drops the span (the link then
+covers the whole passage).
 """
 
 from __future__ import annotations
 
+import bisect
+import difflib
 import unicodedata
+from collections.abc import Sequence
 
 #: Code points that always attach to the character before them, beyond the mark categories.
 _EXTENDERS = frozenset(
@@ -141,6 +170,162 @@ def redaction_span(text: str, start: int, end: int) -> tuple[int, int]:
     while end < len(text) and not _is_boundary(text, end):
         end += 1
     return start, end
+
+
+#: Above this many ``old x new`` code points of changed middle, :func:`remap_spans` does not run the diff.
+MAX_DIFF_CELLS = 1_000_000
+
+#: Spans of one passage :func:`remap_spans` carries; any further ones are given up.
+MAX_REMAPPED_SPANS = 200
+
+#: Searches each way for the quote near its old place (:func:`_nearby`) before it is given up.
+MAX_NEARBY_TRIES = 8
+
+#: An unchanged stretch of two texts: ``(start in the old, start in the new, length)``.
+_Block = tuple[int, int, int]
+
+
+def _common_ends(old: str, new: str) -> tuple[int, int]:
+    """The lengths of the common start and the common end of *old* and *new* (not overlapping)."""
+    limit = min(len(old), len(new))
+    head = 0
+    while head < limit and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < limit - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    return head, tail
+
+
+def _unchanged(old: str, new: str) -> list[_Block]:
+    """The stretches *old* and *new* share, in order: the common start, the diff of the middle, the common end."""
+    head, tail = _common_ends(old, new)
+    blocks: list[_Block] = [(0, 0, head)]
+    middle_old, middle_new = old[head : len(old) - tail], new[head : len(new) - tail]
+    if middle_old and middle_new and len(middle_old) * len(middle_new) <= MAX_DIFF_CELLS:
+        matcher = difflib.SequenceMatcher(None, middle_old, middle_new, autojunk=False)
+        blocks += [(head + i, head + j, n) for i, j, n in matcher.get_matching_blocks()]
+    blocks.append((len(old) - tail, len(new) - tail, tail))
+    return [block for block in blocks if block[2] > 0]
+
+
+def _carried(blocks: Sequence[_Block], starts: Sequence[int], start: int, end: int) -> tuple[int, int] | None:
+    """``start..end`` moved with the one unchanged stretch that holds all of it; None when none does."""
+    at = bisect.bisect_right(starts, start) - 1
+    if at < 0:
+        return None
+    i, j, n = blocks[at]
+    return (j + start - i, j + end - i) if end <= i + n else None
+
+
+def _projected(blocks: Sequence[_Block], starts: Sequence[int], at: int) -> int:
+    """Where code point *at* of the old text lands in the new: as far after the last stretch before it as it was."""
+    last = bisect.bisect_right(starts, at) - 1
+    if last < 0:
+        return at
+    i, j, _n = blocks[last]
+    return j + at - i
+
+
+def _nearby(new: str, quoted: str, around: int) -> tuple[int, int] | None:
+    """The occurrence of *quoted* in *new* on whole characters nearest *around*, within the quote's length.
+
+    Searches outward from *around*, each way at most :data:`MAX_NEARBY_TRIES` times, every search bounded
+    to the window: repetitive text cannot make it scan the passage over and over.
+    """
+    reach, size = len(quoted), len(quoted)
+    low, high = max(0, around - reach), min(len(new), around + reach + size)
+    found: list[int] = []
+    # Forward: the first occurrence at or after *around* that sits on whole characters.
+    at, tries = new.find(quoted, max(low, around), high), 0
+    while at != -1 and tries < MAX_NEARBY_TRIES:
+        if _is_boundary(new, at) and _is_boundary(new, at + size):
+            found.append(at)
+            break
+        at, tries = new.find(quoted, at + 1, high), tries + 1
+    # Backward: the last occurrence starting before *around*.
+    at, tries = new.rfind(quoted, low, min(high, around - 1 + size)), 0
+    while at != -1 and tries < MAX_NEARBY_TRIES:
+        if _is_boundary(new, at) and _is_boundary(new, at + size):
+            found.append(at)
+            break
+        at, tries = new.rfind(quoted, low, at - 1 + size), tries + 1
+    if not found:
+        return None
+    best = min(found, key=lambda candidate: (abs(candidate - around), candidate))
+    return best, best + size
+
+
+def _occurrences(text: str, whole: Sequence[str]) -> list[tuple[int, int]]:
+    """Where each of the *whole* strings stands in *text*, as ``(start, end)``."""
+    found: list[tuple[int, int]] = []
+    for token in whole:
+        if not token:
+            continue
+        at = text.find(token)
+        while at != -1:
+            found.append((at, at + len(token)))
+            at = text.find(token, at + len(token))
+    return sorted(found)
+
+
+def _cover_whole(start: int, end: int, tokens: Sequence[tuple[int, int]]) -> tuple[int, int]:
+    """*start* and *end* moved out of any token they fall inside (*tokens*: ``(start, end)``, sorted, apart)."""
+    starts = [token_start for token_start, _end in tokens]
+
+    def inside(edge: int) -> tuple[int, int] | None:
+        at = bisect.bisect_right(starts, edge) - 1
+        return tokens[at] if at >= 0 and tokens[at][0] < edge < tokens[at][1] else None
+
+    if (token := inside(start)) is not None:
+        start = token[0]
+    if (token := inside(end)) is not None:
+        end = token[1]
+    return start, end
+
+
+def remap_spans(
+    old: str, new: str, spans: Sequence[tuple[int, int]], whole: Sequence[str] = ()
+) -> list[tuple[int, int] | None]:
+    """Each span ``(start, end)`` of *old* in *new*, or None when its words changed; see the module docstring.
+
+    The texts are compared once for all the spans. Past :data:`MAX_REMAPPED_SPANS` spans the rest are
+    given up (None), so the work of one edit stays bounded however many links the passage has.
+    """
+    blocks = _unchanged(old, new)
+    starts = [i for i, _j, _n in blocks]
+    tokens = _occurrences(new, whole)
+    mapped: list[tuple[int, int] | None] = []
+    for index, (start, end) in enumerate(spans):
+        if index >= MAX_REMAPPED_SPANS:
+            mapped.append(None)
+            continue
+        moved = _remapped(old, new, blocks, starts, start, end)
+        mapped.append(None if moved is None else _cover_whole(*moved, tokens))
+    return mapped
+
+
+def _remapped(
+    old: str, new: str, blocks: Sequence[_Block], starts: Sequence[int], start: int, end: int
+) -> tuple[int, int] | None:
+    start, end = max(start, 0), min(end, len(old))
+    if start >= end:
+        return None
+    moved = _carried(blocks, starts, start, end)
+    if moved is None or not (_is_boundary(new, moved[0]) and _is_boundary(new, moved[1])):
+        quoted = old[start:end]
+        moved = _nearby(new, quoted, _projected(blocks, starts, start)) or _only(new, quoted)
+    return moved
+
+
+def _only(new: str, quoted: str) -> tuple[int, int] | None:
+    """The one occurrence of *quoted* in *new*, on whole characters; None when it is not there exactly once."""
+    at = new.find(quoted)
+    if at == -1 or new.find(quoted, at + 1) != -1:
+        return None
+    if not (_is_boundary(new, at) and _is_boundary(new, at + len(quoted))):
+        return None
+    return at, at + len(quoted)
 
 
 def split_text(text: str, at: int) -> tuple[str, str]:

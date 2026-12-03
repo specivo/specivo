@@ -92,6 +92,8 @@ class PassageLinkOut(BaseModel):
     end_number: int | None
     span_start: int | None
     span_end: int | None
+    #: When a transcript edit or split gave up the span and the link fell back to the whole passage.
+    span_dropped_at: datetime | None = None
     link_type: LinkType
     target_type: TargetType
     target_ref: str

@@ -6,6 +6,9 @@
     the last passage of a range in the same conversation (NULL for one
     passage); ``span_start`` / ``span_end`` the code points of a span inside
     one passage (NULL for the whole passage; never with a range).
+    ``span_dropped_at`` is when a transcript edit or split gave up the
+    link's span because its words changed or were cut away (the link then
+    covers the whole passage).
     ``conversation_id`` is the passage's conversation, so the readers of a
     meeting and of a quote filter by it in one statement. The passages live
     in schema ``conv``: there is **no foreign key** to them, so the link hooks
@@ -115,6 +118,7 @@ class PassageLink(Base, ProvenanceMixin):
     target_wiki_page_id: Mapped[int | None] = mapped_column(
         ForeignKey("wiki_pages.id", ondelete="CASCADE"), nullable=True
     )
+    span_dropped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     rejected_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

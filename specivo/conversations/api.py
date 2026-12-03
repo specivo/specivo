@@ -35,6 +35,7 @@ from specivo.conversations.models.conversation import (
     ROLE_OWNER,
     Conversation,
 )
+from specivo.conversations.models.passage import REDACTED_PLACEHOLDER
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
     EVENT_TRANSCRIPT_IMPORTED,
@@ -119,6 +120,7 @@ from specivo.conversations.services.transcript_text import (
     BadSpanError,
     BadSplitPointError,
     redaction_span,
+    remap_spans,
     safe_split_point,
 )
 
@@ -136,6 +138,7 @@ __all__ = [
     "KIND_MEETING",
     "ORIGIN_MEETING_ROSTER",
     "PARTITION_MONTHS_AHEAD",
+    "REDACTED_PLACEHOLDER",
     "ROLE_MEMBER",
     "ROLE_OWNER",
     "BadSpanError",
@@ -197,6 +200,7 @@ __all__ = [
     "register_policy",
     "register_ports",
     "register_reindex",
+    "remap_spans",
     "release_connection",
     "replace_members",
     "safe_split_point",
