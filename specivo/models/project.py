@@ -51,7 +51,6 @@ class Project(Base, TimestampMixin):
     __table_args__ = (
         # GiST index using ltree_ops so PostgreSQL can use ltree operators
         Index("ix_projects_path_gist", "path", postgresql_using="gist"),
-        Index("ix_projects_identifier", "identifier"),
         Index("ix_projects_parent_id", "parent_id"),
         Index("ix_projects_reporting_currency_code", "reporting_currency_code"),
         CheckConstraint(
@@ -160,10 +159,7 @@ class EnabledModule(Base):
 
     __tablename__ = "enabled_modules"
 
-    __table_args__ = (
-        UniqueConstraint("project_id", "name", name="uq_enabled_modules_project_name"),
-        Index("ix_enabled_modules_project_id", "project_id"),
-    )
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_enabled_modules_project_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
@@ -188,7 +184,10 @@ class ProjectKeyAlias(Base):
 
     __tablename__ = "project_key_aliases"
 
-    __table_args__ = (Index("ix_project_key_aliases_project_id", "project_id"),)
+    __table_args__ = (
+        Index("ix_project_key_aliases_project_id", "project_id"),
+        Index("ix_project_key_aliases_renamed_by_id", "renamed_by_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 

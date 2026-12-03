@@ -50,7 +50,8 @@ class Attachment(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
     container_type: Mapped[str] = mapped_column(String(30), nullable=False)
-    container_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # BIGINT: a comment's files hold its journal id.
+    container_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     # Original filename as uploaded by the user / agent
     filename: Mapped[str] = mapped_column(String(255), nullable=False)

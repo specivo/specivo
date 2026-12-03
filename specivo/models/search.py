@@ -66,7 +66,8 @@ class ProjectEmbeddingConfig(Base, TimestampMixin):
     __table_args__ = (UniqueConstraint("project_id", "model_id", name="uq_project_embedding_config"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Led by uq_project_embedding_config (project_id, model_id).
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
     model_id: Mapped[int] = mapped_column(ForeignKey("embedding_models.id", ondelete="CASCADE"), nullable=False)
 
     model: Mapped[EmbeddingModel] = relationship("EmbeddingModel", lazy="raise")
@@ -80,14 +81,12 @@ class SearchSource(Base, TimestampMixin):
 
     __tablename__ = "search_sources"
 
-    __table_args__ = (
-        UniqueConstraint("source_type", "entity_id", name="uq_search_source"),
-        Index("ix_search_sources_type_entity", "source_type", "entity_id"),
-    )
+    __table_args__ = (UniqueConstraint("source_type", "entity_id", name="uq_search_source"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source_type: Mapped[str] = mapped_column(String(30), nullable=False)  # issue, wiki_page, journal
-    entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # BIGINT: a journal source holds a journal id.
+    entity_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
 
     chunks: Mapped[list[SearchChunk]] = relationship(
@@ -112,10 +111,9 @@ class SearchChunk(Base, TimestampMixin):
         Index("ix_search_chunks_fts", "search_vector", postgresql_using="gin"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    source_id: Mapped[int] = mapped_column(
-        ForeignKey("search_sources.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Led by uq_search_chunk (source_id, chunk_index).
+    source_id: Mapped[int] = mapped_column(ForeignKey("search_sources.id", ondelete="CASCADE"), nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     # Maintained by the trg_search_chunks_search_vector trigger using the
@@ -145,9 +143,8 @@ class ChunkEmbedding(Base, TimestampMixin):
     __table_args__ = (UniqueConstraint("chunk_id", "model_id", name="uq_chunk_embedding"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    chunk_id: Mapped[int] = mapped_column(
-        ForeignKey("search_chunks.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    # Led by uq_chunk_embedding (chunk_id, model_id).
+    chunk_id: Mapped[int] = mapped_column(ForeignKey("search_chunks.id", ondelete="CASCADE"), nullable=False)
     model_id: Mapped[int] = mapped_column(
         ForeignKey("embedding_models.id", ondelete="CASCADE"), nullable=False, index=True
     )

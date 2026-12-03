@@ -301,10 +301,10 @@ class NotificationChannelConfig(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
+    # Led by uq_user_channel (user_id, channel_key).
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     channel_key: Mapped[str] = mapped_column(String(30), nullable=False)

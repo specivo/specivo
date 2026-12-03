@@ -63,10 +63,9 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
     __table_args__ = (
         # Display key must be unique: no two issues in the same project share a number
         UniqueConstraint("project_key", "sequence_number", name="uq_issue_display_key"),
-        # Composite index for fast "ACME-42" lookups (used in every GET /issues/{ref})
-        Index("idx_issue_display_key", "project_key", "sequence_number"),
-        # Additional FK indexes (I2 fix: PostgreSQL does NOT auto-index FK columns)
-        Index("ix_issues_project_id", "project_id"),
+        # It also serves the "ACME-42" lookups (used in every GET /issues/{ref}).
+        # Additional FK indexes (PostgreSQL does NOT auto-index FK columns);
+        # project_id is led by ix_issues_project_created.
         Index("ix_issues_status_id", "status_id"),
         Index("ix_issues_assigned_to_id", "assigned_to_id"),
         Index("ix_issues_parent_id", "parent_id"),

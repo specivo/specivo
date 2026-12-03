@@ -34,6 +34,7 @@ class Tag(Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_tags_project_id", "project_id"),
+        Index("ix_tags_created_by_id", "created_by_id", postgresql_where=text("created_by_id IS NOT NULL")),
         # Case-insensitive uniqueness per project (mirrors ix_metadata_presets_slug_lower).
         Index("uq_tags_project_name_lower", "project_id", text("lower(name)"), unique=True),
     )
@@ -70,9 +71,9 @@ class TagLink(Base):
         # in Postgres, so each constraint only guards its own entity type.
         UniqueConstraint("tag_id", "issue_id", name="uq_tag_links_tag_issue"),
         UniqueConstraint("tag_id", "wiki_page_id", name="uq_tag_links_tag_wiki_page"),
-        Index("ix_tag_links_tag_id", "tag_id"),
         Index("ix_tag_links_issue_id", "issue_id"),
         Index("ix_tag_links_wiki_page_id", "wiki_page_id"),
+        Index("ix_tag_links_created_by_id", "created_by_id", postgresql_where=text("created_by_id IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, Integer, String, UniqueConstraint, Uuid, func
+from sqlalchemy import BigInteger, DateTime, Index, Integer, String, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -55,7 +55,8 @@ class ImportIdMapping(Base):
     # The source's own primary key, stringified.
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
     target_table: Mapped[str] = mapped_column(String(64), nullable=False)
-    target_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # BIGINT: an imported comment maps to a journal id.
+    target_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

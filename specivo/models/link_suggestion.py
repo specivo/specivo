@@ -90,7 +90,6 @@ class EntitySuggestion(Base):
         Index("ix_entity_suggestions_source_wiki_page_id", "source_wiki_page_id"),
         Index("ix_entity_suggestions_target_issue_id", "target_issue_id"),
         Index("ix_entity_suggestions_target_wiki_page_id", "target_wiki_page_id"),
-        Index("ix_entity_suggestions_model_id", "model_id"),
         Index("ix_entity_suggestions_decided_by_id", "decided_by_id"),
         Index(
             "ix_entity_suggestions_decided_via_api_key_id",

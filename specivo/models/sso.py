@@ -231,7 +231,6 @@ class UserIdentity(Base, TimestampMixin):
         UniqueConstraint("provider_id", "user_id", name="uq_user_identities_provider_user"),
         CheckConstraint(_in("linked_via", LINKED_VIA_VALUES), name="ck_user_identities_linked_via"),
         Index("ix_user_identities_user_id", "user_id"),
-        Index("ix_user_identities_provider_id", "provider_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -268,7 +267,6 @@ class SsoGroupMapping(Base, TimestampMixin):
         UniqueConstraint(
             "provider_id", "idp_group", "user_group_id", name="uq_sso_group_mappings_provider_group_user_group"
         ),
-        Index("ix_sso_group_mappings_provider_id", "provider_id"),
         Index("ix_sso_group_mappings_user_group_id", "user_group_id"),
     )
 

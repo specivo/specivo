@@ -24,7 +24,6 @@ class MetadataPreset(Base, TimestampMixin):
     __tablename__ = "metadata_presets"
 
     __table_args__ = (
-        Index("ix_metadata_presets_slug", "slug", unique=True),
         # Case-insensitive uniqueness guarantee at the DB level, even if a write
         # path skips slug normalization.
         Index("ix_metadata_presets_slug_lower", text("lower(slug)"), unique=True),

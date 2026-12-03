@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -71,16 +72,16 @@ class Journal(Base, TimestampMixin):
         Index("ix_journals_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     # ------------------------------------------------------------------
     # Parent entity (typed FKs — exactly one must be set)
     # ------------------------------------------------------------------
 
+    # Led by uq_journals_issue_sequence (issue_id, sequence).
     issue_id: Mapped[int | None] = mapped_column(
         ForeignKey("issues.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
     )
     wiki_page_id: Mapped[int | None] = mapped_column(
         ForeignKey("wiki_pages.id", ondelete="CASCADE", name="fk_journals_wiki_page_id"),
@@ -89,10 +90,10 @@ class Journal(Base, TimestampMixin):
     )
 
     # Denormalized project_id — set by JournalService, never updated after creation.
+    # Led by idx_journals_project_created (project_id, created_at).
     project_id: Mapped[int] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     # ------------------------------------------------------------------
@@ -231,7 +232,7 @@ class JournalDetail(Base):
 
     __tablename__ = "journal_details"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     journal_id: Mapped[int] = mapped_column(
         ForeignKey("journals.id", ondelete="CASCADE"),

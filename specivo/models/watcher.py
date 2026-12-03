@@ -32,7 +32,6 @@ class Watcher(Base, TimestampMixin):
             name="ck_watchers_one_parent",
         ),
         UniqueConstraint("issue_id", "user_id", name="uq_watchers_issue_user"),
-        Index("ix_watchers_issue_id", "issue_id"),
         Index("ix_watchers_user_id", "user_id"),
     )
 

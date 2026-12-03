@@ -35,7 +35,6 @@ class MetadataSchema(Base, TimestampMixin):
             "content_type",
             name="uq_metadata_schema_project_tracker_name",
         ),
-        Index("ix_metadata_schemas_project_id", "project_id"),
         Index("ix_metadata_schemas_tracker_id", "tracker_id"),
         Index("ix_metadata_schemas_content_type", "content_type"),
     )

@@ -79,6 +79,7 @@ class TimeEntry(Base, TimestampMixin):
         Index("ix_time_entries_issue_id", "issue_id"),
         Index("ix_time_entries_user_id", "user_id"),
         Index("ix_time_entries_spent_on", "spent_on"),
+        Index("ix_time_entries_activity_id", "activity_id"),
         Index("ix_time_entries_api_key_id", "api_key_id", postgresql_where=text("api_key_id IS NOT NULL")),
         Index(
             "ix_time_entries_agent_session_id",
@@ -169,7 +170,11 @@ class ActiveTimer(Base, TimestampMixin):
 
     __tablename__ = "active_timers"
 
-    __table_args__ = (UniqueConstraint("user_id", name="uq_active_timers_user_id"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_active_timers_user_id"),
+        Index("ix_active_timers_project_id", "project_id"),
+        Index("ix_active_timers_issue_id", "issue_id", postgresql_where=text("issue_id IS NOT NULL")),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
