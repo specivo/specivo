@@ -22,6 +22,11 @@ Passage links (:class:`PassageLinkHooks`)
       instead, so it never points into text that is gone. A link stores no
       copy of the quoted words: a quote is always read from the passage.
 
+After an import (:data:`Imported`)
+    Called with the meeting's id once an import (replace or append) has
+    stored its passages, so derived data (the issue-key rule of passage
+    links, later the search index) can follow.
+
 Search (:data:`Reindex`)
     Called after every change with the ids of the passages changed or added
     and of those removed, so the search index can follow. Passage search
@@ -71,8 +76,12 @@ class PassageLinkHooks(Protocol):
 #: The search index follows a change: ``(session, meeting_id, changed passage ids, removed passage ids)``.
 Reindex = Callable[[AsyncSession, int, Sequence[int], Sequence[int]], Awaitable[None]]
 
+#: Derived data follows an import: ``(session, meeting_id)``.
+Imported = Callable[[AsyncSession, int], Awaitable[None]]
+
 _link_hooks: list[PassageLinkHooks] = []
 _reindex: list[Reindex] = []
+_imported: list[Imported] = []
 
 
 def register_link_hooks(hooks: PassageLinkHooks) -> None:
@@ -97,6 +106,18 @@ def unregister_reindex(hook: Reindex) -> None:
     """Remove a hook registered with :func:`register_reindex` (tests)."""
     if hook in _reindex:
         _reindex.remove(hook)
+
+
+def register_imported(hook: Imported) -> None:
+    """Call *hook* after every transcript import."""
+    if hook not in _imported:
+        _imported.append(hook)
+
+
+def unregister_imported(hook: Imported) -> None:
+    """Remove a hook registered with :func:`register_imported` (tests)."""
+    if hook in _imported:
+        _imported.remove(hook)
 
 
 async def has_links(session: AsyncSession, passage_id: int) -> bool:
@@ -125,3 +146,8 @@ async def on_redact(session: AsyncSession, passage_id: int, start: int, end: int
 async def reindex(session: AsyncSession, meeting_id: int, changed: Sequence[int], removed: Sequence[int]) -> None:
     for hook in _reindex:
         await hook(session, meeting_id, changed, removed)
+
+
+async def imported(session: AsyncSession, meeting_id: int) -> None:
+    for hook in _imported:
+        await hook(session, meeting_id)

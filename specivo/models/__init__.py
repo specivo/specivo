@@ -45,6 +45,7 @@ from specivo.models.passage import (
     PassageRevision,
     PassageRevisionOriginal,
 )
+from specivo.models.passage_link import PassageLink
 from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.reaction import Mention, Reaction
 from specivo.models.recurrence_exception import RecurrenceException
@@ -169,6 +170,7 @@ __all__ = [
     "MeetingParticipant",
     "MeetingSpeaker",
     "Passage",
+    "PassageLink",
     "PassageRedaction",
     "PassageRevision",
     "PassageRevisionOriginal",

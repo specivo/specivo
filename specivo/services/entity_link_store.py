@@ -8,17 +8,25 @@ moved, a changed label or the source's project after a move, is updated. Links g
 new ones inserted with origin ``text``. Typed links of the source are never
 touched. The caller (``EntityLinkService.rebuild_source``) holds the source's
 and the projects' advisory locks.
+
+:func:`resolve_issue_keys` is the one resolution of ``KEY-123`` refs to
+issue ids for stored links (text links, the issue-key rule of passage
+links): a current key, a ref the issue had before a move, or a number under
+a project's old key. It does not look at who reads: stored links are
+filtered when they are read.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import Select, delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.entity_link import SOURCE_ISSUE, SOURCE_JOURNAL, SOURCE_WIKI_PAGE, TEXT_KINDS, EntityLink
+from specivo.models.issue import Issue, IssueRefAlias
+from specivo.models.project import ProjectKeyAlias
 from specivo.models.provenance import ORIGIN_TEXT
 
 # The column of ``entity_links`` holding each source type's id.
@@ -29,6 +37,8 @@ SOURCE_COLUMNS = {
 }
 # What a rebuild may change on a kept text link: its resolved target and its label.
 _MUTABLE_FIELDS = ("target_issue_id", "target_wiki_page_id", "target_attachment_id", "display_text")
+# Refs resolved per query.
+_RESOLVE_BATCH = 100
 
 
 @dataclass(slots=True)
@@ -111,3 +121,43 @@ async def delete_text_links(session: AsyncSession, source_type: str, source_id: 
         .where(getattr(EntityLink, column) == source_id, EntityLink.kind.in_(TEXT_KINDS))
         .execution_options(synchronize_session=False)
     )
+
+
+def _pairs(refs: Iterable[str]) -> list[tuple[str, int]]:
+    pairs: list[tuple[str, int]] = []
+    for ref in sorted(set(refs)):
+        key, _, number = ref.rpartition("-")
+        if key and number.isdigit():
+            pairs.append((key, int(number)))
+    return pairs
+
+
+#: The lookups, in order: a current key, a ref from before a move, a number under an old project key.
+_RESOLVERS: list[Callable[[list[tuple[str, int]]], Select[str, int, int]]] = [
+    lambda pairs: select(Issue.project_key, Issue.sequence_number, Issue.id).where(
+        tuple_(Issue.project_key, Issue.sequence_number).in_(pairs)
+    ),
+    lambda pairs: select(
+        IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number, IssueRefAlias.issue_id
+    ).where(tuple_(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).in_(pairs)),
+    lambda pairs: (
+        select(ProjectKeyAlias.old_key, Issue.sequence_number, Issue.id)
+        .join(Issue, Issue.project_id == ProjectKeyAlias.project_id)
+        .where(tuple_(ProjectKeyAlias.old_key, Issue.sequence_number).in_(pairs))
+    ),
+]
+
+
+async def resolve_issue_keys(session: AsyncSession, refs: Iterable[str]) -> dict[str, int]:
+    """The issue id of each ``KEY-123`` in *refs* that names an issue, by any reader; see the module docstring."""
+    pairs = _pairs(refs)
+    ids: dict[str, int] = {}
+    for i in range(0, len(pairs), _RESOLVE_BATCH):
+        rest = pairs[i : i + _RESOLVE_BATCH]
+        for lookup in _RESOLVERS:
+            if not rest:
+                break
+            for key, number, issue_id in await session.execute(lookup(rest)):
+                ids.setdefault(f"{key}-{number}", issue_id)
+            rest = [p for p in rest if f"{p[0]}-{p[1]}" not in ids]
+    return ids

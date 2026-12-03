@@ -9,6 +9,10 @@
   queue collect_meeting_media_probe, which picks up the result the media
   worker left in Valkey and stores it (``meeting_media_probe``). The media
   worker itself can queue nothing here.
+- link_passages: after a transcript import or a review change (queued once
+  the transaction commits, ``passage_link_hooks``), make the meeting's
+  issue-key rule links match its passage texts
+  (``passage_link_rules.link_meeting``), autonomously.
 - sweep_media_probes: hourly, give up probes past their attempts and queue
   again those lost or failed for a reason that may pass (and recordings
   stored before the metadata existed).
@@ -213,3 +217,34 @@ def sweep_media_probes() -> int:
     if queued:
         logger.info("Meeting media: queued %d probes again", queued)
     return queued
+
+
+# ---------------------------------------------------------------------------
+# Passage links: the issue-key rule
+# ---------------------------------------------------------------------------
+
+
+@celery_app.task(
+    bind=True, ignore_result=True, max_retries=2, default_retry_delay=30, soft_time_limit=120, time_limit=150
+)
+def link_passages(self, meeting_id: int) -> None:
+    """Link the issue keys said in a meeting's passages (``passage_link_rules``); retried on a failure."""
+    try:
+        run_async(_link_passages_async(meeting_id))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Passage links of meeting %d failed: %s", meeting_id, type(exc).__name__)
+        raise self.retry(exc=exc)  # noqa: B904
+
+
+async def _link_passages_async(meeting_id: int) -> tuple[int, int] | None:
+    from specivo.services import acting_principal
+    from specivo.services.passage_link_rules import link_meeting
+    from specivo.tasks._async import task_session
+
+    with acting_principal.autonomous():
+        async with task_session() as session:
+            result = await link_meeting(session, meeting_id)
+            await session.commit()
+    if result is not None and any(result):
+        logger.info("Passage links of meeting %d: %d added, %d removed", meeting_id, *result)
+    return result

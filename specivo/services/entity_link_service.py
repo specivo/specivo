@@ -32,7 +32,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import and_, false, func, or_, select, tuple_, update
+from sqlalchemy import and_, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
@@ -57,7 +57,7 @@ from specivo.models.entity_link import (
     TARGET_WIKI_PAGE,
     EntityLink,
 )
-from specivo.models.issue import Issue, IssueRefAlias
+from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.relation import IssueRelation
@@ -75,7 +75,7 @@ from specivo.services.entity_link_nodes import (
     resolve_hub_root,
 )
 from specivo.services.entity_link_store import TextLinkRow as _Row
-from specivo.services.entity_link_store import delete_text_links, store_text_links
+from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
@@ -546,36 +546,7 @@ class EntityLinkService:
                 row.target_wiki_page_id = pages.get(row.target_ref)
 
     async def _resolve_issue_targets(self, session: AsyncSession, rows: list[_Row]) -> None:
-        refs = sorted({r.target_ref for r in rows})
-        pairs: list[tuple[str, int]] = []
-        for ref in refs:
-            ref_key, _, ref_number = ref.rpartition("-")
-            pairs.append((ref_key, int(ref_number)))
-        ids: dict[str, int] = {}
-        for i in range(0, len(pairs), _RESOLVE_BATCH):
-            batch = pairs[i : i + _RESOLVE_BATCH]
-            for key, number, issue_id in await session.execute(
-                select(Issue.project_key, Issue.sequence_number, Issue.id).where(
-                    tuple_(Issue.project_key, Issue.sequence_number).in_(batch)
-                )
-            ):
-                ids[f"{key}-{number}"] = issue_id
-            rest = [p for p in batch if f"{p[0]}-{p[1]}" not in ids]
-            if rest:
-                for key, number, issue_id in await session.execute(
-                    select(
-                        IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number, IssueRefAlias.issue_id
-                    ).where(tuple_(IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).in_(rest))
-                ):
-                    ids[f"{key}-{number}"] = issue_id
-            rest = [p for p in rest if f"{p[0]}-{p[1]}" not in ids]
-            if rest:
-                for key, number, issue_id in await session.execute(
-                    select(ProjectKeyAlias.old_key, Issue.sequence_number, Issue.id)
-                    .join(Issue, Issue.project_id == ProjectKeyAlias.project_id)
-                    .where(tuple_(ProjectKeyAlias.old_key, Issue.sequence_number).in_(rest))
-                ):
-                    ids[f"{key}-{number}"] = issue_id
+        ids = await resolve_issue_keys(session, {r.target_ref for r in rows})
         for row in rows:
             row.target_issue_id = ids.get(row.target_ref)
 
