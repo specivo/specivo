@@ -818,8 +818,9 @@ async def admin_settings(
     request: Request,
     user: Annotated[User, Depends(require_admin)],
     db: AsyncSession = DB_SESSION,
+    media: str | None = None,
 ) -> Response:
-    """Render the settings management page."""
+    """Render the settings management page; *media* is the result of the meeting media card's last save."""
     from zoneinfo import available_timezones
 
     from specivo.core.locales import LANGUAGE_LABELS, get_available_locales
@@ -868,10 +869,12 @@ async def admin_settings(
     from specivo.services.exchange_rate_service import EXCHANGE_RATE_SETTING_KEYS
     from specivo.services.sso.auth_settings import AUTH_SETTING_KEYS, get_auth_settings
     from specivo.services.sso.provider_service import ProviderService
+    from specivo.web.pages.admin_meeting_media import MEDIA_SETTING_KEYS, meeting_media_context
 
     hidden_keys = (
         AUTH_SETTING_KEYS
         | EXCHANGE_RATE_SETTING_KEYS
+        | MEDIA_SETTING_KEYS
         | {
             ANONYMOUS_ACCESS_SETTING_KEY,
             SEARCH_ENGINE_INDEXING_SETTING_KEY,
@@ -907,6 +910,7 @@ async def admin_settings(
                 {"slug": p.slug, "display_name": p.display_name, "enabled": p.enabled} for p in sso_providers
             ],
             "sso_force_local_login": get_settings().sso_force_local_login,
+            **await meeting_media_context(db, media),
         },
     )
 

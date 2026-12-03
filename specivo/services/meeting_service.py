@@ -58,7 +58,8 @@ from specivo.services.meeting_access import (
     person_sees,
     recheck_under_lock,
 )
-from specivo.services.meeting_media_store import media_out, project_media_bytes, remove_media_file
+from specivo.services.meeting_media_access import media_for
+from specivo.services.meeting_media_store import project_media_bytes, remove_media_file
 from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -230,7 +231,7 @@ class MeetingService:
         participants, people = await meeting_participants.participants_out(
             session, reader, [m.id for m in meetings], authors
         )
-        media = await media_out(session, meetings)
+        media = await media_for(session, reader, project, meetings)
         return [
             MeetingOut(
                 id=m.id,

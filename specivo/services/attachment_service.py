@@ -914,6 +914,12 @@ class AttachmentService:
         attachment = await self.get_by_id(session, attachment_id)
         if not await self.can_view_container(session, user, attachment.container_type, attachment.container_id):
             raise NotFoundError(f"Attachment {attachment_id} not found")
+        if attachment.container_type == MEETING_CONTAINER:
+            # A meeting's upload that is not the file played: administrators only.
+            from specivo.services.meeting_media_access import may_open_file
+
+            if not await may_open_file(session, user, attachment):
+                raise NotFoundError(f"Attachment {attachment_id} not found")
         return attachment
 
     async def update_description(

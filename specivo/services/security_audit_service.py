@@ -126,6 +126,9 @@ class AuditEvent(StrEnum):
     MEETING_MEDIA_UPLOADED = "meeting_media_uploaded"
     MEETING_MEDIA_DELETED = "meeting_media_deleted"
     MEETING_MEDIA_EXPIRED = "meeting_media_expired"
+    MEETING_MEDIA_CONVERTED = "meeting_media_converted"
+    MEETING_MEDIA_ORIGINAL_PURGED = "meeting_media_original_purged"
+    MEETING_MEDIA_SETTINGS_CHANGED = "meeting_media_settings_changed"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -599,6 +602,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_MEDIA_UPLOADED,
             AuditEvent.MEETING_MEDIA_DELETED,
             AuditEvent.MEETING_MEDIA_EXPIRED,
+            AuditEvent.MEETING_MEDIA_CONVERTED,
+            AuditEvent.MEETING_MEDIA_ORIGINAL_PURGED,
             AuditEvent.TAG_CREATED,
             AuditEvent.TAG_UPDATED,
             AuditEvent.TAG_DELETED,
@@ -620,6 +625,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.USER_DEPROVISIONED,
             AuditEvent.CURRENCY_TOGGLED,
             AuditEvent.REPORTING_CURRENCY_CHANGED,
+            AuditEvent.MEETING_MEDIA_SETTINGS_CHANGED,
             AuditEvent.EXCHANGE_RATE_CREATED,
             AuditEvent.EXCHANGE_RATE_UPDATED,
             AuditEvent.EXCHANGE_RATE_DELETED,

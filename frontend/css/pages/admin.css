@@ -64,3 +64,9 @@
 .sp-blast-stat { display: flex; align-items: baseline; gap: var(--sp-space-xs); min-width: 0; }
 .sp-blast-number { font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 700; color: var(--sp-danger); }
 .sp-blast-label { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+
+/* Admin settings: the meeting media conversion card (a radio group in a fieldset, its risk list). */
+.sp-media-conversion { border: 0; padding: 0; margin: 0 0 var(--sp-space-lg); min-width: 0; }
+.sp-media-conversion legend { padding: 0; }
+.sp-media-conversion .checkbox-row { margin-bottom: var(--sp-space-xs); }
+.sp-media-risks ul { margin: var(--sp-space-xs) 0 var(--sp-space-xs) var(--sp-space-lg); padding: 0; }

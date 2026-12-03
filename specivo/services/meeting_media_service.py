@@ -13,7 +13,14 @@ person) may not open is 404, as everywhere in the module
   meeting's attachment, and a previous file is deleted (after the commit).
   ``media_deleted_*`` are cleared. Then :func:`media_stored` runs: the
   file's technical metadata becomes ``pending`` and its probe is queued
-  after the commit (``meeting_media_probe``).
+  after the commit (``meeting_media_probe``), and so does its conversion
+  to an audio-only copy while conversion is on (``meeting_media_convert``).
+- **Retry a conversion** (:meth:`MeetingMediaService.retry_conversion`):
+  starts a failed (or any unfinished) conversion again from nothing.
+- **Purge originals** (:meth:`MeetingMediaService.purge_originals`): hourly,
+  while conversion is on, the upload of every converted recording whose
+  project's delay (``meeting_media_settings.original_hours``) has passed is
+  deleted; the audio copy stays. Audited ``meeting_media_original_purged``.
 - **Delete** (:meth:`MeetingMediaService.delete`): the file goes, passages
   and their times stay; ``media_deleted_at`` and ``media_deleted_by_id`` are
   set and the technical metadata is cleared. ``media_url`` is a separate field and is not touched.
@@ -21,8 +28,9 @@ person) may not open is 404, as everywhere in the module
   ``meeting_media_retention_days`` (0 or missing keeps media). The daily
   task deletes the file of every meeting of such a project held (ended, else
   started) longer ago than that, sets ``media_deleted_at`` with no user and
-  writes ``meeting_media_expired``. A meeting with only a ``media_url`` has
-  nothing to delete. Running it again finds nothing more.
+  writes ``meeting_media_expired``. The upload and its audio copy both go.
+  A meeting with only a ``media_url`` has nothing to delete. Running it
+  again finds nothing more.
 
 Audit rows (``meeting_media_uploaded``, ``meeting_media_deleted``) name the
 actor and, through a key, the person acted for (``on_behalf_of``) or
@@ -31,31 +39,59 @@ actor and, through a key, the person acted for (``on_behalf_of``) or
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import func, select
+from sqlalchemy import Integer, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import MEETING_MEDIA_RETENTION_SETTING
-from specivo.core.exceptions import NotFoundError
+from specivo.core.constants import MEETING_MEDIA_ORIGINAL_HOURS_SETTING, MEETING_MEDIA_RETENTION_SETTING
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import domain_events, meeting_media_probe, transcript_access
+from specivo.services import domain_events, meeting_media_convert, meeting_media_probe, transcript_access
+from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import guard, lock_meeting, person_sees, recheck_under_lock
-from specivo.services.meeting_media_store import adopt_file, mark_deleted, remove_media_file, retention_days
+from specivo.services.meeting_media_output import ImportedOutput, InvalidOutput, import_output
+from specivo.services.meeting_media_settings import conversion_on, media_settings, original_hours
+from specivo.services.meeting_media_store import (
+    adopt_converted,
+    adopt_file,
+    log_media_event,
+    mark_deleted,
+    purge_original,
+    remove_media_file,
+    retention_days,
+)
 from specivo.services.meeting_media_upload import ReceivedMedia
-from specivo.services.meeting_service import principal_details
 from specivo.services.permission_service import Permission
-from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.security_audit_service import AuditEvent
 
 logger = logging.getLogger(__name__)
 
-_audit = SecurityAuditService()
+#: Originals the hourly purge deletes per run at most (the next run takes the rest).
+PURGE_BATCH = 200
+
+
+@dataclass
+class ConversionOutcome:
+    """What :meth:`MeetingMediaService.finish_conversion` did: whether the copy was stored, and its file."""
+
+    applied: bool
+    stored: bool = False
+    path: Path | None = None
+
+    def discard(self) -> None:
+        """Remove the stored copy's file (the transaction that adopted it did not commit)."""
+        if self.path is not None:
+            self.path.unlink(missing_ok=True)
 
 
 async def media_stored(session: AsyncSession, meeting: Meeting) -> None:
@@ -64,9 +100,11 @@ async def media_stored(session: AsyncSession, meeting: Meeting) -> None:
     The hook for work on the stored file that must not run in the request:
     its technical metadata is marked ``pending`` and its probe (ffprobe, in
     the isolated media worker) queued once the transaction commits
-    (``meeting_media_probe``).
+    (``meeting_media_probe``); while conversion is on, its conversion too
+    (``meeting_media_convert``).
     """
     meeting_media_probe.schedule(session, meeting)
+    meeting_media_convert.schedule(session, meeting, await conversion_on(session))
 
 
 class MeetingMediaService:
@@ -114,7 +152,7 @@ class MeetingMediaService:
         """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
-        if meeting.media_attachment_id is None:
+        if meeting.media_attachment_id is None and meeting.media_audio_attachment_id is None:
             raise NotFoundError(_("This meeting has no recording"))
         await remove_media_file(session, meeting, actor)
         mark_deleted(meeting, actor)
@@ -143,7 +181,7 @@ class MeetingMediaService:
                 select(Meeting)
                 .where(
                     Meeting.project_id == project_id,
-                    Meeting.media_attachment_id.is_not(None),
+                    or_(Meeting.media_attachment_id.is_not(None), Meeting.media_audio_attachment_id.is_not(None)),
                     held < now - timedelta(days=days),
                 )
                 .order_by(Meeting.id)
@@ -158,6 +196,135 @@ class MeetingMediaService:
                 expired += 1
         return expired
 
+    async def retry_conversion(self, session: AsyncSession, meeting: Meeting, actor: User) -> Meeting:
+        """Start the recording's conversion again from nothing; 409 when there is nothing to convert.
+
+        Needs ``manage_meetings`` (checked again under the meeting's row lock),
+        conversion on, and an upload without an audio copy.
+        """
+        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
+        if meeting.media_attachment_id is None and meeting.media_audio_attachment_id is None:
+            raise NotFoundError(_("This meeting has no recording"))
+        if meeting.media_audio_attachment_id is not None or meeting.media_attachment_id is None:
+            raise AppError("media_already_converted", _("This recording is already converted"), status_code=409)
+        if not await conversion_on(session):
+            raise AppError("media_conversion_off", _("Conversion of recordings is turned off"), status_code=409)
+        meeting_media_convert.restart(session, meeting)
+        await session.flush()
+        await session.refresh(meeting)
+        await domain_events.meeting_media_changed(session, meeting, actor)
+        return meeting
+
+    async def purge_originals(self, session: AsyncSession, now: datetime) -> int:
+        """Delete the uploads of converted recordings past their project's delay, as of *now*; how many.
+
+        Due when converted at least the delay ago (exactly the delay included).
+        Does nothing while conversion is off. Meetings are taken with ``SKIP
+        LOCKED``; the audio copy stays; running it again finds nothing more.
+        The caller commits.
+        """
+        instance = await media_settings(session)
+        if instance.conversion != "audio":
+            return 0
+        own = Project.settings[MEETING_MEDIA_ORIGINAL_HOURS_SETTING]
+        hours_sql = case(
+            (func.jsonb_typeof(own) == "number", own.astext.cast(Integer)),
+            else_=instance.original_retention_hours,
+        )
+        candidates = await session.execute(
+            select(Meeting, Project.settings)
+            .join(Project, Project.id == Meeting.project_id)
+            .where(
+                Meeting.media_attachment_id.is_not(None),
+                Meeting.media_audio_attachment_id.is_not(None),
+                Meeting.media_converted_at <= now - func.make_interval(0, 0, 0, 0, hours_sql),
+            )
+            .order_by(Meeting.media_converted_at, Meeting.id)
+            .limit(PURGE_BATCH)
+            .with_for_update(of=Meeting, skip_locked=True)
+        )
+        purged = 0
+        for meeting, project_settings in candidates.all():
+            hours = original_hours(project_settings, instance)
+            if meeting.media_converted_at + timedelta(hours=hours) > now:
+                continue
+            if await purge_original(session, meeting, now):
+                await log_media_event(
+                    session, AuditEvent.MEETING_MEDIA_ORIGINAL_PURGED, meeting, None, {"retention_hours": hours}
+                )
+                await domain_events.meeting_media_changed(session, meeting, None)
+                purged += 1
+        return purged
+
+    async def finish_conversion(
+        self,
+        session: AsyncSession,
+        task_id: str,
+        meeting_id: int,
+        attachment_id: int,
+        raw: Any,
+        now: datetime,
+        *,
+        output_base: Path,
+    ) -> ConversionOutcome:
+        """Store the media worker's result *raw* for *task_id*, if the meeting still waits for that task.
+
+        A failure is recorded with its code. Success is believed only once the
+        file in *output_base* passed ``meeting_media_output.import_output``
+        (copied, read as Ogg Opus, duration checked against the recording's);
+        then it becomes the audio copy, audited ``meeting_media_converted``,
+        and with a delay of 0 the upload is purged at once. The caller commits,
+        and calls ``discard()`` on the outcome if the commit fails.
+        """
+        meeting = await meeting_media_convert.locked_claim(session, meeting_id, attachment_id, task_id)
+        if meeting is None:
+            return ConversionOutcome(applied=False)
+        result = meeting_media_convert.validated(raw)
+        if result.status != "ok":
+            status = (
+                meeting_media_convert.UNAVAILABLE if result.status == "unavailable" else meeting_media_convert.FAILED
+            )
+            meeting_media_convert.record_failure(meeting, status, result.error or "unknown", now)
+            return ConversionOutcome(applied=True)
+        reference = meeting.media_duration_ms if meeting.media_duration_ms is not None else result.duration_ms
+        try:
+            imported = await asyncio.to_thread(
+                import_output, output_base, task_id, AttachmentService.upload_dir(), reference
+            )
+        except InvalidOutput as refused:
+            logger.warning("Meeting media: the converted file of meeting %d was refused (%s)", meeting_id, refused.code)
+            meeting_media_convert.record_failure(
+                meeting, meeting_media_convert.FAILED, f"invalid_output: {refused.code}", now
+            )
+            return ConversionOutcome(applied=True)
+        try:
+            await self._store_copy(session, meeting, imported, now)
+        except BaseException:
+            imported.path.unlink(missing_ok=True)
+            raise
+        return ConversionOutcome(applied=True, stored=True, path=imported.path)
+
+    async def _store_copy(
+        self, session: AsyncSession, meeting: Meeting, imported: ImportedOutput, now: datetime
+    ) -> None:
+        audio = await adopt_converted(session, meeting, imported)
+        meeting_media_convert.record_ready(meeting, audio, now)
+        await session.flush()
+        await self._log(
+            session,
+            AuditEvent.MEETING_MEDIA_CONVERTED,
+            meeting,
+            None,
+            {"content_type": audio.content_type, "filesize": audio.filesize, "duration_ms": imported.duration_ms},
+        )
+        instance = await media_settings(session)
+        project_settings = await session.scalar(select(Project.settings).where(Project.id == meeting.project_id))
+        hours = original_hours(project_settings, instance)
+        if instance.conversion == "audio" and hours == 0 and await purge_original(session, meeting, now):
+            await self._log(session, AuditEvent.MEETING_MEDIA_ORIGINAL_PURGED, meeting, None, {"retention_hours": 0})
+        await domain_events.meeting_media_changed(session, meeting, None)
+
     async def _log(
         self,
         session: AsyncSession,
@@ -166,15 +333,4 @@ class MeetingMediaService:
         actor: User | None,
         extra: dict[str, Any] | None = None,
     ) -> None:
-        details: dict[str, Any] = {"number": meeting.number, **(extra or {})}
-        if actor is not None:
-            details.update(principal_details(actor))
-        await _audit.log_event(
-            session,
-            event,
-            user_id=actor.id if actor is not None else None,
-            resource_type="meeting",
-            resource_id=meeting.id,
-            project_id=meeting.project_id,
-            details=details,
-        )
+        await log_media_event(session, event, meeting, actor, extra or {})

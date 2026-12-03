@@ -27,8 +27,9 @@ FROM python:3.14-slim
 ARG SPECIVO_UID=10001
 ARG SPECIVO_GID=10001
 
-# Patch base image packages, and install ffmpeg: its ffprobe reads the technical
-# metadata of meeting recordings (in the isolated celery-media worker). In this
+# Patch base image packages, and install ffmpeg: ffprobe reads the technical
+# metadata of meeting recordings and ffmpeg converts them to an audio-only copy
+# (both in the isolated celery-media worker only). In this
 # layer, so the upgrade keeps it patched with the rest of the system.
 RUN apt-get update -qq && apt-get upgrade -y -qq \
     && apt-get install -y -qq --no-install-recommends ffmpeg \

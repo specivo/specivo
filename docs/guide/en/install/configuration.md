@@ -77,7 +77,11 @@ docker compose up -d
 | `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
 | `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
 | `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
-| `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
+| `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe and ffmpeg. Default `false`. |
+| `FFMPEG_PATH` | The ffmpeg binary that makes the [audio-only copy](#recording-conversion) of each recording. Default: `ffmpeg` on `PATH` (the image bundles it). A path that does not exist makes conversion unavailable. |
+| `FFMPEG_TIMEOUT_SECONDS` | The longest one conversion may run, in seconds; each run's own limit is 60 s plus half the recording's length, up to this. Default `3600`. Read by `celery-media` and `celery-worker`. |
+| `MEDIA_OUTPUT_SIZE` | Size of the `media-out` tmpfs volume where `celery-media` leaves converted files for `celery-worker`. Default `512m` (memory, used only while a file waits to be collected). |
+| `MEDIA_OUTPUT_DIR` | That directory, for installs without Compose; both workers must see the same one. Default `data/media-out`. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
@@ -927,6 +931,74 @@ has run, the metadata is **pending**.
   down) and those that failed for a reason that may pass (a missing file, a timeout, no ffprobe),
   six hours later, up to five attempts; then the recording shows `failed` with `gave_up`. A file
   ffprobe cannot read is final. Recordings stored before the upgrade are probed by the same job.
+
+### Recording conversion (ffmpeg) {#recording-conversion}
+
+By default, every uploaded recording, audio or video, is converted to an **audio-only copy**: Opus
+in Ogg, mono, 32 kb/s, with all metadata removed. Only that copy is played. A video keeps only its
+sound. The upload itself (the **original**) is deleted a set time after the conversion.
+
+Why: a recording is a file someone uploaded, and every reader's browser decodes it. A crafted file
+can target bugs in the browser's media decoder, and recordings often carry personal metadata
+(where they were made, the device, the owner's name). The copy is made by Specivo's own encoder
+from the decoded sound, so it carries neither.
+
+- **States** (`media.conversion_status` in the meeting): `pending` and `converting` (shown as
+  processing: nothing plays yet), `ready` (the copy plays), `failed` (with `conversion_error`, for
+  example `no_audio_track` for a video without sound; nothing plays, the original is kept and not
+  deleted; an administrator can retry, `POST /api/v1/projects/<key>/meetings/<n>/media/conversion/`,
+  or delete the recording) and `unavailable` (no media worker with ffmpeg: the original plays as
+  before, with the file headers below).
+- **The original** is kept until its delay has passed, then deleted by an hourly job (audited as
+  `meeting_media_original_purged`); the copy stays. Until then, only instance administrators and
+  the project's administrators can download it (`media.original` in the meeting), as a download,
+  never played in the page. **Video is kept only until the original is purged. After that, only
+  the audio remains.** The delay is **Delete uploads after conversion (hours)** in
+  **Administration → Settings → Meeting recordings** (default 24), and a project can set its own,
+  `meeting_media_original_retention_hours` (`PATCH /api/v1/projects/<key>/`, project
+  administrators; `null` goes back to the instance default). `0` deletes the original right after
+  a successful conversion. A failed conversion never deletes anything. `meeting_media_retention_days`
+  still deletes the whole recording, copy included.
+- **Turning conversion off:** **Administration → Settings → Meeting recordings**, or
+  `PATCH /api/v1/admin/settings/meeting-media/` with `{"conversion": "off"}`. Instance
+  administrators only; every change is audited (`meeting_media_settings_changed`). With conversion
+  off, uploads are played as they are. What that means:
+    - a crafted file can target bugs in the browser's media decoder on the computer of anyone who
+      plays it;
+    - recordings can carry personal metadata, such as a location, a device or an owner's name, and
+      every reader can download it;
+    - the file headers Specivo sends (the type it read from the content at upload, `nosniff`, a
+      sandbox `Content-Security-Policy`, `Cross-Origin-Resource-Policy`, a download for anything
+      that is not an allowed media type) stop a file from running as a web page on this site, but
+      they do not protect the decoder.
+- **Switching:** off → on converts new uploads at once and, through an hourly job, the recordings
+  that have no copy yet (50 per hour, oldest first), then deletes their originals after the delay.
+  This includes recordings stored before 0.18.0. On → off stops converting and deleting: copies
+  already made keep playing, recordings waiting for a copy play as uploaded, and originals already
+  deleted do not come back.
+- **Isolated:** ffmpeg decodes the whole untrusted file, so it runs only in `celery-media`, with
+  everything listed under [Recording metadata](#recording-metadata). It reads the recording
+  read-only and writes only to the `media-out` volume, a size-limited tmpfs (`MEDIA_OUTPUT_SIZE`)
+  shared with `celery-worker`, one directory per task. It can neither change nor delete a stored
+  recording. `celery-worker` then checks the file before keeping it: it copies it (never follows a
+  link), reads it as Ogg Opus with one audio stream and no tags but the encoder's name, compares
+  its duration with the recording's, and checks its size against a bound for that duration. The
+  task's directory is removed whatever the outcome.
+
+    Each ffmpeg run reads local files only, only the demuxers of the allowed types, decodes audio
+    only (a video stream is never decoded), keeps the first audio stream and drops video,
+    subtitles, data, chapters and all metadata. It runs under a wall-clock limit of 60 s plus half
+    the recording's length, at most `FFMPEG_TIMEOUT_SECONDS`, plus CPU, memory
+    (`MEDIA_TOOL_MEMORY_MB`) and file size limits; a run that fails or is killed leaves no file.
+- **Without ffmpeg**, or without a media worker: conversion shows as **unavailable** in the
+  settings card and on the admin dashboard, and recordings are played as uploaded, with the file
+  headers above. Nothing is deleted. Once a media worker with ffmpeg reports, the hourly job
+  converts them.
+- **Retries:** like probes, conversions that were lost or failed for a reason that may pass (a
+  timeout, no ffmpeg, a missing file) are queued again by the hourly job, up to five attempts;
+  then `failed` with `gave_up`.
+- **Load:** one conversion at a time per media worker. Converting the sound of a one-hour recording
+  takes well under a minute of one CPU on a current machine; the copy is about 15 MB per hour.
 
 ## Live updates (WebSockets)
 

@@ -210,6 +210,22 @@ The image now includes Debian's `ffmpeg` package, so it is about 585 MB larger o
 them within the hour. New recordings are stored under `attachments/meeting-media/`, the only
 directory the media worker sees.
 
+### Meeting recordings are converted to an audio-only copy
+
+0.18.0 converts every meeting recording to an audio-only Opus copy without metadata, plays only
+that copy, and deletes the upload 24 hours after its conversion (see
+[Recording conversion](configuration.md#recording-conversion)). **Video recordings keep only their
+sound once the original is deleted.** Conversion is on by default.
+
+1. Take the new `docker-compose.yml`: it adds the `media-out` volume (a 512 MB tmpfs, memory used
+   only while a converted file waits to be collected) to `celery-media` and `celery-worker`.
+2. `docker compose up -d` as usual. Migration `0111` adds the conversion columns.
+3. Recordings already stored are converted by an hourly job, 50 at a time, and their uploads are
+   deleted 24 hours later. To keep the uploads longer, set **Delete uploads after conversion
+   (hours)** in **Administration → Settings → Meeting recordings** (or a project's
+   `meeting_media_original_retention_hours`) before the job runs. To keep playing uploads as they
+   are, turn conversion off there; read what that means first.
+
 ### Schema clean-up
 
 Migration `0108` brings the database in line with the models: two API key columns become `BIGINT`,

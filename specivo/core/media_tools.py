@@ -1,4 +1,4 @@
-"""Run a native media tool (ffprobe, later ffmpeg) on an untrusted file, with limits.
+"""Run a native media tool (ffprobe, ffmpeg) on an untrusted file, with limits.
 
 Media tools parse files people uploaded, so a crafted file may exploit a bug
 in a decoder. Every run goes through :func:`run_media_tool`, which gives the
@@ -11,15 +11,16 @@ tool as little as possible:
 * its own process group, killed whole on the wall-clock timeout;
 * resource limits set in the child before ``exec``: CPU seconds, address
   space, the size of any file it writes (its standard output and error go to
-  files, so the same limit caps how much output is read back), open files,
-  and no core dumps;
+  files, so the same limit caps them), open files, and no core dumps; of its
+  standard output and error no more than ``max_capture_bytes`` is read back;
 * the worker's own unprivileged user (the image runs as uid 10001).
 
 The isolation around the process is the deployment's: the bundled Compose
 file runs these tasks in the ``celery-media`` service only, on a queue of
 their own (``MEDIA_QUEUE``), on a network that reaches Valkey and nothing
 else, without the database URL or the secret key, with the attachments
-mounted read-only, a read-only root file system, no capabilities and CPU,
+mounted read-only, one writable directory of bounded size for converted
+files (``MEDIA_OUTPUT_DIR``), a read-only root file system, no capabilities and CPU,
 memory and process limits (see ``docker-compose.yml``).
 
 Settings come from :class:`MediaToolSettings`, which reads only its own
@@ -83,6 +84,14 @@ class MediaToolSettings(BaseSettings):
     #: Where the recordings are: the ``meeting-media`` subdirectory of ``Settings.attachment_upload_dir``
     #: (the only one the isolated media worker gets, read-only).
     media_input_dir: str = "data/attachments/meeting-media"
+    #: The ffmpeg binary; empty looks for ``ffmpeg`` on ``PATH``.
+    ffmpeg_path: str = ""
+    #: The longest one conversion may take, whatever the recording's length (each run's own limit
+    #: is scaled to the duration, ``specivo.services.media_convert.conversion_timeout``).
+    ffmpeg_timeout_seconds: int = Field(default=3600, ge=1, le=6 * 3600)
+    #: Where the media worker writes converted files, one directory per task, for the main side to
+    #: check and copy into place (the only directory the isolated media worker may write).
+    media_output_dir: str = "data/media-out"
     #: Run media tools in a worker that is not the isolated one (``MEDIA_QUEUE=celery``, installs
     #: without Compose). Off: such a worker refuses, and the metadata is ``unavailable: not_isolated``.
     media_allow_unisolated: bool = False
@@ -116,6 +125,13 @@ class ToolLimits:
     #: CPU seconds; defaults to the wall-clock timeout plus one.
     cpu_seconds: int | None = None
     max_open_files: int = 64
+    #: The most of the standard output and error read back; defaults to ``max_output_bytes``.
+    #: A tool that writes a large file (ffmpeg) gets a small cap here for its messages.
+    max_capture_bytes: int | None = None
+
+    @property
+    def capture_bytes(self) -> int:
+        return min(self.max_output_bytes, self.max_capture_bytes or self.max_output_bytes)
 
 
 @dataclass(frozen=True)
@@ -208,9 +224,9 @@ def run_media_tool(argv: Sequence[str], limits: ToolLimits) -> ToolRun:
                 if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
                     _kill_group(process)
                     process.wait()
-        stdout = _read_capped(out_path, limits.max_output_bytes)
-        stderr = _read_capped(err_path, limits.max_output_bytes)
-        limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.max_output_bytes
+        stdout = _read_capped(out_path, limits.capture_bytes)
+        stderr = _read_capped(err_path, limits.capture_bytes)
+        limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.capture_bytes
         return ToolRun(returncode, stdout, stderr, timed_out=timed_out, output_limited=limited)
 
 
@@ -257,6 +273,12 @@ def ffprobe_info() -> ToolInfo:
     return detect_tool("ffprobe", get_media_tool_settings().ffprobe_path)
 
 
+@lru_cache
+def ffmpeg_info() -> ToolInfo:
+    """ffmpeg as this process found it, once (``FFMPEG_PATH``, else ``PATH``)."""
+    return detect_tool("ffmpeg", get_media_tool_settings().ffmpeg_path)
+
+
 def make_not_dumpable() -> bool:
     """Mark this process not dumpable (Linux ``PR_SET_DUMPABLE`` 0); whether it worked.
 
@@ -279,3 +301,4 @@ def reset_media_tools() -> None:
     """Forget the cached settings and detection (tests, after changing the environment)."""
     get_media_tool_settings.cache_clear()
     ffprobe_info.cache_clear()
+    ffmpeg_info.cache_clear()

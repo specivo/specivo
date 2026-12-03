@@ -27,7 +27,15 @@ from specivo.services.attachment_service import AttachmentService
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.fixtures import meeting_media as samples
-from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, forget_audit_throttle
+from tests.integration.meeting_world import (
+    World,
+    add_issue,
+    build_world,
+    call,
+    create_meeting,
+    forget_audit_throttle,
+    set_conversion,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -42,6 +50,12 @@ SANDBOX = "sandbox; default-src 'none'; frame-ancestors 'none'"
 @pytest.fixture
 async def world(db_session: AsyncSession) -> World:
     return await build_world(db_session, "MMD")
+
+
+@pytest.fixture(autouse=True)
+async def conversion_off(db_session: AsyncSession) -> None:
+    """These tests are about the upload as it is played without conversion (see test_meeting_media_convert)."""
+    await set_conversion(db_session, "off")
 
 
 @pytest.fixture

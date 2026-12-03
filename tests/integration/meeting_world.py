@@ -226,3 +226,12 @@ async def forget_audit_throttle() -> None:
     windows = [key async for key in redis.scan_iter(f"{KEY_PREFIX}*") if is_window_key(key)]
     if windows:
         await redis.delete(*windows)
+
+
+async def set_conversion(db: AsyncSession, mode: str) -> None:
+    """Set the instance's meeting media conversion (``audio`` or ``off``) in the test's transaction."""
+    from specivo.core.constants import MEETING_MEDIA_CONVERSION_SETTING
+    from specivo.services.settings_service import SettingsService
+
+    await SettingsService().set_many(db, {MEETING_MEDIA_CONVERSION_SETTING: mode})
+    await db.commit()

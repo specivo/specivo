@@ -130,7 +130,8 @@ def test_the_media_worker_stops_when_started_on_another_queue(monkeypatch: pytes
     exits: list[int] = []
     monkeypatch.setattr(media, "MEDIA_WORKER", True)
     monkeypatch.setattr(media.os, "_exit", exits.append)
-    monkeypatch.setattr(media, "leave_report", lambda: {"ffprobe": {"found": True, "version": "x", "path": "p"}})
+    found = {"found": True, "version": "x", "path": "p"}
+    monkeypatch.setattr(media, "leave_report", lambda: {"ffprobe": found, "ffmpeg": found})
     media._report_media_tools(consumer(MEDIA_QUEUE, "celery"))
     assert exits == [media._WRONG_QUEUE_EXIT]
     exits.clear()
@@ -153,12 +154,13 @@ def test_only_the_media_worker_reports_its_tools() -> None:
 
 
 def _compose(*files: str) -> dict:
-    merged: dict = {"services": {}, "networks": {}}
+    merged: dict = {"services": {}, "networks": {}, "volumes": {}}
     for name in files:
         data = yaml.safe_load((ROOT / name).read_text())
         for service, spec in data["services"].items():
             merged["services"].setdefault(service, {}).update(spec)
         merged["networks"].update(data.get("networks") or {})
+        merged["volumes"].update(data.get("volumes") or {})
     return merged
 
 
@@ -178,7 +180,10 @@ def test_the_media_worker_is_isolated() -> None:
         "SPECIVO_MEDIA_WORKER",
         "FFPROBE_PATH",
         "FFPROBE_TIMEOUT_SECONDS",
+        "FFMPEG_PATH",
+        "FFMPEG_TIMEOUT_SECONDS",
         "MEDIA_TOOL_MEMORY_MB",
+        "MEDIA_OUTPUT_DIR",
     }
     assert media["environment"]["SPECIVO_MEDIA_WORKER"] == "1"
     # Its own Valkey user, never the main password.
@@ -194,10 +199,24 @@ def test_the_media_worker_is_isolated() -> None:
     assert on_media == ["celery-media", "valkey"]
     assert "extra_hosts" not in media
 
-    # The recordings only, read-only; a read-only root; no capabilities; limits.
+    # The recordings only, read-only, and one writable place for converted files: the media-out
+    # volume, a size-limited tmpfs; a read-only root; no capabilities; limits.
     assert media["volumes"] == [
-        "${SPECIVO_DATA_DIR:-./specivo-data}/attachments/meeting-media:/app/data/attachments/meeting-media:ro"
+        "${SPECIVO_DATA_DIR:-./specivo-data}/attachments/meeting-media:/app/data/attachments/meeting-media:ro",
+        "media-out:/app/data/media-out",
     ]
+    assert media["environment"]["MEDIA_OUTPUT_DIR"] == "/app/data/media-out"
+    out = compose["volumes"]["media-out"]["driver_opts"]
+    assert out["type"] == "tmpfs"
+    assert out["o"].startswith("size=${MEDIA_OUTPUT_SIZE:-512m},uid=10001,gid=10001,mode=0700")
+    assert {"noexec", "nosuid", "nodev"} <= set(out["o"].split(","))
+    # Shared with the worker that checks and copies the files, and nobody else.
+    sharing = sorted(
+        name
+        for name, spec in compose["services"].items()
+        if any(str(v).startswith("media-out:") for v in spec.get("volumes") or [])
+    )
+    assert sharing == ["celery-media", "celery-worker"]
     assert media["read_only"] is True
     assert media["cap_drop"] == ["ALL"]
     assert "no-new-privileges:true" in media["security_opt"]

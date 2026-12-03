@@ -1,4 +1,4 @@
-"""Admin settings API — global application settings and the anonymous access switch."""
+"""Admin settings API — global application settings, the anonymous access switch, meeting media conversion."""
 
 from __future__ import annotations
 
@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_admin_api
+from specivo.core.constants import MEETING_MEDIA_CONVERSION_SETTING, MEETING_MEDIA_ORIGINAL_HOURS_SETTING
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError
 from specivo.models.user import User
 from specivo.schemas.anonymous_access import AnonymousAccessOut, AnonymousAccessProject, AnonymousAccessUpdate
+from specivo.schemas.meeting import MeetingMediaSettingsOut, MeetingMediaSettingsUpdate
 from specivo.schemas.money import ReportingCurrencyOut, ReportingCurrencyUpdate
 from specivo.services.ai_subscription_service import SELF_SERVICE_SETTING_KEY as AI_SUBSCRIPTIONS_SELF_SERVICE_KEY
 from specivo.services.anonymous_access_service import (
@@ -20,6 +22,7 @@ from specivo.services.anonymous_access_service import (
 )
 from specivo.services.currency_service import REPORTING_CURRENCY_SETTING_KEY, CurrencyService
 from specivo.services.exchange_rate_service import EXCHANGE_RATE_SETTING_KEYS
+from specivo.services.meeting_media_settings import conversion_state, media_settings, update_media_settings
 from specivo.services.settings_service import SettingsService
 from specivo.services.sso.auth_settings import AUTH_SETTING_KEYS
 
@@ -34,6 +37,8 @@ _MANAGED_SETTINGS = {
     AI_SUBSCRIPTIONS_SELF_SERVICE_KEY: "/api/v1/admin/ai-subscriptions/settings/",
     **dict.fromkeys(sorted(EXCHANGE_RATE_SETTING_KEYS), "/api/v1/admin/exchange-rates/settings/"),
     **dict.fromkeys(sorted(AUTH_SETTING_KEYS), "/api/v1/admin/settings/authentication/"),
+    MEETING_MEDIA_CONVERSION_SETTING: "/api/v1/admin/settings/meeting-media/",
+    MEETING_MEDIA_ORIGINAL_HOURS_SETTING: "/api/v1/admin/settings/meeting-media/",
 }
 
 
@@ -148,3 +153,66 @@ async def update_reporting_currency(
     """
     code = await CurrencyService().set_instance_reporting_currency(db, data.code, current_user, request=request)
     return ReportingCurrencyOut(code=code)
+
+
+async def _meeting_media_out(db: AsyncSession) -> MeetingMediaSettingsOut:
+    settings = await media_settings(db)
+    state = await conversion_state(settings)
+    return MeetingMediaSettingsOut(
+        conversion=settings.conversion,
+        original_retention_hours=settings.original_retention_hours,
+        status=state.status,
+        unavailable_reason=state.unavailable_reason,
+        ffmpeg_version=state.ffmpeg_version,
+        reported_at=state.reported_at,
+    )
+
+
+_MEETING_MEDIA_RISKS = """
+**Conversion** (``audio``, the default) re-encodes every meeting recording to an audio-only Opus copy with all
+metadata removed, plays only that copy, and deletes the upload a set time after (``original_retention_hours``,
+which projects may override; 0 deletes it at once). Video is kept only until the upload is deleted: after that,
+only the audio remains. Until then, only administrators can download the upload.
+
+**Turning it off** (``off``) plays uploads as they are. What that means:
+
+- A crafted file can target bugs in the browser's media decoder on the computer of anyone who plays it.
+- Recordings can carry personal metadata, such as a location, a device or an owner's name, and every reader can
+  download it.
+- The file headers Specivo sends stop a file from running as a web page on this site, but they do not protect
+  the decoder.
+
+Turning it off stops conversion and purging; copies already made keep being played, and deleted uploads do not
+come back. Turning it on converts new uploads and, through an hourly sweep, the recordings that have no copy yet.
+Every change is audited (``meeting_media_settings_changed``).
+"""
+
+
+@router.get("/admin/settings/meeting-media/", response_model=MeetingMediaSettingsOut)
+async def get_meeting_media_settings(
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> MeetingMediaSettingsOut:
+    """Return the meeting media conversion settings and whether conversion runs (admin only)."""
+    return await _meeting_media_out(db)
+
+
+@router.patch(
+    "/admin/settings/meeting-media/", response_model=MeetingMediaSettingsOut, description=_MEETING_MEDIA_RISKS
+)
+async def update_meeting_media_settings(
+    data: MeetingMediaSettingsUpdate,
+    request: Request,
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> MeetingMediaSettingsOut:
+    """Change the meeting media conversion settings (instance administrators only, audited)."""
+    await update_media_settings(
+        db,
+        current_user,
+        conversion=data.conversion,
+        original_retention_hours=data.original_retention_hours,
+        request=request,
+    )
+    await db.commit()
+    return await _meeting_media_out(db)
