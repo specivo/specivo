@@ -52,7 +52,7 @@ async def link(
 async def links(client: AsyncClient, world: World, who: str, number: int, **params: Any) -> list[dict]:
     resp = await call(client, world, who, "GET", f"{world.base}{number}/passage-links/", params=params)
     assert resp.status_code == 200, resp.text
-    return list(resp.json())
+    return list(resp.json()["items"])
 
 
 async def passages(client: AsyncClient, world: World, number: int) -> dict[int, dict]:

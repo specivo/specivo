@@ -702,3 +702,27 @@ async def test_a_link_of_another_meeting_is_not_found(
         resp = await call(client, world, "author", method, f"{world.base}{second}/passage-links/{made['id']}/{suffix}")
         assert resp.status_code == 404, (method, suffix)
     assert len(await links(client, world, "author", first)) == 1
+
+
+async def test_paging_and_the_total_count_only_targets_the_reader_may_see(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    # The member reads issues and meetings, not the wiki: both pages are hidden from them.
+    pages = [await _wiki_page(db_session, world, f"Hidden page {n}") for n in (1, 2)]
+    for name in ("Seen one", "Seen two"):
+        await add_issue(db_session, world, name)
+    number = await _meeting(client, world)
+    # Hidden targets first in reading order, so a page cut before filtering would come back short.
+    for passage, target in ((1, pages[0]), (2, pages[1]), (3, _key(world, "Seen one")), (4, _key(world, "Seen two"))):
+        assert (await link(client, world, "author", number, passage, target)).status_code == 201
+
+    url = f"{world.base}{number}/passage-links/"
+    first = (await call(client, world, "member", "GET", url, params={"limit": 2})).json()
+    assert first["total_count"] == 2
+    assert [item["target_ref"] for item in first["items"]] == [_key(world, "Seen one"), _key(world, "Seen two")]
+    second = (await call(client, world, "member", "GET", url, params={"limit": 2, "offset": 2})).json()
+    assert (second["items"], second["total_count"]) == ([], 2)
+    assert "Hidden page" not in str(first) + str(second)
+    # The author, who reads the wiki, gets all four.
+    every = (await call(client, world, "author", "GET", url, params={"limit": 2})).json()
+    assert every["total_count"] == 4 and len(every["items"]) == 2
