@@ -62,7 +62,7 @@ from specivo.core.rate_limit import enforce_rate_limit
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.services.agent_session_service import AgentSessionService
-from specivo.services.api_key_service import ApiKeyService
+from specivo.services.api_key_service import ApiKeyService, refused_api_key_id
 
 logger = logging.getLogger(__name__)
 
@@ -592,7 +592,7 @@ async def authenticate_request(
                 client_ip=client_ip,
             )
         except AppError as exc:
-            await _log_auth_failure(db, exc.code, request)
+            await _log_auth_failure(db, exc.code, request, refused_api_key_id(exc))
             raise
         # No API key can name the anonymous row or another ``$`` system
         # account: ApiKeyService refuses to create or accept one. Refused again
@@ -835,45 +835,18 @@ async def get_reader(
 # ---------------------------------------------------------------------------
 
 
-async def audit_refused_credential(
-    session: AsyncSession, reason: str, *, source: str | None = None, **request_columns: str | None
-) -> None:
-    """Record a presented credential that was refused as ``auth_failure``; never raises.
-
-    Throttled per client address (an IPv6 /64), *source* and *reason*
-    (``specivo.services.audit_throttle.write_per_address``): one row a
-    minute, the next one carrying ``details["suppressed"]``, the number left
-    out, or a summary row once the address stops. Inside a request the row
-    is held and written after the response by ``AuditBatchMiddleware``;
-    elsewhere in a session of its own on *session*'s engine, so a refusal's
-    rollback never takes it along. Without Valkey every refusal is written.
-    The REST path (no *source*), MCP (``mcp``) and the realtime socket
-    (``realtime``) are throttled apart. *request_columns* (``ip_address``,
-    ``request_id``, ``user_agent``) win over the bound audit context's.
-    """
-    try:
-        from specivo.services import audit_throttle
-        from specivo.services.security_audit_service import AuditEvent
-
-        details = {"reason": reason} if source is None else {"reason": reason, "source": source}
-        name = reason if source is None else f"{source}:{reason}"
-        await audit_throttle.write_per_address(
-            session, AuditEvent.AUTH_FAILURE, name, details=details, user_id=None, **request_columns
-        )
-    except Exception:
-        logger.warning("Security audit logging failed for a refused credential", exc_info=True)
-
-
-async def _log_auth_failure(db: AsyncSession, reason: str, request: Request) -> None:
+async def _log_auth_failure(db: AsyncSession, reason: str, request: Request, api_key_id: int | None = None) -> None:
     """Log a refused credential (a bad API key or token) presented to the REST API or a page.
 
     Only credentials that were presented and refused are recorded (see
-    :func:`audit_refused_credential`); a request with no credentials and an
-    expired browser session are routine and are not.
+    ``specivo.core.refused_credential.audit_refused_credential``); a request with no credentials and an
+    expired browser session are routine and are not. *api_key_id* names a
+    real key that was refused.
     """
+    from specivo.core.refused_credential import audit_refused_credential
     from specivo.services.security_audit_service import SecurityAuditService
 
-    await audit_refused_credential(db, reason, **SecurityAuditService.request_info(request))
+    await audit_refused_credential(db, reason, api_key_id=api_key_id, **SecurityAuditService.request_info(request))
 
 
 def token_remaining_ttl(exp: int) -> int:

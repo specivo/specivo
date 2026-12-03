@@ -808,4 +808,4 @@ async def test_key_deactivated_mid_session_writes_auth_failure(mcp_key, db_engin
         assert (await _mcp_whoami(http, raw_key, session))["isError"] is True
 
         [row] = await _refused_mcp_rows(db_engine)
-        assert row.details == {"reason": "api_key_inactive", "source": "mcp"}
+        assert row.details == {"reason": "api_key_inactive", "source": "mcp", "api_key_id": key_id}

@@ -14,6 +14,13 @@ Two-layer design for instant key revocation:
    keys even within a long-lived SSE session.
 
 The raw key travels through a contextvar, never logged or exposed.
+
+**Where a call came from.** Both transports hand each inbound message to
+the server in the context of the HTTP request that carried it (the SDK's
+context-aware streams), so a tool call runs with the audit context of its
+own POST, not of the request that opened the session. The client address
+checked against a key's IP allowlist, and the address and request id of a
+refusal, are those of that POST (``current_request_info``).
 """
 
 from __future__ import annotations
@@ -29,7 +36,7 @@ from specivo.core.constants import API_KEY_MIN_LENGTH, API_KEY_PREFIX, MCP_PENDI
 from specivo.core.exceptions import AppError
 from specivo.models.auth import ApiKey
 from specivo.models.user import User
-from specivo.services.api_key_service import ApiKeyService
+from specivo.services.api_key_service import ApiKeyService, refused_api_key_id
 
 logger = logging.getLogger(__name__)
 
@@ -56,24 +63,37 @@ def key_principal(raw_key: str) -> str:
     return hashlib.sha256(b"specivo-mcp-session-owner:" + raw_key.encode()).hexdigest()
 
 
-async def _audit_refused_key(reason: str) -> None:
+async def _audit_refused_key(reason: str, api_key_id: int | None = None) -> None:
     """Record a refused key as ``auth_failure`` with ``source: mcp``, throttled per address and reason.
 
-    See ``specivo.core.security.audit_refused_credential``: held by the
+    See ``specivo.core.refused_credential.audit_refused_credential``: held by the
     request and written after the response, or written in a session of its
     own (the tool call's session rolls back when the key is refused).
     Throttled apart from REST, so a refusal on one path does not hide one
-    on the other. Never raises, and never records the key.
+    on the other. *api_key_id* names a real key that was refused
+    (``refused_api_key_id``), never an unknown one. Never raises, and never
+    records the raw key.
     """
     try:
         from specivo.core.database import get_session_factory
-        from specivo.core.security import audit_refused_credential
+        from specivo.core.refused_credential import audit_refused_credential
 
         # The session only names the engine for a row written at once; it opens no connection itself.
         async with get_session_factory()() as session:
-            await audit_refused_credential(session, reason, source="mcp")
+            await audit_refused_credential(session, reason, source="mcp", api_key_id=api_key_id)
     except Exception:
         logger.warning("Security audit logging failed for a refused MCP key", exc_info=True)
+
+
+async def _authenticate(session: AsyncSession, raw_key: str) -> tuple[User, ApiKey]:
+    """Check *raw_key* from the address of the current request; audit and re-raise a refusal."""
+    from specivo.services.security_audit_service import current_request_info
+
+    try:
+        return await _api_key_svc.authenticate(session, raw_key, client_ip=current_request_info()["ip_address"])
+    except AppError as exc:
+        await _audit_refused_key(exc.code, refused_api_key_id(exc))
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -122,9 +142,8 @@ async def resolve_key_owner(raw_key: str) -> tuple[int, int] | None:
 
     async with get_session_factory()() as session:
         try:
-            user, api_key = await _api_key_svc.authenticate(session, raw_key)
-        except AppError as exc:
-            await _audit_refused_key(exc.code)
+            user, api_key = await _authenticate(session, raw_key)
+        except AppError:
             return None
         await session.commit()
         return api_key.id, user.id
@@ -148,8 +167,4 @@ async def authenticate_mcp_tool(session: AsyncSession) -> tuple[User, ApiKey]:
     if raw_key is None:
         raise RuntimeError("MCP request has no API key in context -- not authenticated")
 
-    try:
-        return await _api_key_svc.authenticate(session, raw_key)
-    except AppError as exc:
-        await _audit_refused_key(exc.code)
-        raise
+    return await _authenticate(session, raw_key)

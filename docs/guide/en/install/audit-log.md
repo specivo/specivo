@@ -78,7 +78,10 @@ activity ingest, Hermes events), and a request refused for its credentials (that
 - **Repeated refusals.** A credential that is presented and refused (a bad token, or an invalid,
   inactive or expired API key) is recorded as `auth_failure` once a minute per client address and
   reason, not once per request. API and MCP refusals are counted apart, and those from the MCP
-  endpoint are marked **MCP**.
+  endpoint are marked **MCP**. When the refused key exists (it is inactive, expired, or used from an
+  address its IP allowlist doesn't include), the row's details name it (`api_key_id`), and each key
+  is counted on its own. A key refused during an MCP session is recorded with the address and
+  request id of the refused call.
 - **Anonymous reading** of public projects.
 
 ## Reading it
