@@ -567,6 +567,12 @@ class _RecordingLinks:
     async def on_redact(self, session: AsyncSession, passage_id: int, start: int, end: int, length: int) -> None:
         self.calls.append(("redact", passage_id, start, end, length))
 
+    async def on_edit(self, session: AsyncSession, passage_id: Any, old_text: str, new_text: str) -> None:
+        # Called once the new text is stored, with both texts.
+        stored = await session.scalar(select(Passage.text).where(Passage.id == passage_id))
+        assert stored == new_text
+        self.calls.append(("edit", passage_id, old_text, new_text))
+
     async def on_delete(self, session: AsyncSession, passage_ids: Sequence[Any]) -> None:
         self.calls.append(("delete", list(passage_ids)))
 
@@ -596,6 +602,20 @@ async def test_link_hooks_follow_split_merge_and_block_delete(
     passage_hooks.register_reindex(reindex)
     try:
         four = await _id(db_session, meeting, 4)
+        conversation = await conversation_of(db_session, meeting)
+        lock = await _lock(db_session, meeting, 4)
+        await _review.edit(db_session, conversation, 4, PassageEditIn(lock_version=lock, speaker="Priya Nair"), admin)
+        assert links.calls == []  # a speaker change does not touch the text
+        lock = await _lock(db_session, meeting, 4)
+        await _review.edit(
+            db_session, conversation, 4, PassageEditIn(lock_version=lock, text="We ship Friday. Tests first!"), admin
+        )
+        assert links.calls == [("edit", four, "We ship Friday. Tests first.", "We ship Friday. Tests first!")]
+        lock = await _lock(db_session, meeting, 4)
+        await _review.edit(
+            db_session, conversation, 4, PassageEditIn(lock_version=lock, text="We ship Friday. Tests first."), admin
+        )
+        links.calls.clear()
         await _review.split(db_session, await conversation_of(db_session, meeting), 4, PassageSplitIn(at=15), admin)
         seven = await _id(db_session, meeting, 7)
         assert links.calls[-1] == ("split", four, seven, 15, 16)

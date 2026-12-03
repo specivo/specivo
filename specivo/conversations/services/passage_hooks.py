@@ -27,6 +27,12 @@ Passage links (:class:`PassageLinkHooks`)
       overlaps the hidden range is widened or cut to cover the placeholder
       instead, so it never points into text that is gone. A link stores no
       copy of the quoted words: a quote is always read from the passage.
+    - **edit**: the text changed from *old_text* to *new_text*
+      (:meth:`PassageLinkHooks.on_edit`). A span whose exact words are still
+      there moves with them (:func:`~specivo.conversations.services.transcript_text.remap_spans`);
+      a span whose words changed is dropped, so the link covers the whole
+      passage, and the link records when (``span_dropped_at``). Never
+      refused: an edit corrects the transcript, a link must not block it.
 
 After an import (:data:`Imported`)
     Called with the conversation's id once an import (replace or append) has
@@ -79,6 +85,10 @@ class PassageLinkHooks(Protocol):
 
     async def on_redact(self, session: AsyncSession, passage_id: uuid.UUID, start: int, end: int, length: int) -> None:
         """Code points *start*..*end* of the passage's old text are now a placeholder of *length* code points."""
+        ...
+
+    async def on_edit(self, session: AsyncSession, passage_id: uuid.UUID, old_text: str, new_text: str) -> None:
+        """The passage's text changed from *old_text* to *new_text* (already stored): carry or drop its spans."""
         ...
 
     async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID]) -> None:
@@ -166,6 +176,11 @@ async def on_merge(session: AsyncSession, first_id: uuid.UUID, second_id: uuid.U
 async def on_redact(session: AsyncSession, passage_id: uuid.UUID, start: int, end: int, length: int) -> None:
     for hooks in _registered(_link_hooks):
         await hooks.on_redact(session, passage_id, start, end, length)
+
+
+async def on_edit(session: AsyncSession, passage_id: uuid.UUID, old_text: str, new_text: str) -> None:
+    for hooks in _registered(_link_hooks):
+        await hooks.on_edit(session, passage_id, old_text, new_text)
 
 
 async def on_delete(session: AsyncSession, passage_ids: Sequence[uuid.UUID]) -> None:
