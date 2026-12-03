@@ -128,7 +128,6 @@ async def admin_dashboard(
             "stats": stats,
             "database": database,
             "media_tools": media_tools,
-            "media_tools_checked": True,
         },
     )
 

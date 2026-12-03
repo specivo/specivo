@@ -75,7 +75,9 @@ docker compose up -d
 | `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (the image bundles it). A path that does not exist turns the metadata off. |
 | `FFPROBE_TIMEOUT_SECONDS` | Seconds one probe may run before it is killed. Default `30`. |
 | `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
-| `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`; `celery` runs them in `celery-worker` instead, without the isolation. |
+| `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
+| `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
+| `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
@@ -872,32 +874,55 @@ has run, the metadata is **pending**.
 - **Bundled:** the image installs Debian's `ffmpeg` package, which provides `ffprobe`; `apt-get
   upgrade` in the image build keeps it patched. It adds about 585 MB to the image (on disk).
 - **Isolated:** ffprobe parses files people uploaded, so it runs only in the `celery-media`
-  container. That container gets no `.env`, no database URL and no `SECRET_KEY`; its only network
-  is `media`, which reaches Valkey and nothing else (no database, no internet); it sees the
-  attachments directory read-only and nothing else of the data directory; its root file system is
-  read-only; it has no Linux capabilities and runs as uid 10001; and it has CPU, memory and process
-  limits (`MEDIA_WORKER_CPUS`, `MEDIA_WORKER_MEMORY`). Each ffprobe run also gets its own limits:
-  `FFPROBE_TIMEOUT_SECONDS` of wall time (then its process group is killed), CPU seconds,
-  `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, local files only, only the demuxers of the
-  allowed media types (no playlists or concat lists that would open other files), and a clean
-  environment. The worker sends the result back through Valkey, and the main worker checks it
-  before storing it.
-- **Your own Valkey:** with `REDIS_URL` pointing at a server outside the stack, attach
-  `celery-media` to a network that reaches it, in `docker-compose.override.yml`.
+  container:
+    - no `.env`, no database URL and no `SECRET_KEY`;
+    - its only network is `media`, which reaches Valkey and nothing else (no database, no
+      internet);
+    - in Valkey it logs in as its own user, `specivo-media` (password `MEDIA_VALKEY_PASSWORD`),
+      which may use only the `media` queue and `media:*` keys. It cannot read sessions, tokens
+      or caches, and cannot queue work for the other workers: it leaves each result under
+      `media:result:<task>`, and the main worker collects it and checks it before storing it;
+    - it sees only the recordings (`attachments/meeting-media`), read-only, and no other file
+      of the data directory;
+    - a read-only root file system, no Linux capabilities, uid 10001, and CPU, memory and process
+      limits (`MEDIA_WORKER_CPUS`, `MEDIA_WORKER_MEMORY`); the worker process is not dumpable,
+      so ffprobe cannot read its environment.
+
+    Each ffprobe run also gets its own limits: `FFPROBE_TIMEOUT_SECONDS` of wall time (then its
+    process group is killed), CPU seconds, `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, local
+    files only, only the demuxers of the allowed media types (no playlists or concat lists that
+    would open other files), and a clean environment. Only fixed failure codes leave the worker,
+    never ffprobe's own messages.
+- **`MEDIA_VALKEY_PASSWORD`:** `make configure` generates it. The bundled Valkey creates the
+  `specivo-media` user with it at every start; Compose stops with "MEDIA_VALKEY_PASSWORD is not
+  set" until `.env` has one.
+- **Your own Valkey:** with `REDIS_URL` pointing at a server outside the stack, create the user
+  there with the rules in `docker-compose.yml` (the `user specivo-media` line), set
+  `MEDIA_REDIS_URL=redis://specivo-media:<password>@<host>:6379/0`, and attach `celery-media` to a
+  network that reaches the server, in `docker-compose.override.yml`.
 - **Without Docker:** install FFmpeg from your distribution (`apt install ffmpeg`, `dnf install
-  ffmpeg`, `brew install ffmpeg`) or set `FFPROBE_PATH`. Run a worker for the media queue as an
-  unprivileged user that cannot reach your database or the internet:
-  `SPECIVO_MEDIA_WORKER=1 celery -A specivo.tasks worker --queues=media --concurrency=1`, with only
-  `REDIS_URL` (and the variables above) in its environment and read access to the attachments
-  directory. Or set `MEDIA_QUEUE=celery` to run probes in your main worker, without that isolation.
+  ffmpeg`, `brew install ffmpeg`) or set `FFPROBE_PATH`. The best setup is a separate worker for
+  the media queue, as an unprivileged user that cannot reach your database or the internet, with
+  only `REDIS_URL` (for a Valkey user like `specivo-media`), `SPECIVO_MEDIA_WORKER=1` and the
+  variables above in its environment, read access to the recordings directory
+  (`MEDIA_INPUT_DIR`, default `data/attachments/meeting-media`), and
+  `celery -A specivo.tasks worker --queues=media --concurrency=1 --without-gossip --without-mingle --without-heartbeat`.
+  For a small install you may instead run probes in your main worker: set `MEDIA_QUEUE=celery`
+  and `MEDIA_ALLOW_UNISOLATED=true`. No ACL user is needed then, but ffprobe runs next to your
+  database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and
+  the metadata shows as **unavailable**.
 - **Without ffprobe** (not installed, or `FFPROBE_PATH` pointing nowhere): recordings still upload
   and play as before; their metadata is **unavailable**.
 - **Checking it:** the admin dashboard has a **Media metadata** card with the ffprobe version the
-  media worker found when it last started, or a note when it found none or has not started.
-  `docker compose logs celery-media` shows the same line ("Media tools: ffprobe ...").
-- **Recordings stored before:** they are marked pending when you upgrade, and an hourly job
-  queues their probe, as it does for any probe lost while the broker or `celery-media` was down.
-  Nothing to run by hand.
+  media worker reported (it reports at start and every hour; the report expires after three
+  hours), or a note when it found none or none has reported. `docker compose logs celery-media`
+  shows the same line ("Media tools: ffprobe ..."). Probes are queued only while a media worker
+  has reported, so they do not pile up in a queue that nothing reads: until then recordings stay
+  pending.
+- **Retries:** an hourly job queues again the probes that were lost (a broker or worker that was
+  down) and those that failed for a reason that may pass (a missing file, a timeout, no ffprobe),
+  six hours later, up to five attempts; then the recording shows `failed` with `gave_up`. A file
+  ffprobe cannot read is final. Recordings stored before the upgrade are probed by the same job.
 
 ## Live updates (WebSockets)
 

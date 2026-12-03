@@ -105,7 +105,7 @@ services:
     volumes:
       - ./specivo:/app/specivo:ro
     environment:
-      REDIS_URL: "redis://:dev-valkey-password@valkey:6379/0"
+      REDIS_URL: "redis://specivo-media:dev-media-valkey-password@valkey:6379/0"
       PYTHONPATH: "/app"
 
   celery-beat:
@@ -134,6 +134,7 @@ services:
       - ./specivo-dev-data/valkey:/data
     environment:
       VALKEY_PASSWORD: dev-valkey-password
+      MEDIA_VALKEY_PASSWORD: dev-media-valkey-password
 
   mailhog:
     image: mailhog/mailhog

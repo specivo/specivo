@@ -55,3 +55,27 @@ async def media_tools_status() -> MediaToolsStatus | None:
         logger.warning("Admin dashboard: could not read the media tools report (%s)", type(exc).__name__)
         return None
     return parse_report(raw)
+
+
+#: Probes waiting in the media queue past which no more are queued (nothing may be reading it).
+MAX_BACKLOG = 200
+
+
+def media_worker_ready(redis_url: str, queue: str) -> bool:
+    """Whether a media worker reported lately and its queue is not backed up; False when Valkey cannot be read.
+
+    Checked before a probe is queued, so probes do not pile up in a queue
+    that nothing reads (an install without the media worker): they stay
+    ``pending`` until one reports, and the sweep queues them then.
+    """
+    import redis
+
+    try:
+        client = redis.Redis.from_url(redis_url)
+        try:
+            return bool(client.exists(TOOLS_REPORT_KEY)) and int(client.llen(queue)) < MAX_BACKLOG
+        finally:
+            client.close()
+    except Exception as exc:  # noqa: BLE001 - a broker that is down: queue nothing, the sweep tries again
+        logger.warning("Could not check for the media worker (%s)", type(exc).__name__)
+        return False

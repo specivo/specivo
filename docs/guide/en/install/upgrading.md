@@ -195,12 +195,20 @@ Entries of relations deleted since can't be told apart from correct ones and kee
 ### Recording metadata and the `celery-media` worker
 
 0.18.0 reads the duration and codecs of meeting recordings with ffprobe, in a new, isolated
-`celery-media` container (see [Recording metadata](configuration.md#recording-metadata)). Take the
-new `docker-compose.yml` with the upgrade: it adds the service and an internal `media` network that
-Valkey joins. The image now includes Debian's `ffmpeg` package, so it is about 585 MB larger on
-disk. Migration `0110` adds the metadata columns and marks recordings already stored as pending; the
-worker probes them within the hour. If `REDIS_URL` names your own server, attach `celery-media` to a
-network that reaches it in `docker-compose.override.yml`.
+`celery-media` container (see [Recording metadata](configuration.md#recording-metadata)).
+
+1. Add a `MEDIA_VALKEY_PASSWORD` to `.env` (run `make configure` again, or add a random value of
+   letters, digits and `-._~`). Compose stops with "MEDIA_VALKEY_PASSWORD is not set" until it is
+   there. The bundled Valkey creates the `specivo-media` user with it.
+2. Take the new `docker-compose.yml`: it adds the service and an internal `media` network that
+   Valkey joins. If `REDIS_URL` names your own server, create the user there and set
+   `MEDIA_REDIS_URL` (see the configuration page).
+3. `docker compose up -d` as usual.
+
+The image now includes Debian's `ffmpeg` package, so it is about 585 MB larger on disk. Migration
+`0110` adds the metadata columns and marks recordings already stored as pending; the worker probes
+them within the hour. New recordings are stored under `attachments/meeting-media/`, the only
+directory the media worker sees.
 
 ### Schema clean-up
 

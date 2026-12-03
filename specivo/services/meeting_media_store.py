@@ -33,7 +33,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.core.constants import MEETING_MEDIA_RETENTION_MAX_DAYS, MEETING_MEDIA_RETENTION_SETTING
+from specivo.core.constants import (
+    MEETING_MEDIA_RETENTION_MAX_DAYS,
+    MEETING_MEDIA_RETENTION_SETTING,
+    MEETING_MEDIA_SUBDIR,
+)
 from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.meeting import Meeting
@@ -100,14 +104,16 @@ async def adopt_file(session: AsyncSession, meeting: Meeting, received: Received
     """Make *received* an attachment of *meeting* by renaming it into place in the attachments directory.
 
     The upload route checked the type and size and hashed the bytes as they
-    arrived: the file is moved, never copied or read again, and gets the
-    extension of its sniffed type (never the client's). No issue history is
+    arrived: the file is moved, never copied or read again, into the
+    ``meeting-media`` subdirectory (the only one the isolated media worker
+    sees), and gets the extension of its sniffed type (never the client's). No issue history is
     recorded and the name is not made unique in the project. ``received.path``
     follows the file, so the caller can still remove it if the transaction
     does not commit.
     """
-    disk_filename = f"{uuid.uuid4()}{EXTENSIONS.get(received.content_type, '')}"
+    disk_filename = f"{MEETING_MEDIA_SUBDIR}/{uuid.uuid4()}{EXTENSIONS.get(received.content_type, '')}"
     target = AttachmentService.upload_dir() / disk_filename
+    target.parent.mkdir(parents=True, exist_ok=True)
     os.replace(received.path, target)
     received.path = target
     attachment = Attachment(

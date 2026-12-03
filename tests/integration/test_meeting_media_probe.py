@@ -1,10 +1,11 @@
 """A meeting recording's technical metadata end to end: upload, the probe with the real ffprobe, the meeting response.
 
 The Celery hops are run in the test, in order, with the services they call:
-the upload queues ``(meeting, attachment)``; ``stored_file`` finds the disk
-name (``probe_meeting_media``); ``probe_media_file`` runs ffprobe on it, as
-the media worker does; ``apply_result`` stores what came back
-(``store_meeting_media_probe``). Media comes from the real ffmpeg
+the upload queues ``(meeting, attachment)``; ``claim`` counts the attempt and
+gives the recording's name (``probe_meeting_media``); ``probe`` runs ffprobe
+on it, as the media worker does; ``apply_result`` stores what came back
+(``collect_meeting_media_probe``). The real worker, Valkey ACL user and
+result hand-over are in ``test_media_worker_acl``. Media comes from the real ffmpeg
 (``tests.fixtures.media_samples``); the tests skip without it, except the
 ones about a missing ffprobe.
 """
@@ -27,8 +28,15 @@ from specivo.core.media_tools import TOOLS_REPORT_KEY
 from specivo.core.utils import utcnow
 from specivo.models.meeting import Meeting
 from specivo.services import attachment_service, meeting_media_probe
-from specivo.services.meeting_media_probe import apply_result, due_for_probe, pending_probes, stored_file
-from specivo.tasks.media import probe_media_file
+from specivo.services.meeting_media_probe import (
+    MAX_ATTEMPTS,
+    apply_result,
+    claim,
+    due_for_probe,
+    give_up,
+    pending_probes,
+)
+from specivo.tasks.media import probe
 from tests.fixtures.media_samples import encoder_available, make, media_dir, needs_ffmpeg  # noqa: F401
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
@@ -45,7 +53,8 @@ def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path
     """Attachments in a temporary directory, for the app and for the media worker's settings alike."""
     target = tmp_path / "attachments"
     monkeypatch.setattr(attachment_service, "_upload_dir", target)
-    monkeypatch.setenv("ATTACHMENT_UPLOAD_DIR", str(target))
+    monkeypatch.setenv("MEDIA_INPUT_DIR", str(target / "meeting-media"))
+    monkeypatch.setenv("MEDIA_ALLOW_UNISOLATED", "1")
     monkeypatch.delenv("FFPROBE_PATH", raising=False)
     media_tools.reset_media_tools()
     yield target
@@ -81,14 +90,19 @@ async def _row(db: AsyncSession, world: World, number: int) -> Meeting:
     return meeting
 
 
-async def _probe_now(db: AsyncSession, world: World, number: int) -> bool:
-    """Run the probe's three hops for the meeting's current recording, as the workers would."""
+async def _claim(db: AsyncSession, world: World, number: int) -> tuple[Meeting, str]:
     meeting = await _row(db, world, number)
     assert meeting.media_attachment_id is not None
-    name = await stored_file(db, meeting.id, meeting.media_attachment_id)
+    name = await claim(db, meeting.id, meeting.media_attachment_id, utcnow())
     assert name is not None
-    result = probe_media_file.run(name)
-    return await apply_result(db, meeting.id, meeting.media_attachment_id, result)
+    return meeting, name
+
+
+async def _probe_now(db: AsyncSession, world: World, number: int) -> bool:
+    """Run the probe's hops for the meeting's current recording, as the workers would."""
+    meeting, name = await _claim(db, world, number)
+    assert meeting.media_attachment_id is not None
+    return await apply_result(db, meeting.id, meeting.media_attachment_id, probe(name), utcnow())
 
 
 async def _media(client: AsyncClient, world: World, number: int) -> dict:
@@ -231,9 +245,8 @@ async def test_replacing_probes_again_and_deleting_clears(
 ) -> None:
     number = await _meeting(client, world)
     first = (await _upload(client, world, number, make(media_dir, "mp3"), "audio/mpeg"))["media"]
-    await _probe_now(db_session, world, number)
-    first_name = await stored_file(db_session, (await _row(db_session, world, number)).id, first["attachment_id"])
-    old_result = probe_media_file.run(str(first_name))
+    _meeting_row, first_name = await _claim(db_session, world, number)
+    old_result = probe(first_name)  # still running while the recording is replaced
 
     second = (await _upload(client, world, number, make(media_dir, "h264"), "video/mp4"))["media"]
     assert second["probe_status"] == "pending"
@@ -241,7 +254,7 @@ async def test_replacing_probes_again_and_deleting_clears(
 
     # A late result of the first recording is dropped.
     meeting = await _row(db_session, world, number)
-    assert not await apply_result(db_session, meeting.id, first["attachment_id"], old_result)
+    assert not await apply_result(db_session, meeting.id, first["attachment_id"], old_result, utcnow())
     assert (await _row(db_session, world, number)).media_probe_status == "pending"
 
     await _probe_now(db_session, world, number)
@@ -261,38 +274,123 @@ async def test_replacing_probes_again_and_deleting_clears(
     )
 
 
+async def _tiny_upload(client: AsyncClient, world: World, db: AsyncSession) -> tuple[int, Meeting, int]:
+    from tests.fixtures import meeting_media as tiny
+
+    number = await _meeting(client, world)
+    files = {"file": ("call.wav", tiny.wav(), "audio/wav")}
+    uploaded = (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).json()
+    return number, await _row(db, world, number), int(uploaded["media"]["attachment_id"])
+
+
 async def test_a_forged_result_is_stored_as_failed(
     client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
 ) -> None:
-    from tests.fixtures import meeting_media as tiny
+    number, meeting, attachment_id = await _tiny_upload(client, world, db_session)
+    for forged in (
+        {"status": "ok", "duration_ms": -1, "probe": {"streams": [{"type": "audio"}] * 1000}, "playable": "yes"},
+        {"status": "ok", "duration_ms": 1000, "playable": "yes"},  # ok without data
+    ):
+        await claim(db_session, meeting.id, attachment_id, utcnow())
+        assert await apply_result(db_session, meeting.id, attachment_id, forged, utcnow())
+        media = await _media(client, world, number)
+        assert media["probe_status"] == "failed" and media["probe_error"] == "invalid_result"
+        assert media["playable"] == "unknown" and media["duration_ms"] is None
 
-    number = await _meeting(client, world)
-    files = {"file": ("call.wav", tiny.wav(), "audio/wav")}
-    uploaded = (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).json()
-    meeting = await _row(db_session, world, number)
-    forged = {"status": "ok", "duration_ms": -1, "probe": {"streams": [{"type": "audio"}] * 1000}, "playable": "yes"}
-    assert await apply_result(db_session, meeting.id, uploaded["media"]["attachment_id"], forged)
-    media = await _media(client, world, number)
-    assert media["probe_status"] == "failed" and media["probe_error"] == "invalid_result"
-    assert media["playable"] == "unknown"
 
-
-async def test_the_sweep_finds_recordings_still_pending(
+async def test_storing_a_result_does_not_move_the_lock_version(
     client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
 ) -> None:
-    from tests.fixtures import meeting_media as tiny
+    """A client that uploads and then edits with the lock_version it got back must not get a conflict."""
+    number, meeting, attachment_id = await _tiny_upload(client, world, db_session)
+    version = (await _media_meeting(client, world, number))["lock_version"]
+    await claim(db_session, meeting.id, attachment_id, utcnow())
+    result = {"status": "failed", "error": "timeout"}
+    assert await apply_result(db_session, meeting.id, attachment_id, result, utcnow())
+    assert (await _media_meeting(client, world, number))["lock_version"] == version
+    edited = await call(
+        client, world, "author", "PATCH", f"{world.base}{number}/", json={"title": "Renamed", "lock_version": version}
+    )
+    assert edited.status_code == 200, edited.text
 
-    number = await _meeting(client, world)
-    files = {"file": ("call.wav", tiny.wav(), "audio/wav")}
-    uploaded = (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).json()
-    meeting = await _row(db_session, world, number)
-    item = (meeting.id, uploaded["media"]["attachment_id"])
 
-    assert item not in await due_for_probe(db_session, utcnow() - timedelta(minutes=10), 1000)
-    assert item in await due_for_probe(db_session, utcnow() + timedelta(seconds=1), 1000)
-    meeting.media_probe_status = "ok"
+async def _media_meeting(client: AsyncClient, world: World, number: int) -> dict:
+    resp = await call(client, world, "member", "GET", f"{world.base}{number}/")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def test_only_a_pending_recording_takes_a_result(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    _number, meeting, attachment_id = await _tiny_upload(client, world, db_session)
+    await claim(db_session, meeting.id, attachment_id, utcnow())
+    assert await apply_result(db_session, meeting.id, attachment_id, {"status": "failed", "error": "timeout"}, utcnow())
+    # A second (replayed or forged) result for the same recording is not taken.
+    assert not await apply_result(
+        db_session, meeting.id, attachment_id, {"status": "failed", "error": "unreadable"}, utcnow()
+    )
+
+
+async def test_the_sweep_retries_lost_probes_and_gives_up_after_the_attempts(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    _number, meeting, attachment_id = await _tiny_upload(client, world, db_session)
+    item = (meeting.id, attachment_id)
+    later = timedelta(minutes=11)
+
+    # Just uploaded: not yet due; never queued and older than ten minutes: due.
+    assert item not in await due_for_probe(db_session, utcnow(), 1000)
+    assert item in await due_for_probe(db_session, utcnow() + later, 1000)
+
+    # Queued, then lost: due again ten minutes after each attempt, until the attempts run out.
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        await claim(db_session, meeting.id, attachment_id, utcnow())
+        assert (await _row(db_session, world, meeting.number)).media_probe["attempts"] == attempt
+        assert item not in await due_for_probe(db_session, utcnow(), 1000)
+        expected = attempt < MAX_ATTEMPTS
+        assert (item in await due_for_probe(db_session, utcnow() + later, 1000)) is expected
+    assert await give_up(db_session, utcnow()) == 0  # not yet ten minutes
+    assert await give_up(db_session, utcnow() + later) >= 1
+    row = await _row(db_session, world, meeting.number)
+    assert row.media_probe_status == "failed"
+    assert row.media_probe == {"error": "gave_up", "attempts": MAX_ATTEMPTS, "at": row.media_probe["at"]}
+
+
+@pytest.mark.parametrize(("error", "retried"), [("timeout", True), ("file_missing", True), ("unreadable", False)])
+async def test_failures_that_may_pass_are_tried_again_later(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, error: str, retried: bool
+) -> None:
+    _number, meeting, attachment_id = await _tiny_upload(client, world, db_session)
+    item = (meeting.id, attachment_id)
+    await claim(db_session, meeting.id, attachment_id, utcnow())
+    await apply_result(db_session, meeting.id, attachment_id, {"status": "failed", "error": error}, utcnow())
+    assert item not in await due_for_probe(db_session, utcnow() + timedelta(hours=1), 1000)
+    assert (item in await due_for_probe(db_session, utcnow() + timedelta(hours=7), 1000)) is retried
+
+
+async def test_an_unavailable_probe_is_tried_again_once_ffprobe_may_be_there(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    _number, meeting, attachment_id = await _tiny_upload(client, world, db_session)
+    await claim(db_session, meeting.id, attachment_id, utcnow())
+    result = {"status": "unavailable", "error": "ffprobe_not_found"}
+    await apply_result(db_session, meeting.id, attachment_id, result, utcnow())
+    assert (meeting.id, attachment_id) in await due_for_probe(db_session, utcnow() + timedelta(hours=7), 1000)
+
+
+async def test_a_recording_outside_the_recordings_directory_is_not_handed_over(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    """Only files under meeting-media/ reach the media worker (the only directory it is given)."""
+    from specivo.models.attachment import Attachment
+
+    _number, meeting, attachment_id = await _tiny_upload(client, world, db_session)
+    attachment = await db_session.get(Attachment, attachment_id)
+    assert attachment is not None and attachment.disk_filename.startswith("meeting-media/")
+    attachment.disk_filename = attachment.disk_filename.removeprefix("meeting-media/")
     await db_session.flush()
-    assert item not in await due_for_probe(db_session, utcnow() + timedelta(seconds=1), 1000)
+    assert await claim(db_session, meeting.id, attachment_id, utcnow()) is None
 
 
 async def test_a_meeting_with_only_a_media_url_is_not_probed(

@@ -20,6 +20,7 @@ in the media worker (``specivo.tasks.media``), which has neither.
 from __future__ import annotations
 
 import json
+import logging
 import math
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,6 +38,11 @@ from specivo.schemas.media_probe import (
     ProbeResult,
 )
 
+logger = logging.getLogger(__name__)
+
+#: How much ffprobe reads, and how long a stretch of media it decodes, to find the streams.
+PROBE_SIZE_BYTES = 5_000_000
+ANALYZE_DURATION_US = 5_000_000
 #: ffprobe's JSON for one file is a few KiB; anything past this is refused as ``output_too_large``.
 MAX_OUTPUT_BYTES = 1024 * 1024
 
@@ -109,6 +115,11 @@ def ffprobe_command(binary: str, path: Path) -> list[str]:
         "json",
         "-show_format",
         "-show_streams",
+        # Bound how much is read and decoded to find the streams (the defaults, made explicit).
+        "-probesize",
+        str(PROBE_SIZE_BYTES),
+        "-analyzeduration",
+        str(ANALYZE_DURATION_US),
         "--",
         str(path),
     ]
@@ -136,7 +147,9 @@ def probe_file(path: Path) -> ProbeResult:
     if run.output_limited or len(run.stdout) > MAX_OUTPUT_BYTES:
         return _failed("output_too_large")
     if run.returncode != 0:
-        return _failed("unreadable", _first_line(run.stderr, path))
+        # Only a fixed code leaves the worker: ffprobe's own words may echo the file or hold addresses.
+        logger.info("ffprobe could not read a recording: %s", _first_line(run.stderr, path))
+        return _failed("unreadable")
     try:
         raw = json.loads(run.stdout)
     except ValueError:

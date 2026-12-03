@@ -8,9 +8,9 @@ No imports from the rest of the application: the media worker loads this.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProbeStatus = Literal["pending", "ok", "failed", "unavailable"]
 Playable = Literal["yes", "no", "unknown"]
@@ -67,3 +67,11 @@ class ProbeResult(BaseModel):
     probe: MediaProbeOut | None = None
     playable: Playable = "unknown"
     error: str | None = Field(default=None, max_length=MAX_ERROR)
+
+    @model_validator(mode="after")
+    def _data_only_when_ok(self) -> Self:
+        if (self.status == "ok") != (self.probe is not None):
+            raise ValueError("a probe result holds data exactly when its status is ok")
+        if self.status != "ok" and (self.duration_ms is not None or self.playable != "unknown"):
+            raise ValueError("a failed or unavailable probe has no duration and no playability")
+        return self

@@ -188,7 +188,7 @@ def test_a_playlist_is_refused_and_opens_nothing_else(media_dir: Path, tmp_path:
         playlist.write_text(body, encoding="utf-8")
         result = probe_file(playlist)
         assert result.status == "failed", name
-        assert result.error and result.error.startswith("unreadable"), result.error
+        assert result.error == "unreadable", result.error
         # The error names no path of the host.
         assert str(tmp_path) not in result.error
 
@@ -205,7 +205,7 @@ def test_a_truncated_file_fails_with_a_reason(media_dir: Path, tmp_path: Path) -
     cut.write_bytes(whole[: len(whole) // 2])
     result = probe_file(cut)
     assert result.status == "failed"
-    assert result.error and result.error.startswith("unreadable")
+    assert result.error == "unreadable"
     assert result.playable == "unknown"
 
 
@@ -215,7 +215,7 @@ def test_a_text_file_named_mp4_fails(tmp_path: Path) -> None:
     text.write_text("These are meeting notes, not a recording.\n" * 20, encoding="utf-8")
     result = probe_file(text)
     assert result.status == "failed"
-    assert result.error and result.error.startswith("unreadable")
+    assert result.error == "unreadable"
 
 
 def test_a_missing_ffprobe_is_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -265,12 +265,17 @@ def test_no_audio_or_video_stream_fails(tmp_path: Path, monkeypatch: pytest.Monk
     assert probe_file(tmp_path / "any.mp3").error == "no_media_streams"
 
 
-def test_a_failing_ffprobe_reports_its_first_error_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failing_ffprobe_gives_a_fixed_code_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ffprobe's own words (which may echo the file, or hold addresses) stay in the worker's log."""
     target = tmp_path / "rec.mp3"
-    fake_ffprobe(tmp_path, monkeypatch, f'echo "{target}: Invalid data found" >&2; exit 1')
-    result = probe_file(target)
+    fake_ffprobe(tmp_path, monkeypatch, f'echo "[mp3 @ 0x7f00aa] {target}: Invalid data <script>" >&2; exit 1')
+    with caplog.at_level("INFO", logger="specivo.services.media_probe"):
+        result = probe_file(target)
     assert result.status == "failed"
-    assert result.error == "unreadable: input: Invalid data found"
+    assert result.error == "unreadable"
+    assert str(target) not in caplog.text and "Invalid data" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -346,11 +351,26 @@ def test_the_allow_list_is_the_documented_one() -> None:
     assert PLAYABLE["ogg"]["audio"] == PLAYABLE["webm"]["audio"] == {"opus", "vorbis"}
 
 
-def test_the_media_settings_mirror_the_main_upload_directory() -> None:
+def test_the_media_settings_point_at_the_recordings_subdirectory() -> None:
+    from specivo.core.constants import MEETING_MEDIA_SUBDIR
+
     assert (
-        media_tools.MediaToolSettings.model_fields["attachment_upload_dir"].default
-        == Settings.model_fields["attachment_upload_dir"].default
+        media_tools.MediaToolSettings.model_fields["media_input_dir"].default
+        == f"{Settings.model_fields['attachment_upload_dir'].default}/{MEETING_MEDIA_SUBDIR}"
     )
+
+
+def test_a_result_holds_data_exactly_when_it_is_ok() -> None:
+    from pydantic import ValidationError
+
+    for bad in (
+        {"status": "ok"},
+        {"status": "failed", "probe": {"streams": []}},
+        {"status": "failed", "duration_ms": 5},
+        {"status": "unavailable", "playable": "yes"},
+    ):
+        with pytest.raises(ValidationError):
+            ProbeResult.model_validate(bad)
 
 
 # ---------------------------------------------------------------------------
@@ -358,11 +378,20 @@ def test_the_media_settings_mirror_the_main_upload_directory() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_task_refuses_names_that_are_not_stored_files() -> None:
-    from specivo.tasks.media import probe_media_file
+@pytest.fixture
+def unisolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Probing allowed in this (not isolated) process, from *tmp_path*."""
+    monkeypatch.setenv("MEDIA_ALLOW_UNISOLATED", "1")
+    monkeypatch.setenv("MEDIA_INPUT_DIR", str(tmp_path))
+    media_tools.reset_media_tools()
+    return tmp_path
+
+
+def test_the_task_refuses_names_that_are_not_stored_files(unisolated: Path) -> None:
+    from specivo.tasks.media import probe
 
     for name in ("../../etc/passwd", "/etc/passwd", "x.mp3", "", "0f8fad5b-d9cb-469f-a165-70867728950e/../x"):
-        assert probe_media_file.run(name) == {
+        assert probe(name) == {
             "status": "failed",
             "duration_ms": None,
             "probe": None,
@@ -371,12 +400,32 @@ def test_the_task_refuses_names_that_are_not_stored_files() -> None:
         }
 
 
-def test_the_task_reports_a_missing_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from specivo.tasks.media import probe_media_file
+def test_the_task_reports_a_missing_file(unisolated: Path) -> None:
+    from specivo.tasks.media import probe
 
-    monkeypatch.setenv("ATTACHMENT_UPLOAD_DIR", str(tmp_path))
+    assert probe("0f8fad5b-d9cb-469f-a165-70867728950e.mp3")["error"] == "file_missing"
+
+
+def test_outside_the_isolated_worker_probing_needs_an_explicit_opt_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.tasks import media
+
+    monkeypatch.delenv("MEDIA_ALLOW_UNISOLATED", raising=False)
+    monkeypatch.setattr(media, "MEDIA_WORKER", False)
     media_tools.reset_media_tools()
-    assert probe_media_file.run("0f8fad5b-d9cb-469f-a165-70867728950e.mp3")["error"] == "file_missing"
+    result = media.probe("0f8fad5b-d9cb-469f-a165-70867728950e.mp3")
+    assert (result["status"], result["error"]) == ("unavailable", "not_isolated")
+
+
+def test_the_result_is_left_under_its_task_id(unisolated: Path) -> None:
+    """The media worker writes its result to a ``media:*`` key; a main worker takes it (once)."""
+    from specivo.tasks.media import write_result
+    from specivo.tasks.meetings import take_result
+
+    write_result("task-1", {"status": "failed", "error": "timeout"})
+    assert take_result("task-1") == {"status": "failed", "error": "timeout"}
+    assert take_result("task-1") is None
 
 
 @needs_ffmpeg
@@ -389,13 +438,14 @@ def test_the_media_worker_probes_without_database_url_or_secret_key(media_dir: P
         "HOME": str(tmp_path),
         "REDIS_URL": "redis://localhost:1/0",
         "SPECIVO_MEDIA_WORKER": "1",
-        "ATTACHMENT_UPLOAD_DIR": str(tmp_path),
+        "MEDIA_INPUT_DIR": str(tmp_path),
     }
     code = (
         "import json, specivo.tasks as t\n"
-        "from specivo.tasks.media import probe_media_file\n"
+        "from specivo.tasks.media import probe\n"
         "assert t.MEDIA_WORKER\n"
-        f"print(json.dumps(probe_media_file.run({name!r})))\n"
+        "assert t.celery_app.conf.result_backend is None\n"
+        f"print(json.dumps(probe({name!r})))\n"
     )
     done = subprocess.run(
         [sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120, check=False

@@ -34,10 +34,11 @@ def _route(task_name: str) -> str:
 def test_only_the_tool_task_goes_to_the_media_queue() -> None:
     assert MEDIA_QUEUE == "media"
     assert _route("specivo.tasks.media.probe_media_file") == MEDIA_QUEUE
+    assert _route("specivo.tasks.media.refresh_media_tools_report") == MEDIA_QUEUE
     default = celery_app.conf.task_default_queue
     for name in (
         "specivo.tasks.meetings.probe_meeting_media",
-        "specivo.tasks.meetings.store_meeting_media_probe",
+        "specivo.tasks.meetings.collect_meeting_media_probe",
         "specivo.tasks.meetings.sweep_media_probes",
     ):
         assert _route(name) == default, name
@@ -49,10 +50,15 @@ def test_the_sweep_runs_hourly() -> None:
     from specivo.tasks.meetings import PROBE_SWEEP_INTERVAL_SECONDS
 
     assert entry["schedule"] == PROBE_SWEEP_INTERVAL_SECONDS
+    report = celery_app.conf.beat_schedule["refresh-media-tools-report"]
+    assert report["task"] == "specivo.tasks.media.refresh_media_tools_report"
+    from specivo.tasks.media import REPORT_INTERVAL_SECONDS, REPORT_TTL_SECONDS
+
+    assert report["schedule"] == REPORT_INTERVAL_SECONDS < REPORT_TTL_SECONDS
 
 
 def _found(name: str | None):
-    """A stand-in for ``run_async`` that answers *name* for the file lookup (and closes the coroutine)."""
+    """A stand-in for ``run_async`` that answers *name* for the claim (and closes the coroutine)."""
 
     def run(coro: object) -> str | None:
         coro.close()  # type: ignore[attr-defined]
@@ -61,11 +67,16 @@ def _found(name: str | None):
     return run
 
 
-def test_the_probe_is_handed_to_the_media_worker_with_the_store_task_linked() -> None:
+def test_the_probe_is_handed_over_and_its_result_collected_by_a_main_worker() -> None:
+    """The media task has no callback: a default-queue task collects the result, so the media worker queues nothing."""
     from specivo.tasks import meetings
 
     name = "0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
-    with patch("specivo.tasks.media.probe_media_file.apply_async") as send:
+    with (
+        patch("specivo.tasks.media.probe_media_file.apply_async") as send,
+        patch.object(meetings.collect_meeting_media_probe, "apply_async") as collect,
+        patch.object(meetings, "_media_worker_ready", return_value=True),
+    ):
         with patch.object(meetings, "run_async", _found(None)):
             assert meetings.probe_meeting_media.run(7, 9) is False
         send.assert_not_called()
@@ -73,10 +84,41 @@ def test_the_probe_is_handed_to_the_media_worker_with_the_store_task_linked() ->
             assert meetings.probe_meeting_media.run(7, 9) is True
     kwargs = send.call_args.kwargs
     assert kwargs["args"] == [name]
-    link = kwargs["link"]
-    assert link.task == "specivo.tasks.meetings.store_meeting_media_probe"
-    assert tuple(link.args) == (7, 9)
+    assert "link" not in kwargs and "link_error" not in kwargs
     assert kwargs["expires"] > 0
+    task_id = kwargs["task_id"]
+    assert collect.call_args.kwargs["args"] == [task_id, 7, 9]
+    assert collect.call_args.kwargs["countdown"] > 0
+
+
+def test_nothing_is_queued_while_no_media_worker_has_reported() -> None:
+    from specivo.tasks import meetings
+
+    with (
+        patch("specivo.tasks.media.probe_media_file.apply_async") as send,
+        patch.object(meetings, "_media_worker_ready", return_value=False),
+        patch.object(meetings, "run_async") as run,
+    ):
+        assert meetings.probe_meeting_media.run(7, 9) is False
+    send.assert_not_called()
+    run.assert_not_called()  # not even an attempt is counted
+
+
+def test_the_media_worker_stops_when_started_on_another_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.tasks import media
+
+    def consumer(*names: str) -> SimpleNamespace:
+        return SimpleNamespace(task_consumer=SimpleNamespace(queues=[SimpleNamespace(name=n) for n in names]))
+
+    exits: list[int] = []
+    monkeypatch.setattr(media, "MEDIA_WORKER", True)
+    monkeypatch.setattr(media.os, "_exit", exits.append)
+    monkeypatch.setattr(media, "leave_report", lambda: {"ffprobe": {"found": True, "version": "x", "path": "p"}})
+    media._report_media_tools(consumer(MEDIA_QUEUE, "celery"))
+    assert exits == [media._WRONG_QUEUE_EXIT]
+    exits.clear()
+    media._report_media_tools(consumer(MEDIA_QUEUE))
+    assert exits == []
 
 
 def test_only_the_media_worker_reports_its_tools() -> None:
@@ -107,7 +149,9 @@ def test_the_media_worker_is_isolated() -> None:
     compose = _compose("docker-compose.yml")
     media = compose["services"]["celery-media"]
     command = media["command"]
-    assert "--queues=${MEDIA_QUEUE:-media}" in command
+    # The queue is fixed: MEDIA_QUEUE in .env must never point this worker at the default queue.
+    assert "--queues=media" in command.split()
+    assert {"--without-gossip", "--without-mingle", "--without-heartbeat"} <= set(command.split())
     assert media["image"] == compose["services"]["celery-worker"]["image"]
 
     # No .env and no secrets: only the broker URL and its own settings.
@@ -115,12 +159,16 @@ def test_the_media_worker_is_isolated() -> None:
     assert set(media["environment"]) == {
         "REDIS_URL",
         "SPECIVO_MEDIA_WORKER",
-        "MEDIA_QUEUE",
         "FFPROBE_PATH",
         "FFPROBE_TIMEOUT_SECONDS",
         "MEDIA_TOOL_MEMORY_MB",
     }
     assert media["environment"]["SPECIVO_MEDIA_WORKER"] == "1"
+    # Its own Valkey user, never the main password.
+    assert media["environment"]["REDIS_URL"].startswith(
+        "${MEDIA_REDIS_URL:-redis://specivo-media:${MEDIA_VALKEY_PASSWORD"
+    )
+    assert "VALKEY_PASSWORD:" not in media["environment"]["REDIS_URL"].replace("MEDIA_VALKEY_PASSWORD", "")
 
     # Only the internal network that Valkey shares; nothing else is on it.
     assert media["networks"] == ["media"]
@@ -129,13 +177,41 @@ def test_the_media_worker_is_isolated() -> None:
     assert on_media == ["celery-media", "valkey"]
     assert "extra_hosts" not in media
 
-    # The attachments only, read-only; a read-only root; no capabilities; limits.
-    assert media["volumes"] == ["${SPECIVO_DATA_DIR:-./specivo-data}/attachments:/app/data/attachments:ro"]
+    # The recordings only, read-only; a read-only root; no capabilities; limits.
+    assert media["volumes"] == [
+        "${SPECIVO_DATA_DIR:-./specivo-data}/attachments/meeting-media:/app/data/attachments/meeting-media:ro"
+    ]
     assert media["read_only"] is True
     assert media["cap_drop"] == ["ALL"]
     assert "no-new-privileges:true" in media["security_opt"]
     assert {"mem_limit", "cpus", "pids_limit"} <= set(media)
     assert "user" not in media  # the image's unprivileged user
+
+
+def test_the_bundled_valkey_creates_the_media_user_with_the_rules_in_the_code() -> None:
+    from specivo.core.media_tools import MEDIA_VALKEY_USER, media_acl_rules
+
+    valkey = _compose("docker-compose.yml")["services"]["valkey"]
+    script = valkey["command"][-1]
+    line = f"printf 'user {MEDIA_VALKEY_USER} on >%s {media_acl_rules('media')}\\n' \"$$MEDIA_VALKEY_PASSWORD\""
+    assert line in script
+    assert "MEDIA_VALKEY_PASSWORD" in valkey["environment"]
+
+
+def test_the_acl_rules_name_only_the_media_keys() -> None:
+    from specivo.core.media_tools import media_acl_rules
+
+    rules = media_acl_rules("media").split()
+    assert rules[0] == "resetkeys"
+    assert sorted(r for r in rules if r.startswith("~")) == [
+        "~_kombu.binding.media",
+        "~_kombu.binding_permanent.media",
+        "~media",
+        "~media:*",
+    ]
+    assert "resetchannels" in rules and not any(r.startswith("&") for r in rules)
+    assert rules.index("-@all") < rules.index("+@connection") < rules.index("-@dangerous")
+    assert not {"+@all", "+keys", "+scan", "+publish", "+eval", "+config"} & set(rules)
 
 
 def test_the_general_workers_do_not_take_the_media_queue() -> None:
@@ -170,6 +246,7 @@ def test_compose_config_is_valid(files: tuple[str, ...]) -> None:
         "SECRET_KEY": "compose-config-check-key-0123456789abcdef",
         "POSTGRES_PASSWORD": "compose-config-check-password",
         "VALKEY_PASSWORD": "compose-config-check-password",
+        "MEDIA_VALKEY_PASSWORD": "compose-config-check-media-password",
     }
     args = [arg for name in files for arg in ("-f", name)]
     done = subprocess.run(

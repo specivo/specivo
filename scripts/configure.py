@@ -406,6 +406,9 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
     kept_valkey_password = is_usable_service_password(valkey_password)
     if not kept_valkey_password:
         valkey_password = new_password()  # Valkey applies it at every start, so a new one is always safe
+    media_valkey_password = read_env_value(env_path, "MEDIA_VALKEY_PASSWORD")
+    if not is_usable_service_password(media_valkey_password) or media_valkey_password == valkey_password:
+        media_valkey_password = new_password()  # also applied at every start
 
     # ---- Build COMPOSE_PROFILES ----
     profiles: list[str] = []
@@ -482,6 +485,9 @@ POSTGRES_USER={pg_user}
 # Valkey (Redis protocol). The bundled server asks for this password; docker-compose.yml
 # builds REDIS_URL from it. It is not used when REDIS_URL names your own server.
 VALKEY_PASSWORD={quote_env_value(valkey_password)}
+# The isolated media worker's own Valkey user (specivo-media), limited to its queue and
+# media:* keys. The bundled server creates it with this password at every start.
+MEDIA_VALKEY_PASSWORD={quote_env_value(media_valkey_password)}
 """
     if redis_url:
         env_content += f"REDIS_URL={redis_url}\n"

@@ -33,6 +33,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -44,8 +45,24 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: Environment given to a media tool: nothing of the worker's own (it is started by its full path).
 TOOL_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+#: Prefix of every Valkey key the media worker may write besides its queue (results, the tool report).
+MEDIA_KEY_PREFIX = "media:"
 #: Valkey key holding the media worker's tool report (JSON), written at its start (``specivo.tasks.media``).
-TOOLS_REPORT_KEY = "specivo:media_tools:report"
+TOOLS_REPORT_KEY = f"{MEDIA_KEY_PREFIX}tools-report"
+#: Valkey key of one media task's result (JSON), read and deleted by the task that collects it.
+RESULT_KEY = MEDIA_KEY_PREFIX + "result:{task_id}"
+#: How long an uncollected result stays in Valkey.
+RESULT_TTL_SECONDS = 86400
+#: The Valkey user of the isolated media worker (an ACL user; see :func:`media_acl_rules`).
+MEDIA_VALKEY_USER = "specivo-media"
+#: The commands that user may run: Celery's consumer on a Redis list without acknowledgement
+#: emulation or remote control (``BRPOP``, ``LPUSH`` to requeue, the binding set), and its own
+#: result and report keys. Keys and channels are limited by :func:`media_acl_rules`.
+MEDIA_ACL_COMMANDS = (
+    "-@all +@connection -@dangerous "
+    "+brpop +lpush +rpush +llen +sadd +smembers +sismember "
+    "+get +set +setex +getdel +del +exists +expire +multi +exec +discard"
+)
 #: How long ``<tool> -version`` may take.
 VERSION_TIMEOUT_SECONDS = 10
 #: The longest version string kept.
@@ -63,8 +80,24 @@ class MediaToolSettings(BaseSettings):
     ffprobe_timeout_seconds: int = Field(default=30, ge=1, le=600)
     #: Address space a media tool may use, in MiB.
     media_tool_memory_mb: int = Field(default=1024, ge=64, le=65536)
-    #: Mirrors ``Settings.attachment_upload_dir``: where the media files are.
-    attachment_upload_dir: str = "data/attachments"
+    #: Where the recordings are: the ``meeting-media`` subdirectory of ``Settings.attachment_upload_dir``
+    #: (the only one the isolated media worker gets, read-only).
+    media_input_dir: str = "data/attachments/meeting-media"
+    #: Run media tools in a worker that is not the isolated one (``MEDIA_QUEUE=celery``, installs
+    #: without Compose). Off: such a worker refuses, and the metadata is ``unavailable: not_isolated``.
+    media_allow_unisolated: bool = False
+
+
+def media_acl_rules(queue: str) -> str:
+    """The ACL rules of :data:`MEDIA_VALKEY_USER` for the media *queue*: its queue, its binding, ``media:*``.
+
+    No other key and no channel: the user cannot read sessions, tokens or rate
+    limits, nor push to another queue (which a main worker would run). The
+    bundled Valkey writes the same rules (``docker-compose.yml``; a test
+    compares them).
+    """
+    keys = f"~{queue} ~_kombu.binding.{queue} ~_kombu.binding_permanent.{queue} ~{MEDIA_KEY_PREFIX}*"
+    return f"resetkeys {keys} resetchannels {MEDIA_ACL_COMMANDS}"
 
 
 @lru_cache
@@ -171,6 +204,10 @@ def run_media_tool(argv: Sequence[str], limits: ToolLimits) -> ToolRun:
                 timed_out = True
                 _kill_group(process)
                 returncode = process.wait()
+            finally:
+                if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
+                    _kill_group(process)
+                    process.wait()
         stdout = _read_capped(out_path, limits.max_output_bytes)
         stderr = _read_capped(err_path, limits.max_output_bytes)
         limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.max_output_bytes
@@ -218,6 +255,24 @@ def detect_tool(name: str, configured: str) -> ToolInfo:
 def ffprobe_info() -> ToolInfo:
     """ffprobe as this process found it, once (``FFPROBE_PATH``, else ``PATH``)."""
     return detect_tool("ffprobe", get_media_tool_settings().ffprobe_path)
+
+
+def make_not_dumpable() -> bool:
+    """Mark this process not dumpable (Linux ``PR_SET_DUMPABLE`` 0); whether it worked.
+
+    Forked children keep it; a tool started with ``exec`` does not. So a tool
+    taken over through a decoder bug, running as the same user, cannot read
+    the worker's ``/proc/<pid>/environ`` or memory (its Valkey password).
+    """
+    if sys.platform != "linux":
+        return False
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(4, 0, 0, 0, 0) == 0  # PR_SET_DUMPABLE = 4
+    except OSError, AttributeError:
+        return False
 
 
 def reset_media_tools() -> None:

@@ -135,7 +135,8 @@ def test_settings_need_nothing_but_their_own_variables(monkeypatch: pytest.Monke
     settings = media_tools.MediaToolSettings(_env_file=None)  # type: ignore[call-arg]
     assert settings.ffprobe_timeout_seconds == 30
     assert settings.ffprobe_path == ""
-    assert os.path.normpath(settings.attachment_upload_dir) == os.path.normpath("data/attachments")
+    assert os.path.normpath(settings.media_input_dir) == os.path.normpath("data/attachments/meeting-media")
+    assert settings.media_allow_unisolated is False
 
 
 def test_a_worker_report_that_does_not_read_is_no_report() -> None:
@@ -145,3 +146,17 @@ def test_a_worker_report_that_does_not_read_is_no_report() -> None:
         assert parse_report(raw) is None, raw
     status = parse_report(b'{"ffprobe": {"found": true, "version": "7.1"}, "reported_at": "2026-12-03T08:00:00+00:00"}')
     assert status is not None and status.ffprobe_found and status.ffprobe_version == "7.1"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="PR_SET_DUMPABLE is Linux only")
+def test_the_worker_can_be_made_not_dumpable(tmp_path: Path) -> None:
+    import subprocess
+
+    code = "from specivo.core.media_tools import make_not_dumpable as m; import ctypes; print(m())"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.stdout.strip() == "True"
+
+
+def test_not_dumpable_is_a_no_op_elsewhere() -> None:
+    if sys.platform != "linux":
+        assert media_tools.make_not_dumpable() is False

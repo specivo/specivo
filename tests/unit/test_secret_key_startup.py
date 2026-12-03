@@ -18,7 +18,10 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 GOOD_KEY = "0123456789abcdef" * 8
-PASSWORDS = "POSTGRES_PASSWORD=pg-test-password\nVALKEY_PASSWORD=valkey-test-password\n"
+PASSWORDS = (
+    "POSTGRES_PASSWORD=pg-test-password\nVALKEY_PASSWORD=valkey-test-password\n"
+    "MEDIA_VALKEY_PASSWORD=media-valkey-test-password\n"
+)
 APP_SERVICES = ("api", "celery-worker", "celery-embeddings", "celery-beat")
 PUBLIC_KEYS = [
     "dev-insecure-key-change-me-in-production-please",
@@ -183,7 +186,15 @@ def _config(tmp_path: Path, *files: str, env: dict[str, str] | None = None, dote
     environ = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("SECRET_KEY", "POSTGRES_PASSWORD", "VALKEY_PASSWORD", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME")
+        if k
+        not in (
+            "SECRET_KEY",
+            "POSTGRES_PASSWORD",
+            "VALKEY_PASSWORD",
+            "MEDIA_VALKEY_PASSWORD",
+            "COMPOSE_FILE",
+            "COMPOSE_PROJECT_NAME",
+        )
     }
     environ.update(env or {})
     return subprocess.run(
@@ -222,7 +233,7 @@ def test_dev_overlay_works_with_a_placeholder_for_the_substitution(tmp_path):
         tmp_path,
         "docker-compose.yml",
         "docker-compose.dev.yml",
-        env={"SECRET_KEY": "dev", "POSTGRES_PASSWORD": "dev", "VALKEY_PASSWORD": "dev"},
+        env={"SECRET_KEY": "dev", "POSTGRES_PASSWORD": "dev", "VALKEY_PASSWORD": "dev", "MEDIA_VALKEY_PASSWORD": "dev"},
     )
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]

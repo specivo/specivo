@@ -272,7 +272,7 @@ rely on it.
 | **api** | specivo/specivo | FastAPI application server |
 | **celery-worker** | specivo/specivo | Async task processing (emails, webhooks, search reindex) |
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
-| **celery-media** | specivo/specivo | Reads meeting recordings' metadata with ffprobe, on the `media` queue; isolated: no `.env`, database or secret key, the `media` network to Valkey only, attachments read-only, read-only root, no capabilities, CPU/memory/process limits |
+| **celery-media** | specivo/specivo | Reads meeting recordings' metadata with ffprobe, on the `media` queue; isolated: no `.env`, database or secret key, the `media` network to Valkey only as the ACL user `specivo-media` (its queue and `media:*` keys), the recordings read-only, read-only root, no capabilities, CPU/memory/process limits |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
 | **db** | pgvector/pgvector:pg19 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
 | **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
@@ -297,7 +297,9 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `FFPROBE_PATH` | No | empty (`ffprobe` on `PATH`) | ffprobe binary for recording metadata; the image bundles Debian's `ffmpeg`. Missing: metadata is `unavailable`, everything else works |
 | `FFPROBE_TIMEOUT_SECONDS` | No | `30` | Seconds one probe may run before its process group is killed |
 | `MEDIA_TOOL_MEMORY_MB` | No | `1024` | Address space one ffprobe run may use |
-| `MEDIA_QUEUE` | No | `media` | Celery queue of the media tool tasks, read by `celery-media`; `celery` runs them in `celery-worker` instead, without the isolation |
+| `MEDIA_VALKEY_PASSWORD` | Yes | — | Password of `specivo-media`, the Valkey ACL user of `celery-media` (its queue and `media:*` keys only); the bundled Valkey creates it at every start |
+| `MEDIA_REDIS_URL` | No | built from `MEDIA_VALKEY_PASSWORD` | Broker URL of `celery-media`; set it with your own Valkey, for a user created there with the same rules |
+| `MEDIA_QUEUE` | No | `media` | Celery queue of the media tool tasks, read by `celery-media`; `celery` runs them in `celery-worker`, only with `MEDIA_ALLOW_UNISOLATED=true` |
 | `MEDIA_WORKER_MEMORY` / `MEDIA_WORKER_CPUS` | No | `1536m` / `1` | Limits of the `celery-media` container |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |
