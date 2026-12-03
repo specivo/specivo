@@ -550,6 +550,7 @@ async def test_a_late_valkey_answer_does_not_leave_an_uncounted_window_without_a
     monkeypatch.setattr(audit_throttle.asyncio, "wait_for", too_late)
     monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", audit_throttle.OrderedDict())
     assert await audit_throttle.admit(key, _event(key), policy=UNCOUNTED_LOCAL) is not None
+    await asyncio.gather(*audit_throttle._BACKGROUND)  # the give-back runs in the background
     monkeypatch.setattr(audit_throttle.asyncio, "wait_for", real_wait_for)
     assert not await redis.exists(f"{KEY_PREFIX}{key}")
     # So the next event, with Valkey answering, is admitted rather than left out for the hour.

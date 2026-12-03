@@ -195,6 +195,8 @@ LOCAL_WINDOWS: OrderedDict[str, float] = OrderedDict()
 #: The unavailable-Valkey warning is logged at most once per this many seconds per process.
 _WARN_INTERVAL_SECONDS = 60.0
 _last_warning = 0.0
+#: Background give-backs still running (kept so they are not collected before they finish).
+_BACKGROUND: set[asyncio.Task[Any]] = set()
 
 
 def _local_admit(key: str, window: int) -> bool:
@@ -465,7 +467,12 @@ async def _without_valkey(
     so the rest of the window is not left without a row.
     """
     if late and not policy.count:
-        await give_back(key, mark, Taken(), _template(event, policy), policy)
+        # In the background, with the short wait: a slow Valkey must not stall the request further.
+        task = asyncio.create_task(
+            give_back(key, mark, Taken(), _template(event, policy), policy, wait=VALKEY_TIMEOUT_SECONDS)
+        )
+        _BACKGROUND.add(task)
+        task.add_done_callback(_BACKGROUND.discard)
     if policy.local_fallback:
         _warn_unavailable()
         return Admission(key=key, row=event, policy=policy) if _local_admit(key, policy.window) else None
@@ -490,6 +497,7 @@ async def give_back(
     policy: Policy = DEFAULT_POLICY,
     count_ttl: int | None = None,
     claim: str = "",
+    wait: float = HELD_VALKEY_TIMEOUT_SECONDS,
 ) -> int | None:
     """Give *taken* back to *key*'s count and reopen its window if it still holds *mark*.
 
@@ -515,6 +523,7 @@ async def give_back(
         *taken.args(),
         "1" if claim else "",
         *dict.fromkeys(taken.members),
+        wait=wait,
     )
     return None if result is None else int(result)
 
