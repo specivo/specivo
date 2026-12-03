@@ -417,6 +417,7 @@ async def test_the_purge_runs_at_the_delay_exactly_and_once(
     dirs: tuple[Path, Path],
     db_session: AsyncSession,
     media_dir: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     uploads, out = dirs
     await _set_hours(client, world, 2)
@@ -433,9 +434,9 @@ async def test_the_purge_runs_at_the_delay_exactly_and_once(
 
     assert await service.purge_originals(db_session, converted_at + timedelta(hours=2, seconds=-1)) == 0
     # With conversion off, nothing is purged, however late.
-    await set_conversion(db_session, "off")
+    set_conversion(monkeypatch, "off")
     assert await service.purge_originals(db_session, converted_at + timedelta(days=30)) == 0
-    await set_conversion(db_session, "audio")
+    set_conversion(monkeypatch, "audio")
     await db_session.commit()
     assert (await _row(db_session, world, number)).media_attachment_id == original_id
 
@@ -542,11 +543,15 @@ async def test_media_retention_still_deletes_everything(
 
 
 async def test_with_conversion_off_the_upload_plays_with_every_hardened_header(
-    client: AsyncClient, world: World, dirs: tuple[Path, Path], db_session: AsyncSession
+    client: AsyncClient,
+    world: World,
+    dirs: tuple[Path, Path],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tests.fixtures import meeting_media as tiny
 
-    await set_conversion(db_session, "off")
+    set_conversion(monkeypatch, "off")
     number = await _meeting(client, world)
     files = {"file": ("call.mp3", tiny.mp3(), "audio/mpeg")}
     resp = await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)
@@ -567,7 +572,11 @@ async def test_with_conversion_off_the_upload_plays_with_every_hardened_header(
 
 
 async def test_switching_off_plays_what_waits_and_stops_the_purge_switching_on_backfills(
-    client: AsyncClient, world: World, dirs: tuple[Path, Path], db_session: AsyncSession
+    client: AsyncClient,
+    world: World,
+    dirs: tuple[Path, Path],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tests.fixtures import meeting_media as tiny
 
@@ -576,7 +585,7 @@ async def test_switching_off_plays_what_waits_and_stops_the_purge_switching_on_b
     assert (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).status_code == 201
     assert (await _media(client, world, number))["url"] is None  # pending
 
-    await set_conversion(db_session, "off")
+    set_conversion(monkeypatch, "off")
     assert (await _media(client, world, number))["url"] is not None  # off: the upload plays
 
     # An upload made while off has no status; switching on makes it due for the sweep (backfill).
@@ -584,7 +593,7 @@ async def test_switching_off_plays_what_waits_and_stops_the_purge_switching_on_b
     assert (await call(client, world, "author", "POST", f"{world.base}{later}/media/", files=files)).status_code == 201
     row = await _row(db_session, world, later)
     assert row.media_conversion_status is None
-    await set_conversion(db_session, "audio")
+    set_conversion(monkeypatch, "audio")
     soon = utcnow() + timedelta(minutes=20)
     due = await due_for_conversion(db_session, soon, 50, ceiling_seconds=CEILING, converter_ready=True)
     assert (row.id, row.media_attachment_id) in due
@@ -792,8 +801,6 @@ async def test_a_recording_outside_the_media_directory_is_never_converted_and_pl
     attachment = await db_session.get(Attachment, aid)
     assert attachment is not None
     attachment.disk_filename = attachment.disk_filename.removeprefix("meeting-media/")  # stored before 0.18
-    await set_conversion(db_session, "off")
-    await set_conversion(db_session, "audio")
     row = await _row(db_session, world, int(meeting.number))
     row.media_conversion_status = None
     await db_session.commit()

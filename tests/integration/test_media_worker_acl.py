@@ -81,7 +81,9 @@ def _refused(call_: object) -> None:
     assert "NOPERM" in str(raised.value) or "permission" in str(raised.value).lower()
 
 
-async def test_the_media_user_reaches_nothing_but_its_queue_and_keys(media_user: redis.Redis) -> None:
+async def test_the_media_user_reaches_nothing_but_its_queue_and_keys(
+    media_user: redis.Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
     admin = redis.Redis.from_url(_broker_url())
     try:
         admin.set("specivo:session:abc", "secret")
@@ -122,9 +124,9 @@ async def world(db_session: AsyncSession) -> World:
 
 
 @pytest.fixture(autouse=True)
-async def conversion_off(db_session: AsyncSession) -> None:
+def conversion_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests are about the upload as it is played without conversion (see test_meeting_media_convert)."""
-    await set_conversion(db_session, "off")
+    set_conversion(monkeypatch, "off")
 
 
 @pytest.fixture
@@ -245,7 +247,7 @@ async def test_a_real_worker_with_only_the_media_user_converts_into_its_output_a
     from specivo.tasks.media import convert_media_file
 
     monkeypatch.setattr(meeting_media_convert, "queue_conversions", lambda items: len(items))
-    await set_conversion(db_session, "audio")
+    set_conversion(monkeypatch, "audio")
     created = await create_meeting(client, world)
     number = int(created["number"])
     sample = await asyncio.to_thread(make(media_dir, "h264").read_bytes)

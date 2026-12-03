@@ -53,9 +53,9 @@ async def world(db_session: AsyncSession) -> World:
 
 
 @pytest.fixture(autouse=True)
-async def conversion_off(db_session: AsyncSession) -> None:
+def conversion_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests are about the upload as it is played without conversion (see test_meeting_media_convert)."""
-    await set_conversion(db_session, "off")
+    set_conversion(monkeypatch, "off")
 
 
 @pytest.fixture
