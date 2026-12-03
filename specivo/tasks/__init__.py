@@ -99,6 +99,12 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.meetings.expire_meeting_media",
                 "schedule": crontab(minute=30, hour=2),
             },
+            # Conversations whose project or owner is gone, member rows of deleted users (reported),
+            # and meeting conversations whose access drifted from the meeting's (repaired).
+            "sweep-conversation-orphans": {
+                "task": "specivo.tasks.conversations.sweep_conversation_orphans",
+                "schedule": crontab(minute=50, hour=2),
+            },
             # The media worker says again what it found (the report expires without it), so the
             # admin dashboard and the probe sweep know a media worker is there.
             "refresh-media-tools-report": {
@@ -265,6 +271,7 @@ from specivo.tasks import (  # noqa: E402, F401
     audit_throttle,
     cleanup,
     concepts,
+    conversations,
     embeddings,
     entity_links,
     exchange_rates,

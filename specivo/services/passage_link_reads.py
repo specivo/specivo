@@ -25,6 +25,12 @@ reader asked for and may see, and the meeting's rule is in their SQL.
 
 People in provenance are named as the reader may list them
 (``meeting_participants.people_out``: "Someone" otherwise).
+
+The passages are in schema ``conv``: their text and reading order come from
+the conversations facade. The two statements that page links in the order of
+their passages join ``passage_links`` to ``conv.passages`` and are on the
+cross-schema allow-list (``passage_link_quotes``, ``passage_link_order``);
+the conversations side builds that part (``quote_columns``, ``reading_order``).
 """
 
 from __future__ import annotations
@@ -32,35 +38,28 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, cast
 
-from sqlalchemy import Select, func, literal, or_, select
-from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.conversations.models.conversation import KIND_MEETING
-from specivo.conversations.models.passage import Passage, Speaker
-from specivo.conversations.schemas.passage_link import LinkProvenanceOut, MeetingQuoteOut, PassageLinkOut
-from specivo.conversations.services.speaker_service import speaker_names
-from specivo.conversations.services.transcript_text import BadSplitPointError, safe_split_point
+from specivo.conversations import api as conversations
 from specivo.models.issue import Issue
-from specivo.models.meeting import TRANSCRIPT_VERIFIED, ExternalParticipant, Meeting
+from specivo.models.meeting import TRANSCRIPT_VERIFIED, Meeting
 from specivo.models.passage_link import PassageLink
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.schemas.meeting import ParticipantUserOut
+from specivo.schemas.passage_link import LinkProvenanceOut, MeetingQuoteOut, PassageLinkOut
 from specivo.services import meeting_participants, provenance
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.meeting_link_service import describe_items, target_of, visible_items
 from specivo.services.meeting_visibility import meeting_ref, visible_meetings_clause
 
-#: Passage links are made on meeting transcripts only, so far.
-_KIND = KIND_MEETING
-#: A quote is cut to this many code points.
+#: Quotes are of meetings' passage links (the statement joins ``meetings``).
+_KIND = conversations.KIND_MEETING
+#: A quote is cut to this many code points; of a range, at most this many passages are joined.
 QUOTE_MAX_CHARS = 600
-#: Of a range, at most this many passages, each cut to one more than a quote, are joined (enough for any quote).
-_RANGE_MAX_PASSAGES = QUOTE_MAX_CHARS
 
 
 def cut_quote(text: str, limit: int = QUOTE_MAX_CHARS) -> tuple[str, bool]:
@@ -69,8 +68,8 @@ def cut_quote(text: str, limit: int = QUOTE_MAX_CHARS) -> tuple[str, bool]:
     if len(text) <= limit:
         return text, False
     try:
-        point = safe_split_point(text, limit)
-    except BadSplitPointError:  # pragma: no cover - the limit lies inside any longer text
+        point = conversations.safe_split_point(text, limit)
+    except conversations.BadSplitPointError:  # pragma: no cover - the limit lies inside any longer text
         point = limit
     return text[:point].rstrip(), True
 
@@ -164,30 +163,40 @@ async def links_for_reader(
     Only links to targets *reader* may see are selected, paged and counted
     (:func:`visible_targets_clause`).
     """
-    start = aliased(Passage)
     conversation_id = meeting.conversation_id
-    stmt = (
-        select(PassageLink, PassageLink.passage_number, PassageLink.end_passage_number)
-        .join(
-            start,
-            (start.kind == _KIND)
-            & (start.id == PassageLink.passage_id)
-            & (start.conversation_id == PassageLink.conversation_id),
-        )
-        .where(
-            PassageLink.conversation_id == conversation_id,
-            await visible_targets_clause(session, reader, conversation_id),
-        )
+    links = select(
+        PassageLink.id.label("link_id"),
+        PassageLink.conversation_id,
+        PassageLink.passage_id,
+    ).where(
+        PassageLink.conversation_id == conversation_id,
+        await visible_targets_clause(session, reader, conversation_id),
     )
     if passage_number is not None:
-        stmt = stmt.where(PassageLink.passage_number == passage_number)
-    total = int(
-        await session.scalar(select(func.count()).select_from(stmt.with_only_columns(PassageLink.id).subquery())) or 0
-    )
+        links = links.where(PassageLink.passage_number == passage_number)
+    ordered = conversations.reading_order(links.subquery("links"), _KIND).subquery("ordered")
+    total = int(await session.scalar(select(func.count()).select_from(ordered)) or 0)
     if total == 0:
         return [], 0
-    rows = (await session.execute(stmt.order_by(start.position, PassageLink.id).offset(offset).limit(limit))).all()
-    return await links_out(session, reader, [(link, number, end_number) for link, number, end_number in rows]), total
+    page = list(
+        (
+            await session.execute(
+                select(ordered.c.link_id)
+                .order_by(ordered.c.passage_position, ordered.c.link_id)
+                .offset(offset)
+                .limit(limit)
+            )
+        ).scalars()
+    )
+    by_id = {link.id: link for link in await _links(session, page)}
+    rows = [(by_id[i], by_id[i].passage_number, by_id[i].end_passage_number) for i in page if i in by_id]
+    return await links_out(session, reader, rows), total
+
+
+async def _links(session: AsyncSession, ids: Sequence[int]) -> list[PassageLink]:
+    if not ids:
+        return []
+    return list((await session.execute(select(PassageLink).where(PassageLink.id.in_(ids)))).scalars())
 
 
 async def links_out(
@@ -218,119 +227,78 @@ async def links_out(
     ]
 
 
-def _quotes_statement(item: tuple[str, int]) -> tuple[Select[Any], Any]:
-    """The quotes of *item* (without the reader's rule), with the passage aliases it joins."""
-    start, end, rng = aliased(Passage), aliased(Passage), aliased(Passage)
-    # The passages of a range, in reading order, each cut to one more than a quote: enough for any quote.
-    # Positions run 1..n without gaps, so the first passages of a range are a range of positions.
-    range_text = (
-        select(
-            func.left(
-                func.string_agg(
-                    func.left(rng.text, QUOTE_MAX_CHARS + 1), aggregate_order_by(literal(" "), rng.position)
-                ),
-                QUOTE_MAX_CHARS + 1,
-            )
-        )
-        .where(
-            rng.kind == _KIND,
-            rng.conversation_id == PassageLink.conversation_id,
-            rng.position >= start.position,
-            rng.position <= func.least(end.position, start.position + _RANGE_MAX_PASSAGES - 1),
-        )
-        .correlate(PassageLink, start, end)
-        .scalar_subquery()
-    )
+def _visible_links(item: tuple[str, int], visible: ColumnElement[bool]) -> Select[*tuple[Any, ...]]:
+    """The links of *item* in meetings the reader may open (*visible*), with what the quote shows of the meeting."""
     target = PassageLink.target_issue_id if item[0] == ISSUE else PassageLink.target_wiki_page_id
-    stmt = (
+    return (
         select(
-            PassageLink,
-            start.number,
-            start.text,
-            start.start_ms,
-            start.speaker_id,
+            PassageLink.id.label("link_id"),
+            PassageLink.conversation_id,
+            PassageLink.passage_id,
+            PassageLink.end_passage_id,
             PassageLink.end_passage_number,
-            range_text,
-            Meeting.number,
-            Meeting.title,
-            Meeting.starts_at,
+            Meeting.id.label("meeting_id"),
+            Meeting.number.label("meeting_number"),
+            Meeting.title.label("meeting_title"),
+            Meeting.starts_at.label("meeting_starts_at"),
             Meeting.transcript_status,
-            Project.key,
-        )
-        .join(
-            start,
-            (start.kind == _KIND)
-            & (start.id == PassageLink.passage_id)
-            & (start.conversation_id == PassageLink.conversation_id),
-        )
-        .outerjoin(
-            end,
-            (end.kind == _KIND)
-            & (end.id == PassageLink.end_passage_id)
-            & (end.conversation_id == PassageLink.conversation_id),
+            Project.key.label("project_key"),
         )
         .join(Meeting, Meeting.conversation_id == PassageLink.conversation_id)
         .join(Project, Project.id == Meeting.project_id)
-        .where(target == item[1], PassageLink.rejected_at.is_(None))
+        .where(target == item[1], PassageLink.rejected_at.is_(None), visible)
     )
-    return stmt, start
 
 
 async def quotes_for(
     session: AsyncSession, item: tuple[str, int], reader: User, *, offset: int = 0, limit: int = 50
 ) -> tuple[list[MeetingQuoteOut], int]:
     """The quotes of *item* (``("issue", id)`` or ``("wiki_page", id)``) *reader* may see, newest meeting first."""
-    stmt, start = _quotes_statement(item)
-    visible = await visible_meetings_clause(session, reader)
-    stmt = stmt.where(visible)
-    total_stmt = select(func.count()).select_from(stmt.with_only_columns(PassageLink.id).subquery())
-    total = int(await session.scalar(total_stmt) or 0)
+    links = _visible_links(item, await visible_meetings_clause(session, reader)).subquery("links")
+    quotes = conversations.quote_columns(links, _KIND, QUOTE_MAX_CHARS).subquery("quotes")
+    total = int(await session.scalar(select(func.count()).select_from(quotes)) or 0)
     if total == 0:
         return [], 0
+    q = quotes.c
     rows = (
         await session.execute(
-            stmt.order_by(Meeting.starts_at.desc(), Meeting.id, start.position, PassageLink.id)
+            select(quotes)
+            .order_by(q.meeting_starts_at.desc(), q.meeting_id, q.passage_position, q.link_id)
             .offset(offset)
             .limit(limit)
         )
     ).all()
-    names = await _speaker_names(session, reader, {row[4] for row in rows if row[4] is not None})
-    proven = await provenance_out(session, reader, [row[0] for row in rows])
-    quotes = []
-    for link, number, text, start_ms, speaker_id, end_number, joined, m_number, title, starts_at, status, key in rows:
-        words = joined if end_number is not None else span_text(text, link.span_start, link.span_end)
-        quoted, truncated = cut_quote(words or "")
-        ref = meeting_ref(key, m_number)
-        quotes.append(
-            MeetingQuoteOut(
-                link_id=link.id,
-                link_type=link.link_type,
-                meeting_ref=ref,
-                meeting_title=title,
-                meeting_starts_at=starts_at,
-                passage_number=number,
-                end_number=end_number,
-                anchor=f"{ref}#p{number}",
-                speaker=names.get(speaker_id) if speaker_id is not None else None,
-                start_ms=start_ms,
-                text=quoted,
-                truncated=truncated,
-                verified=status == TRANSCRIPT_VERIFIED,
-                provenance=proven[link.id],
-            )
-        )
-    return quotes, total
-
-
-async def _speaker_names(session: AsyncSession, reader: User, speaker_ids: set[int]) -> dict[int, str]:
-    if not speaker_ids:
-        return {}
-    rows = await session.execute(
-        select(Speaker.id, Speaker.label, Speaker.user_id, ExternalParticipant.name)
-        .outerjoin(ExternalParticipant, ExternalParticipant.id == Speaker.external_participant_id)
-        .where(Speaker.id.in_(speaker_ids))
+    by_id = {link.id: link for link in await _links(session, [row.link_id for row in rows])}
+    rows = [row for row in rows if row.link_id in by_id]
+    names = await conversations.names_of_speakers(
+        session, reader, {row.passage_speaker_id for row in rows if row.passage_speaker_id is not None}
     )
-    return await speaker_names(session, reader, [(sid, label, uid, name) for sid, label, uid, name in rows])
+    proven = await provenance_out(session, reader, list(by_id.values()))
+    return [_quote(row, by_id[row.link_id], names, proven) for row in rows], total
+
+
+def _quote(row: Any, link: PassageLink, names: dict[int, str], proven: dict[int, LinkProvenanceOut]) -> MeetingQuoteOut:
+    end_number = row.end_passage_number
+    words = row.range_text if end_number is not None else span_text(row.passage_text, link.span_start, link.span_end)
+    quoted, truncated = cut_quote(words or "")
+    ref = meeting_ref(row.project_key, row.meeting_number)
+    speaker_id = row.passage_speaker_id
+    return MeetingQuoteOut(
+        link_id=link.id,
+        link_type=link.link_type,
+        meeting_ref=ref,
+        meeting_title=row.meeting_title,
+        meeting_starts_at=row.meeting_starts_at,
+        passage_number=row.passage_number_now,
+        end_number=end_number,
+        anchor=f"{ref}#p{row.passage_number_now}",
+        speaker=names.get(speaker_id) if speaker_id is not None else None,
+        start_ms=row.passage_start_ms,
+        text=quoted,
+        truncated=truncated,
+        verified=row.transcript_status == TRANSCRIPT_VERIFIED,
+        provenance=proven[link.id],
+    )
 
 
 async def link_out(session: AsyncSession, link: PassageLink, reader: User) -> PassageLinkOut | None:

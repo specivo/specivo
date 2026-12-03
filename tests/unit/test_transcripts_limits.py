@@ -14,14 +14,14 @@ from pathlib import Path
 
 import pytest
 
+from specivo.conversations.transcripts import FATAL_CODES, FORMATS, ParseResult, parse, to_canonical_json
+from specivo.conversations.transcripts.text import SRT_TAGS, VTT_TAGS, split_long
 from specivo.core.constants import (
     TRANSCRIPT_MAX_BYTES,
     TRANSCRIPT_MAX_PASSAGE_CHARS,
     TRANSCRIPT_MAX_PASSAGES,
     TRANSCRIPT_MAX_REPORTED_ISSUES,
 )
-from specivo.services.transcripts import FATAL_CODES, FORMATS, ParseResult, parse, to_canonical_json
-from specivo.services.transcripts.text import SRT_TAGS, VTT_TAGS, split_long
 
 pytestmark = pytest.mark.unit
 

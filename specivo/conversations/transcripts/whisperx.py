@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from specivo.services.transcripts.jsonfields import is_number, list_field, optional_text, required_text
-from specivo.services.transcripts.result import IssueCode, RawCue, Report, ensure_room
-from specivo.services.transcripts.timecode import seconds_to_ms
+from specivo.conversations.transcripts.jsonfields import is_number, list_field, optional_text, required_text
+from specivo.conversations.transcripts.result import IssueCode, RawCue, Report, ensure_room
+from specivo.conversations.transcripts.timecode import seconds_to_ms
 
 
 def _seconds(segment: dict[str, Any], key: str, path: str, report: Report) -> int | None:

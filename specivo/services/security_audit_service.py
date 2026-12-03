@@ -367,6 +367,9 @@ class AuditEvent(StrEnum):
     # off, no credential is issued for it and the ones issued earlier do not validate.
     EXTERNAL_SYSTEM_DEACTIVATED = "external_system_deactivated"
     EXTERNAL_SYSTEM_REACTIVATED = "external_system_reactivated"
+    # The nightly conversations orphan sweep (``specivo.tasks.conversations``).
+    CONVERSATION_ORPHAN_FOUND = "conversation_orphan_found"
+    CONVERSATION_ACCESS_REPAIRED = "conversation_access_repaired"
     # An event a receiver refused (``reason``: ``unknown_receiver``,
     # ``missing_signature``, ``invalid_signature``, ``secret_unreadable``,
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
@@ -664,6 +667,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.HERMES_RECEIVER_DELETED,
             AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
             AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
+            AuditEvent.CONVERSATION_ORPHAN_FOUND,
+            AuditEvent.CONVERSATION_ACCESS_REPAIRED,
         ],
         AuditCategory.ADMINISTRATION,
     ),

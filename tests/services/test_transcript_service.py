@@ -24,17 +24,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.passage import Passage, PassageRevision, Speaker
 from specivo.conversations.policy import policy_for
-from specivo.conversations.services import transcript_service
+from specivo.conversations.services import transcript_parsing, transcript_service
 from specivo.conversations.services.transcript_service import PassageFilters, TranscriptService, TranscriptUpload
+from specivo.conversations.transcripts import parse
 from specivo.core.exceptions import AppError
 from specivo.models.meeting import Meeting
 from specivo.models.project import EnabledModule, Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
-from specivo.services import transcript_parsing
 from specivo.services.meeting_conversation import conversation_of
-from specivo.services.transcripts import parse
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.meeting import add_meeting
 from tests.factories.project import ProjectFactory

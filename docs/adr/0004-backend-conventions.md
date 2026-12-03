@@ -80,6 +80,31 @@ specivo/
 
 Router mounting order in `main.py` matters: API router first, then plugin routers, then incoming webhooks, then static files, then web pages (catch-all paths last).
 
+#### The conversations boundary
+
+`specivo/conversations/` (meeting transcripts today, chats and mail later) keeps its tables in the
+PostgreSQL schema `conv` and is written so it can move to its own database later. The build enforces it:
+
+- **Imports** (`pyproject.toml`, import-linter). Core imports only `specivo.conversations.api` (the facade)
+  and `specivo.conversations.schemas`; the package's models, services, policy and ports modules are
+  protected (`specivo.testing` may build rows directly). The package never imports a core service or a core
+  model other than the shared base; `specivo.models.user` only under `TYPE_CHECKING`, as the actor type.
+- **Ports.** What the package needs from core it asks through four protocols in
+  `specivo/conversations/ports.py` (`ProjectAccess`, `People`, `Targets`, `ProjectFacts`), implemented in
+  `specivo/services/conversation_ports.py` and registered at start-up (and on first use elsewhere). Tests
+  swap them with `ports.override(...)`.
+- **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and
+  conversation ids in core are plain columns. What a cascade would do is an explicit call in the same
+  transaction (`purge_project` with the project's delete, the member mirror with every roster change). The
+  nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone, member rows
+  of deleted users) and repairs drifted meeting access, as audit events.
+- **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
+  tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
+  two queries (core ids first, then `conv` by those ids) to a new entry.
+- **Tests** that fail the build: `tests/unit/test_conversations_import_contracts.py` (the contracts on
+  deliberately bad modules), `tests/integration/test_conversations_boundary.py` (`pg_constraint`, and the
+  statements of a run over every conversations service checked against the allow-list).
+
 ### 2. API Endpoint Conventions
 
 **Trailing slashes.** All routes end with `/`. FastAPI's redirect_slashes handles the no-slash case, but canonical URLs always include the trailing slash:

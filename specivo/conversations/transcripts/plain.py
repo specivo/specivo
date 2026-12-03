@@ -21,10 +21,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from specivo.conversations.transcripts.result import IssueCode, RawCue, Report, ensure_room
+from specivo.conversations.transcripts.speakers import split_colon_prefix
+from specivo.conversations.transcripts.timecode import parse_timecode
 from specivo.core.constants import TRANSCRIPT_MAX_SPEAKER_CHARS
-from specivo.services.transcripts.result import IssueCode, RawCue, Report, ensure_room
-from specivo.services.transcripts.speakers import split_colon_prefix
-from specivo.services.transcripts.timecode import parse_timecode
 
 _TIME = r"[0-9]{1,7}(?::[0-9]{2}){1,2}(?:[.,][0-9]{1,3})?"
 _TIME_ONLY = re.compile(rf"\[({_TIME})\]|\(({_TIME})\)|({_TIME})", re.ASCII)

@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import codecs
 
+from specivo.conversations.transcripts.result import IssueCode, fatal
 from specivo.core.constants import TRANSCRIPT_MAX_BYTES
-from specivo.services.transcripts.result import IssueCode, fatal
 
 _SNIFF_BYTES = 8192
 # Share of control characters (other than whitespace) above which input is binary.

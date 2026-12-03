@@ -1,15 +1,17 @@
 """How passage links follow transcript edits: the hooks transcript review and import call.
 
-Registered once, on import (:func:`install`), with
-:mod:`specivo.conversations.services.passage_hooks` and
-:func:`specivo.conversations.services.transcript_service.register_link_check`. Each runs in
+Registered once, on import (:func:`install`), through the conversations
+facade (``register_link_hooks`` and friends, ``register_link_check``); core's
+adapters (:mod:`specivo.services.conversation_ports`) import this module. Each runs in
 the edit's transaction, under the owner's and the conversation's row locks.
 Offsets count code points.
 
 Links name their passages by UUID and number and have **no foreign key** to
 them (the passages are in schema ``conv``): every move below sets the
 numbers along with the ids, and the hooks delete what a removed passage
-leaves behind.
+leaves behind. No statement here names a ``conv`` table: what a move needs of
+the passages (numbers, text lengths, reading order) is read first through the
+facade (``passages_by_ids``), then the links are updated with those values.
 
 What counts as "linked" for the refusals (:func:`held_clause`): a link that
 is not rejected and is not an unconfirmed link of the issue-key rule. Rule
@@ -60,8 +62,7 @@ from sqlalchemy import Update, and_, delete, exists, func, not_, or_, select, up
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.conversations.models.passage import Passage
-from specivo.conversations.services import passage_hooks
+from specivo.conversations import api as conversations
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.models.passage_link import RULE_ISSUE_KEY, PassageLink
 from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE, ORIGIN_SIMILARITY
@@ -86,13 +87,19 @@ async def conversation_has_links(session: AsyncSession, conversation_id: int) ->
 
 async def _numbers(session: AsyncSession, *passage_ids: uuid.UUID) -> dict[uuid.UUID, int]:
     """The numbers of *passage_ids* (links keep them next to the ids)."""
-    rows = await session.execute(select(Passage.id, Passage.number).where(Passage.id.in_(passage_ids)))
-    return {pid: number for pid, number in rows.all()}
+    return {pid: ref.number for pid, ref in (await conversations.passages_by_ids(session, passage_ids)).items()}
 
 
-def _clamp_spans(passage_id: uuid.UUID) -> Update:
-    """Spans of *passage_id* cut to the end of its text; a span left empty becomes the whole passage."""
-    length = select(func.char_length(Passage.text)).where(Passage.id == passage_id).scalar_subquery()
+async def _length(session: AsyncSession, passage_id: uuid.UUID) -> int:
+    """The length of the passage's text in code points; the hook runs on a passage that is there."""
+    ref = (await conversations.passages_by_ids(session, [passage_id])).get(passage_id)
+    if ref is None:
+        raise LookupError(f"passage {passage_id} is gone")
+    return len(ref.text)
+
+
+def _clamp_spans(passage_id: uuid.UUID, length: int) -> Update:
+    """Spans of *passage_id* cut to *length*, its text's; a span left empty becomes the whole passage."""
     start, end = func.least(PassageLink.span_start, length), func.least(PassageLink.span_end, length)
     return (
         update(PassageLink)
@@ -124,7 +131,7 @@ class PassageLinkHooks:
         new_number = (await _numbers(session, new_passage_id))[new_passage_id]
         moves = update(PassageLink).execution_options(synchronize_session=False)
         mine = and_(PassageLink.passage_id == passage_id, not_(_is_rule()))
-        first_length = select(func.char_length(Passage.text)).where(Passage.id == passage_id).scalar_subquery()
+        first_length = await _length(session, passage_id)
         # A link to the whole passage now covers both parts: a range.
         await session.execute(
             moves.where(mine, PassageLink.span_end.is_(None), PassageLink.end_passage_id.is_(None)).values(
@@ -152,12 +159,12 @@ class PassageLinkHooks:
                 end_passage_id=new_passage_id, end_passage_number=new_number
             )
         )
-        await session.execute(_clamp_spans(passage_id))
+        await session.execute(_clamp_spans(passage_id, first_length))
         await self._split_rule_links(session, passage_id, new_passage_id)
 
     async def _split_rule_links(self, session: AsyncSession, passage_id: uuid.UUID, new_passage_id: uuid.UUID) -> None:
         """A rule link (also a confirmed or rejected one) goes to the part that still says its key."""
-        from specivo.conversations.services.passage_link_rules import issue_ids_in
+        from specivo.services.passage_link_rules import issue_ids_in
 
         links = list(
             (
@@ -171,12 +178,8 @@ class PassageLinkHooks:
         if not links:
             return
         parts = {
-            pid: (project_id, text, number)
-            for pid, project_id, text, number in await session.execute(
-                select(Passage.id, Passage.project_id, Passage.text, Passage.number).where(
-                    Passage.id.in_((passage_id, new_passage_id))
-                )
-            )
+            pid: (ref.project_id, ref.text, ref.number)
+            for pid, ref in (await conversations.passages_by_ids(session, (passage_id, new_passage_id))).items()
         }
         first = await issue_ids_in(session, parts[passage_id][0], parts[passage_id][1])
         second = await issue_ids_in(session, parts[new_passage_id][0], parts[new_passage_id][1])
@@ -316,9 +319,9 @@ async def _further_end(session: AsyncSession, *ends: uuid.UUID | None) -> uuid.U
     present = [end for end in ends if end is not None]
     if len(present) < 2:
         return present[0] if present else None
-    return await session.scalar(
-        select(Passage.id).where(Passage.id.in_(present)).order_by(Passage.position.desc()).limit(1)
-    )
+    refs = (await conversations.passages_by_ids(session, present)).values()
+    placed = [ref for ref in refs if ref.position is not None]
+    return max(placed, key=lambda ref: ref.position or 0).id if placed else None
 
 
 def _key(link: PassageLink) -> tuple[str, int | None, int | None]:
@@ -409,12 +412,10 @@ _hooks = PassageLinkHooks()
 
 def install() -> None:
     """Register the hooks (idempotent); called on import."""
-    from specivo.conversations.services import transcript_service
-
-    passage_hooks.register_link_hooks(_hooks)
-    passage_hooks.register_reindex(_after_change)
-    passage_hooks.register_imported(_after_import)
-    transcript_service.register_link_check(conversation_has_links)
+    conversations.register_link_hooks(_hooks)
+    conversations.register_reindex(_after_change)
+    conversations.register_imported(_after_import)
+    conversations.register_link_check(conversation_has_links)
 
 
 install()

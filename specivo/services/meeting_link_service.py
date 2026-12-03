@@ -51,7 +51,7 @@ def _link_exists() -> AppError:
     )
 
 
-async def _target_project(session: AsyncSession, kind: str, target_id: int) -> int:
+async def target_project(session: AsyncSession, kind: str, target_id: int) -> int:
     if kind == ISSUE:
         project_id = await session.scalar(select(Issue.project_id).where(Issue.id == target_id))
     else:
@@ -155,7 +155,7 @@ async def authorize_target(session: AsyncSession, meeting: Meeting, item: tuple[
     (``meeting_access.recheck_under_lock``).
     """
     kind, target_id = item
-    project_id = await _target_project(session, kind, target_id)
+    project_id = await target_project(session, kind, target_id)
     permission = Permission.EDIT_ISSUES if kind == ISSUE else Permission.MANAGE_WIKI
     if not await check_module_permission(session, actor, project_id, permission):
         raise PermissionDeniedError(_("You may not change the item the meeting is attached to"))

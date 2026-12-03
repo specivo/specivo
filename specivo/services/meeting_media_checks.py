@@ -26,11 +26,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.models.conversation import KIND_MEETING
-from specivo.conversations.models.passage import Passage
+from specivo.conversations import api as conversations
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import Meeting
 from specivo.schemas.media_probe import MediaProbeOut
@@ -58,17 +57,18 @@ class MediaChecks:
 
 
 async def transcript_ends(session: AsyncSession, meeting_ids: Iterable[int]) -> dict[int, int]:
-    """The latest passage time (end, else start) of each meeting's transcript, by meeting id; one query."""
+    """The latest passage time (end, else start) of each meeting's transcript, by meeting id; two queries."""
     ids = sorted(set(meeting_ids))
     if not ids:
         return {}
-    rows = await session.execute(
-        select(Meeting.id, func.max(func.coalesce(Passage.end_ms, Passage.start_ms)))
-        .join(Passage, (Passage.kind == KIND_MEETING) & (Passage.conversation_id == Meeting.conversation_id))
-        .where(Meeting.id.in_(ids))
-        .group_by(Meeting.id)
-    )
-    return {meeting_id: int(end) for meeting_id, end in rows.all() if meeting_id is not None and end is not None}
+    by_conversation = {
+        conversation_id: meeting_id
+        for meeting_id, conversation_id in await session.execute(
+            select(Meeting.id, Meeting.conversation_id).where(Meeting.id.in_(ids))
+        )
+    }
+    ends = await conversations.last_passage_ms(session, conversations.KIND_MEETING, by_conversation)
+    return {by_conversation[cid]: end for cid, end in ends.items()}
 
 
 def length_warnings(transcript_end_ms: int | None, duration_ms: int | None) -> list[MediaWarningOut]:

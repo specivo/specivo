@@ -96,11 +96,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import ports
 from specivo.conversations.ids import timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import (
@@ -114,9 +115,9 @@ from specivo.conversations.models.passage import (
 from specivo.conversations.policy import EVENT_TRANSCRIPT_REDACTED, TranscriptOwner, policy_for
 from specivo.conversations.schemas.transcript_review import PassageRedactionOut
 from specivo.conversations.services import passage_revisions
-from specivo.models.user import User
-from specivo.services import acting_principal, meeting_participants
-from specivo.services.permission_service import Permission, check_permission
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
 
 #: Revision actions whose rows hold transcript text.
 TEXT_ACTIONS: tuple[str, ...] = ("edit_text", "split", "merge", "delete")
@@ -132,9 +133,10 @@ async def can_see_redacted(session: AsyncSession, reader: User, project_id: int)
     Fails closed: anything but a signed-in person (an API key, an agent, a
     task, the anonymous visitor) is refused before any permission is read.
     """
-    if reader.is_anonymous or not acting_principal.is_signed_in(reader.id):
+    access = ports.access()
+    if reader.is_anonymous or not access.is_signed_in(reader):
         return False
-    return await check_permission(reader, project_id, Permission.MANAGE_PROJECT, session)
+    return await access.has_permission(session, reader, project_id, "manage_project")
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,7 +395,7 @@ async def list_for_reader(
         )
     ).all()
     privileged = bool(rows) and await can_see_redacted(session, reader, conversation.project_id)
-    people = await meeting_participants.people_out(
+    people = await ports.people().people_out(
         session, reader, {rev.user_id for _red, rev in rows if rev.user_id is not None}
     )
     items = []

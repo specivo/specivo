@@ -76,12 +76,13 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
+from specivo.conversations import ports
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER, Passage, Speaker, normalize_label
@@ -91,6 +92,7 @@ from specivo.conversations.policy import (
     TranscriptOwner,
     policy_for,
 )
+from specivo.conversations.schemas.people import TranscriptStatus
 from specivo.conversations.schemas.transcript_review import (
     PassageEditIn,
     PassageMergeIn,
@@ -117,9 +119,9 @@ from specivo.conversations.services.transcript_text import (
 from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.models.user import User
-from specivo.schemas.meeting import TranscriptStatus
-from specivo.services import acting_principal, meeting_participants
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
 
 CODE_BAD_SPLIT = "bad_split_point"
 CODE_DIFFERENT_SPEAKERS = "different_speakers"
@@ -512,7 +514,7 @@ class TranscriptReviewService:
 
     async def verify(self, session: AsyncSession, conversation: Conversation, actor: User) -> TranscriptVerificationOut:
         """Mark the transcript verified by *actor*, a person signed in; see the module docstring."""
-        principal = acting_principal.principal_for(actor.id)
+        principal = ports.access().principal(actor)
         if principal is not None and principal.api_key_id is not None:
             raise _api_key_not_allowed(_("Only a person signed in can mark a transcript verified; API keys cannot."))
         write = await self._begin(session, conversation, actor)
@@ -553,7 +555,7 @@ class TranscriptReviewService:
         self, session: AsyncSession, conversation: Conversation, number: int, data: PassageRedactIn, actor: User
     ) -> TranscriptChangeOut:
         """Hide a span of passage *number*, or all of it, and its history; see the module docstring."""
-        if not acting_principal.is_signed_in(actor.id):
+        if not ports.access().is_signed_in(actor):
             raise _api_key_not_allowed(_("Only a person signed in can redact a transcript; API keys cannot."))
         write = await self._begin(session, conversation, actor)
         passage = await self._redaction_target(session, conversation, number, data)
@@ -625,7 +627,7 @@ class TranscriptReviewService:
 
     async def _status(self, session: AsyncSession, owner: TranscriptOwner, reader: User) -> TranscriptVerificationOut:
         await session.refresh(owner)
-        people = await meeting_participants.people_out(
+        people = await ports.people().people_out(
             session, reader, {owner.verified_by_id} if owner.verified_by_id is not None else set()
         )
         return TranscriptVerificationOut(

@@ -12,9 +12,10 @@ from collections.abc import Callable
 
 import pytest
 
+from specivo.conversations import transcripts
+from specivo.conversations.services import transcript_parsing
 from specivo.core.constants import TRANSCRIPT_LARGE_PARSE_BYTES
 from specivo.core.exceptions import AppError
-from specivo.services import transcript_parsing, transcripts
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio(loop_scope="function")]
 

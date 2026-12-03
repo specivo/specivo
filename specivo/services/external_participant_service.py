@@ -32,7 +32,7 @@ from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.conversations.models.passage import Speaker
+from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
@@ -85,10 +85,10 @@ def _uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
             .join(Meeting, Meeting.id == MeetingParticipant.meeting_id)
             .where(MeetingParticipant.external_participant_id == ExternalParticipant.id, *conditions)
         ),
-        exists(
-            select(Speaker.id)
-            .join(Meeting, Meeting.conversation_id == Speaker.conversation_id)
-            .where(Speaker.external_participant_id == ExternalParticipant.id, *conditions)
+        # The transcripts' speakers are in schema ``conv``: an allowed cross-schema join. Never correlated
+        # to an enclosing ``meetings``: these are the meetings that name the person.
+        conversations.speakers_naming(
+            ExternalParticipant.id, select(Meeting.conversation_id).where(*conditions).correlate(None)
         ),
     )
 

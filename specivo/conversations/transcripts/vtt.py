@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from specivo.services.transcripts.cues import Block, iter_blocks, read_cue
-from specivo.services.transcripts.result import IssueCode, RawCue, Report, ensure_room
-from specivo.services.transcripts.speakers import apply_prefix_speakers
-from specivo.services.transcripts.text import VTT_TAGS, strip_tags, take_voice, unescape
+from specivo.conversations.transcripts.cues import Block, iter_blocks, read_cue
+from specivo.conversations.transcripts.result import IssueCode, RawCue, Report, ensure_room
+from specivo.conversations.transcripts.speakers import apply_prefix_speakers
+from specivo.conversations.transcripts.text import VTT_TAGS, strip_tags, take_voice, unescape
 
 _SKIPPED_BLOCKS = ("NOTE", "STYLE", "REGION")
 

@@ -635,8 +635,8 @@ async def test_a_public_project_gets_no_quote_by_default(
 async def test_the_rule_task_and_its_queueing_never_fail_on_a_gone_meeting_or_broker(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from specivo.conversations.services import passage_link_hooks
-    from specivo.conversations.services.passage_link_rules import link_conversation as link_meeting
+    from specivo.services import passage_link_hooks
+    from specivo.services.passage_link_rules import link_conversation as link_meeting
     from specivo.tasks import meetings
 
     assert await link_meeting(db_session, 2_000_000_000) is None

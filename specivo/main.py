@@ -64,6 +64,11 @@ async def lifespan(app: FastAPI):
     # loudly: without them pages render with no Specivo CSS/JS.
     warn_if_bundles_missing()
 
+    # What conversations ask core (ports), the meeting policy and the passage link hooks.
+    from specivo.services import conversation_ports
+
+    conversation_ports.install()
+
     # Security-relevant SSO settings (insecure http identity providers).
     from specivo.services.sso.log import log_startup_warnings
 

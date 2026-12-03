@@ -16,13 +16,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from specivo.services.transcripts.canonical import parse_canonical, to_canonical_json
-from specivo.services.transcripts.decode import decode
-from specivo.services.transcripts.detect import FORMATS, JSON_FAMILY, detect, json_format
-from specivo.services.transcripts.finalize import finalize
-from specivo.services.transcripts.jsonfields import load_json
-from specivo.services.transcripts.plain import parse_plain
-from specivo.services.transcripts.result import (
+from specivo.conversations.transcripts.canonical import parse_canonical, to_canonical_json
+from specivo.conversations.transcripts.decode import decode
+from specivo.conversations.transcripts.detect import FORMATS, JSON_FAMILY, detect, json_format
+from specivo.conversations.transcripts.finalize import finalize
+from specivo.conversations.transcripts.jsonfields import load_json
+from specivo.conversations.transcripts.plain import parse_plain
+from specivo.conversations.transcripts.result import (
     FATAL_CODES,
     FatalParseError,
     IssueCode,
@@ -34,9 +34,9 @@ from specivo.services.transcripts.result import (
     SpeakerCount,
     fatal,
 )
-from specivo.services.transcripts.srt import parse_srt
-from specivo.services.transcripts.vtt import parse_vtt
-from specivo.services.transcripts.whisperx import parse_whisperx
+from specivo.conversations.transcripts.srt import parse_srt
+from specivo.conversations.transcripts.vtt import parse_vtt
+from specivo.conversations.transcripts.whisperx import parse_whisperx
 
 __all__ = [
     "FATAL_CODES",

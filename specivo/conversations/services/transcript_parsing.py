@@ -32,6 +32,8 @@ import weakref
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
+from specivo.conversations import transcripts
+from specivo.conversations.transcripts import ParseResult
 from specivo.core.constants import (
     TRANSCRIPT_LARGE_PARSE_BYTES,
     TRANSCRIPT_LARGE_PARSE_SLOTS,
@@ -40,8 +42,6 @@ from specivo.core.constants import (
 )
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
-from specivo.services import transcripts
-from specivo.services.transcripts import ParseResult
 
 CODE_BUSY = "transcript_busy"
 RETRY_AFTER_SECONDS = 10

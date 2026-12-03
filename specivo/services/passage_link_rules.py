@@ -45,10 +45,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.conversations.models.conversation import Conversation
-from specivo.conversations.models.passage import Passage
-from specivo.conversations.policy import policy_for
-from specivo.conversations.services.conversation_service import lock
+from specivo.conversations import api as conversations
+from specivo.conversations.api import Conversation
 from specivo.core.exceptions import NotFoundError
 from specivo.models.issue import Issue
 from specivo.models.passage_link import LINK_DISCUSSED, RULE_ISSUE_KEY, PassageLink
@@ -93,15 +91,9 @@ async def link_issue_keys(
     added = removed = 0
     last = uuid.UUID(int=0)
     while True:
-        stmt = select(Passage.id, Passage.number, Passage.text).where(
-            Passage.kind == conversation.kind, Passage.conversation_id == conversation.id, Passage.id > last
+        batch: list[Read] = await conversations.scan_texts(
+            session, conversation.id, conversation.kind, after=last, limit=_SCAN_BATCH, ids=passage_ids
         )
-        if passage_ids is not None:
-            stmt = stmt.where(Passage.id.in_(sorted(set(passage_ids))))
-        batch: list[Read] = [
-            (pid, number, text)
-            for pid, number, text in await session.execute(stmt.order_by(Passage.id).limit(_SCAN_BATCH))
-        ]
         if not batch:
             return added, removed
         more_added, more_removed = await _sync(session, conversation, batch)
@@ -217,12 +209,10 @@ async def link_conversation(
     None when the conversation or its owner is gone. The owner's lock comes first, as for every writer,
     so the run queues with link writes, edits and deletes.
     """
-    conversation = await session.get(Conversation, conversation_id)
-    if conversation is None:
-        return None
     try:
-        await policy_for(conversation.kind).lock_owner(session, conversation)
-        conversation = await lock(session, conversation)
+        conversation = await conversations.get(session, conversation_id)
+        await conversations.policy_for(conversation.kind).lock_owner(session, conversation)
+        conversation = await conversations.lock(session, conversation)
     except NotFoundError:
         return None
     return await link_issue_keys(session, conversation, passage_ids)

@@ -52,6 +52,8 @@ from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import ports
+
 
 class PassageLinkHooks(Protocol):
     """How passage links follow a transcript edit; see the module docstring. Offsets count code points."""
@@ -99,6 +101,12 @@ _reindex: list[Reindex] = []
 _imported: list[Imported] = []
 
 
+def _registered[H](hooks: list[H]) -> list[H]:
+    """*hooks*, after core registered its own (passage links register from core's adapters)."""
+    ports.ensure_core()
+    return list(hooks)
+
+
 def register_link_hooks(hooks: PassageLinkHooks) -> None:
     """Make transcript edits carry passage links along (the passage link feature calls this once)."""
     if hooks not in _link_hooks:
@@ -137,7 +145,7 @@ def unregister_imported(hook: Imported) -> None:
 
 async def has_links(session: AsyncSession, passage_id: uuid.UUID) -> bool:
     """Whether any registered hook finds a link on the passage."""
-    for hooks in _link_hooks:
+    for hooks in _registered(_link_hooks):
         if await hooks.has_links(session, passage_id):
             return True
     return False
@@ -146,37 +154,37 @@ async def has_links(session: AsyncSession, passage_id: uuid.UUID) -> bool:
 async def on_split(
     session: AsyncSession, passage_id: uuid.UUID, new_passage_id: uuid.UUID, cut: int, second_offset: int
 ) -> None:
-    for hooks in _link_hooks:
+    for hooks in _registered(_link_hooks):
         await hooks.on_split(session, passage_id, new_passage_id, cut, second_offset)
 
 
 async def on_merge(session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, shift: int) -> None:
-    for hooks in _link_hooks:
+    for hooks in _registered(_link_hooks):
         await hooks.on_merge(session, first_id, second_id, shift)
 
 
 async def on_redact(session: AsyncSession, passage_id: uuid.UUID, start: int, end: int, length: int) -> None:
-    for hooks in _link_hooks:
+    for hooks in _registered(_link_hooks):
         await hooks.on_redact(session, passage_id, start, end, length)
 
 
 async def on_delete(session: AsyncSession, passage_ids: Sequence[uuid.UUID]) -> None:
-    for hooks in _link_hooks:
+    for hooks in _registered(_link_hooks):
         await hooks.on_delete(session, passage_ids)
 
 
 async def on_clear(session: AsyncSession, conversation_id: int) -> None:
-    for hooks in _link_hooks:
+    for hooks in _registered(_link_hooks):
         await hooks.on_clear(session, conversation_id)
 
 
 async def reindex(
     session: AsyncSession, conversation_id: int, changed: Sequence[uuid.UUID], removed: Sequence[uuid.UUID]
 ) -> None:
-    for hook in _reindex:
+    for hook in _registered(_reindex):
         await hook(session, conversation_id, changed, removed)
 
 
 async def imported(session: AsyncSession, conversation_id: int) -> None:
-    for hook in _imported:
+    for hook in _registered(_imported):
         await hook(session, conversation_id)

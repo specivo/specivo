@@ -26,11 +26,12 @@ allowed to see redacted text gets the originals
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import ports
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import PassageRevision
@@ -40,8 +41,9 @@ from specivo.conversations.policy import (
     policy_for,
 )
 from specivo.conversations.schemas.transcript_review import PassageRevisionOut, RevisionAction
-from specivo.models.user import User
-from specivo.services import acting_principal, meeting_participants
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
 
 #: Why a verified transcript stopped being so: taken back on request, or changed (edit or import).
 REASON_REQUEST = "request"
@@ -55,7 +57,7 @@ STATUS_VERIFIED = "verified"
 
 def principal_columns(actor: User) -> dict[str, Any]:
     """The who-columns of a revision row by *actor*, from the call's acting principal."""
-    principal = acting_principal.principal_for(actor.id)
+    principal = ports.access().principal(actor)
     return {
         "user_id": actor.id,
         "api_key_id": principal.api_key_id if principal else None,
@@ -156,7 +158,7 @@ class RevisionReader:
                 )
             ).scalars()
         )
-        people = await meeting_participants.people_out(
+        people = await ports.people().people_out(
             session, reader, {uid for r in rows for uid in (r.user_id, r.on_behalf_of_id) if uid is not None}
         )
         # Imported here: transcript_redaction writes its rows through this module.

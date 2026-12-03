@@ -12,7 +12,7 @@
 - link_passages: after a transcript import or a review change (queued once
   the transaction commits, ``passage_link_hooks``), make the meeting's
   issue-key rule links match its passage texts
-  (``passage_link_rules.link_meeting``), autonomously.
+  (``passage_link_rules.link_conversation``), autonomously.
 - sweep_media_probes: hourly, give up probes past their attempts and queue
   again those lost or failed for a reason that may pass (and recordings
   stored before the metadata existed).
@@ -241,8 +241,8 @@ def link_passages(self, conversation_id: int, passage_ids: list[str] | None = No
 async def _link_passages_async(conversation_id: int, passage_ids: list[str] | None = None) -> tuple[int, int] | None:
     import uuid
 
-    from specivo.conversations.services.passage_link_rules import link_conversation
     from specivo.services import acting_principal
+    from specivo.services.passage_link_rules import link_conversation
     from specivo.tasks._async import task_session
 
     ids = [uuid.UUID(pid) for pid in passage_ids] if passage_ids is not None else None

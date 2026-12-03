@@ -48,7 +48,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.constants import TRANSCRIPT_MAX_MEETING_PASSAGES
-from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
+from specivo.models.meeting import VISIBILITY_PARTICIPANTS, VISIBILITY_PROJECT, Meeting, MeetingParticipant
 from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
 from specivo.services import domain_events
@@ -70,6 +70,13 @@ _EVENTS: dict[str, AuditEvent] = {
 }
 
 
+#: The conversation's access for each meeting visibility.
+_ACCESS: dict[str, str] = {
+    VISIBILITY_PARTICIPANTS: conversations.ACCESS_MEMBERS,
+    VISIBILITY_PROJECT: conversations.ACCESS_PROJECT,
+}
+
+
 def _meeting(owner: conversations.TranscriptOwner) -> Meeting:
     return cast("Meeting", owner)
 
@@ -79,8 +86,8 @@ async def conversation_of(session: AsyncSession, meeting: Meeting) -> conversati
     return await conversations.get(session, meeting.conversation_id)
 
 
-async def sync_access(session: AsyncSession, meeting: Meeting) -> None:
-    """Mirror who may open *meeting* into its conversation; see the module docstring."""
+async def expected_access(session: AsyncSession, meeting: Meeting) -> conversations.ExpectedAccess:
+    """Who may open *meeting*, as its conversation should say; see the module docstring."""
     roles: dict[int, str] = {
         uid: conversations.ROLE_MEMBER
         for uid in await session.scalars(
@@ -92,11 +99,15 @@ async def sync_access(session: AsyncSession, meeting: Meeting) -> None:
     }
     if meeting.author_id is not None:
         roles[meeting.author_id] = conversations.ROLE_OWNER
-    access = (
-        conversations.ACCESS_MEMBERS if meeting.visibility == VISIBILITY_PARTICIPANTS else conversations.ACCESS_PROJECT
-    )
+    access = _ACCESS[meeting.visibility]  # a visibility added later must say its access here (KeyError until then)
+    return conversations.ExpectedAccess(access=access, origin=conversations.ORIGIN_MEETING_ROSTER, roles=roles)
+
+
+async def sync_access(session: AsyncSession, meeting: Meeting) -> None:
+    """Mirror who may open *meeting* into its conversation; see the module docstring."""
+    expected = await expected_access(session, meeting)
     await conversations.replace_members(
-        session, meeting.conversation_id, access=access, origin=conversations.ORIGIN_MEETING_ROSTER, roles=roles
+        session, meeting.conversation_id, access=expected.access, origin=expected.origin, roles=expected.roles
     )
 
 
@@ -250,6 +261,14 @@ class MeetingPolicy:
             from specivo.services.external_participant_service import ExternalParticipantService
 
             await ExternalParticipantService().prune_orphans(session, meeting.project_id, list(ids))
+
+    async def expected_access(
+        self, session: AsyncSession, conversation: conversations.Conversation
+    ) -> conversations.ExpectedAccess | None:
+        meeting = await session.scalar(
+            select(Meeting).where(Meeting.conversation_id == conversation.id).execution_options(populate_existing=True)
+        )
+        return await expected_access(session, meeting) if meeting is not None else None
 
 
 conversations.register_policy(MeetingPolicy())

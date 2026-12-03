@@ -11,10 +11,10 @@
 
 from __future__ import annotations
 
-from specivo.services.transcripts.cues import iter_blocks, read_cue
-from specivo.services.transcripts.result import IssueCode, RawCue, Report, ensure_room
-from specivo.services.transcripts.speakers import apply_prefix_speakers
-from specivo.services.transcripts.text import SRT_TAGS, strip_tags, unescape
+from specivo.conversations.transcripts.cues import iter_blocks, read_cue
+from specivo.conversations.transcripts.result import IssueCode, RawCue, Report, ensure_room
+from specivo.conversations.transcripts.speakers import apply_prefix_speakers
+from specivo.conversations.transcripts.text import SRT_TAGS, strip_tags, unescape
 
 
 def parse_srt(text: str, report: Report) -> list[RawCue]:

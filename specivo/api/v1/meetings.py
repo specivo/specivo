@@ -557,7 +557,7 @@ async def list_redactions(
 ) -> PaginatedResponse[PassageRedactionOut]:
     """The transcript's redactions, oldest first; the hidden text only for a signed-in administrator."""
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
-    items, total = await conversations.transcript_redaction.list_for_reader(
+    items, total = await conversations.redactions_for_reader(
         db, await _conversation(db, meeting), current_user, offset=offset, limit=limit
     )
     return PaginatedResponse[PassageRedactionOut](total_count=total, offset=offset, limit=limit, items=items)

@@ -57,15 +57,9 @@ import re
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.conversations.models.conversation import KIND_MEETING
-from specivo.conversations.models.passage import Passage
-from specivo.conversations.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
-from specivo.conversations.services import conversation_service
-from specivo.conversations.services.passage_link_hooks import PENDING_ORIGINS
-from specivo.conversations.services.passage_link_reads import cut_quote
-from specivo.conversations.services.transcript_text import BadSpanError, redaction_span
+from specivo.conversations import api as conversations
+from specivo.conversations.api import PassageRef
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
@@ -75,10 +69,13 @@ from specivo.models.passage_link import LINK_CREATED_FROM, PassageLink
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
+from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_link_service import authorize_target, resolve_target, target_of, visible_items
 from specivo.services.meeting_visibility import meeting_ref
+from specivo.services.passage_link_hooks import PENDING_ORIGINS
+from specivo.services.passage_link_reads import cut_quote
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.provenance import confirmation_stamp, stamp
 
@@ -99,14 +96,9 @@ _RULE_LINE = re.compile(r"^[\s\\*_=-]*$")
 _WORD_JOINER = "\u2060"
 
 
-def _passages_of(meeting: Meeting) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
-    """The passages of the meeting's conversation (the kind prunes to its partitions)."""
-    return Passage.kind == KIND_MEETING, Passage.conversation_id == meeting.conversation_id
-
-
 async def _lock_transcript(session: AsyncSession, meeting: Meeting) -> None:
     """The conversation's row lock, after the meeting's: link writes queue with edits and the issue-key rule."""
-    await conversation_service.lock(session, await conversation_service.get(session, meeting.conversation_id))
+    await conversations.lock(session, await conversations.get(session, meeting.conversation_id))
 
 
 def _passage_not_found() -> NotFoundError:
@@ -128,23 +120,23 @@ def escape_markdown(text: str) -> str:
 class PassageLinkService:
     """See the module docstring."""
 
-    async def _passage(self, session: AsyncSession, meeting: Meeting, number: int) -> Passage:
-        passage = await session.scalar(
-            select(Passage)
-            .where(*_passages_of(meeting), Passage.number == number)
-            .execution_options(populate_existing=True)
+    async def _passage(self, session: AsyncSession, meeting: Meeting, number: int) -> PassageRef:
+        passage = await conversations.passage_by_number(
+            session, meeting.conversation_id, conversations.KIND_MEETING, number
         )
         if passage is None:
             raise _passage_not_found()
         return passage
 
     async def _range_end(
-        self, session: AsyncSession, meeting: Meeting, passage: Passage, end_number: int | None
-    ) -> Passage | None:
+        self, session: AsyncSession, meeting: Meeting, passage: PassageRef, end_number: int | None
+    ) -> PassageRef | None:
         """The last passage of a range: a later passage of the same meeting (422 otherwise); None for no range."""
         if end_number is None or end_number == passage.number:
             return None
-        end = await session.scalar(select(Passage).where(*_passages_of(meeting), Passage.number == end_number))
+        end = await conversations.passage_by_number(
+            session, meeting.conversation_id, conversations.KIND_MEETING, end_number
+        )
         if end is None or (end.position or 0) <= (passage.position or 0):
             raise AppError(
                 code=CODE_BAD_RANGE,
@@ -155,12 +147,12 @@ class PassageLinkService:
         return end
 
     @staticmethod
-    def _span(passage: Passage, start: int | None, end: int | None) -> tuple[int | None, int | None]:
+    def _span(passage: PassageRef, start: int | None, end: int | None) -> tuple[int | None, int | None]:
         if start is None or end is None:
             return None, None
         try:
-            return redaction_span(passage.text, start, end)
-        except BadSpanError as exc:
+            return conversations.redaction_span(passage.text, start, end)
+        except conversations.BadSpanError as exc:
             raise AppError(
                 code=CODE_BAD_SPAN,
                 message=_("The span must lie inside the passage's text."),
@@ -188,8 +180,8 @@ class PassageLinkService:
         self,
         session: AsyncSession,
         meeting: Meeting,
-        passage: Passage,
-        end: Passage | None,
+        passage: PassageRef,
+        end: PassageRef | None,
         span: tuple[int | None, int | None],
         link_type: str,
         item: tuple[str, int],
@@ -318,23 +310,19 @@ class PassageLinkService:
         return issue, link, copy
 
     async def _quote_markdown(
-        self, session: AsyncSession, meeting: Meeting, project: Project, passage: Passage, end: Passage | None
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        project: Project,
+        passage: PassageRef,
+        end: PassageRef | None,
     ) -> str:
         """The passage (or range) as a Markdown block quote, with the meeting's anchor; text escaped."""
         if end is None:
             texts = [passage.text]
         else:
-            texts = list(
-                (
-                    await session.execute(
-                        select(Passage.text)
-                        .where(
-                            *_passages_of(meeting),
-                            Passage.position.between(passage.position, end.position),
-                        )
-                        .order_by(Passage.position)
-                    )
-                ).scalars()
+            texts = await conversations.texts_between(
+                session, meeting.conversation_id, conversations.KIND_MEETING, passage.position, end.position
             )
         quoted, cut = cut_quote(" ".join(texts), COPIED_QUOTE_MAX_CHARS)
         lines = [f"> {escape_markdown(line)}" if line else ">" for line in quoted.splitlines()]

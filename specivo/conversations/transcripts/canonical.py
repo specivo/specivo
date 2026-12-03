@@ -14,9 +14,9 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from specivo.services.transcripts.jsonfields import list_field, optional_text, required_text
-from specivo.services.transcripts.result import IssueCode, ParsedPassage, RawCue, Report, ensure_room
-from specivo.services.transcripts.timecode import checked_ms
+from specivo.conversations.transcripts.jsonfields import list_field, optional_text, required_text
+from specivo.conversations.transcripts.result import IssueCode, ParsedPassage, RawCue, Report, ensure_room
+from specivo.conversations.transcripts.timecode import checked_ms
 
 FORMAT_NAME = "specivo_json"
 VERSION = 1
