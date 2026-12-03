@@ -1,10 +1,23 @@
 """The facade of conversations: what core code may use (with :mod:`specivo.conversations.schemas`).
 
-Containers (:mod:`~specivo.conversations.services.conversation_service`):
-create, get, lock, delete, purge a project's, and keep the members. The
-passage services (import, review, redaction, speakers, history, passage links)
-are re-exported here, so core never reaches into the package's modules.
-Policies of the kinds (:mod:`~specivo.conversations.policy`) register here.
+Import-linter holds the boundary (``pyproject.toml``): core imports this
+module and the schemas, never the package's models, services or policy
+modules; the package itself never imports a core service or a core model
+other than the shared base, and asks core through
+:mod:`~specivo.conversations.ports`, whose implementations core registers
+here (:func:`register_ports`).
+
+- **Containers** (:mod:`~specivo.conversations.services.conversation_service`):
+  create, get, lock, delete, purge a project's, keep the members.
+- **Transcripts**: import, review, redaction, speakers, history.
+- **What core reads of passages** (:mod:`~specivo.conversations.services.passage_reads`):
+  by number or id, the text of a range, the latest time, the people mapped,
+  and the parts of the allowed cross-schema statements
+  (:mod:`~specivo.conversations.cross_schema_allowlist`).
+- **Hooks** core fills in: passage links follow edits, the link check of a
+  replace import, the series memory of speakers.
+- **Policies** of the kinds register here.
+- **The orphan sweep** (:func:`sweep_orphans`).
 """
 
 from __future__ import annotations
@@ -18,7 +31,6 @@ from specivo.conversations.models.conversation import (
     ROLE_OWNER,
     Conversation,
 )
-from specivo.conversations.models.passage import Speaker
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
     EVENT_TRANSCRIPT_IMPORTED,
@@ -26,12 +38,25 @@ from specivo.conversations.policy import (
     EVENT_TRANSCRIPT_UNVERIFIED,
     EVENT_TRANSCRIPT_VERIFIED,
     ConversationPolicy,
-    PersonKey,
+    ExpectedAccess,
     TranscriptOwner,
     policy_for,
     register_policy,
 )
-from specivo.conversations.services import passage_link_reads, transcript_redaction
+from specivo.conversations.ports import (
+    Candidate,
+    People,
+    PersonKey,
+    Principal,
+    ProjectAccess,
+    ProjectFact,
+    ProjectFacts,
+    RosterClause,
+    TargetItem,
+    Targets,
+)
+from specivo.conversations.ports import register as register_ports
+from specivo.conversations.services import transcript_redaction
 from specivo.conversations.services.conversation_service import (
     create,
     delete_conversation,
@@ -44,16 +69,42 @@ from specivo.conversations.services.conversation_service import (
     purge_project,
     replace_members,
 )
-from specivo.conversations.services.passage_link_service import PassageLinkService
+from specivo.conversations.services.orphan_sweep import Finding
+from specivo.conversations.services.orphan_sweep import sweep as sweep_orphans
+from specivo.conversations.services.passage_hooks import (
+    PassageLinkHooks,
+    register_imported,
+    register_link_hooks,
+    register_reindex,
+)
+from specivo.conversations.services.passage_reads import (
+    PassageRef,
+    last_passage_ms,
+    mapped_external_ids,
+    passage_by_number,
+    passages_by_ids,
+    quote_columns,
+    reading_order,
+    scan_texts,
+    speakers_naming,
+    texts_between,
+)
 from specivo.conversations.services.passage_revisions import RevisionReader
-from specivo.conversations.services.speaker_service import SpeakerService
+from specivo.conversations.services.speaker_service import SpeakerService, names_of_speakers
 from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions
 from specivo.conversations.services.transcript_review import TranscriptReviewService
 from specivo.conversations.services.transcript_service import (
     PassageFilters,
     TranscriptService,
     TranscriptUpload,
+    register_link_check,
     release_connection,
+)
+from specivo.conversations.services.transcript_text import (
+    BadSpanError,
+    BadSplitPointError,
+    redaction_span,
+    safe_split_point,
 )
 
 __all__ = [
@@ -68,14 +119,27 @@ __all__ = [
     "ORIGIN_MEETING_ROSTER",
     "ROLE_MEMBER",
     "ROLE_OWNER",
+    "BadSpanError",
+    "BadSplitPointError",
+    "Candidate",
     "Conversation",
     "ConversationPolicy",
+    "ExpectedAccess",
+    "Finding",
     "PassageFilters",
-    "PassageLinkService",
+    "PassageLinkHooks",
+    "PassageRef",
+    "People",
     "PersonKey",
+    "Principal",
+    "ProjectAccess",
+    "ProjectFact",
+    "ProjectFacts",
     "RevisionReader",
-    "Speaker",
+    "RosterClause",
     "SpeakerService",
+    "TargetItem",
+    "Targets",
     "TranscriptOwner",
     "TranscriptReviewService",
     "TranscriptService",
@@ -87,14 +151,31 @@ __all__ = [
     "get",
     "has_redactions",
     "ids_of_project",
+    "last_passage_ms",
     "lock",
     "lock_project",
+    "mapped_external_ids",
     "members",
-    "passage_link_reads",
+    "names_of_speakers",
+    "passage_by_number",
+    "passages_by_ids",
     "policy_for",
     "purge_project",
+    "quote_columns",
+    "reading_order",
+    "redaction_span",
+    "register_imported",
+    "register_link_check",
+    "register_link_hooks",
     "register_policy",
+    "register_ports",
+    "register_reindex",
     "release_connection",
     "replace_members",
+    "safe_split_point",
+    "scan_texts",
+    "speakers_naming",
+    "sweep_orphans",
+    "texts_between",
     "transcript_redaction",
 ]

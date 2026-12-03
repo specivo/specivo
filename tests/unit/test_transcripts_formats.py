@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from specivo.services.transcripts import ParseResult, SpeakerCount, parse
+from specivo.conversations.transcripts import ParseResult, SpeakerCount, parse
 
 pytestmark = pytest.mark.unit
 

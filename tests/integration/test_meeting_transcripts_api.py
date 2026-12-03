@@ -18,10 +18,10 @@ from httpx import AsyncClient, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import transcripts
 from specivo.conversations.models.passage import Passage, PassageRevision
 from specivo.models.project import EnabledModule
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services import transcripts
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.meeting import conversation_id_of
 from tests.integration.meeting_world import World, build_world, call, create_meeting

@@ -28,8 +28,8 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
+from specivo.conversations.transcripts.result import RawCue
 from specivo.core.constants import TRANSCRIPT_MAX_NAME_PREFIX_CHARS
-from specivo.services.transcripts.result import RawCue
 
 _MAX_NAME_WORDS = 5
 _MAX_ABBREVIATION = 3

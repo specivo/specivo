@@ -14,9 +14,8 @@ import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.services import passage_link_hooks
-from specivo.conversations.services.passage_link_rules import link_conversation
-from specivo.services import acting_principal
+from specivo.services import acting_principal, passage_link_hooks
+from specivo.services.passage_link_rules import link_conversation
 from tests.factories.user import TEST_PASSWORD
 from tests.integration.meeting_world import World, call
 

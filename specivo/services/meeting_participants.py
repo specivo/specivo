@@ -22,7 +22,7 @@ from typing import cast
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.models.passage import Speaker
+from specivo.conversations import api as conversations
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
@@ -202,16 +202,16 @@ async def add(session: AsyncSession, meeting: Meeting, key: PersonKey, actor: Us
 
 async def external_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:
     """The ids of the external people the meeting names: its participants and its mapped speakers."""
-    rows = await session.execute(
-        select(MeetingParticipant.external_participant_id)
-        .where(MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.external_participant_id.is_not(None))
-        .union(
-            select(Speaker.external_participant_id)
-            .join(Meeting, Meeting.conversation_id == Speaker.conversation_id)
-            .where(Meeting.id == meeting_id, Speaker.external_participant_id.is_not(None))
+    rows = await session.scalars(
+        select(MeetingParticipant.external_participant_id).where(
+            MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.external_participant_id.is_not(None)
         )
     )
-    return [eid for eid in rows.scalars() if eid is not None]
+    ids = {eid for eid in rows if eid is not None}
+    conversation_id = await session.scalar(select(Meeting.conversation_id).where(Meeting.id == meeting_id))
+    if conversation_id is not None:
+        ids |= await conversations.mapped_external_ids(session, conversation_id)
+    return sorted(ids)
 
 
 async def user_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:

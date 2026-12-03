@@ -21,6 +21,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import transcripts
 from specivo.conversations.models.passage import Passage
 from specivo.models.auth import ApiKey
 from specivo.models.meeting import Meeting
@@ -28,7 +29,6 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services import transcripts
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]

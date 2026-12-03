@@ -24,7 +24,7 @@ Quotes for the Meetings block of an issue or page (``passage_link_reads``):
 caller may not see; otherwise only the quotes of meetings the caller may
 open, and nothing (no row, no count) of any other.
 
-See ``specivo.conversations.services.passage_link_service`` and ``passage_link_rules``.
+See ``specivo.services.passage_link_service`` and ``passage_link_rules``.
 """
 
 from __future__ import annotations
@@ -32,14 +32,6 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.api import PassageLinkService, passage_link_reads
-from specivo.conversations.schemas.passage_link import (
-    MeetingQuoteOut,
-    PassageIssueCreate,
-    PassageIssueOut,
-    PassageLinkCreate,
-    PassageLinkOut,
-)
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import PermissionDeniedError
@@ -49,8 +41,17 @@ from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
 from specivo.schemas.common import PaginatedResponse
+from specivo.schemas.passage_link import (
+    MeetingQuoteOut,
+    PassageIssueCreate,
+    PassageIssueOut,
+    PassageLinkCreate,
+    PassageLinkOut,
+)
+from specivo.services import passage_link_reads
 from specivo.services.meeting_link_service import resolve_target
 from specivo.services.meeting_lookup import find_meeting
+from specivo.services.passage_link_service import PassageLinkService
 from specivo.services.permission_service import Permission
 
 router = APIRouter(tags=["meetings"])

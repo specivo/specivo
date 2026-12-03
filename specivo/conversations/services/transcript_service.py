@@ -14,7 +14,7 @@ Import
     The caller has run :func:`specivo.services.transcript_access.authorize`
     (the router does, before it reads the body). The import ends the read
     transaction (no database connection is held while parsing), parses (no lock is held while parsing; see
-    :mod:`specivo.services.transcript_parsing` for threads and memory), then
+    :mod:`specivo.conversations.services.transcript_parsing` for threads and memory), then
     takes the owner's row lock and then the conversation's
     (``ConversationPolicy.begin_import``), so two imports of one meeting run
     one after the other and never interleave their numbers, and writes
@@ -29,7 +29,7 @@ Import
       409 ``transcript_has_links`` while any passage carries a link, a
       decision or an action item (the checks registered with
       :func:`register_link_check`: passage links,
-      :mod:`specivo.conversations.services.passage_link_hooks`), unless
+      :mod:`specivo.services.passage_link_hooks`), unless
       ``force`` is set, which the audit row records; the links go with the
       passages (``passage_hooks.on_clear``: no foreign key crosses the schemas).
     - ``append`` adds the passages after the last one; a meeting holds at
@@ -82,13 +82,14 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 from sqlalchemy import Select, delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.conversations import ports
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import ACTION_IMPORT, Passage, Speaker, normalize_label
@@ -102,9 +103,10 @@ from specivo.conversations.schemas.transcript import (
     TranscriptImportOut,
     TranscriptPreviewOut,
 )
-from specivo.conversations.services import passage_hooks, passage_revisions, transcript_redaction
+from specivo.conversations.services import passage_hooks, passage_revisions, transcript_parsing, transcript_redaction
 from specivo.conversations.services.conversation_service import take_numbers
 from specivo.conversations.services.speaker_service import SpeakerService, speaker_names
+from specivo.conversations.transcripts import ParsedPassage, ParseIssue, ParseResult
 from specivo.core.constants import (
     TRANSCRIPT_ERRORS_SHOWN,
     TRANSCRIPT_INSERT_BATCH,
@@ -113,10 +115,9 @@ from specivo.core.constants import (
 )
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.models.meeting import ExternalParticipant
-from specivo.models.user import User
-from specivo.services import transcript_parsing
-from specivo.services.transcripts import ParsedPassage, ParseIssue, ParseResult
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
 
 MODE_REPLACE: ImportMode = "replace"
 MODE_APPEND: ImportMode = "append"
@@ -147,6 +148,7 @@ def register_link_check(check: LinkCheck) -> None:
 
 async def transcript_has_links(session: AsyncSession, conversation_id: int) -> bool:
     """Whether any registered check finds a link, decision or action item on the conversation's passages."""
+    ports.ensure_core()
     for check in _link_checks:
         if await check(session, conversation_id):
             return True
@@ -544,11 +546,10 @@ class TranscriptService:
 
     async def _filtered(
         self, session: AsyncSession, conversation: Conversation, filters: PassageFilters
-    ) -> Select[Passage, str | None, int | None, str | None]:
+    ) -> Select[Passage, str | None, int | None, int | None]:
         stmt = (
-            select(Passage, Speaker.label, Speaker.user_id, ExternalParticipant.name)
+            select(Passage, Speaker.label, Speaker.user_id, Speaker.external_participant_id)
             .outerjoin(Speaker, Speaker.id == Passage.speaker_id)
-            .outerjoin(ExternalParticipant, ExternalParticipant.id == Speaker.external_participant_id)
             .where(*_of(conversation))
         )
         if filters.numbers is not None:
@@ -591,7 +592,3 @@ def _import_details(result: ParseResult, upload: TranscriptUpload, replaced: int
         "offset_ms": upload.offset_ms,
         "force": upload.force,
     }
-
-
-# Passage links register their link check and hooks on import; imported last, as it registers with this module.
-from specivo.conversations.services import passage_link_hooks  # noqa: E402, F401

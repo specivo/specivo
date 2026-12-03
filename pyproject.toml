@@ -225,8 +225,44 @@ forbidden_modules = ["specivo.realtime.hub", "specivo.realtime.broker", "specivo
 name = "Transcript parsers stay pure (no ORM, no database)"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["specivo.services.transcripts"]
+source_modules = ["specivo.conversations.transcripts"]
 forbidden_modules = ["specivo.models", "specivo.core.database"]
+
+# The conversations boundary (wiki conversations-design-storage-and-scaling, "What option B enforces now").
+# Core reaches conversations through the facade and the schemas only; tests/unit/test_conversations_import_contracts.py
+# checks that every other module of the package is listed here, and runs these contracts on deliberately bad modules.
+[[tool.importlinter.contracts]]
+name = "Core reaches conversations only through its facade and schemas"
+type = "protected"
+protected_modules = [
+    "specivo.conversations.cross_schema_allowlist",
+    "specivo.conversations.ids",
+    "specivo.conversations.models",
+    "specivo.conversations.policy",
+    "specivo.conversations.ports",
+    "specivo.conversations.services",
+    "specivo.conversations.transcripts",
+]
+allowed_importers = ["specivo.conversations", "specivo.testing"]
+# models/__init__ imports the conv models to register them with the metadata (Alembic, create_all); do not add to this list.
+ignore_imports = ["specivo.models -> specivo.conversations.models"]
+
+[[tool.importlinter.contracts]]
+name = "Conversations do not depend on core services, core models or entry points"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["specivo.conversations"]
+forbidden_modules = [
+    "specivo.models", "specivo.services", "specivo.tasks", "specivo.importers",
+    "specivo.api", "specivo.web", "specivo.mcp", "specivo.scim", "specivo.cli", "specivo.main",
+    "specivo.hooks", "specivo.ops", "specivo.realtime", "specivo.testing",
+]
+# The shared model base; and User as the actor type, imported under TYPE_CHECKING only
+# (tests/unit/test_conversations_import_contracts.py fails on a runtime import of it). Do not add to this list.
+ignore_imports = [
+    "specivo.conversations.models.** -> specivo.models.base",
+    "specivo.conversations.** -> specivo.models.user",
+]
 
 [[tool.importlinter.contracts]]
 name = "Core does not depend on entry points"

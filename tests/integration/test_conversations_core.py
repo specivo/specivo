@@ -432,6 +432,6 @@ async def _tables_holding(db: AsyncSession, needle: str) -> set[str]:
 
 
 async def test_the_rule_run_on_a_deleted_conversation_does_nothing(db_session: AsyncSession) -> None:
-    from specivo.conversations.services.passage_link_rules import link_conversation
+    from specivo.services.passage_link_rules import link_conversation
 
     assert await link_conversation(db_session, 2_000_000_000) is None

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from specivo.services.transcripts.result import IssueCode, Report, fatal
+from specivo.conversations.transcripts.result import IssueCode, Report, fatal
 
 
 def _refuse_constant(name: str) -> Any:

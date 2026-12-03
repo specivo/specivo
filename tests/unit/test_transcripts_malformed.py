@@ -9,7 +9,7 @@ import codecs
 
 import pytest
 
-from specivo.services.transcripts import ParseResult, parse
+from specivo.conversations.transcripts import ParseResult, parse
 
 pytestmark = pytest.mark.unit
 

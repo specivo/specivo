@@ -11,7 +11,7 @@
     in schema ``conv``: there is **no foreign key** to them, so the link hooks
     move or delete links whenever passages are split, merged, deleted or
     replaced, and a meeting's or project's delete removes its links
-    explicitly (``specivo.conversations.services.passage_link_hooks``). ``link_type`` is
+    explicitly (``specivo.services.passage_link_hooks``). ``link_type`` is
     ``discussed``, ``created_from`` (the issue was created from the passage)
     or ``action_for``. The target is exactly one issue or one wiki page.
     One link per passage, type and target.

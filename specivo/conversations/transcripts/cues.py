@@ -17,8 +17,8 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from specivo.services.transcripts.result import IssueCode, Report
-from specivo.services.transcripts.timecode import parse_timecode
+from specivo.conversations.transcripts.result import IssueCode, Report
+from specivo.conversations.transcripts.timecode import parse_timecode
 
 _ARROW = re.compile(r"-{1,3}>|→")
 # A line that was meant as timing: a time-like token followed by a dash or another time.

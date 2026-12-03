@@ -31,10 +31,10 @@ Automatic matching (:meth:`SpeakerService.auto_match`)
     other steps. Diarisation labels (``SPEAKER_00``,
     ``Speaker 1``, :func:`is_diarisation_label`) never match. Only people the
     importer (and the person an agent acts for) may see are candidates: users
-    they may list (``visible_users_clause``), active, real and not service
-    accounts; external participants of the directory they see
-    (``external_participant_service.visible_clause``), so a namesake hidden in
-    restricted meetings is never matched or hinted at.
+    they may list, active, real and not service accounts; external
+    participants of the directory they see, so a namesake hidden in
+    restricted meetings is never matched or hinted at. Both come from core
+    through the ``People`` port (:mod:`specivo.conversations.ports`).
 
 Mapping by hand (:meth:`SpeakerService.map`)
     Needs ``manage_meetings`` (the router checks the module, the meeting's
@@ -79,12 +79,12 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import Select, exists, func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.conversations import ports
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import (
     MAPPED_AGENT,
@@ -96,25 +96,16 @@ from specivo.conversations.models.passage import (
     normalize_label,
 )
 from specivo.conversations.policy import EVENT_SPEAKER_MAPPED, ConversationPolicy, TranscriptOwner, policy_for
+from specivo.conversations.ports import Candidate, PersonKey
 from specivo.conversations.schemas.speaker import MappedBy, SpeakerMappingIn, SpeakerOut
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.models.meeting import ExternalParticipant
-from specivo.models.member import Member
-from specivo.models.user import User
-from specivo.models.user_group import UserGroupMember
-from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
-from specivo.services import acting_principal, meeting_participants
-from specivo.services.anonymous_user_service import real_users_clause
-from specivo.services.external_participant_service import (
-    ExternalParticipantService,
-    lock_guest_changes,
-    visible_clause,
-)
-from specivo.services.permission_service import visible_users_clause
 
-#: ``("user", id)`` or ``("external", id)``.
-PersonKey = meeting_participants.PersonKey
+if TYPE_CHECKING:
+    from specivo.models.user import User
+    from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
+
+__all__ = ["Candidate", "PersonKey", "SpeakerService", "is_diarisation_label", "match", "speaker_names"]
 
 #: Labels a diarisation tool gives: ``SPEAKER_00``, ``Speaker 1``, ``spk-2``, ``Unknown speaker``.
 _DIARISATION = re.compile(r"^(?:(?:speaker|spk)[\s_-]*\d+|unknown(?:[\s_-]*speaker)?(?:[\s_-]*\d+)?)$")
@@ -122,8 +113,6 @@ _DIARISATION = re.compile(r"^(?:(?:speaker|spk)[\s_-]*\d+|unknown(?:[\s_-]*speak
 #: The series memory: the person each of *speakers* (unmapped, not diarisation labels) was in the series.
 SeriesMemory = Callable[[AsyncSession, Conversation, Sequence[Speaker]], Awaitable[dict[int, PersonKey]]]
 _series_memory: list[SeriesMemory] = []
-
-_externals = ExternalParticipantService()
 
 
 def is_diarisation_label(label: str) -> bool:
@@ -163,16 +152,6 @@ class Target:
         return "none" if self.key is None else self.key[0]
 
 
-@dataclass(frozen=True, slots=True)
-class Candidate:
-    """Someone a label may name: a user (display name, login) or an external participant (name)."""
-
-    key: PersonKey
-    name: str | None
-    login: str | None
-    participant: bool
-
-
 def _names(candidates: Iterable[Candidate]) -> list[tuple[str | None, PersonKey]]:
     return [(c.name, c.key) for c in candidates]
 
@@ -202,21 +181,6 @@ def match(label_normalized: str, steps: Sequence[Step]) -> PersonKey | None:
     return None
 
 
-def _collapsed(column: ColumnElement[str | None] | Any) -> ColumnElement[str]:
-    """*column* lower-cased with its whitespace collapsed: the SQL side of ``normalize_label`` (casefold aside)."""
-    return func.lower(func.regexp_replace(func.btrim(column), r"\s+", " ", "g"))
-
-
-async def _listable[S: Select](session: AsyncSession, viewers: Sequence[User], stmt: S, *conditions: Any) -> S:
-    """*stmt* over ``users`` narrowed to active, real people (no service accounts) every one of *viewers* may list."""
-    stmt = stmt.where(*conditions, User.status == "active", User.is_service_account.is_(False), real_users_clause())
-    for viewer in viewers:
-        clause = await visible_users_clause(session, viewer)
-        if clause is not None:
-            stmt = stmt.where(clause)
-    return stmt
-
-
 def _unknown_user(field: str) -> ValidationError:
     return ValidationError(_("Unknown user"), field=field)
 
@@ -231,7 +195,7 @@ def _speaker_not_found() -> NotFoundError:
 
 def _mapped_by(actor: User) -> str:
     """``agent`` for a call through an API key (a person's own key too), else ``person``."""
-    principal = acting_principal.principal_for(actor.id)
+    principal = ports.access().principal(actor)
     return MAPPED_AGENT if principal is not None and principal.api_key_id is not None else MAPPED_PERSON
 
 
@@ -289,7 +253,7 @@ class SpeakerService:
         self, session: AsyncSession, scope: _Scope, actor: User, pending: Sequence[Speaker]
     ) -> dict[int, tuple[PersonKey, str]]:
         """The person and the way (``series``, ``auto``) of each of *pending* that matches someone."""
-        viewers = await meeting_participants.viewers(session, actor)
+        viewers = await ports.access().viewers(session, actor)
         remembered = await self._series(session, scope, pending, viewers)
         decided = {sid: (key, MAPPED_SERIES) for sid, key in remembered.items()}
         rest = [s for s in pending if s.id not in decided]
@@ -326,10 +290,9 @@ class SpeakerService:
         external_ids = {pid for kind, pid in keys if kind == "external"}
         allowed: set[PersonKey] = set()
         if user_ids:
-            rows = await session.execute(await _listable(session, viewers, select(User.id), User.id.in_(user_ids)))
-            allowed |= {("user", uid) for uid in rows.scalars()}
+            allowed |= {("user", uid) for uid in await ports.people().listable_user_ids(session, viewers, user_ids)}
         if external_ids:
-            externals = await self._externals(session, scope, viewers, ExternalParticipant.id.in_(external_ids))
+            externals = await self._externals(session, scope, viewers, ids=external_ids)
             allowed |= {guest.key for guest in externals}
         return allowed
 
@@ -345,8 +308,14 @@ class SpeakerService:
         self, session: AsyncSession, scope: _Scope, viewers: Sequence[User], names: set[str]
     ) -> list[Step]:
         """The matching steps after the series memory, in order, for the normalised *names* (see the module)."""
-        users = await self._candidate_users(session, scope, viewers, names)
-        externals = await self._externals(session, scope, viewers, func.lower(ExternalParticipant.name).in_(names))
+        users = await ports.people().user_candidates(
+            session,
+            scope.conversation.project_id,
+            viewers,
+            names,
+            lambda user_id: scope.policy.roster_user_clause(scope.owner, user_id),
+        )
+        externals = await self._externals(session, scope, viewers, names=names)
         participants = [u for u in users if u.participant]
         guests = [g for g in externals if g.participant]
         return [
@@ -357,54 +326,24 @@ class SpeakerService:
             _step(_names(externals)),
         ]
 
-    async def _candidate_users(
-        self, session: AsyncSession, scope: _Scope, viewers: Sequence[User], names: set[str]
-    ) -> list[Candidate]:
-        """The owner's user participants and the project's members who may be matched.
-
-        Only those whose display name or login may be one of *names* (the
-        exact comparison is :func:`match`'s), active, real people (not service
-        accounts) whom every one of *viewers* may list.
-        """
-        project_id = scope.conversation.project_id
-        is_participant = scope.policy.roster_user_clause(scope.owner, User.id)
-        direct = exists(select(Member.id).where(Member.project_id == project_id, Member.user_id == User.id))
-        via_group = exists(
-            select(Member.id)
-            .join(UserGroupMember, UserGroupMember.group_id == Member.group_id)
-            .where(Member.project_id == project_id, UserGroupMember.user_id == User.id)
-        )
-        named = or_(_collapsed(User.display_name).in_(names), func.lower(User.login).in_(names))
-        stmt = await _listable(
-            session,
-            viewers,
-            select(User.id, User.login, User.display_name, is_participant),
-            or_(is_participant, direct, via_group),
-            named,
-        )
-        rows = await session.execute(stmt.order_by(User.id))
-        return [Candidate(("user", uid), name, login, bool(p)) for uid, login, name, p in rows.all()]
-
     async def _externals(
-        self, session: AsyncSession, scope: _Scope, viewers: Sequence[User], condition: ColumnElement[bool]
+        self,
+        session: AsyncSession,
+        scope: _Scope,
+        viewers: Sequence[User],
+        *,
+        ids: set[int] | None = None,
+        names: set[str] | None = None,
     ) -> list[Candidate]:
-        """The project's guests matching *condition* (``participant``: on the owner's roster).
-
-        Only those every one of *viewers* sees; share-locked against a prune,
-        after the project's guest lock.
-        """
-        project_id = scope.conversation.project_id
-        await lock_guest_changes(session, project_id)
-        is_participant = scope.policy.roster_external_clause(scope.owner, ExternalParticipant.id)
-        stmt = select(ExternalParticipant.id, ExternalParticipant.name, is_participant).where(
-            ExternalParticipant.project_id == project_id, condition
+        """The project's guests of *ids* or *names* (``participant``: on the owner's roster) every viewer sees."""
+        return await ports.people().external_candidates(
+            session,
+            scope.conversation.project_id,
+            viewers,
+            lambda external_id: scope.policy.roster_external_clause(scope.owner, external_id),
+            ids=ids,
+            names=names,
         )
-        for viewer in viewers:
-            stmt = stmt.where(await visible_clause(session, viewer))
-        rows = await session.execute(
-            stmt.order_by(ExternalParticipant.id).with_for_update(key_share=True, of=ExternalParticipant)
-        )
-        return [Candidate(("external", eid), name, None, bool(p)) for eid, name, p in rows.all()]
 
     # ------------------------------------------------------------------
     # Mapping by hand
@@ -432,7 +371,7 @@ class SpeakerService:
         old_external = speaker.external_participant_id
         if old_external is not None or data.external_participant_id is not None or data.external_name is not None:
             # Before any guest row lock, as every meeting write that touches guests (no deadlock with a prune).
-            await lock_guest_changes(session, project_id)
+            await ports.people().lock_external_changes(session, project_id)
         target = await self._target(session, project_id, data, actor)
         how = _mapped_by(actor)
         if Target(speaker.user_id, speaker.external_participant_id) != target or speaker.mapped_by != how:
@@ -454,7 +393,7 @@ class SpeakerService:
         await scope.policy.announce_speakers(session, scope.owner, actor)
 
     def _record(self, speaker: Speaker, target: Target, how: str, actor: User) -> None:
-        principal = acting_principal.principal_for(actor.id)
+        principal = ports.access().principal(actor)
         speaker.user_id = target.user_id
         speaker.external_participant_id = target.external_participant_id
         speaker.mapped_by = how
@@ -464,18 +403,19 @@ class SpeakerService:
 
     async def _target(self, session: AsyncSession, project_id: int, data: SpeakerMappingIn, actor: User) -> Target:
         """The person *data* names, checked against what the actor (and the agent's person) may see."""
-        viewers = await meeting_participants.viewers(session, actor)
+        people = ports.people()
+        viewers = await ports.access().viewers(session, actor)
         if data.user_id is not None or data.user_login is not None:
             return Target(user_id=await self._user(session, data, viewers))
         if data.external_participant_id is not None:
             # The actor's view of guests already includes the agent's person (meeting_visibility, rule 5).
-            found = await _externals.by_ids(session, project_id, [data.external_participant_id], actor)
+            found = await people.externals_by_ids(session, project_id, [data.external_participant_id], actor)
             if data.external_participant_id not in found:
                 raise _unknown_external()
             return Target(external_participant_id=data.external_participant_id)
         if data.external_name is not None:
-            row = await _externals.find_or_create(session, project_id, data.external_name, actor, viewers)
-            return Target(external_participant_id=row.id)
+            external_id = await people.find_or_create_external(session, project_id, data.external_name, actor, viewers)
+            return Target(external_participant_id=external_id)
         return Target()
 
     async def _user(self, session: AsyncSession, data: SpeakerMappingIn, viewers: Sequence[User]) -> int:
@@ -484,11 +424,9 @@ class SpeakerService:
         One statement whether the user does not exist or may not be named, so
         the answer (422) and its timing tell nothing about which.
         """
-        if data.user_id is not None:
-            field, condition = "user_id", User.id == data.user_id
-        else:
-            field, condition = "user_login", func.lower(User.login) == (data.user_login or "").lower()
-        user_id = await session.scalar(await _listable(session, viewers, select(User.id), condition))
+        field = "user_id" if data.user_id is not None else "user_login"
+        login = None if data.user_id is not None else (data.user_login or "")
+        user_id = await ports.people().find_user(session, viewers, user_id=data.user_id, login=login)
         if user_id is None:
             raise _unknown_user(field)
         return int(user_id)
@@ -543,8 +481,7 @@ class SpeakerService:
             where.append(Speaker.id == speaker_id)
         total = int(await session.scalar(select(func.count(Speaker.id)).where(*where)) or 0)
         stmt = (
-            select(Speaker, ExternalParticipant, count, first)
-            .outerjoin(ExternalParticipant, ExternalParticipant.id == Speaker.external_participant_id)
+            select(Speaker, count, first)
             .where(*where)
             .order_by(first_position.asc().nulls_last(), Speaker.id)
             .offset(offset)
@@ -552,16 +489,10 @@ class SpeakerService:
         if limit is not None:
             stmt = stmt.limit(limit)
         rows = (await session.execute(stmt)).all()
-        user_ids = {
-            uid
-            for speaker, *_rest in rows
-            for uid in (speaker.user_id, speaker.mapped_by_id, speaker.mapped_on_behalf_of_id)
-            if uid is not None
-        }
-        people = await meeting_participants.people_out(session, reader, user_ids)
+        people, externals = await _people_of(session, reader, [speaker for speaker, *_rest in rows])
         return [
-            _speaker_out(speaker, external, int(passages or 0), sample, people)
-            for speaker, external, passages, sample in rows
+            _speaker_out(speaker, _external(externals, speaker), int(passages or 0), sample, people)
+            for speaker, passages, sample in rows
         ], total
 
     async def get_for_reader(
@@ -572,6 +503,25 @@ class SpeakerService:
         if not items:
             raise _speaker_not_found()
         return items[0]
+
+
+async def _people_of(
+    session: AsyncSession, reader: User, speakers: Sequence[Speaker]
+) -> tuple[dict[int, ParticipantUserOut], dict[int, ExternalParticipantOut]]:
+    """The users (as *reader* sees them) and the external participants *speakers* name."""
+    user_ids = {
+        uid
+        for speaker in speakers
+        for uid in (speaker.user_id, speaker.mapped_by_id, speaker.mapped_on_behalf_of_id)
+        if uid is not None
+    }
+    external_ids = {s.external_participant_id for s in speakers if s.external_participant_id is not None}
+    people = ports.people()
+    return await people.people_out(session, reader, user_ids), await people.externals_out(session, external_ids)
+
+
+def _external(externals: dict[int, ExternalParticipantOut], speaker: Speaker) -> ExternalParticipantOut | None:
+    return externals.get(speaker.external_participant_id) if speaker.external_participant_id is not None else None
 
 
 def _person(people: dict[int, ParticipantUserOut], user_id: int | None) -> ParticipantUserOut | None:
@@ -587,7 +537,7 @@ def _name(label: str, user: ParticipantUserOut | None, external_name: str | None
 
 def _speaker_out(
     speaker: Speaker,
-    external: ExternalParticipant | None,
+    external: ExternalParticipantOut | None,
     passages: int,
     sample: int | None,
     people: dict[int, ParticipantUserOut],
@@ -600,7 +550,7 @@ def _speaker_out(
         passage_count=passages,
         sample_passage_number=sample,
         user=user,
-        external=ExternalParticipantOut.model_validate(external) if external is not None else None,
+        external=external,
         mapped_by=cast("MappedBy | None", speaker.mapped_by),
         mapped_by_user=_person(people, speaker.mapped_by_id),
         on_behalf_of=_person(people, speaker.mapped_on_behalf_of_id),
@@ -610,11 +560,28 @@ def _speaker_out(
 
 
 async def speaker_names(
-    session: AsyncSession, reader: User, speakers: Iterable[tuple[int, str, int | None, str | None]]
+    session: AsyncSession, reader: User, speakers: Iterable[tuple[int, str, int | None, int | None]]
 ) -> dict[int, str]:
-    """The name *reader* sees for each speaker ``(id, label, user id, external name)``; see the module docstring."""
+    """The name *reader* sees for each speaker ``(id, label, user id, external participant id)``; see the module."""
     speakers = list(speakers)
-    people = await meeting_participants.people_out(
+    people = await ports.people().people_out(
         session, reader, {uid for _sid, _label, uid, _ext in speakers if uid is not None}
     )
-    return {sid: _name(label, _person(people, uid), external) for sid, label, uid, external in speakers}
+    externals = await ports.people().externals_out(
+        session, {ext for _sid, _label, _uid, ext in speakers if ext is not None}
+    )
+    return {
+        sid: _name(label, _person(people, uid), externals[ext].name if ext in externals else None)
+        for sid, label, uid, ext in speakers
+    }
+
+
+async def names_of_speakers(session: AsyncSession, reader: User, speaker_ids: Iterable[int]) -> dict[int, str]:
+    """The name *reader* sees for each of *speaker_ids* (the caller checked they may read their conversations)."""
+    ids = sorted(set(speaker_ids))
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(Speaker.id, Speaker.label, Speaker.user_id, Speaker.external_participant_id).where(Speaker.id.in_(ids))
+    )
+    return await speaker_names(session, reader, [(sid, label, uid, ext) for sid, label, uid, ext in rows])

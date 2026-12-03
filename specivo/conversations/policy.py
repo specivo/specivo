@@ -17,32 +17,34 @@ conversation comes from its policy, looked up with :func:`policy_for`:
 - **the owner's transcript state**: status, verification and warning counts
   (:class:`TranscriptOwner`), which the meeting keeps on its own row;
 - **people**: the roster that speaker matching tries first, adding a person to
-  it, and pruning external people a restricted owner no longer names.
+  it, and pruning external people a restricted owner no longer names;
+- **access**: who should open the conversation (:meth:`ConversationPolicy.expected_access`),
+  which the nightly orphan sweep compares with ``conversation_members``.
 
 Only the ``meeting`` policy exists (``specivo.services.meeting_conversation``,
 in core, since it reads meetings). A policy registers itself with
-:func:`register_policy`; :func:`policy_for` imports the module of a known kind
-on first use, so a caller never depends on import order.
+:func:`register_policy`, from core's adapters (``ports.CORE_ADAPTERS``), which
+:func:`policy_for` loads on first use, so a caller never depends on import order.
 """
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.conversations import ports
+from specivo.conversations.ports import PersonKey
+
 if TYPE_CHECKING:
     from fastapi import Request
 
     from specivo.conversations.models.conversation import Conversation
     from specivo.models.user import User
-
-#: ``("user", id)`` or ``("external", id)``.
-PersonKey = tuple[str, int]
 
 #: Generic names of the audit events a passage service writes; each policy maps them to its own event.
 EVENT_TRANSCRIPT_IMPORTED = "transcript_imported"
@@ -51,9 +53,16 @@ EVENT_TRANSCRIPT_UNVERIFIED = "transcript_unverified"
 EVENT_TRANSCRIPT_REDACTED = "transcript_redacted"
 EVENT_SPEAKER_MAPPED = "speaker_mapped"
 
-#: Where a policy lives, by kind; imported on first use.
-_MODULES: dict[str, str] = {"meeting": "specivo.services.meeting_conversation"}
 _policies: dict[str, ConversationPolicy] = {}
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedAccess:
+    """Who should open a conversation, as its owner says: ``access`` and the members of one origin with their roles."""
+
+    access: str
+    origin: str
+    roles: dict[int, str]
 
 
 class TranscriptOwner(Protocol):
@@ -147,6 +156,10 @@ class ConversationPolicy(Protocol):
         """External people *ids* lost a mention in the owner: delete those a restricted owner alone named."""
         ...
 
+    async def expected_access(self, session: AsyncSession, conversation: Conversation) -> ExpectedAccess | None:
+        """Who should open *conversation* now, from its owner; None when the owner is gone (the orphan sweep)."""
+        ...
+
 
 def register_policy(policy: ConversationPolicy) -> None:
     """Make *policy* the policy of its kind."""
@@ -156,8 +169,8 @@ def register_policy(policy: ConversationPolicy) -> None:
 def policy_for(kind: str) -> ConversationPolicy:
     """The policy of conversations of *kind*; KeyError for a kind that has none."""
     policy = _policies.get(kind)
-    if policy is None and kind in _MODULES:
-        importlib.import_module(_MODULES[kind])
+    if policy is None:
+        ports.ensure_core()
         policy = _policies.get(kind)
     if policy is None:
         raise KeyError(f"no policy for conversations of kind {kind!r}")

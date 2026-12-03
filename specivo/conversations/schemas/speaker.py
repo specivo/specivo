@@ -12,7 +12,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from specivo.models.meeting import EXTERNAL_NAME_MAX
+from specivo.core.constants import EXTERNAL_NAME_MAX
 from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
 
 #: ``auto`` (exact name match at import), ``series`` (the series remembered it), ``person`` (mapped by

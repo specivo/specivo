@@ -57,7 +57,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from specivo.core.constants import MEDIA_PLAYABLE_VALUES, MEDIA_PROBE_STATUSES
+from specivo.core.constants import EXTERNAL_NAME_MAX, MEDIA_PLAYABLE_VALUES, MEDIA_PROBE_STATUSES
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
 from specivo.models.provenance import ProvenanceMixin, provenance_table_args
 
@@ -85,7 +85,6 @@ TITLE_MAX = 255
 LOCATION_MAX = 500
 TIMEZONE_MAX = 64
 MEDIA_URL_MAX = 2000
-EXTERNAL_NAME_MAX = 200
 EXTERNAL_EMAIL_MAX = 320
 EXTERNAL_ORGANISATION_MAX = 200
 

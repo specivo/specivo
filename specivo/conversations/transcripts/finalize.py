@@ -26,12 +26,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from specivo.core.constants import (
-    TRANSCRIPT_MAX_PASSAGE_CHARS,
-    TRANSCRIPT_MAX_PASSAGES,
-    TRANSCRIPT_MAX_SPEAKER_CHARS,
-)
-from specivo.services.transcripts.result import (
+from specivo.conversations.transcripts.result import (
     IssueCode,
     ParsedPassage,
     RawCue,
@@ -39,7 +34,12 @@ from specivo.services.transcripts.result import (
     SpeakerCount,
     fatal,
 )
-from specivo.services.transcripts.text import normalize, split_long
+from specivo.conversations.transcripts.text import normalize, split_long
+from specivo.core.constants import (
+    TRANSCRIPT_MAX_PASSAGE_CHARS,
+    TRANSCRIPT_MAX_PASSAGES,
+    TRANSCRIPT_MAX_SPEAKER_CHARS,
+)
 
 _Key = tuple[str | None, int | None, int | None, str]
 
