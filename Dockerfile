@@ -27,8 +27,12 @@ FROM python:3.14-slim
 ARG SPECIVO_UID=10001
 ARG SPECIVO_GID=10001
 
-# Patch base image packages
-RUN apt-get update -qq && apt-get upgrade -y -qq && rm -rf /var/lib/apt/lists/*
+# Patch base image packages, and install ffmpeg: its ffprobe reads the technical
+# metadata of meeting recordings (in the isolated celery-media worker). In this
+# layer, so the upgrade keeps it patched with the rest of the system.
+RUN apt-get update -qq && apt-get upgrade -y -qq \
+    && apt-get install -y -qq --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --system --gid "$SPECIVO_GID" specivo \
     && useradd --system --uid "$SPECIVO_UID" --gid specivo \

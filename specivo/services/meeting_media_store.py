@@ -14,8 +14,10 @@ attachment lists or the search index (both take issue, comment and wiki page
 files only).
 
 Technical metadata read from the file (duration, codecs; ffprobe, in a task
-queued from ``meeting_media_service.media_stored``) belongs on the meeting
-next to these columns, and in :class:`~specivo.schemas.meeting.MeetingMediaOut`.
+queued from ``meeting_media_service.media_stored``, see ``meeting_media_probe``)
+is in the ``media_probe_*`` columns of the meeting and in
+:class:`~specivo.schemas.meeting.MeetingMediaOut`, with the checks of
+``meeting_media_checks``.
 """
 
 from __future__ import annotations
@@ -31,13 +33,19 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.core.constants import MEETING_MEDIA_RETENTION_MAX_DAYS, MEETING_MEDIA_RETENTION_SETTING
+from specivo.core.constants import (
+    MEETING_MEDIA_RETENTION_MAX_DAYS,
+    MEETING_MEDIA_RETENTION_SETTING,
+    MEETING_MEDIA_SUBDIR,
+)
 from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.meeting import Meeting
 from specivo.models.user import User
 from specivo.schemas.meeting import MeetingMediaOut
 from specivo.services.attachment_service import AttachmentService
+from specivo.services.meeting_media_checks import media_checks, probe_error, stored_probe, transcript_ends
+from specivo.services.meeting_media_probe import clear as clear_probe
 from specivo.services.meeting_media_types import EXTENSIONS
 
 if TYPE_CHECKING:
@@ -59,40 +67,53 @@ def retention_days(settings: dict[str, Any] | None) -> int:
 
 
 async def media_out(session: AsyncSession, meetings: Iterable[Meeting]) -> dict[int, MeetingMediaOut]:
-    """The media file of each of *meetings* that has one, by meeting id, in one query."""
-    by_attachment = {m.media_attachment_id: m.id for m in meetings if m.media_attachment_id is not None}
-    if not by_attachment:
+    """The media file of each of *meetings* that has one, with its metadata and checks, by meeting id; two queries."""
+    holding = {m.media_attachment_id: m for m in meetings if m.media_attachment_id is not None}
+    if not holding:
         return {}
     rows = await session.execute(
         select(
             Attachment.id, Attachment.filename, Attachment.content_type, Attachment.filesize, Attachment.created_at
-        ).where(Attachment.id.in_(sorted(by_attachment)))
+        ).where(Attachment.id.in_(sorted(holding)))
     )
-    return {
-        by_attachment[row.id]: MeetingMediaOut(
+    ends = await transcript_ends(session, (m.id for m in holding.values()))
+    out: dict[int, MeetingMediaOut] = {}
+    for row in rows:
+        meeting = holding[row.id]
+        checks = media_checks(meeting, ends.get(meeting.id))
+        out[meeting.id] = MeetingMediaOut(
             attachment_id=row.id,
             url=AttachmentService.download_url(row.id),
             filename=row.filename,
             content_type=row.content_type or "application/octet-stream",
             filesize=row.filesize,
             uploaded_at=row.created_at,
+            probe_status=meeting.media_probe_status,
+            probe_error=probe_error(meeting),
+            duration_ms=meeting.media_duration_ms,
+            playable=meeting.media_playable or "unknown",
+            unplayable_reason=checks.unplayable_reason,
+            probe=stored_probe(meeting),
+            warnings=checks.warnings,
+            suggested_starts_at=checks.suggested_starts_at,
         )
-        for row in rows
-    }
+    return out
 
 
 async def adopt_file(session: AsyncSession, meeting: Meeting, received: ReceivedMedia, author: User) -> Attachment:
     """Make *received* an attachment of *meeting* by renaming it into place in the attachments directory.
 
     The upload route checked the type and size and hashed the bytes as they
-    arrived: the file is moved, never copied or read again, and gets the
-    extension of its sniffed type (never the client's). No issue history is
+    arrived: the file is moved, never copied or read again, into the
+    ``meeting-media`` subdirectory (the only one the isolated media worker
+    sees), and gets the extension of its sniffed type (never the client's). No issue history is
     recorded and the name is not made unique in the project. ``received.path``
     follows the file, so the caller can still remove it if the transaction
     does not commit.
     """
-    disk_filename = f"{uuid.uuid4()}{EXTENSIONS.get(received.content_type, '')}"
+    disk_filename = f"{MEETING_MEDIA_SUBDIR}/{uuid.uuid4()}{EXTENSIONS.get(received.content_type, '')}"
     target = AttachmentService.upload_dir() / disk_filename
+    target.parent.mkdir(parents=True, exist_ok=True)
     os.replace(received.path, target)
     received.path = target
     attachment = Attachment(
@@ -156,7 +177,8 @@ def sweep_stale_parts(upload_dir: Path, older_than: datetime) -> int:
 
 
 def mark_deleted(meeting: Meeting, actor: User | None) -> None:
-    """Record on the meeting that its media file was deleted, and by whom (None: retention)."""
+    """Record on the meeting that its media file was deleted, and by whom (None: retention); its metadata goes."""
+    clear_probe(meeting)
     meeting.media_deleted_at = utcnow()
     meeting.media_deleted_by_id = actor.id if actor is not None else None
 

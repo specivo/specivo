@@ -42,6 +42,22 @@ _VALKEY_MEMORY_CHECK_INTERVAL_SECONDS = 300
 # EMBEDDING_QUEUE=celery to run them in the general worker instead.
 EMBEDDING_QUEUE = os.environ.get("EMBEDDING_QUEUE", "embeddings")
 
+# Queue for the tasks that run a native media tool (ffprobe) on an uploaded file.
+# A crafted file may exploit a decoder bug, so these tasks run in the isolated
+# ``celery-media`` service (no database URL or secret key, Valkey its only
+# route as an ACL user limited to this queue and ``media:*`` keys, attachments
+# read-only); they leave JSON in Valkey and a task on the default queue
+# collects and stores it. Set MEDIA_QUEUE=celery to run them in the general worker
+# instead (installs without Compose), at the cost of that isolation.
+MEDIA_QUEUE = os.environ.get("MEDIA_QUEUE", "media")
+# Set in the isolated media worker: it runs only media tool tasks, which need
+# neither the plugins nor the main settings (it has no database URL or secret key).
+MEDIA_WORKER = os.environ.get("SPECIVO_MEDIA_WORKER", "") == "1"
+# Mirrors specivo.tasks.meetings.PROBE_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
+_MEDIA_PROBE_SWEEP_INTERVAL_SECONDS = 3600
+# Mirrors specivo.tasks.media.REPORT_INTERVAL_SECONDS; a literal for the same reason.
+_MEDIA_REPORT_INTERVAL_SECONDS = 3600
+
 celery_app = Celery("specivo")
 celery_app.config_from_object(
     {
@@ -54,6 +70,8 @@ celery_app.config_from_object(
         "task_routes": {
             "specivo.tasks.embeddings.embed_search_sources": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.embeddings.backfill_model_embeddings": {"queue": EMBEDDING_QUEUE},
+            "specivo.tasks.media.probe_media_file": {"queue": MEDIA_QUEUE},
+            "specivo.tasks.media.refresh_media_tools_report": {"queue": MEDIA_QUEUE},
         },
         # Beat's schedule (a pickle) lives in a private 0700 directory, never in
         # the working directory or a shared temp dir; see specivo/core/celery_beat.py.
@@ -80,6 +98,20 @@ celery_app.config_from_object(
             "expire-meeting-media": {
                 "task": "specivo.tasks.meetings.expire_meeting_media",
                 "schedule": crontab(minute=30, hour=2),
+            },
+            # The media worker says again what it found (the report expires without it), so the
+            # admin dashboard and the probe sweep know a media worker is there.
+            "refresh-media-tools-report": {
+                "task": "specivo.tasks.media.refresh_media_tools_report",
+                "schedule": _MEDIA_REPORT_INTERVAL_SECONDS,
+                "options": {"expires": _MEDIA_REPORT_INTERVAL_SECONDS - 60},
+            },
+            # Recordings still waiting for their metadata (a probe lost with a broker or media worker
+            # that was down, or stored before the metadata existed): queue their probe again.
+            "sweep-media-probes": {
+                "task": "specivo.tasks.meetings.sweep_media_probes",
+                "schedule": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS - 60},
             },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.
@@ -151,6 +183,31 @@ celery_app.config_from_object(
 )
 
 
+if MEDIA_WORKER:
+    # The isolated media worker logs in as a Valkey ACL user that may touch only its own queue
+    # and ``media:*`` keys (``specivo.core.media_tools.media_acl_rules``). So it consumes without
+    # acknowledgement emulation (shared ``unacked*`` keys) and priority sub-queues, takes no
+    # remote control (pub/sub), sends no events and stores no Celery results: a task writes its
+    # own result under ``media:result:<task id>``, and a main worker collects it.
+    # Not dumpable either: a tool taken over through a decoder bug cannot read this process's
+    # environment (its Valkey password) through /proc.
+    from specivo.core.media_tools import make_not_dumpable
+
+    make_not_dumpable()
+    from kombu import Exchange, Queue
+
+    celery_app.conf.update(
+        # Consume the list only: declaring the queue would write the exchange's binding set, which
+        # decides where messages go. The main side declares it when it publishes.
+        task_queues=[Queue(MEDIA_QUEUE, Exchange(MEDIA_QUEUE), routing_key=MEDIA_QUEUE, no_declare=True)],
+        broker_transport_options={"ack_emulation": False, "priority_steps": [0]},
+        result_backend=None,
+        task_ignore_result=True,
+        worker_enable_remote_control=False,
+        worker_send_task_events=False,
+    )
+
+
 @worker_init.connect
 def _bootstrap_worker(**_kwargs) -> None:
     """Load plugins in the worker the same way ``create_app()`` does.
@@ -160,6 +217,8 @@ def _bootstrap_worker(**_kwargs) -> None:
     module import for the same reason the settings are: importing this package
     must not require a configured environment.
     """
+    if MEDIA_WORKER:
+        return
     from specivo.core.plugin_manager import bootstrap
 
     bootstrap()
@@ -209,6 +268,7 @@ from specivo.tasks import (  # noqa: E402, F401
     entity_links,
     exchange_rates,
     link_suggestions,
+    media,
     meetings,
     notifications,
     recurring,

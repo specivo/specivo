@@ -98,6 +98,16 @@ services:
       ALLOW_INSECURE_SECRET_KEY: "true"
       PYTHONPATH: "/app"
 
+  # Isolated like in production: only Valkey, no database URL or secret key.
+  celery-media:
+    build: .
+    image: specivo/specivo:dev
+    volumes:
+      - ./specivo:/app/specivo:ro
+    environment:
+      REDIS_URL: "redis://specivo-media:dev-media-valkey-password@valkey:6379/0"
+      PYTHONPATH: "/app"
+
   celery-beat:
     build: .
     image: specivo/specivo:dev
@@ -124,6 +134,7 @@ services:
       - ./specivo-dev-data/valkey:/data
     environment:
       VALKEY_PASSWORD: dev-valkey-password
+      MEDIA_VALKEY_PASSWORD: dev-media-valkey-password
 
   mailhog:
     image: mailhog/mailhog

@@ -1,0 +1,318 @@
+"""Read a media file's technical metadata with ffprobe, and judge whether browsers play it.
+
+Pure: no database, no settings beyond :mod:`specivo.core.media_tools`. Runs
+in the media worker (``specivo.tasks.media``), which has neither.
+
+- :func:`ffprobe_command` builds the argument list: headers only (``-show_format
+  -show_streams``), the ``file`` protocol only, the demuxers of the media types
+  an upload may have only (no playlists, ``concat`` lists or image sequences
+  that would open other files), and the path after ``--``.
+- :func:`probe_file` runs it with :func:`~specivo.core.media_tools.run_media_tool`
+  and returns a :class:`ProbeResult`: ``ok`` with the normalised data,
+  ``failed`` with a short reason, or ``unavailable`` without ffprobe.
+- :func:`normalise` keeps a small, bounded subset of ffprobe's JSON (never the
+  raw dump): the container, each stream's type, codec, profile, size or sample
+  rate and channels, bit rate, the creation time and the ffprobe version.
+- :data:`PLAYABLE` is the fixed list of container and codec pairs current
+  browsers play; :func:`playability` judges a probe against it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from specivo.core.media_tools import ToolLimits, ffprobe_info, get_media_tool_settings, run_media_tool
+from specivo.schemas.media_probe import (
+    MAX_DURATION_MS,
+    MAX_ERROR,
+    MAX_STREAMS,
+    MAX_TEXT,
+    MediaProbeOut,
+    MediaStreamOut,
+    Playable,
+    ProbeResult,
+)
+
+logger = logging.getLogger(__name__)
+
+#: How much ffprobe reads, and how long a stretch of media it decodes, to find the streams.
+PROBE_SIZE_BYTES = 5_000_000
+ANALYZE_DURATION_US = 5_000_000
+#: ffprobe's JSON for one file is a few KiB; anything past this is refused as ``output_too_large``.
+MAX_OUTPUT_BYTES = 1024 * 1024
+
+#: Demuxers ffprobe may use: those of the types an upload can have (``meeting_media_types``).
+#: ``mov`` reads MP4/M4A, ``matroska`` reads WebM; FLAC is in the playability list, not accepted yet.
+DEMUXERS = ("mov", "mp3", "ogg", "wav", "matroska", "flac")
+
+#: ffprobe's ``format_name`` -> the container name used here.
+CONTAINERS: dict[str, str] = {
+    "mov,mp4,m4a,3gp,3g2,mj2": "mp4",
+    "mp3": "mp3",
+    "ogg": "ogg",
+    "wav": "wav",
+    "matroska,webm": "webm",
+    "flac": "flac",
+}
+
+_PCM = frozenset({"pcm_u8", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"})
+
+#: What current browsers play: container -> stream type -> codecs. A file is playable when it has
+#: an audio or video stream and every audio and video stream (cover pictures aside) is listed here.
+PLAYABLE: dict[str, dict[str, frozenset[str]]] = {
+    "mp3": {"audio": frozenset({"mp3"})},
+    "mp4": {"audio": frozenset({"aac"}), "video": frozenset({"h264", "av1"})},
+    "ogg": {"audio": frozenset({"opus", "vorbis"})},
+    "webm": {"audio": frozenset({"opus", "vorbis"}), "video": frozenset({"vp8", "vp9", "av1"})},
+    "flac": {"audio": frozenset({"flac"})},
+    "wav": {"audio": _PCM},
+}
+
+#: Names for the reason a file is not playable.
+CODEC_LABELS: dict[str, str] = {
+    "hevc": "HEVC",
+    "h264": "H.264",
+    "av1": "AV1",
+    "vp8": "VP8",
+    "vp9": "VP9",
+    "mpeg4": "MPEG-4 Part 2",
+    "aac": "AAC",
+    "mp3": "MP3",
+    "opus": "Opus",
+    "vorbis": "Vorbis",
+    "flac": "FLAC",
+    "alac": "ALAC",
+    "ac3": "AC-3",
+    "eac3": "E-AC-3",
+}
+CONTAINER_LABELS: dict[str, str] = {
+    "mp4": "MP4",
+    "mp3": "MP3",
+    "ogg": "Ogg",
+    "wav": "WAV",
+    "webm": "WebM",
+    "flac": "FLAC",
+}
+
+
+def ffprobe_command(binary: str, path: Path) -> list[str]:
+    """The ffprobe argument list for *path*: headers only, local file only, known demuxers only, path after ``--``."""
+    return [
+        binary,
+        "-hide_banner",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        ",".join(DEMUXERS),
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        # Bound how much is read and decoded to find the streams (the defaults, made explicit).
+        "-probesize",
+        str(PROBE_SIZE_BYTES),
+        "-analyzeduration",
+        str(ANALYZE_DURATION_US),
+        "--",
+        str(path),
+    ]
+
+
+def probe_file(path: Path) -> ProbeResult:
+    """Probe *path* with ffprobe and the configured limits; never raises."""
+    tool = ffprobe_info()
+    if tool.path is None:
+        return ProbeResult(status="unavailable", error="ffprobe_not_found")
+    settings = get_media_tool_settings()
+    limits = ToolLimits(
+        timeout_seconds=settings.ffprobe_timeout_seconds,
+        memory_bytes=settings.media_tool_memory_mb * 1024 * 1024,
+        max_output_bytes=MAX_OUTPUT_BYTES,
+    )
+    # Absolute: the tool runs in a scratch directory of its own, and a relative path would miss.
+    path = path.absolute()
+    try:
+        run = run_media_tool(ffprobe_command(tool.path, path), limits)
+    except OSError as exc:
+        return _failed("ffprobe_not_runnable", type(exc).__name__)
+    if run.timed_out:
+        return _failed("timeout")
+    if run.output_limited or len(run.stdout) > MAX_OUTPUT_BYTES:
+        return _failed("output_too_large")
+    if run.returncode != 0:
+        # Only a fixed code leaves the worker: ffprobe's own words may echo the file or hold addresses.
+        logger.info("ffprobe could not read a recording: %s", _first_line(run.stderr, path))
+        return _failed("unreadable")
+    try:
+        raw = json.loads(run.stdout)
+    except ValueError:
+        return _failed("invalid_output")
+    if not isinstance(raw, dict):
+        return _failed("invalid_output")
+    return result_from(raw, tool.version)
+
+
+def result_from(raw: dict[str, Any], version: str | None) -> ProbeResult:
+    """The result of ffprobe's JSON *raw*: ``ok`` when it holds an audio or video stream, else ``failed``."""
+    probe, duration_ms = normalise(raw, version)
+    if not any(s.type in ("audio", "video") for s in probe.streams):
+        return _failed("no_media_streams")
+    verdict, _reason = playability(probe)
+    return ProbeResult(status="ok", duration_ms=duration_ms, probe=probe, playable=verdict)
+
+
+def _failed(code: str, detail: str | None = None) -> ProbeResult:
+    error = f"{code}: {detail}" if detail else code
+    return ProbeResult(status="failed", error=error[:MAX_ERROR])
+
+
+def _first_line(stderr: bytes, path: Path) -> str | None:
+    """ffprobe's first error line, without the file's path (it names the disk file)."""
+    for line in stderr.decode("utf-8", "replace").splitlines():
+        line = line.replace(str(path), "input").strip()
+        if line:
+            return line[:MAX_ERROR]
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Normalising
+# ---------------------------------------------------------------------------
+
+
+def _text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.strip()[:MAX_TEXT] or None
+
+
+def _int(value: object, upper: int = 2**31 - 1) -> int | None:
+    """A non-negative int from ffprobe's JSON (numbers or numeric strings); None for anything else."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value) if isinstance(value, int) else int(str(value))
+    except TypeError, ValueError:
+        return None
+    return number if 0 <= number <= upper else None
+
+
+def _duration_ms(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    ms = round(seconds * 1000)
+    return ms if ms <= MAX_DURATION_MS else None
+
+
+def _creation_time(value: object) -> str | None:
+    """An ISO 8601 creation time between 1990 and 2100, in UTC; None for anything else."""
+    text = _text(value)
+    if text is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    if not 1990 <= parsed.year <= 2100:
+        return None
+    return parsed.astimezone(UTC).isoformat()
+
+
+def _stream(raw: dict[str, Any]) -> MediaStreamOut:
+    kind = _text(raw.get("codec_type")) or "unknown"
+    stream = MediaStreamOut(
+        type=kind,
+        codec=_text(raw.get("codec_name")),
+        profile=_text(raw.get("profile")),
+        bit_rate=_int(raw.get("bit_rate")),
+    )
+    if kind == "video":
+        disposition = raw.get("disposition")
+        stream.width = _int(raw.get("width"), 65535)
+        stream.height = _int(raw.get("height"), 65535)
+        stream.attached_pic = isinstance(disposition, dict) and disposition.get("attached_pic") == 1
+    elif kind == "audio":
+        stream.sample_rate = _int(raw.get("sample_rate"), 10_000_000)
+        stream.channels = _int(raw.get("channels"), 1024)
+    return stream
+
+
+def _dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value: object) -> list[dict[str, Any]]:
+    return [item for item in value[:MAX_STREAMS] if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def normalise(raw: dict[str, Any], version: str | None) -> tuple[MediaProbeOut, int | None]:
+    """The kept subset of ffprobe's JSON (see the module docstring), every value bounded; and the duration."""
+    fmt = _dict(raw.get("format"))
+    format_name = _text(fmt.get("format_name"))
+    streams_raw = _list(raw.get("streams"))
+    duration = _duration_ms(fmt.get("duration"))
+    if duration is None:
+        durations = (_duration_ms(s.get("duration")) for s in streams_raw)
+        duration = max((d for d in durations if d is not None), default=None)
+    probe = MediaProbeOut(
+        container=CONTAINERS.get(format_name or "", format_name),
+        format_name=format_name,
+        bit_rate=_int(fmt.get("bit_rate")),
+        streams=[_stream(s) for s in streams_raw],
+        creation_time=_creation_time(_dict(fmt.get("tags")).get("creation_time")),
+        ffprobe_version=version[:MAX_TEXT] if version else None,
+    )
+    return probe, duration
+
+
+# ---------------------------------------------------------------------------
+# Playability
+# ---------------------------------------------------------------------------
+
+
+def _media_streams(probe: MediaProbeOut) -> list[MediaStreamOut]:
+    """The audio and video streams that play: cover pictures (``attached_pic``) and data streams aside."""
+    return [s for s in probe.streams if s.type in ("audio", "video") and not s.attached_pic]
+
+
+def playability(probe: MediaProbeOut | None) -> tuple[Playable, dict[str, str] | None]:
+    """Whether browsers play *probe*, and what is not playable (``codec``, ``type``, ``container``) when not."""
+    if probe is None:
+        return "unknown", None
+    container = probe.container or "unknown"
+    allowed = PLAYABLE.get(container)
+    streams = _media_streams(probe)
+    if not streams:
+        return "unknown", None
+    for stream in streams:
+        codec = stream.codec or "unknown"
+        if allowed is None or codec not in allowed.get(stream.type, frozenset()):
+            return "no", {"codec": codec, "type": stream.type, "container": container}
+    return "yes", None
+
+
+def unplayable_reason(probe: MediaProbeOut | None) -> dict[str, str] | None:
+    """Labels for the reason *probe* is not playable (``codec``, ``type``, ``container``), or None."""
+    verdict, reason = playability(probe)
+    if verdict != "no" or reason is None:
+        return None
+    return {
+        "codec": CODEC_LABELS.get(reason["codec"], reason["codec"].upper()),
+        "type": reason["type"],
+        "container": CONTAINER_LABELS.get(reason["container"], reason["container"]),
+    }

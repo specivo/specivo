@@ -48,6 +48,25 @@
     {% endif %}
   </div>
   {% endif %}
+  {% if media_tools is defined %}
+  <div class="stat-card" data-testid="admin-media-tools-card">
+    <div class="stat-icon info">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+    </div>
+    <div class="stat-label">{% trans %}Media metadata{% endtrans %}</div>
+    {% if media_tools and media_tools.ffprobe_found %}
+    <div class="stat-value" data-testid="admin-media-tools-ffprobe">ffprobe {{ media_tools.ffprobe_version or _("(version unknown)") }}</div>
+    {% elif media_tools %}
+    <div class="stat-value" data-testid="admin-media-tools-ffprobe">{% trans %}ffprobe not found{% endtrans %}</div>
+    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-media-tools-missing">{% trans %}Recordings play, but their duration, codecs and playability are not read. Install ffmpeg or set FFPROBE_PATH for the media worker.{% endtrans %}</p>
+    {% else %}
+    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-media-tools-unknown">{% trans %}No media worker has reported yet. Recording metadata stays pending until one runs.{% endtrans %}</p>
+    {% endif %}
+    {% if media_tools and media_tools.reported_at %}
+    <div class="sp-stat-note" data-testid="admin-media-tools-reported">{% trans when=media_tools.reported_at.strftime("%Y-%m-%d %H:%M UTC") %}Reported by the media worker at {{ when }}{% endtrans %}</div>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 
 {# Admin sections #}

@@ -156,11 +156,11 @@ def test_fresh_install_generates_url_safe_random_passwords(configure, tmp_path):
     configure.main()
 
     values = _env_values(tmp_path / ".env")
-    for name in ("POSTGRES_PASSWORD", "VALKEY_PASSWORD"):
+    for name in ("POSTGRES_PASSWORD", "VALKEY_PASSWORD", "MEDIA_VALKEY_PASSWORD"):
         assert len(values[name]) >= 40
         assert configure.is_url_safe_password(values[name])
         assert values[name] != "specivo"
-    assert values["POSTGRES_PASSWORD"] != values["VALKEY_PASSWORD"]
+    assert len({values["POSTGRES_PASSWORD"], values["VALKEY_PASSWORD"], values["MEDIA_VALKEY_PASSWORD"]}) == 3
     assert "DATABASE_URL" not in values  # compose builds it from the password
     assert "REDIS_URL" not in values
 
@@ -302,7 +302,7 @@ def test_passwords_are_never_printed(configure, tmp_path, capsys):
 
     values = _env_values(tmp_path / ".env")
     out = capsys.readouterr().out
-    for name in ("POSTGRES_PASSWORD", "VALKEY_PASSWORD", "SECRET_KEY"):
+    for name in ("POSTGRES_PASSWORD", "VALKEY_PASSWORD", "MEDIA_VALKEY_PASSWORD", "SECRET_KEY"):
         assert values[name] not in out
 
 

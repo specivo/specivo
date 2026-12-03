@@ -23,6 +23,7 @@ from specivo.core.app_url import base_path
 from specivo.core.audit_batch import AuditBatchMiddleware
 from specivo.core.audit_batch import drain as drain_audit_batches
 from specivo.core.config import get_settings
+from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.database import DB_SESSION, get_engine
 from specivo.core.exceptions import (
     AppError,
@@ -387,6 +388,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # Serve user avatar photos from the external data mount (prefixed too).
     _avatar_dir = Path(settings.avatar_upload_dir)
     _avatar_dir.mkdir(parents=True, exist_ok=True)
+    # Meeting recordings' directory exists before the isolated media worker mounts it (else Docker
+    # would create it as root, and the app could not write to it).
+    with suppress(OSError):
+        (Path(settings.attachment_upload_dir) / MEETING_MEDIA_SUBDIR).mkdir(parents=True, exist_ok=True)
     application.mount(f"{sp}/data/avatars", StaticFiles(directory=str(_avatar_dir)), name="avatars")
 
     # MCP server — Streamable HTTP + SSE transports, behind stealth prefix.

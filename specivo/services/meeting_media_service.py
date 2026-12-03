@@ -11,11 +11,12 @@ person) may not open is 404, as everywhere in the module
   the whole access check runs again under the meeting's row lock
   (``transcript_access.recheck``), the file is renamed into place as the
   meeting's attachment, and a previous file is deleted (after the commit).
-  ``media_deleted_*`` are cleared. Then :func:`media_stored` runs: the place
-  where reading the file's technical metadata will be queued.
+  ``media_deleted_*`` are cleared. Then :func:`media_stored` runs: the
+  file's technical metadata becomes ``pending`` and its probe is queued
+  after the commit (``meeting_media_probe``).
 - **Delete** (:meth:`MeetingMediaService.delete`): the file goes, passages
   and their times stay; ``media_deleted_at`` and ``media_deleted_by_id`` are
-  set. ``media_url`` is a separate field and is not touched.
+  set and the technical metadata is cleared. ``media_url`` is a separate field and is not touched.
 - **Retention** (:meth:`MeetingMediaService.expire`): the project setting
   ``meeting_media_retention_days`` (0 or missing keeps media). The daily
   task deletes the file of every meeting of such a project held (ended, else
@@ -44,7 +45,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import domain_events, transcript_access
+from specivo.services import domain_events, meeting_media_probe, transcript_access
 from specivo.services.meeting_access import guard, lock_meeting, person_sees, recheck_under_lock
 from specivo.services.meeting_media_store import adopt_file, mark_deleted, remove_media_file, retention_days
 from specivo.services.meeting_media_upload import ReceivedMedia
@@ -61,10 +62,11 @@ async def media_stored(session: AsyncSession, meeting: Meeting) -> None:
     """Runs after a recording was stored (upload or replace), in its transaction.
 
     The hook for work on the stored file that must not run in the request:
-    reading its technical metadata (ffprobe) is to be queued here, after the
-    commit (``core.after_commit``). Nothing yet.
+    its technical metadata is marked ``pending`` and its probe (ffprobe, in
+    the isolated media worker) queued once the transaction commits
+    (``meeting_media_probe``).
     """
-    del session, meeting
+    meeting_media_probe.schedule(session, meeting)
 
 
 class MeetingMediaService:
@@ -91,6 +93,7 @@ class MeetingMediaService:
         meeting.media_attachment_id = attachment.id
         meeting.media_deleted_at = None
         meeting.media_deleted_by_id = None
+        await media_stored(session, meeting)
         await session.flush()
         await session.refresh(meeting)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
@@ -102,7 +105,6 @@ class MeetingMediaService:
             {"replaced": replaced, "content_type": attachment.content_type, "filesize": attachment.filesize},
         )
         await domain_events.meeting_media_changed(session, meeting, actor)
-        await media_stored(session, meeting)
         return meeting
 
     async def delete(self, session: AsyncSession, meeting: Meeting, actor: User) -> Meeting:

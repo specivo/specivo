@@ -334,6 +334,8 @@ _CLEARED = (
     "POSTGRES_USER",
     "POSTGRES_DB",
     "VALKEY_PASSWORD",
+    "MEDIA_VALKEY_PASSWORD",
+    "MEDIA_REDIS_URL",
     "DATABASE_URL",
     "REDIS_URL",
     "COMPOSE_FILE",
@@ -363,7 +365,7 @@ def _services(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)["services"]
 
 
-BASE = f"SECRET_KEY={GOOD_KEY}\n"
+BASE = f"SECRET_KEY={GOOD_KEY}\nMEDIA_VALKEY_PASSWORD=media-vk-1_2\n"
 
 
 @needs_compose
@@ -466,7 +468,10 @@ def test_the_real_valkey_container_refuses_unauthenticated_clients(tmp_path):
     work.mkdir()
     shutil.copy(ROOT / "docker-compose.yml", work / "docker-compose.yml")
     password = "Vk-test_password.12345~abcdef"
-    (work / ".env").write_text(f"SECRET_KEY={GOOD_KEY}\nPOSTGRES_PASSWORD=pg\nVALKEY_PASSWORD={password}\n")
+    media_password = "Vk-media_password.67890~ghijkl"
+    (work / ".env").write_text(
+        f"SECRET_KEY={GOOD_KEY}\nPOSTGRES_PASSWORD=pg\nVALKEY_PASSWORD={password}\nMEDIA_VALKEY_PASSWORD={media_password}\n"
+    )
     (work / "specivo-data" / "valkey").mkdir(parents=True)
     project = f"spvsecvk{os.getpid()}"
     base = ["docker", "compose", "-p", project, "--project-directory", str(work)]
@@ -489,9 +494,21 @@ def test_the_real_valkey_container_refuses_unauthenticated_clients(tmp_path):
         assert authed.stdout.strip() == "PONG"
         wrong = run("exec", "-T", "valkey", "valkey-cli", "-a", "wrong-password", "--no-auth-warning", "ping")
         assert "WRONGPASS" in wrong.stdout + wrong.stderr
+
+        # The isolated media worker's user: its own keys only (``media_acl_rules``).
+        def as_media(*command: str) -> str:
+            done = run("exec", "-T", "valkey", "valkey-cli", "--user", "specivo-media", "--pass", media_password,
+                       "--no-auth-warning", *command)  # fmt: skip
+            return done.stdout + done.stderr
+
+        assert as_media("set", "media:result:x", "1").strip() == "OK"
+        assert as_media("lpush", "media", "{}").strip() == "1"
+        for refused in (("get", "specivo:session:x"), ("lpush", "celery", "{}"), ("publish", "c", "x"), ("keys", "*")):
+            assert "NOPERM" in as_media(*refused), refused
         user = run("exec", "-T", "valkey", "sh", "-c", "ps -o user,args | grep '[v]alkey-server \\*'")
         assert user.stdout.split()[0] == "valkey"
-        assert password not in run("logs", "valkey").stdout + run("logs", "valkey").stderr
+        logs = run("logs", "valkey").stdout + run("logs", "valkey").stderr
+        assert password not in logs and media_password not in logs
     finally:
         run("down", "-v", "--remove-orphans")
 
@@ -516,7 +533,12 @@ def test_dev_overlay_uses_explicit_dev_passwords(tmp_path):
             tmp_path,
             "docker-compose.yml",
             "docker-compose.dev.yml",
-            env={"SECRET_KEY": "dev", "POSTGRES_PASSWORD": "dev", "VALKEY_PASSWORD": "dev"},
+            env={
+                "SECRET_KEY": "dev",
+                "POSTGRES_PASSWORD": "dev",
+                "VALKEY_PASSWORD": "dev",
+                "MEDIA_VALKEY_PASSWORD": "dev",
+            },
         )
     )
     for name in APP_SERVICES:

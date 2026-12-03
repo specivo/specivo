@@ -72,6 +72,12 @@ docker compose up -d
 | `CORS_ORIGINS` | Other browser origins allowed to call the API with a signed-in user's cookies, e.g. `["https://tools.example.com"]`. Empty by default: Specivo's own pages need no entry. List only origins you trust. |
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
 | `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
+| `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (the image bundles it). A path that does not exist turns the metadata off. |
+| `FFPROBE_TIMEOUT_SECONDS` | Seconds one probe may run before it is killed. Default `30`. |
+| `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
+| `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
+| `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
+| `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
@@ -857,6 +863,69 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
 - **Clients:** a browser session uploading a recording sends the `X-CSRF-Token` header, as
   Specivo's own pages do; a `csrf_token` form field is read only from forms up to the attachment
   limit. API keys need neither.
+
+### Recording metadata (ffprobe) {#recording-metadata}
+
+After each upload, Specivo reads the recording's real duration, container and codecs with
+`ffprobe` (part of FFmpeg), in the background. The meeting then shows how long the recording is,
+whether current browsers can play it, and whether the transcript runs past its end. Until the probe
+has run, the metadata is **pending**.
+
+- **Bundled:** the image installs Debian's `ffmpeg` package, which provides `ffprobe`; `apt-get
+  upgrade` in the image build keeps it patched. It adds about 585 MB to the image (on disk).
+- **Isolated:** ffprobe parses files people uploaded, so it runs only in the `celery-media`
+  container:
+    - no `.env`, no database URL and no `SECRET_KEY`;
+    - its only network is `media`, which reaches Valkey and nothing else (no database, no
+      internet);
+    - in Valkey it logs in as its own user, `specivo-media` (password `MEDIA_VALKEY_PASSWORD`),
+      which may use only the `media` queue and `media:*` keys. It cannot read sessions, tokens
+      or caches, cannot change where messages go, and cannot queue work for the other workers:
+      it leaves each result under `media:result:<task>`, and the main worker reads at most
+      64 KiB of it and checks it before storing anything. What it still can do is write large
+      values under `media:*` and so use Valkey's memory; the `redis_memory` status of `/health/`
+      and the worker's memory warning (`VALKEY_MEMORY_WARN_MB`) show that;
+    - it sees only the recordings (`attachments/meeting-media`), read-only, and no other file
+      of the data directory;
+    - a read-only root file system, no Linux capabilities, uid 10001, and CPU, memory and process
+      limits (`MEDIA_WORKER_CPUS`, `MEDIA_WORKER_MEMORY`); the worker process is not dumpable,
+      so ffprobe cannot read its environment.
+
+    Each ffprobe run also gets its own limits: `FFPROBE_TIMEOUT_SECONDS` of wall time (then its
+    process group is killed), CPU seconds, `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, local
+    files only, only the demuxers of the allowed media types (no playlists or concat lists that
+    would open other files), and a clean environment. Only fixed failure codes leave the worker,
+    never ffprobe's own messages.
+- **`MEDIA_VALKEY_PASSWORD`:** `make configure` generates it. The bundled Valkey creates the
+  `specivo-media` user with it at every start; Compose stops with "MEDIA_VALKEY_PASSWORD is not
+  set" until `.env` has one.
+- **Your own Valkey:** with `REDIS_URL` pointing at a server outside the stack, create the user
+  there with the rules in `docker-compose.yml` (the `user specivo-media` line), set
+  `MEDIA_REDIS_URL=redis://specivo-media:<password>@<host>:6379/0`, and attach `celery-media` to a
+  network that reaches the server, in `docker-compose.override.yml`.
+- **Without Docker:** install FFmpeg from your distribution (`apt install ffmpeg`, `dnf install
+  ffmpeg`, `brew install ffmpeg`) or set `FFPROBE_PATH`. The best setup is a separate worker for
+  the media queue, as an unprivileged user that cannot reach your database or the internet, with
+  only `REDIS_URL` (for a Valkey user like `specivo-media`), `SPECIVO_MEDIA_WORKER=1` and the
+  variables above in its environment, read access to the recordings directory
+  (`MEDIA_INPUT_DIR`, default `data/attachments/meeting-media`), and
+  `celery -A specivo.tasks worker --queues=media --concurrency=1 --without-gossip --without-mingle --without-heartbeat`.
+  For a small install you may instead run probes in your main worker: set `MEDIA_QUEUE=celery`
+  and `MEDIA_ALLOW_UNISOLATED=true`. No ACL user is needed then, but ffprobe runs next to your
+  database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and
+  the metadata shows as **unavailable**.
+- **Without ffprobe** (not installed, or `FFPROBE_PATH` pointing nowhere): recordings still upload
+  and play as before; their metadata is **unavailable**.
+- **Checking it:** the admin dashboard has a **Media metadata** card with the ffprobe version the
+  media worker reported (it reports at start and every hour; the report expires after three
+  hours), or a note when it found none or none has reported. `docker compose logs celery-media`
+  shows the same line ("Media tools: ffprobe ..."). Probes are queued only while a media worker
+  has reported, so they do not pile up in a queue that nothing reads: until then recordings stay
+  pending.
+- **Retries:** an hourly job queues again the probes that were lost (a broker or worker that was
+  down) and those that failed for a reason that may pass (a missing file, a timeout, no ffprobe),
+  six hours later, up to five attempts; then the recording shows `failed` with `gave_up`. A file
+  ffprobe cannot read is final. Recordings stored before the upgrade are probed by the same job.
 
 ## Live updates (WebSockets)
 

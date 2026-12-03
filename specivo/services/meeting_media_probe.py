@@ -1,0 +1,263 @@
+"""The technical metadata of a meeting's recording: queue its probe, store the result, clear it, retry.
+
+After an upload or a replace (``meeting_media_service.media_stored``) the
+meeting's ``media_probe_status`` is ``pending`` and, once the transaction
+commits, ``probe_meeting_media`` is queued. That task (default queue) checks
+that a media worker is there (:func:`~specivo.services.media_tools_status.media_worker_ready`),
+claims the probe (:func:`claim`: one more attempt, and when) and hands the
+file's name to ``probe_media_file`` on the isolated media queue. The media
+worker cannot queue anything for a main worker: it leaves its result under
+``media:result:<task id>``, and ``collect_meeting_media_probe`` (default
+queue) picks it up and stores it (:func:`apply_result`), validated again.
+Never in the web request, and nothing here can fail an upload.
+
+The probe state is kept in ``media_probe`` while there is no data: while
+``pending``, ``{"attempts": n, "queued_at": ...}``; when ``failed`` or
+``unavailable``, ``{"error": code, "attempts": n, "at": ...}``. The hourly
+sweep (:func:`due_for_probe`) queues again what is pending and was never
+queued or lost (a broker or media worker that was down), and what failed for
+a reason that may pass (:data:`RETRYABLE`) after :data:`RETRY_FAILED_AFTER`,
+up to :data:`MAX_ATTEMPTS` attempts in all; then it gives up (:func:`give_up`,
+``failed: gave_up``).
+
+Every write here is a single ``UPDATE`` that checks the meeting still holds
+the recording (a replace or delete in between drops it), and none moves the
+meeting's ``lock_version``: storing metadata seconds after an upload must not
+make a client's next edit a conflict. Deleting the recording clears all four
+columns (:func:`clear`). A recording linked by ``media_url`` is never probed.
+"""
+
+from __future__ import annotations
+
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import DateTime, Integer, and_, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+
+from specivo.core.after_commit import AfterCommitQueue
+from specivo.core.constants import MEETING_MEDIA_SUBDIR
+from specivo.models.attachment import Attachment
+from specivo.models.meeting import Meeting
+from specivo.schemas.media_probe import ProbeResult
+from specivo.services import domain_events
+from specivo.services.media_probe import playability
+
+logger = logging.getLogger(__name__)
+
+PENDING = "pending"
+_PENDING_KEY = "meeting_media_probe:pending"
+#: How long a queued probe may wait for the media worker before the message is dropped.
+PROBE_EXPIRES_SECONDS = 3000
+#: Attempts in all before a recording's probe is given up.
+MAX_ATTEMPTS = 5
+#: A probe queued this long ago without a result is queued again.
+RETRY_PENDING_AFTER = timedelta(minutes=10)
+#: A probe that failed for a reason that may pass is tried again after this long.
+RETRY_FAILED_AFTER = timedelta(hours=6)
+#: Failure codes that may pass (a fixed mount, an installed ffprobe, a lighter load); others are final.
+RETRYABLE: tuple[str, ...] = (
+    "file_missing",
+    "timeout",
+    "ffprobe_not_found",
+    "ffprobe_not_runnable",
+    "not_isolated",
+    "probe_error",
+    "no_result",
+)
+
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="media-probe")
+
+
+def clear(meeting: Meeting, status: str | None = None) -> None:
+    """Forget the recording's metadata; *status* ``pending`` when a probe is to follow, else None."""
+    meeting.media_probe_status = status
+    meeting.media_duration_ms = None
+    meeting.media_probe = {"attempts": 0} if status == PENDING else None
+    meeting.media_playable = None
+
+
+def schedule(session: AsyncSession, meeting: Meeting) -> None:
+    """Mark the meeting's recording ``pending`` and queue its probe once the transaction commits."""
+    if meeting.media_attachment_id is None:
+        clear(meeting)
+        return
+    clear(meeting, PENDING)
+    _pending.append(session, (meeting.id, meeting.media_attachment_id))
+
+
+def queue_probes(items: list[tuple[int, int]]) -> int:
+    """Queue ``probe_meeting_media`` for each ``(meeting_id, attachment_id)``; how many went. Never raises."""
+    from specivo.tasks.meetings import probe_meeting_media
+
+    queued = 0
+    for meeting_id, attachment_id in sorted(set(items)):
+        try:
+            probe_meeting_media.apply_async(
+                args=[meeting_id, attachment_id], expires=PROBE_EXPIRES_SECONDS, retry=False
+            )
+        except Exception as exc:  # noqa: BLE001 - a dead broker must not fail anything; the sweep retries
+            logger.warning("Could not queue the media probe of meeting %d (%s)", meeting_id, type(exc).__name__)
+            continue
+        queued += 1
+    return queued
+
+
+def _queue_committed(items: list[tuple[int, int]]) -> None:
+    """Queue on a worker thread: the broker must not block the event loop."""
+    _executor.submit(queue_probes, items)
+
+
+_pending: AfterCommitQueue[tuple[int, int]] = AfterCommitQueue(_PENDING_KEY, _queue_committed)
+
+
+def pending_probes(session: AsyncSession) -> list[tuple[int, int]]:
+    """The probes the session's transaction will queue when it commits (tests)."""
+    return _pending.pending(session)
+
+
+def _attempts() -> ColumnElement[int]:
+    return func.coalesce(Meeting.media_probe["attempts"].astext.cast(Integer), 0)
+
+
+def _since(field: str) -> ColumnElement[datetime]:
+    moment: ColumnElement[datetime] = Meeting.media_probe[field].astext.cast(DateTime(timezone=True))
+    return moment
+
+
+def _holds(meeting_id: int, attachment_id: int) -> ColumnElement[bool]:
+    return and_(Meeting.id == meeting_id, Meeting.media_attachment_id == attachment_id)
+
+
+async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, now: datetime) -> str | None:
+    """Count one more attempt for the recording and return its name in the recordings directory; else None.
+
+    None when the meeting no longer holds *attachment_id*, or its file is not
+    in the recordings directory (the only one the media worker sees). The
+    recording becomes ``pending`` again if it had failed. The caller commits.
+    """
+    disk_filename = await session.scalar(
+        select(Attachment.disk_filename)
+        .join(Meeting, Meeting.media_attachment_id == Attachment.id)
+        .where(_holds(meeting_id, attachment_id))
+    )
+    prefix = f"{MEETING_MEDIA_SUBDIR}/"
+    if disk_filename is None or not disk_filename.startswith(prefix):
+        return None
+    await session.execute(
+        update(Meeting)
+        .where(_holds(meeting_id, attachment_id), Meeting.media_probe_status.is_not(None))
+        .values(
+            media_probe_status=PENDING,
+            media_duration_ms=None,
+            media_playable=None,
+            media_probe=func.jsonb_build_object("attempts", _attempts() + 1, "queued_at", now.isoformat()),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return disk_filename.removeprefix(prefix)
+
+
+def _validated(raw: Any) -> ProbeResult:
+    try:
+        return ProbeResult.model_validate(raw)
+    except ValidationError:
+        return ProbeResult(status="failed", error="invalid_result")
+
+
+def _stored_values(result: ProbeResult, attempts: int, now: datetime) -> dict[str, Any]:
+    if result.status == "ok" and result.probe is not None:
+        return {
+            "media_probe_status": "ok",
+            "media_duration_ms": result.duration_ms,
+            "media_probe": result.probe.model_dump(mode="json"),
+            "media_playable": playability(result.probe)[0],
+        }
+    return {
+        "media_probe_status": result.status,
+        "media_duration_ms": None,
+        "media_probe": {"error": result.error or "unknown", "attempts": attempts, "at": now.isoformat()},
+        "media_playable": "unknown",
+    }
+
+
+async def apply_result(session: AsyncSession, meeting_id: int, attachment_id: int, raw: Any, now: datetime) -> bool:
+    """Store the probe result *raw* (validated again) if the meeting still holds *attachment_id*; whether it did.
+
+    Only a ``pending`` recording takes a result. Playability is judged again
+    here from the data, not taken from the worker. The caller commits.
+    """
+    attempts = await session.scalar(
+        select(_attempts()).where(_holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING)
+    )
+    if attempts is None:
+        return False
+    result = _validated(raw)
+    done = await session.execute(
+        update(Meeting)
+        .where(_holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING)
+        .values(**_stored_values(result, int(attempts), now))
+        .execution_options(synchronize_session=False)
+    )
+    if not done.rowcount:  # type: ignore[attr-defined]
+        return False
+    meeting = await session.scalar(
+        select(Meeting).where(Meeting.id == meeting_id).execution_options(populate_existing=True)
+    )
+    if meeting is not None:
+        await domain_events.meeting_media_changed(session, meeting, None)
+    return True
+
+
+def _retryable_failure(now: datetime) -> ColumnElement[bool]:
+    code = func.split_part(Meeting.media_probe["error"].astext, ":", 1)
+    return and_(
+        Meeting.media_probe_status.in_(("failed", "unavailable")),
+        code.in_(RETRYABLE),
+        _since("at") < now - RETRY_FAILED_AFTER,
+    )
+
+
+def _lost_pending(now: datetime) -> ColumnElement[bool]:
+    cutoff = now - RETRY_PENDING_AFTER
+    queued = Meeting.media_probe["queued_at"].astext
+    return and_(
+        Meeting.media_probe_status == PENDING,
+        Attachment.created_at < cutoff,
+        or_(queued.is_(None), _since("queued_at") < cutoff),
+    )
+
+
+async def due_for_probe(session: AsyncSession, now: datetime, limit: int) -> list[tuple[int, int]]:
+    """Recordings to probe again (see the module docstring), oldest first, at most *limit*."""
+    rows = await session.execute(
+        select(Meeting.id, Meeting.media_attachment_id)
+        .join(Attachment, Attachment.id == Meeting.media_attachment_id)
+        .where(_attempts() < MAX_ATTEMPTS, or_(_lost_pending(now), _retryable_failure(now)))
+        .order_by(Attachment.created_at, Meeting.id)
+        .limit(limit)
+    )
+    return [(meeting_id, attachment_id) for meeting_id, attachment_id in rows.all() if attachment_id is not None]
+
+
+async def give_up(session: AsyncSession, now: datetime) -> int:
+    """Mark ``failed: gave_up`` the recordings still pending after :data:`MAX_ATTEMPTS` attempts; how many."""
+    done = await session.execute(
+        update(Meeting)
+        .where(
+            Meeting.media_probe_status == PENDING,
+            _attempts() >= MAX_ATTEMPTS,
+            _since("queued_at") < now - RETRY_PENDING_AFTER,
+        )
+        .values(
+            media_probe_status="failed",
+            media_playable="unknown",
+            media_probe=func.jsonb_build_object("error", "gave_up", "attempts", _attempts(), "at", now.isoformat()),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return int(done.rowcount or 0)  # type: ignore[attr-defined]

@@ -13,7 +13,7 @@ import logging
 
 from celery.signals import worker_ready
 
-from specivo.tasks import celery_app
+from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,9 @@ async def load_bundled_ai_model_prices_async() -> None:
 
 @worker_ready.connect
 def _load_bundled_prices_at_start(**_kwargs) -> None:
+    """Load the bundled prices once at start; not in the isolated media worker, which has no database."""
+    if MEDIA_WORKER:
+        return
     try:
         run_async(load_bundled_ai_model_prices_async())
     except Exception as exc:  # a start-up step must not stop the worker  # noqa: BLE001
