@@ -12,12 +12,7 @@ attachment download route, which serves HTTP range requests.
 the meeting with ``media_deleted_at`` set; passages and their times stay.
 404 when the meeting has no file.
 
-``POST /projects/{key}/meetings/{n}/media/conversion/`` starts the
-recording's conversion to an audio-only copy again from nothing (after it
-failed, say). 409 ``media_already_converted`` when it has a copy, 409
-``media_conversion_off`` while conversion is off.
-
-All three need ``manage_meetings`` (403) on a meeting the caller may open (404),
+Both need ``manage_meetings`` (403) on a meeting the caller may open (404),
 like every meetings write; an agent's person must hold it too (403
 ``on_behalf_of_not_permitted``) and may open the meeting (404 otherwise,
 audited). The upload checks all that before it reads the body, and again
@@ -120,26 +115,4 @@ async def delete_media(
     meeting = await _meetings.get_for_reader(db, project, number, current_user, write=Permission.MANAGE_MEETINGS)
     await require_access(db, current_user, project, Permission.MANAGE_MEETINGS, request=request)
     meeting = await _media.delete(db, meeting, current_user)
-    return await _out(db, project, meeting, current_user)
-
-
-@router.post(
-    _PATH + "conversion/",
-    response_model=MeetingOut,
-    responses={409: {"description": "media_already_converted or media_conversion_off"}},
-)
-async def retry_media_conversion(
-    project_key: str,
-    number: int,
-    request: Request,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
-) -> MeetingOut:
-    """Start the recording's conversion again; ``media.conversion_status`` is ``pending`` in the answer."""
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, current_user)
-    await require_access(db, current_user, project, request=request)
-    meeting = await _meetings.get_for_reader(db, project, number, current_user, write=Permission.MANAGE_MEETINGS)
-    await require_access(db, current_user, project, Permission.MANAGE_MEETINGS, request=request)
-    meeting = await _media.retry_conversion(db, meeting, current_user)
     return await _out(db, project, meeting, current_user)

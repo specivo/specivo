@@ -296,7 +296,7 @@ def test_normalise_bounds_what_a_crafted_file_declares() -> None:
     probe, duration = normalise(raw, "7.1")
     assert duration == 3500  # the container's absurd duration is not believed, the streams' is
     assert len(probe.streams) == media_probe.MAX_STREAMS
-    assert len(probe.streams[0].codec or "") == media_probe.MAX_TEXT
+    assert probe.streams[0].codec == "other"  # not an allow-listed codec name
     assert probe.bit_rate is None
     assert probe.creation_time is None
     assert "location" not in probe.model_dump_json()
@@ -335,7 +335,7 @@ def _probe(container: str, *streams: tuple[str, str], attached: bool = False) ->
         (_probe("flac", ("audio", "flac")), "yes"),
         (_probe("wav", ("audio", "pcm_s24le")), "yes"),
         (_probe("wav", ("audio", "adpcm_ms")), "no"),
-        (_probe("avi", ("audio", "mp3")), "no"),
+        (_probe("other", ("audio", "mp3")), "no"),
         (_probe("mp4", ("data", "bin_data")), "unknown"),
     ],
 )
@@ -485,3 +485,86 @@ def test_an_oversized_result_is_refused_unread(unisolated: Path) -> None:
         assert take_result("missing") is None
     finally:
         client.close()
+
+
+# ---------------------------------------------------------------------------
+# The result carries no free text (the media worker's only way out)
+# ---------------------------------------------------------------------------
+
+
+def _ok(**probe: object) -> dict:
+    return {"status": "ok", "duration_ms": 1000, "playable": "yes", "probe": {"container": "mp3", **probe}}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        _ok(streams=[{"type": "audio", "codec": "secret-meeting-notes"}]),
+        _ok(streams=[{"type": "audio", "codec": "aac" * 30}]),
+        _ok(streams=[{"type": "audio", "codec": "aac", "profile": "Main; the board meets at 9"}]),
+        _ok(streams=[{"type": "audio and some text", "codec": "aac"}]),
+        _ok(container="mp3 with notes"),
+        _ok(format_name="mp3,exfil"),
+        _ok(ffprobe_version="7.1 the password is in the notes"),
+        _ok(ffprobe_version="7" * 41),
+        _ok(creation_time="2026-11-20T09:30:00+00:00 extra"),
+        {"status": "failed", "error": "unreadable: Alex said the budget is 40k"},
+        {"status": "failed", "error": "x" * 300},
+    ],
+)
+def test_a_result_with_free_text_is_refused(raw: dict) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ProbeResult.model_validate(raw)
+
+
+def test_a_result_with_allow_listed_names_is_taken() -> None:
+    result = ProbeResult.model_validate(
+        _ok(
+            container="mp4",
+            format_name="mov,mp4,m4a,3gp,3g2,mj2",
+            ffprobe_version="7.1.5-0+deb13u1",
+            creation_time="2026-11-20T09:30:00+00:00",
+            streams=[
+                {"type": "video", "codec": "h264", "profile": "High"},
+                {"type": "audio", "codec": "aac", "profile": "LC"},
+                {"type": "data", "codec": "other"},
+            ],
+        )
+    )
+    assert result.probe is not None and [s.codec for s in result.probe.streams] == ["h264", "aac", "other"]
+
+
+def test_normalise_keeps_only_allow_listed_names() -> None:
+    raw = {
+        "format": {"format_name": "mp3"},
+        "streams": [
+            {"codec_type": "audio", "codec_name": "mp3", "profile": "secret words"},
+            {"codec_type": "audio", "codec_name": "made_up_codec", "profile": "LC"},
+            {"codec_type": "nonsense", "codec_name": "aac"},
+        ],
+    }
+    probe, _duration = normalise(raw, "7.1 with words")
+    assert [(s.type, s.codec, s.profile) for s in probe.streams] == [
+        ("audio", "mp3", None),
+        ("audio", "other", "LC"),
+        ("unknown", "aac", None),
+    ]
+    assert probe.ffprobe_version is None
+    ProbeResult(status="ok", duration_ms=1, probe=probe, playable="yes")  # what the worker sends validates
+
+
+def test_a_video_without_sound_fails_with_its_own_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_ffprobe(
+        tmp_path,
+        monkeypatch,
+        'echo \'{"format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2"}, "streams": [{"codec_type": "video", '
+        '"codec_name": "h264"}]}\'',
+    )
+    assert probe_file(tmp_path / "any.mp4").error == "no_audio_stream"
+
+
+def test_a_killed_ffprobe_is_not_a_verdict_on_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_ffprobe(tmp_path, monkeypatch, "kill -SEGV $$")
+    assert probe_file(tmp_path / "any.mp3").error == "ffprobe_killed"

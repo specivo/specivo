@@ -58,14 +58,9 @@
     <div class="stat-value" data-testid="admin-media-tools-ffprobe">ffprobe {{ media_tools.ffprobe_version or _("(version unknown)") }}</div>
     {% elif media_tools %}
     <div class="stat-value" data-testid="admin-media-tools-ffprobe">{% trans %}ffprobe not found{% endtrans %}</div>
-    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-media-tools-missing">{% trans %}Recordings play, but their duration, codecs and playability are not read. Install ffmpeg or set FFPROBE_PATH for the media worker.{% endtrans %}</p>
+    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-media-tools-missing">{% trans %}Recordings play, but their duration, codecs and playability are not read, and unreadable uploads are not removed. Install ffmpeg or set FFPROBE_PATH for the media worker.{% endtrans %}</p>
     {% else %}
-    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-media-tools-unknown">{% trans %}No media worker has reported yet. Recording metadata stays pending, and while conversion is on recordings are not converted and do not play, until one runs.{% endtrans %}</p>
-    {% endif %}
-    {% if media_tools and media_tools.ffmpeg_found %}
-    <div class="sp-stat-note" data-testid="admin-media-tools-ffmpeg">ffmpeg {{ media_tools.ffmpeg_version or _("(version unknown)") }}</div>
-    {% elif media_tools %}
-    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-media-tools-ffmpeg-missing">{% trans %}ffmpeg not found: while conversion is on, new recordings are not converted and do not play. Install ffmpeg or set FFMPEG_PATH for the media worker, or turn conversion off in Settings, Meeting recordings.{% endtrans %}</p>
+    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-media-tools-unknown">{% trans %}No media worker has reported yet. Recording metadata stays pending until one runs.{% endtrans %}</p>
     {% endif %}
     {% if media_tools and media_tools.reported_at %}
     <div class="sp-stat-note" data-testid="admin-media-tools-reported">{% trans when=media_tools.reported_at.strftime("%Y-%m-%d %H:%M UTC") %}Reported by the media worker at {{ when }}{% endtrans %}</div>

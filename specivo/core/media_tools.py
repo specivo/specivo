@@ -1,4 +1,4 @@
-"""Run a native media tool (ffprobe, ffmpeg) on an untrusted file, with limits.
+"""Run a native media tool (ffprobe) on an untrusted file, with limits.
 
 Media tools parse files people uploaded, so a crafted file may exploit a bug
 in a decoder. Every run goes through :func:`run_media_tool`, which gives the
@@ -11,16 +11,21 @@ tool as little as possible:
 * its own process group, killed whole on the wall-clock timeout;
 * resource limits set in the child before ``exec``: CPU seconds, address
   space, the size of any file it writes (its standard output and error go to
-  files, so the same limit caps them), open files, and no core dumps; of its
-  standard output and error no more than ``max_capture_bytes`` is read back;
-* the worker's own unprivileged user (the image runs as uid 10001).
+  files, so the same limit caps how much output is read back), open files,
+  and no core dumps;
+* the worker's own unprivileged user (the image runs as uid 10001), in a
+  worker process that is not dumpable (:func:`require_not_dumpable`): a tool
+  taken over through a decoder bug, though it runs as the same user, cannot
+  read the worker's ``/proc/<pid>/environ`` or memory (its Valkey password);
+* after the run, its process group and anything that left it (``setsid``)
+  are killed (:func:`kill_leftovers`).
+
 
 The isolation around the process is the deployment's: the bundled Compose
 file runs these tasks in the ``celery-media`` service only, on a queue of
 their own (``MEDIA_QUEUE``), on a network that reaches Valkey and nothing
 else, without the database URL or the secret key, with the attachments
-mounted read-only, one writable directory of bounded size for converted
-files (``MEDIA_OUTPUT_DIR``), a read-only root file system, no capabilities and CPU,
+mounted read-only, a read-only root file system, no capabilities and CPU,
 memory and process limits (see ``docker-compose.yml``).
 
 Settings come from :class:`MediaToolSettings`, which reads only its own
@@ -84,14 +89,6 @@ class MediaToolSettings(BaseSettings):
     #: Where the recordings are: the ``meeting-media`` subdirectory of ``Settings.attachment_upload_dir``
     #: (the only one the isolated media worker gets, read-only).
     media_input_dir: str = "data/attachments/meeting-media"
-    #: The ffmpeg binary; empty looks for ``ffmpeg`` on ``PATH``.
-    ffmpeg_path: str = ""
-    #: The longest one conversion may take, whatever the recording's length (each run's own limit
-    #: is scaled to the duration, ``specivo.services.media_convert.conversion_timeout``).
-    ffmpeg_timeout_seconds: int = Field(default=1800, ge=1, le=6 * 3600)
-    #: Where the media worker writes converted files, one directory per task, for the main side to
-    #: check and copy into place (the only directory the isolated media worker may write).
-    media_output_dir: str = "data/media-out"
     #: Run media tools in a worker that is not the isolated one (``MEDIA_QUEUE=celery``, installs
     #: without Compose). Off: such a worker refuses, and the metadata is ``unavailable: not_isolated``.
     media_allow_unisolated: bool = False
@@ -125,13 +122,6 @@ class ToolLimits:
     #: CPU seconds; defaults to the wall-clock timeout plus one.
     cpu_seconds: int | None = None
     max_open_files: int = 64
-    #: The most of the standard output and error read back; defaults to ``max_output_bytes``.
-    #: A tool that writes a large file (ffmpeg) gets a small cap here for its messages.
-    max_capture_bytes: int | None = None
-
-    @property
-    def capture_bytes(self) -> int:
-        return min(self.max_output_bytes, self.max_capture_bytes or self.max_output_bytes)
 
 
 @dataclass(frozen=True)
@@ -306,27 +296,26 @@ def _give_up_cleaning(left: int, deadline: float) -> None:
     import logging
 
     logging.getLogger(__name__).error("Media tool clean-up: %d processes still left after %.0f s", left, deadline)
-    if os.environ.get("SPECIVO_MEDIA_WORKER") == "1" and os.getpid() == 1:
+    if in_media_worker() and os.getpid() == 1:
         # The isolated worker is PID 1 of its container: exiting kills every process in it,
         # and Compose starts it again.
         os._exit(1)
 
 
-def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, stdout_to: Path | None = None) -> ToolRun:
+def run_media_tool(argv: Sequence[str], limits: ToolLimits) -> ToolRun:
     """Run *argv* with *limits* (see the module docstring); never raises for the tool's own failure.
 
-    With *stdout_to*, the tool's standard output goes to that file, created
-    here (it must not exist), and is not read back: a converter writes its
-    output to ``pipe:1`` and needs no path of its own. Raises ``OSError`` only
-    when the binary cannot be started at all (or *stdout_to* cannot be created).
+    Raises ``OSError`` only when the binary cannot be started at all, and
+    :class:`NotIsolatedError` in the isolated media worker when this process
+    cannot be made not dumpable (nothing is started then).
     """
+    require_not_dumpable()
     _become_subreaper()
     before = frozenset(_descendants(os.getpid()))
     with tempfile.TemporaryDirectory(prefix="specivo-media-") as scratch:
-        out_path = stdout_to if stdout_to is not None else Path(scratch) / "stdout"
+        out_path = Path(scratch) / "stdout"
         err_path = Path(scratch) / "stderr"
-        out_mode = "xb" if stdout_to is not None else "wb"
-        with out_path.open(out_mode) as out, err_path.open("wb") as err:
+        with out_path.open("wb") as out, err_path.open("wb") as err:
             process = subprocess.Popen(  # noqa: S603 - an argument list built by the caller, no shell
                 list(argv),
                 stdin=subprocess.DEVNULL,
@@ -352,9 +341,9 @@ def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, stdout_to: Path |
                 # Whatever the tool left in its group, then whatever left the group (setsid).
                 _kill_group(process)
                 kill_leftovers(before)
-        stdout = b"" if stdout_to is not None else _read_capped(out_path, limits.capture_bytes)
-        stderr = _read_capped(err_path, limits.capture_bytes)
-        limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.capture_bytes
+        stdout = _read_capped(out_path, limits.max_output_bytes)
+        stderr = _read_capped(err_path, limits.max_output_bytes)
+        limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.max_output_bytes
         return ToolRun(returncode, stdout, stderr, timed_out=timed_out, output_limited=limited)
 
 
@@ -376,7 +365,7 @@ def tool_version(path: str, name: str) -> str | None:
     limits = ToolLimits(timeout_seconds=VERSION_TIMEOUT_SECONDS, memory_bytes=512 * 1024 * 1024, max_output_bytes=65536)
     try:
         run = run_media_tool([path, "-version"], limits)
-    except OSError:
+    except OSError, NotIsolatedError:
         return None
     if run.returncode != 0:
         return None
@@ -401,12 +390,6 @@ def ffprobe_info() -> ToolInfo:
     return detect_tool("ffprobe", get_media_tool_settings().ffprobe_path)
 
 
-@lru_cache
-def ffmpeg_info() -> ToolInfo:
-    """ffmpeg as this process found it, once (``FFMPEG_PATH``, else ``PATH``)."""
-    return detect_tool("ffmpeg", get_media_tool_settings().ffmpeg_path)
-
-
 def make_not_dumpable() -> bool:
     """Mark this process not dumpable (Linux ``PR_SET_DUMPABLE`` 0); whether it worked.
 
@@ -425,8 +408,34 @@ def make_not_dumpable() -> bool:
         return False
 
 
+class NotIsolatedError(RuntimeError):
+    """The isolated media worker could not protect itself; no tool may run in it."""
+
+
+def in_media_worker() -> bool:
+    """Whether this process is the isolated media worker (``SPECIVO_MEDIA_WORKER=1``)."""
+    return os.environ.get("SPECIVO_MEDIA_WORKER") == "1"
+
+
+#: Where not being dumpable is required of the media worker: Linux, where it runs (the container) and
+#: where ``/proc`` would show its environment. Elsewhere (a developer's macOS) there is no such switch.
+NOT_DUMPABLE_REQUIRED = sys.platform == "linux"
+
+
+def require_not_dumpable() -> None:
+    """In the isolated media worker, make this process not dumpable or raise :class:`NotIsolatedError`.
+
+    Fail closed: a tool must never run next to a worker whose environment
+    (the Valkey password) and memory a taken-over tool could read through
+    ``/proc`` as the same user. Elsewhere (tests, ``MEDIA_ALLOW_UNISOLATED``
+    installs, which accept running tools beside the main secrets) it does nothing.
+    """
+    if not in_media_worker() or make_not_dumpable() or not NOT_DUMPABLE_REQUIRED:
+        return
+    raise NotIsolatedError("could not mark the media worker not dumpable (PR_SET_DUMPABLE)")
+
+
 def reset_media_tools() -> None:
     """Forget the cached settings and detection (tests, after changing the environment)."""
     get_media_tool_settings.cache_clear()
     ffprobe_info.cache_clear()
-    ffmpeg_info.cache_clear()

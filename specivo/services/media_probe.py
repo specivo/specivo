@@ -22,19 +22,30 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from specivo.core.media_tools import ToolLimits, ffprobe_info, get_media_tool_settings, run_media_tool
+from specivo.core.media_tools import (
+    NotIsolatedError,
+    ToolLimits,
+    ToolRun,
+    ffprobe_info,
+    get_media_tool_settings,
+    run_media_tool,
+)
 from specivo.schemas.media_probe import (
+    KNOWN_CODECS,
+    KNOWN_PROFILES,
     MAX_DURATION_MS,
-    MAX_ERROR,
     MAX_STREAMS,
     MAX_TEXT,
+    VERSION_PATTERN,
     MediaProbeOut,
     MediaStreamOut,
     Playable,
+    ProbeError,
     ProbeResult,
 )
 
@@ -126,26 +137,26 @@ def ffprobe_command(binary: str, path: Path) -> list[str]:
 
 
 def probe_file(path: Path) -> ProbeResult:
-    """Probe *path* with ffprobe and the configured limits; never raises."""
+    """Probe *path* with ffprobe and the configured limits; never raises.
+
+    ``failed: unreadable`` only when ffprobe ran to its end and said it could
+    not read the file (a non-zero exit); killed by a limit or a signal is
+    ``ffprobe_killed``, which may pass and never discards the upload.
+    """
     tool = ffprobe_info()
     if tool.path is None:
         return ProbeResult(status="unavailable", error="ffprobe_not_found")
-    settings = get_media_tool_settings()
-    limits = ToolLimits(
-        timeout_seconds=settings.ffprobe_timeout_seconds,
-        memory_bytes=settings.media_tool_memory_mb * 1024 * 1024,
-        max_output_bytes=MAX_OUTPUT_BYTES,
-    )
     # Absolute: the tool runs in a scratch directory of its own, and a relative path would miss.
     path = path.absolute()
-    try:
-        run = run_media_tool(ffprobe_command(tool.path, path), limits)
-    except OSError as exc:
-        return _failed("ffprobe_not_runnable", type(exc).__name__)
+    run = _run_ffprobe(tool.path, path)
+    if isinstance(run, ProbeResult):
+        return run
     if run.timed_out:
         return _failed("timeout")
     if run.output_limited or len(run.stdout) > MAX_OUTPUT_BYTES:
         return _failed("output_too_large")
+    if run.returncode < 0:
+        return _failed("ffprobe_killed")
     if run.returncode != 0:
         # Only a fixed code leaves the worker: ffprobe's own words may echo the file or hold addresses.
         logger.info("ffprobe could not read a recording: %s", _first_line(run.stderr, path))
@@ -153,24 +164,48 @@ def probe_file(path: Path) -> ProbeResult:
     try:
         raw = json.loads(run.stdout)
     except ValueError:
-        return _failed("invalid_output")
+        raw = None
     if not isinstance(raw, dict):
         return _failed("invalid_output")
     return result_from(raw, tool.version)
 
 
+def _run_ffprobe(binary: str, path: Path) -> ToolRun | ProbeResult:
+    """Run ffprobe on *path* with the configured limits; a result when it could not run at all."""
+    settings = get_media_tool_settings()
+    limits = ToolLimits(
+        timeout_seconds=settings.ffprobe_timeout_seconds,
+        memory_bytes=settings.media_tool_memory_mb * 1024 * 1024,
+        max_output_bytes=MAX_OUTPUT_BYTES,
+    )
+    try:
+        return run_media_tool(ffprobe_command(binary, path), limits)
+    except NotIsolatedError:
+        logger.error("Media probe refused: the media worker could not be made not dumpable")
+        return ProbeResult(status="unavailable", error="not_isolated")
+    except OSError as exc:
+        logger.warning("ffprobe could not be started: %s", type(exc).__name__)
+        return _failed("ffprobe_not_runnable")
+
+
 def result_from(raw: dict[str, Any], version: str | None) -> ProbeResult:
-    """The result of ffprobe's JSON *raw*: ``ok`` when it holds an audio or video stream, else ``failed``."""
+    """The result of ffprobe's JSON *raw*: ``ok`` when it holds an audio stream, else ``failed``.
+
+    ``no_media_streams`` when it has neither audio nor video, ``no_audio_stream``
+    for a video without sound: a meeting recording is there for what was said.
+    Both discard the upload (``meeting_media_probe.REJECTED``).
+    """
     probe, duration_ms = normalise(raw, version)
     if not any(s.type in ("audio", "video") for s in probe.streams):
         return _failed("no_media_streams")
+    if not any(s.type == "audio" for s in probe.streams):
+        return _failed("no_audio_stream")
     verdict, _reason = playability(probe)
     return ProbeResult(status="ok", duration_ms=duration_ms, probe=probe, playable=verdict)
 
 
-def _failed(code: str, detail: str | None = None) -> ProbeResult:
-    error = f"{code}: {detail}" if detail else code
-    return ProbeResult(status="failed", error=error[:MAX_ERROR])
+def _failed(code: ProbeError) -> ProbeResult:
+    return ProbeResult(status="failed", error=code)
 
 
 def _first_line(stderr: bytes, path: Path) -> str | None:
@@ -178,7 +213,7 @@ def _first_line(stderr: bytes, path: Path) -> str | None:
     for line in stderr.decode("utf-8", "replace").splitlines():
         line = line.replace(str(path), "input").strip()
         if line:
-            return line[:MAX_ERROR]
+            return line[:200]
     return None
 
 
@@ -233,12 +268,18 @@ def _creation_time(value: object) -> str | None:
     return parsed.astimezone(UTC).isoformat()
 
 
+_STREAM_TYPES = frozenset({"audio", "video", "subtitle", "data", "attachment"})
+
+
 def _stream(raw: dict[str, Any]) -> MediaStreamOut:
-    kind = _text(raw.get("codec_type")) or "unknown"
+    kind = _text(raw.get("codec_type"))
+    kind = kind if kind in _STREAM_TYPES else "unknown"
+    codec = _text(raw.get("codec_name"))
+    profile = _text(raw.get("profile"))
     stream = MediaStreamOut(
         type=kind,
-        codec=_text(raw.get("codec_name")),
-        profile=_text(raw.get("profile")),
+        codec=None if codec is None else (codec if codec in KNOWN_CODECS else "other"),
+        profile=profile if profile in KNOWN_PROFILES else None,
         bit_rate=_int(raw.get("bit_rate")),
     )
     if kind == "video":
@@ -260,24 +301,37 @@ def _list(value: object) -> list[dict[str, Any]]:
     return [item for item in value[:MAX_STREAMS] if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+def _format(format_name: str | None) -> dict[str, Any]:
+    """The container and format name kept for ffprobe's *format_name*: listed ones as they are, else ``other``."""
+    known = CONTAINERS.get(format_name or "")
+    return {"container": known or ("other" if format_name else None), "format_name": format_name if known else None}
+
+
+def _version(version: str | None) -> str | None:
+    return version if version and re.fullmatch(VERSION_PATTERN, version) else None
+
+
+def _duration_of(fmt: dict[str, Any], streams_raw: list[dict[str, Any]]) -> int | None:
+    """The container's duration, else the longest stream's."""
+    duration = _duration_ms(fmt.get("duration"))
+    if duration is not None:
+        return duration
+    durations = (_duration_ms(s.get("duration")) for s in streams_raw)
+    return max((d for d in durations if d is not None), default=None)
+
+
 def normalise(raw: dict[str, Any], version: str | None) -> tuple[MediaProbeOut, int | None]:
     """The kept subset of ffprobe's JSON (see the module docstring), every value bounded; and the duration."""
     fmt = _dict(raw.get("format"))
-    format_name = _text(fmt.get("format_name"))
     streams_raw = _list(raw.get("streams"))
-    duration = _duration_ms(fmt.get("duration"))
-    if duration is None:
-        durations = (_duration_ms(s.get("duration")) for s in streams_raw)
-        duration = max((d for d in durations if d is not None), default=None)
     probe = MediaProbeOut(
-        container=CONTAINERS.get(format_name or "", format_name),
-        format_name=format_name,
+        **_format(_text(fmt.get("format_name"))),
         bit_rate=_int(fmt.get("bit_rate")),
         streams=[_stream(s) for s in streams_raw],
         creation_time=_creation_time(_dict(fmt.get("tags")).get("creation_time")),
-        ffprobe_version=version[:MAX_TEXT] if version else None,
+        ffprobe_version=_version(version),
     )
-    return probe, duration
+    return probe, _duration_of(fmt, streams_raw)
 
 
 # ---------------------------------------------------------------------------

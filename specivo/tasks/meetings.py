@@ -184,7 +184,7 @@ def collect_meeting_media_probe(self, task_id: str, meeting_id: int, attachment_
         async with task_session() as session:
             stored = await apply_result(session, meeting_id, attachment_id, result, utcnow())
             await session.commit()
-            return stored
+            return stored is not None
 
     return bool(run_async(_store()))
 

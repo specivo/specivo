@@ -58,8 +58,8 @@ from specivo.services.meeting_access import (
     person_sees,
     recheck_under_lock,
 )
-from specivo.services.meeting_media_access import media_for
-from specivo.services.meeting_media_store import project_media_bytes, remove_media_file
+from specivo.services.meeting_media_probe import rejection
+from specivo.services.meeting_media_store import media_out, project_media_bytes, remove_media_file
 from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -231,7 +231,7 @@ class MeetingService:
         participants, people = await meeting_participants.participants_out(
             session, reader, [m.id for m in meetings], authors
         )
-        media = await media_for(session, reader, project, meetings)
+        media = await media_out(session, meetings)
         return [
             MeetingOut(
                 id=m.id,
@@ -262,6 +262,8 @@ class MeetingService:
                 media_offset_ms=m.media_offset_ms,
                 media_deleted_at=m.media_deleted_at,
                 media_deleted_by=people.get(m.media_deleted_by_id) if m.media_deleted_by_id is not None else None,
+                media_rejected=rejection(m) is not None,
+                media_rejected_reason=rejection(m),
                 participants=participants.get(m.id, []),
                 lock_version=m.lock_version,
                 created_at=m.created_at,

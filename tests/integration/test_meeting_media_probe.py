@@ -27,6 +27,8 @@ from specivo.core import media_tools
 from specivo.core.media_tools import TOOLS_REPORT_KEY
 from specivo.core.utils import utcnow
 from specivo.models.meeting import Meeting
+from specivo.models.security_audit import SecurityAuditLog
+from specivo.schemas.media_probe import ProbeResult
 from specivo.services import attachment_service, meeting_media_probe
 from specivo.services.meeting_media_probe import (
     MAX_ATTEMPTS,
@@ -36,9 +38,11 @@ from specivo.services.meeting_media_probe import (
     give_up,
     pending_probes,
 )
+from specivo.services.security_audit_service import AuditEvent
 from specivo.tasks.media import probe
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.fixtures.media_samples import encoder_available, make, media_dir, needs_ffmpeg  # noqa: F401
-from tests.integration.meeting_world import World, build_world, call, create_meeting, set_conversion
+from tests.integration.meeting_world import World, build_world, call, create_meeting
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -46,12 +50,6 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 @pytest.fixture
 async def world(db_session: AsyncSession) -> World:
     return await build_world(db_session, "MPR")
-
-
-@pytest.fixture(autouse=True)
-def conversion_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These tests are about the upload as it is played without conversion (see test_meeting_media_convert)."""
-    set_conversion(monkeypatch, "off")
 
 
 @pytest.fixture
@@ -104,7 +102,7 @@ async def _claim(db: AsyncSession, world: World, number: int) -> tuple[Meeting, 
     return meeting, name
 
 
-async def _probe_now(db: AsyncSession, world: World, number: int) -> bool:
+async def _probe_now(db: AsyncSession, world: World, number: int) -> ProbeResult | None:
     """Run the probe's hops for the meeting's current recording, as the workers would."""
     meeting, name = await _claim(db, world, number)
     assert meeting.media_attachment_id is not None
@@ -213,8 +211,35 @@ async def test_without_ffprobe_the_upload_works_and_the_status_is_unavailable(
     assert played.status_code == 200 and played.content == tiny.wav()
 
 
+async def _rejected_rows(db: AsyncSession, meeting_id: int) -> list[SecurityAuditLog]:
+    stmt = select(SecurityAuditLog).where(
+        SecurityAuditLog.event_type == AuditEvent.MEETING_MEDIA_REJECTED, SecurityAuditLog.resource_id == meeting_id
+    )
+    return list((await db.execute(only_own_audit_rows(stmt))).scalars())
+
+
+async def _assert_discarded(
+    client: AsyncClient, world: World, db: AsyncSession, number: int, upload_dir: Path, url: str, reason: str
+) -> None:
+    """The upload is gone (row, file, response), the meeting says why, and one audit row holds ids and the reason."""
+    await db.commit()
+    meeting = await _row(db, world, number)
+    got = (await call(client, world, "author", "GET", f"{world.base}{number}/")).json()
+    assert got["media"] is None
+    assert got["media_rejected"] is True and got["media_rejected_reason"] == reason
+    assert got["media_deleted_at"] is not None and got["media_deleted_by"] is None
+    assert meeting.media_attachment_id is None
+    assert list((upload_dir / "meeting-media").iterdir()) == []
+    assert (await call(client, world, "member", "GET", url)).status_code == 404
+    rows = await _rejected_rows(db, meeting.id)
+    assert len(rows) == 1
+    assert rows[0].user_id is None and rows[0].project_id == world.project.id
+    assert set(rows[0].details) == {"number", "attachment_id", "reason"}
+    assert rows[0].details["reason"] == reason
+
+
 @needs_ffmpeg
-async def test_a_truncated_file_fails_but_stays_stored_and_served(
+async def test_a_truncated_video_is_discarded_and_the_meeting_says_why(
     client: AsyncClient,
     world: World,
     upload_dir: Path,
@@ -226,14 +251,124 @@ async def test_a_truncated_file_fails_but_stays_stored_and_served(
     cut = tmp_path / "cut.mp4"
     cut.write_bytes(whole[: len(whole) // 2])
     number = await _meeting(client, world)
-    await _upload(client, world, number, cut, "video/mp4")
+    url = (await _upload(client, world, number, cut, "video/mp4"))["media"]["url"]
+    meeting = await _row(db_session, world, number)
+    version = meeting.lock_version
+    stored = await _probe_now(db_session, world, number)
+    assert stored is not None and stored.error == "unreadable"
+    await _assert_discarded(client, world, db_session, number, upload_dir, url, "unreadable")
+    # A background verdict: the meeting's version does not move.
+    assert (await _row(db_session, world, number)).lock_version == version
+
+
+@needs_ffmpeg
+async def test_a_text_file_that_passes_the_mp3_check_is_discarded(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, tmp_path: Path
+) -> None:
+    # An ID3 tag is enough for the upload's type check; ffprobe finds no MPEG audio after it.
+    fake = tmp_path / "notes.mp3"
+    fake.write_bytes(b"ID3\x04\x00\x00\x00\x00\x00\x0a" + b"\x00" * 10 + b"Minutes of the weekly sync.\n" * 400)
+    number = await _meeting(client, world)
+    uploaded = (await _upload(client, world, number, fake, "audio/mpeg"))["media"]
+    assert uploaded["content_type"] == "audio/mpeg"
+    stored = await _probe_now(db_session, world, number)
+    assert stored is not None and stored.error in ("unreadable", "no_media_streams")
+    await _assert_discarded(client, world, db_session, number, upload_dir, uploaded["url"], str(stored.error))
+
+
+@needs_ffmpeg
+async def test_a_video_without_sound_is_discarded(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+) -> None:
+    number = await _meeting(client, world)
+    url = (await _upload(client, world, number, make(media_dir, "silent"), "video/mp4"))["media"]["url"]
+    stored = await _probe_now(db_session, world, number)
+    assert stored is not None and stored.error == "no_audio_stream"
+    await _assert_discarded(client, world, db_session, number, upload_dir, url, "no_audio_stream")
+
+
+@needs_ffmpeg
+async def test_a_valid_mp4_plays_the_original_with_every_hardened_header(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+) -> None:
+    sample = make(media_dir, "h264")
+    number = await _meeting(client, world)
+    await _upload(client, world, number, sample, "video/mp4")
     await _probe_now(db_session, world, number)
-    media = await _media(client, world, number)
-    assert media["probe_status"] == "failed"
-    assert media["probe_error"].startswith("unreadable")
-    assert media["playable"] == "unknown" and media["probe"] is None
-    played = await call(client, world, "member", "GET", media["url"])
-    assert played.status_code == 200 and played.content == cut.read_bytes()
+    await db_session.commit()
+    got = (await call(client, world, "member", "GET", f"{world.base}{number}/")).json()
+    assert got["media_rejected"] is False and got["media_rejected_reason"] is None
+    media = got["media"]
+    assert media["probe_status"] == "ok" and media["playable"] == "yes"
+    for headers, status in (({}, 200), ({"Range": "bytes=0-9"}, 206)):
+        auth = {"Authorization": f"Bearer {world.keys['member']}", **headers}
+        played = await client.get(media["url"], headers=auth)
+        assert played.status_code == status
+        assert played.headers["content-type"] == "video/mp4"
+        assert played.headers["x-content-type-options"] == "nosniff"
+        assert played.headers.get_list("content-security-policy") == [
+            "sandbox; default-src 'none'; frame-ancestors 'none'"
+        ]
+        assert played.headers["cross-origin-resource-policy"] == "same-origin"
+        assert played.headers["content-disposition"].startswith("inline;")
+    assert played.content == sample.read_bytes()[:10]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"status": "unavailable", "error": "ffprobe_not_found"},
+        {"status": "unavailable", "error": "not_isolated"},
+        {"status": "failed", "error": "timeout"},
+        {"status": "failed", "error": "ffprobe_killed"},
+        {"status": "failed", "error": "output_too_large"},
+        {"status": "failed", "error": "invalid_output"},
+        {"status": "failed", "error": "probe_error"},
+        {"status": "failed", "error": "file_missing"},
+        {"status": "failed", "error": "unreadable: with a message"},  # not a fixed code: invalid_result
+    ],
+    ids=lambda r: r["error"],
+)
+async def test_only_a_clear_verdict_discards(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, result: dict
+) -> None:
+    from tests.fixtures import meeting_media as tiny
+
+    number = await _meeting(client, world)
+    files = {"file": ("call.wav", tiny.wav(), "audio/wav")}
+    uploaded = (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).json()
+    meeting, _name = await _claim(db_session, world, number)
+    assert await apply_result(db_session, meeting.id, uploaded["media"]["attachment_id"], result, utcnow())
+    await db_session.commit()
+    got = (await call(client, world, "member", "GET", f"{world.base}{number}/")).json()
+    assert got["media_rejected"] is False and got["media"] is not None
+    played = await call(client, world, "member", "GET", got["media"]["url"])
+    assert played.status_code == 200 and played.content == tiny.wav()
+    assert await _rejected_rows(db_session, meeting.id) == []
+
+
+@needs_ffmpeg
+async def test_a_new_upload_after_a_rejection_clears_it(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+) -> None:
+    number = await _meeting(client, world)
+    await _upload(client, world, number, make(media_dir, "silent"), "video/mp4")
+    await _probe_now(db_session, world, number)
+    await db_session.commit()
+    again = await _upload(client, world, number, make(media_dir, "mp3"), "audio/mpeg")
+    assert again["media_rejected"] is False and again["media"]["probe_status"] == "pending"
 
 
 # ---------------------------------------------------------------------------
@@ -490,14 +625,6 @@ async def test_admin_dashboard_shows_what_the_media_worker_found(admin_client: A
     page = (await admin_client.get("/admin/", cookies=cookies)).text
     assert "ffprobe 7.1.5-0+deb13u1" in page
     assert "/usr/bin/ffprobe" not in page
-    # No ffmpeg in the report: conversion is unavailable, and the card says recordings do not play.
-    assert 'data-testid="admin-media-tools-ffmpeg-missing"' in page
-    assert "do not play" in page
-
-    report["ffmpeg"] = {"found": True, "path": "/usr/bin/ffmpeg", "version": "7.1.5-0+deb13u1"}
-    await redis.set(TOOLS_REPORT_KEY, json.dumps(report))
-    page = (await admin_client.get("/admin/", cookies=cookies)).text
-    assert 'data-testid="admin-media-tools-ffmpeg"' in page and "ffmpeg 7.1.5-0+deb13u1" in page
 
     report["ffprobe"] = {"found": False, "path": None, "version": None}
     await redis.set(TOOLS_REPORT_KEY, json.dumps(report))

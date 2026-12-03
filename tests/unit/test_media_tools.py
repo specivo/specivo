@@ -197,3 +197,79 @@ def test_a_forking_tool_that_ignores_sigterm_is_gone_within_the_deadline(tmp_pat
     assert [key for key in media_tools._descendants(os.getpid())] == []
     time.sleep(4)
     assert not marker.exists()
+
+
+def test_in_the_media_worker_no_tool_runs_unless_it_is_not_dumpable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "ran"
+    tool = script(tmp_path, "tool", f"touch {marker}")
+    monkeypatch.setattr(media_tools, "make_not_dumpable", lambda: False)
+    monkeypatch.setattr(media_tools, "NOT_DUMPABLE_REQUIRED", True)
+    monkeypatch.setenv("SPECIVO_MEDIA_WORKER", "1")
+    with pytest.raises(media_tools.NotIsolatedError):
+        run_media_tool([str(tool)], LIMITS)
+    assert not marker.exists()
+    assert tool_version(str(tool), "tool") is None  # detection fails closed too, without raising
+
+
+def test_the_probe_is_unavailable_when_the_worker_cannot_protect_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services.media_probe import probe_file
+
+    fake = script(tmp_path, "ffprobe", "echo '{}'")
+    monkeypatch.setenv("FFPROBE_PATH", str(fake))
+    media_tools.reset_media_tools()
+    monkeypatch.setattr(media_tools, "make_not_dumpable", lambda: False)
+    monkeypatch.setattr(media_tools, "NOT_DUMPABLE_REQUIRED", True)
+    monkeypatch.setenv("SPECIVO_MEDIA_WORKER", "1")
+    try:
+        result = probe_file(tmp_path / "any.mp3")
+    finally:
+        media_tools.reset_media_tools()
+    assert result.status == "unavailable" and result.error == "not_isolated"
+
+
+def test_the_media_worker_does_not_start_when_it_cannot_be_made_not_dumpable(tmp_path: Path) -> None:
+    import subprocess
+
+    code = (
+        "import specivo.core.media_tools as m\n"
+        "m.make_not_dumpable = lambda: False\n"
+        "m.NOT_DUMPABLE_REQUIRED = True\n"
+        "import specivo.tasks\n"
+    )
+    env = {**os.environ, "SPECIVO_MEDIA_WORKER": "1"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=120, check=False)
+    assert done.returncode != 0
+    assert b"NotIsolatedError" in done.stderr
+
+
+def test_outside_the_media_worker_a_failed_not_dumpable_does_not_stop_a_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(media_tools, "make_not_dumpable", lambda: False)
+    monkeypatch.delenv("SPECIVO_MEDIA_WORKER", raising=False)
+    assert run_media_tool([str(script(tmp_path, "ok", "echo ok"))], LIMITS).stdout == b"ok\n"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs PR_SET_DUMPABLE")
+def test_a_tool_cannot_read_the_not_dumpable_worker_environment(tmp_path: Path) -> None:
+    import subprocess
+
+    # A worker that is not dumpable, holding a secret, runs a tool (same user) that reads its environ.
+    code = (
+        "import os, sys\n"
+        "from specivo.core import media_tools as m\n"
+        "from specivo.core.media_tools import ToolLimits, run_media_tool\n"
+        "os.environ['SPECIVO_MEDIA_WORKER'] = '1'\n"
+        "run = run_media_tool(['/bin/sh', '-c', f'cat /proc/{os.getpid()}/environ; echo rc=$?'],\n"
+        "    ToolLimits(timeout_seconds=5, memory_bytes=1 << 30, max_output_bytes=65536))\n"
+        "sys.stdout.buffer.write(run.stdout)\n"
+    )
+    env = {**os.environ, "REDIS_URL": "redis://specivo-media:never-to-be-read@valkey:6379/0"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+    assert b"never-to-be-read" not in done.stdout
+    assert b"rc=0" not in done.stdout

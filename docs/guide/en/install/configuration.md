@@ -77,11 +77,7 @@ docker compose up -d
 | `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
 | `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
 | `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
-| `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe and ffmpeg. Default `false`. |
-| `FFMPEG_PATH` | The ffmpeg binary that makes the [audio-only copy](#recording-conversion) of each recording. Default: `ffmpeg` on `PATH` (the image bundles it). A path that does not exist makes conversion unavailable. |
-| `FFMPEG_TIMEOUT_SECONDS` | The longest one conversion may run, in seconds; each run's own limit is 60 s plus a tenth of the recording's length, up to this. Default `1800`. Read by `celery-media` and `celery-worker`. |
-| `MEDIA_OUTPUT_SIZE` | Size of the `media-out` tmpfs volume where `celery-media` leaves converted files for `celery-worker`. Default `512m` (memory, used only while a file waits to be collected). |
-| `MEDIA_OUTPUT_DIR` | That directory, for installs without Compose; both workers must see the same one. Default `data/media-out`. |
+| `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
@@ -893,14 +889,27 @@ has run, the metadata is **pending**.
     - it sees only the recordings (`attachments/meeting-media`), read-only, and no other file
       of the data directory;
     - a read-only root file system, no Linux capabilities, uid 10001, and CPU, memory and process
-      limits (`MEDIA_WORKER_CPUS`, `MEDIA_WORKER_MEMORY`); the worker process is not dumpable,
-      so ffprobe cannot read its environment.
+      limits (`MEDIA_WORKER_CPUS`, `MEDIA_WORKER_MEMORY`);
+    - the worker process is not dumpable, so ffprobe, though it runs as the same user, cannot
+      read its environment (the Valkey password) or memory through `/proc`. Where that cannot be
+      set, the worker does not start, and no tool runs;
+    - one task at a time in the worker process itself (`--pool=solo`), which is PID 1 of the
+      container: a taken-over ffprobe can neither kill nor stop it, and anything it leaves
+      behind, even outside its process group, is killed after the run.
 
     Each ffprobe run also gets its own limits: `FFPROBE_TIMEOUT_SECONDS` of wall time (then its
     process group is killed), CPU seconds, `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, local
     files only, only the demuxers of the allowed media types (no playlists or concat lists that
     would open other files), and a clean environment. Only fixed failure codes leave the worker,
-    never ffprobe's own messages.
+    never ffprobe's own messages, and the metadata it returns holds no free text: stream types,
+    containers, codec and profile names come from fixed lists, the version matches a short
+    pattern, and the rest are bounded numbers. The main worker refuses any other result.
+
+    **Remaining risk:** the worker sees every recording, read-only, not only the one it probes. A
+    worker taken over through a decoder bug could read other meetings' recordings, and its only way
+    out is the metadata of the recording it probes, which the readers of that meeting see. With no
+    free text, that leaves a few hundred bits per probe in the numbers (durations, bit rates, sizes),
+    one probe per upload. Giving the worker only the file it probes is a planned improvement.
 - **`MEDIA_VALKEY_PASSWORD`:** `make configure` generates it. The bundled Valkey creates the
   `specivo-media` user with it at every start; Compose stops with "MEDIA_VALKEY_PASSWORD is not
   set" until `.env` has one.
@@ -920,7 +929,7 @@ has run, the metadata is **pending**.
   database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and
   the metadata shows as **unavailable**.
 - **Without ffprobe** (not installed, or `FFPROBE_PATH` pointing nowhere): recordings still upload
-  and play as before; their metadata is **unavailable**.
+  and play as before; their metadata is **unavailable**, and nothing is discarded.
 - **Checking it:** the admin dashboard has a **Media metadata** card with the ffprobe version the
   media worker reported (it reports at start and every hour; the report expires after three
   hours), or a note when it found none or none has reported. `docker compose logs celery-media`
@@ -929,93 +938,44 @@ has run, the metadata is **pending**.
   pending.
 - **Retries:** an hourly job queues again the probes that were lost (a broker or worker that was
   down) and those that failed for a reason that may pass (a missing file, a timeout, no ffprobe),
-  six hours later, up to five attempts; then the recording shows `failed` with `gave_up`. A file
-  ffprobe cannot read is final. Recordings stored before the upgrade are probed by the same job.
+  six hours later, up to five attempts; then the recording shows `failed` with `gave_up`.
+  Recordings stored before the upgrade are probed by the same job.
 
-### Recording conversion (ffmpeg) {#recording-conversion}
+### Unreadable uploads are discarded {#rejected-recordings}
 
-By default, every uploaded recording, audio or video, is converted to an **audio-only copy**: Opus
-in Ogg, mono, 32 kb/s, with all metadata removed. Only that copy is played. A video keeps only its
-sound. The upload itself (the **original**) is deleted a set time after the conversion.
+When ffprobe reads an upload to its end and finds no recording with sound in it, Specivo deletes
+the file. The meeting shows `media_rejected` with the reason, and the transcript stays:
 
-Why: a recording is a file someone uploaded, and every reader's browser decodes it. A crafted file
-can target bugs in the browser's media decoder, and recordings often carry personal metadata
-(where they were made, the device, the owner's name). The copy is made by Specivo's own encoder
-from the decoded sound, so it carries neither.
+- `unreadable`: corrupt, cut off, or not a media file at all (a text file named `.mp3` that passed
+  the type check, say);
+- `no_media_streams`: a container with neither audio nor video;
+- `no_audio_stream`: a video without sound. Meetings are kept for what was said, and transcripts
+  need audio, so a silent video is not kept.
 
-- **States** (`media.conversion_status` in the meeting): `pending` and `converting` (shown as
-  processing: nothing plays yet), `ready` (the copy plays), `failed` (with `conversion_error`, for
-  example `no_audio_track` for a video without sound; nothing plays, the original is kept and not
-  deleted; anyone who may manage the meeting's recording can retry,
-  `POST /api/v1/projects/<key>/meetings/<n>/media/conversion/`, up to ten attempts in all, or delete
-  the recording) and `unavailable` (no media worker with ffmpeg has reported, or the recording was
-  stored before 0.18.0 outside `attachments/meeting-media/`; `conversion_error` says which). While
-  conversion is on, only converted copies ever play: nothing plays while a recording is pending,
-  converting, failed or unavailable, and administrators can still download the original.
-- **The original** is kept until its delay has passed, then deleted by an hourly job (audited as
-  `meeting_media_original_purged`); the copy stays. Until then, only instance administrators and
-  the project's administrators can download it (`media.original` in the meeting), as a download,
-  never played in the page. **Video is kept only until the original is purged. After that, only
-  the audio remains.** The delay is **Delete uploads after conversion (hours)** in
-  **Administration → Settings → Meeting recordings** (default 24), and a project can set its own,
-  `meeting_media_original_retention_hours` (`PATCH /api/v1/projects/<key>/`, project
-  administrators; `null` goes back to the instance default). `0` deletes the original right after
-  a successful conversion. A failed conversion never deletes anything. `meeting_media_retention_days`
-  still deletes the whole recording, copy included.
-- **Turning conversion off:** **Administration → Settings → Meeting recordings**, or
-  `PATCH /api/v1/admin/settings/meeting-media/` with `{"conversion": "off"}`. Instance
-  administrators only; every change is audited (`meeting_media_settings_changed`). With conversion
-  off, uploads are played as they are. What that means:
-    - a crafted file can target bugs in the browser's media decoder on the computer of anyone who
-      plays it;
-    - recordings can carry personal metadata, such as a location, a device or an owner's name, and
-      every reader can download it;
-    - the file headers Specivo sends (the type it read from the content at upload, `nosniff`, a
-      sandbox `Content-Security-Policy`, `Cross-Origin-Resource-Policy`, a download for anything
-      that is not an allowed media type) stop a file from running as a web page on this site, but
-      they do not protect the decoder.
-- **Switching:** off → on converts new uploads at once and, through an hourly job, the recordings
-  that have no copy yet (50 per hour, oldest first), then deletes their originals after the delay.
-  This includes recordings stored before 0.18.0; until their copy is made they do not play. On →
-  off stops converting and deleting: copies already made keep playing, recordings without a copy
-  play as uploaded, and originals already deleted do not come back.
-- **Isolated:** ffmpeg decodes the whole untrusted file, so it runs only in `celery-media`, with
-  everything listed under [Recording metadata](#recording-metadata). It reads the recording
-  read-only. ffmpeg itself gets no path to write: it writes to its standard output, which the
-  media task points at a file in the `media-out` volume, a size-limited tmpfs (`MEDIA_OUTPUT_SIZE`)
-  shared with `celery-worker`, one directory per task. The worker runs one task at a time in its
-  own process, PID 1 of the container (`--pool=solo`), which a taken-over tool can neither kill
-  nor stop; after every run it kills whatever the tool left behind, including processes that left
-  its process group, so a decoder taken over in one run cannot touch the next.
-  The media worker can neither change nor delete a stored recording. `celery-worker` then checks
-  the file before keeping it: it copies it (never follows a link), reads it as Ogg Opus with one
-  audio stream, ffmpeg's vendor string and no tag but the encoder's name, checks its duration
-  against the recording's as probed (never longer, at most 10 % shorter: a video's sound often
-  starts late) and its size against a bound for that duration. The task's directory is removed
-  whatever the outcome. Remaining risk: the audio packets themselves are not checked, so a
-  compromised media worker could still hand over crafted Opus audio; serving only re-encoded
-  audio still removes metadata and the video and container decoders from what browsers parse.
+The deletion is audited as `meeting_media_rejected`, with the meeting, the file's id and the reason
+only. Nothing else deletes an upload: without ffprobe or a media worker, after a timeout, when
+ffprobe was killed by a limit, or for any other failure, the file stays and plays, and failures
+that may pass are retried. Upload the file again (converted, if need be) to replace it.
 
-    Each ffmpeg run reads local files only, only the demuxers of the allowed types, decodes audio
-    only (a video stream is never decoded), keeps the first audio stream and drops video,
-    subtitles, data, chapters and all metadata. It runs under a wall-clock limit of 60 s plus a tenth
-    of the recording's length, at most `FFMPEG_TIMEOUT_SECONDS`, plus CPU, memory
-    (`MEDIA_TOOL_MEMORY_MB`) and file size limits; a run that fails or is killed leaves no file.
-- **Without ffmpeg**, or without a media worker: conversion shows as **unavailable** in the
-  settings card, on the admin dashboard and on each new recording (`conversion_error`
-  `ffmpeg_not_found` or `no_media_worker`). Those recordings do not play; administrators can
-  download the originals, and nothing is deleted. Once a media worker with ffmpeg reports, the
-  hourly job converts them. Installs that cannot run ffmpeg turn conversion off to play uploads as
-  they are (read what that means above).
-- **Retries:** like probes, conversions that were lost or failed for a reason that may pass (no
-  ffmpeg, a missing file or output, a full `media-out`, a run killed for memory) are queued again
-  by the hourly job six hours later, up to five attempts; then `failed` with `gave_up`. A timeout
-  is final: retry it by hand.
-- **Load and memory:** one conversion at a time per media worker. Converting the sound of a
-  one-hour recording takes well under a minute of one CPU on a current machine; the copy is about
-  15 MB per hour. Files in `media-out` count against the memory of the container that wrote them,
-  so keep `MEDIA_WORKER_MEMORY` at least `MEDIA_TOOL_MEMORY_MB` plus `MEDIA_OUTPUT_SIZE` plus
-  300 MB when you raise either.
+The verdict comes from the media worker. A media worker taken over through a decoder bug could
+mark the recordings it is given as unreadable, so they would be deleted; it is given only new
+uploads and the retries of failed probes.
+
+### Playing uploads as they are {#playing-uploads}
+
+Specivo plays a recording as it was uploaded. Its download is served with the content type sniffed
+at upload (only allowed media types play; anything else is a download), `nosniff`, a sandbox
+Content-Security-Policy and `Cross-Origin-Resource-Policy: same-origin`. What that means:
+
+- A crafted file can target bugs in the browser's media decoder on the computer of anyone who
+  plays it.
+- Recordings can carry personal metadata, such as a location, a device or an owner's name, and
+  every reader can download it.
+- Specivo's file headers stop a file from running as a web page on this site, but they do not
+  protect the decoder.
+
+Only let people you trust upload recordings to projects whose readers you cannot vouch for, or
+convert recordings before you upload them. Admin, Settings, **Meeting recordings** says the same.
 
 ## Live updates (WebSockets)
 

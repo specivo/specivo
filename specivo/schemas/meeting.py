@@ -300,15 +300,13 @@ class MediaWarningOut(BaseModel):
     media_duration_ms: int
 
 
-ConversionStatus = Literal["pending", "converting", "ready", "failed", "unavailable"]
+class MeetingMediaOut(BaseModel):
+    """A meeting's audio or video file; played from ``url`` (the attachment download, with HTTP range requests).
 
-
-class MeetingMediaOriginalOut(BaseModel):
-    """The uploaded file while it is kept besides (or before) its audio copy.
-
-    Shown to instance administrators and the project's administrators only,
-    and served as a download, never played: the upload may carry exploits for
-    media decoders and personal metadata (location, device, owner).
+    Its technical metadata is read with ffprobe after each upload, in the
+    background: ``probe_status`` is ``pending`` until then, ``unavailable``
+    where ffprobe is not installed, and ``failed`` (with ``probe_error``) for
+    a file it could not read.
     """
 
     attachment_id: int
@@ -316,45 +314,7 @@ class MeetingMediaOriginalOut(BaseModel):
     filename: str
     content_type: str
     filesize: int
-    purge_at: datetime | None = Field(
-        default=None,
-        description="When it is deleted (its conversion plus the project's delay); null until converted",
-    )
-
-
-class MeetingMediaOut(BaseModel):
-    """A meeting's recording; played from ``url`` (the attachment download, with HTTP range requests).
-
-    While conversion is on (the default), every upload is converted to an
-    audio-only Opus copy, and only that copy is played: ``url`` is null while
-    ``conversion_status`` is ``pending`` or ``converting`` ("processing"), and
-    after a ``failed`` conversion, and while no converter is there
-    (``unavailable``, with the reason in ``conversion_error``). Only while an
-    administrator has turned conversion off is the upload itself played. The upload is deleted a set time after its
-    conversion (``original``, ``original_purged_at``); video recordings keep
-    only their sound then.
-
-    Its technical metadata, read with ffprobe after each upload, describes the
-    upload: ``probe_status`` is ``pending`` until then, ``unavailable`` where
-    ffprobe is not installed, and ``failed`` (with ``probe_error``) for a file
-    it could not read.
-    """
-
-    attachment_id: int | None = Field(default=None, description="The file played; null while there is none yet")
-    url: str | None = Field(default=None, description="Where the file played is served; null while processing")
-    filename: str = Field(description="The name of the file played, else of the upload")
-    content_type: str | None = None
-    filesize: int | None = None
     uploaded_at: datetime
-    conversion_status: ConversionStatus | None = Field(
-        default=None, description="pending, converting, ready, failed or unavailable; null when not converted"
-    )
-    conversion_error: str | None = Field(default=None, description="Why the conversion failed or is unavailable")
-    converted_at: datetime | None = None
-    original: MeetingMediaOriginalOut | None = Field(
-        default=None, description="The upload, for administrators, while it is kept and not the file played"
-    )
-    original_purged_at: datetime | None = Field(default=None, description="When the upload was deleted")
     probe_status: ProbeStatus | None = Field(default=None, description="pending, ok, failed or unavailable")
     probe_error: str | None = Field(default=None, description="Why the probe failed or is unavailable")
     duration_ms: int | None = Field(default=None, description="The recording's duration, as read from the file")
@@ -400,7 +360,18 @@ class MeetingOut(BaseModel):
     media_deleted_at: datetime | None = Field(
         default=None, description="When the recording file was last deleted (by hand or by retention); text stays"
     )
-    media_deleted_by: ParticipantUserOut | None = Field(default=None, description="Who deleted it; empty for retention")
+    media_deleted_by: ParticipantUserOut | None = Field(
+        default=None, description="Who deleted it; empty for retention and for a rejected upload"
+    )
+    media_rejected: bool = Field(
+        default=False,
+        description="The last upload was discarded because ffprobe could not read it as a recording with sound",
+    )
+    media_rejected_reason: Literal["unreadable", "no_media_streams", "no_audio_stream"] | None = Field(
+        default=None,
+        description="unreadable (corrupt, cut off or not a media file), no_media_streams, or no_audio_stream "
+        "(a video without sound)",
+    )
     participants: list[ParticipantOut]
     links: list[MeetingLinkOut] | None = None
     lock_version: int
@@ -418,31 +389,3 @@ class MeetingListResponse(PaginatedResponse[MeetingOut]):
             "an administrator sees the project's total"
         ),
     )
-
-
-class MeetingMediaSettingsOut(BaseModel):
-    """The instance's meeting media conversion settings, and whether conversion actually runs."""
-
-    conversion: Literal["audio", "off"] = Field(
-        description="audio: every recording is converted to an audio-only Opus copy, and only that is played; "
-        "off: uploads are played as they are"
-    )
-    original_retention_hours: int = Field(
-        description="Default hours after conversion that an upload is deleted (projects may override); 0: at once"
-    )
-    status: Literal["converting", "unavailable", "off"] = Field(
-        description="converting: a media worker with ffmpeg reported; unavailable: none did (new recordings "
-        "do not play until one does); off: conversion is turned off"
-    )
-    unavailable_reason: Literal["no_media_worker", "ffmpeg_not_found"] | None = None
-    ffmpeg_version: str | None = None
-    reported_at: datetime | None = Field(default=None, description="When the media worker last reported")
-
-
-class MeetingMediaSettingsUpdate(BaseModel):
-    """A change of the conversion settings; fields left out stay as they are."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    conversion: Literal["audio", "off"] | None = None
-    original_retention_hours: int | None = Field(default=None, ge=0, le=87_600)
