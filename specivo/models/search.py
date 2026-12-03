@@ -107,7 +107,10 @@ class SearchChunk(Base, TimestampMixin):
 
     __tablename__ = "search_chunks"
 
-    __table_args__ = (UniqueConstraint("source_id", "chunk_index", name="uq_search_chunk"),)
+    __table_args__ = (
+        UniqueConstraint("source_id", "chunk_index", name="uq_search_chunk"),
+        Index("ix_search_chunks_fts", "search_vector", postgresql_using="gin"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source_id: Mapped[int] = mapped_column(

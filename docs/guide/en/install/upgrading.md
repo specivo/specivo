@@ -192,6 +192,12 @@ to do anything: it runs on its own when the `api` container starts.
 
 Entries of relations deleted since can't be told apart from correct ones and keep the turned type.
 
+### Schema clean-up
+
+Migration `0108` brings the database in line with the models: two API key columns become `BIGINT`,
+`external_systems.is_active` becomes `NOT NULL`, and three unused indexes are dropped. It runs on
+its own; you don't need to do anything.
+
 ## Upgrading to 0.17.0
 
 ### The bundled database is now PostgreSQL 19

@@ -58,7 +58,10 @@ class WikiPage(Base, TimestampMixin, LockVersionMixin):
         ForeignKey("wiki_pages.id", ondelete="SET NULL"), nullable=True, index=True
     )
     protected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    # Indexed for the trash purge, which looks for old deleted pages across all wikis.
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None, index=True
+    )
     deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     # Relationships

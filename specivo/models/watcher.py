@@ -22,10 +22,6 @@ class Watcher(Base, TimestampMixin):
     Separate ``issue_id`` / ``wiki_page_id`` FK columns replace a polymorphic
     ``watchable_type`` + ``watchable_id`` pattern.  A CHECK constraint enforces
     exactly one is non-null, giving real CASCADE delete semantics.
-
-    ``wiki_page_id`` FK is deferred to Phase 3 when the wiki_pages table exists.
-    The column is present now (nullable) so the CHECK constraint doesn't need to
-    change later.
     """
 
     __tablename__ = "watchers"
@@ -47,10 +43,10 @@ class Watcher(Base, TimestampMixin):
         nullable=True,
     )
 
-    # wiki_page_id FK added Phase 3
     wiki_page_id: Mapped[int | None] = mapped_column(
-        Integer,
+        ForeignKey("wiki_pages.id", ondelete="CASCADE", name="fk_watchers_wiki_page_id"),
         nullable=True,
+        index=True,
     )
 
     user_id: Mapped[int] = mapped_column(

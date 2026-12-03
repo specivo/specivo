@@ -40,7 +40,6 @@ class Attachment(Base, TimestampMixin):
         # Composite index for "list attachments for entity X" queries
         Index("ix_attachments_container", "container_type", "container_id"),
         Index("ix_attachments_author_id", "author_id"),
-        # GIN index on metadata JSONB column created by migration 0002
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
