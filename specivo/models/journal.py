@@ -82,12 +82,10 @@ class Journal(Base, TimestampMixin):
         nullable=True,
         index=True,
     )
-    # wiki_page_id FK is deferred to Phase 3 when the wiki_pages table exists.
-    # The column is present now (nullable) so migrations don't need to change
-    # the CHECK constraint later.
     wiki_page_id: Mapped[int | None] = mapped_column(
-        Integer,
+        ForeignKey("wiki_pages.id", ondelete="CASCADE", name="fk_journals_wiki_page_id"),
         nullable=True,
+        index=True,
     )
 
     # Denormalized project_id — set by JournalService, never updated after creation.

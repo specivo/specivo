@@ -35,6 +35,7 @@ from specivo.models.link_suggestion import EntitySuggestion, EntityVector
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.member import Member, MemberRole
+from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.notification import Notification, NotificationPreference
 from specivo.models.passage import MeetingSpeaker, Passage, PassageRevision
@@ -130,6 +131,7 @@ __all__ = [
     "Reaction",
     "RecurrenceException",
     "RecurringPattern",
+    "MetadataPreset",
     "MetadataSchema",
     "Notification",
     "NotificationPreference",

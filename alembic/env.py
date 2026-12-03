@@ -3,6 +3,7 @@
 import asyncio
 from logging.config import fileConfig
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
@@ -15,12 +16,48 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-#: Tables that only migrations use, with no model: autogenerate must not drop them.
-_MIGRATION_ONLY_TABLES = frozenset({"relation_history_fix_0107"})
+#: Objects that only migrations manage, with no model: autogenerate must neither drop them
+#: nor report them. Keyed by object type; columns are ``table.column``.
+_MIGRATION_ONLY: dict[str, frozenset[str]] = {
+    # Rows a data migration changed, kept for its downgrade.
+    "table": frozenset({"relation_history_fix_0107"}),
+    # Full-text vectors filled by triggers (see the FTS migrations) and read only by
+    # raw SQL in the search services: mapping them would load them with every issue
+    # and wiki page.
+    "column": frozenset({"issues.search_vector", "wiki_contents.search_vector"}),
+    "index": frozenset(
+        {
+            "ix_issues_search_gin",
+            "ix_wiki_contents_search_gin",
+            # Partial expression index over a cast of the embedding, per dimension.
+            "ix_chunk_embeddings_hnsw_384",
+        }
+    ),
+}
+
+#: Partitions of a partitioned table (``security_audit_logs_2026_03``, ``..._default``).
+#: The partition task creates and drops them at run time; the model maps only the parent.
+_PARTITIONS_SQL = text(
+    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE c.relispartition AND c.relkind IN ('r', 'p') AND n.nspname = current_schema()"
+)
 
 
-def _include_object(_obj, name, type_, reflected, compare_to) -> bool:
-    return not (type_ == "table" and reflected and compare_to is None and name in _MIGRATION_ONLY_TABLES)
+def _include_object(obj, name, type_, reflected, compare_to) -> bool:
+    if not (reflected and compare_to is None):
+        return True
+    if type_ == "column":
+        name = f"{obj.table.name}.{name}"
+    return name not in _MIGRATION_ONLY.get(type_, frozenset())
+
+
+def _name_filter(partitions: frozenset[str]):
+    """Skip partition tables before reflection, so neither they nor their indexes are compared."""
+
+    def include_name(name, type_, _parent_names) -> bool:
+        return not (type_ == "table" and name in partitions)
+
+    return include_name
 
 
 def _sync_url(url: str) -> str:
@@ -48,9 +85,14 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection) -> None:
+    partitions = frozenset(connection.scalars(_PARTITIONS_SQL))
+    # End the transaction the query opened: Alembic must open its own, or it would
+    # run the migrations inside this one and never commit them.
+    connection.commit()
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
+        include_name=_name_filter(partitions),
         include_object=_include_object,
         # Include schema comparison for new column types/constraints
         compare_type=True,

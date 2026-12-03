@@ -26,6 +26,9 @@ class SecurityAuditLog(Base):
         # BRIN index for time-ordered append-only data (same pattern as journals)
         Index("idx_security_audit_created_at_brin", "created_at", postgresql_using="brin"),
         # Standard B-tree indexes for common query patterns
+        Index("ix_security_audit_event_type", "event_type"),
+        Index("ix_security_audit_user_id", "user_id"),
+        Index("ix_security_audit_project_id", "project_id"),
         Index("ix_security_audit_resource", "resource_type", "resource_id"),
         # Composite indexes for admin listing: WHERE event_type = X ORDER BY created_at DESC
         Index("ix_security_audit_event_type_created", "event_type", "created_at"),
@@ -36,18 +39,16 @@ class SecurityAuditLog(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    event_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
     user_id: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        index=True,
     )
     resource_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     resource_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     project_id: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        index=True,
     )
     permission: Mapped[str | None] = mapped_column(String(50), nullable=True)
     # The agent session of an MCP tool call. Not a foreign key: audit rows outlive sessions.

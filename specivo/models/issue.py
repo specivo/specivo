@@ -78,6 +78,7 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         Index("ix_issues_category_id", "category_id"),
         Index("ix_issues_sprint_id", "sprint_id"),
         Index("ix_issues_updated_at", "updated_at"),
+        Index("ix_issues_project_created", "project_id", "created_at"),
         # GIN index on metadata JSONB for key/value queries
         Index("ix_issues_metadata_gin", "issue_metadata", postgresql_using="gin"),
         Index("ix_issues_recurring_pattern_id", "recurring_pattern_id"),
