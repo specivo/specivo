@@ -18,6 +18,13 @@ to be able to open the meeting. The body is read only after those checks.
 Speakers: ``GET /{n}/speakers/`` needs only to open the meeting;
 ``PATCH /{n}/speakers/{id}/`` maps a label and needs ``manage_meetings``
 (``specivo.services.speaker_service``).
+
+Review: ``PATCH /{n}/passages/{number}/`` (text, speaker; ``lock_version``),
+``POST .../split/``, ``POST .../merge/``, ``DELETE /{n}/passages/{number}/``,
+``POST|DELETE /{n}/verify/`` need ``manage_meetings``; verify needs a signed-in
+session (403 ``api_key_not_allowed`` for any API key). ``GET /{n}/revisions/``
+(``passage`` narrows to one number) needs only to open the meeting
+(``specivo.services.transcript_review``, ``passage_revisions``).
 """
 
 from __future__ import annotations
@@ -54,13 +61,23 @@ from specivo.schemas.transcript import (
     TranscriptOptions,
     TranscriptPreviewOut,
 )
+from specivo.schemas.transcript_review import (
+    PassageEditIn,
+    PassageMergeIn,
+    PassageRevisionOut,
+    PassageSplitIn,
+    TranscriptChangeOut,
+    TranscriptVerificationOut,
+)
 from specivo.services import transcript_access
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_service import MeetingFilters, MeetingService
+from specivo.services.passage_revisions import RevisionReader
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
 from specivo.services.speaker_service import SpeakerService
+from specivo.services.transcript_review import TranscriptReviewService
 from specivo.services.transcript_service import PassageFilters, TranscriptService, release_connection
 
 router = APIRouter(tags=["meetings"])
@@ -69,6 +86,8 @@ _meetings = MeetingService()
 _links = MeetingLinkService()
 _transcripts = TranscriptService()
 _speakers = SpeakerService()
+_review = TranscriptReviewService()
+_revisions = RevisionReader()
 
 _BASE = "/projects/{project_key}/meetings"
 
@@ -374,3 +393,116 @@ async def map_speaker(
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     await _speakers.map(db, meeting, speaker_id, data, current_user)
     return await _speakers.get_for_reader(db, meeting, speaker_id, current_user)
+
+
+# ---------------------------------------------------------------------------
+# Review: edit, split, merge, delete, verify, history
+# ---------------------------------------------------------------------------
+
+
+@router.patch(f"{_BASE}/{{number}}/passages/{{passage_number}}/", response_model=TranscriptChangeOut)
+async def edit_passage(
+    project_key: str,
+    number: int,
+    passage_number: int,
+    data: PassageEditIn,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TranscriptChangeOut:
+    """Change a passage's text and/or speaker; 409 ``conflict_lock_version`` when it changed since it was read."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.edit(db, meeting, passage_number, data, current_user)
+
+
+@router.post(f"{_BASE}/{{number}}/passages/{{passage_number}}/split/", response_model=TranscriptChangeOut)
+async def split_passage(
+    project_key: str,
+    number: int,
+    passage_number: int,
+    data: PassageSplitIn,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TranscriptChangeOut:
+    """Split a passage at a code point offset; the second part gets a new number. 422 ``bad_split_point``."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.split(db, meeting, passage_number, data, current_user)
+
+
+@router.post(f"{_BASE}/{{number}}/passages/{{passage_number}}/merge/", response_model=TranscriptChangeOut)
+async def merge_passage(
+    project_key: str,
+    number: int,
+    passage_number: int,
+    request: Request,
+    data: PassageMergeIn | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TranscriptChangeOut:
+    """Merge a passage with the next one; 422 ``different_speakers`` unless ``force``."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.merge(db, meeting, passage_number, data or PassageMergeIn(), current_user)
+
+
+@router.delete(f"{_BASE}/{{number}}/passages/{{passage_number}}/", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_passage(
+    project_key: str,
+    number: int,
+    passage_number: int,
+    request: Request,
+    lock_version: int | None = Query(None, description="When given, 409 if the passage changed since"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Delete a passage; 409 ``passage_has_links`` while it is linked."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    await _review.delete(db, meeting, passage_number, current_user, lock_version)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(f"{_BASE}/{{number}}/verify/", response_model=TranscriptVerificationOut)
+async def verify_transcript(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TranscriptVerificationOut:
+    """Mark the transcript verified. A person's act: any API key gets 403 ``api_key_not_allowed``."""
+    # The service refuses any API key (403 api_key_not_allowed) after this check, so an agent's probe of a
+    # meeting hidden by its person is audited as on the other writes.
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.verify(db, meeting, current_user)
+
+
+@router.delete(f"{_BASE}/{{number}}/verify/", response_model=TranscriptVerificationOut)
+async def unverify_transcript(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TranscriptVerificationOut:
+    """Take the verified mark back; the transcript is ``imported`` again."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.unverify(db, meeting, current_user)
+
+
+@router.get(f"{_BASE}/{{number}}/revisions/", response_model=PaginatedResponse[PassageRevisionOut])
+async def list_revisions(
+    project_key: str,
+    number: int,
+    request: Request,
+    passage: int | None = Query(None, gt=0, description="Only the changes that involved this passage number"),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PaginatedResponse[PassageRevisionOut]:
+    """The transcript's history, oldest first: who changed what, through which key and on whose behalf."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
+    items, total = await _revisions.list_for_reader(
+        db, meeting, current_user, passage=passage, offset=offset, limit=limit
+    )
+    return PaginatedResponse[PassageRevisionOut](total_count=total, offset=offset, limit=limit, items=items)

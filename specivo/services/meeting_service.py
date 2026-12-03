@@ -217,7 +217,7 @@ class MeetingService:
         self, session: AsyncSession, project: Project, meetings: list[Meeting], reader: User
     ) -> list[MeetingOut]:
         """The response of *meetings* as *reader* sees them (participants named per the reader's user listing)."""
-        authors = {m.author_id for m in meetings if m.author_id is not None}
+        authors = {uid for m in meetings for uid in (m.author_id, m.verified_by_id) if uid is not None}
         participants, people = await meeting_participants.participants_out(
             session, reader, [m.id for m in meetings], authors
         )
@@ -234,6 +234,8 @@ class MeetingService:
                 location=m.location,
                 status=cast("MeetingStatus", m.status),
                 transcript_status=cast("TranscriptStatus", m.transcript_status),
+                verified_by=people.get(m.verified_by_id) if m.verified_by_id is not None else None,
+                verified_at=m.verified_at,
                 transcript_warning_counts=m.transcript_warning_counts,
                 visibility=cast("MeetingVisibility", m.visibility),
                 agenda=m.agenda,

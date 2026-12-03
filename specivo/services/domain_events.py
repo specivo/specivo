@@ -440,12 +440,25 @@ async def speakers_mapped(session: AsyncSession, meeting: Meeting, actor: User |
 
     Ids and the field name only: no label or name goes into the event.
     """
+    await _announce_quietly(session, meeting, actor, ["speakers"])
+
+
+async def transcript_reviewed(session: AsyncSession, meeting: Meeting, actor: User | None, fields: list[str]) -> None:
+    """``meeting.updated`` after a transcript edit or verify (*fields*: ``transcript``, ``transcript_status``).
+
+    To the readers only, no notification row: reviewing is not news to the
+    participants. Ids and field names only, never passage text.
+    """
+    await _announce_quietly(session, meeting, actor, fields)
+
+
+async def _announce_quietly(session: AsyncSession, meeting: Meeting, actor: User | None, fields: list[str]) -> None:
     if is_suppressed(session):
         return
     from specivo.services.meeting_visibility import reader_ids
 
     _publish_meeting(
-        session, MessageType.MEETING_UPDATED, meeting, actor, await reader_ids(session, meeting), changed=["speakers"]
+        session, MessageType.MEETING_UPDATED, meeting, actor, await reader_ids(session, meeting), changed=fields
     )
 
 

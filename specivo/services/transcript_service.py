@@ -48,7 +48,8 @@ Import
     keeps its row and its mapping. The labels nobody has mapped are then
     matched automatically (``SpeakerService.auto_match``). A replace removes the speakers no passage
     uses any more (also when it replaced no passage). The meeting becomes ``held`` with ``transcript_status``
-    ``imported`` (a verified transcript is unverified), its warning counts
+    ``imported`` (a verified transcript is unverified, with an ``unverify`` row
+    and audit event after the import row), its warning counts
     are stored (a replace resets them, an append adds to them), one
     ``passage_revisions`` row of action ``import`` records who imported, and
     on whose behalf, and an audit event ``meeting_transcript_imported`` is
@@ -88,11 +89,12 @@ from specivo.core.i18n import gettext as _
 from specivo.models.meeting import (
     STATUS_HELD,
     TRANSCRIPT_IMPORTED,
+    TRANSCRIPT_VERIFIED,
     VISIBILITY_PARTICIPANTS,
     ExternalParticipant,
     Meeting,
 )
-from specivo.models.passage import ACTION_IMPORT, MeetingSpeaker, Passage, PassageRevision, normalize_label
+from specivo.models.passage import ACTION_IMPORT, MeetingSpeaker, Passage, normalize_label
 from specivo.models.user import User
 from specivo.schemas.transcript import (
     ImportMode,
@@ -103,7 +105,7 @@ from specivo.schemas.transcript import (
     TranscriptImportOut,
     TranscriptPreviewOut,
 )
-from specivo.services import acting_principal, domain_events, transcript_access, transcript_parsing
+from specivo.services import domain_events, passage_revisions, transcript_access, transcript_parsing
 from specivo.services.external_participant_service import ExternalParticipantService
 from specivo.services.meeting_access import lock_meeting, person_sees
 from specivo.services.meeting_service import principal_details
@@ -158,11 +160,12 @@ class TranscriptUpload:
 
 @dataclass(frozen=True, slots=True)
 class PassageFilters:
-    """Filters of the passage list: a speaker label, a starting passage, words in the text."""
+    """Filters of the passage list: a speaker label, a starting passage, words in the text, given numbers."""
 
     speaker: str | None = None
     from_number: int | None = None
     q: str | None = None
+    numbers: tuple[int, ...] | None = None
 
 
 async def release_connection(session: AsyncSession) -> None:
@@ -308,9 +311,14 @@ class TranscriptService:
         async with session.begin_nested():
             replaced = await self._clear(session, meeting, upload)
             await self._check_room(session, meeting, upload, len(result.passages))
+            verified = meeting.transcript_status == TRANSCRIPT_VERIFIED
             first_number = await self._store(session, meeting, result, upload)
             auto_mapped = await _speakers.auto_match(session, meeting, actor)
             await self._record(session, meeting, actor, result, upload, replaced, first_number)
+            if verified:
+                await passage_revisions.set_unverified(
+                    session, meeting, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
+                )
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, meeting, actor, result, upload, replaced, auto_mapped)
         await domain_events.transcript_imported(session, meeting, actor)
@@ -428,23 +436,17 @@ class TranscriptService:
         first_number: int,
     ) -> None:
         """The ``passage_revisions`` row of the import, with the acting principal."""
-        principal = acting_principal.principal_for(actor.id)
-        session.add(
-            PassageRevision(
-                meeting_id=meeting.id,
-                action=ACTION_IMPORT,
-                details={
-                    **_import_details(result, upload, replaced),
-                    "first_number": first_number,
-                    "last_number": first_number + len(result.passages) - 1,
-                    "warning_counts": dict(result.warning_counts),
-                },
-                user_id=actor.id,
-                api_key_id=principal.api_key_id if principal else None,
-                agent_session_id=principal.agent_session_id if principal else None,
-                on_behalf_of_id=principal.on_behalf_of_id if principal else None,
-                autonomous=principal.autonomous if principal else False,
-            )
+        passage_revisions.record(
+            session,
+            meeting,
+            actor,
+            ACTION_IMPORT,
+            details={
+                **_import_details(result, upload, replaced),
+                "first_number": first_number,
+                "last_number": first_number + len(result.passages) - 1,
+                "warning_counts": dict(result.warning_counts),
+            },
         )
         await session.flush()
 
@@ -531,6 +533,8 @@ class TranscriptService:
             .outerjoin(ExternalParticipant, ExternalParticipant.id == MeetingSpeaker.external_participant_id)
             .where(Passage.meeting_id == meeting.id)
         )
+        if filters.numbers is not None:
+            stmt = stmt.where(Passage.number.in_(filters.numbers))
         if filters.speaker is not None:
             stmt = stmt.where(MeetingSpeaker.label == filters.speaker)
         if filters.q:
