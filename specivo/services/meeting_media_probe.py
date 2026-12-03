@@ -146,7 +146,20 @@ async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, now:
         .where(_holds(meeting_id, attachment_id))
     )
     prefix = f"{MEETING_MEDIA_SUBDIR}/"
-    if disk_filename is None or not disk_filename.startswith(prefix):
+    if disk_filename is None:
+        return None
+    if not disk_filename.startswith(prefix):
+        # Stored before recordings had their own directory: the media worker cannot see it. Final.
+        await session.execute(
+            update(Meeting)
+            .where(_holds(meeting_id, attachment_id), Meeting.media_probe_status.is_not(None))
+            .values(
+                media_probe_status="failed",
+                media_playable="unknown",
+                media_probe={"error": "outside_media_dir", "attempts": 0, "at": now.isoformat()},
+            )
+            .execution_options(synchronize_session=False)
+        )
         return None
     await session.execute(
         update(Meeting)
