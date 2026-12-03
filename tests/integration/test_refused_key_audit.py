@@ -106,10 +106,16 @@ def _bearer(raw: str) -> dict[str, str]:
 
 async def _counted(key: str) -> str | None:
     """The count of left-out events waiting under the throttle *key*."""
-    return await (await get_redis()).get(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}")
+    value = await (await get_redis()).get(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}")
+    return None if value is None else str(value)
 
 
 _ALLOWLIST = {"ip_allowlist": ["203.0.113.0/24"]}
+
+
+def _error(code: str, message: str) -> dict[str, Any]:
+    """One entry of an error response's ``errors``: no key id anywhere."""
+    return {"code": code, "message": message, "field": None, "details": None}
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +131,7 @@ async def test_a_key_used_from_a_forbidden_address_is_named(client: AsyncClient,
         for _ in range(3):
             response = await http.get("/api/v1/my/api-keys/", headers=_bearer(raw))
             assert response.status_code == 403
-    assert str(key_id) not in response.text
+    assert response.json()["errors"] == [_error("api_key_ip_forbidden", "Client IP not allowed by key allowlist")]
     async with _from(app, "203.0.113.9") as allowed:
         assert (await allowed.get("/api/v1/my/api-keys/", headers=_bearer(raw))).status_code == 200
 
@@ -145,10 +151,35 @@ async def test_an_inactive_or_expired_key_is_named(client: AsyncClient, db_sessi
     async with _from(app, ip) as http:
         response = await http.get("/api/v1/my/api-keys/", headers=_bearer(raw))
     assert response.status_code == 401
-    assert str(key_id) not in response.text
+    message = "API key is inactive" if reason == "api_key_inactive" else "API key has expired"
+    assert response.json()["errors"] == [_error(reason, message)]
 
     [row] = await _rows(db_session, ip)
     assert row.details == {"reason": reason, "api_key_id": key_id}
+
+
+async def test_a_deactivated_accounts_key_is_answered_like_an_unknown_one_and_named_in_the_log(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ip = "198.51.100.167"
+    app = client._transport.app  # type: ignore[attr-defined]
+    [(raw, key_id)] = await _make_keys(db_session, "refkey_gone", {})
+    await db_session.execute(
+        update(User)
+        .where(User.id == select(ApiKey.user_id).where(ApiKey.id == key_id).scalar_subquery())
+        .values(status="deactivated")
+    )
+    async with _from(app, ip) as http:
+        refused = await http.get("/api/v1/my/api-keys/", headers=_bearer(raw))
+        unknown = await http.get("/api/v1/my/api-keys/", headers=_bearer("spv_" + "x" * 40))
+    # The caller cannot tell the two apart.
+    assert (refused.status_code, refused.json()) == (unknown.status_code, unknown.json())
+
+    rows = await _rows(db_session, ip)
+    assert sorted((r.details for r in rows), key=len) == [
+        {"reason": "api_key_invalid"},
+        {"reason": "api_key_invalid", "api_key_id": key_id},
+    ]
 
 
 async def test_an_unknown_key_gets_no_key_id(client: AsyncClient, db_session: AsyncSession) -> None:
@@ -288,6 +319,26 @@ async def test_streamable_http_checks_a_keys_allowlist_against_the_calls_address
     [row] = await _rows(db_engine, forbidden)
     assert row.details == {"reason": "api_key_ip_forbidden", "source": "mcp", "api_key_id": key_id}
     assert row.request_id == "refkey-outside"
+
+
+@pytest.mark.serial
+async def test_streamable_http_a_session_opened_from_a_forbidden_address_is_refused_and_names_the_key(
+    db_engine: AsyncEngine,
+) -> None:
+    forbidden = "198.51.100.182"
+    async with _committed_keys(db_engine, "refkey_open_ipf", _ALLOWLIST) as [(raw, key_id)], _mcp_app(db_engine) as app:
+        async with _from(app, forbidden) as outside:
+            opened = await outside.post(
+                "/mcp/",
+                headers={"Authorization": f"Bearer {raw}", "Accept": _ACCEPT, "X-Request-ID": "refkey-open-refused"},
+                json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": INIT_PARAMS},
+            )
+            assert opened.status_code == 401
+            assert str(key_id) not in opened.text
+
+    [row] = await _rows(db_engine, forbidden)
+    assert row.details == {"reason": "api_key_ip_forbidden", "source": "mcp", "api_key_id": key_id}
+    assert row.request_id == "refkey-open-refused"
 
 
 def _sse_scope(method: str, path: str, query: bytes, *, raw: str, ip: str, request_id: str) -> dict[str, Any]:

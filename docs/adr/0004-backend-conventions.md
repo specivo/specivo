@@ -1044,12 +1044,14 @@ logged and never fails the request. An endpoint that audits itself once per batc
   so while the database is down a repeat does not wait for it again. Clients behind one address (a NAT, a
   /64, or `-` when no peer address is known) share a key. MCP refusals (a malformed token, or a key refused when a session
   opens or a tool runs) are throttled apart with `source: mcp` (`auth_failure:<address>:mcp:<reason>`), refused
-  realtime tickets with `source: realtime`. A refusal of a key that exists (`api_key_inactive`, `api_key_expired`,
-  `api_key_ip_forbidden`: `ApiKeyRefusedError`) names it: `details.api_key_id`, and the key id ends the throttle
-  key (`auth_failure:<address>:[mcp:]<reason>:<key id>`), so two keys refused from one address count apart. An
-  unknown key or a bad token never gets an id, so a sender cannot add keys by choosing values; the keys of one
-  address stay bounded by the number of real keys (times three reasons), and past the per-address cap they go to
-  the overflow count like any other. An MCP tool call runs in the context of the HTTP request that carried it
+  realtime tickets with `source: realtime`. A refusal of a key that exists (`ApiKeyRefusedError`: inactive,
+  expired, IP forbidden, an account that may not use keys or SSO-only with keys off) names it: `details.api_key_id`,
+  and the key id ends the throttle key (`auth_failure:<address>:[mcp:]<reason>:<key id>`), so two keys refused
+  from one address count apart. A deactivated or system account's key is still answered as `api_key_invalid`,
+  the reason an unknown key gets; only its audit row names it. An unknown key or a bad token never gets an id,
+  so a sender cannot add keys by choosing values; the keys of one address stay bounded by the number of real
+  keys (times the reasons, times two sources), and past the per-address cap they go to the overflow count like
+  any other. An MCP tool call runs in the context of the HTTP request that carried it
   (both transports hand each message over with its sender's context), so a key refused when a tool runs is
   recorded with that request's address, request id and user agent, and the key's IP allowlist is checked against
   that address. In a request the row is held and written after the response;

@@ -52,7 +52,9 @@ def _generate_raw_key() -> str:
 
 
 class ApiKeyRefusedError(AppError):
-    """A key that exists was refused (inactive, expired, or used from an address its allowlist forbids).
+    """A key that exists was refused: inactive, expired, used from an address its allowlist forbids, or
+    held by an account that may not use keys (deactivated or system: answered as ``api_key_invalid``;
+    signing in only through SSO while keys are off for it).
 
     Carries the key's id for the audit row (``details["api_key_id"]``) and
     its throttle key; the response never shows it. An unknown key is a plain
@@ -257,11 +259,16 @@ class ApiKeyService:
 
         _check_ip_allowlist(key, client_ip)
 
-        # Locked accounts keep their keys; deactivated and system accounts are refused.
-        require_api_key_account(user)
-
-        if await sso_api_keys_refused(session, user):
-            raise sso_api_keys_refused_error()
+        try:
+            # Locked accounts keep their keys; deactivated and system accounts are refused.
+            require_api_key_account(user)
+            if await sso_api_keys_refused(session, user):
+                raise sso_api_keys_refused_error()
+        except AppError as exc:
+            # The same answer, naming the key for the audit row only.
+            raise ApiKeyRefusedError(
+                code=exc.code, message=exc.message, status_code=exc.status_code, api_key_id=key.id
+            ) from None
 
         # Debounced last_used_at update: skip if updated within the last 60s
         now = utcnow()

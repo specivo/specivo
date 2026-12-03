@@ -599,7 +599,7 @@ async def authenticate_request(
         # here so that "get_current_user never returns a system principal"
         # does not quietly depend on that staying true.
         if user.is_system_principal:
-            await _log_auth_failure(db, "api_key_invalid", request)
+            await _log_auth_failure(db, "api_key_invalid", request, api_key.id)
             raise AppError(code="api_key_invalid", message="Invalid API key", status_code=401)
 
         # A project-limited key reaches only its projects for the rest of the
