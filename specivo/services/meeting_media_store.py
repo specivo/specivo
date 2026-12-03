@@ -36,7 +36,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -306,10 +306,15 @@ async def purge_original(session: AsyncSession, meeting: Meeting, now: datetime)
     if meeting.media_audio_attachment_id is None or meeting.media_attachment_id is None:
         return False
     upload = meeting.media_attachment_id
-    meeting.media_attachment_id = None
-    meeting.media_original_purged_at = now
-    await session.flush()
+    # One UPDATE, not the ORM: a background purge must not move the meeting's lock_version.
+    await session.execute(
+        update(Meeting)
+        .where(Meeting.id == meeting.id)
+        .values(media_attachment_id=None, media_original_purged_at=now)
+        .execution_options(synchronize_session=False)
+    )
     await _delete_attachment(session, upload, None)
+    await session.refresh(meeting)
     return True
 
 

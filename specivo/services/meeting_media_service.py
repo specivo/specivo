@@ -47,12 +47,17 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import Integer, case, func, or_, select
+from sqlalchemy import Integer, Numeric, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import MEETING_MEDIA_ORIGINAL_HOURS_SETTING, MEETING_MEDIA_RETENTION_SETTING
+from specivo.core.constants import (
+    MEETING_MEDIA_ORIGINAL_HOURS_MAX,
+    MEETING_MEDIA_ORIGINAL_HOURS_SETTING,
+    MEETING_MEDIA_RETENTION_SETTING,
+)
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
+from specivo.core.utils import utcnow
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -105,6 +110,29 @@ async def media_stored(session: AsyncSession, meeting: Meeting) -> None:
     """
     meeting_media_probe.schedule(session, meeting)
     meeting_media_convert.schedule(session, meeting, await conversion_on(session))
+
+
+async def _take_output(
+    raw: Any, output_base: Path, task_id: str, reference_ms: int | None, meeting_id: int
+) -> tuple[ImportedOutput | None, tuple[str, str] | None]:
+    """The checked copy of the worker's output, or why there is none (status and code).
+
+    Never ``unavailable`` on the worker's word: that would play the upload as
+    it is. A worker without ffmpeg gives a failure that may pass, and the next
+    try finds its report. Runs before the meeting is locked: a large file must
+    not hold its row.
+    """
+    result = meeting_media_convert.validated(raw)
+    if result.status != "ok":
+        return None, (meeting_media_convert.FAILED, result.error or "unknown")
+    try:
+        imported = await asyncio.to_thread(
+            import_output, output_base, task_id, AttachmentService.upload_dir(), reference_ms
+        )
+    except InvalidOutput as refused:
+        logger.warning("Meeting media: the converted file of meeting %d was refused (%s)", meeting_id, refused.code)
+        return None, (meeting_media_convert.FAILED, refused.code)
+    return imported, None
 
 
 class MeetingMediaService:
@@ -210,7 +238,15 @@ class MeetingMediaService:
             raise AppError("media_already_converted", _("This recording is already converted"), status_code=409)
         if not await conversion_on(session):
             raise AppError("media_conversion_off", _("Conversion of recordings is turned off"), status_code=409)
-        meeting_media_convert.restart(session, meeting)
+        if meeting.media_conversion_status in (meeting_media_convert.PENDING, meeting_media_convert.CONVERTING):
+            raise AppError("media_conversion_running", _("This recording is being converted"), status_code=409)
+        if int((meeting.media_conversion or {}).get("attempts", 0)) >= meeting_media_convert.MAX_ATTEMPTS_BY_HAND:
+            raise AppError(
+                "media_conversion_attempts_exhausted",
+                _("This recording failed to convert too often; upload it again or delete it"),
+                status_code=409,
+            )
+        meeting_media_convert.restart(session, meeting, utcnow())
         await session.flush()
         await session.refresh(meeting)
         await domain_events.meeting_media_changed(session, meeting, actor)
@@ -228,8 +264,17 @@ class MeetingMediaService:
         if instance.conversion != "audio":
             return 0
         own = Project.settings[MEETING_MEDIA_ORIGINAL_HOURS_SETTING]
+        # As ``original_hours`` reads it: a whole number in range, else the instance default.
+        number = own.astext.cast(Numeric)
         hours_sql = case(
-            (func.jsonb_typeof(own) == "number", own.astext.cast(Integer)),
+            (
+                and_(
+                    func.jsonb_typeof(own) == "number",
+                    number == func.trunc(number),
+                    number.between(0, MEETING_MEDIA_ORIGINAL_HOURS_MAX),
+                ),
+                number.cast(Integer),
+            ),
             else_=instance.original_retention_hours,
         )
         candidates = await session.execute(
@@ -272,31 +317,24 @@ class MeetingMediaService:
 
         A failure is recorded with its code. Success is believed only once the
         file in *output_base* passed ``meeting_media_output.import_output``
-        (copied, read as Ogg Opus, duration checked against the recording's);
+        (copied, read as Ogg Opus, duration checked against the probed
+        recording's), which runs before the meeting's row is locked;
         then it becomes the audio copy, audited ``meeting_media_converted``,
         and with a delay of 0 the upload is purged at once. The caller commits,
         and calls ``discard()`` on the outcome if the commit fails.
         """
-        meeting = await meeting_media_convert.locked_claim(session, meeting_id, attachment_id, task_id)
-        if meeting is None:
+        claimed = await meeting_media_convert.current_claim(session, meeting_id, attachment_id, task_id)
+        if claimed is None:
             return ConversionOutcome(applied=False)
-        result = meeting_media_convert.validated(raw)
-        if result.status != "ok":
-            status = (
-                meeting_media_convert.UNAVAILABLE if result.status == "unavailable" else meeting_media_convert.FAILED
-            )
-            meeting_media_convert.record_failure(meeting, status, result.error or "unknown", now)
-            return ConversionOutcome(applied=True)
-        reference = meeting.media_duration_ms if meeting.media_duration_ms is not None else result.duration_ms
-        try:
-            imported = await asyncio.to_thread(
-                import_output, output_base, task_id, AttachmentService.upload_dir(), reference
-            )
-        except InvalidOutput as refused:
-            logger.warning("Meeting media: the converted file of meeting %d was refused (%s)", meeting_id, refused.code)
-            meeting_media_convert.record_failure(
-                meeting, meeting_media_convert.FAILED, f"invalid_output: {refused.code}", now
-            )
+        imported, failure = await _take_output(raw, output_base, task_id, claimed.duration_ms, meeting_id)
+        meeting = await meeting_media_convert.locked_claim(session, meeting_id, attachment_id, task_id)
+        if meeting is None:  # replaced, deleted or claimed again meanwhile
+            if imported is not None:
+                imported.path.unlink(missing_ok=True)
+            return ConversionOutcome(applied=False)
+        if failure is not None or imported is None:
+            status, code = failure or (meeting_media_convert.FAILED, "unknown")
+            await meeting_media_convert.record_failure(session, meeting, status, code, now)
             return ConversionOutcome(applied=True)
         try:
             await self._store_copy(session, meeting, imported, now)
@@ -309,7 +347,7 @@ class MeetingMediaService:
         self, session: AsyncSession, meeting: Meeting, imported: ImportedOutput, now: datetime
     ) -> None:
         audio = await adopt_converted(session, meeting, imported)
-        meeting_media_convert.record_ready(meeting, audio, now)
+        await meeting_media_convert.record_ready(session, meeting, audio, now)
         await session.flush()
         await self._log(
             session,

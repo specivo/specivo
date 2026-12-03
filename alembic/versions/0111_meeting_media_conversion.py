@@ -18,9 +18,9 @@ Adds five nullable columns to ``meetings`` (``specivo.services.meeting_media_con
 Existing recordings keep a null status. Conversion is on by default, so the
 worker's hourly ``sweep_media_conversions`` converts them in batches; nothing
 has to be run by hand. The downgrade deletes no file: a meeting whose original
-was already purged gets its converted copy as its recording, and other
-converted copies stay as attachment rows of their meetings without a
-reference; then the columns go.
+was already purged gets its converted copy as its recording (probed again);
+the attachment rows of other copies are deleted, leaving their ``.ogg`` files
+in ``attachments/meeting-media/``; then the columns go.
 
 The values are written out here, not imported, so this revision stays as it
 is when the application's lists change.
@@ -70,9 +70,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # A purged recording keeps its copy as its recording, probed again (the metadata was the upload's).
     op.execute(
-        "UPDATE meetings SET media_attachment_id = media_audio_attachment_id "
+        "UPDATE meetings SET media_attachment_id = media_audio_attachment_id, media_probe_status = 'pending', "
+        "media_duration_ms = NULL, media_playable = NULL, media_probe = '{\"attempts\": 0}'::jsonb "
         "WHERE media_attachment_id IS NULL AND media_audio_attachment_id IS NOT NULL"
+    )
+    # Other copies would be rows nothing refers to: they go (their files stay on disk, see the upgrade notes).
+    op.execute(
+        "DELETE FROM attachments WHERE id IN (SELECT media_audio_attachment_id FROM meetings "
+        "WHERE media_audio_attachment_id IS NOT NULL AND media_attachment_id <> media_audio_attachment_id)"
     )
     op.drop_index(_INDEX, table_name="meetings")
     op.drop_constraint(_CHECK, "meetings", type_="check")

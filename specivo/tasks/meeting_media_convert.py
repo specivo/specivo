@@ -39,8 +39,8 @@ SWEEP_BATCH = 50
 #: How often the collecting task looks for a result: after 10 s, doubling up to a minute.
 COLLECT_FIRST_DELAY = 10
 COLLECT_MAX_DELAY = 60
-#: An output directory untouched this long belongs to no conversion any more.
-STALE_OUTPUT_SECONDS = 6 * 3600
+#: Past the longest a conversion can wait and run, an output directory belongs to no conversion any more.
+STALE_OUTPUT_MARGIN_SECONDS = 3600
 
 
 def collect_max_tries() -> int:
@@ -56,6 +56,19 @@ def _unavailable_reason() -> str | None:
     from specivo.tasks import MEDIA_QUEUE
 
     return converter_unavailable(str(celery_app.conf.broker_url), MEDIA_QUEUE)
+
+
+def _ceiling() -> int:
+    from specivo.core.media_tools import get_media_tool_settings
+
+    return get_media_tool_settings().ffmpeg_timeout_seconds
+
+
+def stale_output_seconds() -> int:
+    """How old an output directory must be to be swept: the queue wait, the longest run, and a margin."""
+    from specivo.services.meeting_media_convert import CONVERT_EXPIRES_SECONDS
+
+    return CONVERT_EXPIRES_SECONDS + _ceiling() + STALE_OUTPUT_MARGIN_SECONDS
 
 
 def _output_base() -> Path:
@@ -85,7 +98,7 @@ def convert_meeting_media(meeting_id: int, attachment_id: int) -> bool:
                     await mark_unavailable(session, meeting_id, attachment_id, reason, utcnow())
                     await session.commit()
                 return None
-            name = await claim(session, meeting_id, attachment_id, task_id, utcnow())
+            name = await claim(session, meeting_id, attachment_id, task_id, utcnow(), ceiling_seconds=_ceiling())
             await session.commit()
             return name
 
@@ -153,7 +166,7 @@ def sweep_media_conversions() -> int:
     from specivo.services.meeting_media_settings import conversion_on
     from specivo.tasks._async import task_session
 
-    sweep_output_dirs(_output_base(), time.time() - STALE_OUTPUT_SECONDS)
+    sweep_output_dirs(_output_base(), time.time() - stale_output_seconds())
     ceiling = get_media_tool_settings().ffmpeg_timeout_seconds
     ready = _unavailable_reason() is None
 
@@ -164,7 +177,7 @@ def sweep_media_conversions() -> int:
                 return []
             given_up = await give_up(session, now, ceiling)
             due = await due_for_conversion(session, now, SWEEP_BATCH, ceiling_seconds=ceiling, converter_ready=ready)
-            await mark_pending(session, due)
+            await mark_pending(session, due, now)
             await session.commit()
         if given_up:
             logger.warning("Meeting media: gave up the conversion of %d recordings", given_up)

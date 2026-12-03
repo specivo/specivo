@@ -79,7 +79,7 @@ docker compose up -d
 | `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
 | `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe and ffmpeg. Default `false`. |
 | `FFMPEG_PATH` | The ffmpeg binary that makes the [audio-only copy](#recording-conversion) of each recording. Default: `ffmpeg` on `PATH` (the image bundles it). A path that does not exist makes conversion unavailable. |
-| `FFMPEG_TIMEOUT_SECONDS` | The longest one conversion may run, in seconds; each run's own limit is 60 s plus half the recording's length, up to this. Default `3600`. Read by `celery-media` and `celery-worker`. |
+| `FFMPEG_TIMEOUT_SECONDS` | The longest one conversion may run, in seconds; each run's own limit is 60 s plus a tenth of the recording's length, up to this. Default `1800`. Read by `celery-media` and `celery-worker`. |
 | `MEDIA_OUTPUT_SIZE` | Size of the `media-out` tmpfs volume where `celery-media` leaves converted files for `celery-worker`. Default `512m` (memory, used only while a file waits to be collected). |
 | `MEDIA_OUTPUT_DIR` | That directory, for installs without Compose; both workers must see the same one. Default `data/media-out`. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
@@ -946,9 +946,11 @@ from the decoded sound, so it carries neither.
 - **States** (`media.conversion_status` in the meeting): `pending` and `converting` (shown as
   processing: nothing plays yet), `ready` (the copy plays), `failed` (with `conversion_error`, for
   example `no_audio_track` for a video without sound; nothing plays, the original is kept and not
-  deleted; an administrator can retry, `POST /api/v1/projects/<key>/meetings/<n>/media/conversion/`,
-  or delete the recording) and `unavailable` (no media worker with ffmpeg: the original plays as
-  before, with the file headers below).
+  deleted; anyone who may manage the meeting's recording can retry,
+  `POST /api/v1/projects/<key>/meetings/<n>/media/conversion/`, up to ten attempts in all, or delete
+  the recording) and `unavailable` (no media worker with ffmpeg has reported, or the recording was
+  stored before 0.18.0 outside `attachments/meeting-media/`: the original plays as before, with the
+  file headers below).
 - **The original** is kept until its delay has passed, then deleted by an hourly job (audited as
   `meeting_media_original_purged`); the copy stays. Until then, only instance administrators and
   the project's administrators can download it (`media.original` in the meeting), as a download,
@@ -978,27 +980,38 @@ from the decoded sound, so it carries neither.
   deleted do not come back.
 - **Isolated:** ffmpeg decodes the whole untrusted file, so it runs only in `celery-media`, with
   everything listed under [Recording metadata](#recording-metadata). It reads the recording
-  read-only and writes only to the `media-out` volume, a size-limited tmpfs (`MEDIA_OUTPUT_SIZE`)
-  shared with `celery-worker`, one directory per task. It can neither change nor delete a stored
-  recording. `celery-worker` then checks the file before keeping it: it copies it (never follows a
-  link), reads it as Ogg Opus with one audio stream and no tags but the encoder's name, compares
-  its duration with the recording's, and checks its size against a bound for that duration. The
-  task's directory is removed whatever the outcome.
+  read-only. ffmpeg itself gets no path to write: it writes to its standard output, which the
+  media task points at a file in the `media-out` volume, a size-limited tmpfs (`MEDIA_OUTPUT_SIZE`)
+  shared with `celery-worker`, one directory per task. The task kills anything ffmpeg left running
+  (the worker reaps orphaned processes), so a decoder taken over in one run cannot touch the next.
+  The media worker can neither change nor delete a stored recording. `celery-worker` then checks
+  the file before keeping it: it copies it (never follows a link), reads it as Ogg Opus with one
+  audio stream, ffmpeg's vendor string and no tag but the encoder's name, checks its duration
+  against the recording's as probed (never longer, at most 10 % shorter: a video's sound often
+  starts late) and its size against a bound for that duration. The task's directory is removed
+  whatever the outcome. Remaining risk: the audio packets themselves are not checked, so a
+  compromised media worker could still hand over crafted Opus audio; serving only re-encoded
+  audio still removes metadata and the video and container decoders from what browsers parse.
 
     Each ffmpeg run reads local files only, only the demuxers of the allowed types, decodes audio
     only (a video stream is never decoded), keeps the first audio stream and drops video,
-    subtitles, data, chapters and all metadata. It runs under a wall-clock limit of 60 s plus half
-    the recording's length, at most `FFMPEG_TIMEOUT_SECONDS`, plus CPU, memory
+    subtitles, data, chapters and all metadata. It runs under a wall-clock limit of 60 s plus a tenth
+    of the recording's length, at most `FFMPEG_TIMEOUT_SECONDS`, plus CPU, memory
     (`MEDIA_TOOL_MEMORY_MB`) and file size limits; a run that fails or is killed leaves no file.
 - **Without ffmpeg**, or without a media worker: conversion shows as **unavailable** in the
   settings card and on the admin dashboard, and recordings are played as uploaded, with the file
   headers above. Nothing is deleted. Once a media worker with ffmpeg reports, the hourly job
-  converts them.
-- **Retries:** like probes, conversions that were lost or failed for a reason that may pass (a
-  timeout, no ffmpeg, a missing file) are queued again by the hourly job, up to five attempts;
-  then `failed` with `gave_up`.
-- **Load:** one conversion at a time per media worker. Converting the sound of a one-hour recording
-  takes well under a minute of one CPU on a current machine; the copy is about 15 MB per hour.
+  converts them. This follows the media worker's report, so a stopped or broken media worker
+  means uploads are played as they are until it is back.
+- **Retries:** like probes, conversions that were lost or failed for a reason that may pass (no
+  ffmpeg, a missing file or output, a full `media-out`, a run killed for memory) are queued again
+  by the hourly job six hours later, up to five attempts; then `failed` with `gave_up`. A timeout
+  is final: retry it by hand.
+- **Load and memory:** one conversion at a time per media worker. Converting the sound of a
+  one-hour recording takes well under a minute of one CPU on a current machine; the copy is about
+  15 MB per hour. Files in `media-out` count against the memory of the container that wrote them,
+  so keep `MEDIA_WORKER_MEMORY` at least `MEDIA_TOOL_MEMORY_MB` plus `MEDIA_OUTPUT_SIZE` plus
+  300 MB when you raise either.
 
 ## Live updates (WebSockets)
 

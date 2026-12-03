@@ -28,19 +28,20 @@ from specivo.web.pages.admin import require_admin
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 
-_CARD = "/admin/settings/?media={result}#meeting-media"
+_CARD = "/admin/settings/?media={result}#meeting-media-result"
+_RESULTS = ("saved", "invalid_hours", "invalid_conversion")
 #: Kept out of the generic key/value table on the page: this card (and its own API) changes them.
 MEDIA_SETTING_KEYS = frozenset({MEETING_MEDIA_CONVERSION_SETTING, MEETING_MEDIA_ORIGINAL_HOURS_SETTING})
 
 
 async def meeting_media_context(db: AsyncSession, result: str | None) -> dict[str, Any]:
-    """The template context of the card; *result* is ``saved`` or ``invalid`` after a save."""
+    """The template context of the card; *result* is one of :data:`_RESULTS` after a save."""
     settings = await media_settings(db)
     return {
         "media_settings": settings,
         "media_state": await conversion_state(settings),
         "media_hours_max": MEETING_MEDIA_ORIGINAL_HOURS_MAX,
-        "media_result": result if result in ("saved", "invalid") else None,
+        "media_result": result if result in _RESULTS else None,
     }
 
 
@@ -62,8 +63,10 @@ async def admin_settings_meeting_media(
 ) -> Response:
     """Save the conversion setting and the default delay before uploads are deleted."""
     hours = _hours(original_retention_hours)
-    if conversion not in MEETING_MEDIA_CONVERSION_MODES or hours is None:
-        return redirect_to(_CARD.format(result="invalid"), status_code=303)
+    if conversion not in MEETING_MEDIA_CONVERSION_MODES:
+        return redirect_to(_CARD.format(result="invalid_conversion"), status_code=303)
+    if hours is None:
+        return redirect_to(_CARD.format(result="invalid_hours"), status_code=303)
     await update_media_settings(
         db,
         user,

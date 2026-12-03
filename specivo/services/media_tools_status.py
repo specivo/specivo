@@ -29,9 +29,13 @@ class MediaToolsStatus:
     ffmpeg_version: str | None = None
 
 
+#: The most of the report read back: the media worker writes it and is not trusted (a real one is 300 bytes).
+MAX_REPORT_BYTES = 4096
+
+
 def parse_report(raw: str | bytes | None) -> MediaToolsStatus | None:
-    """The report as stored, or None when there is none or it does not read."""
-    if not raw:
+    """The report as stored, or None when there is none, it is too large or it does not read."""
+    if not raw or len(raw) > MAX_REPORT_BYTES:
         return None
     try:
         data = json.loads(raw)
@@ -47,7 +51,7 @@ def parse_report(raw: str | bytes | None) -> MediaToolsStatus | None:
             ffmpeg_found=bool(ffmpeg.get("found")),
             ffmpeg_version=str(converter)[:80] if converter else None,
         )
-    except ValueError, TypeError, KeyError, AttributeError:
+    except ValueError, TypeError, KeyError, AttributeError, RecursionError:
         return None
 
 
@@ -56,7 +60,7 @@ async def media_tools_status() -> MediaToolsStatus | None:
     from specivo.core.redis import get_redis
 
     try:
-        raw = await (await get_redis()).get(TOOLS_REPORT_KEY)
+        raw = await (await get_redis()).getrange(TOOLS_REPORT_KEY, 0, MAX_REPORT_BYTES)
     except Exception as exc:  # noqa: BLE001 - a status card must not fail the page
         logger.warning("Admin dashboard: could not read the media tools report (%s)", type(exc).__name__)
         return None
@@ -100,7 +104,7 @@ def converter_unavailable(redis_url: str, queue: str) -> str | None:
     try:
         client = redis.Redis.from_url(redis_url)
         try:
-            raw = client.get(TOOLS_REPORT_KEY)
+            raw = client.getrange(TOOLS_REPORT_KEY, 0, MAX_REPORT_BYTES)
             backlog = int(client.llen(queue))
         finally:
             client.close()

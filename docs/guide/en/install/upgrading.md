@@ -218,7 +218,10 @@ that copy, and deletes the upload 24 hours after its conversion (see
 sound once the original is deleted.** Conversion is on by default.
 
 1. Take the new `docker-compose.yml`: it adds the `media-out` volume (a 512 MB tmpfs, memory used
-   only while a converted file waits to be collected) to `celery-media` and `celery-worker`.
+   only while a converted file waits to be collected) to `celery-media` and `celery-worker`, and
+   raises the default memory limit of `celery-media` (`MEDIA_WORKER_MEMORY`) to 2048 MB. If you set
+   `MEDIA_WORKER_MEMORY` yourself, keep it at least `MEDIA_TOOL_MEMORY_MB` + `MEDIA_OUTPUT_SIZE` +
+   300 MB.
 2. `docker compose up -d` as usual. Migration `0111` adds the conversion columns.
 3. Recordings already stored are converted by an hourly job, 50 at a time, and their uploads are
    deleted 24 hours later. To keep the uploads longer, set **Delete uploads after conversion

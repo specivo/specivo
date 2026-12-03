@@ -164,7 +164,7 @@ services:
       FFPROBE_PATH: "${FFPROBE_PATH:-}"
       FFPROBE_TIMEOUT_SECONDS: "${FFPROBE_TIMEOUT_SECONDS:-30}"
       FFMPEG_PATH: "${FFMPEG_PATH:-}"
-      FFMPEG_TIMEOUT_SECONDS: "${FFMPEG_TIMEOUT_SECONDS:-3600}"
+      FFMPEG_TIMEOUT_SECONDS: "${FFMPEG_TIMEOUT_SECONDS:-1800}"
       MEDIA_TOOL_MEMORY_MB: "${MEDIA_TOOL_MEMORY_MB:-1024}"
       MEDIA_OUTPUT_DIR: /app/data/media-out
     volumes:
@@ -179,7 +179,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: ${MEDIA_WORKER_MEMORY:-1536m}
+    mem_limit: ${MEDIA_WORKER_MEMORY:-2048m}
     cpus: ${MEDIA_WORKER_CPUS:-1}
     pids_limit: 64
     depends_on:

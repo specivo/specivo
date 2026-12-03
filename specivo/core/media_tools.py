@@ -88,7 +88,7 @@ class MediaToolSettings(BaseSettings):
     ffmpeg_path: str = ""
     #: The longest one conversion may take, whatever the recording's length (each run's own limit
     #: is scaled to the duration, ``specivo.services.media_convert.conversion_timeout``).
-    ffmpeg_timeout_seconds: int = Field(default=3600, ge=1, le=6 * 3600)
+    ffmpeg_timeout_seconds: int = Field(default=1800, ge=1, le=6 * 3600)
     #: Where the media worker writes converted files, one directory per task, for the main side to
     #: check and copy into place (the only directory the isolated media worker may write).
     media_output_dir: str = "data/media-out"
@@ -193,15 +193,73 @@ def _kill_group(process: subprocess.Popen[bytes]) -> None:
         process.kill()
 
 
-def run_media_tool(argv: Sequence[str], limits: ToolLimits) -> ToolRun:
+def _become_subreaper() -> bool:
+    """Make this process the reaper of its orphaned descendants (Linux ``PR_SET_CHILD_SUBREAPER``)."""
+    if sys.platform != "linux":
+        return False
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER = 36
+    except OSError, AttributeError:
+        return False
+
+
+def _descendants(pid: int) -> list[int]:
+    """Every process below *pid* (Linux ``/proc/<pid>/task/*/children``); empty where that is not available."""
+    found: list[int] = []
+    pending = [pid]
+    while pending:
+        parent = pending.pop()
+        for children in Path(f"/proc/{parent}/task").glob("*/children"):
+            try:
+                pids = [int(p) for p in children.read_text().split()]
+            except OSError, ValueError:
+                continue
+            found.extend(pids)
+            pending.extend(pids)
+    return found
+
+
+def kill_leftovers() -> int:
+    """Kill every process this one still has below it; how many.
+
+    A tool taken over through a decoder bug may fork and ``setsid()`` to
+    outlive its process group. As a subreaper this process inherits such an
+    orphan, so after each run nothing of the tool is left: it cannot touch
+    the output of a later run (they share the worker's user). The task
+    process runs one tool at a time and starts nothing else.
+    """
+    killed = 0
+    for pid in _descendants(os.getpid()):
+        try:
+            os.kill(pid, signal.SIGKILL)
+            killed += 1
+        except ProcessLookupError, PermissionError:
+            continue
+    for _ in range(killed):
+        try:
+            os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            break
+    return killed
+
+
+def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, stdout_to: Path | None = None) -> ToolRun:
     """Run *argv* with *limits* (see the module docstring); never raises for the tool's own failure.
 
-    Raises ``OSError`` only when the binary cannot be started at all.
+    With *stdout_to*, the tool's standard output goes to that file, created
+    here (it must not exist), and is not read back: a converter writes its
+    output to ``pipe:1`` and needs no path of its own. Raises ``OSError`` only
+    when the binary cannot be started at all (or *stdout_to* cannot be created).
     """
+    _become_subreaper()
     with tempfile.TemporaryDirectory(prefix="specivo-media-") as scratch:
-        out_path = Path(scratch) / "stdout"
+        out_path = stdout_to if stdout_to is not None else Path(scratch) / "stdout"
         err_path = Path(scratch) / "stderr"
-        with out_path.open("wb") as out, err_path.open("wb") as err:
+        out_mode = "xb" if stdout_to is not None else "wb"
+        with out_path.open(out_mode) as out, err_path.open("wb") as err:
             process = subprocess.Popen(  # noqa: S603 - an argument list built by the caller, no shell
                 list(argv),
                 stdin=subprocess.DEVNULL,
@@ -224,7 +282,8 @@ def run_media_tool(argv: Sequence[str], limits: ToolLimits) -> ToolRun:
                 if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
                     _kill_group(process)
                     process.wait()
-        stdout = _read_capped(out_path, limits.capture_bytes)
+                kill_leftovers()
+        stdout = b"" if stdout_to is not None else _read_capped(out_path, limits.capture_bytes)
         stderr = _read_capped(err_path, limits.capture_bytes)
         limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.capture_bytes
         return ToolRun(returncode, stdout, stderr, timed_out=timed_out, output_limited=limited)

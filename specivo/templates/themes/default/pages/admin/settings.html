@@ -123,16 +123,18 @@
     {% endif %}
   </p>
   {% if media_result == "saved" %}
-  <p class="sp-mb-md" role="status" data-testid="meeting-media-saved">{% trans %}Saved.{% endtrans %}</p>
-  {% elif media_result == "invalid" %}
-  <p class="form-error sp-mb-md" role="alert" data-testid="meeting-media-invalid">{% trans max=media_hours_max %}Nothing was saved: choose a conversion setting and enter whole hours from 0 to {{ max }}.{% endtrans %}</p>
+  <p class="sp-mb-md sp-media-result" id="meeting-media-result" tabindex="-1" role="status" data-testid="meeting-media-saved">{% trans %}Meeting recording settings saved.{% endtrans %}</p>
+  {% elif media_result == "invalid_hours" %}
+  <p class="form-error sp-mb-md sp-media-result" id="meeting-media-result" tabindex="-1" role="alert" data-testid="meeting-media-invalid">{% trans max=media_hours_max %}Nothing was saved: enter whole hours from 0 to {{ max }}.{% endtrans %}</p>
+  {% elif media_result == "invalid_conversion" %}
+  <p class="form-error sp-mb-md sp-media-result" id="meeting-media-result" tabindex="-1" role="alert" data-testid="meeting-media-invalid">{% trans %}Nothing was saved: choose how recordings are played.{% endtrans %}</p>
   {% endif %}
   <form method="post" action="{{ base }}/admin/settings/meeting-media/" data-testid="meeting-media-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <fieldset class="sp-media-conversion">
-      <legend class="form-label">{% trans %}Conversion{% endtrans %}</legend>
+    <fieldset class="sp-media-conversion"{% if media_result == 'invalid_conversion' %} aria-describedby="meeting-media-result"{% endif %}>
+      <legend class="form-label">{% trans %}Recording conversion{% endtrans %}</legend>
       <label class="checkbox-row" for="media_conversion_audio">
-        <input type="radio" name="conversion" id="media_conversion_audio" value="audio"{{ ' checked' if media_settings.conversion == 'audio' }}>
+        <input type="radio" name="conversion" id="media_conversion_audio" value="audio"{{ ' checked' if media_settings.conversion == 'audio' }}{% if media_result == 'invalid_conversion' %} aria-invalid="true"{% endif %}>
         {% trans %}Convert to audio only (recommended){% endtrans %}
       </label>
       <label class="checkbox-row" for="media_conversion_off">
@@ -151,10 +153,10 @@
     </fieldset>
     <div class="form-group">
       <label class="form-label" for="media_original_hours">{% trans %}Delete uploads after conversion (hours){% endtrans %}</label>
-      <input type="number" class="form-input" id="media_original_hours" name="original_retention_hours" min="0" max="{{ media_hours_max }}" step="1" required value="{{ media_settings.original_retention_hours }}" aria-describedby="media_original_hours_hint"{{ ' aria-invalid="true"' if media_result == 'invalid' }}>
+      <input type="number" class="form-input" id="media_original_hours" name="original_retention_hours" min="0" max="{{ media_hours_max }}" step="1" required value="{{ media_settings.original_retention_hours }}" aria-describedby="media_original_hours_hint{{ ' meeting-media-result' if media_result == 'invalid_hours' }}"{% if media_result == 'invalid_hours' %} aria-invalid="true"{% endif %}>
       <div class="form-hint" id="media_original_hours_hint">{% trans %}0 deletes the upload right after a successful conversion. Projects can set their own delay. Until then, only administrators can download the upload. Video is kept only until the original is purged. After that, only the audio remains.{% endtrans %}</div>
     </div>
-    <button type="submit" class="sp-btn sp-btn-primary sp-btn-auto">{% trans %}Save{% endtrans %}</button>
+    <button type="submit" class="sp-btn sp-btn-primary sp-btn-auto">{% trans %}Save recording settings{% endtrans %}</button>
   </form>
 </div>
 

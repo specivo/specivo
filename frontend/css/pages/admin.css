@@ -12,7 +12,7 @@
 .stat-card .stat-icon.info { background: var(--sp-info-subtle); color: var(--sp-info); }
 .stat-card .stat-icon.success { background: var(--sp-success-subtle); color: var(--sp-success); }
 .stat-card .sp-stat-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
-.stat-card .sp-stat-note--warning { color: var(--sp-warning); }
+.stat-card .sp-stat-note--warning { color: var(--sp-warning-text); }
 .stat-card .sp-stat-note--error { color: var(--sp-danger); }
 /* Mono key — settings keys, config identifiers, login names */
 .sp-mono-key { font-family: var(--sp-font-mono); font-weight: 500; white-space: nowrap; color: var(--sp-danger); }
@@ -70,3 +70,6 @@
 .sp-media-conversion legend { padding: 0; }
 .sp-media-conversion .checkbox-row { margin-bottom: var(--sp-space-xs); }
 .sp-media-risks ul { margin: var(--sp-space-xs) 0 var(--sp-space-xs) var(--sp-space-lg); padding: 0; }
+.sp-media-risks { color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); }
+.sp-media-conversion input[type="radio"] { width: 16px; height: 16px; accent-color: var(--sp-accent); }
+.sp-media-result:focus { outline: 2px solid var(--sp-accent); outline-offset: 2px; }

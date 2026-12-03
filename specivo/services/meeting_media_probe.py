@@ -35,7 +35,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import DateTime, Integer, and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -46,6 +46,7 @@ from specivo.models.meeting import Meeting
 from specivo.schemas.media_probe import ProbeResult
 from specivo.services import domain_events
 from specivo.services.media_probe import playability
+from specivo.services.meeting_media_jobs import attempts, queue_each, since
 
 logger = logging.getLogger(__name__)
 
@@ -94,17 +95,7 @@ def queue_probes(items: list[tuple[int, int]]) -> int:
     """Queue ``probe_meeting_media`` for each ``(meeting_id, attachment_id)``; how many went. Never raises."""
     from specivo.tasks.meetings import probe_meeting_media
 
-    queued = 0
-    for meeting_id, attachment_id in sorted(set(items)):
-        try:
-            probe_meeting_media.apply_async(
-                args=[meeting_id, attachment_id], expires=PROBE_EXPIRES_SECONDS, retry=False
-            )
-        except Exception as exc:  # noqa: BLE001 - a dead broker must not fail anything; the sweep retries
-            logger.warning("Could not queue the media probe of meeting %d (%s)", meeting_id, type(exc).__name__)
-            continue
-        queued += 1
-    return queued
+    return queue_each(probe_meeting_media, items, PROBE_EXPIRES_SECONDS, "media probe")
 
 
 def _queue_committed(items: list[tuple[int, int]]) -> None:
@@ -121,12 +112,11 @@ def pending_probes(session: AsyncSession) -> list[tuple[int, int]]:
 
 
 def _attempts() -> ColumnElement[int]:
-    return func.coalesce(Meeting.media_probe["attempts"].astext.cast(Integer), 0)
+    return attempts(Meeting.media_probe)
 
 
 def _since(field: str) -> ColumnElement[datetime]:
-    moment: ColumnElement[datetime] = Meeting.media_probe[field].astext.cast(DateTime(timezone=True))
-    return moment
+    return since(Meeting.media_probe, field)
 
 
 def _holds(meeting_id: int, attachment_id: int) -> ColumnElement[bool]:

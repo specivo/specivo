@@ -246,12 +246,12 @@ def _report_media_tools(sender: object = None, **_kwargs) -> None:
     if sender is None or not _consumes_media_queue(sender):
         return
     report = leave_report()
-    ffprobe, ffmpeg = report["ffprobe"], report.get("ffmpeg") or {"found": False}
-    if ffprobe["found"]:
-        logger.info("Media tools: ffprobe %s at %s", ffprobe["version"] or "(version unknown)", ffprobe["path"])
+    _log_tool(report["ffprobe"], "ffprobe", "FFPROBE_PATH", "media metadata will be unavailable")
+    _log_tool(report.get("ffmpeg") or {"found": False}, "ffmpeg", "FFMPEG_PATH", "recordings will not be converted")
+
+
+def _log_tool(found: dict[str, Any], name: str, setting: str, without: str) -> None:
+    if found["found"]:
+        logger.info("Media tools: %s %s at %s", name, found["version"] or "(version unknown)", found["path"])
     else:
-        logger.warning("Media tools: ffprobe not found (FFPROBE_PATH or PATH); media metadata will be unavailable")
-    if ffmpeg["found"]:
-        logger.info("Media tools: ffmpeg %s at %s", ffmpeg["version"] or "(version unknown)", ffmpeg["path"])
-    else:
-        logger.warning("Media tools: ffmpeg not found (FFMPEG_PATH or PATH); recordings will not be converted")
+        logger.warning("Media tools: %s not found (%s or PATH); %s", name, setting, without)

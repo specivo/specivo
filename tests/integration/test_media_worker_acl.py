@@ -271,7 +271,7 @@ async def test_a_real_worker_with_only_the_media_user_converts_into_its_output_a
         finally:
             admin.close()
         task_id = str(uuid.uuid4())
-        name = await claim_conversion(db_session, meeting.id, attachment_id, task_id, utcnow())
+        name = await claim_conversion(db_session, meeting.id, attachment_id, task_id, utcnow(), ceiling_seconds=600)
         assert name is not None
         await db_session.commit()
         convert_media_file.apply_async(args=[name], task_id=task_id)

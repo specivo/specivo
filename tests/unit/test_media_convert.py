@@ -33,7 +33,6 @@ from specivo.services.media_convert import (
 from specivo.services.meeting_media_output import (
     InvalidOutput,
     check_ogg_opus,
-    duration_tolerance_ms,
     import_output,
     remove_output_dir,
     sweep_output_dirs,
@@ -79,7 +78,7 @@ def _out_dir(base: Path) -> tuple[str, Path]:
 
 
 def test_the_command_reads_one_local_file_and_writes_audio_only_without_metadata() -> None:
-    argv = ffmpeg_command("/usr/bin/ffmpeg", Path("/in/a.mp4"), Path("/out/t/audio.ogg.part"), 5000)
+    argv = ffmpeg_command("/usr/bin/ffmpeg", Path("/in/a.mp4"), 5000)
     assert argv[0] == "/usr/bin/ffmpeg"
     assert argv[argv.index("-protocol_whitelist") + 1] == "file"
     assert argv[argv.index("-format_whitelist") + 1] == "mov,mp3,ogg,wav,matroska,flac"
@@ -92,13 +91,14 @@ def test_the_command_reads_one_local_file_and_writes_audio_only_without_metadata
     assert argv[argv.index("-map_chapters") + 1] == "-1"
     assert argv[argv.index("-c:a") + 1] == "libopus"
     assert argv[argv.index("-fs") + 1] == "5000"
-    # The output is the last argument, after --, absolute.
-    assert argv[-2:] == ["--", "/out/t/audio.ogg.part"]
+    # No output path at all: its standard output, a file the task opened, after --.
+    assert argv[-2:] == ["--", "pipe:1"]
+    assert argv[argv.index("-loglevel") + 1] == "fatal"
 
 
 def test_the_timeout_scales_with_the_duration_up_to_the_ceiling() -> None:
     assert conversion_timeout(0, 3600) == TIMEOUT_BASE_SECONDS
-    assert conversion_timeout(600_000, 3600) == TIMEOUT_BASE_SECONDS + 300
+    assert conversion_timeout(600_000, 3600) == TIMEOUT_BASE_SECONDS + 60
     assert conversion_timeout(24 * 3600 * 1000, 3600) == 3600
     assert conversion_timeout(None, 900) == 900
     assert conversion_timeout(1000, 5) == 5
@@ -290,6 +290,16 @@ def _ogg(*, tags: bytes | None = None, extra: bytes = b"", granule: int = 48312,
     )
 
 
+def test_the_duration_may_be_a_little_short_never_long() -> None:
+    from specivo.services.meeting_media_output import duration_matches
+
+    assert duration_matches(60_000, 60_000)
+    assert duration_matches(55_000, 60_000)  # a video's sound often starts late
+    assert not duration_matches(30_000, 60_000)  # cut off, or a few good frames of a broken file
+    assert not duration_matches(62_000, 60_000)
+    assert duration_matches(1_900, 2_000) and not duration_matches(100, 2_000)
+
+
 def test_a_plain_opus_file_passes_with_its_duration(tmp_path: Path) -> None:
     path = tmp_path / "a.ogg"
     path.write_bytes(_ogg())
@@ -373,7 +383,7 @@ def test_a_wrong_duration_or_an_oversized_output_is_refused_and_leaves_no_copy(t
     base, uploads = tmp_path / "out", tmp_path / "attachments"
     task_id = _left(base, _ogg())
     with pytest.raises(InvalidOutput, match="duration_mismatch"):
-        import_output(base, task_id, uploads, 1000 + duration_tolerance_ms(1000) + 500)
+        import_output(base, task_id, uploads, 3000)
     big = _left(base, _ogg(extra=b"\x00" * (output_limit(1000) + 1)))
     with pytest.raises(InvalidOutput, match="output_too_large"):
         import_output(base, big, uploads, 1000)

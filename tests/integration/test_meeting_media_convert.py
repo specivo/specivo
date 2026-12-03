@@ -107,7 +107,7 @@ async def _convert_now(db: AsyncSession, world: World, number: int, out: Path) -
     meeting = await _row(db, world, number)
     assert meeting.media_attachment_id is not None
     task_id = str(uuid.uuid4())
-    name = await claim(db, meeting.id, meeting.media_attachment_id, task_id, utcnow())
+    name = await claim(db, meeting.id, meeting.media_attachment_id, task_id, utcnow(), ceiling_seconds=CEILING)
     assert name is not None
     await db.commit()
     result = await asyncio.to_thread(convert, name, task_id)
@@ -184,9 +184,12 @@ async def test_an_mp3_is_converted_and_only_the_opus_copy_is_played(
     upload_url = f"/api/v1/attachments/{meeting.media_attachment_id}/download/"
     assert (await call(client, world, "member", "GET", upload_url)).status_code == 404
 
+    version = (await call(client, world, "member", "GET", f"{world.base}{number}/")).json()["lock_version"]
     result = await _convert_now(db_session, world, number, out)
     assert result["status"] == "ok"
     assert list(out.iterdir()) == []  # the output was taken, nothing is left behind
+    # Background work never moves the meeting's lock_version: a client's next edit is no conflict.
+    assert (await call(client, world, "member", "GET", f"{world.base}{number}/")).json()["lock_version"] == version
 
     media = await _media(client, world, number)
     assert media["conversion_status"] == "ready" and media["converted_at"]
@@ -294,9 +297,13 @@ async def test_a_corrupt_file_fails_and_can_be_retried(
     await _convert_now(db_session, world, number, out)
     assert list(out.iterdir()) == []
     media = await _media(client, world, number)
-    # ffmpeg may refuse it, or decode the few good frames: then the main side refuses the short copy.
+    if cut == "garbage" and media["conversion_status"] == "ready":
+        # The MP3 decoder resyncs past garbage: what it decoded was re-encoded and passed every check.
+        assert media["content_type"] == "audio/ogg"
+        return
+    # ffmpeg refuses it, or decodes a few good frames and the main side refuses the short copy.
     assert media["conversion_status"] == "failed", media
-    assert media["conversion_error"].startswith(("probe_", "ffmpeg_failed", "no_audio_track", "invalid_output"))
+    assert media["conversion_error"].startswith(("probe_", "ffmpeg_failed", "no_audio_track", "duration_mismatch"))
     assert media["url"] is None
     # No copy was stored, and no checked copy was left behind.
     assert not any(p.suffix == ".ogg" for p in (_uploads / "meeting-media").iterdir())
@@ -310,7 +317,10 @@ async def test_a_corrupt_file_fails_and_can_be_retried(
     assert again.status_code == 200, again.text
     assert again.json()["media"]["conversion_status"] == "pending"
     meeting = await _row(db_session, world, number)
-    assert meeting.media_conversion == {"attempts": 0}
+    assert meeting.media_conversion["attempts"] == 1 and meeting.media_conversion["queued_at"]  # attempts still count
+    # While it waits, no second retry.
+    busy = await call(client, world, "author", "POST", retry_url)
+    assert busy.status_code == 409 and busy.json()["errors"][0]["code"] == "media_conversion_running"
 
 
 async def test_a_stale_or_forged_result_is_ignored(
@@ -325,7 +335,7 @@ async def test_a_stale_or_forged_result_is_ignored(
     meeting = await _row(db_session, world, number)
     assert meeting.media_attachment_id is not None
     task_id = str(uuid.uuid4())
-    assert await claim(db_session, meeting.id, meeting.media_attachment_id, task_id, utcnow())
+    assert await claim(db_session, meeting.id, meeting.media_attachment_id, task_id, utcnow(), ceiling_seconds=CEILING)
     await db_session.commit()
     service = MeetingMediaService()
     ok = {"status": "ok", "output": "audio.ogg", "output_bytes": 100, "duration_ms": 1000}
@@ -342,10 +352,10 @@ async def test_a_stale_or_forged_result_is_ignored(
     assert told.applied and not told.stored
     meeting = await _row(db_session, world, number)
     assert meeting.media_conversion_status == "failed"
-    assert meeting.media_conversion["error"] == "invalid_output: output_missing"
+    assert meeting.media_conversion["error"] == "output_missing"
     # A result outside the schema is invalid.
     task_id = str(uuid.uuid4())
-    assert await claim(db_session, meeting.id, meeting.media_attachment_id, task_id, utcnow())
+    assert await claim(db_session, meeting.id, meeting.media_attachment_id, task_id, utcnow(), ceiling_seconds=CEILING)
     forged = await service.finish_conversion(
         db_session, task_id, meeting.id, meeting.media_attachment_id, {"status": "ok", "output": "../x"}, utcnow(),
         output_base=out,
@@ -429,9 +439,11 @@ async def test_the_purge_runs_at_the_delay_exactly_and_once(
     await db_session.commit()
     assert (await _row(db_session, world, number)).media_attachment_id == original_id
 
+    version = meeting.lock_version
     assert await service.purge_originals(db_session, converted_at + timedelta(hours=2)) == 1
     await db_session.commit()
     meeting = await _row(db_session, world, number)
+    assert meeting.lock_version == version
     assert meeting.media_attachment_id is None and meeting.media_audio_attachment_id == audio_id
     assert meeting.media_original_purged_at == converted_at + timedelta(hours=2)
     assert not original_file.exists()
@@ -579,7 +591,7 @@ async def test_switching_off_plays_what_waits_and_stops_the_purge_switching_on_b
     # Without a converter the backfill waits.
     idle = await due_for_conversion(db_session, soon, 50, ceiling_seconds=CEILING, converter_ready=False)
     assert (row.id, row.media_attachment_id) not in idle
-    await mark_pending(db_session, due)
+    await mark_pending(db_session, due, utcnow())
     await db_session.commit()
     assert (await _row(db_session, world, later)).media_conversion_status == "pending"
 
@@ -661,6 +673,144 @@ async def test_the_admin_settings_card_explains_the_risks_and_saves(
     bad = await admin_client.post(
         "/admin/settings/meeting-media/", data={"conversion": "off", "original_retention_hours": "soon"}, **form
     )
-    assert "media=invalid" in bad.headers["location"]
+    assert bad.headers["location"].endswith("?media=invalid_hours#meeting-media-result")
+    wrong = await admin_client.post(
+        "/admin/settings/meeting-media/", data={"conversion": "video", "original_retention_hours": "1"}, **form
+    )
+    assert "media=invalid_conversion" in wrong.headers["location"]
+    shown = await admin_client.get("/admin/settings/?media=invalid_hours")
+    assert 'id="meeting-media-result"' in shown.text and 'aria-invalid="true"' in shown.text
     page = await admin_client.get("/admin/settings/?media=saved")
     assert "Conversion is off." in page.text and 'value="48"' in page.text
+
+
+# ---------------------------------------------------------------------------
+# Claims, retries and the sweep
+# ---------------------------------------------------------------------------
+
+
+async def _tiny(client: AsyncClient, world: World, db: AsyncSession) -> Meeting:
+    from tests.fixtures import meeting_media as tiny
+
+    number = await _meeting(client, world)
+    files = {"file": ("call.mp3", tiny.mp3(), "audio/mpeg")}
+    assert (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).status_code == 201
+    meeting = await _row(db, world, number)
+    assert meeting.media_attachment_id is not None
+    return meeting
+
+
+async def test_a_running_conversion_is_not_claimed_twice_until_it_is_lost(
+    client: AsyncClient, world: World, dirs: tuple[Path, Path], db_session: AsyncSession
+) -> None:
+    meeting = await _tiny(client, world, db_session)
+    aid = meeting.media_attachment_id
+    assert aid is not None
+    now = utcnow()
+    first = str(uuid.uuid4())
+    assert await claim(db_session, meeting.id, aid, first, now, ceiling_seconds=CEILING)
+    # A duplicate message while it runs: refused, the first task keeps the claim.
+    assert await claim(db_session, meeting.id, aid, str(uuid.uuid4()), now, ceiling_seconds=CEILING) is None
+    lost = now + meeting_media_convert.lost_converting_after(CEILING) + timedelta(seconds=1)
+    second = str(uuid.uuid4())
+    assert await claim(db_session, meeting.id, aid, second, lost, ceiling_seconds=CEILING)
+    await db_session.commit()
+    row = await _row(db_session, world, int(meeting.number))
+    assert row.media_conversion["task"] == second and row.media_conversion["attempts"] == 2
+
+
+async def test_a_retryable_failure_is_queued_again_later_and_a_final_one_is_not(
+    client: AsyncClient, world: World, dirs: tuple[Path, Path], db_session: AsyncSession
+) -> None:
+    _uploads, out = dirs
+    meeting = await _tiny(client, world, db_session)
+    aid = meeting.media_attachment_id
+    assert aid is not None
+    task_id = str(uuid.uuid4())
+    assert await claim(db_session, meeting.id, aid, task_id, utcnow(), ceiling_seconds=CEILING)
+    ok = {"status": "ok", "output": "audio.ogg", "output_bytes": 100}
+    await MeetingMediaService().finish_conversion(db_session, task_id, meeting.id, aid, ok, utcnow(), output_base=out)
+    await db_session.commit()  # the output was lost (a restarted tmpfs): output_missing, which may pass
+    later = utcnow() + meeting_media_convert.RETRY_FAILED_AFTER + timedelta(minutes=1)
+    due = await due_for_conversion(db_session, later, 50, ceiling_seconds=CEILING, converter_ready=True)
+    assert (meeting.id, aid) in due
+    assert await due_for_conversion(db_session, utcnow(), 50, ceiling_seconds=CEILING, converter_ready=True) == []
+
+    # A worker that says "unavailable" is not believed: a failure that may pass, never a played upload.
+    task_id = str(uuid.uuid4())
+    assert await claim(db_session, meeting.id, aid, task_id, utcnow(), ceiling_seconds=CEILING)
+    told = {"status": "unavailable", "error": "ffmpeg_not_found"}
+    await MeetingMediaService().finish_conversion(db_session, task_id, meeting.id, aid, told, utcnow(), output_base=out)
+    await db_session.commit()
+    assert (await _row(db_session, world, int(meeting.number))).media_conversion_status == "failed"
+    assert (await _media(client, world, int(meeting.number)))["url"] is None
+
+    # no_audio_track is final.
+    task_id = str(uuid.uuid4())
+    assert await claim(db_session, meeting.id, aid, task_id, utcnow(), ceiling_seconds=CEILING)
+    final = {"status": "failed", "error": "no_audio_track"}
+    await MeetingMediaService().finish_conversion(
+        db_session, task_id, meeting.id, aid, final, utcnow(), output_base=out
+    )
+    await db_session.commit()
+    assert await due_for_conversion(db_session, later, 50, ceiling_seconds=CEILING, converter_ready=True) == []
+
+
+async def test_attempts_are_capped_and_given_up(
+    client: AsyncClient, world: World, dirs: tuple[Path, Path], db_session: AsyncSession
+) -> None:
+    meeting = await _tiny(client, world, db_session)
+    aid = meeting.media_attachment_id
+    assert aid is not None
+    now = utcnow()
+    for _ in range(meeting_media_convert.MAX_ATTEMPTS):
+        lost = now + meeting_media_convert.lost_converting_after(CEILING) + timedelta(seconds=1)
+        assert await claim(db_session, meeting.id, aid, str(uuid.uuid4()), now, ceiling_seconds=CEILING)
+        now = lost
+    assert await meeting_media_convert.give_up(db_session, now, CEILING) == 1
+    await db_session.commit()
+    row = await _row(db_session, world, int(meeting.number))
+    assert row.media_conversion_status == "failed" and row.media_conversion["error"] == "gave_up"
+    # A retry by hand still works, up to its own cap.
+    retry_url = f"{world.base}{meeting.number}/media/conversion/"
+    assert (await call(client, world, "author", "POST", retry_url)).status_code == 200
+    row = await _row(db_session, world, int(meeting.number))
+    row.media_conversion = {"attempts": meeting_media_convert.MAX_ATTEMPTS_BY_HAND, "error": "timeout"}
+    row.media_conversion_status = "failed"
+    await db_session.commit()
+    refused = await call(client, world, "author", "POST", retry_url)
+    assert refused.status_code == 409
+    assert refused.json()["errors"][0]["code"] == "media_conversion_attempts_exhausted"
+
+
+async def test_a_recording_outside_the_media_directory_is_never_converted_and_plays(
+    client: AsyncClient, world: World, dirs: tuple[Path, Path], db_session: AsyncSession
+) -> None:
+    meeting = await _tiny(client, world, db_session)
+    aid = meeting.media_attachment_id
+    assert aid is not None
+    attachment = await db_session.get(Attachment, aid)
+    assert attachment is not None
+    attachment.disk_filename = attachment.disk_filename.removeprefix("meeting-media/")  # stored before 0.18
+    await set_conversion(db_session, "off")
+    await set_conversion(db_session, "audio")
+    row = await _row(db_session, world, int(meeting.number))
+    row.media_conversion_status = None
+    await db_session.commit()
+    later = utcnow() + timedelta(hours=1)
+    assert await due_for_conversion(db_session, later, 50, ceiling_seconds=CEILING, converter_ready=True) == []
+    # Queued anyway (a retry): unavailable, and the upload plays as before.
+    await meeting_media_convert.mark_pending(db_session, [(meeting.id, aid)], utcnow())
+    assert await claim(db_session, meeting.id, aid, str(uuid.uuid4()), utcnow(), ceiling_seconds=CEILING) is None
+    await db_session.commit()
+    media = await _media(client, world, int(meeting.number))
+    assert media["conversion_status"] == "unavailable" and media["conversion_error"] == "outside_media_dir"
+
+
+async def test_a_tools_report_the_media_worker_bloated_is_ignored() -> None:
+    from specivo.services.media_tools_status import MAX_REPORT_BYTES, parse_report
+
+    good = json.dumps({"ffprobe": {"found": True}, "ffmpeg": {"found": True, "version": "7.1"}})
+    assert parse_report(good) is not None and parse_report(good).ffmpeg_found  # type: ignore[union-attr]
+    assert parse_report(good + " " * MAX_REPORT_BYTES) is None
+    assert parse_report("[" * 1500 + "]" * 1500) is None

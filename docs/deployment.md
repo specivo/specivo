@@ -300,9 +300,9 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `MEDIA_VALKEY_PASSWORD` | Yes | — | Password of `specivo-media`, the Valkey ACL user of `celery-media` (its queue and `media:*` keys only); the bundled Valkey creates it at every start |
 | `MEDIA_REDIS_URL` | No | built from `MEDIA_VALKEY_PASSWORD` | Broker URL of `celery-media`; set it with your own Valkey, for a user created there with the same rules |
 | `MEDIA_QUEUE` | No | `media` | Celery queue of the media tool tasks, read by `celery-media`; `celery` runs them in `celery-worker`, only with `MEDIA_ALLOW_UNISOLATED=true` |
-| `MEDIA_WORKER_MEMORY` / `MEDIA_WORKER_CPUS` | No | `1536m` / `1` | Limits of the `celery-media` container |
+| `MEDIA_WORKER_MEMORY` / `MEDIA_WORKER_CPUS` | No | `2048m` / `1` | Limits of the `celery-media` container; memory at least `MEDIA_TOOL_MEMORY_MB` + `MEDIA_OUTPUT_SIZE` + 300 MB |
 | `FFMPEG_PATH` | No | empty (`ffmpeg` on `PATH`) | ffmpeg binary for the audio-only copy of each recording. Missing: conversion is `unavailable` and uploads are played as they are |
-| `FFMPEG_TIMEOUT_SECONDS` | No | `3600` | Longest one conversion may run (each run: 60 s plus half the recording's length, up to this); read by `celery-media` and `celery-worker` |
+| `FFMPEG_TIMEOUT_SECONDS` | No | `1800` | Longest one conversion may run (each run: 60 s plus a tenth of the recording's length, up to this); read by `celery-media` and `celery-worker` |
 | `MEDIA_OUTPUT_SIZE` | No | `512m` | Size of the `media-out` tmpfs volume for converted files on their way to `celery-worker` |
 | `MEDIA_OUTPUT_DIR` | No | `data/media-out` | That directory without Compose; both workers must share it |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |

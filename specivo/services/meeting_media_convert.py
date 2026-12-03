@@ -32,11 +32,12 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import DateTime, Integer, and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -45,6 +46,7 @@ from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.models.attachment import Attachment
 from specivo.models.meeting import Meeting
 from specivo.schemas.media_convert import ConversionResult
+from specivo.services.meeting_media_jobs import attempts, queue_each, since, update_meetings
 
 logger = logging.getLogger(__name__)
 
@@ -60,13 +62,16 @@ _PENDING_KEY = "meeting_media_convert:pending"
 #: How long a queued conversion may wait for the media worker before the message is dropped.
 CONVERT_EXPIRES_SECONDS = 3000
 MAX_ATTEMPTS = 5
+#: Attempts past which not even a retry by hand starts a conversion again (a file that never converts
+#: must not keep the single media worker busy).
+MAX_ATTEMPTS_BY_HAND = 10
 RETRY_PENDING_AFTER = timedelta(minutes=10)
 RETRY_FAILED_AFTER = timedelta(hours=6)
 RETRY_UNAVAILABLE_AFTER = timedelta(hours=1)
 #: Failure codes that may pass (a fixed mount, an installed ffmpeg, a lighter load); others are final.
 RETRYABLE: tuple[str, ...] = (
     "file_missing",
-    "timeout",
+    "ffmpeg_killed",
     "ffmpeg_not_found",
     "ffmpeg_not_runnable",
     "ffprobe_not_found",
@@ -80,6 +85,7 @@ RETRYABLE: tuple[str, ...] = (
     "probe_file_missing",
     "probe_ffprobe_not_runnable",
     "no_media_worker",
+    "output_dir_full",
 )
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="media-convert")
@@ -106,17 +112,7 @@ def queue_conversions(items: list[tuple[int, int]]) -> int:
     """Queue ``convert_meeting_media`` for each ``(meeting_id, attachment_id)``; how many went. Never raises."""
     from specivo.tasks.meeting_media_convert import convert_meeting_media
 
-    queued = 0
-    for meeting_id, attachment_id in sorted(set(items)):
-        try:
-            convert_meeting_media.apply_async(
-                args=[meeting_id, attachment_id], expires=CONVERT_EXPIRES_SECONDS, retry=False
-            )
-        except Exception as exc:  # noqa: BLE001 - a dead broker must not fail anything; the sweep retries
-            logger.warning("Could not queue the conversion of meeting %d (%s)", meeting_id, type(exc).__name__)
-            continue
-        queued += 1
-    return queued
+    return queue_each(convert_meeting_media, items, CONVERT_EXPIRES_SECONDS, "conversion")
 
 
 def _queue_committed(items: list[tuple[int, int]]) -> None:
@@ -133,12 +129,11 @@ def pending_conversions(session: AsyncSession) -> list[tuple[int, int]]:
 
 
 def _attempts() -> ColumnElement[int]:
-    return func.coalesce(Meeting.media_conversion["attempts"].astext.cast(Integer), 0)
+    return attempts(Meeting.media_conversion)
 
 
 def _since(field: str) -> ColumnElement[datetime]:
-    moment: ColumnElement[datetime] = Meeting.media_conversion[field].astext.cast(DateTime(timezone=True))
-    return moment
+    return since(Meeting.media_conversion, field)
 
 
 def _holds(meeting_id: int, attachment_id: int) -> ColumnElement[bool]:
@@ -157,10 +152,7 @@ def _failure(status: str, code: str, now: datetime) -> dict[str, Any]:
 
 
 async def _set(session: AsyncSession, where: ColumnElement[bool], values: dict[str, Any]) -> bool:
-    done = await session.execute(
-        update(Meeting).where(where).values(**values).execution_options(synchronize_session=False)
-    )
-    return bool(done.rowcount)  # type: ignore[attr-defined]
+    return bool(await update_meetings(session, where, values))
 
 
 async def mark_unavailable(
@@ -171,13 +163,23 @@ async def mark_unavailable(
     return await _set(session, where, _failure(UNAVAILABLE, code, now))
 
 
-async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, task_id: str, now: datetime) -> str | None:
+async def claim(
+    session: AsyncSession,
+    meeting_id: int,
+    attachment_id: int,
+    task_id: str,
+    now: datetime,
+    *,
+    ceiling_seconds: int,
+) -> str | None:
     """Mark the conversion ``converting`` for *task_id* (one more attempt); the file's name in the recordings directory.
 
     None when the meeting no longer holds *attachment_id* without a copy, or
-    its status is not one a conversion starts from, or its file is not in the
-    recordings directory (the only one the media worker sees; then it is
-    ``failed: outside_media_dir``). The caller commits.
+    its status is not one a conversion starts from (a conversion still
+    running, claimed less than :func:`lost_converting_after` ago, is left
+    alone), or its file is not in the recordings directory (the only one the
+    media worker sees; then it is ``unavailable: outside_media_dir`` and
+    played as uploaded). The caller commits.
     """
     disk_filename = await session.scalar(
         select(Attachment.disk_filename)
@@ -186,13 +188,12 @@ async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, task
     )
     if disk_filename is None:
         return None
-    startable = and_(
-        _holds(meeting_id, attachment_id),
-        Meeting.media_conversion_status.in_((PENDING, CONVERTING, FAILED, UNAVAILABLE)),
-    )
+    status = Meeting.media_conversion_status
+    lost = and_(status == CONVERTING, _since("queued_at") < now - lost_converting_after(ceiling_seconds))
+    startable = and_(_holds(meeting_id, attachment_id), or_(status.in_((PENDING, FAILED, UNAVAILABLE)), lost))
     prefix = f"{MEETING_MEDIA_SUBDIR}/"
     if not disk_filename.startswith(prefix):
-        await _set(session, startable, _failure(FAILED, "outside_media_dir", now))
+        await _set(session, startable, _failure(UNAVAILABLE, "outside_media_dir", now))
         return None
     claimed = await _set(
         session,
@@ -215,6 +216,26 @@ def validated(raw: Any) -> ConversionResult:
         return ConversionResult(status="failed", error="invalid_result")
 
 
+@dataclass(frozen=True)
+class Claimed:
+    """A conversion still waited for: the recording's probed duration (None until the probe has one)."""
+
+    duration_ms: int | None
+
+
+async def current_claim(session: AsyncSession, meeting_id: int, attachment_id: int, task_id: str) -> Claimed | None:
+    """The meeting's claim if it is converting *attachment_id* for *task_id*, read without a lock; else None."""
+    row = await session.execute(
+        select(Meeting.media_duration_ms).where(
+            _holds(meeting_id, attachment_id),
+            Meeting.media_conversion_status == CONVERTING,
+            Meeting.media_conversion["task"].astext == task_id,
+        )
+    )
+    found = row.first()
+    return None if found is None else Claimed(found[0])
+
+
 async def locked_claim(session: AsyncSession, meeting_id: int, attachment_id: int, task_id: str) -> Meeting | None:
     """The meeting, locked, if it is converting *attachment_id* for *task_id*; else None (a stale result)."""
     return await session.scalar(
@@ -229,24 +250,32 @@ async def locked_claim(session: AsyncSession, meeting_id: int, attachment_id: in
     )
 
 
-def record_failure(meeting: Meeting, status: str, code: str, now: datetime) -> None:
-    """Store a failed or unavailable conversion on the locked *meeting*, keeping its attempts."""
-    attempts = int((meeting.media_conversion or {}).get("attempts", 0))
-    meeting.media_conversion_status = status
-    meeting.media_conversion = {"error": code, "attempts": attempts, "at": now.isoformat()}
+async def record_failure(session: AsyncSession, meeting: Meeting, status: str, code: str, now: datetime) -> None:
+    """Store a failed or unavailable conversion on the locked *meeting*, keeping its attempts and lock version."""
+    await _set(session, Meeting.id == meeting.id, _failure(status, code, now))
+    await session.refresh(meeting)
 
 
-def record_ready(meeting: Meeting, audio: Attachment, now: datetime) -> None:
+async def record_ready(session: AsyncSession, meeting: Meeting, audio: Attachment, now: datetime) -> None:
     """The copy *audio* is stored: it is played from now on, and the original's purge delay starts."""
-    meeting.media_audio_attachment_id = audio.id
-    meeting.media_conversion_status = READY
-    meeting.media_conversion = {"attempts": int((meeting.media_conversion or {}).get("attempts", 0))}
-    meeting.media_converted_at = now
+    await _set(
+        session,
+        Meeting.id == meeting.id,
+        {
+            "media_audio_attachment_id": audio.id,
+            "media_conversion_status": READY,
+            "media_conversion": func.jsonb_build_object("attempts", _attempts()),
+            "media_converted_at": now,
+        },
+    )
+    await session.refresh(meeting)
 
 
-def restart(session: AsyncSession, meeting: Meeting) -> None:
-    """Start the conversion again from nothing (an administrator's retry), queued once the transaction commits."""
+def restart(session: AsyncSession, meeting: Meeting, now: datetime) -> None:
+    """Start the conversion again (a retry), queued once the transaction commits; its attempts still count."""
+    attempts = int((meeting.media_conversion or {}).get("attempts", 0))
     clear(meeting, PENDING)
+    meeting.media_conversion = {"attempts": attempts, "queued_at": now.isoformat()}
     _pending.append(session, (meeting.id, meeting.media_attachment_id))  # type: ignore[arg-type]
 
 
@@ -291,6 +320,8 @@ async def due_for_conversion(
         .join(Attachment, Attachment.id == Meeting.media_attachment_id)
         .where(
             Meeting.media_audio_attachment_id.is_(None),
+            # Stored before recordings had their own directory: the media worker cannot see them.
+            Attachment.disk_filename.startswith(f"{MEETING_MEDIA_SUBDIR}/"),
             _attempts() < MAX_ATTEMPTS,
             _due(now, ceiling_seconds, converter_ready),
         )
@@ -300,15 +331,15 @@ async def due_for_conversion(
     return [(meeting_id, attachment_id) for meeting_id, attachment_id in rows.all() if attachment_id is not None]
 
 
-async def mark_pending(session: AsyncSession, items: list[tuple[int, int]]) -> None:
-    """Mark *items* ``pending`` before they are queued again (null and unavailable ones included)."""
+async def mark_pending(session: AsyncSession, items: list[tuple[int, int]], now: datetime) -> None:
+    """Mark *items* ``pending``, queued *now*, before they are queued again (null and unavailable ones included)."""
     for meeting_id, attachment_id in items:
         await _set(
             session,
             and_(_holds(meeting_id, attachment_id), Meeting.media_conversion_status.is_distinct_from(CONVERTING)),
             {
                 "media_conversion_status": PENDING,
-                "media_conversion": func.jsonb_build_object("attempts", _attempts()),
+                "media_conversion": func.jsonb_build_object("attempts", _attempts(), "queued_at", now.isoformat()),
             },
         )
 

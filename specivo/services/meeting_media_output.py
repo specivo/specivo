@@ -15,8 +15,9 @@ this module, on the main side, decides whether it is one:
   ``OpusTags`` with no tags but ffmpeg's encoder name, page sequence numbers
   without gaps, an end of stream and nothing after it. That is an Opus
   file with no other stream, video included, and no metadata;
-- its duration, from the last granule position, must match the recording's
-  (within :func:`duration_tolerance_ms`), which also catches a cut-off file.
+- its duration, from the last granule position, must fit the recording's
+  as probed (:func:`duration_matches`), which also catches a cut-off file.
+  Without a probed duration only the size cap applies.
 
 Whatever happens, the task's output directory is removed
 (:func:`remove_output_dir`). Page checksums are not verified here (the
@@ -28,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import stat
 import struct
@@ -46,6 +48,11 @@ _BOS, _EOS, _CONTINUED = 0x02, 0x04, 0x01
 #: Tags ffmpeg writes even with ``-map_metadata -1`` (its encoder's name); any other tag refuses the file.
 ALLOWED_TAGS = frozenset({"encoder"})
 _MAX_TAGS = 4
+#: The vendor string and encoder name ffmpeg writes in bit-exact mode ("Lavf", "Lavc libopus").
+_VENDOR = re.compile(rb"Lavf[0-9.]*|ffmpeg")
+_ENCODER = re.compile(rb"Lavc[0-9.]* libopus")
+#: Pages per byte of file: ffmpeg writes pages of about a second (kilobytes); a file of tiny pages is refused.
+_MIN_BYTES_PER_PAGE = 256
 _MAX_TAG_BYTES = 256
 _COPY_CHUNK = 1024 * 1024
 
@@ -79,6 +86,18 @@ class ImportedOutput:
 def duration_tolerance_ms(reference_ms: int) -> int:
     """How far the converted file's duration may be from the recording's: 1 s or 2 %, whichever is more."""
     return max(1000, reference_ms // 50)
+
+
+def duration_matches(duration_ms: int, reference_ms: int) -> bool:
+    """Whether a copy of *duration_ms* fits a recording of *reference_ms* (the container's duration).
+
+    Never longer than the recording (plus :func:`duration_tolerance_ms`); it
+    may be up to 10 % shorter, since a video's sound often starts later or
+    ends earlier than its picture. A copy cut off or made of a few good frames
+    of a broken file is much shorter.
+    """
+    tolerance = duration_tolerance_ms(reference_ms)
+    return reference_ms * 9 // 10 - tolerance <= duration_ms <= reference_ms + tolerance
 
 
 def remove_output_dir(base: Path, task_id: str) -> None:
@@ -164,7 +183,7 @@ def import_output(base: Path, task_id: str, upload_dir: Path, reference_ms: int 
     try:
         digest, size = _copy(fd, target, limit)
         info = check_ogg_opus(target)
-        if reference_ms is not None and abs(info.duration_ms - reference_ms) > duration_tolerance_ms(reference_ms):
+        if reference_ms is not None and not duration_matches(info.duration_ms, reference_ms):
             raise InvalidOutput("duration_mismatch")
     except BaseException:
         target.unlink(missing_ok=True)
@@ -238,30 +257,40 @@ def _header_packet(page: _Page, magic: bytes, code: str) -> bytes:
     return packet
 
 
-def _comments(packet: bytes) -> list[bytes]:
-    """The comments of an ``OpusTags`` packet; at most :data:`_MAX_TAGS`, each at most :data:`_MAX_TAG_BYTES`."""
+def _comments(packet: bytes) -> tuple[bytes, list[bytes]]:
+    """The vendor string and comments of an ``OpusTags`` packet, which must end right after the last one."""
     try:
-        (vendor,) = struct.unpack_from("<I", packet, 8)
-        offset = 12 + vendor
+        (vendor_length,) = struct.unpack_from("<I", packet, 8)
+        if vendor_length > _MAX_TAG_BYTES:
+            raise InvalidOutput("metadata_present")
+        vendor = packet[12 : 12 + vendor_length]
+        offset = 12 + vendor_length
         (count,) = struct.unpack_from("<I", packet, offset)
         offset += 4
-        if vendor > _MAX_TAG_BYTES or count > _MAX_TAGS:
+        if count > _MAX_TAGS:
             raise InvalidOutput("metadata_present")
         comments = []
         for _ in range(count):
             (length,) = struct.unpack_from("<I", packet, offset)
-            comments.append(packet[offset + 4 : offset + 4 + min(length, _MAX_TAG_BYTES + 1)])
+            if length > _MAX_TAG_BYTES or offset + 4 + length > len(packet):
+                raise InvalidOutput("metadata_present")
+            comments.append(packet[offset + 4 : offset + 4 + length])
             offset += 4 + length
     except struct.error:
         raise InvalidOutput("opus_tags_invalid") from None
-    return comments
+    if offset != len(packet):  # no padding or anything else after the comments
+        raise InvalidOutput("metadata_present")
+    return vendor, comments
 
 
 def _opus_tags(page: _Page) -> None:
-    """The comment header: a vendor string and no tag but :data:`ALLOWED_TAGS`."""
-    for comment in _comments(_header_packet(page, b"OpusTags", "opus_tags_missing")):
-        key = comment.split(b"=", 1)[0].decode("ascii", "replace").lower()
-        if len(comment) > _MAX_TAG_BYTES or key not in ALLOWED_TAGS:
+    """The comment header: ffmpeg's vendor string and no tag but its encoder's name (:data:`ALLOWED_TAGS`)."""
+    vendor, comments = _comments(_header_packet(page, b"OpusTags", "opus_tags_missing"))
+    if not _VENDOR.fullmatch(vendor):
+        raise InvalidOutput("metadata_present")
+    for comment in comments:
+        key, _sep, value = comment.partition(b"=")
+        if key.decode("ascii", "replace").lower() not in ALLOWED_TAGS or not _ENCODER.fullmatch(value):
             raise InvalidOutput("metadata_present")
 
 
@@ -288,9 +317,13 @@ def check_ogg_opus(path: Path) -> OpusInfo:
         _follows(second, first, first.serial)
         _opus_tags(second)
         last = second
+        pages, most = 2, path.stat().st_size // _MIN_BYTES_PER_PAGE + 8
         while (page := _read_page(handle)) is not None:
             _follows(page, last, first.serial)
             last = page
+            pages += 1
+            if pages > most:
+                raise InvalidOutput("too_many_pages")
     if not last.flags & _EOS or last is second:
         raise InvalidOutput("ogg_truncated")
     samples = last.granule - pre_skip
