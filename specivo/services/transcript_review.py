@@ -1,0 +1,554 @@
+"""Reviewing a meeting's transcript: edit a passage's text or speaker, split, merge, delete, verify and unverify.
+
+The router checks the module, that the caller may open the meeting (404) and
+holds ``manage_meetings`` (403). Every operation here then runs the "on
+behalf of" guard (``meeting_access.guard``: an agent's person must hold
+``manage_meetings`` too, 403 ``on_behalf_of_not_permitted``) and takes the
+meeting's row lock, checking again under it that the caller and the agent's
+person may still open the meeting (``meeting_access.recheck_under_lock``). So
+all edits of one meeting's transcript, and its imports, run one after the
+other: positions and numbers are changed by one writer at a time.
+
+Operations
+----------
+``edit`` (``PATCH``)
+    New text and/or another speaker; ``lock_version`` is required and a stale
+    one answers 409 ``conflict_lock_version``. A text change writes an
+    ``edit_text`` row, a speaker change a ``change_speaker`` row.
+``split``
+    Cuts the text at code point ``at`` (moved off the inside of a Thai
+    combining sequence or an emoji: :mod:`specivo.services.transcript_text`;
+    422 ``bad_split_point`` when a part would be empty). The times meet at
+    ``at_ms`` when given (it must lie within the passage's times), else in
+    proportion to the text. The first part keeps the number; the second gets
+    the next number of ``meetings.passage_sequence`` and the next position;
+    every later passage moves one position down and keeps its number. Same
+    speaker.
+``merge``
+    Joins the passage with the next one in reading order: texts with one
+    space, the start of the first and the end of the second. The first keeps
+    its number, the second is removed and the later positions close up.
+    Passages of different speakers answer 422 ``different_speakers`` unless
+    ``force``; the first one's speaker is kept. 422 ``no_next_passage`` for
+    the last passage, 422 ``passage_too_long`` past the passage text limit.
+``delete``
+    Refused with 409 ``passage_has_links`` while the passage carries a link
+    (``passage_hooks``); later positions close up.
+``verify`` / ``unverify``
+    Verified counts only as a person's act: through any API key, verify
+    answers 403 ``api_key_not_allowed`` whoever the agent acts for. Verify
+    records the verifier and the time; 422 ``no_transcript`` for a meeting
+    without one. Unverify takes it back. Both are idempotent (a no-op writes
+    nothing) and write the audit events ``meeting_transcript_verified`` /
+    ``meeting_transcript_unverified``.
+
+Split, merge and delete take an optional ``lock_version`` of the passage
+(409 when stale), so two reviewers working on one passage cannot both win.
+
+Any change to the text, speaker or passages of a **verified** transcript sets
+it back to ``imported``: an ``unverify`` row (``reason`` ``edited``) and its
+audit event follow the change's own row.
+
+Numbering invariants, after any sequence of operations: numbers are unique
+and never reused (a split takes a fresh one, a merge or delete retires one),
+positions are ``1..n`` without gaps.
+
+Every change writes its ``passage_revisions`` row with the acting principal
+(:mod:`specivo.services.passage_revisions`), calls the passage link hooks and
+the search re-index hook (:mod:`specivo.services.passage_hooks`) and
+announces ``meeting.updated`` to the readers (ids and field names only).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any, cast
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm.exc import StaleDataError
+
+from specivo.core.constants import TRANSCRIPT_MAX_MEETING_PASSAGES, TRANSCRIPT_MAX_PASSAGE_CHARS
+from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
+from specivo.core.i18n import gettext as _
+from specivo.models.meeting import TRANSCRIPT_IMPORTED, TRANSCRIPT_NONE, TRANSCRIPT_VERIFIED, Meeting
+from specivo.models.passage import MeetingSpeaker, Passage, normalize_label
+from specivo.models.user import User
+from specivo.schemas.meeting import TranscriptStatus
+from specivo.schemas.transcript_review import (
+    PassageEditIn,
+    PassageMergeIn,
+    PassageSplitIn,
+    TranscriptChangeOut,
+    TranscriptVerificationOut,
+)
+from specivo.services import acting_principal, domain_events, meeting_participants, passage_hooks, passage_revisions
+from specivo.services.meeting_access import guard, recheck_under_lock
+from specivo.services.meeting_service import principal_details
+from specivo.services.permission_service import Permission
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.transcript_service import CODE_TOO_LONG, PassageFilters, TranscriptService
+from specivo.services.transcript_text import (
+    BadSplitPointError,
+    join_texts,
+    merged_times,
+    point_in_range,
+    safe_split_point,
+    split_text,
+    split_time,
+    split_times,
+)
+
+CODE_BAD_SPLIT = "bad_split_point"
+CODE_DIFFERENT_SPEAKERS = "different_speakers"
+CODE_NO_NEXT = "no_next_passage"
+CODE_HAS_LINKS = "passage_has_links"
+CODE_TOO_LONG_PASSAGE = "passage_too_long"
+CODE_NO_TRANSCRIPT = "no_transcript"
+CODE_API_KEY_NOT_ALLOWED = "api_key_not_allowed"
+
+REASON_REQUEST = "request"
+REASON_EDITED = "edited"
+
+_audit = SecurityAuditService()
+_transcripts = TranscriptService()
+
+
+def _conflict() -> ConflictError:
+    return ConflictError(_("The passage was changed by someone else; reload it and try again"))
+
+
+def _passage_not_found() -> NotFoundError:
+    return NotFoundError(_("The meeting has no passage with this number"))
+
+
+def _bad_split(field: str) -> AppError:
+    return AppError(
+        code=CODE_BAD_SPLIT,
+        message=_("The passage cannot be split there: both parts need text, and the time must lie within it."),
+        status_code=422,
+        details={"field": field},
+    )
+
+
+class TranscriptReviewService:
+    """See the module docstring."""
+
+    # ------------------------------------------------------------------
+    # Shared steps
+    # ------------------------------------------------------------------
+
+    async def _begin(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
+        """The "on behalf of" guard, then the meeting's row lock with the visibility check again under it."""
+        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
+
+    async def _passage(self, session: AsyncSession, meeting: Meeting, number: int, lock_version: int | None) -> Passage:
+        """Passage *number* of the meeting, row-locked and freshly read; 404, or 409 for a stale *lock_version*."""
+        passage = await session.scalar(
+            select(Passage)
+            .where(Passage.meeting_id == meeting.id, Passage.number == number)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if passage is None:
+            raise _passage_not_found()
+        if lock_version is not None and lock_version != passage.lock_version:
+            raise _conflict()
+        return passage
+
+    async def _flush(self, session: AsyncSession) -> None:
+        try:
+            await session.flush()
+        except StaleDataError as exc:  # pragma: no cover - the row lock makes this unreachable
+            raise _conflict() from exc
+
+    async def _shift_positions(self, session: AsyncSession, meeting: Meeting, after: int, by: int) -> None:
+        """Move every passage after position *after* by *by* positions (numbers stay)."""
+        await session.execute(
+            update(Passage)
+            .where(Passage.meeting_id == meeting.id, Passage.position > after)
+            .values(position=Passage.position + by)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def _next_number(self, session: AsyncSession, meeting: Meeting) -> int:
+        """Hand out the meeting's next passage number (the meeting's own ``lock_version`` does not move)."""
+        number = int(
+            await session.scalar(
+                update(Meeting)
+                .where(Meeting.id == meeting.id)
+                .values(passage_sequence=Meeting.passage_sequence + 1)
+                .returning(Meeting.passage_sequence)
+                .execution_options(synchronize_session=False)
+            )
+            or 0
+        )
+        set_committed_value(meeting, "passage_sequence", number)
+        return number
+
+    async def _labels(self, session: AsyncSession, *speaker_ids: int | None) -> dict[int, str]:
+        ids = {sid for sid in speaker_ids if sid is not None}
+        if not ids:
+            return {}
+        rows = await session.execute(select(MeetingSpeaker.id, MeetingSpeaker.label).where(MeetingSpeaker.id.in_(ids)))
+        return {sid: label for sid, label in rows.all()}
+
+    async def _finish(
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        actor: User,
+        action: str,
+        changed: Sequence[int],
+        removed: Sequence[int] = (),
+    ) -> None:
+        """After a change: unverify a verified transcript, re-index, announce."""
+        if meeting.transcript_status == TRANSCRIPT_VERIFIED:
+            await self._set_unverified(session, meeting, actor, REASON_EDITED, after=action)
+        await self._flush(session)
+        await passage_hooks.reindex(session, meeting.id, list(changed), list(removed))
+        await domain_events.transcript_reviewed(session, meeting, actor, ["transcript"])
+
+    async def _out(
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        actor: User,
+        numbers: Sequence[int],
+        removed: Sequence[int] = (),
+    ) -> TranscriptChangeOut:
+        passages, _total = await _transcripts.list_passages(
+            session, meeting, actor, PassageFilters(numbers=tuple(numbers)), 0, max(len(numbers), 1)
+        )
+        return TranscriptChangeOut(
+            passages=passages,
+            removed_numbers=list(removed),
+            transcript_status=cast("TranscriptStatus", meeting.transcript_status),
+        )
+
+    # ------------------------------------------------------------------
+    # Edit
+    # ------------------------------------------------------------------
+
+    async def edit(
+        self, session: AsyncSession, meeting: Meeting, number: int, data: PassageEditIn, actor: User
+    ) -> TranscriptChangeOut:
+        """Change the passage's text and/or speaker; see the module docstring."""
+        await self._begin(session, meeting, actor)
+        passage = await self._passage(session, meeting, number, data.lock_version)
+        actions: list[str] = []
+        if data.text is not None and data.text != passage.text:
+            passage_revisions.record(
+                session, meeting, actor, "edit_text", passage_number=number, old_text=passage.text, new_text=data.text
+            )
+            passage.text = data.text
+            actions.append("edit_text")
+        if data.changes_speaker:
+            new_speaker = await self._speaker(session, meeting, data)
+            if new_speaker != passage.speaker_id:
+                labels = await self._labels(session, passage.speaker_id, new_speaker)
+                passage_revisions.record(
+                    session,
+                    meeting,
+                    actor,
+                    "change_speaker",
+                    passage_number=number,
+                    old_speaker_id=passage.speaker_id,
+                    new_speaker_id=new_speaker,
+                    details={
+                        "old_speaker": labels.get(passage.speaker_id) if passage.speaker_id else None,
+                        "new_speaker": labels.get(new_speaker) if new_speaker else None,
+                    },
+                )
+                passage.speaker_id = new_speaker
+                actions.append("change_speaker")
+        if actions:
+            await self._flush(session)
+            await self._finish(session, meeting, actor, actions[-1], [passage.id])
+        return await self._out(session, meeting, actor, [number])
+
+    async def _speaker(self, session: AsyncSession, meeting: Meeting, data: PassageEditIn) -> int | None:
+        """The speaker id *data* names: one of the meeting's by id, by label (created unmapped if new), or none."""
+        if data.speaker is not None:
+            found = await session.scalar(
+                select(MeetingSpeaker.id).where(
+                    MeetingSpeaker.meeting_id == meeting.id, MeetingSpeaker.label == data.speaker
+                )
+            )
+            if found is not None:
+                return int(found)
+            row = MeetingSpeaker(
+                meeting_id=meeting.id, label=data.speaker, label_normalized=normalize_label(data.speaker)
+            )
+            session.add(row)
+            await session.flush()
+            return row.id
+        if data.speaker_id is None:
+            return None
+        found = await session.scalar(
+            select(MeetingSpeaker.id).where(
+                MeetingSpeaker.meeting_id == meeting.id, MeetingSpeaker.id == data.speaker_id
+            )
+        )
+        if found is None:
+            raise ValidationError(_("The meeting has no speaker with this id"), field="speaker_id")
+        return int(found)
+
+    # ------------------------------------------------------------------
+    # Split
+    # ------------------------------------------------------------------
+
+    async def split(
+        self, session: AsyncSession, meeting: Meeting, number: int, data: PassageSplitIn, actor: User
+    ) -> TranscriptChangeOut:
+        """Split the passage at ``data.at``; see the module docstring."""
+        await self._begin(session, meeting, actor)
+        passage = await self._passage(session, meeting, number, data.lock_version)
+        old_text, old_times = passage.text, (passage.start_ms, passage.end_ms)
+        try:
+            cut = safe_split_point(old_text, data.at)
+            first, second = split_text(old_text, data.at)
+        except BadSplitPointError as exc:
+            raise _bad_split("at") from exc
+        point = self._split_ms(passage, data, cut)
+        if await _transcripts.count(session, meeting) + 1 > TRANSCRIPT_MAX_MEETING_PASSAGES:
+            raise AppError(
+                code=CODE_TOO_LONG,
+                message=_("A meeting holds at most %(count)d passages.") % {"count": TRANSCRIPT_MAX_MEETING_PASSAGES},
+                status_code=422,
+            )
+        first_times, second_times = split_times(passage.start_ms, passage.end_ms, point)
+        new_number = await self._next_number(session, meeting)
+        await self._shift_positions(session, meeting, passage.position, 1)
+        new = Passage(
+            meeting_id=meeting.id,
+            project_id=meeting.project_id,
+            number=new_number,
+            position=passage.position + 1,
+            speaker_id=passage.speaker_id,
+            start_ms=second_times[0],
+            end_ms=second_times[1],
+            text=second,
+        )
+        session.add(new)
+        passage.text = first
+        passage.start_ms, passage.end_ms = first_times
+        await self._flush(session)
+        await passage_hooks.on_split(session, passage.id, new.id, cut, old_text.index(second, cut))
+        passage_revisions.record(
+            session,
+            meeting,
+            actor,
+            "split",
+            passage_number=number,
+            numbers=[number, new_number],
+            old_text=old_text,
+            new_text=first,
+            details=_split_details(new_number, second, data.at, cut, point, old_times),
+        )
+        await self._finish(session, meeting, actor, "split", [passage.id, new.id])
+        return await self._out(session, meeting, actor, [number, new_number])
+
+    def _split_ms(self, passage: Passage, data: PassageSplitIn, cut: int) -> int | None:
+        if data.at_ms is None:
+            return split_time(passage.start_ms, passage.end_ms, cut, len(passage.text))
+        if not point_in_range(passage.start_ms, passage.end_ms, data.at_ms):
+            raise _bad_split("at_ms")
+        return data.at_ms
+
+    # ------------------------------------------------------------------
+    # Merge
+    # ------------------------------------------------------------------
+
+    async def merge(
+        self, session: AsyncSession, meeting: Meeting, number: int, data: PassageMergeIn, actor: User
+    ) -> TranscriptChangeOut:
+        """Merge the passage with the next one; see the module docstring."""
+        await self._begin(session, meeting, actor)
+        first = await self._passage(session, meeting, number, data.lock_version)
+        second = await session.scalar(
+            select(Passage)
+            .where(Passage.meeting_id == meeting.id, Passage.position > first.position)
+            .order_by(Passage.position, Passage.number)
+            .limit(1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if second is None:
+            raise AppError(code=CODE_NO_NEXT, message=_("This is the last passage."), status_code=422)
+        if first.speaker_id != second.speaker_id and not data.force:
+            raise AppError(
+                code=CODE_DIFFERENT_SPEAKERS,
+                message=_("The passages have different speakers; merge with force to keep the first one's."),
+                status_code=422,
+            )
+        merged = join_texts(first.text, second.text)
+        if len(merged) > TRANSCRIPT_MAX_PASSAGE_CHARS:
+            raise AppError(
+                code=CODE_TOO_LONG_PASSAGE,
+                message=_("A passage holds at most %(count)d characters.") % {"count": TRANSCRIPT_MAX_PASSAGE_CHARS},
+                status_code=422,
+            )
+        await passage_hooks.on_merge(session, first.id, second.id, _merge_shift(first.text, second.text))
+        labels = await self._labels(session, second.speaker_id)
+        passage_revisions.record(
+            session,
+            meeting,
+            actor,
+            "merge",
+            passage_number=number,
+            numbers=[number, second.number],
+            old_text=first.text,
+            new_text=merged,
+            details={
+                "merged_number": second.number,
+                "merged_text": second.text,
+                "merged_speaker": labels.get(second.speaker_id) if second.speaker_id else None,
+                "forced": first.speaker_id != second.speaker_id,
+                "old_times": [[first.start_ms, first.end_ms], [second.start_ms, second.end_ms]],
+            },
+        )
+        first.start_ms, first.end_ms = merged_times((first.start_ms, first.end_ms), (second.start_ms, second.end_ms))
+        first.text = merged
+        removed, removed_position = second.number, second.position
+        await session.delete(second)
+        await self._flush(session)
+        await self._shift_positions(session, meeting, removed_position, -1)
+        await self._finish(session, meeting, actor, "merge", [first.id], [removed])
+        return await self._out(session, meeting, actor, [number], [removed])
+
+    # ------------------------------------------------------------------
+    # Delete
+    # ------------------------------------------------------------------
+
+    async def delete(
+        self, session: AsyncSession, meeting: Meeting, number: int, actor: User, lock_version: int | None = None
+    ) -> None:
+        """Delete the passage; 409 ``passage_has_links`` while it carries a link."""
+        await self._begin(session, meeting, actor)
+        passage = await self._passage(session, meeting, number, lock_version)
+        if await passage_hooks.has_links(session, passage.id):
+            raise AppError(
+                code=CODE_HAS_LINKS,
+                message=_("The passage is linked; remove its links before deleting it."),
+                status_code=409,
+            )
+        labels = await self._labels(session, passage.speaker_id)
+        passage_revisions.record(
+            session,
+            meeting,
+            actor,
+            "delete",
+            passage_number=number,
+            old_text=passage.text,
+            old_speaker_id=passage.speaker_id,
+            details={
+                "position": passage.position,
+                "old_speaker": labels.get(passage.speaker_id) if passage.speaker_id else None,
+                "old_times": [passage.start_ms, passage.end_ms],
+            },
+        )
+        position = passage.position
+        await session.delete(passage)
+        await self._flush(session)
+        await self._shift_positions(session, meeting, position, -1)
+        await self._finish(session, meeting, actor, "delete", [], [number])
+
+    # ------------------------------------------------------------------
+    # Verify
+    # ------------------------------------------------------------------
+
+    async def verify(self, session: AsyncSession, meeting: Meeting, actor: User) -> TranscriptVerificationOut:
+        """Mark the transcript verified by *actor*, a person signed in; see the module docstring."""
+        principal = acting_principal.principal_for(actor.id)
+        if principal is not None and principal.api_key_id is not None:
+            raise AppError(
+                code=CODE_API_KEY_NOT_ALLOWED,
+                message=_("Only a person signed in can mark a transcript verified; API keys cannot."),
+                status_code=403,
+            )
+        await self._begin(session, meeting, actor)
+        if meeting.transcript_status == TRANSCRIPT_NONE:
+            raise AppError(code=CODE_NO_TRANSCRIPT, message=_("The meeting has no transcript yet."), status_code=422)
+        if meeting.transcript_status != TRANSCRIPT_VERIFIED:
+            meeting.transcript_status = TRANSCRIPT_VERIFIED
+            meeting.verified_by_id = actor.id
+            meeting.verified_at = datetime.now(UTC)
+            passage_revisions.record(session, meeting, actor, "verify")
+            await self._log(session, meeting, actor, AuditEvent.MEETING_TRANSCRIPT_VERIFIED, {})
+            await session.flush()
+            await domain_events.transcript_reviewed(session, meeting, actor, ["transcript_status"])
+        return await self.status_out(session, meeting, actor)
+
+    async def unverify(self, session: AsyncSession, meeting: Meeting, actor: User) -> TranscriptVerificationOut:
+        """Take the verified mark back (the transcript is ``imported`` again); a no-op when it is not verified."""
+        await self._begin(session, meeting, actor)
+        if meeting.transcript_status == TRANSCRIPT_VERIFIED:
+            await self._set_unverified(session, meeting, actor, REASON_REQUEST)
+            await session.flush()
+            await domain_events.transcript_reviewed(session, meeting, actor, ["transcript_status"])
+        return await self.status_out(session, meeting, actor)
+
+    async def _set_unverified(
+        self, session: AsyncSession, meeting: Meeting, actor: User, reason: str, *, after: str | None = None
+    ) -> None:
+        meeting.transcript_status = TRANSCRIPT_IMPORTED
+        meeting.verified_by_id = None
+        meeting.verified_at = None
+        details: dict[str, Any] = {"reason": reason}
+        if after is not None:
+            details["after"] = after
+        passage_revisions.record(session, meeting, actor, "unverify", details=details)
+        await self._log(session, meeting, actor, AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED, details)
+
+    async def _log(
+        self, session: AsyncSession, meeting: Meeting, actor: User, event: AuditEvent, extra: dict[str, Any]
+    ) -> None:
+        details: dict[str, Any] = {"number": meeting.number, **extra}
+        details.update(principal_details(actor))
+        await _audit.log_event(
+            session,
+            event,
+            user_id=actor.id,
+            resource_type="meeting",
+            resource_id=meeting.id,
+            project_id=meeting.project_id,
+            details=details,
+        )
+
+    async def status_out(self, session: AsyncSession, meeting: Meeting, reader: User) -> TranscriptVerificationOut:
+        """The transcript's review status as *reader* sees it (the verifier named as they may see them)."""
+        await session.refresh(meeting)
+        people = await meeting_participants.people_out(
+            session, reader, {meeting.verified_by_id} if meeting.verified_by_id is not None else set()
+        )
+        return TranscriptVerificationOut(
+            transcript_status=cast("TranscriptStatus", meeting.transcript_status),
+            verified_by=people.get(meeting.verified_by_id) if meeting.verified_by_id is not None else None,
+            verified_at=meeting.verified_at,
+            meeting_lock_version=meeting.lock_version,
+        )
+
+
+def _split_details(
+    new_number: int, second: str, requested: int, cut: int, point: int | None, old_times: tuple[int | None, int | None]
+) -> dict[str, Any]:
+    return {
+        "new_number": new_number,
+        "second_text": second,
+        "at": cut,
+        "requested_at": requested,
+        "at_ms": point,
+        "old_times": list(old_times),
+    }
+
+
+def _merge_shift(first: str, second: str) -> int:
+    """How far the second passage's code point offsets move in the merged text (``join_texts``)."""
+    left = first.rstrip()
+    lead = len(second) - len(second.lstrip())
+    joiner = 1 if left and second.strip() else 0
+    return len(left) + joiner - lead

@@ -257,6 +257,8 @@ class MeetingOut(BaseModel):
     location: str | None
     status: MeetingStatus
     transcript_status: TranscriptStatus
+    verified_by: ParticipantUserOut | None = Field(default=None, description="Who marked the transcript verified")
+    verified_at: datetime | None = None
     transcript_warning_counts: dict[str, int] | None = None
     visibility: MeetingVisibility
     agenda: str | None

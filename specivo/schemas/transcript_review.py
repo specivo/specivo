@@ -1,0 +1,115 @@
+"""Request and response schemas of transcript review: edit, split, merge, delete, verify, and the edit history."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS, TRANSCRIPT_MAX_SPEAKER_CHARS, TRANSCRIPT_MAX_TIME_MS
+from specivo.schemas.meeting import ParticipantUserOut, TranscriptStatus
+from specivo.schemas.transcript import PassageOut
+
+RevisionAction = Literal["edit_text", "change_speaker", "split", "merge", "delete", "import", "verify", "unverify"]
+
+
+class PassageEditIn(BaseModel):
+    """``PATCH /{n}/passages/{number}/``: new text, another speaker, or both.
+
+    The speaker is named by ``speaker_id`` (a speaker of this meeting; ``null``
+    for none) or by ``speaker`` (a label: the meeting's speaker of that label,
+    or a new unmapped one), not both.
+    """
+
+    lock_version: int = Field(description="The passage's lock_version as read; 409 when it changed since")
+    text: str | None = Field(default=None, min_length=1, max_length=TRANSCRIPT_MAX_PASSAGE_CHARS)
+    speaker_id: int | None = Field(default=None, gt=0)
+    speaker: str | None = Field(default=None, max_length=TRANSCRIPT_MAX_SPEAKER_CHARS)
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("The text cannot be blank")
+        return value.strip() if value is not None else None
+
+    @field_validator("speaker")
+    @classmethod
+    def _speaker(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("The speaker label cannot be blank")
+        return value.strip() if value is not None else None
+
+    @model_validator(mode="after")
+    def _one_change(self) -> PassageEditIn:
+        if "speaker_id" in self.model_fields_set and self.speaker is not None:
+            raise ValueError("Give speaker_id or speaker, not both")
+        if self.text is None and not self.changes_speaker:
+            raise ValueError("Give text, speaker_id or speaker")
+        return self
+
+    @property
+    def changes_speaker(self) -> bool:
+        return "speaker_id" in self.model_fields_set or self.speaker is not None
+
+
+class PassageSplitIn(BaseModel):
+    """``POST /{n}/passages/{number}/split/``: cut the text at ``at`` (code points); optionally where the time is cut.
+
+    Without ``at_ms`` the times are divided in proportion to the text.
+    """
+
+    at: int = Field(gt=0, le=TRANSCRIPT_MAX_PASSAGE_CHARS, description="A code point offset into the text")
+    at_ms: int | None = Field(default=None, ge=0, le=TRANSCRIPT_MAX_TIME_MS)
+    lock_version: int | None = Field(default=None, description="When given, 409 if the passage changed since")
+
+
+class PassageMergeIn(BaseModel):
+    """``POST /{n}/passages/{number}/merge/``: merge the passage with the next one."""
+
+    force: bool = Field(default=False, description="Merge passages of different speakers (the first one's is kept)")
+    lock_version: int | None = Field(default=None, description="When given, 409 if the passage changed since")
+
+
+class TranscriptChangeOut(BaseModel):
+    """The result of an edit, split or merge: the passages as they are now, and the transcript's status."""
+
+    passages: list[PassageOut] = Field(description="The changed and new passages, in reading order")
+    removed_numbers: list[int] = Field(default_factory=list)
+    transcript_status: TranscriptStatus
+
+
+class TranscriptVerificationOut(BaseModel):
+    """The transcript's review status after verify or unverify."""
+
+    transcript_status: TranscriptStatus
+    verified_by: ParticipantUserOut | None = None
+    verified_at: datetime | None = None
+    meeting_lock_version: int
+
+
+class PassageRevisionOut(BaseModel):
+    """One change to a meeting's transcript, oldest first.
+
+    ``user`` made it, through an API key when ``via_api_key``; ``on_behalf_of``
+    is the person an agent acted for (a person's own key names that person);
+    ``autonomous`` an agent that acts for nobody. ``details`` holds the numbers
+    involved (``numbers``) and what else the action changed: for a split the
+    new number and the second part's text, for a merge the merged number and
+    its text, for a speaker change the labels.
+    """
+
+    id: int
+    action: RevisionAction
+    passage_number: int | None
+    old_text: str | None
+    new_text: str | None
+    old_speaker_id: int | None
+    new_speaker_id: int | None
+    details: dict[str, Any] | None
+    user: ParticipantUserOut | None
+    on_behalf_of: ParticipantUserOut | None
+    via_api_key: bool
+    autonomous: bool
+    created_at: datetime
