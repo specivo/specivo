@@ -14,7 +14,8 @@ so autogenerate saw no drift. Both columns, and their models, are now
 The type change rewrites each table under an ``ACCESS EXCLUSIVE`` lock. Their
 foreign keys and indexes are kept and rebuilt by PostgreSQL.
 
-The downgrade turns both columns back into ``INTEGER``.
+The downgrade turns both columns back into ``INTEGER``; it fails if a stored id
+no longer fits, as the ``0108`` downgrade does.
 """
 
 from __future__ import annotations

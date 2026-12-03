@@ -198,8 +198,9 @@ Migration `0108` brings the database in line with the models: two API key column
 `external_systems.is_active` becomes `NOT NULL`, and three unused indexes are dropped. Migration
 `0109` makes the reporter API key columns of `ai_usage_entries` and `agent_work_activities`
 `BIGINT` too. Both run on their own; you don't need to do anything. Changing a column type
-rewrites the table under an exclusive lock (`journals` in `0108`, `ai_usage_entries` in `0109`), so
-on a large instance the upgrade takes a few minutes of downtime.
+rewrites the table under an exclusive lock (`journals` and `agent_sessions` in `0108`,
+`ai_usage_entries` and `agent_work_activities` in `0109`), so on a large instance the upgrade can
+take a few minutes of downtime.
 
 ## Upgrading to 0.17.0
 
