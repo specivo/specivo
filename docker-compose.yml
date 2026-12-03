@@ -146,6 +146,10 @@ services:
   # delete a stored recording; a read-only root file system; no
   # capabilities; CPU, memory and process limits. Each tool run gets its own
   # time, CPU and memory limits on top (specivo/core/media_tools.py).
+  # One task at a time, in the worker process itself (--pool=solo), which is PID 1:
+  # a taken-over tool can neither kill nor stop it, and everything a tool leaves
+  # behind is handed to it and killed after the run. Celery's time limits do not
+  # apply under solo; each tool run has its own wall-clock limit.
   # With REDIS_URL pointing at your own server, create the same ACL user there
   # and set MEDIA_REDIS_URL, and attach this service to a network that reaches
   # it (an override file). With MEDIA_QUEUE=celery, scale it to 0.
@@ -154,7 +158,7 @@ services:
     command: >-
       celery -A specivo.tasks worker --loglevel=info
       --queues=media
-      --concurrency=${MEDIA_WORKER_CONCURRENCY:-1}
+      --pool=solo
       --hostname=media@%h
       --without-gossip --without-mingle --without-heartbeat
     entrypoint: []

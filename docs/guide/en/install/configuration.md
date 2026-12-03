@@ -914,7 +914,7 @@ has run, the metadata is **pending**.
   only `REDIS_URL` (for a Valkey user like `specivo-media`), `SPECIVO_MEDIA_WORKER=1` and the
   variables above in its environment, read access to the recordings directory
   (`MEDIA_INPUT_DIR`, default `data/attachments/meeting-media`), and
-  `celery -A specivo.tasks worker --queues=media --concurrency=1 --without-gossip --without-mingle --without-heartbeat`.
+  `celery -A specivo.tasks worker --queues=media --pool=solo --without-gossip --without-mingle --without-heartbeat`.
   For a small install you may instead run probes in your main worker: set `MEDIA_QUEUE=celery`
   and `MEDIA_ALLOW_UNISOLATED=true`. No ACL user is needed then, but ffprobe runs next to your
   database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and

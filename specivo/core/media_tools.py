@@ -36,7 +36,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -206,9 +206,31 @@ def _become_subreaper() -> bool:
         return False
 
 
-def _descendants(pid: int) -> list[int]:
-    """Every process below *pid* (Linux ``/proc/<pid>/task/*/children``); empty where that is not available."""
-    found: list[int] = []
+#: How long the clean-up after a run may take before it gives up (and logs what is left).
+LEFTOVER_DEADLINE_SECONDS = 5.0
+_LEFTOVER_POLL_SECONDS = 0.02
+
+#: A process as seen once: its pid and its start time (``/proc/<pid>/stat`` field 22), so a reused
+#: pid is never taken for the process that was there before.
+type ProcessKey = tuple[int, int]
+
+
+def _start_time(pid: int) -> int | None:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    # The command name (field 2) may hold spaces and parentheses: count from the last ")".
+    fields = stat.rsplit(")", 1)[-1].split()
+    try:
+        return int(fields[19])  # field 22 overall
+    except IndexError, ValueError:
+        return None
+
+
+def _descendants(pid: int) -> list[ProcessKey]:
+    """Every process below *pid* with its start time (Linux ``/proc``); empty where that is not available."""
+    found: list[ProcessKey] = []
     pending = [pid]
     while pending:
         parent = pending.pop()
@@ -217,38 +239,77 @@ def _descendants(pid: int) -> list[int]:
                 pids = [int(p) for p in children.read_text().split()]
             except OSError, ValueError:
                 continue
-            found.extend(pids)
-            pending.extend(pids)
+            for child in pids:
+                started = _start_time(child)
+                if started is not None:
+                    found.append((child, started))
+                    pending.append(child)
     return found
 
 
-def kill_leftovers(keep: frozenset[int] = frozenset()) -> int:
-    """Kill every process this one has below it but those in *keep* (there before the run); how many.
+def _reap(pids: set[int]) -> None:
+    """Collect the exit of those of *pids* that are this process's children, without blocking."""
+    for pid in list(pids):
+        try:
+            done, _status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:  # not ours (yet): its parent reaps it, or it is handed to us later
+            pids.discard(pid)
+            continue
+        if done:
+            pids.discard(pid)
 
-    A tool taken over through a decoder bug may fork and ``setsid()`` to
-    outlive its process group. As a subreaper this process inherits such an
-    orphan, so after each run nothing of the tool is left: it cannot touch
-    the output of a later run (they share the worker's user). Processes that
-    were there before the run (a Celery pool's children, when the tool runs
-    in the worker's main process) are left alone.
+
+def kill_leftovers(keep: frozenset[ProcessKey] = frozenset(), deadline: float = LEFTOVER_DEADLINE_SECONDS) -> int:
+    """Kill every process below this one but those in *keep* (there before the run); how many were signalled.
+
+    The tool runs in its own process group, which is killed first, but a tool
+    taken over through a decoder bug may ``setsid()`` out of it. This process
+    is a subreaper (:func:`_become_subreaper`), so such an orphan is handed
+    to it instead of to init and shows up here; the scan repeats, without
+    blocking, until nothing is left or *deadline* seconds have passed (then it
+    logs what is left). So nothing of a run survives to touch a later run's
+    output (they share the worker's user). The media worker's pids limit
+    bounds how many processes a fork loop can make in the meantime.
     """
-    killed = 0
-    for _round in range(3):  # killing a parent hands its children to us: look again
-        found = [pid for pid in _descendants(os.getpid()) if pid not in keep]
-        if not found:
-            break
-        for pid in found:
-            try:
-                os.kill(pid, signal.SIGKILL)
-                killed += 1
-            except ProcessLookupError, PermissionError:
-                continue
-        for pid in found:
-            try:
-                os.waitpid(pid, 0)  # only our own children (orphans we inherited) can be reaped here
-            except ChildProcessError, OSError:
-                continue
-    return killed
+    import time
+
+    signalled: set[int] = set()
+    unreaped: set[int] = set()
+    stop = time.monotonic() + deadline
+    while True:
+        left = [pid for pid, _started in _descendants(os.getpid()) if (pid, _started) not in keep]
+        if not left and not unreaped:
+            return len(signalled)
+        if time.monotonic() >= stop:
+            _give_up_cleaning(len(left) + len(unreaped), deadline)
+            return len(signalled)
+        fresh = _kill_all(pid for pid in left if pid not in signalled)
+        signalled |= fresh
+        unreaped |= fresh
+        _reap(unreaped)
+        time.sleep(_LEFTOVER_POLL_SECONDS)
+
+
+def _kill_all(pids: Iterable[int]) -> set[int]:
+    """SIGKILL *pids*; those that were signalled."""
+    done: set[int] = set()
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError, PermissionError:
+            continue
+        done.add(pid)
+    return done
+
+
+def _give_up_cleaning(left: int, deadline: float) -> None:
+    import logging
+
+    logging.getLogger(__name__).error("Media tool clean-up: %d processes still left after %.0f s", left, deadline)
+    if os.environ.get("SPECIVO_MEDIA_WORKER") == "1" and os.getpid() == 1:
+        # The isolated worker is PID 1 of its container: exiting kills every process in it,
+        # and Compose starts it again.
+        os._exit(1)
 
 
 def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, stdout_to: Path | None = None) -> ToolRun:
@@ -288,6 +349,8 @@ def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, stdout_to: Path |
                 if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
                     _kill_group(process)
                     process.wait()
+                # Whatever the tool left in its group, then whatever left the group (setsid).
+                _kill_group(process)
                 kill_leftovers(before)
         stdout = b"" if stdout_to is not None else _read_capped(out_path, limits.capture_bytes)
         stderr = _read_capped(err_path, limits.capture_bytes)

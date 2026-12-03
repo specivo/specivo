@@ -171,6 +171,8 @@ def test_the_media_worker_is_isolated() -> None:
     # The queue is fixed: MEDIA_QUEUE in .env must never point this worker at the default queue.
     assert "--queues=media" in command.split()
     assert {"--without-gossip", "--without-mingle", "--without-heartbeat"} <= set(command.split())
+    # The task runs in PID 1 itself: a tool can neither kill nor stop it, and orphans are handed to it.
+    assert "--pool=solo" in command.split()
     assert media["image"] == compose["services"]["celery-worker"]["image"]
 
     # No .env and no secrets: only the broker URL and its own settings.
