@@ -97,7 +97,7 @@ def converter_unavailable(redis_url: str, queue: str) -> str | None:
     ``no_media_worker`` (no fresh report, or Valkey cannot be read),
     ``ffmpeg_not_found`` (the worker has no ffmpeg) or ``busy`` (the media
     queue is backed up). Checked before a conversion is queued: without a
-    converter the recording is played as uploaded, and the sweep tries again.
+    converter the recording is ``unavailable`` (nothing plays), and the sweep tries again.
     """
     import redis
 

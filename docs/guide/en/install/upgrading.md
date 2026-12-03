@@ -224,7 +224,9 @@ sound once the original is deleted.** Conversion is on by default.
    300 MB.
 2. `docker compose up -d` as usual. Migration `0111` adds the conversion columns.
 3. Recordings already stored are converted by an hourly job, 50 at a time, and their uploads are
-   deleted 24 hours later. To keep the uploads longer, set **Delete uploads after conversion
+   deleted 24 hours later. Until its copy is made, a recording does not play (administrators can
+   download it). Recordings stored outside `attachments/meeting-media/` (only from development
+   builds of 0.18.0) are never converted: they show `unavailable` and play only with conversion off. To keep the uploads longer, set **Delete uploads after conversion
    (hours)** in **Administration → Settings → Meeting recordings** (or a project's
    `meeting_media_original_retention_hours`) before the job runs. To keep playing uploads as they
    are, turn conversion off there; read what that means first.

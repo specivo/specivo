@@ -605,8 +605,12 @@ async def test_switching_off_plays_what_waits_and_stops_the_purge_switching_on_b
     assert (await _row(db_session, world, later)).media_conversion_status == "pending"
 
 
-async def test_without_a_converter_the_upload_is_unavailable_and_plays(
-    client: AsyncClient, world: World, dirs: tuple[Path, Path], db_session: AsyncSession
+async def test_without_a_converter_nothing_plays_admins_get_the_original_and_the_reason_is_shown(
+    client: AsyncClient,
+    world: World,
+    dirs: tuple[Path, Path],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from specivo.services.meeting_media_convert import mark_unavailable
     from tests.fixtures import meeting_media as tiny
@@ -618,10 +622,22 @@ async def test_without_a_converter_the_upload_is_unavailable_and_plays(
     assert meeting.media_attachment_id is not None
     assert await mark_unavailable(db_session, meeting.id, meeting.media_attachment_id, "ffmpeg_not_found", utcnow())
     await db_session.commit()
+    # Conversion on, ffmpeg missing: nothing plays, the reason is shown.
     media = await _media(client, world, number)
     assert media["conversion_status"] == "unavailable" and media["conversion_error"] == "ffmpeg_not_found"
-    got = await call(client, world, "member", "GET", media["url"])
-    assert got.status_code == 200 and got.headers["content-disposition"].startswith("inline;")
+    assert media["url"] is None and media["original"] is None
+    url = f"/api/v1/attachments/{meeting.media_attachment_id}/download/"
+    assert (await call(client, world, "member", "GET", url)).status_code == 404
+    # An administrator downloads the original, never inline.
+    admin_view = await _media(client, world, number, "manager")
+    assert admin_view["original"]["attachment_id"] == meeting.media_attachment_id
+    got = await call(client, world, "manager", "GET", url)
+    assert got.status_code == 200 and got.headers["content-disposition"].startswith("attachment;")
+    # Only turning conversion off plays the upload.
+    set_conversion(monkeypatch, "off")
+    played = await _media(client, world, number)
+    assert played["url"] == url
+    assert (await call(client, world, "member", "GET", url)).headers["content-disposition"].startswith("inline;")
 
 
 async def test_only_an_instance_admin_changes_the_setting_and_every_change_is_audited(
@@ -792,7 +808,7 @@ async def test_attempts_are_capped_and_given_up(
     assert refused.json()["errors"][0]["code"] == "media_conversion_attempts_exhausted"
 
 
-async def test_a_recording_outside_the_media_directory_is_never_converted_and_plays(
+async def test_a_recording_outside_the_media_directory_is_never_converted(
     client: AsyncClient, world: World, dirs: tuple[Path, Path], db_session: AsyncSession
 ) -> None:
     meeting = await _tiny(client, world, db_session)
@@ -812,6 +828,7 @@ async def test_a_recording_outside_the_media_directory_is_never_converted_and_pl
     await db_session.commit()
     media = await _media(client, world, int(meeting.number))
     assert media["conversion_status"] == "unavailable" and media["conversion_error"] == "outside_media_dir"
+    assert media["url"] is None
 
 
 async def test_a_tools_report_the_media_worker_bloated_is_ignored() -> None:

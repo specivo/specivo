@@ -949,8 +949,9 @@ from the decoded sound, so it carries neither.
   deleted; anyone who may manage the meeting's recording can retry,
   `POST /api/v1/projects/<key>/meetings/<n>/media/conversion/`, up to ten attempts in all, or delete
   the recording) and `unavailable` (no media worker with ffmpeg has reported, or the recording was
-  stored before 0.18.0 outside `attachments/meeting-media/`: the original plays as before, with the
-  file headers below).
+  stored before 0.18.0 outside `attachments/meeting-media/`; `conversion_error` says which). While
+  conversion is on, only converted copies ever play: nothing plays while a recording is pending,
+  converting, failed or unavailable, and administrators can still download the original.
 - **The original** is kept until its delay has passed, then deleted by an hourly job (audited as
   `meeting_media_original_purged`); the copy stays. Until then, only instance administrators and
   the project's administrators can download it (`media.original` in the meeting), as a download,
@@ -975,9 +976,9 @@ from the decoded sound, so it carries neither.
       they do not protect the decoder.
 - **Switching:** off → on converts new uploads at once and, through an hourly job, the recordings
   that have no copy yet (50 per hour, oldest first), then deletes their originals after the delay.
-  This includes recordings stored before 0.18.0. On → off stops converting and deleting: copies
-  already made keep playing, recordings waiting for a copy play as uploaded, and originals already
-  deleted do not come back.
+  This includes recordings stored before 0.18.0; until their copy is made they do not play. On →
+  off stops converting and deleting: copies already made keep playing, recordings without a copy
+  play as uploaded, and originals already deleted do not come back.
 - **Isolated:** ffmpeg decodes the whole untrusted file, so it runs only in `celery-media`, with
   everything listed under [Recording metadata](#recording-metadata). It reads the recording
   read-only. ffmpeg itself gets no path to write: it writes to its standard output, which the
@@ -1001,10 +1002,11 @@ from the decoded sound, so it carries neither.
     of the recording's length, at most `FFMPEG_TIMEOUT_SECONDS`, plus CPU, memory
     (`MEDIA_TOOL_MEMORY_MB`) and file size limits; a run that fails or is killed leaves no file.
 - **Without ffmpeg**, or without a media worker: conversion shows as **unavailable** in the
-  settings card and on the admin dashboard, and recordings are played as uploaded, with the file
-  headers above. Nothing is deleted. Once a media worker with ffmpeg reports, the hourly job
-  converts them. This follows the media worker's report, so a stopped or broken media worker
-  means uploads are played as they are until it is back.
+  settings card, on the admin dashboard and on each new recording (`conversion_error`
+  `ffmpeg_not_found` or `no_media_worker`). Those recordings do not play; administrators can
+  download the originals, and nothing is deleted. Once a media worker with ffmpeg reports, the
+  hourly job converts them. Installs that cannot run ffmpeg turn conversion off to play uploads as
+  they are (read what that means above).
 - **Retries:** like probes, conversions that were lost or failed for a reason that may pass (no
   ffmpeg, a missing file or output, a full `media-out`, a run killed for memory) are queued again
   by the hourly job six hours later, up to five attempts; then `failed` with `gave_up`. A timeout

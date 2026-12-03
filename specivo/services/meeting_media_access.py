@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,17 +77,44 @@ async def media_for(
     )
 
 
-async def is_played(session: AsyncSession, attachment: Attachment) -> bool:
-    """Whether *attachment* (of a meeting) is the file its meeting plays now."""
-    meeting = await session.get(Meeting, attachment.container_id)
-    if meeting is None:
-        return False
-    return played_attachment_id(meeting, await conversion_on(session)) == attachment.id
+@dataclass(frozen=True)
+class MediaFile:
+    """Which file of a meeting's recording a reader gets, and how.
+
+    ``role`` is ``played`` (the file the meeting plays: its audio copy once
+    converted, else the upload while it is played as it is; served inline to
+    everyone who may open the meeting) or ``original`` (any other file of
+    the meeting, in practice the upload before its purge: administrators
+    only, a download, never inline).
+    """
+
+    attachment_id: int
+    role: Literal["played", "original"]
+
+    @property
+    def inline(self) -> bool:
+        return self.role == "played"
 
 
-async def may_open_file(session: AsyncSession, user: User, attachment: Attachment) -> bool:
-    """Whether *user*, who may open the meeting, may get this file of it (see the module docstring)."""
-    if await is_played(session, attachment):
-        return True
+async def media_file(session: AsyncSession, user: User, meeting: Meeting, attachment_id: int) -> MediaFile | None:
+    """The one decision on serving a meeting's recording: *attachment_id* of *meeting* for *user*, or None.
+
+    The caller has already checked that *user* may open the meeting. None
+    when the file is not the meeting's, or is its original and *user* does
+    not administer the project (404 for them, as for a file they may not
+    see). The attachment routes call it today; the meeting media routes
+    will too.
+    """
+    if attachment_id == played_attachment_id(meeting, await conversion_on(session)):
+        return MediaFile(attachment_id, "played")
+    if attachment_id not in (meeting.media_attachment_id, meeting.media_audio_attachment_id):
+        return None
+    if not await may_get_original(session, user, meeting.project_id):
+        return None
+    return MediaFile(attachment_id, "original")
+
+
+async def attachment_media_file(session: AsyncSession, user: User, attachment: Attachment) -> MediaFile | None:
+    """:func:`media_file` for a ``Meeting`` attachment row."""
     meeting = await session.get(Meeting, attachment.container_id)
-    return meeting is not None and await may_get_original(session, user, meeting.project_id)
+    return None if meeting is None else await media_file(session, user, meeting, attachment.id)

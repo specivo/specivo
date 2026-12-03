@@ -15,7 +15,8 @@
 
 Switching conversion off stops converting and purging: copies already made
 keep being played, purged originals do not come back, and uploads that were
-waiting to be converted are played as they are. Switching it on converts new
+waiting to be converted are played as they are. While it is on, only
+converted copies are played, even when no converter is there (``unavailable``). Switching it on converts new
 uploads and, through the hourly sweep, every recording that has no copy yet
 (``meeting_media_convert.due_for_conversion``).
 """
