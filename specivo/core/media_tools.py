@@ -51,8 +51,9 @@ MEDIA_KEY_PREFIX = "media:"
 TOOLS_REPORT_KEY = f"{MEDIA_KEY_PREFIX}tools-report"
 #: Valkey key of one media task's result (JSON), read and deleted by the task that collects it.
 RESULT_KEY = MEDIA_KEY_PREFIX + "result:{task_id}"
-#: How long an uncollected result stays in Valkey.
-RESULT_TTL_SECONDS = 86400
+#: How long an uncollected result stays in Valkey: a little longer than the collecting task looks
+#: for it (about 40 minutes, ``specivo.tasks.meetings.COLLECT_*``), so nothing lingers.
+RESULT_TTL_SECONDS = 3600
 #: The Valkey user of the isolated media worker (an ACL user; see :func:`media_acl_rules`).
 MEDIA_VALKEY_USER = "specivo-media"
 #: The commands that user may run: Celery's consumer on a Redis list without acknowledgement

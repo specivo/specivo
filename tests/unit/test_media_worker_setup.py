@@ -266,3 +266,11 @@ def test_compose_config_is_valid(files: tuple[str, ...]) -> None:
         [str(_docker), "compose", *args, "config", "-q"], cwd=ROOT, env=env, capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_results_expire_soon_after_the_collector_stops_looking() -> None:
+    from specivo.core.media_tools import RESULT_TTL_SECONDS
+    from specivo.tasks.meetings import COLLECT_FIRST_DELAY, COLLECT_MAX_DELAY, COLLECT_MAX_TRIES
+
+    looked = sum(min(COLLECT_FIRST_DELAY * 2**n, COLLECT_MAX_DELAY) for n in range(COLLECT_MAX_TRIES))
+    assert looked < RESULT_TTL_SECONDS <= 3600
