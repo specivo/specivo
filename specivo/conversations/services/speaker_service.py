@@ -102,8 +102,8 @@ from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 
 if TYPE_CHECKING:
+    from specivo.conversations.schemas.people import ExternalParticipantOut, ParticipantUserOut
     from specivo.models.user import User
-    from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
 
 __all__ = ["Candidate", "PersonKey", "SpeakerService", "is_diarisation_label", "match", "speaker_names"]
 

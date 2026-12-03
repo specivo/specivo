@@ -46,6 +46,13 @@ CORE = frozenset({"issues", "meetings", "passage_links", "external_participants"
             {"passages"},
             {"issues", "projects", "users"},
         ),
+        # After JOIN ... ON ..., a comma still lists a table of the FROM.
+        (
+            "SELECT 1 FROM conv.passages JOIN conv.speakers ON conv.speakers.id = conv.passages.speaker_id, issues "
+            "WHERE issues.id = 1",
+            {"passages", "speakers"},
+            {"issues"},
+        ),
         # Columns named like a table are not tables.
         ("SELECT conv.passages.id AS issues FROM conv.passages ORDER BY issues", {"passages"}, set()),
     ],
@@ -67,11 +74,28 @@ def test_a_join_of_both_schemas_needs_a_listed_tag() -> None:
 
 def test_a_tag_allows_only_its_own_conv_tables_and_core_partner() -> None:
     tag = comment("passage_link_quotes")
-    assert violation(f"SELECT {tag} 1 FROM passage_links JOIN conv.passages ON true", CORE) is None
+    links = "(SELECT passage_links.passage_id FROM passage_links) AS links"
+    assert violation(f"SELECT {tag} 1 FROM {links} JOIN conv.passages ON true", CORE) is None
     # Another conv table than the entry allows.
-    assert violation(f"SELECT {tag} 1 FROM passage_links JOIN conv.speakers ON true", CORE) is not None
+    assert violation(f"SELECT {tag} 1 FROM {links} JOIN conv.speakers ON true", CORE) is not None
     # The tag copied onto a statement that joins passages to issues instead of links.
-    assert violation(f"SELECT {tag} 1 FROM issues JOIN conv.passages ON true", CORE) is not None
+    issues = "(SELECT issues.id FROM issues) AS links"
+    assert violation(f"SELECT {tag} 1 FROM {issues} JOIN conv.passages ON true", CORE) is not None
+
+
+def test_a_tag_does_not_allow_a_core_table_joined_in_its_own_select() -> None:
+    tag = comment("passage_link_quotes")
+    links = "(SELECT passage_links.id, passage_links.passage_id FROM passage_links JOIN meetings ON true) AS links"
+    allowed = f"SELECT {tag} links.id FROM {links} JOIN conv.passages ON conv.passages.id = links.passage_id"
+    assert violation(allowed, CORE) is None
+    # The review's case: a tag at the top, and another core table joined beside the conv one.
+    joined = f"SELECT {tag} 1 FROM passage_links JOIN conv.passages ON true JOIN issues ON true"
+    assert violation(joined, CORE) is not None
+    # A conv table outside the tagged select is not covered by the tag.
+    outside = f"SELECT * FROM ({allowed}) AS q JOIN conv.speakers ON true JOIN issues ON true"
+    assert violation(outside, CORE) is not None
+    # A wrapper that counts the tagged select is fine.
+    assert violation(f"SELECT count(*) FROM ({allowed}) AS anon_1", CORE) is None
 
 
 def test_one_schema_alone_is_fine() -> None:

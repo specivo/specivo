@@ -164,7 +164,6 @@ async def links_for_reader(
     (:func:`visible_targets_clause`).
     """
     conversation_id = meeting.conversation_id
-    conversation = await conversations.get(session, conversation_id)
     links = select(
         PassageLink.id.label("link_id"),
         PassageLink.conversation_id,
@@ -175,7 +174,7 @@ async def links_for_reader(
     )
     if passage_number is not None:
         links = links.where(PassageLink.passage_number == passage_number)
-    ordered = conversations.reading_order(links.subquery("links"), conversation.kind).subquery("ordered")
+    ordered = conversations.reading_order(links.subquery("links"), _KIND).subquery("ordered")
     total = int(await session.scalar(select(func.count()).select_from(ordered)) or 0)
     if total == 0:
         return [], 0

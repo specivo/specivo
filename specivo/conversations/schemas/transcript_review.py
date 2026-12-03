@@ -8,9 +8,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from specivo.conversations.schemas.people import ParticipantUserOut, TranscriptStatus
 from specivo.conversations.schemas.transcript import PassageOut
 from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS, TRANSCRIPT_MAX_SPEAKER_CHARS, TRANSCRIPT_MAX_TIME_MS
-from specivo.schemas.meeting import ParticipantUserOut, TranscriptStatus
 
 RevisionAction = Literal[
     "edit_text", "change_speaker", "split", "merge", "delete", "import", "verify", "unverify", "redact"

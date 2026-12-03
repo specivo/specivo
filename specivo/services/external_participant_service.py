@@ -85,8 +85,11 @@ def _uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
             .join(Meeting, Meeting.id == MeetingParticipant.meeting_id)
             .where(MeetingParticipant.external_participant_id == ExternalParticipant.id, *conditions)
         ),
-        # The transcripts' speakers are in schema ``conv``: an allowed cross-schema join.
-        conversations.speakers_naming(ExternalParticipant.id, select(Meeting.conversation_id).where(*conditions)),
+        # The transcripts' speakers are in schema ``conv``: an allowed cross-schema join. Never correlated
+        # to an enclosing ``meetings``: these are the meetings that name the person.
+        conversations.speakers_naming(
+            ExternalParticipant.id, select(Meeting.conversation_id).where(*conditions).correlate(None)
+        ),
     )
 
 

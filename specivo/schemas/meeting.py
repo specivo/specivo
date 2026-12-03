@@ -15,6 +15,7 @@ from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from specivo.conversations.schemas.people import ExternalParticipantOut, ParticipantUserOut, TranscriptStatus
 from specivo.models.meeting import (
     EXTERNAL_EMAIL_MAX,
     EXTERNAL_NAME_MAX,
@@ -26,8 +27,9 @@ from specivo.models.meeting import (
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.media_probe import MediaProbeOut, Playable, ProbeStatus
 
+__all__ = ["ExternalParticipantOut", "ParticipantUserOut", "TranscriptStatus"]  # shared with conversations
+
 MeetingStatus = Literal["scheduled", "held", "cancelled"]
-TranscriptStatus = Literal["none", "imported", "verified"]
 MeetingVisibility = Literal["project", "participants"]
 ParticipantRole = Literal["organizer", "attendee"]
 
@@ -253,23 +255,6 @@ class ExternalParticipantUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 # Responses
 # ---------------------------------------------------------------------------
-
-
-class ExternalParticipantOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    name: str
-    email: str | None = None
-    organisation: str | None = None
-
-
-class ParticipantUserOut(BaseModel):
-    """A user participant; ``id`` and ``login`` are null ("Someone") for a user the reader may not list."""
-
-    id: int | None
-    login: str | None
-    name: str
 
 
 class ParticipantOut(BaseModel):

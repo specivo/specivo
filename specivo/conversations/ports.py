@@ -41,8 +41,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 if TYPE_CHECKING:
+    from specivo.conversations.schemas.people import ExternalParticipantOut, ParticipantUserOut
     from specivo.models.user import User
-    from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
 
 #: ``("user", id)`` or ``("external", id)``.
 PersonKey = tuple[str, int]
@@ -102,7 +102,12 @@ class ProjectAccess(Protocol):
         ...
 
     async def granted_project_ids(self, session: AsyncSession, actor: User, kind: str) -> set[int]:
-        """The projects in which *actor* may open conversations of *kind*; see the module docstring."""
+        """The projects in which *actor* may open conversations of *kind*; see the module docstring.
+
+        Per project only: a reader still applies the conversation's own access
+        (``members`` conversations open to their members; an administrator
+        opens every conversation of a granted project, as every meeting).
+        """
         ...
 
     async def module_enabled(self, session: AsyncSession, project_id: int, kind: str) -> bool:
@@ -221,6 +226,14 @@ class _Registry:
 
 
 _registry = _Registry()
+#: Whether core's adapters registered themselves (:func:`mark_core_loaded`).
+_core_loaded = False
+
+
+def mark_core_loaded() -> None:
+    """Core's adapters call this once they registered the ports, the policies and the hooks."""
+    global _core_loaded
+    _core_loaded = True
 
 
 def register(
@@ -267,7 +280,7 @@ def ensure_core() -> None:
     from depending on import order. The module name is the one place this
     package names core.
     """
-    if _registry.access is None:
+    if not _core_loaded:
         importlib.import_module(CORE_ADAPTERS)
 
 

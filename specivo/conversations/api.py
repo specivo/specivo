@@ -54,9 +54,9 @@ from specivo.conversations.ports import (
     RosterClause,
     TargetItem,
     Targets,
+    mark_core_loaded,
 )
 from specivo.conversations.ports import register as register_ports
-from specivo.conversations.services import transcript_redaction
 from specivo.conversations.services.conversation_service import (
     create,
     delete_conversation,
@@ -69,8 +69,11 @@ from specivo.conversations.services.conversation_service import (
     purge_project,
     replace_members,
 )
+from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
+from specivo.conversations.services.orphan_sweep import PROJECT_GONE as FINDING_PROJECT_GONE
 from specivo.conversations.services.orphan_sweep import Finding
 from specivo.conversations.services.orphan_sweep import sweep as sweep_orphans
+from specivo.conversations.services.orphan_sweep import sweep_batch as sweep_orphans_batch
 from specivo.conversations.services.passage_hooks import (
     PassageLinkHooks,
     register_imported,
@@ -92,6 +95,7 @@ from specivo.conversations.services.passage_reads import (
 from specivo.conversations.services.passage_revisions import RevisionReader
 from specivo.conversations.services.speaker_service import SpeakerService, names_of_speakers
 from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions
+from specivo.conversations.services.transcript_redaction import list_for_reader as redactions_for_reader
 from specivo.conversations.services.transcript_review import TranscriptReviewService
 from specivo.conversations.services.transcript_service import (
     PassageFilters,
@@ -125,6 +129,8 @@ __all__ = [
     "Conversation",
     "ConversationPolicy",
     "ExpectedAccess",
+    "FINDING_ACCESS_REPAIRED",
+    "FINDING_PROJECT_GONE",
     "Finding",
     "PassageFilters",
     "PassageLinkHooks",
@@ -155,6 +161,7 @@ __all__ = [
     "lock",
     "lock_project",
     "mapped_external_ids",
+    "mark_core_loaded",
     "members",
     "names_of_speakers",
     "passage_by_number",
@@ -163,6 +170,7 @@ __all__ = [
     "purge_project",
     "quote_columns",
     "reading_order",
+    "redactions_for_reader",
     "redaction_span",
     "register_imported",
     "register_link_check",
@@ -176,6 +184,6 @@ __all__ = [
     "scan_texts",
     "speakers_naming",
     "sweep_orphans",
+    "sweep_orphans_batch",
     "texts_between",
-    "transcript_redaction",
 ]

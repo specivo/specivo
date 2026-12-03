@@ -282,5 +282,7 @@ def install() -> None:
     # Each registers itself on import.
     from specivo.services import meeting_conversation, passage_link_hooks  # noqa: F401
 
+    conversations.mark_core_loaded()
+
 
 install()

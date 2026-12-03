@@ -18,6 +18,13 @@ received it, so raw SQL counts the same as ORM statements:
 - the names a ``WITH`` defines (``name AS (``, ``name AS MATERIALIZED (``,
   ``name (columns) AS (``) are not tables, even when one shadows a core table.
 
+What a tag allows (:func:`violation`): the tag marks the select it stands in
+(and the selects inside it). A ``conv`` table in a table position outside
+every tagged select fails; inside one, it must be a table its entry lists;
+the tagged select itself may join no core table directly (core rows reach it
+only through the subquery core built, such as the visible links), and the
+statement must name a core table the entry declares.
+
 Quoted names keep their case; bare names are lower-cased, as PostgreSQL does.
 """
 
@@ -40,13 +47,15 @@ _NOISE = re.compile(
 _TOKEN = re.compile(r'"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_$]*|[(),.;]|[^\sA-Za-z_(),.;"]+')
 
 _TABLE_KEYWORDS = frozenset({"from", "join", "update", "into", "using", "only"})
-# Keywords that end a FROM list at their depth.
+# Keywords that end a FROM list at their depth (``ON`` does not: ``JOIN x ON ..., y`` lists y too).
 _CLAUSE_END = frozenset(
     {
         "where", "group", "order", "having", "limit", "offset", "for", "union", "intersect", "except",
-        "on", "returning", "set", "values", "window", "select", "fetch", "conflict", "do",
+        "returning", "set", "values", "window", "select", "fetch", "conflict", "do",
     }
 )  # fmt: skip
+# A tag comment becomes this identifier before comments are dropped, so the walk knows where it stood.
+_TAG_MARK = "__conv_join__"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,10 +64,14 @@ class _Tok:
     ident: str | None  # the identifier's name (case-folded unless quoted); None for punctuation
     quoted: bool
 
+    def keyword(self, *words: str) -> bool:
+        return self.ident is not None and not self.quoted and self.ident in words
+
 
 def _tokens(sql: str) -> list[_Tok]:
+    sql = _TAG.sub(lambda m: f" {_TAG_MARK}{m.group(1).lower()} ", sql)
     out: list[_Tok] = []
-    for raw in _TOKEN.findall(sql):
+    for raw in _TOKEN.findall(_NOISE.sub(" ", sql)):
         if raw.startswith('"'):
             out.append(_Tok(raw, raw[1:-1].replace('""', '"'), True))
         elif raw[0].isalpha() or raw[0] == "_":
@@ -73,28 +86,30 @@ def tags_in(sql: str) -> set[str]:
     return set(_TAG.findall(sql))
 
 
-def _keyword(tok: _Tok | None, *words: str) -> bool:
-    return tok is not None and not tok.quoted and tok.ident in words
+def _after_parens(toks: list[_Tok], j: int) -> int:
+    """The index after the parenthesised group starting at *j* (``(``), or *j* when none starts there."""
+    if j >= len(toks) or toks[j].text != "(":
+        return j
+    depth = 0
+    while j < len(toks):
+        depth += {"(": 1, ")": -1}.get(toks[j].text, 0)
+        j += 1
+        if depth == 0:
+            break
+    return j
 
 
 def _cte_names(toks: list[_Tok]) -> set[str]:
     """Names defined by a ``WITH``: ``name AS [NOT] [MATERIALIZED] (`` or ``name (cols) AS (``."""
     names: set[str] = set()
     for i, tok in enumerate(toks):
-        if tok.ident is None or tok.quoted is False and tok.ident in ("as", "not", "materialized"):
+        if tok.ident is None or tok.keyword("as", "not", "materialized"):
             continue
-        j = i + 1
-        if j < len(toks) and toks[j].text == "(":  # a column list
-            depth = 0
-            while j < len(toks):
-                depth += {"(": 1, ")": -1}.get(toks[j].text, 0)
-                j += 1
-                if depth == 0:
-                    break
-        if not _keyword(toks[j] if j < len(toks) else None, "as"):
+        j = _after_parens(toks, i + 1)
+        if j >= len(toks) or not toks[j].keyword("as"):
             continue
         j += 1
-        while _keyword(toks[j] if j < len(toks) else None, "not", "materialized"):
+        while j < len(toks) and toks[j].keyword("not", "materialized"):
             j += 1
         if j < len(toks) and toks[j].text == "(":
             names.add(tok.ident)
@@ -108,69 +123,132 @@ def _qualified(toks: list[_Tok], i: int) -> tuple[str | None, str, int]:
     return None, str(toks[i].ident), i + 1
 
 
+@dataclass(slots=True)
+class _Frame:
+    """One parenthesis level: the clause open there, its tag (or its nearest tagged ancestor's)."""
+
+    tag: str | None
+    own_tag: bool = False
+    clause: str | None = None
+
+
+@dataclass(slots=True)
+class Analysis:
+    """What one statement names, and where."""
+
+    conv: set[str]
+    core: set[str]
+    tags: set[str]
+    #: ``conv`` tables in a table position outside every tagged select.
+    untagged_conv: set[str]
+    #: By tag: the ``conv`` tables in its select (and below it).
+    tagged_conv: dict[str, set[str]]
+    #: By tag: the core tables its own select joins directly (core reaches it only through subqueries).
+    tagged_core: dict[str, set[str]]
+
+
+class _Walk:
+    def __init__(self, toks: list[_Tok], core_tables: frozenset[str]) -> None:
+        self.toks, self.core_tables, self.ctes = toks, core_tables, _cte_names(toks)
+        self.frames = [_Frame(tag=None)]
+        self.result = Analysis(set(), set(), set(), set(), {}, {})
+        self.expect_table = False
+
+    def run(self) -> Analysis:
+        toks = self.toks
+        for i in range(len(toks) - 2):
+            if toks[i].ident == CONV_SCHEMA and toks[i + 1].text == "." and toks[i + 2].ident is not None:
+                self.result.conv.add(str(toks[i + 2].ident))
+        i = 0
+        while i < len(toks):
+            i = self._step(i)
+        return self.result
+
+    def _step(self, i: int) -> int:
+        tok, frame = self.toks[i], self.frames[-1]
+        if tok.text in "()":
+            self._paren(tok.text, frame)
+        elif tok.ident is not None and tok.ident.startswith(_TAG_MARK):
+            frame.tag, frame.own_tag = tok.ident[len(_TAG_MARK) :], True
+            self.result.tags.add(frame.tag)
+        elif tok.text == ",":
+            self.expect_table = frame.clause == "from"
+            return i + 1
+        elif tok.keyword(*_TABLE_KEYWORDS):
+            frame.clause = "from" if tok.ident == "from" else frame.clause
+            self.expect_table = True
+            return i + 1
+        elif tok.keyword(*_CLAUSE_END):
+            frame.clause = None
+        elif tok.ident is not None and self.expect_table:
+            self.expect_table = False
+            return self._table(i, frame)
+        self.expect_table = False
+        return i + 1
+
+    def _paren(self, text: str, frame: _Frame) -> None:
+        if text == "(":
+            self.frames.append(_Frame(tag=frame.tag))
+        elif len(self.frames) > 1:
+            self.frames.pop()
+
+    def _table(self, i: int, frame: _Frame) -> int:
+        schema, name, after = _qualified(self.toks, i)
+        if after < len(self.toks) and self.toks[after].text == "(":
+            return after  # a function in FROM
+        if schema == CONV_SCHEMA:
+            self._conv(name, frame)
+        elif schema in (None, CORE_SCHEMA) and name in self.core_tables and not (schema is None and name in self.ctes):
+            self._core(name, frame)
+        return after
+
+    def _conv(self, name: str, frame: _Frame) -> None:
+        self.result.conv.add(name)
+        if frame.tag is None:
+            self.result.untagged_conv.add(name)
+        else:
+            self.result.tagged_conv.setdefault(frame.tag, set()).add(name)
+
+    def _core(self, name: str, frame: _Frame) -> None:
+        self.result.core.add(name)
+        if frame.own_tag and frame.tag is not None:
+            self.result.tagged_core.setdefault(frame.tag, set()).add(name)
+
+
+def analyse(sql: str, core_tables: frozenset[str]) -> Analysis:
+    """Where *sql* names ``conv`` and core tables; see the module docstring."""
+    return _Walk(_tokens(sql), core_tables).run()
+
+
 def tables_in(sql: str, core_tables: frozenset[str]) -> tuple[set[str], set[str]]:
     """``(conv tables, core tables)`` that *sql* names; see the module docstring."""
-    toks = _tokens(_NOISE.sub(" ", sql))
-    ctes = _cte_names(toks)
-    conv: set[str] = set()
-    core: set[str] = set()
-    # Any name qualified by the conv schema, wherever it stands.
-    for i in range(len(toks) - 2):
-        if toks[i].ident == CONV_SCHEMA and toks[i + 1].text == "." and toks[i + 2].ident is not None:
-            conv.add(str(toks[i + 2].ident))
-    clause: list[str | None] = [None]  # the clause open at each parenthesis depth
-    expect_table = False
-    i = 0
-    while i < len(toks):
-        tok = toks[i]
-        if tok.text == "(":
-            clause.append(None)
-            expect_table = False
-        elif tok.text == ")":
-            if len(clause) > 1:
-                clause.pop()
-            expect_table = False
-        elif tok.text == ",":
-            expect_table = clause[-1] == "from"
-        elif tok.ident is not None and not tok.quoted and tok.ident in _TABLE_KEYWORDS:
-            if tok.ident == "from":
-                clause[-1] = "from"
-            expect_table = True
-        elif tok.ident is not None and not tok.quoted and tok.ident in _CLAUSE_END:
-            clause[-1] = None
-            expect_table = False
-        elif tok.ident is not None and expect_table:
-            schema, name, after = _qualified(toks, i)
-            is_call = after < len(toks) and toks[after].text == "("
-            if not is_call:
-                if schema in (None, CORE_SCHEMA) and name in core_tables and not (schema is None and name in ctes):
-                    core.add(name)
-                elif schema == CONV_SCHEMA:
-                    conv.add(name)
-            expect_table = False
-            i = after
-            continue
-        else:
-            expect_table = False
-        i += 1
-    return conv, core
+    found = analyse(sql, core_tables)
+    return found.conv, found.core
 
 
 def violation(sql: str, core_tables: frozenset[str]) -> str | None:
     """Why *sql* breaks the boundary, or None when it names one schema only or is an allowed join."""
-    conv, core = tables_in(sql, core_tables)
-    if not conv or not core:
+    found = analyse(sql, core_tables)
+    if not found.conv or not found.core:
         return None
-    tags = tags_in(sql)
-    if not tags:
-        return f"joins conv {sorted(conv)} with core {sorted(core)} and is on no allow-list entry"
-    unknown = sorted(tags - set(ALLOWED))
+    if found.untagged_conv or not found.tags:
+        conv = sorted(found.untagged_conv or found.conv)
+        return f"joins conv {conv} with core {sorted(found.core)} and is on no allow-list entry"
+    unknown = sorted(found.tags - set(ALLOWED))
     if unknown:
         return f"carries tags {unknown} that are not on the allow-list"
-    allowed_conv = set().union(*(ALLOWED[t].conv_tables for t in tags))
-    if conv - allowed_conv:
-        return f"names conv {sorted(conv - allowed_conv)}, which its tags {sorted(tags)} do not allow"
-    declared = set().union(*(ALLOWED[t].core_tables for t in tags))
-    if not core & declared:
-        return f"names none of the core tables {sorted(declared)} its tags {sorted(tags)} declare"
+    problems = (_tag_problem(found, tag) for tag in sorted(found.tags))
+    return next((p for p in problems if p is not None), None)
+
+
+def _tag_problem(found: Analysis, tag: str) -> str | None:
+    """What the select tagged *tag* does that its entry does not allow."""
+    entry = ALLOWED[tag]
+    extra = found.tagged_conv.get(tag, set()) - entry.conv_tables
+    if extra:
+        return f"names conv {sorted(extra)} in the select tagged {tag!r}, which does not allow it"
+    if found.tagged_core.get(tag):
+        return f"joins core {sorted(found.tagged_core[tag])} directly in the select tagged {tag!r}"
+    if not found.core & entry.core_tables:
+        return f"names none of the core tables {sorted(entry.core_tables)} that {tag!r} declares"
     return None

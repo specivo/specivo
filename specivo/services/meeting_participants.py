@@ -43,7 +43,7 @@ from specivo.services.provenance import stamp
 _externals = ExternalParticipantService()
 
 #: ``("user", id)`` or ``("external", id)``: one person of a meeting.
-PersonKey = tuple[str, int]
+PersonKey = conversations.PersonKey
 
 
 @dataclass(frozen=True, slots=True)

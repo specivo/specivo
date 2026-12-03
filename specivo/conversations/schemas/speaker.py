@@ -12,8 +12,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from specivo.conversations.schemas.people import ExternalParticipantOut, ParticipantUserOut
 from specivo.core.constants import EXTERNAL_NAME_MAX
-from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
 
 #: ``auto`` (exact name match at import), ``series`` (the series remembered it), ``person`` (mapped by
 #: a person signed in), ``agent`` (mapped through an API key); null for a label nobody mapped yet.

@@ -253,7 +253,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = ["specivo.conversations"]
 forbidden_modules = [
-    "specivo.models", "specivo.services", "specivo.tasks", "specivo.importers",
+    "specivo.models", "specivo.schemas", "specivo.services", "specivo.tasks", "specivo.importers",
     "specivo.api", "specivo.web", "specivo.mcp", "specivo.scim", "specivo.cli", "specivo.main",
     "specivo.hooks", "specivo.ops", "specivo.realtime", "specivo.testing",
 ]
@@ -263,6 +263,18 @@ ignore_imports = [
     "specivo.conversations.models.** -> specivo.models.base",
     "specivo.conversations.** -> specivo.models.user",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Application code does not import the test support"
+type = "forbidden"
+allow_indirect_imports = true
+# specivo.testing may reach conversations internals (factories); nothing may re-export them through it.
+source_modules = [
+    "specivo.api", "specivo.cli", "specivo.conversations", "specivo.core", "specivo.hooks", "specivo.importers",
+    "specivo.main", "specivo.mcp", "specivo.models", "specivo.ops", "specivo.realtime", "specivo.schemas",
+    "specivo.scim", "specivo.services", "specivo.tasks", "specivo.web",
+]
+forbidden_modules = ["specivo.testing"]
 
 [[tool.importlinter.contracts]]
 name = "Core does not depend on entry points"

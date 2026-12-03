@@ -44,7 +44,7 @@ async def _sweep_async() -> int:
             return 0
         with acting_principal.autonomous():
             async with task_session() as session:
-                found = await sweep_and_audit(session)
+                found = await sweep_and_audit(session, commit=True)
                 await session.commit()
     if found:
         logger.info("Conversation orphan sweep: %d findings", found)

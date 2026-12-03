@@ -91,9 +91,11 @@ async def _numbers(session: AsyncSession, *passage_ids: uuid.UUID) -> dict[uuid.
 
 
 async def _length(session: AsyncSession, passage_id: uuid.UUID) -> int:
-    """The length of the passage's text in code points (0 when it is gone)."""
+    """The length of the passage's text in code points; the hook runs on a passage that is there."""
     ref = (await conversations.passages_by_ids(session, [passage_id])).get(passage_id)
-    return len(ref.text) if ref is not None else 0
+    if ref is None:
+        raise LookupError(f"passage {passage_id} is gone")
+    return len(ref.text)
 
 
 def _clamp_spans(passage_id: uuid.UUID, length: int) -> Update:

@@ -148,3 +148,18 @@ async def test_the_sweep_runs_nightly() -> None:
     entry = celery_app.conf.beat_schedule["sweep-conversation-orphans"]
     assert entry["task"] == "specivo.tasks.conversations.sweep_conversation_orphans"
     assert entry["task"] in celery_app.tasks
+
+
+async def test_the_task_commits_batch_by_batch(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
+    ids = []
+    for _ in range(2):
+        body = await create_meeting(
+            client, world, visibility="participants", participants=[{"user_id": world.user("member").id}]
+        )
+        ids.append((await _by_number(db_session, world, body["number"])).conversation_id)
+    member_id = world.user("member").id
+    await db_session.execute(delete(ConversationMember).where(ConversationMember.user_id == member_id))
+    assert await sweep_and_audit(db_session, commit=True, batch=1) >= 2
+    for cid in ids:
+        assert member_id in await _members(db_session, cid)
+        assert len(await _audit(db_session, "conversation_access_repaired", cid)) == 1

@@ -92,6 +92,7 @@ from specivo.conversations.policy import (
     TranscriptOwner,
     policy_for,
 )
+from specivo.conversations.schemas.people import TranscriptStatus
 from specivo.conversations.schemas.transcript_review import (
     PassageEditIn,
     PassageMergeIn,
@@ -118,7 +119,6 @@ from specivo.conversations.services.transcript_text import (
 from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.schemas.meeting import TranscriptStatus
 
 if TYPE_CHECKING:
     from specivo.models.user import User

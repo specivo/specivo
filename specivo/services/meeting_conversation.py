@@ -48,7 +48,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.constants import TRANSCRIPT_MAX_MEETING_PASSAGES
-from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
+from specivo.models.meeting import VISIBILITY_PARTICIPANTS, VISIBILITY_PROJECT, Meeting, MeetingParticipant
 from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
 from specivo.services import domain_events
@@ -67,6 +67,13 @@ _EVENTS: dict[str, AuditEvent] = {
     conversations.EVENT_TRANSCRIPT_UNVERIFIED: AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED,
     conversations.EVENT_TRANSCRIPT_REDACTED: AuditEvent.MEETING_TRANSCRIPT_REDACTED,
     conversations.EVENT_SPEAKER_MAPPED: AuditEvent.MEETING_SPEAKER_MAPPED,
+}
+
+
+#: The conversation's access for each meeting visibility.
+_ACCESS: dict[str, str] = {
+    VISIBILITY_PARTICIPANTS: conversations.ACCESS_MEMBERS,
+    VISIBILITY_PROJECT: conversations.ACCESS_PROJECT,
 }
 
 
@@ -92,9 +99,7 @@ async def expected_access(session: AsyncSession, meeting: Meeting) -> conversati
     }
     if meeting.author_id is not None:
         roles[meeting.author_id] = conversations.ROLE_OWNER
-    access = (
-        conversations.ACCESS_MEMBERS if meeting.visibility == VISIBILITY_PARTICIPANTS else conversations.ACCESS_PROJECT
-    )
+    access = _ACCESS[meeting.visibility]  # a visibility added later must say its access here (KeyError until then)
     return conversations.ExpectedAccess(access=access, origin=conversations.ORIGIN_MEETING_ROSTER, roles=roles)
 
 
