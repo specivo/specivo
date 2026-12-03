@@ -495,13 +495,14 @@ async def _session_usable(runtime: RealtimeRuntime, owner: TicketOwner) -> bool:
 async def _audit_refused_ticket(websocket: WebSocket, runtime: RealtimeRuntime) -> None:
     """Record a refused ticket like other refused credentials: throttled per address, with a count of repeats."""
     try:
-        from specivo.core.security import audit_refused_credential
+        from specivo.core.refused_credential import audit_refused_credential
         from specivo.services.security_audit_service import SecurityAuditService
 
         info = SecurityAuditService.request_info(cast(Request, websocket))
         # No request audit context on a socket: the row is decided at once, in a session of its own.
         async with runtime.open_session() as session:
-            await audit_refused_credential(session, AUDIT_REASON_TICKET, source="realtime", **info)
+            # A ticket names no API key.
+            await audit_refused_credential(session, AUDIT_REASON_TICKET, source="realtime", api_key_id=None, **info)
     except Exception:
         logger.warning("Security audit logging failed for a refused realtime ticket", exc_info=True)
 

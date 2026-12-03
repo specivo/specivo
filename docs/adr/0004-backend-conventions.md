@@ -1031,7 +1031,7 @@ logged and never fails the request. An endpoint that audits itself once per batc
   caller passes `request`; anonymous paths pass none.
 - `auth_failure` for a request without credentials, or for an expired token on the cookie path. A presented
   credential that is refused (a bad bearer token, an invalid, inactive or expired API key) is written through
-  `specivo.core.security.audit_refused_credential`, on the shared throttle below
+  `specivo.core.refused_credential.audit_refused_credential`, on the shared throttle below
   (`audit_throttle.write_per_address`): one row a minute per client address (an IPv6 /64 is one address) and
   reason, key `auth_failure:<address>:<reason>`. The next row carries `suppressed`; when the address stops, the
   sweep writes a `summary: true` row that keeps `ip_address` (the key's address; for a /64 its last one, and
@@ -1044,7 +1044,17 @@ logged and never fails the request. An endpoint that audits itself once per batc
   so while the database is down a repeat does not wait for it again. Clients behind one address (a NAT, a
   /64, or `-` when no peer address is known) share a key. MCP refusals (a malformed token, or a key refused when a session
   opens or a tool runs) are throttled apart with `source: mcp` (`auth_failure:<address>:mcp:<reason>`), refused
-  realtime tickets with `source: realtime`. In a request the row is held and written after the response;
+  realtime tickets with `source: realtime`. A refusal of a key that exists (`ApiKeyRefusedError`: inactive,
+  expired, IP forbidden, an account that may not use keys or SSO-only with keys off) names it: `details.api_key_id`,
+  and the key id ends the throttle key (`auth_failure:<address>:[mcp:]<reason>:<key id>`), so two keys refused
+  from one address count apart. A deactivated or system account's key is still answered as `api_key_invalid`,
+  the reason an unknown key gets; only its audit row names it. An unknown key or a bad token never gets an id,
+  so a sender cannot add keys by choosing values; the keys of one address stay bounded by the number of real
+  keys (times the reasons, times two sources), and past the per-address cap they go to the overflow count like
+  any other. An MCP tool call runs in the context of the HTTP request that carried it
+  (both transports hand each message over with its sender's context), so a key refused when a tool runs is
+  recorded with that request's address, request id and user agent, and the key's IP allowlist is checked against
+  that address. In a request the row is held and written after the response;
   elsewhere in a session of its own, because the caller's rolls back. Without Valkey every refusal is written.
   Hermes deliveries with an unknown receiver token (`hermes_event_rejected`, `reason: unknown_receiver`) use
   the same per-address throttle. A per-address key's `details` are the same for every event of the key:

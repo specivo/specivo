@@ -51,39 +51,56 @@ def _generate_raw_key() -> str:
     return API_KEY_PREFIX + secrets.token_urlsafe(API_KEY_ENTROPY_BYTES)
 
 
-def _check_ip_allowlist(ip_allowlist: list | None, client_ip: str | None) -> None:
-    """Raise AppError if client_ip is not in the allowlist.
+class ApiKeyRefusedError(AppError):
+    """A key that exists was refused: inactive, expired, used from an address its allowlist forbids, or
+    held by an account that may not use keys (deactivated or system: answered as ``api_key_invalid``;
+    signing in only through SSO while keys are off for it).
 
-    When ip_allowlist is None or empty, any IP is allowed.
-    When client_ip is None, we cannot verify — deny for safety only if list is set.
+    Carries the key's id for the audit row (``details["api_key_id"]``) and
+    its throttle key; the response never shows it. An unknown key is a plain
+    ``api_key_invalid`` :class:`AppError`, with no id.
     """
-    if not ip_allowlist:
-        return
+
+    def __init__(self, code: str, message: str, *, api_key_id: int, status_code: int = 401) -> None:
+        super().__init__(code=code, message=message, status_code=status_code)
+        self.api_key_id = api_key_id
+
+
+def refused_api_key_id(exc: Exception) -> int | None:
+    """The id of the key *exc* refused, when it names one that exists; else None."""
+    return exc.api_key_id if isinstance(exc, ApiKeyRefusedError) else None
+
+
+def _ip_allowed(ip_allowlist: list, client_ip: str | None) -> bool:
+    """Whether *client_ip* is in the non-empty *ip_allowlist*; an unknown or unparseable address is not."""
     if client_ip is None:
-        raise AppError(
-            code="api_key_ip_forbidden",
-            message=_("Client IP not allowed by key allowlist"),
-            status_code=403,
-        )
+        return False
     try:
         client_addr = ipaddress.ip_address(client_ip)
     except ValueError:
-        raise AppError(  # noqa: B904
-            code="api_key_ip_forbidden",
-            message=_("Client IP not allowed by key allowlist"),
-            status_code=403,
-        )
+        return False
     for cidr in ip_allowlist:
         try:
-            network = ipaddress.ip_network(cidr, strict=False)
-            if client_addr in network:
-                return
+            if client_addr in ipaddress.ip_network(cidr, strict=False):
+                return True
         except ValueError:
             continue
-    raise AppError(
+    return False
+
+
+def _check_ip_allowlist(key: ApiKey, client_ip: str | None) -> None:
+    """Raise :class:`ApiKeyRefusedError` (403) unless *client_ip* may use *key*.
+
+    When the key has no allowlist, any address is allowed. When the client's
+    address is unknown, a key with an allowlist is refused (fail closed).
+    """
+    if not key.ip_allowlist or _ip_allowed(key.ip_allowlist, client_ip):
+        return
+    raise ApiKeyRefusedError(
         code="api_key_ip_forbidden",
-        message="Client IP not allowed by key allowlist",
+        message=_("Client IP not allowed by key allowlist"),
         status_code=403,
+        api_key_id=key.id,
     )
 
 
@@ -235,26 +252,23 @@ class ApiKeyService:
         key, user = row
 
         if not key.is_active:
-            raise AppError(
-                code="api_key_inactive",
-                message=_("API key is inactive"),
-                status_code=401,
-            )
+            raise ApiKeyRefusedError(code="api_key_inactive", message=_("API key is inactive"), api_key_id=key.id)
 
         if key.expires_at is not None and key.expires_at < utcnow():
-            raise AppError(
-                code="api_key_expired",
-                message=_("API key has expired"),
-                status_code=401,
-            )
+            raise ApiKeyRefusedError(code="api_key_expired", message=_("API key has expired"), api_key_id=key.id)
 
-        _check_ip_allowlist(key.ip_allowlist, client_ip)
+        _check_ip_allowlist(key, client_ip)
 
-        # Locked accounts keep their keys; deactivated and system accounts are refused.
-        require_api_key_account(user)
-
-        if await sso_api_keys_refused(session, user):
-            raise sso_api_keys_refused_error()
+        try:
+            # Locked accounts keep their keys; deactivated and system accounts are refused.
+            require_api_key_account(user)
+            if await sso_api_keys_refused(session, user):
+                raise sso_api_keys_refused_error()
+        except AppError as exc:
+            # The same answer, naming the key for the audit row only.
+            raise ApiKeyRefusedError(
+                code=exc.code, message=exc.message, status_code=exc.status_code, api_key_id=key.id
+            ) from None
 
         # Debounced last_used_at update: skip if updated within the last 60s
         now = utcnow()

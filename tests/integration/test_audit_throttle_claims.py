@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from specivo.core.audit_batch import AuditBatchMiddleware
 from specivo.core.database import get_db
 from specivo.core.redis import get_redis
-from specivo.core.security import audit_refused_credential
+from specivo.core.refused_credential import audit_refused_credential
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import audit_throttle, audit_throttle_sweep
 from specivo.services.audit_throttle import CLAIMS_KEY, COUNT_SUFFIX, DUE_KEY, KEY_PREFIX, PER_ADDRESS_DUE_KEY
