@@ -14,6 +14,13 @@
 .stat-card .sp-stat-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
 .stat-card .sp-stat-note--warning { color: var(--sp-warning-text); }
 .stat-card .sp-stat-note--error { color: var(--sp-danger); }
+/* Conversation partitions on the dashboard */
+.sp-partitions { margin-bottom: var(--sp-space-xl); }
+.sp-partitions__heading { font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600; margin-bottom: var(--sp-space-sm); }
+.sp-partitions__kind { margin-top: var(--sp-space-lg); }
+.sp-partitions__kind-name { font-size: var(--sp-font-size-md); font-weight: 600; margin-bottom: var(--sp-space-xs); }
+.sp-partitions .sp-stat-note { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-partitions .sp-stat-note--warning { color: var(--sp-warning-text); }
 /* Mono key — settings keys, config identifiers, login names */
 .sp-mono-key { font-family: var(--sp-font-mono); font-weight: 500; white-space: nowrap; color: var(--sp-danger); }
 

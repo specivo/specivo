@@ -22,6 +22,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
+from specivo.services import conversation_partitions
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
@@ -121,6 +122,7 @@ async def admin_dashboard(
     database = await _database_report(db)
     media_tools = await media_tools_status()
     rejections = await recent_rejections(db, utcnow())
+    partitions = await conversation_partitions.overview(db)
     templates = get_templates()
     return templates.TemplateResponse(
         request,
@@ -133,6 +135,7 @@ async def admin_dashboard(
             "media_tools": media_tools,
             "media_rejections": rejections,
             "media_rejection_alarm": rejection_alarm(rejections),
+            "conversation_partitions": partitions,
         },
     )
 

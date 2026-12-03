@@ -18,6 +18,10 @@ here (:func:`register_ports`).
   replace import, the series memory of speakers.
 - **Policies** of the kinds register here.
 - **The orphan sweep** (:func:`sweep_orphans`).
+- **Partitions** of the passage tables per kind
+  (:mod:`~specivo.conversations.services.partitions`): the sibling groups
+  for the registry, create ahead, drop a past month, the health check's
+  missing months, the dashboard overview.
 """
 
 from __future__ import annotations
@@ -75,6 +79,13 @@ from specivo.conversations.services.orphan_sweep import PROJECT_GONE as FINDING_
 from specivo.conversations.services.orphan_sweep import Finding
 from specivo.conversations.services.orphan_sweep import sweep as sweep_orphans
 from specivo.conversations.services.orphan_sweep import sweep_batch as sweep_orphans_batch
+from specivo.conversations.services.partitions import FIXED_PARTITIONED_TABLES, KindPartitions
+from specivo.conversations.services.partitions import MONTHS_AHEAD as PARTITION_MONTHS_AHEAD
+from specivo.conversations.services.partitions import drop_month as drop_partition_month
+from specivo.conversations.services.partitions import ensure as ensure_partitions
+from specivo.conversations.services.partitions import groups as partition_groups
+from specivo.conversations.services.partitions import missing_next_month as missing_partitions_next_month
+from specivo.conversations.services.partitions import overview as partition_overview
 from specivo.conversations.services.passage_hooks import (
     PassageLinkHooks,
     register_imported,
@@ -121,8 +132,12 @@ __all__ = [
     "EVENT_TRANSCRIPT_REDACTED",
     "EVENT_TRANSCRIPT_UNVERIFIED",
     "EVENT_TRANSCRIPT_VERIFIED",
+    "FINDING_ACCESS_REPAIRED",
+    "FINDING_PROJECT_GONE",
+    "FIXED_PARTITIONED_TABLES",
     "KIND_MEETING",
     "ORIGIN_MEETING_ROSTER",
+    "PARTITION_MONTHS_AHEAD",
     "REDACTED_PLACEHOLDER",
     "ROLE_MEMBER",
     "ROLE_OWNER",
@@ -132,9 +147,8 @@ __all__ = [
     "Conversation",
     "ConversationPolicy",
     "ExpectedAccess",
-    "FINDING_ACCESS_REPAIRED",
-    "FINDING_PROJECT_GONE",
     "Finding",
+    "KindPartitions",
     "PassageFilters",
     "PassageLinkHooks",
     "PassageRef",
@@ -156,6 +170,8 @@ __all__ = [
     "can_see_redacted",
     "create",
     "delete_conversation",
+    "drop_partition_month",
+    "ensure_partitions",
     "forget_user_statements",
     "get",
     "has_redactions",
@@ -166,15 +182,18 @@ __all__ = [
     "mapped_external_ids",
     "mark_core_loaded",
     "members",
+    "missing_partitions_next_month",
     "names_of_speakers",
+    "partition_groups",
+    "partition_overview",
     "passage_by_number",
     "passages_by_ids",
     "policy_for",
     "purge_project",
     "quote_columns",
     "reading_order",
-    "redactions_for_reader",
     "redaction_span",
+    "redactions_for_reader",
     "register_imported",
     "register_link_check",
     "register_link_hooks",

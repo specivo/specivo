@@ -1,15 +1,24 @@
-"""Monthly partitions of ``security_audit_logs``: created ahead, pruned after the retention period.
+"""The partition registry, and the monthly partitions of ``security_audit_logs``.
+
+:func:`registry` lists every sibling group whose month partitions are
+managed (:mod:`specivo.core.partitioning` does the DDL): the audit log
+(:data:`AUDIT_LOG`) and one group per conversation kind, which the
+conversations package defines (``conversations.api.partition_groups``).
+The conversation groups are kept by the conversations task
+(``specivo.services.conversation_partitions``).
+
+The audit log:
 
 Each partition covers one calendar month and is named
 ``security_audit_logs_YYYY_MM``. A default partition catches rows no monthly
 partition covers (for example on a fresh install, before the first run).
 
 - :func:`ensure_partitions` creates the current month and the next months.
-  A month whose rows already sit in the default partition is created
-  standalone, the rows are moved in, and it is then attached: PostgreSQL
-  refuses ``CREATE TABLE ... PARTITION OF`` while the default partition holds
-  rows for the range. Each month runs in its own savepoint, so one failure
-  does not stop the others.
+  Every month is created standalone and then attached (a lighter lock on
+  the parent than ``CREATE TABLE ... PARTITION OF``); rows of the month that
+  already sit in the default partition are moved in before the attach.
+  Each month runs in its own savepoint, so one failure does not stop the
+  others.
 - :func:`prune_partitions` detaches and drops monthly partitions that ended
   before the retention cutoff and deletes older rows from the default
   partition.
@@ -27,13 +36,15 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
+from specivo.core import partitioning
+from specivo.core.partitioning import LOCK_TIMEOUT, MonthTable, SiblingGroup
+
 logger = logging.getLogger(__name__)
 
 PARENT_TABLE = "security_audit_logs"
 DEFAULT_PARTITION = "security_audit_logs_default"
 _MONTHLY_PARTITION = re.compile(r"^security_audit_logs_(\d{4})_(\d{2})$")
-#: How long a partition change waits for a lock on the table before giving up.
-LOCK_TIMEOUT = "5s"
 
 
 def _add_months(day: date, months: int) -> date:
@@ -46,31 +57,34 @@ def _partition_name(month: date) -> str:
     return f"{PARENT_TABLE}_{month.year}_{month.month:02d}"
 
 
-async def _exists(session: AsyncSession, name: str) -> bool:
-    return bool(await session.scalar(text("SELECT to_regclass(:name) IS NOT NULL"), {"name": name}))
-
-
-async def _create_month(session: AsyncSession, name: str, start: date, end: date) -> int:
-    """Create the partition for [start, end); return how many rows moved out of the default partition."""
-    bounds = f"FOR VALUES FROM ('{start.isoformat()}') TO ('{end.isoformat()}')"
-    # Literals, like the partition bounds: both read in the database's timezone. A bound
+def _bounds(month: date) -> tuple[str, str]:
+    # Literals: read in the database's timezone, like the partition bounds. A bound
     # parameter would be read in this process's, and could miss a row near the month's edge.
-    in_range = f"created_at >= '{start.isoformat()}' AND created_at < '{end.isoformat()}'"
-    waiting = await session.scalar(
-        text(f"SELECT count(*) FROM {DEFAULT_PARTITION} WHERE {in_range}"),  # constant names  # noqa: S608
-    )
-    if not waiting:
-        await session.execute(text(f"CREATE TABLE {name} PARTITION OF {PARENT_TABLE} {bounds}"))
-        return 0
-    await session.execute(text(f"CREATE TABLE {name} (LIKE {PARENT_TABLE} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"))
-    await session.execute(
-        text(
-            f"WITH moved AS (DELETE FROM {DEFAULT_PARTITION} WHERE {in_range} RETURNING *) "  # noqa: S608
-            f"INSERT INTO {name} SELECT * FROM moved"
-        )
-    )
-    await session.execute(text(f"ALTER TABLE {PARENT_TABLE} ATTACH PARTITION {name} {bounds}"))
-    return int(waiting)
+    return month.isoformat(), _add_months(month, 1).isoformat()
+
+
+#: The audit log in the partition registry: one table by month of ``created_at``; only the months asked for.
+AUDIT_LOG = SiblingGroup(
+    key=PARENT_TABLE,
+    tables=(
+        MonthTable(
+            parent=PARENT_TABLE, key="created_at", default=DEFAULT_PARTITION, name=_partition_name, bounds=_bounds
+        ),
+    ),
+)
+
+
+def registry() -> list[SiblingGroup]:
+    """Every sibling group whose months are managed: the audit log, and each conversation kind."""
+    return [AUDIT_LOG, *conversations.partition_groups()]
+
+
+def managed_partitioned_tables() -> set[str]:
+    """The qualified names of every partitioned table the registry knows, months managed or a fixed set."""
+    names = {table.parent for group in registry() for table in group.tables}
+    names |= {table.level.root for group in registry() for table in group.tables if table.level}
+    names |= set(conversations.FIXED_PARTITIONED_TABLES)
+    return {name if "." in name else f"public.{name}" for name in names}
 
 
 async def ensure_partitions(
@@ -86,26 +100,7 @@ async def ensure_partitions(
     tries it again. The caller commits.
     """
     first = _add_months(today or date.today(), 0)
-    created: list[str] = []
-    for offset in range(months_ahead + 1):
-        start = _add_months(first, offset)
-        end = _add_months(first, offset + 1)
-        name = _partition_name(start)
-        if await _exists(session, name):
-            continue
-        try:
-            async with session.begin_nested():
-                await session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-                moved = await _create_month(session, name, start, end)
-        except Exception as exc:  # one month must not stop the others  # noqa: BLE001
-            logger.warning("Could not create audit partition %s: %s", name, exc)
-            continue
-        created.append(name)
-        if moved:
-            logger.info("Created audit partition %s and moved %d rows into it from the default partition", name, moved)
-        else:
-            logger.info("Created audit partition %s", name)
-    return created
+    return await partitioning.ensure(session, AUDIT_LOG, [_add_months(first, n) for n in range(months_ahead + 1)])
 
 
 async def prune_partitions(

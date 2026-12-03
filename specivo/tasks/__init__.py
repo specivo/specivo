@@ -86,6 +86,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.ensure_audit_partitions",
                 "schedule": 86400,  # daily
             },
+            # Month partitions of the conversation kinds in use (also run once at worker start).
+            "ensure-conversation-partitions": {
+                "task": "specivo.tasks.conversations.ensure_conversation_partitions",
+                "schedule": 86400,  # daily
+            },
             "purge-wiki-trash": {
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",
                 "schedule": 86400,  # daily
