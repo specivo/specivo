@@ -8,7 +8,11 @@ Adds:
 
 - ``projects.meeting_sequence``, the counter of meeting numbers;
 - ``meetings`` (numbered per project; ``series_id``, ``occurrence_at``, the
-  media and verification columns stay empty until later revisions use them),
+  media and verification columns stay empty until later revisions use them;
+  ``conversation_id`` names the meeting's conversation in schema ``conv``,
+  created by 0105, as a plain unique column: no foreign key crosses the
+  schemas; ``transcript_warning_counts`` holds the transcript parser's
+  warning counts),
   ``external_participants``, ``meeting_participants`` and ``meeting_links``,
   the last three with the provenance columns of link provenance (0103);
 - ``notifications.meeting_id`` for notifications about a meeting (kind
@@ -31,6 +35,7 @@ columns, deletes the module rows and removes the three permission keys from
 from __future__ import annotations
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 
 from alembic import op
 
@@ -119,10 +124,13 @@ def _create_meetings() -> None:
         sa.Column("verified_by_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
         sa.Column("verified_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("author_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
+        sa.Column("conversation_id", sa.BigInteger(), nullable=False),
+        sa.Column("transcript_warning_counts", JSONB(), nullable=True),
         sa.Column("lock_version", sa.Integer(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint("project_id", "number", name="uq_meetings_project_number"),
+        sa.UniqueConstraint("conversation_id", name="uq_meetings_conversation_id"),
         sa.CheckConstraint(_in("status", ("scheduled", "held", "cancelled")), name="ck_meetings_status"),
         sa.CheckConstraint(
             _in("transcript_status", ("none", "imported", "verified")), name="ck_meetings_transcript_status"

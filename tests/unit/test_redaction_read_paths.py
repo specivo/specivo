@@ -2,7 +2,7 @@
 
 The text a redaction hides lives in ``passage_redactions`` and
 ``passage_revision_originals``; ``passages`` and ``passage_revisions`` hold
-the placeholder (``specivo.services.transcript_redaction``). So the only
+the placeholder (``specivo.conversations.services.transcript_redaction``). So the only
 way to leak it is a new reader of those two tables. This test fails when any
 module of the application, other than the models, the redaction service and
 the migrations, names them: a new read path (passage search, quotes, MCP,
@@ -22,9 +22,9 @@ pytestmark = pytest.mark.unit
 _ROOT = Path(__file__).resolve().parents[2] / "specivo"
 _NAMES = re.compile(r"PassageRedaction\b|PassageRevisionOriginal\b|passage_redactions|passage_revision_originals")
 _ALLOWED = {
-    "models/__init__.py",
-    "models/passage.py",
-    "services/transcript_redaction.py",
+    "conversations/models/__init__.py",
+    "conversations/models/passage.py",
+    "conversations/services/transcript_redaction.py",
 }
 
 

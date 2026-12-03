@@ -13,7 +13,7 @@ import unicodedata
 
 import pytest
 
-from specivo.services.transcript_text import (
+from specivo.conversations.services.transcript_text import (
     BadSpanError,
     BadSplitPointError,
     join_texts,

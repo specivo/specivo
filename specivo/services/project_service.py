@@ -754,7 +754,7 @@ class ProjectService:
         return project, issues_rekeyed
 
     async def delete(self, session: AsyncSession, project: Project) -> None:
-        """Delete *project* with its issues, wiki pages, time entries and meetings (database CASCADE).
+        """Delete *project* with its issues, wiki pages, time entries and meetings (cascade) and its conversations.
 
         Subprojects are not deleted along with it: ``projects.parent_id`` is
         ``RESTRICT``, so a project that has any raises ``ConflictError`` and
@@ -771,6 +771,10 @@ class ProjectService:
         from specivo.services.meeting_media_store import remove_project_media
 
         await remove_project_media(session, project.id)
+        # Meeting transcripts are in schema ``conv``, which no cascade reaches: deleted here.
+        from specivo.services.meeting_conversation import delete_project_transcripts
+
+        await delete_project_transcripts(session, project.id)
         await session.delete(project)
         await session.flush()
         clear_role_cache(session)

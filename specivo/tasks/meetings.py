@@ -227,26 +227,29 @@ def sweep_media_probes() -> int:
 @celery_app.task(
     bind=True, ignore_result=True, max_retries=2, default_retry_delay=30, soft_time_limit=120, time_limit=150
 )
-def link_passages(self, meeting_id: int, passage_ids: list[int] | None = None) -> None:
-    """Link the issue keys said in a meeting's passages (all, or *passage_ids*); retried when the database failed."""
+def link_passages(self, conversation_id: int, passage_ids: list[str] | None = None) -> None:
+    """Link the issue keys said in a conversation's passages (all, or *passage_ids*); retried on database errors."""
     from sqlalchemy.exc import DBAPIError
 
     try:
-        run_async(_link_passages_async(meeting_id, passage_ids))
+        run_async(_link_passages_async(conversation_id, passage_ids))
     except DBAPIError as exc:
-        logger.warning("Passage links of meeting %d failed: %s", meeting_id, type(exc).__name__)
+        logger.warning("Passage links of conversation %d failed: %s", conversation_id, type(exc).__name__)
         raise self.retry(exc=exc)  # noqa: B904
 
 
-async def _link_passages_async(meeting_id: int, passage_ids: list[int] | None = None) -> tuple[int, int] | None:
+async def _link_passages_async(conversation_id: int, passage_ids: list[str] | None = None) -> tuple[int, int] | None:
+    import uuid
+
+    from specivo.conversations.services.passage_link_rules import link_conversation
     from specivo.services import acting_principal
-    from specivo.services.passage_link_rules import link_meeting
     from specivo.tasks._async import task_session
 
+    ids = [uuid.UUID(pid) for pid in passage_ids] if passage_ids is not None else None
     with acting_principal.autonomous():
         async with task_session() as session:
-            result = await link_meeting(session, meeting_id, passage_ids)
+            result = await link_conversation(session, conversation_id, ids)
             await session.commit()
     if result is not None and any(result):
-        logger.info("Passage links of meeting %d: %d added, %d removed", meeting_id, *result)
+        logger.info("Passage links of conversation %d: %d added, %d removed", conversation_id, *result)
     return result

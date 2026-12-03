@@ -81,8 +81,8 @@ async def _seed() -> None:
     )
     for number, title in ((1, "With recording"), (2, "Without recording")):
         await _execute(
-            "INSERT INTO meetings (project_id, number, title, starts_at, lock_version)"
-            " SELECT id, :number, :title, now(), 1 FROM projects WHERE key = :key",
+            "INSERT INTO meetings (project_id, number, title, starts_at, lock_version, conversation_id)"
+            " SELECT id, :number, :title, now(), 1, 9011000 + :number FROM projects WHERE key = :key",
             key=_KEY,
             number=number,
             title=title,

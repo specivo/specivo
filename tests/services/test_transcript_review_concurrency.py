@@ -20,16 +20,18 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.passage import Passage, PassageRevision
+from specivo.conversations.schemas.transcript_review import PassageEditIn, PassageSplitIn
+from specivo.conversations.services.transcript_review import TranscriptReviewService
+from specivo.conversations.services.transcript_service import TranscriptService, TranscriptUpload
 from specivo.core.exceptions import AppError
 from specivo.models.meeting import Meeting
-from specivo.models.passage import Passage, PassageRevision
 from specivo.models.project import EnabledModule, Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.schemas.transcript_review import PassageEditIn, PassageSplitIn
-from specivo.services.transcript_review import TranscriptReviewService
-from specivo.services.transcript_service import TranscriptService, TranscriptUpload
-from tests.factories.meeting import MeetingFactory
+from specivo.services.meeting_conversation import conversation_of
+from tests.factories.meeting import add_meeting
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
 
@@ -41,11 +43,19 @@ Operation = Callable[[AsyncSession, Meeting, User, int], Awaitable[object]]
 
 
 async def _split(session: AsyncSession, meeting: Meeting, actor: User, lock: int) -> object:
-    return await _review.split(session, meeting, 2, PassageSplitIn(at=15, lock_version=lock), actor)
+    return await _review.split(
+        session, await conversation_of(session, meeting), 2, PassageSplitIn(at=15, lock_version=lock), actor
+    )
 
 
 async def _edit(session: AsyncSession, meeting: Meeting, actor: User, lock: int) -> object:
-    return await _review.edit(session, meeting, 2, PassageEditIn(lock_version=lock, text="We ship Monday."), actor)
+    return await _review.edit(
+        session,
+        await conversation_of(session, meeting),
+        2,
+        PassageEditIn(lock_version=lock, text="We ship Monday."),
+        actor,
+    )
 
 
 async def _run(db_engine: AsyncEngine, meeting_id: int, admin_id: int, lock: int, operation: Operation) -> str:
@@ -71,8 +81,7 @@ async def test_split_and_edit_of_one_passage_at_once(db_engine: AsyncEngine, rea
         setup.add_all([project, admin])
         await setup.flush()
         setup.add(EnabledModule(project_id=project.id, name="meetings"))
-        meeting = MeetingFactory.build(project_id=project.id, number=1, author_id=admin.id)
-        setup.add(meeting)
+        meeting = await add_meeting(setup, project_id=project.id, number=1, author_id=admin.id)
         await setup.commit()
         content = json.dumps(
             {
@@ -83,10 +92,12 @@ async def test_split_and_edit_of_one_passage_at_once(db_engine: AsyncEngine, rea
                 ]
             }
         ).encode()
-        await TranscriptService().import_(setup, meeting, admin, TranscriptUpload(content=content))
+        await TranscriptService().import_(
+            setup, await conversation_of(setup, meeting), admin, TranscriptUpload(content=content)
+        )
         await setup.commit()
         lock = await setup.scalar(
-            select(Passage.lock_version).where(Passage.meeting_id == meeting.id, Passage.number == 2)
+            select(Passage.lock_version).where(Passage.conversation_id == meeting.conversation_id, Passage.number == 2)
         )
         assert lock is not None
 
@@ -103,7 +114,7 @@ async def test_split_and_edit_of_one_passage_at_once(db_engine: AsyncEngine, rea
             stored = (
                 await check.execute(
                     select(Passage.number, Passage.position, Passage.text)
-                    .where(Passage.meeting_id == meeting.id)
+                    .where(Passage.conversation_id == meeting.conversation_id)
                     .order_by(Passage.position)
                 )
             ).all()
@@ -111,8 +122,8 @@ async def test_split_and_edit_of_one_passage_at_once(db_engine: AsyncEngine, rea
                 (
                     await check.execute(
                         select(PassageRevision.action)
-                        .where(PassageRevision.meeting_id == meeting.id)
-                        .order_by(PassageRevision.id)
+                        .where(PassageRevision.conversation_id == meeting.conversation_id)
+                        .order_by(PassageRevision.seq)
                     )
                 ).scalars()
             )
@@ -129,6 +140,7 @@ async def test_split_and_edit_of_one_passage_at_once(db_engine: AsyncEngine, rea
             assert actions == ["import", "edit_text"]
     finally:
         async with AsyncSession(db_engine) as cleanup:
+            await cleanup.execute(delete(Conversation).where(Conversation.project_id == project.id))
             await cleanup.execute(delete(Project).where(Project.id == project.id))
             await cleanup.execute(delete(SecurityAuditLog).where(SecurityAuditLog.user_id == admin.id))
             await cleanup.execute(delete(User).where(User.id == admin.id))

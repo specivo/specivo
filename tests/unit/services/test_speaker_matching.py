@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from specivo.models.passage import normalize_label
-from specivo.schemas.speaker import SpeakerMappingIn
-from specivo.services.speaker_service import is_diarisation_label, match
+from specivo.conversations.models.passage import normalize_label
+from specivo.conversations.schemas.speaker import SpeakerMappingIn
+from specivo.conversations.services.speaker_service import is_diarisation_label, match
 
 pytestmark = pytest.mark.unit
 

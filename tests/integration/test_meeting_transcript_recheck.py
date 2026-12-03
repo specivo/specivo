@@ -21,10 +21,10 @@ from httpx import AsyncClient
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import Passage
 from specivo.models.auth import ApiKey
 from specivo.models.meeting import Meeting
 from specivo.models.member import Member, MemberRole
-from specivo.models.passage import Passage
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User

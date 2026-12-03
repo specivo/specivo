@@ -24,12 +24,13 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import PassageRevision
 from specivo.main import app
-from specivo.models.passage import PassageRevision
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import attachment_service, meeting_media_probe
 from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.factories.user import TEST_PASSWORD
+from tests.factories.meeting import conversation_id_of
 from tests.fixtures import meeting_media as samples
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
@@ -241,11 +242,11 @@ async def test_the_audit_row_names_who_and_where_but_holds_no_text(
     row = rows[0]
     redact_id = await db_session.scalar(
         select(PassageRevision.id).where(
-            PassageRevision.action == "redact", PassageRevision.meeting_id == row.resource_id
+            PassageRevision.action == "redact", PassageRevision.conversation_id == conversation_id_of(row.resource_id)
         )
     )
     assert row.user_id == world.user("author").id and row.resource_type == "meeting"
-    assert row.details["passage_number"] == 2 and row.details["revision_id"] == redact_id
+    assert row.details["passage_number"] == 2 and row.details["revision_id"] == str(redact_id)
     assert row.details["whole"] is True and row.details["hidden_revisions"] == 2
     dumped = json.dumps(row.details)
     assert not _leaks(dumped) and "vault" not in dumped and "Keep it safe" not in dumped

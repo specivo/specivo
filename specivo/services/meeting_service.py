@@ -32,6 +32,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
+from specivo.conversations import api as conversations
 from specivo.core.exceptions import ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_timezone
@@ -58,6 +59,7 @@ from specivo.services.meeting_access import (
     person_sees,
     recheck_under_lock,
 )
+from specivo.services.meeting_conversation import delete_transcript, sync_access
 from specivo.services.meeting_media_probe import rejection
 from specivo.services.meeting_media_store import media_out, project_media_bytes, remove_media_file
 from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
@@ -287,15 +289,23 @@ class MeetingService:
         await self._check_version(session, project, actor, data.fixed_version_id)
         await self._check_sprint(session, project, data.sprint_id)
         wanted = await meeting_participants.resolve(session, project.id, data.participants, actor)
-        number = await session.scalar(
-            update(Project)
-            .where(Project.id == project.id)
-            .values(meeting_sequence=Project.meeting_sequence + 1)
-            .returning(Project.meeting_sequence)
+        number = int(
+            await session.scalar(
+                update(Project)
+                .where(Project.id == project.id)
+                .values(meeting_sequence=Project.meeting_sequence + 1)
+                .returning(Project.meeting_sequence)
+            )
+            or 0
+        )
+        # The meeting's transcript lives in its conversation, numbered like the meeting (same transaction).
+        conversation = await conversations.create(
+            session, kind=conversations.KIND_MEETING, project_id=project.id, number=number, author_id=actor.id
         )
         meeting = Meeting(
             project_id=project.id,
-            number=int(number or 0),
+            number=number,
+            conversation_id=conversation.id,
             title=data.title,
             starts_at=starts_at,
             ends_at=ends_at,
@@ -314,6 +324,7 @@ class MeetingService:
         session.add(meeting)
         await session.flush()
         await meeting_participants.replace(session, meeting, wanted, actor)
+        await self.sync_conversation_access(session, meeting)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, AuditEvent.MEETING_CREATED, meeting, actor)
         await domain_events.meeting_created(session, meeting, actor)
@@ -337,6 +348,8 @@ class MeetingService:
         except StaleDataError as exc:
             raise ConflictError(_("The meeting was changed by someone else; reload it and try again")) from exc
         await session.refresh(meeting)
+        if "visibility" in changed:
+            await self.sync_conversation_access(session, meeting)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, AuditEvent.MEETING_UPDATED, meeting, actor, changed)
         await domain_events.meeting_updated(session, meeting, actor, changed, readers_before)
@@ -389,14 +402,27 @@ class MeetingService:
         meeting.updated_at = func.now()
         await session.flush()
         await session.refresh(meeting)
+        await self.sync_conversation_access(session, meeting)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, AuditEvent.MEETING_UPDATED, meeting, actor, ["participants"])
         await domain_events.meeting_updated(
             session, meeting, actor, ["participants"], readers_before, added_user_ids=added_user_ids
         )
 
+    async def sync_conversation_access(self, session: AsyncSession, meeting: Meeting) -> None:
+        """Mirror who may open *meeting* into its conversation (``meeting_conversation.sync_access``).
+
+        Every change of the roster, the visibility or the author calls this in its own transaction.
+        """
+        await sync_access(session, meeting)
+
     async def delete(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
-        """Delete the meeting with its participants, links and transcript (database cascades) and its media file.
+        """Delete the meeting with its participants, links, transcript and media file.
+
+        Participants and meeting links go by cascade. The transcript is in the
+        meeting's conversation (schema ``conv``, no foreign key across): its
+        passage links and the conversation are deleted here, under the
+        meeting's row lock, before the meeting row.
 
         Checked again under the row lock, so an actor or an agent's person who
         loses the meeting meanwhile (dropped from it, or it was made
@@ -412,6 +438,7 @@ class MeetingService:
         await self._log(session, AuditEvent.MEETING_DELETED, meeting, actor)
         await domain_events.meeting_deleted(session, meeting, actor, readers)
         await remove_media_file(session, meeting, actor)
+        await delete_transcript(session, meeting.conversation_id)
         await session.delete(meeting)
         await session.flush()
         await _externals.prune_orphans(session, meeting.project_id, externals)

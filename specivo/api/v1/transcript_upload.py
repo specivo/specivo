@@ -27,12 +27,12 @@ from fastapi import Request
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
+from specivo.conversations.api import TranscriptUpload
+from specivo.conversations.schemas.transcript import TranscriptContentIn, TranscriptOptions
 from specivo.core.config import get_settings
 from specivo.core.constants import TRANSCRIPT_BODY_READ_SECONDS, TRANSCRIPT_UPLOAD_OVERHEAD_BYTES
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.schemas.transcript import TranscriptContentIn, TranscriptOptions
-from specivo.services.transcript_service import TranscriptUpload
 
 CODE_TOO_LARGE = "transcript_too_large"
 _OPTION_FIELDS = ("format", "mode", "offset_ms", "force")

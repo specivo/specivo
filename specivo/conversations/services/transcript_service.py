@@ -1,4 +1,4 @@
-"""Transcripts of meetings: preview, import (replace or append) and the passage list.
+"""Transcripts of conversations (today: meetings): preview, import (replace or append) and the passage list.
 
 The router checks the module, the meeting's visibility (404) and
 ``manage_meetings`` (403) before anything here runs, and reads the upload
@@ -15,39 +15,46 @@ Import
     (the router does, before it reads the body). The import ends the read
     transaction (no database connection is held while parsing), parses (no lock is held while parsing; see
     :mod:`specivo.services.transcript_parsing` for threads and memory), then
-    takes the meeting's row lock, so two imports of one meeting run one after
-    the other and never interleave their numbers, and writes everything in
-    one savepoint: either the whole transcript is stored or nothing is. The
-    complete access check (``transcript_access.recheck``: credentials, project,
-    module, visibility, ``manage_meetings``, "on behalf of") runs again under
-    the lock from fresh rows, and the acted-for person must still be able to
-    open the meeting after the write.
+    takes the owner's row lock and then the conversation's
+    (``ConversationPolicy.begin_import``), so two imports of one meeting run
+    one after the other and never interleave their numbers, and writes
+    everything in one savepoint: either the whole transcript is stored or
+    nothing is. The complete access check (for a meeting
+    ``transcript_access.recheck``: credentials, project, module, visibility,
+    ``manage_meetings``, "on behalf of") runs again under the lock from fresh
+    rows, and the acted-for person must still be able to open the meeting
+    after the write.
 
     - ``replace`` removes the meeting's passages first. It is refused with
       409 ``transcript_has_links`` while any passage carries a link, a
       decision or an action item (the checks registered with
       :func:`register_link_check`: passage links,
-      :mod:`specivo.services.passage_link_hooks`), unless ``force`` is set,
-      which the audit row records; the links go with the passages.
+      :mod:`specivo.conversations.services.passage_link_hooks`), unless
+      ``force`` is set, which the audit row records; the links go with the
+      passages (``passage_hooks.on_clear``: no foreign key crosses the schemas).
     - ``append`` adds the passages after the last one; a meeting holds at
-      most ``TRANSCRIPT_MAX_MEETING_PASSAGES`` (422 ``transcript_too_long``).
+      most the policy's passage cap (``TRANSCRIPT_MAX_MEETING_PASSAGES``; 422
+      ``transcript_too_long``).
     - A meeting with redactions takes an import only with ``force`` (409
       ``transcript_has_redactions``): the file would bring the hidden words
-      back (:mod:`specivo.services.transcript_redaction`).
+      back (:mod:`specivo.conversations.services.transcript_redaction`).
     - ``offset_ms`` is added to every time in both modes (an append of the
       second half of a recording).
 
-    **Numbering rule.** Numbers are never reused within a meeting, not even
+    **Numbering rule.** Numbers are never reused within a conversation, not even
     by a replace when nothing linked to the old passages: a number may have
     been quoted where no link records it (an anchor ``meeting:ACME/12#p34``
     pasted into an issue, a search hit, an agent's notes), and a reused number
     would silently point that quote at different words. So every import
-    continues ``meetings.passage_sequence``: a first import numbers 1..n, a
+    continues ``conversations.passage_sequence``: a first import numbers 1..n, a
     replace of it n+1..2n, an append after deletes continues after the
     highest number ever handed out. Positions (the reading order) restart at
     1 on a replace and continue after the last passage on an append.
 
-    Speaker labels become ``meeting_speakers`` rows, one per distinct label as
+    Each passage gets a UUID v7 id from its ``occurred_at`` (the meeting's
+    start plus ``start_ms``), which places it in its month partition.
+
+    Speaker labels become ``speakers`` rows, one per distinct label as
     written (case-sensitive) and unmapped; a label the meeting already has
     keeps its row and its mapping. The labels nobody has mapped are then
     matched automatically (``SpeakerService.auto_match``). A replace removes the speakers no passage
@@ -80,27 +87,13 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy import Select, delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.core.constants import (
-    TRANSCRIPT_ERRORS_SHOWN,
-    TRANSCRIPT_INSERT_BATCH,
-    TRANSCRIPT_MAX_MEETING_PASSAGES,
-    TRANSCRIPT_MAX_TIME_MS,
-    TRANSCRIPT_PREVIEW_PASSAGES,
-)
-from specivo.core.exceptions import AppError, ValidationError
-from specivo.core.i18n import gettext as _
-from specivo.models.meeting import (
-    STATUS_HELD,
-    TRANSCRIPT_IMPORTED,
-    TRANSCRIPT_VERIFIED,
-    VISIBILITY_PARTICIPANTS,
-    ExternalParticipant,
-    Meeting,
-)
-from specivo.models.passage import ACTION_IMPORT, MeetingSpeaker, Passage, normalize_label
-from specivo.models.user import User
-from specivo.schemas.transcript import (
+from specivo.conversations.ids import uuid7_at
+from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.passage import ACTION_IMPORT, Passage, Speaker, normalize_label
+from specivo.conversations.policy import EVENT_TRANSCRIPT_IMPORTED, ConversationPolicy, TranscriptOwner, policy_for
+from specivo.conversations.schemas.transcript import (
     ImportMode,
     ParsedPassageOut,
     ParseIssueOut,
@@ -109,20 +102,20 @@ from specivo.schemas.transcript import (
     TranscriptImportOut,
     TranscriptPreviewOut,
 )
-from specivo.services import (
-    domain_events,
-    passage_hooks,
-    passage_revisions,
-    transcript_access,
-    transcript_parsing,
-    transcript_redaction,
+from specivo.conversations.services import passage_hooks, passage_revisions, transcript_redaction
+from specivo.conversations.services.conversation_service import take_numbers
+from specivo.conversations.services.speaker_service import SpeakerService, speaker_names
+from specivo.core.constants import (
+    TRANSCRIPT_ERRORS_SHOWN,
+    TRANSCRIPT_INSERT_BATCH,
+    TRANSCRIPT_MAX_TIME_MS,
+    TRANSCRIPT_PREVIEW_PASSAGES,
 )
-from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_access import lock_meeting, person_sees
-from specivo.services.meeting_service import principal_details
-from specivo.services.permission_service import Permission
-from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-from specivo.services.speaker_service import SpeakerService, speaker_names
+from specivo.core.exceptions import AppError, ValidationError
+from specivo.core.i18n import gettext as _
+from specivo.models.meeting import ExternalParticipant
+from specivo.models.user import User
+from specivo.services import transcript_parsing
 from specivo.services.transcripts import ParsedPassage, ParseIssue, ParseResult
 
 MODE_REPLACE: ImportMode = "replace"
@@ -132,11 +125,13 @@ CODE_HAS_LINKS = "transcript_has_links"
 CODE_TOO_LONG = "transcript_too_long"
 CODE_HAS_REDACTIONS = "transcript_has_redactions"
 
-#: A check whether any passage of a meeting carries a link, a decision or an action item.
+#: What an import makes of the owner: held, with an imported transcript.
+OWNER_STATUS_HELD = "held"
+
+#: A check whether any passage of a conversation carries a link, a decision or an action item.
 LinkCheck = Callable[[AsyncSession, int], Awaitable[bool]]
 _link_checks: list[LinkCheck] = []
 
-_audit = SecurityAuditService()
 _speakers = SpeakerService()
 
 
@@ -150,10 +145,10 @@ def register_link_check(check: LinkCheck) -> None:
         _link_checks.append(check)
 
 
-async def transcript_has_links(session: AsyncSession, meeting_id: int) -> bool:
-    """Whether any registered check finds a link, decision or action item on the meeting's passages."""
+async def transcript_has_links(session: AsyncSession, conversation_id: int) -> bool:
+    """Whether any registered check finds a link, decision or action item on the conversation's passages."""
     for check in _link_checks:
-        if await check(session, meeting_id):
+        if await check(session, conversation_id):
             return True
     return False
 
@@ -184,7 +179,7 @@ async def release_connection(session: AsyncSession) -> None:
     """End the read transaction so no pooled connection is held while a file is read or parsed.
 
     Sessions keep their objects loaded across a commit (``expire_on_commit``
-    is off); the import reloads the meeting under its row lock afterwards.
+    is off); the import reloads the owner and the conversation under their row locks afterwards.
     """
     await session.commit()
 
@@ -258,15 +253,18 @@ def _escape_like(value: str) -> str:
 class TranscriptService:
     """See the module docstring."""
 
-    async def _check_room(self, session: AsyncSession, meeting: Meeting, upload: TranscriptUpload, adding: int) -> None:
-        if upload.mode != MODE_APPEND:
+    async def _check_room(
+        self,
+        session: AsyncSession,
+        conversation: Conversation,
+        policy: ConversationPolicy,
+        upload: TranscriptUpload,
+        adding: int,
+    ) -> None:
+        if upload.mode != MODE_APPEND or policy.passage_cap is None:
             return
-        if await self.count(session, meeting) + adding > TRANSCRIPT_MAX_MEETING_PASSAGES:
-            raise AppError(
-                code=CODE_TOO_LONG,
-                message=_("A meeting holds at most %(count)d passages.") % {"count": TRANSCRIPT_MAX_MEETING_PASSAGES},
-                status_code=422,
-            )
+        if await self.count(session, conversation) + adding > policy.passage_cap:
+            raise too_long(policy.passage_cap)
 
     # ------------------------------------------------------------------
     # Preview
@@ -305,42 +303,44 @@ class TranscriptService:
     async def import_(
         self,
         session: AsyncSession,
-        meeting: Meeting,
+        conversation: Conversation,
         actor: User,
         upload: TranscriptUpload,
         request: Request | None = None,
     ) -> TranscriptImportOut:
-        """Store *upload* as the meeting's transcript (``replace``) or after it (``append``); see the module.
+        """Store *upload* as the transcript (``replace``) or after it (``append``); see the module.
 
-        The caller ran ``transcript_access.authorize``; the whole check runs again
-        here under the meeting's row lock, after the parse, before any write.
+        The caller ran the owner's first access check (``transcript_access.authorize``); the whole
+        check runs again here under the owner's and the conversation's row locks, after the parse,
+        before any write.
         """
+        policy = policy_for(conversation.kind)
         await release_connection(session)
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
-        await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
-        meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor, request)
-        if not upload.force and await transcript_redaction.has_redactions(session, meeting.id):
+        owner = await policy.begin_import(session, conversation, actor, request)
+        if not upload.force and await transcript_redaction.has_redactions(session, conversation.id):
             raise AppError(
                 code=CODE_HAS_REDACTIONS,
                 message=_("Parts of this transcript were redacted; import with force to bring the file's text in."),
                 status_code=409,
             )
         async with session.begin_nested():
-            replaced = await self._clear(session, meeting, upload)
-            await self._check_room(session, meeting, upload, len(result.passages))
-            verified = meeting.transcript_status == TRANSCRIPT_VERIFIED
-            first_number = await self._store(session, meeting, result, upload)
-            auto_mapped = await _speakers.auto_match(session, meeting, actor)
-            await self._record(session, meeting, actor, result, upload, replaced, first_number)
+            replaced = await self._clear(session, conversation, upload)
+            await self._check_room(session, conversation, policy, upload, len(result.passages))
+            verified = owner.transcript_status == passage_revisions.STATUS_VERIFIED
+            first_number = await self._store(session, conversation, policy, owner, result, upload)
+            auto_mapped = await _speakers.auto_match(session, conversation, actor, owner)
+            await self._record(session, conversation, policy, owner, actor, result, upload, replaced, first_number)
             if verified:
                 await passage_revisions.set_unverified(
-                    session, meeting, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
+                    session, conversation, owner, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
                 )
-            await passage_hooks.imported(session, meeting.id)
-        await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
-        await self._log(session, meeting, actor, result, upload, replaced, auto_mapped)
-        await domain_events.transcript_imported(session, meeting, actor)
+            await passage_hooks.imported(session, conversation.id)
+        await policy.confirm_after_write(session, owner, actor)
+        details = {**_import_details(result, upload, replaced), "auto_mapped": auto_mapped}
+        await policy.audit(session, owner, actor, EVENT_TRANSCRIPT_IMPORTED, details)
+        await policy.announce_import(session, owner, actor)
         return TranscriptImportOut(
             mode=upload.mode,
             format=result.format,
@@ -348,106 +348,130 @@ class TranscriptService:
             replaced=replaced,
             first_number=first_number,
             last_number=first_number + len(result.passages) - 1,
-            passage_count=await self.count(session, meeting),
-            speakers=await self.speaker_counts(session, meeting),
+            passage_count=await self.count(session, conversation),
+            speakers=await self.speaker_counts(session, conversation),
             warnings=[_issue_out(w) for w in result.warnings],
             warning_counts=dict(result.warning_counts),
-            transcript_status=meeting.transcript_status,
-            meeting_lock_version=meeting.lock_version,
+            transcript_status=owner.transcript_status,
+            meeting_lock_version=owner.lock_version,
         )
 
-    async def _clear(self, session: AsyncSession, meeting: Meeting, upload: TranscriptUpload) -> int:
-        """For a replace: refuse while passages carry links (unless forced), then delete them; their count."""
+    async def _clear(self, session: AsyncSession, conversation: Conversation, upload: TranscriptUpload) -> int:
+        """For a replace: refuse while passages carry links (unless forced), then delete them and their links."""
         if upload.mode != MODE_REPLACE:
             return 0
-        existing = await self.count(session, meeting)
+        existing = await self.count(session, conversation)
         if existing == 0:
             return 0
-        if not upload.force and await transcript_has_links(session, meeting.id):
+        if not upload.force and await transcript_has_links(session, conversation.id):
             raise AppError(
                 code=CODE_HAS_LINKS,
                 message=_("Passages of this transcript are linked; replace it with force to remove them anyway."),
                 status_code=409,
             )
-        await session.execute(delete(Passage).where(Passage.meeting_id == meeting.id))
+        await passage_hooks.on_clear(session, conversation.id)
+        await session.execute(
+            delete(Passage).where(Passage.kind == conversation.kind, Passage.conversation_id == conversation.id)
+        )
         return existing
 
     async def _store(
         self,
         session: AsyncSession,
-        meeting: Meeting,
+        conversation: Conversation,
+        policy: ConversationPolicy,
+        owner: TranscriptOwner,
         result: ParseResult,
         upload: TranscriptUpload,
     ) -> int:
-        """Insert the speakers and passages and move the meeting on; the first new passage number."""
-        speakers = await self._speaker_ids(session, meeting, (s.label for s in result.speakers))
-        start_position = 0 if upload.mode == MODE_REPLACE else await self._last_position(session, meeting)
-        first_number = meeting.passage_sequence + 1
-        rows = [
-            {
-                "meeting_id": meeting.id,
-                "project_id": meeting.project_id,
-                "number": first_number + index,
-                "position": start_position + index + 1,
-                "speaker_id": speakers.get(p.speaker) if p.speaker is not None else None,
-                "start_ms": _shift(p.start_ms, upload.offset_ms),
-                "end_ms": _shift(p.end_ms, upload.offset_ms),
-                "text": p.text,
-                "lock_version": 1,
-            }
-            for index, p in enumerate(result.passages)
-        ]
+        """Insert the speakers and passages and move the owner on; the first new passage number."""
+        speakers = await self._speaker_ids(session, conversation, (s.label for s in result.speakers))
+        start_position = 0 if upload.mode == MODE_REPLACE else await self._last_position(session, conversation)
+        first_number = await take_numbers(session, conversation, len(result.passages))
+        rows = []
+        for index, p in enumerate(result.passages):
+            start_ms = _shift(p.start_ms, upload.offset_ms)
+            occurred_at = policy.passage_time(owner, start_ms)
+            rows.append(
+                {
+                    "kind": conversation.kind,
+                    "id": uuid7_at(occurred_at),
+                    "conversation_id": conversation.id,
+                    "project_id": conversation.project_id,
+                    "number": first_number + index,
+                    "position": start_position + index + 1,
+                    "speaker_id": speakers.get(p.speaker) if p.speaker is not None else None,
+                    "occurred_at": occurred_at,
+                    "start_ms": start_ms,
+                    "end_ms": _shift(p.end_ms, upload.offset_ms),
+                    "text_origin": policy.import_text_origin,
+                    "text": p.text,
+                    "lock_version": 1,
+                }
+            )
         for begin in range(0, len(rows), TRANSCRIPT_INSERT_BATCH):
             await session.execute(insert(Passage).values(rows[begin : begin + TRANSCRIPT_INSERT_BATCH]))
         if upload.mode == MODE_REPLACE:
-            await self._drop_unused_speakers(session, meeting)
-        meeting.passage_sequence = first_number + len(rows) - 1
-        meeting.transcript_status = TRANSCRIPT_IMPORTED
-        meeting.status = STATUS_HELD
-        meeting.verified_by_id = None
-        meeting.verified_at = None
+            await self._drop_unused_speakers(session, conversation, policy, owner)
+        owner.transcript_status = passage_revisions.STATUS_IMPORTED
+        owner.status = OWNER_STATUS_HELD
+        owner.verified_by_id = None
+        owner.verified_at = None
         counts = dict(result.warning_counts)
-        meeting.transcript_warning_counts = (
-            counts if upload.mode == MODE_REPLACE else _merged_counts(meeting.transcript_warning_counts, counts)
+        owner.transcript_warning_counts = (
+            counts if upload.mode == MODE_REPLACE else _merged_counts(owner.transcript_warning_counts, counts)
         )
         await session.flush()
         return first_number
 
-    async def _speaker_ids(self, session: AsyncSession, meeting: Meeting, labels: Iterable[str]) -> dict[str, int]:
-        """The speaker id of every label, creating unmapped rows for the labels the meeting does not have."""
-        known = await self._speakers_by_label(session, meeting)
+    async def _speaker_ids(
+        self, session: AsyncSession, conversation: Conversation, labels: Iterable[str]
+    ) -> dict[str, int]:
+        """The speaker id of every label, creating unmapped rows for the labels the conversation does not have."""
+        known = await self._speakers_by_label(session, conversation)
         new = [label for label in dict.fromkeys(labels) if label not in known]
-        rows = [{"meeting_id": meeting.id, "label": label, "label_normalized": normalize_label(label)} for label in new]
+        rows = [
+            {"conversation_id": conversation.id, "label": label, "label_normalized": normalize_label(label)}
+            for label in new
+        ]
         for begin in range(0, len(rows), TRANSCRIPT_INSERT_BATCH):
-            await session.execute(insert(MeetingSpeaker).values(rows[begin : begin + TRANSCRIPT_INSERT_BATCH]))
-        return await self._speakers_by_label(session, meeting) if new else known
+            await session.execute(insert(Speaker).values(rows[begin : begin + TRANSCRIPT_INSERT_BATCH]))
+        return await self._speakers_by_label(session, conversation) if new else known
 
-    async def _speakers_by_label(self, session: AsyncSession, meeting: Meeting) -> dict[str, int]:
+    async def _speakers_by_label(self, session: AsyncSession, conversation: Conversation) -> dict[str, int]:
         rows = await session.execute(
-            select(MeetingSpeaker.label, MeetingSpeaker.id).where(MeetingSpeaker.meeting_id == meeting.id)
+            select(Speaker.label, Speaker.id).where(Speaker.conversation_id == conversation.id)
         )
         return {label: speaker_id for label, speaker_id in rows.all()}
 
-    async def _drop_unused_speakers(self, session: AsyncSession, meeting: Meeting) -> None:
-        """Delete the speakers no passage uses; external people only they named in a restricted meeting go too."""
-        used = select(Passage.id).where(Passage.speaker_id == MeetingSpeaker.id).exists()
+    async def _drop_unused_speakers(
+        self, session: AsyncSession, conversation: Conversation, policy: ConversationPolicy, owner: TranscriptOwner
+    ) -> None:
+        """Delete the speakers no passage uses; external people only they named in a restricted owner go too."""
+        used = (
+            select(Passage.id)
+            .where(Passage.kind == conversation.kind, Passage.conversation_id == conversation.id)
+            .where(Passage.speaker_id == Speaker.id)
+            .exists()
+        )
         dropped = await session.execute(
-            delete(MeetingSpeaker)
-            .where(MeetingSpeaker.meeting_id == meeting.id, ~used)
-            .returning(MeetingSpeaker.external_participant_id)
+            delete(Speaker)
+            .where(Speaker.conversation_id == conversation.id, ~used)
+            .returning(Speaker.external_participant_id)
         )
         externals = [eid for eid in dropped.scalars() if eid is not None]
-        if externals and meeting.visibility == VISIBILITY_PARTICIPANTS:
-            await ExternalParticipantService().prune_orphans(session, meeting.project_id, externals)
+        await policy.prune_external_people(session, owner, externals)
 
-    async def _last_position(self, session: AsyncSession, meeting: Meeting) -> int:
-        last = await session.scalar(select(func.max(Passage.position)).where(Passage.meeting_id == meeting.id))
+    async def _last_position(self, session: AsyncSession, conversation: Conversation) -> int:
+        last = await session.scalar(select(func.max(Passage.position)).where(*_of(conversation)))
         return int(last or 0)
 
     async def _record(
         self,
         session: AsyncSession,
-        meeting: Meeting,
+        conversation: Conversation,
+        policy: ConversationPolicy,
+        owner: TranscriptOwner,
         actor: User,
         result: ParseResult,
         upload: TranscriptUpload,
@@ -457,9 +481,10 @@ class TranscriptService:
         """The ``passage_revisions`` row of the import, with the acting principal."""
         passage_revisions.record(
             session,
-            meeting,
+            conversation,
             actor,
             ACTION_IMPORT,
+            at=policy.base_time(owner),
             details={
                 **_import_details(result, upload, replaced),
                 "first_number": first_number,
@@ -469,66 +494,40 @@ class TranscriptService:
         )
         await session.flush()
 
-    async def _log(
-        self,
-        session: AsyncSession,
-        meeting: Meeting,
-        actor: User,
-        result: ParseResult,
-        upload: TranscriptUpload,
-        replaced: int,
-        auto_mapped: int,
-    ) -> None:
-        details: dict[str, Any] = {
-            "number": meeting.number,
-            **_import_details(result, upload, replaced),
-            "auto_mapped": auto_mapped,
-        }
-        details.update(principal_details(actor))
-        await _audit.log_event(
-            session,
-            AuditEvent.MEETING_TRANSCRIPT_IMPORTED,
-            user_id=actor.id,
-            resource_type="meeting",
-            resource_id=meeting.id,
-            project_id=meeting.project_id,
-            details=details,
-        )
-
     # ------------------------------------------------------------------
     # Reading
     # ------------------------------------------------------------------
 
-    async def count(self, session: AsyncSession, meeting: Meeting) -> int:
-        """How many passages the meeting has."""
-        return int(await session.scalar(select(func.count(Passage.id)).where(Passage.meeting_id == meeting.id)) or 0)
+    async def count(self, session: AsyncSession, conversation: Conversation) -> int:
+        """How many passages the conversation has."""
+        return int(await session.scalar(select(func.count()).select_from(Passage).where(*_of(conversation))) or 0)
 
-    async def speaker_counts(self, session: AsyncSession, meeting: Meeting) -> list[SpeakerCountOut]:
-        """The meeting's speaker labels with their passage counts, in order of first appearance."""
+    async def speaker_counts(self, session: AsyncSession, conversation: Conversation) -> list[SpeakerCountOut]:
+        """The speaker labels with their passage counts, in order of first appearance."""
         stmt = (
-            select(MeetingSpeaker.label, func.count(Passage.id))
-            .join(Passage, Passage.speaker_id == MeetingSpeaker.id)
-            .where(MeetingSpeaker.meeting_id == meeting.id)
-            .group_by(MeetingSpeaker.id, MeetingSpeaker.label)
-            .order_by(func.min(Passage.position), MeetingSpeaker.id)
+            select(Speaker.label, func.count(Passage.id))
+            .join(Passage, (Passage.speaker_id == Speaker.id) & (Passage.kind == conversation.kind))
+            .where(Speaker.conversation_id == conversation.id)
+            .group_by(Speaker.id, Speaker.label)
+            .order_by(func.min(Passage.position), Speaker.id)
         )
         return [SpeakerCountOut(label=label, count=int(count)) for label, count in (await session.execute(stmt)).all()]
 
     async def list_passages(
         self,
         session: AsyncSession,
-        meeting: Meeting,
+        conversation: Conversation,
         reader: User,
         filters: PassageFilters,
         offset: int,
         limit: int,
     ) -> tuple[list[PassageOut], int]:
-        """A page of the meeting's passages in reading order, and how many match. The caller checked visibility.
+        """A page of the passages in reading order, and how many match. The caller checked visibility.
 
         ``speaker`` is the label as written; ``speaker_name`` the name *reader*
         sees for it through the mapping (``speaker_service.speaker_names``).
         """
-        stmt = await self._filtered(session, meeting, filters)
+        stmt = await self._filtered(session, conversation, filters)
         total = int(await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
         rows = (
             await session.execute(stmt.order_by(Passage.position, Passage.number).offset(offset).limit(limit))
@@ -544,28 +543,42 @@ class TranscriptService:
         ], total
 
     async def _filtered(
-        self, session: AsyncSession, meeting: Meeting, filters: PassageFilters
+        self, session: AsyncSession, conversation: Conversation, filters: PassageFilters
     ) -> Select[Passage, str | None, int | None, str | None]:
         stmt = (
-            select(Passage, MeetingSpeaker.label, MeetingSpeaker.user_id, ExternalParticipant.name)
-            .outerjoin(MeetingSpeaker, MeetingSpeaker.id == Passage.speaker_id)
-            .outerjoin(ExternalParticipant, ExternalParticipant.id == MeetingSpeaker.external_participant_id)
-            .where(Passage.meeting_id == meeting.id)
+            select(Passage, Speaker.label, Speaker.user_id, ExternalParticipant.name)
+            .outerjoin(Speaker, Speaker.id == Passage.speaker_id)
+            .outerjoin(ExternalParticipant, ExternalParticipant.id == Speaker.external_participant_id)
+            .where(*_of(conversation))
         )
         if filters.numbers is not None:
             stmt = stmt.where(Passage.number.in_(filters.numbers))
         if filters.speaker is not None:
-            stmt = stmt.where(MeetingSpeaker.label == filters.speaker)
+            stmt = stmt.where(Speaker.label == filters.speaker)
         if filters.q:
             stmt = stmt.where(Passage.text.ilike(f"%{_escape_like(filters.q)}%", escape="\\"))
         if filters.from_number is not None:
             start = await session.scalar(
-                select(Passage.position).where(Passage.meeting_id == meeting.id, Passage.number == filters.from_number)
+                select(Passage.position).where(*_of(conversation), Passage.number == filters.from_number)
             )
             if start is None:
                 raise ValidationError(_("The meeting has no passage with this number"), field="from_number")
             stmt = stmt.where(Passage.position >= start)
         return stmt
+
+
+def _of(conversation: Conversation) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    """The passages of *conversation* (the kind prunes to its partitions)."""
+    return Passage.kind == conversation.kind, Passage.conversation_id == conversation.id
+
+
+def too_long(cap: int) -> AppError:
+    """422 ``transcript_too_long``: a conversation holds at most *cap* passages."""
+    return AppError(
+        code=CODE_TOO_LONG,
+        message=_("A meeting holds at most %(count)d passages.") % {"count": cap},
+        status_code=422,
+    )
 
 
 def _import_details(result: ParseResult, upload: TranscriptUpload, replaced: int) -> dict[str, Any]:
@@ -581,4 +594,4 @@ def _import_details(result: ParseResult, upload: TranscriptUpload, replaced: int
 
 
 # Passage links register their link check and hooks on import; imported last, as it registers with this module.
-from specivo.services import passage_link_hooks  # noqa: E402, F401
+from specivo.conversations.services import passage_link_hooks  # noqa: E402, F401

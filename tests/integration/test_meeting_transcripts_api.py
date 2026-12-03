@@ -18,11 +18,12 @@ from httpx import AsyncClient, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.passage import Passage, PassageRevision
+from specivo.conversations.models.passage import Passage, PassageRevision
 from specivo.models.project import EnabledModule
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import transcripts
 from specivo.services.permission_service import clear_role_cache
+from tests.factories.meeting import conversation_id_of
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -260,7 +261,9 @@ async def _revision(db: AsyncSession, world: World, number: int) -> PassageRevis
     )
     rows = (
         await db.execute(
-            select(PassageRevision).where(PassageRevision.meeting_id == meeting_id).order_by(PassageRevision.id.desc())
+            select(PassageRevision)
+            .where(PassageRevision.conversation_id == conversation_id_of(meeting_id))
+            .order_by(PassageRevision.seq.desc())
         )
     ).scalars()
     return next(iter(rows))

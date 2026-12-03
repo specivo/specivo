@@ -18,16 +18,17 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import PassageRevision, Speaker
+from specivo.conversations.schemas.speaker import SpeakerMappingIn
+from specivo.conversations.services import speaker_service
+from specivo.conversations.services.speaker_service import PersonKey, SpeakerService
+from specivo.conversations.services.transcript_service import TranscriptService, TranscriptUpload
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
-from specivo.models.passage import MeetingSpeaker, PassageRevision
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.schemas.meeting import MeetingCreate, ParticipantIn
-from specivo.schemas.speaker import SpeakerMappingIn
-from specivo.services import speaker_service
+from specivo.services.meeting_conversation import conversation_of
 from specivo.services.meeting_service import MeetingService
 from specivo.services.meeting_visibility import is_visible
-from specivo.services.speaker_service import PersonKey, SpeakerService
-from specivo.services.transcript_service import TranscriptService, TranscriptUpload
 from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.meeting_world import World, build_world
@@ -67,18 +68,20 @@ def _transcript(labels: Sequence[str]) -> bytes:
 
 async def _import(db: AsyncSession, w: World, meeting: Meeting, labels: Sequence[str], mode: str = "replace") -> None:
     upload = TranscriptUpload(content=_transcript(labels), mode=mode)  # type: ignore[arg-type]
-    await _transcripts.import_(db, meeting, w.user("author"), upload)
+    await _transcripts.import_(db, await conversation_of(db, meeting), w.user("author"), upload)
     await db.commit()
 
 
-async def _speakers_of(db: AsyncSession, meeting: Meeting) -> dict[str, MeetingSpeaker]:
+async def _speakers_of(db: AsyncSession, meeting: Meeting) -> dict[str, Speaker]:
     rows = await db.execute(
-        select(MeetingSpeaker).where(MeetingSpeaker.meeting_id == meeting.id).execution_options(populate_existing=True)
+        select(Speaker)
+        .where(Speaker.conversation_id == meeting.conversation_id)
+        .execution_options(populate_existing=True)
     )
     return {s.label: s for s in rows.scalars()}
 
 
-def _key(speaker: MeetingSpeaker) -> PersonKey | None:
+def _key(speaker: Speaker) -> PersonKey | None:
     if speaker.user_id is not None:
         return ("user", speaker.user_id)
     if speaker.external_participant_id is not None:
@@ -86,7 +89,7 @@ def _key(speaker: MeetingSpeaker) -> PersonKey | None:
     return None
 
 
-def _state(speakers: dict[str, MeetingSpeaker]) -> dict[str, tuple[object, ...]]:
+def _state(speakers: dict[str, Speaker]) -> dict[str, tuple[object, ...]]:
     return {label: (_key(s), s.mapped_by, s.mapped_by_id, s.updated_at) for label, s in speakers.items()}
 
 
@@ -104,7 +107,9 @@ async def _external(db: AsyncSession, w: World, name: str) -> ExternalParticipan
 
 async def _map(db: AsyncSession, w: World, meeting: Meeting, label: str, who: str = "author", **body: object) -> None:
     speaker = (await _speakers_of(db, meeting))[label]
-    await _speakers.map(db, meeting, speaker.id, SpeakerMappingIn.model_validate(body), w.user(who))
+    await _speakers.map(
+        db, await conversation_of(db, meeting), speaker.id, SpeakerMappingIn.model_validate(body), w.user(who)
+    )
     await db.commit()
 
 
@@ -239,7 +244,7 @@ async def test_a_namesake_the_importer_may_not_see_is_not_matched(db_session: As
     speaker.external_participant_id = None
     speaker.mapped_by = None
     await db_session.commit()
-    assert await _speakers.auto_match(db_session, meeting, world.user("member")) == 0
+    assert await _speakers.auto_match(db_session, await conversation_of(db_session, meeting), world.user("member")) == 0
     assert _key((await _speakers_of(db_session, meeting))["Kanya Srisuk"]) is None
 
 
@@ -255,7 +260,7 @@ async def test_auto_match_twice_changes_nothing(db_session: AsyncSession, world:
     before = {
         label: (_key(s), s.mapped_by, s.updated_at) for label, s in (await _speakers_of(db_session, meeting)).items()
     }
-    assert await _speakers.auto_match(db_session, meeting, world.user("author")) == 0
+    assert await _speakers.auto_match(db_session, await conversation_of(db_session, meeting), world.user("author")) == 0
     await db_session.commit()
     after = {
         label: (_key(s), s.mapped_by, s.updated_at) for label, s in (await _speakers_of(db_session, meeting)).items()
@@ -271,7 +276,7 @@ async def test_auto_match_never_overrides_a_person_mapping(db_session: AsyncSess
     await _map(db_session, world, meeting, "Priya Nair")  # nobody, on purpose
     # Priya Nair now matches a member exactly; neither mapping moves on a new run or an append.
     await _name(db_session, world, "manager", "Priya Nair")
-    assert await _speakers.auto_match(db_session, meeting, world.user("author")) == 0
+    assert await _speakers.auto_match(db_session, await conversation_of(db_session, meeting), world.user("author")) == 0
     await _import(db_session, world, meeting, ["Alex Kim", "Priya Nair"], mode="append")
     speakers = await _speakers_of(db_session, meeting)
     assert _key(speakers["Alex Kim"]) == ("user", world.user("member").id)
@@ -310,7 +315,7 @@ async def test_the_series_memory_comes_first(db_session: AsyncSession, world: Wo
     await _name(db_session, world, "participant", "Alex Kim")
     remembered = world.user("member").id
 
-    async def memory(_db: AsyncSession, _meeting: Meeting, speakers: Sequence[MeetingSpeaker]) -> dict[int, PersonKey]:
+    async def memory(_db: AsyncSession, _meeting: Meeting, speakers: Sequence[Speaker]) -> dict[int, PersonKey]:
         return {s.id: ("user", remembered) for s in speakers if s.label == "Alex Kim"}
 
     speaker_service.register_series_memory(memory)
@@ -336,7 +341,7 @@ async def test_criterion_6_a_mapped_speaker_does_not_open_a_restricted_meeting(
     member = world.user("member")
     await _name(db_session, world, "member", "Priya Nair")
     await _map(db_session, world, meeting, "SPEAKER_01", user_id=member.id)
-    await _speakers.auto_match(db_session, meeting, world.user("author"))
+    await _speakers.auto_match(db_session, await conversation_of(db_session, meeting), world.user("author"))
     await db_session.commit()
     speakers = await _speakers_of(db_session, meeting)
     assert _key(speakers["SPEAKER_01"]) == ("user", member.id)
@@ -354,9 +359,14 @@ async def test_criterion_6_a_mapped_speaker_does_not_open_a_restricted_meeting(
 async def test_a_mapping_writes_an_audit_row_and_no_revision(db_session: AsyncSession, world: World) -> None:
     meeting = await _meeting(db_session, world)
     await _import(db_session, world, meeting, ["SPEAKER_01"])
-    revisions = await db_session.scalar(select(func.count()).where(PassageRevision.meeting_id == meeting.id))
+    revisions = await db_session.scalar(
+        select(func.count()).where(PassageRevision.conversation_id == meeting.conversation_id)
+    )
     await _map(db_session, world, meeting, "SPEAKER_01", external_name="Chanida Boonmee")
-    assert await db_session.scalar(select(func.count()).where(PassageRevision.meeting_id == meeting.id)) == revisions
+    assert (
+        await db_session.scalar(select(func.count()).where(PassageRevision.conversation_id == meeting.conversation_id))
+        == revisions
+    )
     rows = list(
         (
             await db_session.execute(
@@ -404,12 +414,14 @@ async def test_the_speaker_list_takes_a_constant_number_of_queries(db_session: A
     await _map(db_session, world, large, labels[7], user_id=world.user("member").id)
     await _map(db_session, world, large, labels[8], user_id=world.user("participant").id)
     reader = world.user("member")
-    await _speakers.list_for_reader(db_session, small, reader)  # warm the per-session permission caches
+    await _speakers.list_for_reader(
+        db_session, await conversation_of(db_session, small), reader
+    )  # warm the per-session permission caches
     with recorded_statements(db_session) as few:
-        items, total = await _speakers.list_for_reader(db_session, small, reader)
+        items, total = await _speakers.list_for_reader(db_session, await conversation_of(db_session, small), reader)
     assert total == 2 and len(items) == 2
     with recorded_statements(db_session) as many:
-        items, total = await _speakers.list_for_reader(db_session, large, reader)
+        items, total = await _speakers.list_for_reader(db_session, await conversation_of(db_session, large), reader)
     assert total == 12 and len(items) == 12
     assert len(many) == len(few)
     assert [s.label for s in items] == labels
@@ -455,7 +467,7 @@ async def test_auto_match_never_changes_an_existing_mapping(db_session: AsyncSes
     speaker.mapped_by = how
     await db_session.commit()
     before = _state(await _speakers_of(db_session, meeting))
-    assert await _speakers.auto_match(db_session, meeting, world.user("author")) == 0
+    assert await _speakers.auto_match(db_session, await conversation_of(db_session, meeting), world.user("author")) == 0
     await db_session.commit()
     assert _state(await _speakers_of(db_session, meeting)) == before
 
@@ -489,7 +501,7 @@ async def test_the_series_memory_is_checked_like_the_other_steps(db_session: Asy
         "Four": ("user", world.user("member").id),
     }
 
-    async def memory(_db: AsyncSession, _meeting: Meeting, speakers: Sequence[MeetingSpeaker]) -> dict[int, PersonKey]:
+    async def memory(_db: AsyncSession, _meeting: Meeting, speakers: Sequence[Speaker]) -> dict[int, PersonKey]:
         return {s.id: remembered[s.label] for s in speakers}
 
     speaker_service.register_series_memory(memory)

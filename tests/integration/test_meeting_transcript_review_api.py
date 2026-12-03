@@ -18,7 +18,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.passage import PassageRevision
+from specivo.conversations.models.passage import PassageRevision
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
@@ -131,7 +131,8 @@ async def test_every_operation_answers_and_the_history_lists_them_in_order(clien
     history = await _history(client, world, number)
     assert history["total_count"] == 5
     assert [r["action"] for r in history["items"]] == ["import", "edit_text", "split", "merge", "delete"]
-    assert [r["id"] for r in history["items"]] == sorted(r["id"] for r in history["items"])
+    # Ids are UUID v7 from the passages' times, so they do not sort by change; the list is in change order (above).
+    assert len({r["id"] for r in history["items"]}) == 5
     author = world.user("author")
     assert all(r["user"]["id"] == author.id and r["via_api_key"] for r in history["items"])
     # One passage's history: the split that made 4 and the merge that ended it.
@@ -291,7 +292,11 @@ async def test_criterion_7_permission_matrix(client: AsyncClient, world: World) 
 
 async def _revision_rows(db: AsyncSession, action: str) -> list[PassageRevision]:
     return list(
-        (await db.execute(select(PassageRevision).where(PassageRevision.action == action).order_by(PassageRevision.id)))
+        (
+            await db.execute(
+                select(PassageRevision).where(PassageRevision.action == action).order_by(PassageRevision.seq)
+            )
+        )
         .scalars()
         .all()
     )

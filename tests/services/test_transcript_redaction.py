@@ -16,17 +16,24 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import Passage, PassageRedaction, PassageRevision, PassageRevisionOriginal
+from specivo.conversations.schemas.transcript_review import (
+    PassageEditIn,
+    PassageMergeIn,
+    PassageRedactIn,
+    PassageSplitIn,
+)
+from specivo.conversations.services import passage_hooks, transcript_redaction
+from specivo.conversations.services.passage_revisions import RevisionReader
+from specivo.conversations.services.transcript_review import TranscriptReviewService
+from specivo.conversations.services.transcript_service import TranscriptService, TranscriptUpload
 from specivo.core.exceptions import AppError
 from specivo.models.meeting import Meeting
-from specivo.models.passage import Passage, PassageRedaction, PassageRevision, PassageRevisionOriginal
 from specivo.models.project import EnabledModule, Project
 from specivo.models.user import User
-from specivo.schemas.transcript_review import PassageEditIn, PassageMergeIn, PassageRedactIn, PassageSplitIn
-from specivo.services import acting_principal, passage_hooks, transcript_redaction
-from specivo.services.passage_revisions import RevisionReader
-from specivo.services.transcript_review import TranscriptReviewService
-from specivo.services.transcript_service import TranscriptService, TranscriptUpload
-from tests.factories.meeting import MeetingFactory
+from specivo.services import acting_principal
+from specivo.services.meeting_conversation import conversation_of
+from tests.factories.meeting import add_meeting
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
 
@@ -57,16 +64,19 @@ async def world(db_session: AsyncSession) -> tuple[Project, User, Meeting]:
     db_session.add_all([project, admin])
     await db_session.flush()
     db_session.add(EnabledModule(project_id=project.id, name="meetings"))
-    meeting = MeetingFactory.build(project_id=project.id, number=1, author_id=admin.id, title="Vault sync")
-    db_session.add(meeting)
+    meeting = await add_meeting(db_session, project_id=project.id, number=1, author_id=admin.id, title="Vault sync")
     await db_session.commit()
-    await _import.import_(db_session, meeting, admin, TranscriptUpload(content=_canonical()))
+    await _import.import_(
+        db_session, await conversation_of(db_session, meeting), admin, TranscriptUpload(content=_canonical())
+    )
     await db_session.commit()
     return project, admin, meeting
 
 
 async def _text(db: AsyncSession, meeting: Meeting, number: int) -> str:
-    value = await db.scalar(select(Passage.text).where(Passage.meeting_id == meeting.id, Passage.number == number))
+    value = await db.scalar(
+        select(Passage.text).where(Passage.conversation_id == meeting.conversation_id, Passage.number == number)
+    )
     assert value is not None
     return str(value)
 
@@ -74,20 +84,26 @@ async def _text(db: AsyncSession, meeting: Meeting, number: int) -> str:
 async def _redact(db: AsyncSession, meeting: Meeting, number: int, actor: User, **body: Any) -> None:
     if "start" in body:
         lock = await db.scalar(
-            select(Passage.lock_version).where(Passage.meeting_id == meeting.id, Passage.number == number)
+            select(Passage.lock_version).where(
+                Passage.conversation_id == meeting.conversation_id, Passage.number == number
+            )
         )
         body.setdefault("lock_version", lock)
     with acting_principal.signed_in(actor.id):
-        await _review.redact(db, meeting, number, PassageRedactIn(**body), actor)
+        await _review.redact(db, await conversation_of(db, meeting), number, PassageRedactIn(**body), actor)
 
 
 async def _visible_tables(db: AsyncSession, meeting: Meeting) -> str:
     """Everything ``passages`` and ``passage_revisions`` hold for the meeting, as one string."""
-    passages = (await db.execute(select(Passage.text).where(Passage.meeting_id == meeting.id))).scalars().all()
+    passages = (
+        (await db.execute(select(Passage.text).where(Passage.conversation_id == meeting.conversation_id)))
+        .scalars()
+        .all()
+    )
     revisions = (
         await db.execute(
             select(PassageRevision.old_text, PassageRevision.new_text, PassageRevision.details).where(
-                PassageRevision.meeting_id == meeting.id
+                PassageRevision.conversation_id == meeting.conversation_id
             )
         )
     ).all()
@@ -100,21 +116,29 @@ async def test_storage_holds_the_placeholder_and_the_hidden_text_only_in_its_own
     _project, admin, meeting = world
     lock = int(
         await db_session.scalar(
-            select(Passage.lock_version).where(Passage.number == 2, Passage.meeting_id == meeting.id)
+            select(Passage.lock_version).where(Passage.number == 2, Passage.conversation_id == meeting.conversation_id)
         )
         or 0
     )
     await _review.edit(
-        db_session, meeting, 2, PassageEditIn(lock_version=lock, text=f"Code {SECRET}. Keep it safe."), admin
+        db_session,
+        await conversation_of(db_session, meeting),
+        2,
+        PassageEditIn(lock_version=lock, text=f"Code {SECRET}. Keep it safe."),
+        admin,
     )
     start = len("Code ")
     await _redact(db_session, meeting, 2, admin, start=start, end=start + len(SECRET))
     assert await _text(db_session, meeting, 2) == "Code [redacted]. Keep it safe."
     # Later edits move the placeholder about; the text never comes back.
-    await _review.split(db_session, meeting, 2, PassageSplitIn(at=len("Code")), admin)
-    await _review.merge(db_session, meeting, 2, PassageMergeIn(), admin)
-    await _review.split(db_session, meeting, 2, PassageSplitIn(at=len("Code [redacted].") + 1), admin)
-    await _review.merge(db_session, meeting, 2, PassageMergeIn(), admin)
+    await _review.split(
+        db_session, await conversation_of(db_session, meeting), 2, PassageSplitIn(at=len("Code")), admin
+    )
+    await _review.merge(db_session, await conversation_of(db_session, meeting), 2, PassageMergeIn(), admin)
+    await _review.split(
+        db_session, await conversation_of(db_session, meeting), 2, PassageSplitIn(at=len("Code [redacted].") + 1), admin
+    )
+    await _review.merge(db_session, await conversation_of(db_session, meeting), 2, PassageMergeIn(), admin)
     assert await _text(db_session, meeting, 2) == "Code [redacted]. Keep it safe."
     assert SECRET not in await _visible_tables(db_session, meeting)
 
@@ -129,16 +153,18 @@ async def test_a_second_redaction_keeps_the_first_originals_and_counts_only_new_
     db_session: AsyncSession, world: tuple[Project, User, Meeting]
 ) -> None:
     _project, admin, meeting = world
-    await _review.split(db_session, meeting, 2, PassageSplitIn(at=len("The vault code is ")), admin)
+    await _review.split(
+        db_session, await conversation_of(db_session, meeting), 2, PassageSplitIn(at=len("The vault code is ")), admin
+    )
     await _redact(db_session, meeting, 5, admin, start=0, end=len(SECRET))
-    await _review.merge(db_session, meeting, 2, PassageMergeIn(), admin)
+    await _review.merge(db_session, await conversation_of(db_session, meeting), 2, PassageMergeIn(), admin)
     await _redact(db_session, meeting, 2, admin)
     rows = (
         (
             await db_session.execute(
-                select(PassageRevision).where(
-                    PassageRevision.meeting_id == meeting.id, PassageRevision.action == "redact"
-                )
+                select(PassageRevision)
+                .where(PassageRevision.conversation_id == meeting.conversation_id, PassageRevision.action == "redact")
+                .order_by(PassageRevision.seq)
             )
         )
         .scalars()
@@ -147,7 +173,14 @@ async def test_a_second_redaction_keeps_the_first_originals_and_counts_only_new_
     assert [r.details["hidden_revisions"] for r in rows] == [1, 1]  # the split, then the merge
     assert await _text(db_session, meeting, 2) == "[redacted]"
     originals = (
-        (await db_session.execute(select(PassageRevisionOriginal).order_by(PassageRevisionOriginal.revision_id)))
+        (
+            await db_session.execute(
+                # In the order of the history: revision ids are UUID v7 from the passage's time, not the change's.
+                select(PassageRevisionOriginal)
+                .join(PassageRevision, PassageRevision.id == PassageRevisionOriginal.revision_id)
+                .order_by(PassageRevision.seq)
+            )
+        )
         .scalars()
         .all()
     )
@@ -174,7 +207,7 @@ async def test_redaction_keeps_a_verified_transcript_verified_and_calls_the_hook
     db_session: AsyncSession, world: tuple[Project, User, Meeting]
 ) -> None:
     _project, admin, meeting = world
-    await _review.verify(db_session, meeting, admin)
+    await _review.verify(db_session, await conversation_of(db_session, meeting), admin)
     calls: list[tuple[Any, ...]] = []
 
     class Links:
@@ -204,11 +237,11 @@ async def test_redaction_keeps_a_verified_transcript_verified_and_calls_the_hook
         passage_hooks.unregister_link_hooks(links)
         passage_hooks.unregister_reindex(reindex)
     passage_id = await db_session.scalar(
-        select(Passage.id).where(Passage.meeting_id == meeting.id, Passage.number == 2)
+        select(Passage.id).where(Passage.conversation_id == meeting.conversation_id, Passage.number == 2)
     )
     assert calls == [
         ("redact", passage_id, 18, 22, len("[redacted]")),
-        ("reindex", meeting.id, [passage_id], [], ["The vault code is [redacted]. Keep it safe."]),
+        ("reindex", meeting.conversation_id, [passage_id], [], ["The vault code is [redacted]. Keep it safe."]),
     ]
     assert meeting.transcript_status == "verified"
 
@@ -217,14 +250,16 @@ async def test_only_a_signed_in_admin_reads_the_originals(
     db_session: AsyncSession, world: tuple[Project, User, Meeting]
 ) -> None:
     _project, admin, meeting = world
-    await _review.split(db_session, meeting, 2, PassageSplitIn(at=len("The vault code is ")), admin)
+    await _review.split(
+        db_session, await conversation_of(db_session, meeting), 2, PassageSplitIn(at=len("The vault code is ")), admin
+    )
     await _redact(db_session, meeting, 2, admin)
     reader = RevisionReader()
     # No signed-in mark: a task, a key or code outside a request is not privileged, even as an administrator.
-    items, _total = await reader.list_for_reader(db_session, meeting, admin)
+    items, _total = await reader.list_for_reader(db_session, await conversation_of(db_session, meeting), admin)
     assert SECRET not in json.dumps([i.model_dump(mode="json") for i in items])
     with acting_principal.signed_in(admin.id):
-        items, _total = await reader.list_for_reader(db_session, meeting, admin)
+        items, _total = await reader.list_for_reader(db_session, await conversation_of(db_session, meeting), admin)
         assert any(i.old_text and SECRET in i.old_text for i in items)
         assert await transcript_redaction.can_see_redacted(db_session, admin, meeting.project_id)
 
@@ -234,7 +269,7 @@ async def test_redact_without_a_signed_in_person_is_refused(
 ) -> None:
     _project, admin, meeting = world
     with pytest.raises(AppError) as err:
-        await _review.redact(db_session, meeting, 2, PassageRedactIn(), admin)
+        await _review.redact(db_session, await conversation_of(db_session, meeting), 2, PassageRedactIn(), admin)
     assert err.value.code == "api_key_not_allowed" and err.value.status_code == 403
     assert SECRET in await _text(db_session, meeting, 2)
 
@@ -246,7 +281,11 @@ async def test_a_repeat_writes_nothing(db_session: AsyncSession, world: tuple[Pr
     count = len((await db_session.execute(select(PassageRedaction))).scalars().all())
     assert count == 1
     actions = (
-        (await db_session.execute(select(PassageRevision.action).where(PassageRevision.meeting_id == meeting.id)))
+        (
+            await db_session.execute(
+                select(PassageRevision.action).where(PassageRevision.conversation_id == meeting.conversation_id)
+            )
+        )
         .scalars()
         .all()
     )
@@ -259,18 +298,28 @@ async def test_the_lineage_reaches_through_several_splits_and_merges(
     _project, admin, meeting = world
     lock = int(
         await db_session.scalar(
-            select(Passage.lock_version).where(Passage.number == 1, Passage.meeting_id == meeting.id)
+            select(Passage.lock_version).where(Passage.number == 1, Passage.conversation_id == meeting.conversation_id)
         )
         or 0
     )
-    await _review.edit(db_session, meeting, 1, PassageEditIn(lock_version=lock, text=f"Morning, {SECRET}."), admin)
+    await _review.edit(
+        db_session,
+        await conversation_of(db_session, meeting),
+        1,
+        PassageEditIn(lock_version=lock, text=f"Morning, {SECRET}."),
+        admin,
+    )
     # 1 is merged with 2; the result is split (making 5); 5 is merged with 3, and 5 is redacted.
-    await _review.merge(db_session, meeting, 1, PassageMergeIn(force=True), admin)
-    await _review.split(db_session, meeting, 1, PassageSplitIn(at=len(f"Morning, {SECRET}.")), admin)
-    await _review.merge(db_session, meeting, 5, PassageMergeIn(force=True), admin)
+    await _review.merge(db_session, await conversation_of(db_session, meeting), 1, PassageMergeIn(force=True), admin)
+    await _review.split(
+        db_session, await conversation_of(db_session, meeting), 1, PassageSplitIn(at=len(f"Morning, {SECRET}.")), admin
+    )
+    await _review.merge(db_session, await conversation_of(db_session, meeting), 5, PassageMergeIn(force=True), admin)
     await _redact(db_session, meeting, 5, admin)
     edit = await db_session.scalar(
-        select(PassageRevision).where(PassageRevision.meeting_id == meeting.id, PassageRevision.action == "edit_text")
+        select(PassageRevision).where(
+            PassageRevision.conversation_id == meeting.conversation_id, PassageRevision.action == "edit_text"
+        )
     )
     assert edit is not None and edit.old_text == edit.new_text == "[redacted]"
 
@@ -283,12 +332,18 @@ async def test_a_span_that_would_grow_the_passage_past_the_limit_is_refused(
     _project, admin, meeting = world
     lock = int(
         await db_session.scalar(
-            select(Passage.lock_version).where(Passage.number == 4, Passage.meeting_id == meeting.id)
+            select(Passage.lock_version).where(Passage.number == 4, Passage.conversation_id == meeting.conversation_id)
         )
         or 0
     )
     long_text = "a" * TRANSCRIPT_MAX_PASSAGE_CHARS
-    await _review.edit(db_session, meeting, 4, PassageEditIn(lock_version=lock, text=long_text), admin)
+    await _review.edit(
+        db_session,
+        await conversation_of(db_session, meeting),
+        4,
+        PassageEditIn(lock_version=lock, text=long_text),
+        admin,
+    )
     with pytest.raises(AppError) as err:
         await _redact(db_session, meeting, 4, admin, start=0, end=2)
     assert err.value.code == "passage_too_long"

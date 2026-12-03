@@ -164,8 +164,9 @@ async def test_upgrade_grants_and_enables_and_the_downgrade_removes_everything()
         await _assert_upgraded()
         # A meeting notification and a meeting exist when going down.
         await _execute(
-            "INSERT INTO meetings (project_id, number, title, starts_at, lock_version)"
-            " SELECT id, 1, 'Kick-off', now(), 1 FROM projects WHERE key = 'MGA'"
+            # conversation_id is a plain column (its schema comes with 0105); any unused id will do here.
+            "INSERT INTO meetings (project_id, number, title, starts_at, lock_version, conversation_id)"
+            " SELECT id, 1, 'Kick-off', now(), 1, 9010401 FROM projects WHERE key = 'MGA'"
         )
         await _execute(
             "INSERT INTO users (login, email, display_name, status, is_admin)"

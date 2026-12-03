@@ -18,9 +18,9 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import Passage
 from specivo.core.config import get_settings
 from specivo.models.attachment import Attachment
-from specivo.models.passage import Passage
 from specivo.models.project import EnabledModule
 from specivo.models.search import SearchSource
 from specivo.models.security_audit import SecurityAuditLog
@@ -28,6 +28,7 @@ from specivo.services import attachment_service
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.conftest_base import only_own_audit_rows
+from tests.factories.meeting import conversation_id_of
 from tests.fixtures import meeting_media as samples
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, forget_audit_throttle
 
@@ -549,7 +550,7 @@ async def test_delete_removes_the_file_and_keeps_the_transcript(
     passages = (
         await db_session.execute(
             select(Passage.number, Passage.start_ms, Passage.end_ms, Passage.text)
-            .where(Passage.meeting_id == body["id"])
+            .where(Passage.conversation_id == conversation_id_of(body["id"]))
             .order_by(Passage.position)
         )
     ).all()

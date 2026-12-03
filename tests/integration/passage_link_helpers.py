@@ -14,8 +14,9 @@ import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.services import acting_principal, passage_link_hooks
-from specivo.services.passage_link_rules import link_meeting
+from specivo.conversations.services import passage_link_hooks
+from specivo.conversations.services.passage_link_rules import link_conversation
+from specivo.services import acting_principal
 from tests.factories.user import TEST_PASSWORD
 from tests.integration.meeting_world import World, call
 
@@ -86,7 +87,7 @@ class RuleRuns:
 
     @property
     def queued(self) -> list[int]:
-        """The meetings queued so far, in order."""
+        """The conversations queued so far, in order."""
         return [meeting_id for meeting_id, _ids in self.runs]
 
     def queue_all(self, meeting_id: int) -> None:
@@ -99,6 +100,6 @@ class RuleRuns:
         results = []
         with acting_principal.autonomous():
             for meeting_id, passage_ids in sorted(merged.items()):
-                results.append(await link_meeting(db, meeting_id, passage_ids))
+                results.append(await link_conversation(db, meeting_id, passage_ids))
         await db.commit()
         return results

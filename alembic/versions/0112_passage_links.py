@@ -5,7 +5,7 @@ Revision ID: 0112
 Revises: 0111
 
 Adds the table ``passage_links`` (``specivo.models.passage_link``,
-``specivo.services.passage_link_service``) with the provenance columns of
+``specivo.conversations.services.passage_link_service``) with the provenance columns of
 link provenance (0103) plus ``rejected_at`` and ``rejected_by_id``.
 
 No existing row changes on upgrade, and nothing needs to be run after it.
@@ -22,6 +22,7 @@ is when the application's lists change.
 from __future__ import annotations
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import UUID
 
 from alembic import op
 
@@ -46,6 +47,10 @@ _SPAN_CHECK = (
     "(span_start IS NULL AND span_end IS NULL) OR "
     "(span_start IS NOT NULL AND span_end IS NOT NULL AND span_start >= 0 AND span_end > span_start"
     " AND end_passage_id IS NULL)"
+)
+_RANGE_CHECK = (
+    "(end_passage_id IS NULL AND end_passage_number IS NULL) OR "
+    "(end_passage_id IS NOT NULL AND end_passage_number IS NOT NULL AND end_passage_id <> passage_id)"
 )
 
 
@@ -78,9 +83,11 @@ def upgrade() -> None:
     op.create_table(
         "passage_links",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("meeting_id", sa.Integer(), sa.ForeignKey("meetings.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("passage_id", sa.Integer(), sa.ForeignKey("passages.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("end_passage_id", sa.Integer(), sa.ForeignKey("passages.id", ondelete="CASCADE"), nullable=True),
+        sa.Column("conversation_id", sa.BigInteger(), nullable=False),
+        sa.Column("passage_id", UUID(), nullable=False),
+        sa.Column("passage_number", sa.Integer(), nullable=False),
+        sa.Column("end_passage_id", UUID(), nullable=True),
+        sa.Column("end_passage_number", sa.Integer(), nullable=True),
         sa.Column("span_start", sa.Integer(), nullable=True),
         sa.Column("span_end", sa.Integer(), nullable=True),
         sa.Column("link_type", sa.String(16), nullable=False),
@@ -97,10 +104,10 @@ def upgrade() -> None:
             "num_nonnulls(target_issue_id, target_wiki_page_id) = 1", name="ck_passage_links_one_target"
         ),
         sa.CheckConstraint(_SPAN_CHECK, name="ck_passage_links_span"),
-        sa.CheckConstraint("end_passage_id IS NULL OR end_passage_id <> passage_id", name="ck_passage_links_range"),
+        sa.CheckConstraint(_RANGE_CHECK, name="ck_passage_links_range"),
         sa.CheckConstraint(_in("origin", _ORIGINS), name="ck_passage_links_origin"),
     )
-    op.create_index("ix_passage_links_meeting_id", "passage_links", ["meeting_id"])
+    op.create_index("ix_passage_links_conversation_id", "passage_links", ["conversation_id"])
     op.create_index("ix_passage_links_passage_id", "passage_links", ["passage_id"])
     _partial_index("ix_passage_links_end_passage_id", ["end_passage_id"], "end_passage_id IS NOT NULL")
     for column, name in (("target_issue_id", "issue"), ("target_wiki_page_id", "wiki_page")):

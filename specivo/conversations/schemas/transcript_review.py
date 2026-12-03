@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from specivo.conversations.schemas.transcript import PassageOut
 from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS, TRANSCRIPT_MAX_SPEAKER_CHARS, TRANSCRIPT_MAX_TIME_MS
 from specivo.schemas.meeting import ParticipantUserOut, TranscriptStatus
-from specivo.schemas.transcript import PassageOut
 
 RevisionAction = Literal[
     "edit_text", "change_speaker", "split", "merge", "delete", "import", "verify", "unverify", "redact"
@@ -107,9 +108,9 @@ class PassageRedactIn(BaseModel):
 class PassageRedactionOut(BaseModel):
     """One redaction. ``start``, ``end`` and ``text`` (what was hidden) only for a reader allowed to see it."""
 
-    id: int
+    id: uuid.UUID
     passage_number: int
-    revision_id: int
+    revision_id: uuid.UUID
     whole: bool = Field(description="The whole passage was hidden")
     history_only: bool = Field(description="A passage no longer in the transcript: only its history was hidden")
     hidden_revisions: int = Field(description="How many earlier history rows it hid")
@@ -153,7 +154,7 @@ class PassageRevisionOut(BaseModel):
     redacted text (a signed-in global or project administrator).
     """
 
-    id: int
+    id: uuid.UUID = Field(description="A UUID v7; the list is in the order of the changes, not of the ids")
     action: RevisionAction
     passage_number: int | None
     old_text: str | None
