@@ -18,7 +18,7 @@ import secrets
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -125,7 +125,12 @@ class CredentialBrokerService:
         actor: User,
         request: Request | None,
     ) -> ExternalSystem:
-        stmt = select(ExternalSystem).where(ExternalSystem.id == system_id).with_for_update()
+        stmt = (
+            select(ExternalSystem)
+            .where(ExternalSystem.id == system_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         system = (await session.execute(stmt)).scalar_one_or_none()
         if system is None:
             raise NotFoundError(f"External system {system_id} not found")
@@ -135,17 +140,36 @@ class CredentialBrokerService:
         await session.flush()
         await session.refresh(system)  # load the new updated_at for the caller
         event = AuditEvent.EXTERNAL_SYSTEM_REACTIVATED if active else AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED
+        details: dict[str, object] = {
+            "system_id": system.id,
+            "name": system.name,
+            "system_type": system.system_type,
+            # Unexpired, unrevoked credentials: paused by a deactivation, valid again after a reactivation.
+            "credentials": await self._count_live_credentials(session, system.id),
+        }
+        api_key_id = getattr(request.state, "api_key_id", None) if request is not None else None
+        if api_key_id is not None:
+            details["api_key_id"] = api_key_id
         await _audit.log_event(
             session,
             event,
             user_id=actor.id,
             resource_type="external_system",
             resource_id=system.id,
-            details={"system_id": system.id, "name": system.name, "system_type": system.system_type},
+            details=details,
             request=request,
         )
         logger.info("External system %d %s by user %d", system.id, "reactivated" if active else "deactivated", actor.id)
         return system
+
+    @staticmethod
+    async def _count_live_credentials(session: AsyncSession, system_id: int) -> int:
+        stmt = select(func.count(IssuedCredential.id)).where(
+            IssuedCredential.system_id == system_id,
+            IssuedCredential.expires_at > utcnow(),
+            IssuedCredential.revoked_at.is_(None),
+        )
+        return int((await session.execute(stmt)).scalar_one())
 
     async def delete_system(self, session: AsyncSession, system_id: int) -> None:
         """Delete an external system by ID."""
@@ -178,7 +202,15 @@ class CredentialBrokerService:
         Returns (IssuedCredential, raw_token). The raw token is shown once
         and never stored — only the SHA-256 hash is persisted.
         """
-        system = await session.get(ExternalSystem, system_id)
+        # FOR SHARE: waits for a deactivation under way (FOR UPDATE in ``_set_active``),
+        # so no credential is issued for a system that is being switched off.
+        stmt = (
+            select(ExternalSystem)
+            .where(ExternalSystem.id == system_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        system = (await session.execute(stmt)).scalar_one_or_none()
         if system is None:
             raise NotFoundError(f"External system {system_id} not found")
         if not system.is_active:

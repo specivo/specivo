@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import functools
 from collections.abc import AsyncGenerator, AsyncIterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from specivo.api.v1.admin.credentials import router as credentials_router
 from specivo.core.database import get_db
+from specivo.core.utils import utcnow
 from specivo.models.credential import ExternalSystem, IssuedCredential
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
@@ -133,9 +135,14 @@ async def test_admin_deactivates_and_reactivates_a_system_and_both_are_audited(
 ) -> None:
     system = await _system(db_session)
 
+    agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_audit")
+    await _broker.issue_credential(db_session, system.id, agent.id, scope={})
+    await db_session.flush()
+
     resp = await admin_http.post(_url(system, "deactivate"))
     assert resp.status_code == 200, resp.text
     assert resp.json()["is_active"] is False
+    assert "updated_at" in resp.json()
     await db_session.refresh(system)
     assert system.is_active is False
 
@@ -150,7 +157,12 @@ async def test_admin_deactivates_and_reactivates_a_system_and_both_are_audited(
     for row in rows:
         assert row.user_id == admin.id
         assert row.resource_type == "external_system"
-        assert row.details == {"system_id": system.id, "name": "extsys-gitlab", "system_type": "gitlab"}
+        assert row.details == {
+            "system_id": system.id,
+            "name": "extsys-gitlab",
+            "system_type": "gitlab",
+            "credentials": 1,
+        }
 
 
 async def test_repeating_a_change_writes_nothing(admin_http: AsyncClient, db_session: AsyncSession) -> None:
@@ -229,7 +241,9 @@ async def test_admin_api_key_may_deactivate_but_not_reactivate(
 
     await db_session.refresh(system)
     assert system.is_active is False
-    assert [r.event_type for r in await _audit_rows(db_session, system)] == ["external_system_deactivated"]
+    [row] = await _audit_rows(db_session, system)
+    assert row.event_type == "external_system_deactivated"
+    assert isinstance(row.details["api_key_id"], int)
 
 
 # ---------------------------------------------------------------------------
@@ -302,3 +316,16 @@ async def test_reactivated_system_issues_credentials_again(db_session: AsyncSess
 
     cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={})
     assert (await _broker.validate_credential(db_session, token)) == cred
+
+
+async def test_reactivation_does_not_restore_an_expired_credential(db_session: AsyncSession, admin: User) -> None:
+    agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_expired")
+    system = await _system(db_session)
+    cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={})
+
+    await _broker.deactivate_system(db_session, system.id, actor=admin)
+    cred.expires_at = utcnow() - timedelta(minutes=1)
+    await _broker.reactivate_system(db_session, system.id, actor=admin)
+    await db_session.flush()
+
+    assert await _broker.validate_credential(db_session, token) is None

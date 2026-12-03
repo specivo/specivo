@@ -1242,9 +1242,11 @@ token or the secret.
 
 **External systems (credential broker).** `CredentialBrokerService.deactivate_system` / `reactivate_system` set
 `external_systems.is_active` and write `EXTERNAL_SYSTEM_DEACTIVATED` / `_REACTIVATED` (Administration; actor = the
-administrator; `resource_type = "external_system"`; `system_id`, `name`, `system_type`). A call that changes nothing
-writes nothing. While a system is off, `issue_credential` raises `external_system_inactive` (409) and
-`validate_credential` rejects its credentials, because it reads the system's flag with the credential. Deactivation
+administrator; `resource_type = "external_system"`; `system_id`, `name`, `system_type`, `credentials` = how many
+unexpired, unrevoked credentials the change paused or brought back, and `api_key_id` when an API key made it). A call
+that changes nothing writes nothing. While a system is off, `issue_credential` raises `external_system_inactive` (409)
+and `validate_credential` rejects its credentials, because it reads the system's flag with the credential. Issuing
+reads the system `FOR SHARE`, so it waits for a deactivation under way (`FOR UPDATE`). Deactivation
 revokes nothing: reactivation brings back the credentials that have neither expired nor been revoked. To take them
 away for good, revoke them (`revoke_credential`, or the kill switch's `kill_system`). Deactivating takes access away,
 so an admin API key may do it; reactivating re-enables credentials and needs a session (`require_admin_session_api`).
