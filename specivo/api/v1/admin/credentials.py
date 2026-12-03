@@ -5,7 +5,7 @@ Not mounted; not yet tested for release.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_admin_api, require_admin_session_api
@@ -56,6 +56,44 @@ async def list_systems(
     """List all external systems (admin only)."""
     systems = await _service.list_systems(db)
     return [ExternalSystemOut.model_validate(s) for s in systems]
+
+
+@router.post(
+    "/admin/external-systems/{system_id}/deactivate/",
+    response_model=ExternalSystemOut,
+)
+async def deactivate_system(
+    system_id: int,
+    request: Request,
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> ExternalSystemOut:
+    """Switch an external system off (admin only).
+
+    No credential is issued for it while it is off, and the ones issued earlier
+    do not validate. Taking access away, so an admin API key may do it.
+    """
+    system = await _service.deactivate_system(db, system_id=system_id, actor=current_user, request=request)
+    return ExternalSystemOut.model_validate(system)
+
+
+@router.post(
+    "/admin/external-systems/{system_id}/reactivate/",
+    response_model=ExternalSystemOut,
+)
+async def reactivate_system(
+    system_id: int,
+    request: Request,
+    current_user: User = Depends(require_admin_session_api),
+    db: AsyncSession = DB_SESSION,
+) -> ExternalSystemOut:
+    """Switch an external system on again (admin signed in with a session).
+
+    Its credentials that have neither expired nor been revoked validate again,
+    so this re-enables credentials: an API key cannot do it.
+    """
+    system = await _service.reactivate_system(db, system_id=system_id, actor=current_user, request=request)
+    return ExternalSystemOut.model_validate(system)
 
 
 @router.delete(
