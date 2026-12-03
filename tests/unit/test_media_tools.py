@@ -160,3 +160,21 @@ def test_the_worker_can_be_made_not_dumpable(tmp_path: Path) -> None:
 def test_not_dumpable_is_a_no_op_elsewhere() -> None:
     if sys.platform != "linux":
         assert media_tools.make_not_dumpable() is False
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs /proc and PR_SET_CHILD_SUBREAPER")
+def test_a_tool_that_escapes_its_process_group_is_killed_and_other_children_are_kept(tmp_path: Path) -> None:
+    import subprocess
+
+    marker = tmp_path / "escaped"
+    escaper = script(tmp_path, "escaper", f"setsid sh -c 'sleep 2; touch {marker}' &\necho started")
+    bystander = subprocess.Popen(["sleep", "30"])
+    try:
+        run = run_media_tool([str(escaper)], LIMITS)
+        assert run.stdout == b"started\n"
+        time.sleep(3)
+        assert not marker.exists()  # the setsid() child did not outlive the run
+        assert bystander.poll() is None  # a child that was there before is left alone
+    finally:
+        bystander.kill()
+        bystander.wait()

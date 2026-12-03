@@ -222,27 +222,32 @@ def _descendants(pid: int) -> list[int]:
     return found
 
 
-def kill_leftovers() -> int:
-    """Kill every process this one still has below it; how many.
+def kill_leftovers(keep: frozenset[int] = frozenset()) -> int:
+    """Kill every process this one has below it but those in *keep* (there before the run); how many.
 
     A tool taken over through a decoder bug may fork and ``setsid()`` to
     outlive its process group. As a subreaper this process inherits such an
     orphan, so after each run nothing of the tool is left: it cannot touch
-    the output of a later run (they share the worker's user). The task
-    process runs one tool at a time and starts nothing else.
+    the output of a later run (they share the worker's user). Processes that
+    were there before the run (a Celery pool's children, when the tool runs
+    in the worker's main process) are left alone.
     """
     killed = 0
-    for pid in _descendants(os.getpid()):
-        try:
-            os.kill(pid, signal.SIGKILL)
-            killed += 1
-        except ProcessLookupError, PermissionError:
-            continue
-    for _ in range(killed):
-        try:
-            os.waitpid(-1, os.WNOHANG)
-        except ChildProcessError:
+    for _round in range(3):  # killing a parent hands its children to us: look again
+        found = [pid for pid in _descendants(os.getpid()) if pid not in keep]
+        if not found:
             break
+        for pid in found:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed += 1
+            except ProcessLookupError, PermissionError:
+                continue
+        for pid in found:
+            try:
+                os.waitpid(pid, 0)  # only our own children (orphans we inherited) can be reaped here
+            except ChildProcessError, OSError:
+                continue
     return killed
 
 
@@ -255,6 +260,7 @@ def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, stdout_to: Path |
     when the binary cannot be started at all (or *stdout_to* cannot be created).
     """
     _become_subreaper()
+    before = frozenset(_descendants(os.getpid()))
     with tempfile.TemporaryDirectory(prefix="specivo-media-") as scratch:
         out_path = stdout_to if stdout_to is not None else Path(scratch) / "stdout"
         err_path = Path(scratch) / "stderr"
@@ -282,7 +288,7 @@ def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, stdout_to: Path |
                 if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
                     _kill_group(process)
                     process.wait()
-                kill_leftovers()
+                kill_leftovers(before)
         stdout = b"" if stdout_to is not None else _read_capped(out_path, limits.capture_bytes)
         stderr = _read_capped(err_path, limits.capture_bytes)
         limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.capture_bytes
