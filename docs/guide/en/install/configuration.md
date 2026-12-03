@@ -882,9 +882,10 @@ has run, the metadata is **pending**.
       which may use only the `media` queue and `media:*` keys. It cannot read sessions, tokens
       or caches, cannot change where messages go, and cannot queue work for the other workers:
       it leaves each result under `media:result:<task>`, and the main worker reads at most
-      64 KiB of it and checks it before storing anything. What it still can do is write large
-      values under `media:*` and so use Valkey's memory; the `redis_memory` status of `/health/`
-      and the worker's memory warning (`VALKEY_MEMORY_WARN_MB`) show that;
+      64 KiB of it and checks it before storing anything. Results expire after an hour. The
+      remaining risk: a compromised media worker could still fill Valkey's memory through its own
+      keys until they expire; the Valkey memory warning (`redis_memory` in `/health/`,
+      `VALKEY_MEMORY_WARN_MB`) shows that;
     - it sees only the recordings (`attachments/meeting-media`), read-only, and no other file
       of the data directory;
     - a read-only root file system, no Linux capabilities, uid 10001, and CPU, memory and process
