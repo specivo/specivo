@@ -624,3 +624,78 @@ async def test_the_retention_setting_is_a_project_setting(client: AsyncClient, w
     assert (await call(client, world, "manager", "GET", url)).json()["meeting_media_retention_days"] == 30
     negative = await call(client, world, "manager", "PATCH", url, json={"meeting_media_retention_days": -1})
     assert negative.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Bounded parsing: part headers and the whole streamed body
+# ---------------------------------------------------------------------------
+
+_BOUNDARY = "media-boundary"
+
+
+async def _post_stream(client: AsyncClient, world: World, number: int, pieces: list[bytes]) -> Response:
+    """POST *pieces* as a chunked multipart body (no Content-Length)."""
+
+    async def body() -> AsyncIterator[bytes]:
+        for piece in pieces:
+            yield piece
+
+    return await _as(
+        client,
+        world,
+        "author",
+        "POST",
+        _media_url(world, number),
+        content=body(),
+        headers={"Content-Type": f"multipart/form-data; boundary={_BOUNDARY}"},
+    )
+
+
+def _part_head(*extra_headers: str) -> bytes:
+    lines = [
+        f"--{_BOUNDARY}",
+        'Content-Disposition: form-data; name="file"; filename="call.mp3"',
+        "Content-Type: audio/mpeg",
+        *extra_headers,
+    ]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
+_END = f"\r\n--{_BOUNDARY}--\r\n".encode()
+
+
+async def test_an_oversized_part_header_is_413(client: AsyncClient, world: World, upload_dir: Path) -> None:
+    number = await _meeting(client, world)
+    resp = await _post_stream(client, world, number, [_part_head("X-Pad: " + "a" * 20_000), samples.mp3(), _END])
+    assert resp.status_code == 413 and resp.json()["errors"][0]["code"] == "media_too_large"
+    assert _files(upload_dir) == []
+
+
+async def test_too_many_part_headers_is_413(client: AsyncClient, world: World, upload_dir: Path) -> None:
+    number = await _meeting(client, world)
+    headers = [f"X-Extra-{i}: {i}" for i in range(10)]
+    resp = await _post_stream(client, world, number, [_part_head(*headers), samples.mp3(), _END])
+    assert resp.status_code == 413 and resp.json()["errors"][0]["code"] == "media_too_large"
+    assert _files(upload_dir) == []
+
+
+async def test_a_chunked_body_over_the_bound_is_413_with_the_file_in_limit(
+    client: AsyncClient, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file itself is within the limit; the bytes after the form's end push the body past its bound."""
+    monkeypatch.setattr(get_settings(), "meeting_media_max_size_mb", 1)
+    number = await _meeting(client, world)
+    epilogue = [b"x" * (64 * 1024) for _ in range(20)]
+    resp = await _post_stream(client, world, number, [_part_head(), samples.mp3(512 * 1024), _END, *epilogue])
+    assert resp.status_code == 413 and resp.json()["errors"][0]["code"] == "media_too_large"
+    assert _files(upload_dir) == []
+    meeting = (await call(client, world, "author", "GET", f"{world.base}{number}/")).json()
+    assert meeting["media"] is None
+
+
+async def test_a_cut_off_upload_leaves_nothing(client: AsyncClient, world: World, upload_dir: Path) -> None:
+    """The body ends in the middle of the file part: refused, and the partial file is gone."""
+    number = await _meeting(client, world)
+    resp = await _post_stream(client, world, number, [_part_head(), samples.mp3(200 * 1024)])
+    assert resp.status_code == 422
+    assert _files(upload_dir) == []

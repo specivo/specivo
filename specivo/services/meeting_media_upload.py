@@ -9,13 +9,15 @@ held in memory, spooled to a temporary directory or written twice.
 Refusals, each leaving nothing on disk:
 
 - 413 ``media_too_large`` when ``Content-Length`` says the body is larger than
-  ``MEETING_MEDIA_MAX_SIZE_MB`` plus the envelope, or as soon as the file
-  passes that limit while it arrives;
+  ``MEETING_MEDIA_MAX_SIZE_MB`` plus the envelope, as soon as the file passes
+  that limit or the body passes that bound while it arrives (chunked, or a
+  ``Content-Length`` that lies), or when a part has more than 8 headers or
+  more than 8 KiB of them;
 - 415 ``media_type_not_allowed`` as soon as the first bytes show it is not
   an accepted audio or video container (``meeting_media_types.sniff``),
   whatever its name or declared type; 415 ``unsupported_media_type`` for a
   body that is not multipart;
-- 422 for a broken form, no ``file`` part, more than one, or an empty file;
+- 422 for a broken or cut-off form, no ``file`` part, more than one, or an empty file;
 - 408 when the body pauses for longer than ``MEETING_MEDIA_BODY_IDLE_SECONDS``.
 
 Callers run the access checks first and end the read transaction, so a
@@ -49,6 +51,12 @@ CODE_TOO_LARGE = "media_too_large"
 CODE_TYPE_NOT_ALLOWED = "media_type_not_allowed"
 FILE_FIELD = "file"
 _FILENAME_MAX = 255
+#: Headers of one part: at most this many, and this many bytes together (413 beyond).
+MAX_PART_HEADERS = 8
+MAX_PART_HEADER_BYTES = 8 * 1024
+# The parser's own header limits, set loose so the bounds above (413) always decide first.
+_PARSER_HEADER_COUNT = 64
+_PARSER_HEADER_SIZE = 64 * 1024
 
 
 def file_limit() -> int:
@@ -118,6 +126,8 @@ class _Receiver:
         self.filename: str | None = None
         self.files = 0
         self.part = _Part()
+        self.header_bytes = 0
+        self.complete = False
         self._field = b""
         self._value = b""
 
@@ -130,19 +140,34 @@ class _Receiver:
             "on_headers_finished": self._headers_finished,
             "on_part_data": self._part_data,
             "on_part_end": self._part_end,
+            "on_end": self._end,
         }
+
+    def _end(self) -> None:
+        self.complete = True
 
     def _part_begin(self) -> None:
         self.part = _Part()
         self._field = self._value = b""
+        self.header_bytes = 0
+
+    def _count_header(self, size: int) -> None:
+        # Every byte of a part's headers counts, before it is kept: memory stays bounded.
+        self.header_bytes += size
+        if self.header_bytes > MAX_PART_HEADER_BYTES:
+            raise too_large()
 
     def _header_field(self, data: bytes, start: int, end: int) -> None:
+        self._count_header(end - start)
         self._field += data[start:end]
 
     def _header_value(self, data: bytes, start: int, end: int) -> None:
+        self._count_header(end - start)
         self._value += data[start:end]
 
     def _header_end(self) -> None:
+        if len(self.part.headers) >= MAX_PART_HEADERS:
+            raise too_large()
         self.part.headers[self._field.lower()] = self._value
         self._field = self._value = b""
 
@@ -215,9 +240,11 @@ def _check_declared(request: Request, bound: int) -> None:
         raise too_large()
 
 
-async def _chunks(request: Request) -> AsyncIterator[bytes]:
-    """The body's chunks; 408 when the next one takes longer than the idle bound."""
+async def _chunks(request: Request, bound: int) -> AsyncIterator[bytes]:
+    """The body's chunks; 413 once more than *bound* bytes arrived (with or without a Content-Length, true or not),
+    408 when the next one takes longer than the idle bound."""
     stream = request.stream().__aiter__()
+    received = 0
     while True:
         try:
             async with asyncio.timeout(MEETING_MEDIA_BODY_IDLE_SECONDS):
@@ -228,14 +255,22 @@ async def _chunks(request: Request) -> AsyncIterator[bytes]:
             raise AppError(
                 code="request_timeout", message=_("The upload paused for too long; try again."), status_code=408
             ) from exc
+        received += len(chunk)
+        if received > bound:
+            raise too_large()
         yield chunk
 
 
 async def _parse_into(request: Request, out: IO[bytes], limit: int) -> _Receiver:
     receiver = _Receiver(out, limit)
-    parser = MultipartParser(_boundary(request), receiver.callbacks())  # type: ignore[arg-type]
+    parser = MultipartParser(
+        _boundary(request),
+        receiver.callbacks(),  # type: ignore[arg-type]
+        max_header_count=_PARSER_HEADER_COUNT,
+        max_header_size=_PARSER_HEADER_SIZE,
+    )
     try:
-        async for chunk in _chunks(request):
+        async for chunk in _chunks(request, limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES):
             if chunk:
                 # The callbacks write to disk: off the event loop.
                 await asyncio.to_thread(parser.write, chunk)
@@ -256,6 +291,8 @@ async def receive(request: Request, upload_dir: Path) -> ReceivedMedia:
     try:
         with received.path.open("wb") as out:
             receiver = await _parse_into(request, out, limit)
+        if not receiver.complete:
+            raise ValidationError(_("The upload ended before the form did"), field=FILE_FIELD)
         if receiver.files == 0:
             raise ValidationError(_("Send the recording as the file field 'file'"), field=FILE_FIELD)
         if receiver.size == 0 or receiver.content_type is None:
