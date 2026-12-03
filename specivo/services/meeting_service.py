@@ -58,6 +58,7 @@ from specivo.services.meeting_access import (
     person_sees,
     recheck_under_lock,
 )
+from specivo.services.meeting_media_store import media_out, project_media_bytes, remove_media_file
 from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -75,6 +76,8 @@ UPDATABLE = (
     "sprint_id",
     "agenda",
     "notes",
+    "media_url",
+    "media_offset_ms",
 )
 
 _audit = SecurityAuditService()
@@ -213,14 +216,21 @@ class MeetingService:
         rows = await session.execute(stmt.order_by(*order).offset(offset).limit(limit))
         return list(rows.scalars()), int(total)
 
+    async def media_bytes(self, session: AsyncSession, project: Project, reader: User) -> int:
+        """The size of the recordings of the project's meetings *reader* may open."""
+        return await project_media_bytes(session, project.id, await visible_meetings_clause(session, reader))
+
     async def to_out(
         self, session: AsyncSession, project: Project, meetings: list[Meeting], reader: User
     ) -> list[MeetingOut]:
         """The response of *meetings* as *reader* sees them (participants named per the reader's user listing)."""
-        authors = {uid for m in meetings for uid in (m.author_id, m.verified_by_id) if uid is not None}
+        authors = {
+            uid for m in meetings for uid in (m.author_id, m.verified_by_id, m.media_deleted_by_id) if uid is not None
+        }
         participants, people = await meeting_participants.participants_out(
             session, reader, [m.id for m in meetings], authors
         )
+        media = await media_out(session, meetings)
         return [
             MeetingOut(
                 id=m.id,
@@ -246,6 +256,11 @@ class MeetingService:
                 series_id=m.series_id,
                 occurrence_at=m.occurrence_at,
                 author=people.get(m.author_id) if m.author_id is not None else None,
+                media=media.get(m.id),
+                media_url=m.media_url,
+                media_offset_ms=m.media_offset_ms,
+                media_deleted_at=m.media_deleted_at,
+                media_deleted_by=people.get(m.media_deleted_by_id) if m.media_deleted_by_id is not None else None,
                 participants=participants.get(m.id, []),
                 lock_version=m.lock_version,
                 created_at=m.created_at,
@@ -287,6 +302,8 @@ class MeetingService:
             sprint_id=data.sprint_id,
             agenda=data.agenda,
             notes=data.notes,
+            media_url=data.media_url,
+            media_offset_ms=data.media_offset_ms,
             author_id=actor.id,
         )
         session.add(meeting)
@@ -374,7 +391,7 @@ class MeetingService:
         )
 
     async def delete(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
-        """Delete the meeting with its participants and links (database cascades).
+        """Delete the meeting with its participants, links and transcript (database cascades) and its media file.
 
         Checked again under the row lock, so an actor or an agent's person who
         loses the meeting meanwhile (dropped from it, or it was made
@@ -389,6 +406,7 @@ class MeetingService:
         readers = await reader_ids(session, meeting)
         await self._log(session, AuditEvent.MEETING_DELETED, meeting, actor)
         await domain_events.meeting_deleted(session, meeting, actor, readers)
+        await remove_media_file(session, meeting, actor)
         await session.delete(meeting)
         await session.flush()
         await _externals.prune_orphans(session, meeting.project_id, externals)

@@ -76,6 +76,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.purge_old_notifications",
                 "schedule": 86400,  # daily
             },
+            # Meeting recordings past their project's meeting_media_retention_days (transcripts stay).
+            "expire-meeting-media": {
+                "task": "specivo.tasks.meetings.expire_meeting_media",
+                "schedule": crontab(minute=30, hour=2),
+            },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.
             "check-ai-spend-budgets": {
@@ -204,6 +209,7 @@ from specivo.tasks import (  # noqa: E402, F401
     entity_links,
     exchange_rates,
     link_suggestions,
+    meetings,
     notifications,
     recurring,
     repositories,

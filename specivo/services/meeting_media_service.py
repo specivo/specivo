@@ -1,0 +1,178 @@
+"""Meeting media: upload or replace a meeting's recording, delete it keeping the transcript, retention.
+
+One audio or video file per meeting (``meeting_media_store`` describes how it
+is stored). Every write needs ``manage_meetings`` on a meeting the caller may
+open, and runs the "on behalf of" guard; a meeting the caller (or an agent's
+person) may not open is 404, as everywhere in the module
+(``meeting_access``).
+
+- **Upload** (:meth:`MeetingMediaService.store`): the route receives the body
+  first, with no database connection held (``meeting_media_upload``); then
+  the whole access check runs again under the meeting's row lock
+  (``transcript_access.recheck``), the file is renamed into place as the
+  meeting's attachment, and a previous file is deleted (after the commit).
+  ``media_deleted_*`` are cleared. Then :func:`media_stored` runs: the place
+  where reading the file's technical metadata will be queued.
+- **Delete** (:meth:`MeetingMediaService.delete`): the file goes, passages
+  and their times stay; ``media_deleted_at`` and ``media_deleted_by_id`` are
+  set. ``media_url`` is a separate field and is not touched.
+- **Retention** (:meth:`MeetingMediaService.expire`): the project setting
+  ``meeting_media_retention_days`` (0 or missing keeps media). The daily
+  task deletes the file of every meeting of such a project held (ended, else
+  started) longer ago than that, sets ``media_deleted_at`` with no user and
+  writes ``meeting_media_expired``. A meeting with only a ``media_url`` has
+  nothing to delete. Running it again finds nothing more.
+
+Audit rows (``meeting_media_uploaded``, ``meeting_media_deleted``) name the
+actor and, through a key, the person acted for (``on_behalf_of``) or
+``autonomous``; never the file name.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta
+from typing import Any
+
+from fastapi import Request
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.constants import MEETING_MEDIA_RETENTION_SETTING
+from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
+from specivo.models.meeting import Meeting
+from specivo.models.project import Project
+from specivo.models.user import User
+from specivo.services import domain_events, transcript_access
+from specivo.services.meeting_access import guard, lock_meeting, person_sees, recheck_under_lock
+from specivo.services.meeting_media_store import adopt_file, mark_deleted, remove_media_file, retention_days
+from specivo.services.meeting_media_upload import ReceivedMedia
+from specivo.services.meeting_service import principal_details
+from specivo.services.permission_service import Permission
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+logger = logging.getLogger(__name__)
+
+_audit = SecurityAuditService()
+
+
+async def media_stored(session: AsyncSession, meeting: Meeting) -> None:
+    """Runs after a recording was stored (upload or replace), in its transaction.
+
+    The hook for work on the stored file that must not run in the request:
+    reading its technical metadata (ffprobe) is to be queued here, after the
+    commit (``core.after_commit``). Nothing yet.
+    """
+    del session, meeting
+
+
+class MeetingMediaService:
+    """See the module docstring."""
+
+    async def store(
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        actor: User,
+        received: ReceivedMedia,
+        request: Request | None = None,
+    ) -> Meeting:
+        """Make *received* the meeting's recording, replacing one it had; the access check runs again first.
+
+        The caller ran ``transcript_access.authorize`` before receiving the
+        body and discards *received* if this raises before the attachment row
+        took it over.
+        """
+        await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
+        meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor, request)
+        replaced = await remove_media_file(session, meeting, actor)
+        attachment = await adopt_file(session, meeting, received, actor)
+        meeting.media_attachment_id = attachment.id
+        meeting.media_deleted_at = None
+        meeting.media_deleted_by_id = None
+        await session.flush()
+        await session.refresh(meeting)
+        await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
+        await self._log(
+            session,
+            AuditEvent.MEETING_MEDIA_UPLOADED,
+            meeting,
+            actor,
+            {"replaced": replaced, "content_type": attachment.content_type, "filesize": attachment.filesize},
+        )
+        await domain_events.meeting_media_changed(session, meeting, actor)
+        await media_stored(session, meeting)
+        return meeting
+
+    async def delete(self, session: AsyncSession, meeting: Meeting, actor: User) -> Meeting:
+        """Delete the recording, keeping the transcript; 404 when the meeting has none.
+
+        Checked again under the meeting's row lock, like a meeting delete.
+        """
+        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
+        if meeting.media_attachment_id is None:
+            raise NotFoundError(_("This meeting has no recording"))
+        await remove_media_file(session, meeting, actor)
+        mark_deleted(meeting, actor)
+        await session.flush()
+        await session.refresh(meeting)
+        await self._log(session, AuditEvent.MEETING_MEDIA_DELETED, meeting, actor)
+        await domain_events.meeting_media_changed(session, meeting, actor)
+        return meeting
+
+    async def expire(self, session: AsyncSession, now: datetime) -> int:
+        """Delete the recordings past their project's retention, as of *now*; how many were deleted.
+
+        Meetings are taken with ``SKIP LOCKED``, so one being uploaded to or
+        edited is left for the next run. The caller commits.
+        """
+        projects = await session.execute(
+            select(Project.id, Project.settings).where(Project.settings.has_key(MEETING_MEDIA_RETENTION_SETTING))
+        )
+        expired = 0
+        for project_id, settings in projects.all():
+            days = retention_days(settings)
+            if days == 0:
+                continue
+            held = func.coalesce(Meeting.ends_at, Meeting.starts_at)
+            due = await session.execute(
+                select(Meeting)
+                .where(
+                    Meeting.project_id == project_id,
+                    Meeting.media_attachment_id.is_not(None),
+                    held < now - timedelta(days=days),
+                )
+                .order_by(Meeting.id)
+                .with_for_update(skip_locked=True)
+            )
+            for meeting in due.scalars().all():
+                await remove_media_file(session, meeting, None)
+                mark_deleted(meeting, None)
+                await session.flush()
+                await self._log(session, AuditEvent.MEETING_MEDIA_EXPIRED, meeting, None, {"retention_days": days})
+                await domain_events.meeting_media_changed(session, meeting, None)
+                expired += 1
+        return expired
+
+    async def _log(
+        self,
+        session: AsyncSession,
+        event: AuditEvent,
+        meeting: Meeting,
+        actor: User | None,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        details: dict[str, Any] = {"number": meeting.number, **(extra or {})}
+        if actor is not None:
+            details.update(principal_details(actor))
+        await _audit.log_event(
+            session,
+            event,
+            user_id=actor.id if actor is not None else None,
+            resource_type="meeting",
+            resource_id=meeting.id,
+            project_id=meeting.project_id,
+            details=details,
+        )

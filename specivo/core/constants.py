@@ -276,3 +276,14 @@ TRANSCRIPT_MAX_MEETING_PASSAGES = 100_000
 TRANSCRIPT_UPLOAD_OVERHEAD_BYTES = 64 * 1024
 # Passages inserted per INSERT statement (bounded statement count for 20,000 passages).
 TRANSCRIPT_INSERT_BATCH = 1000
+# Meeting media uploads (``services/meeting_media_upload.py``): the longest a
+# media body may pause between two chunks (408 after it; a 500 MB file over a
+# slow link takes minutes in total, so there is no bound on the whole), and the
+# room the multipart envelope and the ignored form fields may take besides the file.
+MEETING_MEDIA_BODY_IDLE_SECONDS = 60.0
+# After that long, a media body arriving slower than this on average is refused (408).
+MEETING_MEDIA_MIN_BYTES_PER_SECOND = 8 * 1024
+MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES = 64 * 1024
+# Project setting: days after a meeting was held that its media file is deleted (0 keeps it).
+MEETING_MEDIA_RETENTION_SETTING = "meeting_media_retention_days"
+MEETING_MEDIA_RETENTION_MAX_DAYS = 36_500

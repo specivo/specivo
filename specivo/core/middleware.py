@@ -45,11 +45,14 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     # CSP Level 3 makes 'self' match ws: and wss: on the page's own host and
     # port; Chromium, Firefox and WebKit (Safari 16 and later) follow it. Older
     # Safari refuses the socket, and the realtime client then polls instead.
+    #
+    # media-src is spelled out for the same reason: meeting recordings play in
+    # <audio>/<video> from the attachment download route, same origin only.
     (
         b"content-security-policy",
         b"default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline';"
         b" style-src 'self' 'unsafe-inline';"
-        b" img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        b" img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     ),
 ]
 
@@ -57,6 +60,32 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
 # ---------------------------------------------------------------------------
 # CSRF Protection (Double-Submit Cookie)
 # ---------------------------------------------------------------------------
+
+
+async def _read_bounded(receive: Receive, headers: dict[bytes, bytes], bound: int) -> bytes | None:
+    """The whole request body, or None (and nothing more read) once it is declared or found larger than *bound*."""
+    declared = headers.get(b"content-length", b"").decode("latin-1")
+    if declared.isdigit() and int(declared) > bound:
+        return None
+    parts: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        if size > bound:
+            return None
+        parts.append(chunk)
+        if not message.get("more_body", False):
+            return b"".join(parts)
+
+
+def _form_token_bound() -> int:
+    """The largest form body read for its ``csrf_token`` field: the attachment limit plus 1 MiB."""
+    from specivo.core.config import get_settings
+
+    return (get_settings().attachment_max_size_mb + 1) * 1024 * 1024
+
 
 _CSRF_COOKIE = "csrf_token"
 _CSRF_HEADER = b"x-csrf-token"
@@ -270,15 +299,14 @@ class CSRFMiddleware:
         if not is_urlencoded and not is_multipart:
             return "", receive
 
-        # Buffer the body
-        body_parts: list[bytes] = []
-        while True:
-            message = await receive()
-            body_parts.append(message.get("body", b""))
-            if not message.get("more_body", False):
-                break
-
-        body = b"".join(body_parts)
+        # Buffer the body, at most as much as an ordinary attachment upload: a
+        # larger form (a meeting recording) must send the X-CSRF-Token header.
+        # Past the bound nothing more is read and the request is refused, so a
+        # cookie alone (unchecked until after this) cannot make the process hold
+        # an unbounded body in memory.
+        body = await _read_bounded(receive, headers, _form_token_bound())
+        if body is None:
+            return "", receive
         token = ""
 
         if is_urlencoded:
@@ -487,8 +515,8 @@ class RequestIDMiddleware:
     the ``X-Request-ID`` response header.
 
     Security headers (``X-Content-Type-Options``, ``X-Frame-Options``, etc.)
-    are appended to every response to harden the API against common web
-    vulnerabilities, and so is ``X-Robots-Tag``, decided per response by
+    are appended to every response that does not set the same header itself,
+    to harden the API against common web vulnerabilities, and so is ``X-Robots-Tag``, decided per response by
     :func:`robots_tag_for`.
     """
 
@@ -515,7 +543,10 @@ class RequestIDMiddleware:
             if message["type"] == "http.response.start":
                 resp_headers = list(message.get("headers", []))
                 resp_headers.append((b"x-request-id", request_id.encode()))
-                resp_headers.extend(_SECURITY_HEADERS)
+                # A response that sets one of these itself (an attachment download's
+                # sandbox CSP) keeps its own; the rest are added.
+                present = {name.lower() for name, _value in resp_headers}
+                resp_headers.extend(header for header in _SECURITY_HEADERS if header[0] not in present)
                 resp_headers.append((b"x-robots-tag", robots_tag_for(scope, int(message.get("status", 200)))))
                 message["headers"] = resp_headers
             await send(message)
