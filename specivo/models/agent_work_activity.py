@@ -105,7 +105,7 @@ class AgentWorkActivity(Base, TimestampMixin):
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     reporter_user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     reporter_api_key_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True
+        BigInteger, ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True
     )
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
 
