@@ -45,11 +45,14 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     # CSP Level 3 makes 'self' match ws: and wss: on the page's own host and
     # port; Chromium, Firefox and WebKit (Safari 16 and later) follow it. Older
     # Safari refuses the socket, and the realtime client then polls instead.
+    #
+    # media-src is spelled out for the same reason: meeting recordings play in
+    # <audio>/<video> from the attachment download route, same origin only.
     (
         b"content-security-policy",
         b"default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline';"
         b" style-src 'self' 'unsafe-inline';"
-        b" img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        b" img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     ),
 ]
 
@@ -487,8 +490,8 @@ class RequestIDMiddleware:
     the ``X-Request-ID`` response header.
 
     Security headers (``X-Content-Type-Options``, ``X-Frame-Options``, etc.)
-    are appended to every response to harden the API against common web
-    vulnerabilities, and so is ``X-Robots-Tag``, decided per response by
+    are appended to every response that does not set the same header itself,
+    to harden the API against common web vulnerabilities, and so is ``X-Robots-Tag``, decided per response by
     :func:`robots_tag_for`.
     """
 
@@ -515,7 +518,10 @@ class RequestIDMiddleware:
             if message["type"] == "http.response.start":
                 resp_headers = list(message.get("headers", []))
                 resp_headers.append((b"x-request-id", request_id.encode()))
-                resp_headers.extend(_SECURITY_HEADERS)
+                # A response that sets one of these itself (an attachment download's
+                # sandbox CSP) keeps its own; the rest are added.
+                present = {name.lower() for name, _value in resp_headers}
+                resp_headers.extend(header for header in _SECURITY_HEADERS if header[0] not in present)
                 resp_headers.append((b"x-robots-tag", robots_tag_for(scope, int(message.get("status", 200)))))
                 message["headers"] = resp_headers
             await send(message)

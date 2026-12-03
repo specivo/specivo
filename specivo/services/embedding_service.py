@@ -36,7 +36,7 @@ async def resolve_attachment_project_id(
 
     Args:
         session: Async DB session.
-        container_type: ``"Issue"``, ``"WikiPage"``, or ``"Journal"``.
+        container_type: ``"Issue"``, ``"WikiPage"``, ``"Journal"`` or ``"Meeting"``.
         container_id: The container entity's primary key.
 
     Returns:
@@ -55,6 +55,11 @@ async def resolve_attachment_project_id(
             select(Wiki.project_id).join(WikiPage, WikiPage.wiki_id == Wiki.id).where(WikiPage.id == container_id)
         )
         return result.scalar_one_or_none()
+
+    if container_type == "Meeting":
+        from specivo.models.meeting import Meeting
+
+        return await session.scalar(select(Meeting.project_id).where(Meeting.id == container_id))
 
     if container_type == "Journal":
         from specivo.models.issue import Issue

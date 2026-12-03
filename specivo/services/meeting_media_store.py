@@ -1,0 +1,141 @@
+"""A meeting's media file as stored: the attachment row it points at, how it is shown, how it goes.
+
+The low-level half of meeting media, used by ``meeting_service`` (the
+response, deleting a meeting) and ``meeting_media_service`` (upload, delete,
+retention), so neither imports the other.
+
+The file is an ``attachments`` row with ``container_type = 'Meeting'`` and
+``container_id`` the meeting's id, referenced by
+``meetings.media_attachment_id``. Storage, hashing and the removal of the file
+after the commit are the attachment service's; the generic download route
+serves it with range requests and the meeting's visibility
+(``AttachmentService.can_view_container``). It is never in a project's
+attachment lists or the search index (both take issue, comment and wiki page
+files only).
+
+Technical metadata read from the file (duration, codecs; ffprobe, in a task
+queued from ``meeting_media_service.media_stored``) belongs on the meeting
+next to these columns, and in :class:`~specivo.schemas.meeting.MeetingMediaOut`.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+
+from specivo.core.constants import MEETING_MEDIA_RETENTION_MAX_DAYS, MEETING_MEDIA_RETENTION_SETTING
+from specivo.core.utils import utcnow
+from specivo.models.attachment import Attachment
+from specivo.models.meeting import Meeting
+from specivo.models.user import User
+from specivo.schemas.meeting import MeetingMediaOut
+from specivo.services.attachment_service import AttachmentService
+from specivo.services.meeting_media_types import EXTENSIONS
+
+if TYPE_CHECKING:
+    from specivo.services.meeting_media_upload import ReceivedMedia
+
+CONTAINER = "Meeting"
+
+_attachments = AttachmentService()
+
+
+def retention_days(settings: dict[str, Any] | None) -> int:
+    """The project's media retention in days (``meeting_media_retention_days``); 0 (keep) when unset or unusable."""
+    raw = (settings or {}).get(MEETING_MEDIA_RETENTION_SETTING)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        return 0
+    return min(raw, MEETING_MEDIA_RETENTION_MAX_DAYS)
+
+
+async def media_out(session: AsyncSession, meetings: Iterable[Meeting]) -> dict[int, MeetingMediaOut]:
+    """The media file of each of *meetings* that has one, by meeting id, in one query."""
+    by_attachment = {m.media_attachment_id: m.id for m in meetings if m.media_attachment_id is not None}
+    if not by_attachment:
+        return {}
+    rows = await session.execute(
+        select(
+            Attachment.id, Attachment.filename, Attachment.content_type, Attachment.filesize, Attachment.created_at
+        ).where(Attachment.id.in_(sorted(by_attachment)))
+    )
+    return {
+        by_attachment[row.id]: MeetingMediaOut(
+            attachment_id=row.id,
+            url=AttachmentService.download_url(row.id),
+            filename=row.filename,
+            content_type=row.content_type or "application/octet-stream",
+            filesize=row.filesize,
+            uploaded_at=row.created_at,
+        )
+        for row in rows
+    }
+
+
+async def adopt_file(session: AsyncSession, meeting: Meeting, received: ReceivedMedia, author: User) -> Attachment:
+    """Make *received* an attachment of *meeting* by renaming it into place in the attachments directory.
+
+    The upload route checked the type and size and hashed the bytes as they
+    arrived: the file is moved, never copied or read again, and gets the
+    extension of its sniffed type (never the client's). No issue history is
+    recorded and the name is not made unique in the project. ``received.path``
+    follows the file, so the caller can still remove it if the transaction
+    does not commit.
+    """
+    disk_filename = f"{uuid.uuid4()}{EXTENSIONS.get(received.content_type, '')}"
+    target = AttachmentService.upload_dir() / disk_filename
+    os.replace(received.path, target)
+    received.path = target
+    attachment = Attachment(
+        container_type=CONTAINER,
+        container_id=meeting.id,
+        filename=received.filename,
+        disk_filename=disk_filename,
+        content_type=received.content_type,
+        filesize=received.filesize,
+        author_id=author.id,
+        content_hash=received.sha256,
+    )
+    session.add(attachment)
+    await session.flush()
+    return attachment
+
+
+async def remove_media_file(session: AsyncSession, meeting: Meeting, actor: User | None) -> bool:
+    """Detach and delete the meeting's media file, if it has one; whether there was one.
+
+    The row goes now, the file once the transaction commits (a rollback keeps
+    both). The meeting is not otherwise changed: callers that keep the
+    meeting record the deletion with :func:`mark_deleted`.
+    """
+    attachment_id = meeting.media_attachment_id
+    if attachment_id is None:
+        return False
+    meeting.media_attachment_id = None
+    await session.flush()
+    attachment = await session.get(Attachment, attachment_id)
+    if attachment is not None:
+        await _attachments.delete(session, attachment, user=actor)
+    return True
+
+
+def mark_deleted(meeting: Meeting, actor: User | None) -> None:
+    """Record on the meeting that its media file was deleted, and by whom (None: retention)."""
+    meeting.media_deleted_at = utcnow()
+    meeting.media_deleted_by_id = actor.id if actor is not None else None
+
+
+async def project_media_bytes(session: AsyncSession, project_id: int, visible: ColumnElement[bool]) -> int:
+    """The total size of the media files of the project's meetings that *visible* (a meetings predicate) selects."""
+    total = await session.scalar(
+        select(func.coalesce(func.sum(Attachment.filesize), 0))
+        .select_from(Meeting)
+        .join(Attachment, Attachment.id == Meeting.media_attachment_id)
+        .where(Meeting.project_id == project_id, visible)
+    )
+    return int(total or 0)

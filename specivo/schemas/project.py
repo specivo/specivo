@@ -14,6 +14,7 @@ from specivo.core.constants import (
     CONCEPT_MIN_CONFIDENCE_THRESHOLD,
     GRAPH_METADATA_KEY_MAX_LENGTH,
     GRAPH_METADATA_KEYS_MAX,
+    MEETING_MEDIA_RETENTION_MAX_DAYS,
     SIMILAR_LINKS_DEFAULT_THRESHOLD,
     SIMILAR_LINKS_MAX_THRESHOLD,
     SIMILAR_LINKS_MIN_THRESHOLD,
@@ -195,6 +196,15 @@ class ProjectUpdate(BaseModel):
         le=CONCEPT_EXTRACTION_MAX_RUN_LIMIT,
         description="How many changed issues and pages one extraction run sends to the provider. 50 when never set.",
     )
+    meeting_media_retention_days: int | None = Field(
+        default=None,
+        ge=0,
+        le=MEETING_MEDIA_RETENTION_MAX_DAYS,
+        description=(
+            "Days after a meeting was held (its end, else its start) that its uploaded recording is deleted, "
+            "once a day; the transcript stays. 0 keeps recordings, the default."
+        ),
+    )
     # Currency the project's money reports use. Only applied when present in
     # the payload: a code sets the override (it must be an enabled currency),
     # null or "" clears it so the instance reporting currency applies.
@@ -322,6 +332,8 @@ class ProjectOut(BaseModel):
     concept_extraction: bool | None = None
     concept_confidence_threshold: float | None = None
     concept_extraction_run_limit: int | None = None
+    # Detail only: days after which meeting recordings are deleted (0 keeps them).
+    meeting_media_retention_days: int | None = None
     # The project's own reporting currency; ``None`` means it follows the
     # instance setting. Left ``None`` for anonymous visitors.
     reporting_currency_code: str | None = None

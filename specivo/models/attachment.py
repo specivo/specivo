@@ -31,7 +31,9 @@ class Attachment(Base, TimestampMixin):
     Orphan cleanup is done by a periodic task.  This pattern allows attaching
     to any entity without schema changes.
 
-    Allowed ``container_type`` values: ``"Issue"``, ``"WikiPage"``, ``"Journal"``.
+    Allowed ``container_type`` values: ``"Issue"``, ``"WikiPage"``, ``"Journal"``,
+    and ``"Meeting"`` for a meeting's audio or video file (``meetings.media_attachment_id``;
+    added and removed only through ``meeting_media_service``, never indexed for search).
     """
 
     __tablename__ = "attachments"

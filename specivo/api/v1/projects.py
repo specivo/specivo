@@ -36,6 +36,7 @@ from specivo.services.concept_extraction import confidence_threshold, extraction
 from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
 from specivo.services.link_suggestion_service import similarity_threshold
+from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import Principal, ProjectService
 from specivo.services.security_audit_service import AuditEvent, MemberAction, SecurityAuditService
@@ -154,6 +155,7 @@ def _project_out(
         concept_extraction=extraction_enabled(project.settings) if detail else None,
         concept_confidence_threshold=confidence_threshold(project.settings) if detail else None,
         concept_extraction_run_limit=run_limit(project.settings) if detail else None,
+        meeting_media_retention_days=retention_days(project.settings) if detail else None,
         reporting_currency_code=project.reporting_currency_code,
         reporting_currency=reporting_currency,
         ai_usage_payer_default=project_payer_default(project.settings) if detail else None,

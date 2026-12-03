@@ -14,6 +14,7 @@ from specivo.models.user import User
 from specivo.schemas.attachment import AttachmentOut, AttachmentUpdateSchema
 from specivo.schemas.common import IdName
 from specivo.services.attachment_service import AttachmentService
+from specivo.services.meeting_media_types import served_as
 
 router = APIRouter(tags=["attachments"])
 _service = AttachmentService()
@@ -128,26 +129,41 @@ async def get_attachment(
     return _attachment_out(attachment)
 
 
+#: Headers of every served file, so an uploaded file can never act as a page of this origin:
+#: a polyglot (valid audio and valid HTML at once) opened directly runs in a sandbox with nothing
+#: allowed, and other sites cannot embed it. ``X-Content-Type-Options: nosniff`` comes with every
+#: response from ``RequestIDMiddleware``; the middleware keeps this CSP instead of the page one.
+FILE_HEADERS: dict[str, str] = {
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
 @router.get("/attachments/{attachment_id}/download/")
 async def download_attachment(
     attachment_id: int,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> FileResponse:
-    """Download an attachment file as a streaming response."""
+    """Download an attachment file; HTTP range requests (``Range: bytes=...``) answer 206.
+
+    A meeting's recording is served inline (for ``<audio>``/``<video>``) as
+    the type sniffed from its content at upload, and only while that is an
+    allowed media type; every other file is served as a download.
+    """
     attachment = await _service.get_visible(db, attachment_id, current_user)
 
     file_path, content_type = await _service.download(attachment_id, db)
+    content_type, disposition = served_as(attachment.container_type, content_type)
 
-    # Always force download (Content-Disposition: attachment) to prevent
-    # browsers from rendering potentially dangerous content inline (XSS).
     # Let Starlette's FileResponse handle Content-Disposition encoding
     # (RFC 5987) — avoids header injection from filenames with quotes.
     return FileResponse(
         path=str(file_path),
         media_type=content_type,
         filename=attachment.filename,
-        content_disposition_type="attachment",
+        content_disposition_type=disposition,
+        headers=FILE_HEADERS,
     )
 
 
@@ -174,7 +190,7 @@ async def attachment_thumbnail(
     return FileResponse(
         path=str(path),
         media_type="image/webp",
-        headers={"Cache-Control": "private, max-age=86400"},
+        headers={"Cache-Control": "private, max-age=86400", **FILE_HEADERS},
     )
 
 

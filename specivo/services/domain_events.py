@@ -419,6 +419,20 @@ async def meeting_updated(
     )
 
 
+async def meeting_media_changed(session: AsyncSession, meeting: Meeting, actor: User | None) -> None:
+    """``meeting.updated`` (changed ``media``) to the readers: a recording was uploaded, replaced or deleted.
+
+    A live event only, so open pages show or drop the player; nobody gets a
+    notification row for it.
+    """
+    if is_suppressed(session):
+        return
+    from specivo.services.meeting_visibility import reader_ids
+
+    readers = await reader_ids(session, meeting)
+    _publish_meeting(session, MessageType.MEETING_UPDATED, meeting, actor, readers, changed=["media"])
+
+
 async def meeting_deleted(session: AsyncSession, meeting: Meeting, actor: User | None, readers: Iterable[int]) -> None:
     """``meeting.deleted`` to the readers it had (taken before the delete)."""
     if is_suppressed(session):

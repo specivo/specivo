@@ -75,9 +75,11 @@ format. Nothing was lost. See [Size and complexity limits](markdown.md#size-and-
 
 ## A file upload was rejected
 
-Specivo has no built-in file-type restriction, so a rejected upload is almost always a **size limit**. The
-maximum upload size is set by the operator (the web server's `client_max_body_size`). Ask your administrator
-what the limit is, or split the file. See [Attachments](../issues/attachments.md).
+A rejected upload is almost always a **size limit**. Attachments are limited to 50 MB by default
+(the web server's `client_max_body_size` and `ATTACHMENT_MAX_SIZE_MB`). Meeting recordings have their own
+limit, `MEETING_MEDIA_MAX_SIZE_MB` (500 MB by default), and must be MP3, M4A/MP4, Ogg, WAV or WebM, told
+from the file's content, not its name. Ask your administrator what the limits are, or split the file. See
+[Attachments](../issues/attachments.md).
 
 ## Registration is closed
 

@@ -151,6 +151,11 @@ class AttachmentService:
         ext = Path(original_filename).suffix.lower()
         return f"{uuid.uuid4()}{ext}"
 
+    @staticmethod
+    def upload_dir() -> Path:
+        """The directory attachment files are stored in (``ATTACHMENT_UPLOAD_DIR``)."""
+        return _get_upload_dir()
+
     def _file_path(self, disk_filename: str) -> Path:
         """Return the absolute path for a given disk_filename."""
         return _get_upload_dir() / disk_filename
@@ -747,6 +752,10 @@ class AttachmentService:
         - ``WikiPage``: the page's project has the wiki module on and *user*
           holds ``view_wiki`` there (``check_module_permission``; the module
           binds admins too).
+        - ``Meeting`` (a meeting's media file): *user* may open the meeting
+          (``meeting_visibility``: the module, ``view_meetings``, a
+          restricted meeting's participants, the key's limit and, for an
+          agent, its person too; binds admins as well).
 
         Admins may open everything else, the anonymous user nothing. A missing
         container or an unknown type answers False. With a project-limited API
@@ -774,6 +783,11 @@ class AttachmentService:
             if project_id is None:
                 return False
             return await check_module_permission(session, user, project_id, Permission.VIEW_WIKI)
+
+        if container_type == "Meeting":
+            from specivo.services.meeting_visibility import visible_ids
+
+            return bool(await visible_ids(session, user, [container_id]))
 
         if is_global_admin(user):
             return True
@@ -820,6 +834,9 @@ class AttachmentService:
         - ``WikiPage``: ``manage_wiki``, the permission that edits pages.
         - ``Journal``: ``edit_notes``, or ``edit_own_notes`` on *user*'s own
           comment.
+        - ``Meeting``: ``manage_meetings``. Only the meeting media route
+          (``POST .../meetings/{n}/media/``) adds such a file; the generic
+          upload route does not take this container.
 
         Callers check :meth:`can_view_container` first and answer 404 when it
         fails, so a hidden container is not disclosed. Admins pass (within an
@@ -828,21 +845,15 @@ class AttachmentService:
         """
         from specivo.models.issue import Issue
         from specivo.models.journal import Journal
-        from specivo.models.wiki import Wiki, WikiPage
         from specivo.services.permission_service import Permission, check_permission
 
         async def holds(project_id: int, permission: Permission) -> bool:
             return await check_permission(user, project_id, permission, session)
 
-        if container_type == "WikiPage":
-            project_id = (
-                await session.execute(
-                    select(Wiki.project_id)
-                    .join(WikiPage, WikiPage.wiki_id == Wiki.id)
-                    .where(WikiPage.id == container_id)
-                )
-            ).scalar_one_or_none()
-            return project_id is not None and await holds(project_id, Permission.MANAGE_WIKI)
+        managed = {"WikiPage": Permission.MANAGE_WIKI, "Meeting": Permission.MANAGE_MEETINGS}.get(container_type)
+        if managed is not None:
+            project_id = await self._resolve_project_id(session, container_type, container_id)
+            return project_id is not None and await holds(project_id, managed)
 
         if container_type == "Journal":
             journal = (
@@ -881,10 +892,14 @@ class AttachmentService:
         wiki page, ``edit_notes`` on a comment. Administrators pass, within an
         API key's project limit.
 
+        A meeting's media file is changed only through the meeting
+        (``.../meetings/{n}/media/``), which records the deletion on the
+        meeting and keeps its transcript: refused here for everyone.
+
         Callers check :meth:`get_visible` first, which answers 404 for a file
         *user* may not open.
         """
-        if user.is_anonymous:
+        if user.is_anonymous or attachment.container_type == "Meeting":
             return False
         if attachment.author_id == user.id:
             return await self.can_attach_to_container(session, user, attachment.container_type, attachment.container_id)

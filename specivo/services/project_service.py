@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.constants import MEETING_MEDIA_RETENTION_SETTING
 from specivo.core.exceptions import (
     AnonymousAccessDeniedError,
     AppError,
@@ -172,6 +173,8 @@ def _settings_changes(data: ProjectUpdate) -> dict[str, Any]:
         from specivo.services.concept_extraction import RUN_LIMIT_SETTING
 
         changes[RUN_LIMIT_SETTING] = data.concept_extraction_run_limit
+    if data.meeting_media_retention_days is not None:
+        changes[MEETING_MEDIA_RETENTION_SETTING] = data.meeting_media_retention_days
     return changes
 
 

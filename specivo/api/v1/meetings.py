@@ -48,6 +48,7 @@ from specivo.schemas.meeting import (
     MeetingCreate,
     MeetingLinkCreate,
     MeetingLinkOut,
+    MeetingListResponse,
     MeetingOut,
     MeetingStatus,
     MeetingUpdate,
@@ -146,7 +147,7 @@ def _list_filters(
     )
 
 
-@router.get(f"{_BASE}/", response_model=PaginatedResponse[MeetingOut])
+@router.get(f"{_BASE}/", response_model=MeetingListResponse)
 async def list_meetings(
     project_key: str,
     request: Request,
@@ -155,13 +156,18 @@ async def list_meetings(
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> PaginatedResponse[MeetingOut]:
-    """The project's meetings the caller may open, newest first; days are in the caller's time zone."""
+) -> MeetingListResponse:
+    """The project's meetings the caller may open, newest first; days are in the caller's time zone.
+
+    ``media_bytes`` is the size of the recordings of every meeting the caller
+    may open in the project, whatever the filters.
+    """
     project = await _project(db, project_key, current_user)
     await require_access(db, current_user, project, request=request)
     meetings, total = await _meetings.list_for_reader(db, project, current_user, filters, offset, limit)
     items = await _meetings.to_out(db, project, meetings, current_user)
-    return PaginatedResponse[MeetingOut](total_count=total, offset=offset, limit=limit, items=items)
+    media_bytes = await _meetings.media_bytes(db, project, current_user)
+    return MeetingListResponse(total_count=total, offset=offset, limit=limit, items=items, media_bytes=media_bytes)
 
 
 @router.post(f"{_BASE}/", response_model=MeetingOut, status_code=status.HTTP_201_CREATED)

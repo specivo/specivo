@@ -57,3 +57,25 @@ def test_the_template_substitutes_only_the_prefix():
 
     compose = yaml.safe_load((_CONF.parent.parent / "docker-compose.yml").read_text())
     assert list(compose["services"]["nginx"]["environment"]) == ["STEALTH_PREFIX"]
+
+
+def _regex_location(pattern: str) -> str:
+    text = _CONF.read_text()
+    match = re.search(r"location ~ " + re.escape(pattern) + r" \{(?P<body>[^}]*)\}", text)
+    assert match, f"no location ~ {pattern}"
+    return match.group("body")
+
+
+def test_only_the_meeting_media_route_lifts_the_body_limit():
+    """The app enforces MEETING_MEDIA_MAX_SIZE_MB on this route; nginx streams the body to it unbuffered."""
+    body = _regex_location("^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/?$")
+    directives = {" ".join(line.split()) for line in body.splitlines() if line.strip().endswith(";")}
+    assert {"client_max_body_size 0;", "proxy_request_buffering off;", "proxy_pass $upstream;"} <= directives
+    # Everything else keeps the server-wide limit.
+    text = _CONF.read_text()
+    assert text.count("client_max_body_size") == 2
+    assert re.search(r"server \{[^{]*client_max_body_size 50M;", text)
+    route = re.compile(r"^/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/?$")
+    assert route.match("/api/v1/projects/ACME/meetings/12/media/")
+    assert not route.match("/api/v1/projects/ACME/meetings/12/transcript/")
+    assert not route.match("/api/v1/attachments/")

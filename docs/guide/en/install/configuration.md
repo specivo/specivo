@@ -71,6 +71,7 @@ docker compose up -d
 | `ROBOTS_TXT` | A fixed `robots.txt`, replacing the one Specivo serves. Unset by default. The admin setting `robots_txt` overrides it. See [Search engines](#search-engines). |
 | `CORS_ORIGINS` | Other browser origins allowed to call the API with a signed-in user's cookies, e.g. `["https://tools.example.com"]`. Empty by default: Specivo's own pages need no entry. List only origins you trust. |
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
+| `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
@@ -828,6 +829,30 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
   `proxy_set_header Connection "";`.
 
 A proxy that cuts a stream does not end the session: the agent reconnects and carries on.
+
+## Meeting recordings {#meeting-recordings}
+
+A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM), up to
+`MEETING_MEDIA_MAX_SIZE_MB` (default 500 MB). Other attachments stay limited to 50 MB.
+
+- **The bundled nginx** lifts its 50 MB body limit for the upload route only,
+  `/api/v1/projects/<key>/meetings/<n>/media/` (after the `STEALTH_PREFIX` if you set one). It
+  passes that body to Specivo as it arrives, without buffering it to disk. Specivo checks the
+  caller before it reads the body and enforces `MEETING_MEDIA_MAX_SIZE_MB` itself, so you change
+  the limit in `.env` only.
+- **A proxy of your own in front of Specivo** (nginx on the host, Caddy, Traefik, a load
+  balancer or a CDN) must accept a request body as large as `MEETING_MEDIA_MAX_SIZE_MB` plus
+  1 MB on that route. nginx: `client_max_body_size 501m;` in a `location` for it (or for the
+  whole server). Caddy and Traefik have no body limit by default. Many CDNs cap uploads at
+  100 MB; set a lower `MEETING_MEDIA_MAX_SIZE_MB` behind one. An upload over the proxy's limit is
+  refused by the proxy with its own `413` page.
+- **Playback** uses HTTP range requests on the attachment download route, so people can jump to
+  any point. Proxies pass the `Range` header on by default; do not strip it or cache these
+  responses.
+- **Retention:** a project manager can set `meeting_media_retention_days` (project settings,
+  `PATCH /api/v1/projects/<key>/`). Once a day the worker deletes the recordings of the project's
+  meetings that were held longer ago than that. Transcripts stay. `0` (the default) keeps
+  recordings.
 
 ## Live updates (WebSockets)
 

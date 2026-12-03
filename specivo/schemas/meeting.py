@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Literal, Self
+from urllib.parse import urlsplit
 from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -19,8 +20,10 @@ from specivo.models.meeting import (
     EXTERNAL_NAME_MAX,
     EXTERNAL_ORGANISATION_MAX,
     LOCATION_MAX,
+    MEDIA_URL_MAX,
     TITLE_MAX,
 )
+from specivo.schemas.common import PaginatedResponse
 
 MeetingStatus = Literal["scheduled", "held", "cancelled"]
 TranscriptStatus = Literal["none", "imported", "verified"]
@@ -29,6 +32,8 @@ ParticipantRole = Literal["organizer", "attendee"]
 
 #: The most participants one meeting takes in one request.
 MAX_PARTICIPANTS = 200
+#: How far passage times may be shifted against the media file (``media_offset_ms``), either way: a day.
+MEDIA_OFFSET_MAX_MS = 86_400_000
 #: The longest agenda or notes text, in characters.
 TEXT_MAX = 100_000
 
@@ -77,8 +82,26 @@ class ParticipantIn(BaseModel):
         return self
 
 
+def check_media_url(value: str | None) -> str | None:
+    """An absolute ``http`` or ``https`` link with a host, without spaces or control characters; blank is None."""
+    value = _clean(value)
+    if value is None:
+        return None
+    parsed = urlsplit(value)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        raise ValueError("media_url must be an http or https link")
+    if any(ch.isspace() or not ch.isprintable() for ch in value):
+        raise ValueError("media_url must not contain spaces or control characters")
+    return value
+
+
 class _MeetingFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("media_url", check_fields=False)
+    @classmethod
+    def _check_media_url(cls, value: str | None) -> str | None:
+        return check_media_url(value)
 
     @field_validator("timezone", check_fields=False)
     @classmethod
@@ -106,6 +129,17 @@ class MeetingCreate(_MeetingFields):
     sprint_id: int | None = Field(default=None, gt=0)
     agenda: str | None = Field(default=None, max_length=TEXT_MAX)
     notes: str | None = Field(default=None, max_length=TEXT_MAX)
+    media_url: str | None = Field(
+        default=None,
+        max_length=MEDIA_URL_MAX,
+        description="A link to the recording kept elsewhere (http or https), shown as 'Open recording'",
+    )
+    media_offset_ms: int | None = Field(
+        default=None,
+        ge=-MEDIA_OFFSET_MAX_MS,
+        le=MEDIA_OFFSET_MAX_MS,
+        description="Where passage time 0 falls in the recording, in milliseconds",
+    )
 
     @field_validator("title")
     @classmethod
@@ -119,7 +153,7 @@ class MeetingUpdate(_MeetingFields):
     """``PATCH /projects/{key}/meetings/{n}/``: only the fields sent change; ``lock_version`` is required.
 
     ``null`` clears an optional field (``ends_at``, ``location``, version,
-    sprint, agenda, notes); ``title``, ``starts_at``, ``timezone``,
+    sprint, agenda, notes, ``media_url``, ``media_offset_ms``); ``title``, ``starts_at``, ``timezone``,
     ``visibility`` and ``status`` cannot be cleared.
     """
 
@@ -135,6 +169,17 @@ class MeetingUpdate(_MeetingFields):
     sprint_id: int | None = Field(default=None, gt=0)
     agenda: str | None = Field(default=None, max_length=TEXT_MAX)
     notes: str | None = Field(default=None, max_length=TEXT_MAX)
+    media_url: str | None = Field(
+        default=None,
+        max_length=MEDIA_URL_MAX,
+        description="A link to the recording kept elsewhere (http or https), shown as 'Open recording'",
+    )
+    media_offset_ms: int | None = Field(
+        default=None,
+        ge=-MEDIA_OFFSET_MAX_MS,
+        le=MEDIA_OFFSET_MAX_MS,
+        description="Where passage time 0 falls in the recording, in milliseconds",
+    )
 
     @model_validator(mode="after")
     def _required_stay_set(self) -> Self:
@@ -245,6 +290,17 @@ class MeetingLinkOut(BaseModel):
     created_at: datetime
 
 
+class MeetingMediaOut(BaseModel):
+    """A meeting's audio or video file; played from ``url`` (the attachment download, with HTTP range requests)."""
+
+    attachment_id: int
+    url: str
+    filename: str
+    content_type: str
+    filesize: int
+    uploaded_at: datetime
+
+
 class MeetingOut(BaseModel):
     id: int
     ref: str
@@ -269,8 +325,27 @@ class MeetingOut(BaseModel):
     series_id: int | None
     occurrence_at: datetime | None
     author: ParticipantUserOut | None
+    media: MeetingMediaOut | None = Field(default=None, description="The uploaded recording, when there is one")
+    media_url: str | None = None
+    media_offset_ms: int | None = None
+    media_deleted_at: datetime | None = Field(
+        default=None, description="When the recording file was last deleted (by hand or by retention); text stays"
+    )
+    media_deleted_by: ParticipantUserOut | None = Field(default=None, description="Who deleted it; empty for retention")
     participants: list[ParticipantOut]
     links: list[MeetingLinkOut] | None = None
     lock_version: int
     created_at: datetime
     updated_at: datetime
+
+
+class MeetingListResponse(PaginatedResponse[MeetingOut]):
+    """A page of meetings, and the bytes of the recordings of every meeting the caller may open in the project."""
+
+    media_bytes: int = Field(
+        default=0,
+        description=(
+            "Total size of the uploaded recordings of the project's meetings you may open (all filters aside); "
+            "an administrator sees the project's total"
+        ),
+    )
