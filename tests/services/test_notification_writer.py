@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
@@ -40,6 +40,7 @@ from specivo.services.notification_store import NotificationStore
 from specivo.services.notification_writer import write_for_event
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.notification_email import wait_for_hand_offs
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -586,18 +587,9 @@ async def test_a_problem_in_the_rules_does_not_fail_the_change(db_session, w, ca
 
 async def test_the_number_of_queries_does_not_grow_with_recipients(db_session, w):
     async def count_for_comment() -> int:
-        statements: list[str] = []
-
-        def _count(conn, cursor, statement, *args) -> None:
-            statements.append(statement)
-
         journal = await _journal(db_session, w, "actor")
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _count)
-        try:
+        with recorded_statements(db_session) as statements:
             await write_for_event(db_session, IssueEvent("commented", w.issue, w.users["actor"], journal))
-        finally:
-            event.remove(engine, "before_cursor_execute", _count)
         return len(statements)
 
     few = await count_for_comment()
@@ -668,20 +660,10 @@ async def test_mentions_are_capped_per_text(db_session, w):
     assert len(logins) == MAX_MENTIONS
     assert logins[0] == "nwr_ghost_0" and "nwr_mentioned" not in logins
 
-    statements: list[str] = []
-
-    def _count(conn, cursor, statement, *args) -> None:
-        if "FROM users" in statement:
-            statements.append(statement)
-
-    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _count)
-    try:
+    with recorded_statements(db_session) as statements:
         users = await MentionService().mentioned_users(db_session, text, w.users["actor"])
-    finally:
-        event.remove(engine, "before_cursor_execute", _count)
     assert users == []  # the real login came after the cap
-    assert len(statements) == 1
+    assert len([s for s in statements if "FROM users" in s]) == 1
 
 
 async def test_an_event_with_nobody_to_tell_reads_only_the_watchers(db_session, w):
@@ -689,16 +671,7 @@ async def test_an_event_with_nobody_to_tell_reads_only_the_watchers(db_session, 
     w.issue.assigned_to_id = None
     await db_session.flush()
     journal = await _journal(db_session, w, "actor")
-    statements: list[str] = []
-
-    def _count(conn, cursor, statement, *args) -> None:
-        statements.append(statement)
-
-    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _count)
-    try:
+    with recorded_statements(db_session) as statements:
         await write_for_event(db_session, IssueEvent("commented", w.issue, w.users["actor"], journal))
-    finally:
-        event.remove(engine, "before_cursor_execute", _count)
 
     assert len(statements) == 1 and "watchers" in statements[0]

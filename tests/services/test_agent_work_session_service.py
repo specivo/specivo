@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, event, func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from specivo.models.agent_session import AgentSession
@@ -41,6 +41,7 @@ from specivo.services.agent_work_session_service import PROJECTION_VERSION, Agen
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -498,19 +499,10 @@ async def test_rebuild_window_writes_nothing_when_nothing_changed(db_session: As
     await _svc.record_mark(db_session, window.id, world.issues[0], at=window.started_at)
     await _svc.rebuild_window(db_session, window.id)
 
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, *args) -> None:
-        statements.append(statement.lstrip().split(None, 1)[0].upper())
-
-    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild_window(db_session, window.id)
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
 
-    assert set(statements) <= {"SELECT"}, statements
+    assert {s.lstrip().split(None, 1)[0].upper() for s in statements} <= {"SELECT"}, statements
 
 
 async def test_rebuild_window_leaves_matched_and_declared_windows_alone(db_session: AsyncSession, world: World) -> None:

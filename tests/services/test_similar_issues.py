@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,7 @@ from specivo.services.permission_service import clear_role_cache
 from specivo.services.search_service import SearchService
 from specivo.services.similar_issue_service import SimilarIssueService
 from specivo.services.similar_issues import SIMILAR_ISSUES_MIN_SCORE
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -250,17 +251,8 @@ async def test_single_shared_word_below_threshold_returns_nothing(db_session, pr
 @pytest.mark.parametrize("q", ["the and of to", "!!!???---", "   ", "a"])
 async def test_stop_word_or_punctuation_input_returns_empty(db_session, project, lookups, user, author, q) -> None:
     await make_issue(db_session, project, lookups, author, "The and of to a")
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, parameters, context, executemany):
-        statements.append(statement)
-
-    engine = db_session.bind.sync_engine
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
+    with recorded_statements(db_session) as statements:
         assert await find(db_session, project, user, q) == []
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
 
     assert not [s for s in statements if re.search(r"\bissues\b", s)]
 

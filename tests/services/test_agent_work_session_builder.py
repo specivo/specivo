@@ -10,8 +10,7 @@ finds nothing to change writes nothing; another account's data is never read.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -19,7 +18,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.agent_session import AgentSession
@@ -43,6 +42,7 @@ from specivo.services.agent_work_session_service import PROJECTION_VERSION, Agen
 from specivo.services.ai_usage_service import AiUsageService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -231,21 +231,6 @@ def _flags(link: AgentWorkSessionIssue) -> tuple[str, bool, bool, bool]:
     return (link.role, link.via_usage, link.via_activity, link.via_mark)
 
 
-@contextmanager
-def _statements(db: AsyncSession) -> Iterator[list[str]]:
-    seen: list[str] = []
-
-    def record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
-        seen.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield seen
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
-
-
 def _is_write(statement: str) -> bool:
     text_ = statement.lstrip().upper()
     head = text_.split()[0]
@@ -329,7 +314,7 @@ async def test_rebuilding_unchanged_sources_writes_nothing(db_session: AsyncSess
     await _svc.rebuild(db_session, world.agent.id, SESSION)
     before = {thread: row.updated_at for thread, row in (await _rows(db_session, world.agent)).items()}
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, SESSION)
 
     assert _writes(statements) == []
@@ -512,7 +497,7 @@ async def test_a_child_session_hangs_under_its_parent_in_either_order(db_session
     assert child_row.child_count == 0
 
     # Built again from the other side: nothing moves.
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, "awb-child")
     assert _writes(statements) == []
 
@@ -642,7 +627,7 @@ async def test_marks_of_a_declaring_window_link_the_main_row(db_session: AsyncSe
         world.issues[2].id: ("worked", False, False, True),
     }
     # The live mark and the rebuild agree: another rebuild writes nothing.
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, SESSION)
     assert _writes(statements) == []
 
@@ -717,12 +702,12 @@ async def test_a_rebuild_reads_at_most_nine_times(db_session: AsyncSession, worl
     for n in range(threads):
         await _activity(db_session, entries[n % 4], thread=f"t{n}", kind="subagent")
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, SESSION)
     assert len(_reads(statements)) <= 9, _reads(statements)
     assert len(await _rows(db_session, world.agent)) == threads + 1
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, SESSION)
     assert len(_reads(statements)) <= 9
     assert _writes(statements) == []
@@ -1026,7 +1011,7 @@ async def test_step_counts_are_idempotent(db_session: AsyncSession, world: World
     await db_session.flush()
     await _svc.rebuild(db_session, world.agent.id, SESSION)
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, SESSION)
     assert _writes(statements) == []
 
@@ -1068,7 +1053,7 @@ async def test_an_unmatched_window_counts_its_steps_on_its_connection_only_row(
     assert _flags(links[world.issues[1].id]) == ("touched", False, False, False)
     assert links[world.issues[1].id].step_count == 1
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild_window(db_session, window.id)
     assert _writes(statements) == []
 
@@ -1135,7 +1120,7 @@ async def test_a_changed_parent_thread_moves_the_row_and_an_unchanged_one_writes
     await _threads(db_session, world, {"s1": None, "s2": None, "s3": "s1"})
     await _svc.rebuild(db_session, world.agent.id, SESSION)
     rows = await _rows(db_session, world.agent)
-    with _statements(db_session) as seen:
+    with recorded_statements(db_session) as seen:
         await _svc.rebuild(db_session, world.agent.id, SESSION)
     assert _writes(seen) == []
 

@@ -14,12 +14,13 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.agent_tree_world import build_tree_world, client_session, thread_id
 from tests.integration.issue_agents_world import IssueAgentsWorld, build_issue_agents_world, step, window
 
@@ -197,17 +198,8 @@ async def test_queries_do_not_grow_with_sessions_or_subagents(db_session: AsyncS
         )
 
     async def count(tw) -> int:
-        statements: list[str] = []
-
-        def record(_conn, _cursor, statement, *_args) -> None:
-            statements.append(statement)
-
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", record)
-        try:
+        with recorded_statements(db_session) as statements:
             page = await _svc.page(db_session, tw.manager, tw.p, tw.issues[0])
-        finally:
-            event.remove(engine, "before_cursor_execute", record)
         assert page.blocks and all(page.steps[b.id].rows for b in page.blocks)
         return len(statements)
 

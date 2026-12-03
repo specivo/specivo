@@ -15,16 +15,14 @@ it goes; a window that loses its match gets its row back.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.agent_session import AgentSession
@@ -54,6 +52,7 @@ from specivo.services.agent_work_session_rebuilds import pending_rebuilds
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -292,21 +291,6 @@ async def _links(db: AsyncSession, row: AgentWorkSession) -> dict[int | None, Ag
     return {link.issue_id: link for link in result.scalars().all()}
 
 
-@contextmanager
-def _statements(db: AsyncSession) -> Iterator[list[str]]:
-    seen: list[str] = []
-
-    def record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
-        seen.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield seen
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
-
-
 def _reads(statements: list[str]) -> list[str]:
     def write(s: str) -> bool:
         text_ = s.lstrip().upper()
@@ -344,7 +328,7 @@ async def test_a_mark_near_an_agent_log_entry_links_the_window_and_its_row_becom
     links = await _links(db_session, main)
     assert links[world.issues[0].id].via_mark and links[world.issues[0].id].via_usage
     # Nothing changes on a second rebuild.
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, S1)
     assert [s for s in statements if s.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))] == []
 
@@ -626,11 +610,11 @@ async def test_a_matching_rebuild_reads_at_most_nine_times(db_session: AsyncSess
         await _mark(db_session, window, world.issues[n], 5 + n * 600)
         await _entry(db_session, world, world.issues[n], start=7 + n * 600, end=500 + n * 600, model=f"m{n}")
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, S1)
     assert len(_reads(statements)) <= 9, _reads(statements)
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, S1)
     assert len(_reads(statements)) <= 9
 
@@ -853,7 +837,7 @@ async def _settle(db: AsyncSession, w: World, order: list[str], everyone: list[s
         seen += len(queued)
         queue += [e for user_id, e in queued if user_id == w.agent.id and e not in queue]
     assert queue == []
-    with _statements(db) as statements:
+    with recorded_statements(db) as statements:
         for external in everyone or order:
             await _svc.rebuild(db, w.agent.id, external)
     assert _writes(statements) == []
@@ -1049,14 +1033,14 @@ async def test_a_parent_and_child_rebuild_reads_at_most_nine_times(db_session: A
     await _mark(db_session, window, world.issues[0], 5)
     await _entry(db_session, world, world.issues[0], session_id=PARENT, start=0, end=900)
     await _entry(db_session, world, world.issues[0], session_id=CHILD, start=3, end=600, parent=PARENT)
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         await _svc.rebuild(db_session, world.agent.id, CHILD)
     assert len(_reads(statements)) <= 9, _reads(statements)
     # The parent's first rebuild also hangs the child below it (a placement read of its own).
     await _svc.rebuild(db_session, world.agent.id, PARENT)
 
     for external in (PARENT, CHILD):
-        with _statements(db_session) as statements:
+        with recorded_statements(db_session) as statements:
             await _svc.rebuild(db_session, world.agent.id, external)
         assert len(_reads(statements)) <= 9, _reads(statements)
 

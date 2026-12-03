@@ -32,6 +32,7 @@ from specivo.services.journal_service import JournalService
 from specivo.services.relation_service import RelationService
 from specivo.services.sprint_service import SprintService
 from specivo.services.webhook_events import suppress_webhook_events
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.lookups import DoneStatusFactory, PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -319,26 +320,15 @@ class TestHistoryEntries:
 
 class TestQueryCost:
     async def _complete_counting(self, db: AsyncSession, w: World, name: str, issues: int) -> list[str]:
-        from sqlalchemy import event as sa_event
-
         sprint = await _sprints.create(db, w.project, SprintCreate(name=name))
         for _ in range(issues):
             await _issue(db, w, sprint_id=sprint.id)
         await _sprints.start_sprint(db, sprint, w.actor)
         await db.commit()
 
-        statements: list[str] = []
-
-        def count(conn, cursor, statement, parameters, context, executemany):
-            statements.append(statement)
-
-        engine = (await db.connection()).sync_connection.engine
-        sa_event.listen(engine, "before_cursor_execute", count)
-        try:
+        with recorded_statements(db) as statements:
             await _sprints.complete_sprint(db, sprint, w.actor)
             await db.commit()
-        finally:
-            sa_event.remove(engine, "before_cursor_execute", count)
         return statements
 
     async def test_sprint_completion_reads_no_journal_details(self, db_session, w, realtime_recorder):

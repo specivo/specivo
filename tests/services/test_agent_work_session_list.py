@@ -12,18 +12,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, update
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.agent_work_session import AgentWorkSessionIssue
 from specivo.services import agent_work_session_reads as reads
 from specivo.services.api_key_scope import ProjectScope, _current_scope
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.agent_tree_world import TreeWorld, add_issue, build_tree_world, client_session, thread_id
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
@@ -34,22 +34,6 @@ async def w(db_session: AsyncSession) -> Iterator[TreeWorld]:
     clear_role_cache(db_session)
     yield await build_tree_world(db_session, "AWL", issues=16)
     clear_role_cache(db_session)
-
-
-@contextmanager
-def _queries(db: AsyncSession) -> Iterator[list[str]]:
-    seen: list[str] = []
-
-    def record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
-        if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE")):
-            seen.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield seen
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
 
 
 async def _thirty_on_fifteen(db: AsyncSession, w: TreeWorld, external: str = "awl-big"):
@@ -223,7 +207,7 @@ async def test_work_and_measured_numbers_follow_the_ai_usage_rules(db_session: A
 async def test_query_count_does_not_grow_with_parents_or_children(db_session: AsyncSession, w: TreeWorld) -> None:
     await client_session(db_session, w, "awl-q-0", main_issues=[w.issues[0]], subagents=[(thread_id(0), w.issues[1])])
     clear_role_cache(db_session)
-    with _queries(db_session) as one:
+    with recorded_statements(db_session) as one:
         await reads.list_for_project(db_session, w.p, w.lead)
     for n in range(1, 25):
         await client_session(
@@ -234,7 +218,7 @@ async def test_query_count_does_not_grow_with_parents_or_children(db_session: As
             subagents=[(thread_id(1000 * n + c), w.issues[c % 15]) for c in range(50 if n < 3 else 2)],
         )
     clear_role_cache(db_session)
-    with _queries(db_session) as many:
+    with recorded_statements(db_session) as many:
         page = await reads.list_for_project(db_session, w.p, w.lead)
     assert len(page.trees) == 25
     assert len(many) == len(one) <= 5, many

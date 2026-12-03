@@ -21,7 +21,6 @@ from datetime import timedelta
 import pytest
 import pytest_asyncio
 from mcp.server.mcpserver.exceptions import ToolError
-from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +34,7 @@ from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import bounded_log
+from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.agent_session_world import rebuild_read_model
 from tests.integration.agent_tree_world import Built, TreeWorld, build_tree_world, client_session, thread_id
 
@@ -303,19 +303,9 @@ async def test_list_queries_do_not_grow_with_parents_or_subagents(db_session: As
 
     async def counted(**kw: object) -> tuple[int, str]:
         await _list(**kw)
-        statements: list[str] = []
-
-        def _record(conn, cursor, statement, *args) -> None:
-            if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
-                statements.append(statement)
-
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _record)
         start = time.perf_counter()
-        try:
+        with recorded_statements(db_session) as statements:
             out = await _list(**kw)
-        finally:
-            event.remove(engine, "before_cursor_execute", _record)
         assert time.perf_counter() - start < 30
         return len(statements), out
 

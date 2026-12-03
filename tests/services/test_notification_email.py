@@ -24,7 +24,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, event, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
@@ -44,6 +44,7 @@ from specivo.services.notification_store import NotificationStore
 from specivo.services.notification_writer import RowSpec, upsert_rows, write_for_event
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.notification_email import deliver_handed_over, sweep_mail, wait_for_hand_offs
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -535,17 +536,8 @@ async def _due_comment_rows(db: AsyncSession, w: World, count: int, *, due: date
 async def test_the_queries_of_a_batch_do_not_grow_with_its_rows(db_session, w):
     async def statements_for(count: int) -> int:
         await _due_comment_rows(db_session, w, count)
-        seen: list[str] = []
-
-        def _count(conn, cursor, statement, *args) -> None:
-            seen.append(statement)
-
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _count)
-        try:
+        with recorded_statements(db_session) as seen:
             claim = await claim_due(db_session, limit=count)
-        finally:
-            event.remove(engine, "before_cursor_execute", _count)
         await db_session.commit()
         assert len(claim.outgoing) == count
         return len(seen)

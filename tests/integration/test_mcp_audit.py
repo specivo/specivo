@@ -18,6 +18,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.testing.conftest_base import only_own_audit_rows
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
@@ -415,7 +416,6 @@ class TestToolCallAgentSession:
         priority: IssuePriority,
     ):
         """A tool call that marks an issue adds at most two statements on the read model; any other adds none."""
-        from sqlalchemy import event
 
         from specivo.mcp.client_context import agent_session_id_var
         from specivo.mcp.tools import _create_issue, _update_issue, _whoami
@@ -441,19 +441,10 @@ class TestToolCallAgentSession:
         token = agent_session_id_var.set(agent_session.id)
         try:
             await _create_issue(db_session, agent_user, "AUDIT", tracker.id, "Statement budget", "")
-            statements: list[str] = []
-
-            def _record(conn, cursor, statement, *args) -> None:
-                statements.append(statement)
 
             async def read_model_statements(call) -> int:
-                statements.clear()
-                engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-                event.listen(engine, "before_cursor_execute", _record)
-                try:
+                with recorded_statements(db_session) as statements:
                     await call
-                finally:
-                    event.remove(engine, "before_cursor_execute", _record)
                 return sum(1 for s in statements if "agent_session_marks" in s or "agent_work_session" in s)
 
             assert await read_model_statements(_whoami(db_session, agent_user)) == 0
