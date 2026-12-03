@@ -279,8 +279,11 @@ async def test_a_restricted_meetings_members_follow_roster_visibility_and_author
     assert await _members(db_session, meeting.conversation_id) == {author.id: "owner", member.id: "member"}
 
 
-async def test_a_deleted_author_leaves_no_member_row(db_session: AsyncSession, world: World) -> None:
+async def test_a_deleted_author_leaves_no_member_row_and_no_speaker_mapped_to_them(
+    db_session: AsyncSession, world: World
+) -> None:
     """Users are deactivated, not deleted, by the application; a delete through the ORM still cleans up."""
+    from specivo.conversations.models.passage import Speaker
     from specivo.services.meeting_conversation import sync_access
     from tests.factories.meeting import add_meeting
     from tests.factories.user import UserFactory
@@ -294,6 +297,15 @@ async def test_a_deleted_author_leaves_no_member_row(db_session: AsyncSession, w
     from specivo.models.meeting import MeetingParticipant
 
     db_session.add(MeetingParticipant(meeting_id=meeting.id, user_id=world.user("participant").id))
+    speaker = Speaker(
+        conversation_id=meeting.conversation_id,
+        label="Gone Person",
+        label_normalized="gone person",
+        user_id=gone.id,
+        mapped_by="person",
+        mapped_by_id=gone.id,
+    )
+    db_session.add(speaker)
     await db_session.flush()
     await sync_access(db_session, meeting)
     assert await _members(db_session, meeting.conversation_id) == {
@@ -306,6 +318,8 @@ async def test_a_deleted_author_leaves_no_member_row(db_session: AsyncSession, w
     await db_session.refresh(meeting)
     assert meeting.author_id is None
     assert await _members(db_session, meeting.conversation_id) == {world.user("participant").id: "member"}
+    await db_session.refresh(speaker)
+    assert (speaker.user_id, speaker.mapped_by_id) == (None, None)
 
 
 # ---------------------------------------------------------------------------
@@ -349,6 +363,10 @@ async def test_deleting_a_project_removes_its_conversations(
         select(func.count()).select_from(Conversation).where(Conversation.project_id == project.id)
     )
     assert left == 0
+    links = await db_session.scalar(
+        select(func.count()).select_from(PassageLink).where(PassageLink.conversation_id == conversation_id)
+    )
+    assert links == 0
 
 
 # ---------------------------------------------------------------------------
@@ -411,3 +429,9 @@ async def _tables_holding(db: AsyncSession, needle: str) -> set[str]:
         if hit:
             found.add(f"{schema}.{table}")
     return found
+
+
+async def test_the_rule_run_on_a_deleted_conversation_does_nothing(db_session: AsyncSession) -> None:
+    from specivo.conversations.services.passage_link_rules import link_conversation
+
+    assert await link_conversation(db_session, 2_000_000_000) is None

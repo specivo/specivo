@@ -356,3 +356,39 @@ async def test_0112_down_drops_the_links_and_keeps_the_passages() -> None:
         for table in ("trackers", "issue_statuses", "issue_priorities"):
             await _execute(f"DELETE FROM {table} WHERE name = 'MCV lookup'")
         await _execute("DELETE FROM users WHERE login = 'mcv_author'")
+
+
+async def test_0105_gives_a_meeting_that_exists_its_conversation_back() -> None:
+    """A database taken down to 0104 and up again: meetings keep the conversation they name, with members."""
+    await _cleanup()
+    try:
+        conversation_id, project_id = await _seed()
+        await _execute("INSERT INTO users (login, email, display_name) VALUES ('mcv_owner', 'own@example.test', 'O')")
+        await _execute(
+            "UPDATE meetings SET author_id = (SELECT id FROM users WHERE login = 'mcv_owner'),"
+            " visibility = 'participants' WHERE conversation_id = :c",
+            c=conversation_id,
+        )
+        _alembic("downgrade", "0104")
+        assert not await _schema_exists("conv")
+        _alembic("upgrade", "0105")
+        rows = await _execute(
+            "SELECT project_id, kind, number, access FROM conv.conversations WHERE id = :c", c=conversation_id
+        )
+        assert [tuple(r) for r in rows] == [(project_id, "meeting", 1, "members")]
+        members = await _execute(
+            "SELECT role FROM conv.conversation_members WHERE conversation_id = :c", c=conversation_id
+        )
+        assert [r[0] for r in members] == ["owner"]
+        # The identity continues after the ids taken over.
+        _alembic("upgrade", "head")
+        rows = await _execute(
+            "INSERT INTO conv.conversations (project_id, kind, number, lock_version) VALUES (:p, 'chat', 1, 1)"
+            " RETURNING id",
+            p=project_id,
+        )
+        assert rows[0][0] > conversation_id
+    finally:
+        _alembic("upgrade", "head")
+        await _cleanup()
+        await _execute("DELETE FROM users WHERE login = 'mcv_owner'")

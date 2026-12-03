@@ -82,6 +82,10 @@ class ConversationPolicy(Protocol):
         """The record that owns *conversation* (404 when it is gone)."""
         ...
 
+    async def lock_owner(self, session: AsyncSession, conversation: Conversation) -> TranscriptOwner:
+        """The owner's row lock, with no access check (for tasks that act for nobody); 404 when it is gone."""
+        ...
+
     async def begin_write(self, session: AsyncSession, conversation: Conversation, actor: User) -> TranscriptOwner:
         """Before a change: the access checks, the owner's row lock, then the conversation's row lock."""
         ...

@@ -62,6 +62,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from specivo.conversations.models.conversation import KIND_MEETING
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
+from specivo.conversations.services import conversation_service
 from specivo.conversations.services.passage_link_hooks import PENDING_ORIGINS
 from specivo.conversations.services.passage_link_reads import cut_quote
 from specivo.conversations.services.transcript_text import BadSpanError, redaction_span
@@ -101,6 +102,11 @@ _WORD_JOINER = "\u2060"
 def _passages_of(meeting: Meeting) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
     """The passages of the meeting's conversation (the kind prunes to its partitions)."""
     return Passage.kind == KIND_MEETING, Passage.conversation_id == meeting.conversation_id
+
+
+async def _lock_transcript(session: AsyncSession, meeting: Meeting) -> None:
+    """The conversation's row lock, after the meeting's: link writes queue with edits and the issue-key rule."""
+    await conversation_service.lock(session, await conversation_service.get(session, meeting.conversation_id))
 
 
 def _passage_not_found() -> NotFoundError:
@@ -172,6 +178,7 @@ class PassageLinkService:
         """Link passage *number* (or a range, or a span of it) to ``data.target``; see the module docstring."""
         item = await resolve_target(session, actor, data.target)
         await authorize_target(session, meeting, item, actor)
+        await _lock_transcript(session, meeting)
         passage = await self._passage(session, meeting, number)
         end = await self._range_end(session, meeting, passage, data.end_number)
         span = self._span(passage, data.span_start, data.span_end)
@@ -217,7 +224,7 @@ class PassageLinkService:
             async with session.begin_nested():
                 session.add(link)
                 await session.flush()
-        except IntegrityError as exc:  # pragma: no cover - the meeting's lock serialises link writes
+        except IntegrityError as exc:  # pragma: no cover - the conversation's lock serialises link writes
             raise _link_exists() from exc
         return link
 
@@ -230,6 +237,7 @@ class PassageLinkService:
         if item not in await visible_items(session, actor, [item]):
             raise _link_not_found()
         await authorize_target(session, meeting, item, actor)
+        await _lock_transcript(session, meeting)
         # Read again under the meeting's lock: the rule or another reviewer may have changed it meanwhile.
         await session.refresh(link)
         return link
@@ -284,6 +292,7 @@ class PassageLinkService:
         await guard(session, actor, Permission.ADD_ISSUES, project.id)
         await guard(session, actor, Permission.VIEW_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.VIEW_MEETINGS, meeting)
+        await _lock_transcript(session, meeting)
         passage = await self._passage(session, meeting, number)
         end = await self._range_end(session, meeting, passage, data.end_number)
         copy = data.copy_quote if data.copy_quote is not None else _copies_by_default(meeting, project)

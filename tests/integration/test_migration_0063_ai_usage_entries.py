@@ -118,18 +118,21 @@ async def test_seeded_roles_get_their_grants_and_the_downgrade_removes_them() ->
                 pos=position + 100,
                 perms=json.dumps(permissions),
             )
-    finally:
+        # Up to this revision only: later ones grant more (0104 adds view_meetings to roles with view_issues).
+        _alembic("upgrade", "0063")
+        rows = {
+            name: (list(perms), vis)
+            for name, perms, vis in await _execute(
+                "SELECT name, permissions, ai_usage_visibility FROM roles WHERE name = ANY(:n)", n=names
+            )
+        }
+        assert rows["Manager"] == (["*"], "all")
+        assert rows["Developer"] == (["view_issues", "log_time", "view_ai_usage", "log_ai_usage"], "own")
+        assert rows["Reporter"] == (["view_issues", "view_ai_usage"], "own")
+        assert rows["Agent"] == (["view_issues", "log_time", "view_ai_usage", "log_ai_usage"], "own")
+    except BaseException:
         _alembic("upgrade", "head")
-    rows = {
-        name: (list(perms), vis)
-        for name, perms, vis in await _execute(
-            "SELECT name, permissions, ai_usage_visibility FROM roles WHERE name = ANY(:n)", n=names
-        )
-    }
-    assert rows["Manager"] == (["*"], "all")
-    assert rows["Developer"] == (["view_issues", "log_time", "view_ai_usage", "log_ai_usage"], "own")
-    assert rows["Reporter"] == (["view_issues", "view_ai_usage"], "own")
-    assert rows["Agent"] == (["view_issues", "log_time", "view_ai_usage", "log_ai_usage"], "own")
+        raise
 
     try:
         _alembic("downgrade", "0062")

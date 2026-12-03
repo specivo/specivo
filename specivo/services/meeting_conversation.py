@@ -32,8 +32,8 @@ every change of the roster, the visibility or the author. A user deleted
 through the ORM leaves no member row behind (:func:`_forget_deleted_user`,
 in the flush that deletes them: the database drops their participant rows and
 clears ``author_id`` by its own foreign keys). The application never deletes
-users (it deactivates them); a row deleted by hand outside it is found by the
-nightly orphan sweep.
+users (it deactivates them); a user row deleted by hand outside the ORM
+leaves soft ids in ``conv`` that nothing clears yet.
 """
 
 from __future__ import annotations
@@ -103,8 +103,10 @@ async def sync_access(session: AsyncSession, meeting: Meeting) -> None:
 async def delete_transcript(session: AsyncSession, conversation_id: int) -> None:
     """Delete a meeting's transcript: its passage links (core), then its conversation and all of ``conv`` in it.
 
-    The caller holds the meeting's row lock (taken before the conversation's, as every writer does).
+    The caller holds the meeting's row lock; the conversation's is taken here, before the links go, so a
+    rule run that holds it finishes first and leaves no link behind.
     """
+    await conversations.lock(session, await conversations.get(session, conversation_id))
     await session.execute(
         delete(PassageLink)
         .where(PassageLink.conversation_id == conversation_id)
@@ -115,8 +117,10 @@ async def delete_transcript(session: AsyncSession, conversation_id: int) -> None
 
 async def delete_project_transcripts(session: AsyncSession, project_id: int) -> None:
     """Before a project is deleted: lock its meetings, then delete their passage links and every conversation."""
-    await session.execute(select(Meeting.id).where(Meeting.project_id == project_id).with_for_update())
-    ids = await conversations.ids_of_project(session, project_id)
+    await session.execute(
+        select(Meeting.id).where(Meeting.project_id == project_id).order_by(Meeting.id).with_for_update()
+    )
+    ids = await conversations.lock_project(session, project_id)
     if ids:
         await session.execute(
             delete(PassageLink).where(PassageLink.conversation_id.in_(ids)).execution_options(synchronize_session=False)
@@ -135,6 +139,11 @@ class MeetingPolicy:
         meeting = await session.scalar(select(Meeting).where(Meeting.conversation_id == conversation.id))
         if meeting is None:
             raise meeting_not_found()
+        return meeting
+
+    async def lock_owner(self, session: AsyncSession, conversation: conversations.Conversation) -> Meeting:
+        meeting = await self.owner(session, conversation)
+        await lock_meeting(session, meeting)
         return meeting
 
     async def begin_write(
@@ -248,5 +257,6 @@ conversations.register_policy(MeetingPolicy())
 
 @event.listens_for(User, "after_delete")
 def _forget_deleted_user(_mapper: Any, connection: Connection, target: User) -> None:
-    """A deleted user leaves no member row (the core cascade cannot reach ``conv``)."""
-    connection.execute(conversations.forget_member_statement(target.id))
+    """A deleted user leaves no member row and no speaker mapped to them (the core cascade cannot reach ``conv``)."""
+    for statement in conversations.forget_user_statements(target.id):
+        connection.execute(statement)

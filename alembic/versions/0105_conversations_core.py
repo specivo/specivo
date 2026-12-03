@@ -18,8 +18,13 @@ Touches only schema ``conv``; no foreign key crosses to ``public``. Adds:
   other time;
 - ``conv.message_keys``: hash partitioned by ``conversation_id`` into 16 parts.
 
-No existing data changes. Downgrade: drops schema ``conv`` with everything
-in it, so every transcript is lost. Meetings stay (0104), with their
+Meetings that exist already (a database taken down to 0104 and up again)
+get their conversation back under the id they name (``meetings.conversation_id``),
+numbered like the meeting, with its members mirrored from the roster and the
+author; the revision reads core rows and writes only ``conv``. On an upgrade
+from 0.17.0 there are no meetings, so nothing is written.
+
+Downgrade: drops schema ``conv`` with everything in it, so every transcript is lost. Meetings stay (0104), with their
 ``transcript_status`` as it was; downgrading further to 0102 drops them.
 
 The values are written out here, not imported, so this revision stays as it
@@ -284,12 +289,41 @@ def _revisions() -> None:
     _partitions("passage_revisions", "meeting")
 
 
+def _backfill() -> None:
+    """A conversation for every meeting there is, under the id it names; its members from the roster and author."""
+    op.execute(
+        """
+        INSERT INTO conv.conversations (id, project_id, kind, number, access, author_id, lock_version)
+        OVERRIDING SYSTEM VALUE
+        SELECT m.conversation_id, m.project_id, 'meeting', m.number,
+               CASE WHEN m.visibility = 'participants' THEN 'members' ELSE 'project' END, m.author_id, 1
+          FROM meetings m
+        """
+    )
+    op.execute(
+        "SELECT setval(pg_get_serial_sequence('conv.conversations', 'id'),"
+        " greatest((SELECT max(id) FROM conv.conversations), 1), (SELECT count(*) > 0 FROM conv.conversations))"
+    )
+    op.execute(
+        """
+        INSERT INTO conv.conversation_members (conversation_id, user_id, role, origin)
+        SELECT DISTINCT ON (m.conversation_id, p.user_id) m.conversation_id, p.user_id,
+               CASE WHEN p.user_id = m.author_id THEN 'owner' ELSE 'member' END, 'meeting_roster'
+          FROM meetings m JOIN meeting_participants p ON p.meeting_id = m.id
+         WHERE p.user_id IS NOT NULL
+        UNION
+        SELECT m.conversation_id, m.author_id, 'owner', 'meeting_roster' FROM meetings m WHERE m.author_id IS NOT NULL
+        """
+    )
+
+
 def upgrade() -> None:
     op.execute("CREATE SCHEMA conv")
     _containers()
     _speakers()
     _passages()
     _revisions()
+    _backfill()
 
 
 def downgrade() -> None:

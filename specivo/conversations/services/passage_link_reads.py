@@ -168,7 +168,12 @@ async def links_for_reader(
     conversation_id = meeting.conversation_id
     stmt = (
         select(PassageLink, PassageLink.passage_number, PassageLink.end_passage_number)
-        .join(start, (start.kind == _KIND) & (start.id == PassageLink.passage_id))
+        .join(
+            start,
+            (start.kind == _KIND)
+            & (start.id == PassageLink.passage_id)
+            & (start.conversation_id == PassageLink.conversation_id),
+        )
         .where(
             PassageLink.conversation_id == conversation_id,
             await visible_targets_clause(session, reader, conversation_id),
@@ -252,8 +257,18 @@ def _quotes_statement(item: tuple[str, int]) -> tuple[Select[Any], Any]:
             Meeting.transcript_status,
             Project.key,
         )
-        .join(start, (start.kind == _KIND) & (start.id == PassageLink.passage_id))
-        .outerjoin(end, (end.kind == _KIND) & (end.id == PassageLink.end_passage_id))
+        .join(
+            start,
+            (start.kind == _KIND)
+            & (start.id == PassageLink.passage_id)
+            & (start.conversation_id == PassageLink.conversation_id),
+        )
+        .outerjoin(
+            end,
+            (end.kind == _KIND)
+            & (end.id == PassageLink.end_passage_id)
+            & (end.conversation_id == PassageLink.conversation_id),
+        )
         .join(Meeting, Meeting.conversation_id == PassageLink.conversation_id)
         .join(Project, Project.id == Meeting.project_id)
         .where(target == item[1], PassageLink.rejected_at.is_(None))

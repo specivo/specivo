@@ -47,6 +47,9 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import Passage
+from specivo.conversations.policy import policy_for
+from specivo.conversations.services.conversation_service import lock
+from specivo.core.exceptions import NotFoundError
 from specivo.models.issue import Issue
 from specivo.models.passage_link import LINK_DISCUSSED, RULE_ISSUE_KEY, PassageLink
 from specivo.models.provenance import ORIGIN_RULE
@@ -209,10 +212,17 @@ async def _add(
 async def link_conversation(
     session: AsyncSession, conversation_id: int, passage_ids: Sequence[uuid.UUID] | None = None
 ) -> tuple[int, int] | None:
-    """Run the rule for one conversation (its *passage_ids*, or all) under its row lock; None when it is gone."""
-    conversation = await session.scalar(
-        select(Conversation).where(Conversation.id == conversation_id).with_for_update()
-    )
+    """Run the rule for one conversation (its *passage_ids*, or all) under the owner's and its row locks.
+
+    None when the conversation or its owner is gone. The owner's lock comes first, as for every writer,
+    so the run queues with link writes, edits and deletes.
+    """
+    conversation = await session.get(Conversation, conversation_id)
     if conversation is None:
+        return None
+    try:
+        await policy_for(conversation.kind).lock_owner(session, conversation)
+        conversation = await lock(session, conversation)
+    except NotFoundError:
         return None
     return await link_issue_keys(session, conversation, passage_ids)

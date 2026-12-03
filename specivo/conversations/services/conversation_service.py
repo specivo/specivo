@@ -19,9 +19,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from sqlalchemy import Delete, delete, func, select, update
+from sqlalchemy import Executable, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from specivo.conversations.models.conversation import (
     ACCESS_PROJECT,
@@ -29,6 +30,7 @@ from specivo.conversations.models.conversation import (
     ConversationMember,
     ProjectCounter,
 )
+from specivo.conversations.models.passage import PassageRevision, Speaker
 from specivo.core.exceptions import NotFoundError
 
 
@@ -99,8 +101,6 @@ async def take_numbers(session: AsyncSession, conversation: Conversation, count:
         )
         or 0
     )
-    from sqlalchemy.orm.attributes import set_committed_value
-
     set_committed_value(conversation, "passage_sequence", last)
     return last - count + 1
 
@@ -113,6 +113,18 @@ async def delete_conversation(session: AsyncSession, conversation_id: int) -> No
 async def ids_of_project(session: AsyncSession, project_id: int) -> list[int]:
     """The ids of every conversation of *project_id*."""
     return list(await session.scalars(select(Conversation.id).where(Conversation.project_id == project_id)))
+
+
+async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
+    """Row-lock every conversation of *project_id*, in id order (no deadlock with another locker); their ids."""
+    return list(
+        await session.scalars(
+            select(Conversation.id)
+            .where(Conversation.project_id == project_id)
+            .order_by(Conversation.id)
+            .with_for_update()
+        )
+    )
 
 
 async def purge_project(session: AsyncSession, project_id: int) -> int:
@@ -165,9 +177,19 @@ async def replace_members(
     )
 
 
-def forget_member_statement(user_id: int) -> Delete:
-    """The statement that removes *user_id* from every conversation (their user row is gone)."""
-    return delete(ConversationMember).where(ConversationMember.user_id == user_id)
+def forget_user_statements(user_id: int) -> list[Executable]:
+    """What a deleted user leaves in ``conv``: their member rows go, speakers mapped to them become unmapped.
+
+    The core foreign keys cannot reach ``conv``; these statements do what ``CASCADE`` and ``SET NULL`` did.
+    """
+    return [
+        delete(ConversationMember).where(ConversationMember.user_id == user_id),
+        update(Speaker).where(Speaker.user_id == user_id).values(user_id=None),
+        update(Speaker).where(Speaker.mapped_by_id == user_id).values(mapped_by_id=None),
+        update(Speaker).where(Speaker.mapped_on_behalf_of_id == user_id).values(mapped_on_behalf_of_id=None),
+        update(PassageRevision).where(PassageRevision.user_id == user_id).values(user_id=None),
+        update(PassageRevision).where(PassageRevision.on_behalf_of_id == user_id).values(on_behalf_of_id=None),
+    ]
 
 
 async def members(session: AsyncSession, conversation_id: int) -> dict[int, str]:
