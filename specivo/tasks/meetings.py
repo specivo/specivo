@@ -119,26 +119,47 @@ def probe_meeting_media(meeting_id: int, attachment_id: int) -> bool:
     return True
 
 
+#: The largest result read back from the media worker; a real one is a few KiB.
+MAX_RESULT_BYTES = 64 * 1024
+_INVALID = {"status": "failed", "error": "invalid_result"}
+
+
 def take_result(task_id: str) -> dict | None:
-    """The media worker's result for *task_id* (JSON), removed from Valkey; None while there is none."""
+    """The media worker's result for *task_id* (JSON), removed from Valkey; None while there is none.
+
+    The worker is not trusted: of a value over :data:`MAX_RESULT_BYTES` no more
+    than that is read before it is deleted, and anything that is not a small
+    JSON object counts as ``invalid_result`` (the caller validates the rest
+    against the schema).
+    """
     import json
 
     import redis
 
     from specivo.core.media_tools import RESULT_KEY
 
+    key = RESULT_KEY.format(task_id=task_id)
     client = redis.Redis.from_url(str(celery_app.conf.broker_url))
     try:
-        raw = client.getdel(RESULT_KEY.format(task_id=task_id))
+        # One transaction: its type, at most MAX_RESULT_BYTES + 1 bytes of it, and gone. A larger
+        # value is never transferred whole, and nothing can swap it in between.
+        pipe = client.pipeline(transaction=True)
+        pipe.type(key)
+        pipe.getrange(key, 0, MAX_RESULT_BYTES)
+        pipe.delete(key)
+        kind, raw, _deleted = pipe.execute(raise_on_error=False)
     finally:
         client.close()
-    if raw is None:
+    if kind in (b"none", "none"):
         return None
+    if kind not in (b"string", "string") or not isinstance(raw, bytes) or len(raw) > MAX_RESULT_BYTES:
+        logger.warning("Meeting media: a probe result that is too large or not a string was refused unread")
+        return dict(_INVALID)
     try:
         value = json.loads(raw)
-    except ValueError:
-        return {"status": "failed", "error": "invalid_result"}
-    return value if isinstance(value, dict) else {"status": "failed", "error": "invalid_result"}
+    except ValueError, RecursionError:
+        return dict(_INVALID)
+    return value if isinstance(value, dict) else dict(_INVALID)
 
 
 @celery_app.task(bind=True, ignore_result=True, max_retries=COLLECT_MAX_TRIES, soft_time_limit=60, time_limit=90)

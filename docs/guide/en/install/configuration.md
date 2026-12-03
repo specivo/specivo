@@ -880,8 +880,11 @@ has run, the metadata is **pending**.
       internet);
     - in Valkey it logs in as its own user, `specivo-media` (password `MEDIA_VALKEY_PASSWORD`),
       which may use only the `media` queue and `media:*` keys. It cannot read sessions, tokens
-      or caches, and cannot queue work for the other workers: it leaves each result under
-      `media:result:<task>`, and the main worker collects it and checks it before storing it;
+      or caches, cannot change where messages go, and cannot queue work for the other workers:
+      it leaves each result under `media:result:<task>`, and the main worker reads at most
+      64 KiB of it and checks it before storing anything. What it still can do is write large
+      values under `media:*` and so use Valkey's memory; the `redis_memory` status of `/health/`
+      and the worker's memory warning (`VALKEY_MEMORY_WARN_MB`) show that;
     - it sees only the recordings (`attachments/meeting-media`), read-only, and no other file
       of the data directory;
     - a read-only root file system, no Linux capabilities, uid 10001, and CPU, memory and process

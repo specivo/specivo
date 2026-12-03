@@ -56,12 +56,11 @@ RESULT_TTL_SECONDS = 86400
 #: The Valkey user of the isolated media worker (an ACL user; see :func:`media_acl_rules`).
 MEDIA_VALKEY_USER = "specivo-media"
 #: The commands that user may run: Celery's consumer on a Redis list without acknowledgement
-#: emulation or remote control (``BRPOP``, ``LPUSH`` to requeue, the binding set), and its own
-#: result and report keys. Keys and channels are limited by :func:`media_acl_rules`.
+#: emulation, remote control or queue declaration (``BRPOP``, ``LPUSH`` to requeue), and its own
+#: result and report keys. Keys and channels are limited by :func:`media_acl_rules`. No set
+#: commands: the exchange bindings are the main side's (it declares the queue when it publishes).
 MEDIA_ACL_COMMANDS = (
-    "-@all +@connection -@dangerous "
-    "+brpop +lpush +rpush +llen +sadd +smembers +sismember "
-    "+get +set +setex +getdel +del +exists +expire +multi +exec +discard"
+    "-@all +@connection -@dangerous +brpop +lpush +rpush +llen +get +set +setex +getdel +del +exists +expire"
 )
 #: How long ``<tool> -version`` may take.
 VERSION_TIMEOUT_SECONDS = 10
@@ -89,14 +88,14 @@ class MediaToolSettings(BaseSettings):
 
 
 def media_acl_rules(queue: str) -> str:
-    """The ACL rules of :data:`MEDIA_VALKEY_USER` for the media *queue*: its queue, its binding, ``media:*``.
+    """The ACL rules of :data:`MEDIA_VALKEY_USER` for the media *queue*: that list and ``media:*`` keys.
 
     No other key and no channel: the user cannot read sessions, tokens or rate
     limits, nor push to another queue (which a main worker would run). The
     bundled Valkey writes the same rules (``docker-compose.yml``; a test
     compares them).
     """
-    keys = f"~{queue} ~_kombu.binding.{queue} ~_kombu.binding_permanent.{queue} ~{MEDIA_KEY_PREFIX}*"
+    keys = f"~{queue} ~{MEDIA_KEY_PREFIX}*"
     return f"resetkeys {keys} resetchannels {MEDIA_ACL_COMMANDS}"
 
 

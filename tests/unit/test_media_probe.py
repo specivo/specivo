@@ -457,3 +457,31 @@ def test_the_media_worker_probes_without_database_url_or_secret_key(media_dir: P
 
 def test_samples_module_lists_its_recipes() -> None:
     assert {"mp3", "m4a", "opus", "wav", "h264", "hevc", "vp9"} <= set(media_samples.RECIPES)
+
+
+def test_an_oversized_result_is_refused_unread(unisolated: Path) -> None:
+    """A compromised media worker cannot make a main worker load a huge value."""
+    import redis
+
+    from specivo.core.media_tools import RESULT_KEY
+    from specivo.tasks import celery_app
+    from specivo.tasks.meetings import MAX_RESULT_BYTES, take_result
+
+    client = redis.Redis.from_url(str(celery_app.conf.broker_url))
+    try:
+        big = RESULT_KEY.format(task_id="big")
+        client.set(big, b'{"status": "ok", "pad": "' + b"x" * (4 * MAX_RESULT_BYTES) + b'"}')
+        assert take_result("big") == {"status": "failed", "error": "invalid_result"}
+        assert not client.exists(big)
+        forged_type = RESULT_KEY.format(task_id="list")
+        client.rpush(forged_type, "{}")
+        assert take_result("list") == {"status": "failed", "error": "invalid_result"}
+        assert not client.exists(forged_type)
+        deep = RESULT_KEY.format(task_id="deep")
+        client.set(deep, "[" * 30000 + "]" * 30000)
+        assert take_result("deep") == {"status": "failed", "error": "invalid_result"}
+        client.set(RESULT_KEY.format(task_id="list-json"), "[1, 2]")
+        assert take_result("list-json") == {"status": "failed", "error": "invalid_result"}
+        assert take_result("missing") is None
+    finally:
+        client.close()

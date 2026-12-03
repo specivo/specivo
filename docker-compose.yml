@@ -273,7 +273,7 @@ services:
     # The passwords are read from the environment and written to a config file that only the
     # valkey user can read (inside the container, never on a mounted volume), which is the
     # first argument of the server. MEDIA_VALKEY_PASSWORD is for `specivo-media`, the ACL user
-    # of the isolated celery-media worker: its own queue and media:* keys only (the rules are
+    # of the isolated celery-media worker: its own queue list and media:* keys only (the rules are
     # specivo.core.media_tools.media_acl_rules("media")). It is on no command line: `ps` and /proc/<pid>/cmdline
     # show the file name. The entrypoint script is called by hand so it still drops to the
     # unprivileged valkey user. The script stops when no password reaches the file, so the
@@ -290,7 +290,7 @@ services:
         esac
         umask 077
         printf 'requirepass "%s"\nprotected-mode yes\n' "$$VALKEY_PASSWORD" > /tmp/valkey-auth.conf
-        printf 'user specivo-media on >%s resetkeys ~media ~_kombu.binding.media ~_kombu.binding_permanent.media ~media:* resetchannels -@all +@connection -@dangerous +brpop +lpush +rpush +llen +sadd +smembers +sismember +get +set +setex +getdel +del +exists +expire +multi +exec +discard\n' "$$MEDIA_VALKEY_PASSWORD" >> /tmp/valkey-auth.conf
+        printf 'user specivo-media on >%s resetkeys ~media ~media:* resetchannels -@all +@connection -@dangerous +brpop +lpush +rpush +llen +get +set +setex +getdel +del +exists +expire\n' "$$MEDIA_VALKEY_PASSWORD" >> /tmp/valkey-auth.conf
         chown valkey:valkey /tmp/valkey-auth.conf
         grep -q '^requirepass "[^"][^"]*"$$' /tmp/valkey-auth.conf || exit 1
         exec docker-entrypoint.sh valkey-server /tmp/valkey-auth.conf --appendonly yes

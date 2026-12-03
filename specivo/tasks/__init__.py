@@ -194,7 +194,12 @@ if MEDIA_WORKER:
     from specivo.core.media_tools import make_not_dumpable
 
     make_not_dumpable()
+    from kombu import Exchange, Queue
+
     celery_app.conf.update(
+        # Consume the list only: declaring the queue would write the exchange's binding set, which
+        # decides where messages go. The main side declares it when it publishes.
+        task_queues=[Queue(MEDIA_QUEUE, Exchange(MEDIA_QUEUE), routing_key=MEDIA_QUEUE, no_declare=True)],
         broker_transport_options={"ack_emulation": False, "priority_steps": [0]},
         result_backend=None,
         task_ignore_result=True,

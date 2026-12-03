@@ -290,6 +290,10 @@ async def test_a_forged_result_is_stored_as_failed(
     for forged in (
         {"status": "ok", "duration_ms": -1, "probe": {"streams": [{"type": "audio"}] * 1000}, "playable": "yes"},
         {"status": "ok", "duration_ms": 1000, "playable": "yes"},  # ok without data
+        {"status": "failed", "error": "timeout", "extra": "field"},  # unknown fields
+        {"status": "ok", "probe": {"streams": [{"type": "audio", "codec": "mp3", "shell": "x"}]}, "duration_ms": 9},
+        {"status": "done"},
+        "not an object",
     ):
         await claim(db_session, meeting.id, attachment_id, utcnow())
         assert await apply_result(db_session, meeting.id, attachment_id, forged, utcnow())

@@ -104,6 +104,23 @@ def test_nothing_is_queued_while_no_media_worker_has_reported() -> None:
     run.assert_not_called()  # not even an attempt is counted
 
 
+def test_the_media_worker_never_declares_its_queue() -> None:
+    """Declaring would write the exchange's binding set; the main side does that when it publishes."""
+    import subprocess
+    import sys
+
+    code = (
+        "import specivo.tasks as t\n"
+        "q = t.celery_app.conf.task_queues\n"
+        "print(len(q), q[0].name, q[0].no_declare, t.celery_app.conf.broker_transport_options)\n"
+    )
+    env = {"PATH": os.environ["PATH"], "REDIS_URL": "redis://localhost:1/0", "SPECIVO_MEDIA_WORKER": "1"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split()[:3] == ["1", MEDIA_QUEUE, "True"]
+    assert "'ack_emulation': False" in done.stdout
+
+
 def test_the_media_worker_stops_when_started_on_another_queue(monkeypatch: pytest.MonkeyPatch) -> None:
     from specivo.tasks import media
 
@@ -203,12 +220,8 @@ def test_the_acl_rules_name_only_the_media_keys() -> None:
 
     rules = media_acl_rules("media").split()
     assert rules[0] == "resetkeys"
-    assert sorted(r for r in rules if r.startswith("~")) == [
-        "~_kombu.binding.media",
-        "~_kombu.binding_permanent.media",
-        "~media",
-        "~media:*",
-    ]
+    assert sorted(r for r in rules if r.startswith("~")) == ["~media", "~media:*"]
+    assert not {"+sadd", "+srem", "+smembers"} & set(rules)  # the binding set is the main side's
     assert "resetchannels" in rules and not any(r.startswith("&") for r in rules)
     assert rules.index("-@all") < rules.index("+@connection") < rules.index("-@dangerous")
     assert not {"+@all", "+keys", "+scan", "+publish", "+eval", "+config"} & set(rules)

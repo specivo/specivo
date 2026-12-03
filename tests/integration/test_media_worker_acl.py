@@ -96,6 +96,10 @@ async def test_the_media_user_reaches_nothing_but_its_queue_and_keys(media_user:
     # No work for the main workers: their queue and bindings are out of reach.
     _refused(lambda: media_user.lpush("celery", "{}"))
     _refused(lambda: media_user.sadd("_kombu.binding.celery", "x"))
+    # Not even its own exchange's bindings, which decide where messages go.
+    _refused(lambda: media_user.sadd("_kombu.binding.media", "celery\x06\x16\x06\x16celery"))
+    _refused(lambda: media_user.smembers("_kombu.binding.media"))
+    _refused(lambda: media_user.delete("_kombu.binding.media"))
     _refused(lambda: media_user.lpush("embeddings", "{}"))
     # No pub/sub (remote control, results), no listing, no server commands, no scripts.
     _refused(lambda: media_user.publish("celery-task-meta-x", "{}"))
@@ -108,7 +112,6 @@ async def test_the_media_user_reaches_nothing_but_its_queue_and_keys(media_user:
 
     # Its own: the media queue and its bindings, and media:* keys.
     assert media_user.lpush("media", "{}") == 1
-    media_user.sadd("_kombu.binding.media", "media")
     media_user.set("media:result:t1", "{}", ex=60)
     assert media_user.getdel("media:result:t1") == b"{}"
 
