@@ -48,7 +48,9 @@ class SpeakerMappingIn(BaseModel):
         if value is None:
             return None
         value = " ".join(value.split())
-        return value or None
+        if not value:
+            raise ValueError("Must not be blank; send no target to map the label to nobody")
+        return value
 
     @model_validator(mode="after")
     def _at_most_one(self) -> Self:

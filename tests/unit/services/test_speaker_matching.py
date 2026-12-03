@@ -81,6 +81,8 @@ def test_partial_names_do_not_match() -> None:
         {"user_id": 1, "user_login": "alex"},
         {"add_participant": True},
         {"unknown": 1},
+        {"external_name": "   "},
+        {"user_login": " "},
     ],
 )
 def test_mapping_body_rejects_more_than_one_target(body: dict[str, object]) -> None:
@@ -91,4 +93,3 @@ def test_mapping_body_rejects_more_than_one_target(body: dict[str, object]) -> N
 def test_mapping_body_targets() -> None:
     assert SpeakerMappingIn.model_validate({}).user_id is None
     assert SpeakerMappingIn.model_validate({"external_name": "  Chanida   Boonmee "}).external_name == "Chanida Boonmee"
-    assert SpeakerMappingIn.model_validate({"external_name": "   "}).external_name is None

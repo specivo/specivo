@@ -214,6 +214,11 @@ async def test_validation(client: AsyncClient, world: World, db_session: AsyncSe
     await db_session.commit()
     wrong_project = await _patch(client, world, number, speaker_id, "author", external_participant_id=foreign.id)
     assert wrong_project.status_code == 422
+    # Service accounts and blank targets are refused.
+    agent = await _patch(client, world, number, speaker_id, "author", user_id=world.user("agent").id)
+    assert agent.status_code == 422
+    blank = await _patch(client, world, number, speaker_id, "author", external_name="   ")
+    assert blank.status_code == 422
     # A speaker of another meeting is not found through this one.
     assert (await _patch(client, world, number, other_id, "author")).status_code == 404
     assert (await _speakers(client, world, other))["SPEAKER_09"]["mapped_by"] is None
@@ -418,3 +423,22 @@ async def test_an_agent_for_a_non_participant_cannot_map_in_a_restricted_meeting
     )
     assert refusals and refusals[-1].details["reason"] == "on_behalf_of_not_permitted"
     assert SECRET_LABEL not in str(refusals[-1].details)
+
+
+async def test_anonymous_readers_of_a_public_project_get_no_speakers(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
+
+    world.project.is_public = True
+    await db_session.commit()
+    admin = world.user("admin")
+    await set_anonymous_permissions(db_session, world.project, ["view_issues", "view_wiki"], admin)
+    await set_anonymous_access_enabled(db_session, True, admin, confirmed_projects=[world.project.key])
+    await db_session.commit()
+    await _rename(db_session, world, "member", "Alex Kim")
+    number = await _meeting_with(client, world, ("Alex Kim", "One."))
+    for path in ("speakers/", "passages/"):
+        resp = await call(client, world, None, "GET", f"{world.base}{number}/{path}")
+        assert resp.status_code in (401, 404), path
+        assert "Alex Kim" not in resp.text

@@ -35,6 +35,7 @@ from specivo.schemas.meeting import (
     ParticipantUserOut,
 )
 from specivo.services import acting_principal
+from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.external_participant_service import ExternalParticipantService, lock_guest_changes
 from specivo.services.permission_service import visible_users_clause
 from specivo.services.provenance import stamp
@@ -86,7 +87,7 @@ async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set
     """The ids among *ids* of active real users *actor* may list."""
     if not ids:
         return set()
-    stmt = select(User.id).where(User.id.in_(ids), User.status == "active", User.is_anonymous.is_(False))
+    stmt = select(User.id).where(User.id.in_(ids), User.status == "active", real_users_clause())
     clause = await visible_users_clause(session, actor)
     if clause is not None:
         stmt = stmt.where(clause)

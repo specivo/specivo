@@ -414,3 +414,137 @@ async def test_the_speaker_list_takes_a_constant_number_of_queries(db_session: A
     assert len(many) == len(few)
     assert [s.label for s in items] == labels
     assert items[0].sample_passage_number is not None and items[0].passage_count == 1
+
+
+# ---------------------------------------------------------------------------
+# After review: guests of the meeting, tiers, kinds of mappings, the series memory, pruning
+# ---------------------------------------------------------------------------
+
+
+async def test_a_guest_of_the_meeting_wins_over_a_project_member(db_session: AsyncSession, world: World) -> None:
+    await _name(db_session, world, "member", "Alex Kim")
+    meeting = await _meeting(db_session, world)
+    await _meetings.replace_participants(
+        db_session, meeting, [ParticipantIn(external_name="Alex Kim")], world.user("author")
+    )
+    await db_session.commit()
+    guest_id = await db_session.scalar(
+        select(MeetingParticipant.external_participant_id).where(MeetingParticipant.meeting_id == meeting.id)
+    )
+    # Another visible guest of that name elsewhere does not make the meeting's own guest ambiguous.
+    await _external(db_session, world, "alex kim")
+    await _import(db_session, world, meeting, ["Alex Kim"])
+    assert _key((await _speakers_of(db_session, meeting))["Alex Kim"]) == ("external", guest_id)
+
+
+async def test_a_member_display_name_wins_over_another_members_login(db_session: AsyncSession, world: World) -> None:
+    login = world.user("deleter").login
+    await _name(db_session, world, "member", login)
+    meeting = await _meeting(db_session, world)
+    await _import(db_session, world, meeting, [login])
+    assert _key((await _speakers_of(db_session, meeting))[login]) == ("user", world.user("member").id)
+
+
+@pytest.mark.parametrize("how", ["agent", "series", "auto", "person"])
+async def test_auto_match_never_changes_an_existing_mapping(db_session: AsyncSession, world: World, how: str) -> None:
+    await _name(db_session, world, "participant", "Alex Kim")
+    meeting = await _meeting(db_session, world, "participant")
+    await _import(db_session, world, meeting, ["Alex Kim"])
+    speaker = (await _speakers_of(db_session, meeting))["Alex Kim"]
+    speaker.user_id = world.user("deleter").id
+    speaker.mapped_by = how
+    await db_session.commit()
+    before = _state(await _speakers_of(db_session, meeting))
+    assert await _speakers.auto_match(db_session, meeting, world.user("author")) == 0
+    await db_session.commit()
+    assert _state(await _speakers_of(db_session, meeting)) == before
+
+
+async def test_an_automatic_match_is_not_redone_when_a_namesake_joins(db_session: AsyncSession, world: World) -> None:
+    await _name(db_session, world, "participant", "Alex Kim")
+    meeting = await _meeting(db_session, world, "participant")
+    await _import(db_session, world, meeting, ["Alex Kim"])
+    before = _state(await _speakers_of(db_session, meeting))
+    await _name(db_session, world, "member", "Alex Kim")
+    await _meetings.replace_participants(
+        db_session,
+        meeting,
+        [ParticipantIn(user_id=world.user("participant").id), ParticipantIn(user_id=world.user("member").id)],
+        world.user("author"),
+    )
+    await db_session.commit()
+    await _import(db_session, world, meeting, ["Alex Kim"], mode="append")
+    assert _state(await _speakers_of(db_session, meeting)) == before
+
+
+async def test_the_series_memory_is_checked_like_the_other_steps(db_session: AsyncSession, world: World) -> None:
+    """A remembered service account, an unknown user or another project's guest is not taken."""
+    foreign = ExternalParticipant(project_id=world.other.id, name="Elsewhere Person", origin="person")
+    db_session.add(foreign)
+    await db_session.commit()
+    remembered: dict[str, PersonKey] = {
+        "One": ("user", world.user("agent").id),
+        "Two": ("user", 987654321),
+        "Three": ("external", foreign.id),
+        "Four": ("user", world.user("member").id),
+    }
+
+    async def memory(_db: AsyncSession, _meeting: Meeting, speakers: Sequence[MeetingSpeaker]) -> dict[int, PersonKey]:
+        return {s.id: remembered[s.label] for s in speakers}
+
+    speaker_service.register_series_memory(memory)
+    try:
+        meeting = await _meeting(db_session, world)
+        await _import(db_session, world, meeting, list(remembered))
+    finally:
+        speaker_service.unregister_series_memory(memory)
+    speakers = await _speakers_of(db_session, meeting)
+    assert [_key(speakers[label]) for label in ("One", "Two", "Three")] == [None, None, None]
+    assert _key(speakers["Four"]) == ("user", world.user("member").id) and speakers["Four"].mapped_by == "series"
+
+
+async def test_a_guest_the_restricted_meeting_still_names_is_kept(db_session: AsyncSession, world: World) -> None:
+    restricted = await _meeting(db_session, world, "participant", visibility="participants")
+    await _import(db_session, world, restricted, ["SPEAKER_01", "SPEAKER_02", "SPEAKER_03"])
+    await _map(db_session, world, restricted, "SPEAKER_01", external_name="Kanya Srisuk")
+    await _map(db_session, world, restricted, "SPEAKER_02", external_name="Kanya Srisuk")
+    await _map(db_session, world, restricted, "SPEAKER_03", external_name="Somchai Jaidee")
+    speakers = await _speakers_of(db_session, restricted)
+    kanya = speakers["SPEAKER_01"].external_participant_id
+    somchai = speakers["SPEAKER_03"].external_participant_id
+    assert kanya is not None and kanya == speakers["SPEAKER_02"].external_participant_id
+
+    # Another speaker still maps to Kanya: kept.
+    await _map(db_session, world, restricted, "SPEAKER_01")
+    assert await db_session.get(ExternalParticipant, kanya, populate_existing=True) is not None
+    # Remapped from Kanya to Somchai: Kanya is named nowhere any more and goes, Somchai stays.
+    await _map(db_session, world, restricted, "SPEAKER_02", external_participant_id=somchai)
+    assert await db_session.get(ExternalParticipant, kanya, populate_existing=True) is None
+    assert await db_session.get(ExternalParticipant, somchai, populate_existing=True) is not None
+
+    # A guest who is a participant of the meeting stays when the speaker is unmapped.
+    await _meetings.replace_participants(
+        db_session,
+        restricted,
+        [ParticipantIn(user_id=world.user("participant").id), ParticipantIn(external_participant_id=somchai)],
+        world.user("author"),
+    )
+    await db_session.commit()
+    await _map(db_session, world, restricted, "SPEAKER_02")
+    await _map(db_session, world, restricted, "SPEAKER_03")
+    assert await db_session.get(ExternalParticipant, somchai, populate_existing=True) is not None
+
+
+async def test_a_guest_mapped_as_a_speaker_cannot_be_deleted(db_session: AsyncSession, world: World) -> None:
+    from specivo.core.exceptions import AppError
+    from specivo.services.external_participant_service import ExternalParticipantService
+
+    meeting = await _meeting(db_session, world)
+    await _import(db_session, world, meeting, ["SPEAKER_01"])
+    await _map(db_session, world, meeting, "SPEAKER_01", external_name="Kanya Srisuk")
+    guest_id = (await _speakers_of(db_session, meeting))["SPEAKER_01"].external_participant_id
+    guest = await db_session.get(ExternalParticipant, guest_id)
+    assert guest is not None
+    with pytest.raises(AppError) as refused:
+        await ExternalParticipantService().delete(db_session, guest)
+    assert refused.value.code == "external_participant_in_use"

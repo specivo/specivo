@@ -52,7 +52,8 @@ Import
     are stored (a replace resets them, an append adds to them), one
     ``passage_revisions`` row of action ``import`` records who imported, and
     on whose behalf, and an audit event ``meeting_transcript_imported`` is
-    written (number, mode, counts and ``force``; never text or labels).
+    written (number, mode, counts, ``force`` and how many labels were matched
+    automatically; never text or labels).
 
 An agent acting for a person (a service account whose key works for
 someone) may preview and import only when that person may manage meetings in
@@ -122,6 +123,7 @@ LinkCheck = Callable[[AsyncSession, int], Awaitable[bool]]
 _link_checks: list[LinkCheck] = []
 
 _audit = SecurityAuditService()
+_speakers = SpeakerService()
 
 
 def register_link_check(check: LinkCheck) -> None:
@@ -307,10 +309,10 @@ class TranscriptService:
             replaced = await self._clear(session, meeting, upload)
             await self._check_room(session, meeting, upload, len(result.passages))
             first_number = await self._store(session, meeting, result, upload)
-            await SpeakerService().auto_match(session, meeting, actor)
+            auto_mapped = await _speakers.auto_match(session, meeting, actor)
             await self._record(session, meeting, actor, result, upload, replaced, first_number)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
-        await self._log(session, meeting, actor, result, upload, replaced)
+        await self._log(session, meeting, actor, result, upload, replaced, auto_mapped)
         await domain_events.transcript_imported(session, meeting, actor)
         return TranscriptImportOut(
             mode=upload.mode,
@@ -454,8 +456,13 @@ class TranscriptService:
         result: ParseResult,
         upload: TranscriptUpload,
         replaced: int,
+        auto_mapped: int,
     ) -> None:
-        details: dict[str, Any] = {"number": meeting.number, **_import_details(result, upload, replaced)}
+        details: dict[str, Any] = {
+            "number": meeting.number,
+            **_import_details(result, upload, replaced),
+            "auto_mapped": auto_mapped,
+        }
         details.update(principal_details(actor))
         await _audit.log_event(
             session,
