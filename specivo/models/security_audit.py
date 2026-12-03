@@ -24,10 +24,11 @@ class SecurityAuditLog(Base):
 
     __table_args__ = (
         # The fewest indexes the read paths need: this is the hottest write
-        # table. Event type and user are led by the composites below. A read of
-        # a stretch of time with no other filter (the audit throttle sweep, the
-        # admin list filtered by date) skip-scans the event type composite
-        # (PostgreSQL 18+), so there is no index on created_at alone.
+        # table. Event type and user are led by the composites below.
+        # BRIN for reads of a stretch of time with no other filter (the audit
+        # throttle sweep, the admin list filtered by date): PostgreSQL before 18
+        # cannot skip-scan the event type composite for them.
+        Index("idx_security_audit_created_at_brin", "created_at", postgresql_using="brin"),
         Index("ix_security_audit_project_id", "project_id"),
         Index("ix_security_audit_resource", "resource_type", "resource_id"),
         # Composite indexes for admin listing: WHERE event_type = X ORDER BY created_at DESC

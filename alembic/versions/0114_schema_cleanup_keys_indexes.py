@@ -19,7 +19,8 @@ activity, so their ids become ``BIGINT`` now, while widening is cheap:
   ``attachments.container_id`` (a comment's files) and
   ``import_id_map.target_id`` (an imported comment).
 
-Their sequences become ``BIGINT`` too. Values do not change. Each table is
+``relation_history_fix_0107`` is skipped where it was dropped by hand (the
+0107 downgrade allows that). Their sequences become ``BIGINT`` too. Values do not change. Each table is
 rewritten once (all its columns in one ``ALTER TABLE``) under an
 ``ACCESS EXCLUSIVE`` lock; foreign keys and indexes are rebuilt by PostgreSQL.
 ``search_sources.id`` stays ``INTEGER`` (one row per issue, page or comment
@@ -30,11 +31,11 @@ columns and the same predicate serves every lookup they served (named in
 :data:`_DROPPED` next to each): exact duplicates, and indexes whose columns
 lead a longer index. On the partitioned audit log the
 drop on the parent drops the index of every partition; months attached later
-copy the parent's indexes. The audit log's BRIN index on ``created_at`` goes
-too: a read of a stretch of time with no other filter (the audit throttle
-sweep, the admin list filtered by date) skip-scans
-``ix_security_audit_event_type_created`` (PostgreSQL 18+), and the monthly
-partitions already bound it.
+copy the parent's indexes. The audit log keeps its BRIN index on
+``created_at``: reads of a stretch of time with no other filter (the audit
+throttle sweep, the admin list filtered by date) need it on PostgreSQL before
+18, which cannot skip-scan ``ix_security_audit_event_type_created``, and it
+costs next to nothing on append-only rows.
 
 Added (:data:`_ADDED`): an index for each foreign key that had none, so that
 deleting the referenced row does not scan the table. Partial
@@ -196,10 +197,6 @@ _DROPPED: dict[str, tuple[str, str]] = {
         "CREATE INDEX ix_security_audit_user_id ON security_audit_logs (user_id)",
         "ix_security_audit_user_id_created",
     ),
-    "idx_security_audit_created_at_brin": (
-        "CREATE INDEX idx_security_audit_created_at_brin ON security_audit_logs USING brin (created_at)",
-        "ix_security_audit_event_type_created",
-    ),
 }
 
 #: Index name -> definition, for the foreign keys that had no index.
@@ -253,8 +250,18 @@ _ADDED: dict[str, str] = {
 }
 
 
+#: A table that may have been dropped by hand: 0107's record of the rows it changed.
+_OPTIONAL = frozenset({"relation_history_fix_0107"})
+
+
+def _present(table: str) -> bool:
+    return table not in _OPTIONAL or op.get_bind().scalar(text("SELECT to_regclass(:t)"), {"t": table}) is not None
+
+
 def _alter_types(kind: str) -> None:
     for table, columns in _WIDENED:
+        if not _present(table):
+            continue
         changes = ", ".join(f"ALTER COLUMN {column} TYPE {kind}" for column in columns)
         op.execute(f"ALTER TABLE {table} {changes}")
     for sequence in _SEQUENCES:
@@ -265,6 +272,8 @@ def _refuse_overflow() -> None:
     """Stop the downgrade, naming the column or sequence, when a value no longer fits in INTEGER."""
     bind = op.get_bind()
     for table, columns in _WIDENED:
+        if not _present(table):
+            continue
         for column in columns:
             query = f"SELECT max({column}) FROM {table} WHERE {column} > {_INT4_MAX}"  # noqa: S608 - fixed names
             over = bind.execute(text(query)).scalar()

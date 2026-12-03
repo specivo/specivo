@@ -4,7 +4,10 @@ On a database holding journals, details, reactions, search chunks and
 embeddings (committed, so Alembic's own connection sees them): the upgrade
 widens the columns and sequences and swaps the indexes, the downgrade puts back
 ``integer`` and the old indexes, and a second upgrade gives the 0114 shape
-again, with every row and id kept throughout.
+again, with every row and id kept throughout. The checks compare definitions:
+every index definition and column type after the round trip equals the one
+before it, and at 0113 the schema guard's redundancy check finds exactly the
+indexes the migration drops (each with the cover the migration names present).
 
 The downgrade refuses, naming the column or the sequence, when an id has gone
 past the INTEGER range, and changes nothing.
@@ -16,18 +19,35 @@ and the seeded rows are always deleted, even when an assertion fails half-way.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from tests.integration.schema_guards import load_indexes, redundant_indexes
+
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_migration() -> ModuleType:
+    path = _REPO_ROOT / "alembic" / "versions" / "0114_schema_cleanup_keys_indexes.py"
+    spec = importlib.util.spec_from_file_location("migration_0114", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+#: The migration's own lists of dropped and added indexes.
+_MIGRATION = _load_migration()
 _INT4_MAX = 2**31 - 1
 
 _WIDENED = {
@@ -47,9 +67,6 @@ _WIDENED = {
     ("import_id_map", "target_id"),
 }
 _SEQUENCES = ("journals_id_seq", "journal_details_id_seq", "search_chunks_id_seq")
-# A sample of each kind of change; the migration's own lists hold them all.
-_DROPPED = ("idx_issue_display_key", "ix_journals_issue_id", "ix_security_audit_user_id", "ix_wf_transitions_lookup")
-_ADDED = ("ix_credential_audit_logs_credential_id", "ix_workflow_transitions_role_id", "ix_wiki_pages_deleted_by_id")
 
 
 def _alembic(*args: str) -> subprocess.CompletedProcess[str]:
@@ -93,8 +110,9 @@ UPDATE projects SET path = id::text WHERE key = 'MCXIV';
 INSERT INTO journals (issue_id, project_id, user_id, sequence, notes)
 SELECT i.id, i.project_id, i.author_id, g, 'M114 note ' || g FROM issues i, generate_series(1, 20) g
  WHERE i.project_key = 'MCXIV';
-UPDATE journals SET reply_to_id = id - 1
- WHERE project_id = (SELECT id FROM projects WHERE key = 'MCXIV') AND sequence > 1;
+UPDATE journals j SET reply_to_id = prev.id FROM journals prev
+ WHERE prev.issue_id = j.issue_id AND prev.sequence = j.sequence - 1
+   AND j.project_id = (SELECT id FROM projects WHERE key = 'MCXIV');
 INSERT INTO journal_details (journal_id, property, prop_key, old_value, new_value)
 SELECT j.id, 'attr', 'subject', 'a', 'b' FROM journals j JOIN projects p ON p.id = j.project_id WHERE p.key = 'MCXIV';
 INSERT INTO reactions (journal_id, user_id, emoji)
@@ -140,43 +158,75 @@ async def _run_script(script: str) -> None:
             await _execute(statement)
 
 
-async def _types() -> set[str]:
+async def _types() -> dict[tuple[str, str], str]:
     rows = await _execute(
         "SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public'"
     )
-    return {str(kind) for table, column, kind in rows if (table, column) in _WIDENED}
+    return {(str(table), str(column)): str(kind) for table, column, kind in rows if (table, column) in _WIDENED}
 
 
-async def _sequence_types() -> set[str]:
+async def _sequence_types() -> dict[str, str]:
     rows = await _execute(
-        "SELECT data_type::text FROM pg_sequences WHERE sequencename = ANY(:names)", names=list(_SEQUENCES)
+        "SELECT sequencename, data_type::text FROM pg_sequences WHERE sequencename = ANY(:names)",
+        names=list(_SEQUENCES),
     )
-    return {str(kind) for (kind,) in rows}
+    return {str(name): str(kind) for name, kind in rows}
 
 
-async def _indexes(names: tuple[str, ...]) -> set[str]:
+async def _schema() -> tuple[dict, dict]:
+    """Every index definition (partitions included) and every column type of the model schemas."""
+    indexes = await _execute(
+        "SELECT schemaname, indexname, indexdef FROM pg_indexes WHERE schemaname IN ('public', 'conv')"
+    )
+    columns = await _execute(
+        "SELECT table_schema, table_name, column_name, data_type FROM information_schema.columns "
+        "WHERE table_schema IN ('public', 'conv')"
+    )
+    return (
+        {(schema, name): definition for schema, name, definition in indexes},
+        {(schema, table, column): kind for schema, table, column, kind in columns},
+    )
+
+
+async def _redundant_index_names() -> set[str]:
+    """The indexes the schema guard calls redundant, compared by definition."""
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    try:
+        async with engine.connect() as conn:
+            found = redundant_indexes(await load_indexes(conn))
+    finally:
+        await engine.dispose()
+    return {entry.split(": ", 1)[1].split(" (")[0] for entry in found}
+
+
+async def _index_names(names) -> set[str]:
     rows = await _execute("SELECT indexname FROM pg_indexes WHERE indexname = ANY(:names)", names=list(names))
     return {str(name) for (name,) in rows}
 
 
 async def _assert_at_0114() -> None:
-    assert await _types() == {"bigint"}
-    assert await _sequence_types() == {"bigint"}
-    assert await _indexes(_DROPPED) == set()
-    assert await _indexes(_ADDED) == set(_ADDED)
+    assert await _types() == dict.fromkeys(_WIDENED, "bigint")
+    assert await _sequence_types() == dict.fromkeys(_SEQUENCES, "bigint")
+    assert await _index_names(_MIGRATION._DROPPED) == set()
+    assert await _index_names(_MIGRATION._ADDED) == set(_MIGRATION._ADDED)
+    # Each dropped index names the index that covers it, and that one is there.
+    covers = {cover for _definition, cover in _MIGRATION._DROPPED.values()}
+    assert await _index_names(covers) == covers
+    assert await _redundant_index_names() == set()
     # The partitions follow the parent: none keeps an index on event_type or user_id alone.
     leftovers = await _execute(
         "SELECT indexname FROM pg_indexes WHERE tablename LIKE 'security_audit_logs%' "
-        "AND (indexdef LIKE '%(event_type)' OR indexdef LIKE '%(user_id)' OR indexdef LIKE '%brin%')"
+        "AND (indexdef LIKE '%(event_type)' OR indexdef LIKE '%(user_id)')"
     )
     assert leftovers == []
 
 
 async def _assert_at_0113() -> None:
-    assert await _types() == {"integer"}
-    assert await _sequence_types() == {"integer"}
-    assert await _indexes(_DROPPED) == set(_DROPPED)
-    assert await _indexes(_ADDED) == set()
+    assert await _types() == dict.fromkeys(_WIDENED, "integer")
+    assert await _sequence_types() == dict.fromkeys(_SEQUENCES, "integer")
+    assert await _index_names(_MIGRATION._ADDED) == set()
+    # The dropped indexes are back, and they are exactly the ones the guard calls redundant.
+    assert await _redundant_index_names() == set(_MIGRATION._DROPPED)
 
 
 async def test_upgrade_downgrade_upgrade_keeps_the_data() -> None:
@@ -184,6 +234,7 @@ async def test_upgrade_downgrade_upgrade_keeps_the_data() -> None:
         await _run_script(_SEED)
         before = await _execute(_FINGERPRINT)
         assert before[0][0].startswith("100:")
+        schema = await _schema()
         await _assert_at_0114()
 
         _alembic_ok("downgrade", "0113")
@@ -193,9 +244,13 @@ async def test_upgrade_downgrade_upgrade_keeps_the_data() -> None:
         _alembic_ok("upgrade", "0114")
         await _assert_at_0114()
         assert await _execute(_FINGERPRINT) == before
+        # Every index and column type is as it was, the audit log partitions included.
+        assert await _schema() == schema
     finally:
-        _alembic_ok("upgrade", "head")
-        await _run_script(_CLEANUP)
+        try:
+            _alembic_ok("upgrade", "head")
+        finally:
+            await _run_script(_CLEANUP)
 
 
 async def test_downgrade_refuses_an_id_past_integer() -> None:
@@ -213,8 +268,10 @@ async def test_downgrade_refuses_an_id_past_integer() -> None:
         # Nothing changed: still the 0114 shape.
         await _assert_at_0114()
     finally:
-        _alembic_ok("upgrade", "head")
-        await _run_script(_CLEANUP)
+        try:
+            _alembic_ok("upgrade", "head")
+        finally:
+            await _run_script(_CLEANUP)
 
 
 async def test_downgrade_refuses_a_sequence_past_integer() -> None:

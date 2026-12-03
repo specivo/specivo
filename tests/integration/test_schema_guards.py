@@ -10,7 +10,7 @@ A failure on the real schema means a new index another one already covers
 (drop it, or add it with a comment saying which query needs its smaller size
 and list it in ``_REDUNDANT_ALLOWED``), or a new foreign key with no index
 (add one, partial ``WHERE col IS NOT NULL`` when the column is mostly null, or
-list the table in ``_BARE_FK_ALLOWED`` when it is a small lookup table).
+list it in ``_BARE_FK_ALLOWED`` when its table is a small lookup table).
 """
 
 from __future__ import annotations
@@ -26,12 +26,20 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 #: Indexes a query needs despite a longer index led by the same columns: "schema.table: name" -> why.
 _REDUNDANT_ALLOWED: dict[str, str] = {}
 
-#: Tables whose foreign keys need no index of their own: small lookup and configuration tables.
+_PATTERN = "a few recurring patterns per project"
+#: Foreign keys that need no index of their own: those of small lookup and configuration tables.
 _BARE_FK_ALLOWED: dict[str, str] = {
-    "public.trackers": "a lookup table of a few rows (default_status_id)",
-    "public.issue_categories": "a few categories per project (assigned_to_id)",
-    "public.recurring_patterns": "a few patterns per project; the template columns point at lookups",
-    "public.project_embedding_configs": "one row per project and model (model_id)",
+    "public.trackers.(default_status_id)": "a lookup table of a few rows",
+    "public.issue_categories.(assigned_to_id)": "a few categories per project",
+    "public.project_embedding_configs.(model_id)": "one row per project and model",
+    "public.recurring_patterns.(author_id)": _PATTERN,
+    "public.recurring_patterns.(template_assigned_to_id)": _PATTERN,
+    "public.recurring_patterns.(template_category_id)": _PATTERN,
+    "public.recurring_patterns.(template_fixed_version_id)": _PATTERN,
+    "public.recurring_patterns.(template_priority_id)": _PATTERN,
+    "public.recurring_patterns.(template_sprint_id)": _PATTERN,
+    "public.recurring_patterns.(template_status_id)": _PATTERN,
+    "public.recurring_patterns.(template_tracker_id)": _PATTERN,
 }
 
 
@@ -74,6 +82,8 @@ def _scratch_tables() -> MetaData:
         # A unique index whose column leads another: it enforces something, so it stays.
         UniqueConstraint("kind", name="guard_scratch_child_kind_key"),
         Index("guard_scratch_child_kind_note", "kind", "note"),
+        # The same columns with NULLS NOT DISTINCT enforce another rule: not a duplicate.
+        Index("guard_scratch_child_kind_nnd", "kind", unique=True, postgresql_nulls_not_distinct=True),
     )
     Table(
         "guard_scratch_bare",
@@ -92,6 +102,9 @@ def _scratch_tables() -> MetaData:
         Column("other_id", ForeignKey("guard_scratch_parent.id")),
         Column("flag", Integer),
         Index("guard_scratch_bare_other", "other_id", postgresql_where=text("flag = 1")),
+        # An INCLUDE column is not a key column: it leads nothing.
+        Column("included_id", ForeignKey("guard_scratch_parent.id")),
+        Index("guard_scratch_bare_flag_incl", "flag", postgresql_include=["included_id"]),
     )
     return metadata
 
@@ -118,10 +131,16 @@ async def test_the_foreign_key_check_finds_the_bare_keys_of_a_scratch_model(db_s
     indexes, keys = await load_indexes(conn), await load_foreign_keys(conn)
     found = [entry for entry in bare_foreign_keys(indexes, keys, _BARE_FK_ALLOWED) if "guard_scratch" in entry]
     assert [entry.split(" [")[0] for entry in found] == [
+        "public.guard_scratch_bare.(included_id)",
         "public.guard_scratch_bare.(other_id)",
         "public.guard_scratch_bare.(parent_id)",
         "public.guard_scratch_bare.(second_id)",
     ]
-    # An allow-listed table is skipped.
-    allowed = {**_BARE_FK_ALLOWED, "public.guard_scratch_bare": "scratch"}
-    assert [entry for entry in bare_foreign_keys(indexes, keys, allowed) if "guard_scratch" in entry] == []
+    # An allow-listed key is skipped, and only that one.
+    allowed = {**_BARE_FK_ALLOWED, "public.guard_scratch_bare.(parent_id)": "scratch"}
+    found = [entry for entry in bare_foreign_keys(indexes, keys, allowed) if "guard_scratch" in entry]
+    assert [entry.split(" [")[0] for entry in found] == [
+        "public.guard_scratch_bare.(included_id)",
+        "public.guard_scratch_bare.(other_id)",
+        "public.guard_scratch_bare.(second_id)",
+    ]

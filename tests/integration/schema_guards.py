@@ -36,6 +36,10 @@ _INDEXES_SQL = text(
            i.relname AS index_name,
            am.amname AS method,
            x.indisunique AS is_unique,
+           EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid) AS backs_constraint,
+           x.indnullsnotdistinct AS nulls_not_distinct,
+           x.indimmediate AS immediate,
+           i.reloptions::text[] AS reloptions,
            x.indnkeyatts AS key_count,
            x.indkey::int2[] AS columns,
            x.indclass::oid[] AS opclasses,
@@ -48,7 +52,7 @@ _INDEXES_SQL = text(
       JOIN pg_class t ON t.oid = x.indrelid
       JOIN pg_namespace n ON n.oid = t.relnamespace
       JOIN pg_am am ON am.oid = i.relam
-     WHERE n.nspname = ANY(:schemas) AND NOT t.relispartition
+     WHERE n.nspname = ANY(:schemas) AND NOT t.relispartition AND x.indisvalid AND x.indislive
     """
 )
 
@@ -77,6 +81,10 @@ class IndexDef:
     name: str
     method: str
     unique: bool
+    backs_constraint: bool
+    nulls_not_distinct: bool
+    immediate: bool
+    reloptions: tuple[str, ...]
     key_count: int
     columns: tuple[int, ...]
     opclasses: tuple[int, ...]
@@ -87,10 +95,13 @@ class IndexDef:
 
     @property
     def definition(self) -> tuple[object, ...]:
-        """Everything that makes two indexes serve the same lookups, except uniqueness and name."""
+        """Everything that makes two indexes the same, except uniqueness and name."""
         return (
             self.table,
             self.method,
+            self.nulls_not_distinct,
+            self.immediate,
+            self.reloptions,
             self.columns,
             self.opclasses,
             self.collations,
@@ -126,6 +137,10 @@ async def load_indexes(conn: AsyncConnection, schemas: Iterable[str] = SCHEMAS) 
             name=row["index_name"],
             method=row["method"],
             unique=row["is_unique"],
+            backs_constraint=row["backs_constraint"],
+            nulls_not_distinct=row["nulls_not_distinct"],
+            immediate=row["immediate"],
+            reloptions=tuple(row["reloptions"] or ()),
             key_count=row["key_count"],
             columns=tuple(row["columns"]),
             opclasses=tuple(row["opclasses"]),
@@ -174,7 +189,8 @@ def redundant_indexes(indexes: list[IndexDef]) -> list[str]:
     """``"table: index (same as / led by other)"`` for every index another one makes redundant."""
     found: list[str] = []
     by_definition: dict[tuple[object, ...], IndexDef] = {}
-    for index in sorted(indexes, key=lambda i: (not i.unique, i.name)):
+    # Of two with the same definition, the one a constraint stands on (else a unique one) is kept.
+    for index in sorted(indexes, key=lambda i: (not i.backs_constraint, not i.unique, i.name)):
         first = by_definition.setdefault(index.definition, index)
         if first is not index:
             found.append(f"{index.table}: {index.name} (same definition as {first.name})")
@@ -189,7 +205,8 @@ def redundant_indexes(indexes: list[IndexDef]) -> list[str]:
 
 
 def _leading(index: IndexDef, columns: frozenset[int]) -> bool:
-    return frozenset(index.columns[: len(columns)]) == columns
+    """Whether *columns* are the first key columns of *index* (INCLUDE columns do not count)."""
+    return len(columns) <= index.key_count and frozenset(index.columns[: len(columns)]) == columns
 
 
 def _serves(index: IndexDef, fk: ForeignKey) -> bool:
@@ -209,14 +226,13 @@ def bare_foreign_keys(
 ) -> list[str]:
     """``"table.(columns) [constraint]"`` for every foreign key no index is led by.
 
-    *allowed* maps a table name (``schema.table``) to the reason its foreign
-    keys need no index.
+    *allowed* maps a foreign key as ``schema.table.(columns)`` to the reason
+    it needs no index.
     """
     allowed = allowed or {}
     found: list[str] = []
     for fk in foreign_keys:
-        if fk.table in allowed:
-            continue
-        if not any(_serves(index, fk) for index in indexes):
-            found.append(f"{fk.table}.({', '.join(fk.column_names)}) [{fk.name}]")
+        name = f"{fk.table}.({', '.join(fk.column_names)})"
+        if name not in allowed and not any(_serves(index, fk) for index in indexes):
+            found.append(f"{name} [{fk.name}]")
     return sorted(found)

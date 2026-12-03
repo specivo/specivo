@@ -8,7 +8,8 @@ indexes are.
 
 - The hot read paths (``EXPLAIN``): the journals of an issue, the issues of a
   project, the chunks of a source, and the audit log by user and by event type
-  in a date range. Each must use an index of the table, never a sequential scan.
+  in a date range, and a short stretch of the log. Each must use an index of
+  the table, never a sequential scan.
 - Parent deletes: deleting a credential, a status, a role or a time entry
   activity runs the foreign key's lookup on the child table.
   ``pg_stat_xact_user_tables`` counts the scans of the test's own transaction,
@@ -29,7 +30,9 @@ from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFacto
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+# ANALYZE holds a lock on the hot tables until the test's rollback and writes the
+# row estimates in place (the rollback keeps them): not alongside other workers.
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
 _SEQ_SCAN = "Seq Scan"
 _INDEX_NODES = frozenset({"Index Scan", "Index Only Scan", "Bitmap Index Scan"})
@@ -77,8 +80,8 @@ async def _indexes_used(db: AsyncSession, sql: str, table: str) -> set[str]:
 
 
 @pytest_asyncio.fixture
-async def seeded(db_session: AsyncSession) -> SimpleNamespace:
-    """Forty projects of 100 issues with eight journals each, sources and chunks, and a busy audit log."""
+async def issue_world(db_session: AsyncSession) -> SimpleNamespace:
+    """Forty projects of 100 issues with eight journals each."""
     status = StatusFactory.build(name="IQP New", position=1, category="backlog")
     db_session.add(status)
     await db_session.flush()
@@ -106,92 +109,101 @@ async def seeded(db_session: AsyncSession) -> SimpleNamespace:
         ),
         ids,
     )
+    await _analyze(db_session, "issues", "journals")
+    issue_id = await db_session.scalar(text("SELECT max(id) FROM issues WHERE project_key = 'IQPX7'"))
+    return SimpleNamespace(project=projects[7], issue_id=issue_id)
+
+
+async def test_the_journals_and_issues_of_a_project_use_the_covering_indexes(db_session, issue_world) -> None:
+    world = issue_world
+    sql = f"SELECT * FROM journals WHERE issue_id = {world.issue_id} ORDER BY sequence"
+    assert "uq_journals_issue_sequence" in await _indexes_used(db_session, sql, "journals")
+    sql = f"SELECT * FROM journals WHERE project_id = {world.project.id} ORDER BY created_at DESC LIMIT 50"
+    assert "idx_journals_project_created" in await _indexes_used(db_session, sql, "journals")
+    sql = f"SELECT id FROM issues WHERE project_id = {world.project.id}"
+    assert "ix_issues_project_created" in await _indexes_used(db_session, sql, "issues")
+    sql = f"SELECT id FROM issues WHERE project_key = '{world.project.key}' AND sequence_number = 42"
+    assert "uq_issue_display_key" in await _indexes_used(db_session, sql, "issues")
+
+
+async def test_the_chunks_of_a_source_use_the_unique_keys(db_session) -> None:
+    project = ProjectFactory.build(key="IQPCH", name="IQP chunks")
+    db_session.add(project)
+    await db_session.flush()
     await db_session.execute(
         text(
             "INSERT INTO search_sources (source_type, entity_id, project_id) "
-            "SELECT 'iqp', j.id, j.project_id FROM journals j JOIN issues i ON i.id = j.issue_id "
-            "WHERE i.project_key LIKE 'IQPX%'"
-        )
+            "SELECT 'iqp', g, :project FROM generate_series(1, 20000) g"
+        ),
+        {"project": project.id},
     )
     await db_session.execute(
         text(
             "INSERT INTO search_chunks (source_id, chunk_index, content) "
-            "SELECT s.id, g, 'IQP chunk ' || g FROM search_sources s, generate_series(0, 2) g "
-            "WHERE s.source_type = 'iqp'"
+            "SELECT s.id, g, 'IQP chunk' FROM search_sources s, generate_series(0, 2) g WHERE s.source_type = 'iqp'"
         )
     )
-    await db_session.execute(
-        text(
-            "INSERT INTO security_audit_logs (event_type, user_id, created_at, details) "
-            "SELECT 'iqp_event_' || (g % 120), :user + (g % 300), now() - make_interval(secs => g * 13), '{}' "
-            "FROM generate_series(1, 30000) g"
-        ),
-        ids,
-    )
-    await _analyze(db_session, "issues", "journals", "search_sources", "search_chunks", "security_audit_logs")
-    issue_id = await db_session.scalar(text("SELECT max(id) FROM issues WHERE project_key = 'IQPX7'"))
+    await _analyze(db_session, "search_sources", "search_chunks")
     source_id = await db_session.scalar(text("SELECT max(id) FROM search_sources WHERE source_type = 'iqp'"))
-    return SimpleNamespace(project=projects[7], issue_id=issue_id, source_id=source_id, user_id=user.id)
 
-
-async def test_the_journals_of_an_issue_use_the_issue_sequence_key(db_session, seeded) -> None:
-    used = await _indexes_used(
-        db_session, f"SELECT * FROM journals WHERE issue_id = {seeded.issue_id} ORDER BY sequence", "journals"
-    )
-    assert "uq_journals_issue_sequence" in used
-
-
-async def test_the_journals_of_a_project_use_the_project_feed_index(db_session, seeded) -> None:
-    sql = f"SELECT * FROM journals WHERE project_id = {seeded.project.id} ORDER BY created_at DESC LIMIT 50"
-    assert "idx_journals_project_created" in await _indexes_used(db_session, sql, "journals")
-
-
-async def test_the_issues_of_a_project_use_the_project_created_index(db_session, seeded) -> None:
-    sql = f"SELECT id FROM issues WHERE project_id = {seeded.project.id}"
-    assert "ix_issues_project_created" in await _indexes_used(db_session, sql, "issues")
-
-
-async def test_an_issue_by_display_key_uses_the_unique_key(db_session, seeded) -> None:
-    sql = f"SELECT id FROM issues WHERE project_key = '{seeded.project.key}' AND sequence_number = 42"
-    assert "uq_issue_display_key" in await _indexes_used(db_session, sql, "issues")
-
-
-async def test_the_chunks_of_a_source_use_the_source_chunk_key(db_session, seeded) -> None:
-    sql = f"SELECT * FROM search_chunks WHERE source_id = {seeded.source_id} ORDER BY chunk_index"
+    sql = f"SELECT * FROM search_chunks WHERE source_id = {source_id} ORDER BY chunk_index"
     assert "uq_search_chunk" in await _indexes_used(db_session, sql, "search_chunks")
-
-
-async def test_a_source_by_type_and_entity_uses_the_unique_key(db_session, seeded) -> None:
     sql = "SELECT id FROM search_sources WHERE source_type = 'iqp' AND entity_id = 12345"
     assert "uq_search_source" in await _indexes_used(db_session, sql, "search_sources")
 
 
-async def test_the_audit_log_of_a_user_in_a_date_range_uses_the_user_composite(db_session, seeded) -> None:
+@pytest_asyncio.fixture
+async def audit_world(db_session: AsyncSession) -> SimpleNamespace:
+    """60,000 audit rows of the last ten days, in time order as the log writes them.
+
+    About 200 event types, 300 users, and an agent session on a third of the
+    rows (a few hundred sessions), as on a busy instance: a test on a column
+    with a single value would let any index on it win.
+    """
+    user = UserFactory.build(login="iqp_auditor", status="active")
+    db_session.add(user)
+    await db_session.flush()
+    await db_session.execute(
+        text(
+            "INSERT INTO security_audit_logs (event_type, user_id, agent_session_id, created_at, details) "
+            "SELECT 'iqp_event_' || (g % 200), :user + (g % 300), CASE WHEN g % 3 = 0 THEN g % 400 END, "
+            "now() - make_interval(secs => (60000 - g) * 14), '{}' FROM generate_series(1, 60000) g"
+        ),
+        {"user": user.id},
+    )
+    await _analyze(db_session, "security_audit_logs")
+    return SimpleNamespace(user_id=user.id)
+
+
+async def test_the_audit_log_reads_use_their_indexes(db_session, audit_world) -> None:
+    window = "created_at >= now() - interval '2 days' AND created_at < now()"
     sql = (
-        f"SELECT * FROM security_audit_logs WHERE user_id = {seeded.user_id + 7} "
-        "AND created_at >= now() - interval '2 days' AND created_at < now() "
+        f"SELECT * FROM security_audit_logs WHERE user_id = {audit_world.user_id + 7} AND {window} "
         "ORDER BY created_at DESC, id DESC LIMIT 50"
     )
     assert "ix_security_audit_user_id_created" in await _indexes_used(db_session, sql, "security_audit_logs")
-
-
-async def test_the_audit_log_of_an_event_type_in_a_date_range_uses_the_event_composite(db_session, seeded) -> None:
     sql = (
-        "SELECT * FROM security_audit_logs WHERE event_type = 'iqp_event_7' "
-        "AND created_at >= now() - interval '2 days' AND created_at < now() "
+        f"SELECT * FROM security_audit_logs WHERE event_type = 'iqp_event_7' AND {window} "
         "ORDER BY created_at DESC, id DESC LIMIT 50"
     )
     assert "ix_security_audit_event_type_created" in await _indexes_used(db_session, sql, "security_audit_logs")
 
-
-async def test_a_stretch_of_the_audit_log_uses_an_index_without_the_brin(db_session, seeded) -> None:
-    """The throttle sweep's read: a few minutes of the log, filtered on details only."""
+    # The throttle sweep's read: a few minutes of the log, filtered on details only. It reads
+    # through the BRIN, or on PostgreSQL 18+ maybe a skip scan of a composite ending in created_at.
     sql = (
         "SELECT details ->> 'throttle_claim' FROM security_audit_logs "
         "WHERE created_at BETWEEN now() - interval '10 minutes' AND now() "
         "AND details ->> 'throttle_claim' IN ('a', 'b')"
     )
-    assert await _indexes_used(db_session, sql, "security_audit_logs")
+    used = await _indexes_used(db_session, sql, "security_audit_logs")
+    on_created_at = {
+        "idx_security_audit_created_at_brin",
+        "ix_security_audit_event_type_created",
+        "ix_security_audit_user_id_created",
+        "ix_security_audit_agent_session_created",
+    }
+    assert used, sql
+    assert used <= on_created_at, used
 
 
 # ---------------------------------------------------------------------------

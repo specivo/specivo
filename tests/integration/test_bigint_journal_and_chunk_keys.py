@@ -9,27 +9,32 @@
   sequences are set by hand (``setval`` is not transactional, so the module is
   ``serial`` and puts them back afterwards). The comment is added and read
   over REST, listed by the MCP tool, indexed for keyword and semantic search,
-  reacted to, and deleted with everything that points at it.
+  reacted to, given a file, and deleted with everything that points at it.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import BigInteger, func, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from specivo.mcp.tools.comments import _list_comments
 from specivo.models.attachment import Attachment
+from specivo.models.entity_link import EntityLink
 from specivo.models.import_id_map import ImportIdMapping
 from specivo.models.journal import Journal, JournalDetail
+from specivo.models.notification import Notification
 from specivo.models.reaction import Mention, Reaction
 from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.services import attachment_service
 from specivo.services.search_service import SearchService
 from specivo.tasks.embeddings import embed_search_sources
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -110,6 +115,8 @@ async def test_the_models_declare_the_keys_bigint() -> None:
         JournalDetail.__table__.c.journal_id,
         Reaction.__table__.c.journal_id,
         Mention.__table__.c.journal_id,
+        Notification.__table__.c.journal_id,
+        EntityLink.__table__.c.source_journal_id,
         SearchSource.__table__.c.entity_id,
         SearchChunk.__table__.c.id,
         ChunkEmbedding.__table__.c.chunk_id,
@@ -125,24 +132,34 @@ async def test_the_models_declare_the_keys_bigint() -> None:
 
 
 @pytest_asyncio.fixture
-async def high_sequences(db_session: AsyncSession) -> AsyncIterator[None]:
-    """The three sequences start past INTEGER for the test and are put back afterwards."""
+async def high_sequences() -> AsyncIterator[None]:
+    """The three sequences start past INTEGER for the test and are put back afterwards.
+
+    ``setval`` is not transactional, so it runs on a connection of its own, which
+    a failed test session cannot leave unusable: a sequence left past INTEGER
+    would make every later downgrade below 0114 refuse.
+    """
+    engine = create_async_engine(os.environ["DATABASE_URL"], isolation_level="AUTOCOMMIT")
     saved = {}
-    for name in _SEQUENCES:
-        row = (await db_session.execute(text(f"SELECT last_value, is_called FROM {name}"))).one()
-        saved[name] = (int(row[0]), bool(row[1]))
-        await db_session.execute(text("SELECT setval(:name, :value)"), {"name": name, "value": _HIGH})
     try:
+        async with engine.connect() as conn:
+            for name in _SEQUENCES:
+                row = (await conn.execute(text(f"SELECT last_value, is_called FROM {name}"))).one()
+                saved[name] = (int(row[0]), bool(row[1]))
+                await conn.execute(text("SELECT setval(:name, :value)"), {"name": name, "value": _HIGH})
         yield
     finally:
-        for name, (value, called) in saved.items():
-            await db_session.execute(
-                text("SELECT setval(:name, :value, :called)"), {"name": name, "value": value, "called": called}
-            )
+        async with engine.connect() as conn:
+            for name, (value, called) in saved.items():
+                await conn.execute(
+                    text("SELECT setval(:name, :value, :called)"), {"name": name, "value": value, "called": called}
+                )
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture
-async def world(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+async def world(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
+    monkeypatch.setattr(attachment_service, "_upload_dir", tmp_path)
     status = StatusFactory.build(name="BIG New", position=1, category="backlog")
     db_session.add(status)
     await db_session.flush()
@@ -177,9 +194,11 @@ async def test_a_comment_past_the_integer_range_lives_its_whole_life(
     assert resp.status_code == 201, resp.text
     key, issue_id = resp.json()["key"], resp.json()["id"]
 
-    # Created over REST, with an id past INTEGER.
+    # Created over REST with a file, with an id past INTEGER (the file's container id too).
     resp = await admin_client.post(
-        f"/api/v1/issues/{key}/journals/", json={"notes": "Sandpipers counted along the northern dune ridge."}
+        f"/api/v1/issues/{key}/journals/with-files/",
+        data={"notes": "Sandpipers counted along the northern dune ridge."},
+        files=[("files", ("count.txt", b"sandpipers: 42", "text/plain"))],
     )
     assert resp.status_code == 201, resp.text
     journal_id = resp.json()["id"]
@@ -201,7 +220,10 @@ async def test_a_comment_past_the_integer_range_lives_its_whole_life(
     resp = await admin_client.get(f"/api/v1/issues/{key}/journals/{journal_id}/")
     assert resp.status_code == 200, resp.text
     assert resp.json()["id"] == journal_id
-    resp = await admin_client.get(f"/api/v1/issues/{key}/live-state/", params={"since": journal_id})
+    assert [a["filename"] for a in resp.json()["attachments"]] == ["count.txt"]
+    resp = await admin_client.get(
+        f"/api/v1/issues/{key}/live-state/", params={"since": journal_id, "fields_since": journal_id}
+    )
     assert resp.status_code == 200, resp.text
 
     # Listed by the MCP tool.
