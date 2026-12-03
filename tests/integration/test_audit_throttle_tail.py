@@ -28,7 +28,7 @@ from specivo.core.database import get_db
 from specivo.core.middleware import AuditBatchMiddleware
 from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services import audit_throttle
+from specivo.services import audit_throttle, audit_throttle_sweep
 from specivo.services.audit_throttle import ADDRESSES_SUFFIX, COUNT_SUFFIX, DUE_KEY, KEY_PREFIX, ROW_SUFFIX
 from specivo.services.security_audit_service import AuditEvent, bind_audit_context, reset_audit_context
 from specivo.testing.conftest_base import only_own_audit_rows
@@ -62,6 +62,12 @@ def _event(key: str, ip: str | None = None) -> dict[str, Any]:
     }
 
 
+def _counted(details: dict) -> dict:
+    """*details* of a row that carries a count, without its time span and claim (checked to be there)."""
+    assert details["first_at"] <= details["last_at"]
+    return {k: v for k, v in details.items() if k not in ("first_at", "last_at", "throttle_claim")}
+
+
 async def _rows(db: AsyncSession, key: str) -> list[SecurityAuditLog]:
     stmt = only_own_audit_rows(
         select(SecurityAuditLog)
@@ -90,7 +96,7 @@ async def _repeat(key: str, ips: list[str | None]) -> None:
 
 async def _sweep_apart(engine: AsyncEngine) -> int:
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        return await audit_throttle.sweep(session)
+        return await audit_throttle_sweep.sweep(session)
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +117,7 @@ async def test_concurrent_sweeps_write_a_stopped_keys_count_exactly_once(
 
     for n, key in enumerate(keys):
         [row] = await _rows(db_session, key)
-        assert row.details == {
+        assert _counted(row.details) == {
             "reason": "on_behalf_of_not_permitted",
             "test_key": key,
             "suppressed": n + 2,
@@ -165,7 +171,7 @@ async def test_a_summary_row_that_fails_gives_its_count_back(
         return False
 
     with monkeypatch.context() as patched:
-        patched.setattr(audit_throttle, "_store", broken)
+        patched.setattr(audit_throttle_sweep, "_store", broken)
         assert await _sweep_apart(db_engine) == 0
 
     assert await _sweep_apart(db_engine) == 1
@@ -186,7 +192,7 @@ async def test_the_sweep_stops_at_the_first_row_the_database_refuses(
         attempts.append(row)
         return False
 
-    monkeypatch.setattr(audit_throttle, "_store", broken)
+    monkeypatch.setattr(audit_throttle_sweep, "_store", broken)
     assert await _sweep_apart(db_engine) == 0
     assert len(attempts) == 1
     redis = await get_redis()
@@ -205,7 +211,7 @@ async def test_keys_that_keep_going_do_not_hold_back_one_that_stopped(
     redis = await get_redis()
     now, _ = await redis.time()
     await redis.zadd(DUE_KEY, {busy: now - 2, stopped: now - 1})  # busy is met first, while its window is open
-    monkeypatch.setattr(audit_throttle, "SWEEP_LIMIT", 1)
+    monkeypatch.setattr(audit_throttle_sweep, "SWEEP_LIMIT", 1)
 
     assert await _sweep_apart(db_engine) == 0
     now, _ = await redis.time()
@@ -239,7 +245,8 @@ async def test_the_next_row_carries_the_distinct_addresses_capped(db_session: As
     assert admission is not None
     details = admission.row["details"]
     assert details["suppressed"] == 16
-    assert details["ips"] == sorted(addresses[: audit_throttle.MAX_ADDRESSES])
+    # The first addresses met, and the latest (addresses[2], already among them).
+    assert details["ips"] == sorted(addresses[: audit_throttle.MAX_ADDRESSES - 1])
     assert details["ips_omitted"] is True
     # The window's addresses are taken with its count: the next window starts with none.
     assert not await redis.exists(f"{KEY_PREFIX}{key}{ADDRESSES_SUFFIX}", f"{KEY_PREFIX}{key}{ROW_SUFFIX}")
@@ -249,9 +256,11 @@ async def test_the_omitted_marker_never_takes_an_address_slot() -> None:
     key = _key()
     addresses = [f"203.0.113.{n}" for n in range(1, 13)]
     # Given back in an order that puts the marker first, as a set read back from Valkey may.
-    await audit_throttle._give_back(key, "", 13, audit_throttle._template(_event(key)), ["+", *addresses])
+    await audit_throttle.give_back(
+        key, "", audit_throttle.Taken(13, ("+", *addresses)), audit_throttle._template(_event(key))
+    )
     members = await (await get_redis()).smembers(f"{KEY_PREFIX}{key}{ADDRESSES_SUFFIX}")
-    assert members == {"+", *addresses[: audit_throttle.MAX_ADDRESSES]}
+    assert members == {"+", *addresses[: audit_throttle.MAX_ADDRESSES - 1]}  # the latest is kept apart
 
 
 async def test_a_row_with_nothing_left_out_carries_no_addresses() -> None:
@@ -444,5 +453,5 @@ async def test_without_valkey_every_event_is_written_and_nothing_fails(
     assert all("suppressed" not in row.details for row in rows)
 
     assert await _sweep_apart(db_engine) == 0
-    admission = audit_throttle.Admission(key=key, row=_event(key), mark="m", suppressed=2)
+    admission = audit_throttle.Admission(key=key, row=_event(key), mark="m", taken=audit_throttle.Taken(2))
     await audit_throttle.restore(admission)  # logged, not raised

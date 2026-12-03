@@ -22,7 +22,7 @@ from specivo.core.database import get_db
 from specivo.core.middleware import AuditBatchMiddleware
 from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services import audit_throttle
+from specivo.services import audit_throttle, audit_throttle_sweep
 from specivo.services.audit_throttle import DUE_KEY, KEY_PREFIX, PER_ADDRESS_DUE_KEY
 from specivo.services.security_audit_service import (
     AuditEvent,
@@ -197,7 +197,7 @@ async def _close_window(key: str, due_key: str) -> None:
 
 async def _sweep(engine: AsyncEngine) -> int:
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        return await audit_throttle.sweep(session)
+        return await audit_throttle_sweep.sweep(session)
 
 
 async def test_the_sweeps_summary_row_is_tracked(db_engine: AsyncEngine, db_session: AsyncSession) -> None:

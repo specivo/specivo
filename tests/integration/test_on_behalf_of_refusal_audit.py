@@ -106,7 +106,9 @@ async def test_a_hundred_retries_in_a_minute_write_one_row_and_the_next_row_coun
     rows = await _refusals(db_session, agent)
     assert len(rows) == 2
     # The 99 came from the same client address as the first.
-    assert rows[1].details == {**first.details, "suppressed": 99, "ips": [first.ip_address]}
+    counted = dict(rows[1].details)
+    assert counted.pop("first_at") <= counted.pop("last_at") and counted.pop("throttle_claim")
+    assert counted == {**first.details, "suppressed": 99, "ips": [first.ip_address]}
     assert rows[1].request_id and rows[1].ip_address
 
     # Another agent's refusals are throttled apart: its first one is written.
