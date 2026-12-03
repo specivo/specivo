@@ -51,6 +51,7 @@ from specivo.api.v1.meeting_media import router as meeting_media_router
 from specivo.api.v1.meetings import router as meetings_router
 from specivo.api.v1.metadata import router as metadata_router
 from specivo.api.v1.notifications import router as notifications_router
+from specivo.api.v1.passage_links import router as passage_links_router
 from specivo.api.v1.projects import router as projects_router
 from specivo.api.v1.reactions import router as reactions_router
 from specivo.api.v1.realtime import router as realtime_router
@@ -83,6 +84,7 @@ api_router.include_router(versions_router)
 api_router.include_router(recurring_patterns_router)
 api_router.include_router(sprints_router)
 api_router.include_router(meetings_router)
+api_router.include_router(passage_links_router)
 api_router.include_router(meeting_media_router)
 api_router.include_router(external_participants_router)
 api_router.include_router(tags_router)

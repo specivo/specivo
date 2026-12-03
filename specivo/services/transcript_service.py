@@ -26,8 +26,9 @@ Import
     - ``replace`` removes the meeting's passages first. It is refused with
       409 ``transcript_has_links`` while any passage carries a link, a
       decision or an action item (the checks registered with
-      :func:`register_link_check`; none exist yet), unless ``force`` is set,
-      which the audit row records.
+      :func:`register_link_check`: passage links,
+      :mod:`specivo.services.passage_link_hooks`), unless ``force`` is set,
+      which the audit row records; the links go with the passages.
     - ``append`` adds the passages after the last one; a meeting holds at
       most ``TRANSCRIPT_MAX_MEETING_PASSAGES`` (422 ``transcript_too_long``).
     - A meeting with redactions takes an import only with ``force`` (409
@@ -110,6 +111,7 @@ from specivo.schemas.transcript import (
 )
 from specivo.services import (
     domain_events,
+    passage_hooks,
     passage_revisions,
     transcript_access,
     transcript_parsing,
@@ -335,6 +337,7 @@ class TranscriptService:
                 await passage_revisions.set_unverified(
                     session, meeting, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
                 )
+            await passage_hooks.imported(session, meeting.id)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, meeting, actor, result, upload, replaced, auto_mapped)
         await domain_events.transcript_imported(session, meeting, actor)
@@ -575,3 +578,7 @@ def _import_details(result: ParseResult, upload: TranscriptUpload, replaced: int
         "offset_ms": upload.offset_ms,
         "force": upload.force,
     }
+
+
+# Passage links register their link check and hooks on import; imported last, as it registers with this module.
+from specivo.services import passage_link_hooks  # noqa: E402, F401
