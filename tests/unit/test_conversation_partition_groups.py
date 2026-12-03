@@ -176,3 +176,31 @@ async def test_the_health_status_is_reused_for_a_while(monkeypatch: pytest.Monke
         assert await conversation_partitions.recent_status(None) == "ok"  # type: ignore[arg-type]
     finally:
         conversation_partitions.forget_status()
+
+
+def test_a_months_rows_are_unknown_until_every_sibling_was_analysed() -> None:
+    from specivo.conversations.services.partitions import MonthUsage
+
+    usage = MonthUsage(month=date(2031, 5, 1))
+    usage.add(10, 8192)
+    usage.add(5, 8192)
+    assert (usage.rows, usage.bytes, usage.tables) == (15, 16384, 2)
+    usage.add(-1, 8192)  # never analysed
+    usage.add(7, 8192)
+    assert (usage.rows, usage.tables) == (None, 4)
+
+
+def test_a_drop_locks_the_trees_of_the_keyed_tables_and_only_the_kinds_passages() -> None:
+    assert partitioning._drop_locks(_chat()) == [
+        "conv.passages_chat",
+        "conv.passage_revisions",
+        "conv.passage_redactions",
+        "conv.passage_revision_originals",
+    ]
+
+
+def test_the_conversation_groups_wait_briefly_and_lock_their_containers_first() -> None:
+    chat = _chat()
+    assert chat.locks_first == ("conv.conversations", "conv.speakers")
+    assert chat.lock_timeout == "1s"
+    assert "AT TIME ZONE 'UTC'" in (chat.month_of_key or "")

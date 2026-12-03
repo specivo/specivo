@@ -25,6 +25,8 @@ _ALLOWED = {
     "conversations/models/__init__.py",
     "conversations/models/passage.py",
     "conversations/services/transcript_redaction.py",
+    # Names them to create, move and drop month partitions; moves whole rows in SQL, returns no text.
+    "conversations/services/partitions.py",
 }
 
 

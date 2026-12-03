@@ -4,7 +4,8 @@
 managed (:mod:`specivo.core.partitioning` does the DDL): the audit log
 (:data:`AUDIT_LOG`) and one group per conversation kind, which the
 conversations package defines (``conversations.api.partition_groups``).
-:func:`ensure_conversation_partitions` keeps the kinds in use.
+The conversation groups are kept by the conversations task
+(``specivo.services.conversation_partitions``).
 
 The audit log:
 
@@ -100,16 +101,6 @@ async def ensure_partitions(
     """
     first = _add_months(today or date.today(), 0)
     return await partitioning.ensure(session, AUDIT_LOG, [_add_months(first, n) for n in range(months_ahead + 1)])
-
-
-async def ensure_conversation_partitions(
-    session: AsyncSession, months_ahead: int = conversations.PARTITION_MONTHS_AHEAD, *, today: date | None = None
-) -> dict[str, list[str]]:
-    """The conversation kinds in use: their current month and *months_ahead* more, and their waiting months.
-
-    The partitions created per kind (see ``conversations.api.ensure_partitions``). The caller commits.
-    """
-    return await conversations.ensure_partitions(session, months_ahead=months_ahead, today=today)
 
 
 async def prune_partitions(

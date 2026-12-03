@@ -24,10 +24,13 @@ def _fresh_status():
 
 
 @pytest.mark.usefixtures("tool_engine")
-async def test_health_reports_partitions_ok_on_a_database_with_nothing_missing(unauth_client: AsyncClient) -> None:
+async def test_health_reads_the_partition_status_from_the_database(unauth_client: AsyncClient) -> None:
     response = await unauth_client.get("/health/")
     assert response.status_code == 200
-    assert response.json()["partitions"] in ("ok", "missing")  # the shared test database: no assumption on it
+    data = response.json()
+    assert data["database"] == "ok"
+    # The shared test database may hold another test's committed conversations: either answer, but a real one.
+    assert data["partitions"] in ("ok", "missing")
 
 
 @pytest.mark.usefixtures("tool_engine")
@@ -112,14 +115,12 @@ async def test_the_dashboard_shows_partitions_per_kind_with_estimates_and_sizes(
 async def test_the_dashboard_still_renders_when_the_partitions_cannot_be_read(
     admin_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from sqlalchemy.exc import DBAPIError
-
     from specivo.conversations import api as conversations
 
     async def broken(_session, **_kwargs):
-        raise DBAPIError("SELECT", {}, RuntimeError("catalog unreadable"))
+        raise RuntimeError("catalog unreadable")
 
-    monkeypatch.setattr(conversations, "partition_overview", broken)
+    monkeypatch.setattr(conversations, "partition_overview", broken)  # any error, not only a database one
     response = await admin_client.get("/admin/", cookies={"access_token": admin_client.state.token})
     assert response.status_code == 200
     assert 'data-testid="admin-partitions"' not in response.text

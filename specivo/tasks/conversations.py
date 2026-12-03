@@ -75,7 +75,7 @@ async def _ensure_partitions_async() -> dict[str, list[str]]:
 
     with acting_principal.autonomous():
         async with task_session() as session:
-            created = await ensure_and_audit(session)
+            created = await ensure_and_audit(session, commit=True)
             await session.commit()
     return created
 

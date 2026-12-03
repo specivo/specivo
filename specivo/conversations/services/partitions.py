@@ -11,12 +11,12 @@ vectors) joins the list with its range column, and :data:`REFERENCES` gets
 its foreign keys inside the group.
 
 - :func:`kinds_in_use`: the kinds that have a conversation. A kind is only
-  given partitions once it is in use; a chat source (ingest) will add
+  given month partitions once it is in use; a chat source (ingest) will add
   ``chat`` here as soon as one exists.
-- :func:`ensure`: for each kind in use, the kind's list partitions where
-  missing, the current UTC month and :data:`MONTHS_AHEAD` more, and every
-  month that has rows waiting in the kind's default partition (a message
-  from years ago).
+- :func:`ensure`: for every kind, its list partitions and their defaults
+  where missing; for each kind in use, the current UTC month and
+  :data:`MONTHS_AHEAD` more, and every month that has rows waiting in the
+  kind's default partition (a message from years ago).
 - :func:`drop_month`: one month of one kind, every sibling together;
   refused for a month that is not wholly in the past. Retention uses it.
 - :func:`missing_next_month`: the next month's partitions a kind in use
@@ -68,7 +68,12 @@ FIXED_PARTITIONED_TABLES: tuple[str, ...] = (f"{SCHEMA}.message_keys",)
 #: Months created ahead of the current one.
 MONTHS_AHEAD = 3
 #: The first day of the UTC month of a UUID v7 column.
-_MONTH_OF_KEY = "(date_trunc('month', uuid_extract_timestamp({key}), 'UTC'))::date"
+#: ``AT TIME ZONE 'UTC'`` first: a timestamptz cast to date would be read in the session's time zone.
+_MONTH_OF_KEY = "(date_trunc('month', uuid_extract_timestamp({key}) AT TIME ZONE 'UTC'))::date"
+#: What the foreign keys of the passage tables point at outside the group, in the order writers lock them.
+_LOCKS_FIRST = (f"{SCHEMA}.conversations", f"{SCHEMA}.speakers")
+#: A short wait: readers queue behind a lock request, so a step gives up fast and the next run tries again.
+LOCK_TIMEOUT = "1s"
 _MONTH_SUFFIX = re.compile(r"_(\d{4})_(\d{2})$")
 
 
@@ -105,6 +110,8 @@ def group(kind: str) -> SiblingGroup:
         tables=tuple(_table(table, key, kind) for table, key in SIBLINGS),
         references=REFERENCES,
         month_of_key=_MONTH_OF_KEY,
+        locks_first=_LOCKS_FIRST,
+        lock_timeout=LOCK_TIMEOUT,
     )
 
 
@@ -123,17 +130,22 @@ async def kinds_in_use(session: AsyncSession) -> list[str]:
 
 
 async def ensure(
-    session: AsyncSession, *, months_ahead: int = MONTHS_AHEAD, today: date | None = None
+    session: AsyncSession, *, months_ahead: int = MONTHS_AHEAD, today: date | None = None, commit: bool = False
 ) -> dict[str, list[str]]:
-    """Create the partitions of every kind in use (see the module docstring); the names created per kind.
+    """Create the partitions (see the module docstring); the names created per kind.
 
-    A kind with nothing created is left out. The caller commits.
+    Every kind gets its list partitions and their default partitions (empty
+    tables, so the first conversation of a new kind can store passages before
+    the next run); only the kinds in use get months. A kind with nothing
+    created is left out. With *commit* every step is its own transaction (the
+    daily task); else the caller commits.
     """
     first = _this_month(today)
-    months = [add_months(first, n) for n in range(months_ahead + 1)]
+    ahead = [add_months(first, n) for n in range(months_ahead + 1)]
+    used = await kinds_in_use(session)
     created: dict[str, list[str]] = {}
-    for kind in await kinds_in_use(session):
-        names = await partitioning.ensure(session, group(kind), months)
+    for kind in KINDS:
+        names = await partitioning.ensure(session, group(kind), ahead if kind in used else [], commit=commit)
         if names:
             created[kind] = names
     return created
@@ -151,10 +163,13 @@ async def drop_month(session: AsyncSession, kind: str, month: date, *, today: da
     return await partitioning.drop_month(session, group(kind), month, today=_this_month(today))
 
 
-async def missing_next_month(session: AsyncSession, *, today: date | None = None) -> list[str]:
-    """The next month's partitions that a kind in use does not have (qualified names)."""
+async def missing_next_month(
+    session: AsyncSession, *, today: date | None = None, used: list[str] | None = None
+) -> list[str]:
+    """The next month's partitions that a kind in use (*used*, else asked) does not have (qualified names)."""
     following = add_months(_this_month(today), 1)
-    wanted = [table.name(following) for kind in await kinds_in_use(session) for table in group(kind).tables]
+    kinds = await kinds_in_use(session) if used is None else used
+    wanted = [table.name(following) for kind in kinds for table in group(kind).tables]
     return await partitioning.missing(session, wanted)
 
 
@@ -163,8 +178,8 @@ class MonthUsage:
     """The partitions of one month (or the default partitions, ``month`` None) of a kind, all siblings together."""
 
     month: date | None
-    #: Rows by the planner's estimate; None while no partition of it has been analysed.
-    rows: int | None = None
+    #: Rows by the planner's estimate, summed; None while any of its partitions has not been analysed.
+    rows: int | None = 0
     bytes: int = 0
     #: How many sibling partitions exist.
     tables: int = 0
@@ -172,8 +187,7 @@ class MonthUsage:
     def add(self, rows: int, size: int) -> None:
         self.tables += 1
         self.bytes += size
-        if rows >= 0:  # -1: never analysed
-            self.rows = (self.rows or 0) + rows
+        self.rows = None if rows < 0 or self.rows is None else self.rows + rows  # -1: never analysed
 
 
 @dataclass(slots=True)
@@ -191,7 +205,7 @@ class KindPartitions:
 async def overview(session: AsyncSession, *, today: date | None = None) -> list[KindPartitions]:
     """Every kind that is in use or has partitions: its months (newest first) and default, with estimates and sizes."""
     used = await kinds_in_use(session)
-    missing = set(await missing_next_month(session, today=today))
+    missing = set(await missing_next_month(session, today=today, used=used))
     following = add_months(_this_month(today), 1)
     result: list[KindPartitions] = []
     for kind in KINDS:

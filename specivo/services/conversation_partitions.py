@@ -20,12 +20,14 @@ import logging
 import time
 from datetime import date
 
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
+#: How long the dashboard waits for a partition a change has locked (the sizes need a lock on each).
+OVERVIEW_LOCK_TIMEOUT = "500ms"
 #: How long the health endpoint reuses a partition status.
 HEALTH_CACHE_SECONDS = 60.0
 STATUS_OK = "ok"
@@ -38,9 +40,16 @@ _last: tuple[float, str] | None = None
 _clock = time.monotonic
 
 
-async def ensure_and_audit(session: AsyncSession, *, today: date | None = None) -> dict[str, list[str]]:
-    """Create the partitions of the kinds in use and audit what was created; the names per kind. The caller commits."""
-    created = await conversations.ensure_partitions(session, today=today)
+async def ensure_and_audit(
+    session: AsyncSession, *, today: date | None = None, commit: bool = False
+) -> dict[str, list[str]]:
+    """Create the partitions of the kinds in use and audit what was created; the names per kind.
+
+    With *commit* (the task) every partition step is committed on its own,
+    so its locks are held only for that step; the audit rows are added after
+    them. The caller commits (the audit rows, and everything without *commit*).
+    """
+    created = await conversations.ensure_partitions(session, today=today, commit=commit)
     for kind, names in created.items():
         await _audit.log_event(
             session,
@@ -73,11 +82,13 @@ def forget_status() -> None:
 async def overview(session: AsyncSession, *, today: date | None = None) -> list[conversations.KindPartitions]:
     """The dashboard's partitions per kind (see ``conversations.api.partition_overview``).
 
-    Empty, and logged, when the catalog cannot be read: the dashboard renders without the section.
+    Empty, and logged, when it cannot be read (a partition locked by a change for longer than
+    :data:`OVERVIEW_LOCK_TIMEOUT`, or any error): the dashboard renders without the section.
     """
     try:
         async with session.begin_nested():
+            await session.execute(text(f"SET LOCAL lock_timeout = '{OVERVIEW_LOCK_TIMEOUT}'"))
             return await conversations.partition_overview(session, today=today)
-    except DBAPIError:
+    except Exception:  # the dashboard must render without it
         logger.warning("Could not read the conversation partitions", exc_info=True)
         return []

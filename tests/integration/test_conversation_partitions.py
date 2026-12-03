@@ -15,6 +15,7 @@ where it landed.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
@@ -26,15 +27,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
+from specivo.conversations.services import partitions as partitions_module
 from specivo.core import partitioning
-from specivo.core.partitioning import PartitionsBusyError
+from specivo.core.partitioning import PartitionBlockedError, PartitionsBusyError
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import conversation_partitions
-from specivo.tasks.partition_management import (
-    ensure_conversation_partitions,
-    ensure_partitions,
-    managed_partitioned_tables,
-)
+from specivo.tasks.partition_management import ensure_partitions, managed_partitioned_tables
 from specivo.testing.conftest_base import only_own_audit_rows
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
@@ -129,6 +127,13 @@ async def _homes(session: AsyncSession, ids: dict[str, uuid.UUID]) -> dict[str, 
     }
 
 
+async def ensure_conversation_partitions(session: AsyncSession, **kwargs: object) -> dict[str, list[str]]:
+    """The run, with only the month partitions it created per kind (the list levels are checked apart)."""
+    created = await conversations.ensure_partitions(session, **kwargs)  # type: ignore[arg-type]
+    months = {kind: [n for n in names if re.search(r"_\d{4}_\d{2}$", n)] for kind, names in created.items()}
+    return {kind: names for kind, names in months.items() if names}
+
+
 def _chat_group() -> partitioning.SiblingGroup:
     return next(g for g in conversations.partition_groups() if g.key == "conv.chat")
 
@@ -165,10 +170,9 @@ async def test_a_kind_in_use_gets_its_list_partitions_and_the_current_month_and_
 
     expected = [f"conv.{table}_chat_{y}_{m:02d}" for y, m in AHEAD for table in TABLES]
     assert created["chat"] == expected
-    assert "email" not in created
+    assert "email" not in created  # no month for a kind not in use
     for table in TABLES:
         assert await _exists(session, f"conv.{table}_chat_default")
-        assert not await _exists(session, f"conv.{table}_email")
     # A row of each month lands in that month's partition, in every sibling.
     for year, month in AHEAD:
         at = datetime(year, month, 3, 12, 0, tzinfo=UTC)
@@ -191,7 +195,7 @@ async def test_a_second_run_changes_nothing(session: AsyncSession) -> None:
     await ensure_conversation_partitions(session, today=TODAY)
     before = await _children(session, "chat")
 
-    assert await ensure_conversation_partitions(session, today=TODAY) == {}
+    assert await conversations.ensure_partitions(session, today=TODAY) == {}
     assert await _children(session, "chat") == before
 
 
@@ -207,18 +211,33 @@ async def test_the_month_boundary_in_december_rolls_into_january(session: AsyncS
     assert await _home(session, "passages", "id", first_ms) == "conv.passages_chat_2032_01"
 
 
-async def test_a_kind_without_a_conversation_gets_nothing(session: AsyncSession) -> None:
-    created = await ensure_conversation_partitions(session, today=TODAY)
+async def test_a_kind_without_a_conversation_gets_its_empty_list_partitions_but_no_month(
+    session: AsyncSession,
+) -> None:
+    created = await conversations.ensure_partitions(session, today=TODAY)
 
-    assert "chat" not in created
-    assert "email" not in created
-    assert not await _exists(session, "conv.passages_chat")
+    assert created["email"] == [
+        name for table in TABLES for name in (f"conv.{table}_email", f"conv.{table}_email_default")
+    ]
+    assert await _children(session, "email") == sorted(f"conv.{table}_email_default" for table in TABLES)
+    # The first email conversation can store passages at once (in the default until the next run).
+    email = await _conversation(session, "email")
+    passage = await _passage(session, email, datetime(2031, 5, 20, tzinfo=UTC), kind="email")
+    assert await _home(session, "passages", "id", passage) == "conv.passages_email_default"
+    # The level's default takes the identity of passage_revisions.seq (created after the attach).
+    await session.execute(
+        text(
+            "INSERT INTO conv.passage_revisions_email_default (kind, id, conversation_id, action)"
+            " VALUES ('email', :id, :c, 'import')"
+        ),
+        {"id": uuid7_at(datetime(2031, 5, 20, tzinfo=UTC)), "c": email},
+    )
 
 
 async def test_a_lock_timeout_skips_that_month_and_creates_the_others(
     session: AsyncSession, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(partitioning, "LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(partitions_module, "LOCK_TIMEOUT", "200ms")
     await _conversation(session)
     await partitioning.ensure(session, _chat_group(), [])  # the chat list partitions
     async with db_engine.connect() as other:
@@ -256,7 +275,10 @@ async def test_two_concurrent_runs_create_each_partition_once(db_engine: AsyncEn
     first, second = await asyncio.gather(run(), run())
 
     assert sorted([first, second], key=len)[0] == []  # the second run found the lock held and did nothing
-    assert len(max(first, second, key=len)) == len(TABLES) * len(months)
+    winner = max(first, second, key=len)
+    assert [name for name in winner if re.search(r"_\d{4}_\d{2}$", name)] == [
+        f"conv.{table}_chat_{month:%Y_%m}" for month in months for table in TABLES
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -422,7 +444,7 @@ async def test_status_is_missing_until_the_task_creates_next_month(session: Asyn
 
 async def test_the_run_is_audited_once_per_kind_as_autonomous(session: AsyncSession) -> None:
     await _conversation(session)
-    created = await conversation_partitions.ensure_and_audit(session, today=TODAY)
+    created = await conversation_partitions.ensure_and_audit(session, today=TODAY, commit=True)
     await session.flush()
 
     rows = (
@@ -432,10 +454,9 @@ async def test_the_run_is_audited_once_per_kind_as_autonomous(session: AsyncSess
             )
         )
     ).all()
-    assert [(row.details["kind"], row.details["created"], row.details["autonomous"]) for row in rows] == [
-        ("chat", created["chat"], True)
-    ]
-    assert rows[0].user_id is None
+    assert {row.details["kind"]: row.details["created"] for row in rows} == created
+    assert any(name.endswith("_chat_2031_05") for name in created["chat"])
+    assert {(row.details["autonomous"], row.user_id) for row in rows} == {(True, None)}
 
     assert await conversation_partitions.ensure_and_audit(session, today=TODAY) == {}
 
@@ -466,3 +487,104 @@ async def test_the_audit_log_is_unchanged_by_a_conversation_run(session: AsyncSe
     conversation_run = await ensure_conversation_partitions(session, today=TODAY)
     assert not any("security_audit_logs" in name for names in conversation_run.values() for name in names)
     assert await ensure_partitions(session, months_ahead=1, today=TODAY) == []
+
+
+# ---------------------------------------------------------------------------
+# Review findings: time zone, cross-month keys, the key list
+# ---------------------------------------------------------------------------
+
+
+async def test_waiting_months_are_found_in_utc_whatever_the_session_time_zone(session: AsyncSession) -> None:
+    await session.execute(text("SET LOCAL TimeZone = 'America/New_York'"))
+    chat = await _conversation(session)
+    await conversations.ensure_partitions(session, today=TODAY)
+    first_instant = await _passage(session, chat, datetime(2026, 5, 1, 0, 0, tzinfo=UTC))  # still April in New York
+
+    created = await ensure_conversation_partitions(session, today=TODAY)
+
+    assert created["chat"] == [f"conv.{table}_chat_2026_05" for table in TABLES]
+    assert await _home(session, "passages", "id", first_instant) == "conv.passages_chat_2026_05"
+
+
+async def _cross_month_redaction(session: AsyncSession, chat: int) -> tuple[uuid.UUID, uuid.UUID]:
+    """A revision of May 2026 and a redaction of June 2026 pointing at it."""
+    revision, redaction = uuid7_at(OLD), uuid7_at(datetime(2026, 6, 20, tzinfo=UTC))
+    await session.execute(
+        text(
+            "INSERT INTO conv.passage_revisions (kind, id, conversation_id, passage_number, action)"
+            " VALUES ('chat', :id, :c, 1, 'redact')"
+        ),
+        {"id": revision, "c": chat},
+    )
+    await session.execute(
+        text(
+            'INSERT INTO conv.passage_redactions (kind, id, conversation_id, passage_number, revision_id, start, "end",'
+            " text) VALUES ('chat', :id, :c, 1, :rev, 0, 4, 'kept')"
+        ),
+        {"id": redaction, "c": chat, "rev": revision},
+    )
+    return revision, redaction
+
+
+async def test_drop_month_refuses_a_month_another_month_points_into_and_keeps_every_sibling(
+    session: AsyncSession,
+) -> None:
+    chat = await _conversation(session)
+    await conversations.ensure_partitions(session, months_ahead=0, today=date(2026, 5, 3))  # May 2026 created
+    passage = await _passage(session, chat, OLD)
+    revision, redaction = await _cross_month_redaction(session, chat)
+
+    with pytest.raises(PartitionBlockedError):
+        await conversations.drop_partition_month(session, "chat", date(2026, 5, 1), today=TODAY)
+
+    for table in TABLES:
+        assert await _exists(session, f"conv.{table}_chat_2026_05")
+    assert await _home(session, "passages", "id", passage) == "conv.passages_chat_2026_05"
+    assert await _home(session, "passage_revisions", "id", revision) == "conv.passage_revisions_chat_2026_05"
+    assert await _home(session, "passage_redactions", "id", redaction) == "conv.passage_redactions_chat_default"
+
+
+async def test_drop_month_refuses_rows_in_the_default_that_another_month_points_into(session: AsyncSession) -> None:
+    chat = await _conversation(session)
+    await partitioning.ensure(session, _chat_group(), [])  # list partitions only: May sits in the default
+    revision, redaction = await _cross_month_redaction(session, chat)
+
+    with pytest.raises(PartitionBlockedError):
+        await conversations.drop_partition_month(session, "chat", date(2026, 5, 1), today=TODAY)
+
+    assert await _home(session, "passage_revisions", "id", revision) == "conv.passage_revisions_chat_default"
+    assert await _home(session, "passage_redactions", "id", redaction) == "conv.passage_redactions_chat_default"
+
+
+async def test_drop_month_leaves_the_callers_lock_timeout_as_it_was(session: AsyncSession) -> None:
+    await session.execute(text("SET LOCAL lock_timeout = '42s'"))
+    await partitioning.ensure(session, _chat_group(), [])
+
+    await conversations.drop_partition_month(session, "chat", date(2026, 5, 1), today=TODAY)
+
+    assert await session.scalar(text("SELECT current_setting('lock_timeout')")) == "42s"
+
+
+async def test_the_key_list_of_the_group_matches_the_catalog(session: AsyncSession) -> None:
+    """A foreign key between the passage tables missing from REFERENCES would turn a split into a cascade."""
+    rows = await session.execute(
+        text(
+            "SELECT child.relname, parent.relname,"
+            " ARRAY(SELECT attname FROM unnest(c.conkey) WITH ORDINALITY k(n, i)"
+            "       JOIN pg_attribute ON attrelid = c.conrelid AND attnum = k.n ORDER BY k.i),"
+            " ARRAY(SELECT attname FROM unnest(c.confkey) WITH ORDINALITY k(n, i)"
+            "       JOIN pg_attribute ON attrelid = c.confrelid AND attnum = k.n ORDER BY k.i)"
+            " FROM pg_constraint c JOIN pg_class child ON child.oid = c.conrelid"
+            " JOIN pg_class parent ON parent.oid = c.confrelid"
+            " WHERE c.contype = 'f' AND c.conparentid = 0"
+            " AND child.relname = ANY(:tables) AND parent.relname = ANY(:tables)"
+        ),
+        {"tables": list(TABLES)},
+    )
+    in_catalog = {(child, parent, tuple(ccols), tuple(pcols)) for child, parent, ccols, pcols in rows.all()}
+    declared = {
+        (TABLES[ref.child], TABLES[ref.parent], ref.child_columns, ref.parent_columns)
+        for ref in partitions_module.REFERENCES
+    }
+    assert in_catalog == declared
+    assert [table for table, _key in partitions_module.SIBLINGS] == list(TABLES)
