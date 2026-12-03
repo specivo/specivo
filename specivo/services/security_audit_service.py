@@ -116,6 +116,7 @@ class AuditEvent(StrEnum):
     MEETING_UPDATED = "meeting_updated"
     MEETING_DELETED = "meeting_deleted"
     MEETING_TRANSCRIPT_IMPORTED = "meeting_transcript_imported"
+    MEETING_SPEAKER_MAPPED = "meeting_speaker_mapped"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -583,6 +584,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_UPDATED,
             AuditEvent.MEETING_DELETED,
             AuditEvent.MEETING_TRANSCRIPT_IMPORTED,
+            AuditEvent.MEETING_SPEAKER_MAPPED,
             AuditEvent.TAG_CREATED,
             AuditEvent.TAG_UPDATED,
             AuditEvent.TAG_DELETED,

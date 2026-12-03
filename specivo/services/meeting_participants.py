@@ -82,7 +82,7 @@ def _unknown(kind: str) -> ValidationError:
     return ValidationError(_("Unknown external participant in the participants"), field="participants")
 
 
-async def _usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set[int]:
+async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set[int]:
     """The ids among *ids* of active real users *actor* may list."""
     if not ids:
         return set()
@@ -112,7 +112,7 @@ async def _check_ids(session: AsyncSession, project_id: int, entries: Sequence[P
     """422 unless every user id is a usable user and every external id one of the project's."""
     user_ids = {e.user_id for e in entries if e.user_id is not None}
     for viewer in await viewers(session, actor):
-        if user_ids - await _usable_users(session, viewer, user_ids):
+        if user_ids - await usable_users(session, viewer, user_ids):
             raise _unknown("user")
     external_ids = [e.external_participant_id for e in entries if e.external_participant_id is not None]
     for viewer in await viewers(session, actor):
@@ -183,6 +183,20 @@ async def replace(session: AsyncSession, meeting: Meeting, wanted: Sequence[Want
         row.role = role
     await session.flush()
     return Replaced.of(gone, new, recast)
+
+
+async def add(session: AsyncSession, meeting: Meeting, key: PersonKey, actor: User) -> bool:
+    """Add *key* as an attendee of the meeting unless it is a participant already; whether a row was added."""
+    kind, person_id = key
+    column = MeetingParticipant.user_id if kind == "user" else MeetingParticipant.external_participant_id
+    found = await session.scalar(
+        select(MeetingParticipant.id).where(MeetingParticipant.meeting_id == meeting.id, column == person_id)
+    )
+    if found is not None:
+        return False
+    session.add(_new_row(meeting, Wanted(key, "attendee"), actor))
+    await session.flush()
+    return True
 
 
 async def external_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:

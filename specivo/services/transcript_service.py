@@ -45,7 +45,8 @@ Import
 
     Speaker labels become ``meeting_speakers`` rows, one per distinct label as
     written (case-sensitive) and unmapped; a label the meeting already has
-    keeps its row and its mapping. A replace removes the speakers no passage
+    keeps its row and its mapping. The labels nobody has mapped are then
+    matched automatically (``SpeakerService.auto_match``). A replace removes the speakers no passage
     uses any more (also when it replaced no passage). The meeting becomes ``held`` with ``transcript_status``
     ``imported`` (a verified transcript is unverified), its warning counts
     are stored (a replace resets them, an append adds to them), one
@@ -83,7 +84,13 @@ from specivo.core.constants import (
 )
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.models.meeting import STATUS_HELD, TRANSCRIPT_IMPORTED, VISIBILITY_PARTICIPANTS, Meeting
+from specivo.models.meeting import (
+    STATUS_HELD,
+    TRANSCRIPT_IMPORTED,
+    VISIBILITY_PARTICIPANTS,
+    ExternalParticipant,
+    Meeting,
+)
 from specivo.models.passage import ACTION_IMPORT, MeetingSpeaker, Passage, PassageRevision, normalize_label
 from specivo.models.user import User
 from specivo.schemas.transcript import (
@@ -101,6 +108,7 @@ from specivo.services.meeting_access import lock_meeting, person_sees
 from specivo.services.meeting_service import principal_details
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.speaker_service import SpeakerService, speaker_names
 from specivo.services.transcripts import ParsedPassage, ParseIssue, ParseResult
 
 MODE_REPLACE: ImportMode = "replace"
@@ -210,11 +218,12 @@ def _merged_counts(old: dict[str, int] | None, new: dict[str, int]) -> dict[str,
     return dict(merged)
 
 
-def _passage_out(passage: Passage, label: str | None) -> PassageOut:
+def _passage_out(passage: Passage, label: str | None, name: str | None) -> PassageOut:
     return PassageOut(
         number=passage.number,
         position=passage.position,
         speaker=label,
+        speaker_name=name,
         speaker_id=passage.speaker_id,
         start_ms=passage.start_ms,
         end_ms=passage.end_ms,
@@ -298,6 +307,7 @@ class TranscriptService:
             replaced = await self._clear(session, meeting, upload)
             await self._check_room(session, meeting, upload, len(result.passages))
             first_number = await self._store(session, meeting, result, upload)
+            await SpeakerService().auto_match(session, meeting, actor)
             await self._record(session, meeting, actor, result, upload, replaced, first_number)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, meeting, actor, result, upload, replaced)
@@ -477,20 +487,41 @@ class TranscriptService:
         return [SpeakerCountOut(label=label, count=int(count)) for label, count in (await session.execute(stmt)).all()]
 
     async def list_passages(
-        self, session: AsyncSession, meeting: Meeting, filters: PassageFilters, offset: int, limit: int
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        reader: User,
+        filters: PassageFilters,
+        offset: int,
+        limit: int,
     ) -> tuple[list[PassageOut], int]:
-        """A page of the meeting's passages in reading order, and how many match. The caller checked visibility."""
+        """A page of the meeting's passages in reading order, and how many match. The caller checked visibility.
+
+        ``speaker`` is the label as written; ``speaker_name`` the name *reader*
+        sees for it through the mapping (``speaker_service.speaker_names``).
+        """
         stmt = await self._filtered(session, meeting, filters)
         total = int(await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-        rows = await session.execute(stmt.order_by(Passage.position, Passage.number).offset(offset).limit(limit))
-        return [_passage_out(passage, label) for passage, label in rows.all()], total
+        rows = (
+            await session.execute(stmt.order_by(Passage.position, Passage.number).offset(offset).limit(limit))
+        ).all()
+        names = await speaker_names(
+            session,
+            reader,
+            {(p.speaker_id, label, uid, ext) for p, label, uid, ext in rows if p.speaker_id and label is not None},
+        )
+        return [
+            _passage_out(passage, label, names.get(passage.speaker_id) if passage.speaker_id else None)
+            for passage, label, _uid, _ext in rows
+        ], total
 
     async def _filtered(
         self, session: AsyncSession, meeting: Meeting, filters: PassageFilters
-    ) -> Select[Passage, str | None]:
+    ) -> Select[Passage, str | None, int | None, str | None]:
         stmt = (
-            select(Passage, MeetingSpeaker.label)
+            select(Passage, MeetingSpeaker.label, MeetingSpeaker.user_id, ExternalParticipant.name)
             .outerjoin(MeetingSpeaker, MeetingSpeaker.id == Passage.speaker_id)
+            .outerjoin(ExternalParticipant, ExternalParticipant.id == MeetingSpeaker.external_participant_id)
             .where(Passage.meeting_id == meeting.id)
         )
         if filters.speaker is not None:

@@ -435,6 +435,20 @@ async def transcript_imported(session: AsyncSession, meeting: Meeting, actor: Us
     await meeting_updated(session, meeting, actor, ["transcript"], ())
 
 
+async def speakers_mapped(session: AsyncSession, meeting: Meeting, actor: User | None) -> None:
+    """``meeting.updated`` (changed ``speakers``) to the readers; no notification, nobody is told by row.
+
+    Ids and the field name only: no label or name goes into the event.
+    """
+    if is_suppressed(session):
+        return
+    from specivo.services.meeting_visibility import reader_ids
+
+    _publish_meeting(
+        session, MessageType.MEETING_UPDATED, meeting, actor, await reader_ids(session, meeting), changed=["speakers"]
+    )
+
+
 def _publish_meeting(
     session: AsyncSession,
     kind: MessageType,
