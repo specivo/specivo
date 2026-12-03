@@ -11,11 +11,11 @@ from __future__ import annotations
 import time
 
 import pytest
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import lookup_cache
 from specivo.testing.conftest_base import pinned_lookup_cache as pinned_lookup_cache_fixture
+from specivo.testing.sql_recorder import recorded_statements
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -24,18 +24,8 @@ LOOKUP_TABLE_READS = 4
 
 
 async def _statements_of_a_read(db: AsyncSession) -> int:
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, *args) -> None:
-        if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
-            statements.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
+    with recorded_statements(db) as statements:
         await lookup_cache.get_lookups(db)
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
     return len(statements)
 
 

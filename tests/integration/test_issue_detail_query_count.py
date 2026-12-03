@@ -2,8 +2,8 @@
 
 The page used to run one query per widget and the Development section twice
 (summary and timeline), which made a small issue cost over fifty round trips.
-These tests count the statements of one request with a ``before_cursor_execute``
-listener and pin two things:
+These tests count the statements of one request with the shared
+``recorded_statements`` helper and pin two things:
 
 * the first page load stays under a fixed bound, with and without
   development data, because tab contents load only when the tab is opened;
@@ -24,7 +24,6 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,6 +44,7 @@ from specivo.models.repository import (
 from specivo.models.role import Role
 from specivo.models.tag import Tag, TagLink
 from specivo.models.watcher import Watcher
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.notification import NotificationFactory
@@ -266,21 +266,13 @@ async def _counted_get(
     session, as on a server, so nothing is carried over in an identity map.
     """
     await client.get(url, cookies=cookies, headers=headers)
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, *args) -> None:
-        # The test harness wraps each request in a savepoint; a server does not.
-        if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
-            statements.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _record)
     start = time.perf_counter()
-    try:
-        resp = await client.get(url, cookies=cookies, headers=headers)
-    finally:
-        elapsed = (time.perf_counter() - start) * 1000
-        event.remove(engine, "before_cursor_execute", _record)
+    # The recorder leaves out the savepoints the test harness wraps each request in; a server has none.
+    with recorded_statements(db) as statements:
+        try:
+            resp = await client.get(url, cookies=cookies, headers=headers)
+        finally:
+            elapsed = (time.perf_counter() - start) * 1000
     return Counted(resp.status_code, resp.text, statements, elapsed)
 
 

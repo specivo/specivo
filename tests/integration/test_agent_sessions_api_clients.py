@@ -29,6 +29,7 @@ from specivo.services import dashboard_service
 from specivo.services.agent_session_service import CLIENT_KIND_AGENT, CLIENT_KIND_API
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, ServiceAccountFactory, UserFactory
@@ -282,26 +283,16 @@ async def test_an_api_client_window_has_no_detail_page(client: AsyncClient, db_s
 async def test_the_list_query_count_does_not_grow_with_api_client_windows(
     client: AsyncClient, db_session: AsyncSession, w: World
 ) -> None:
-    from sqlalchemy import event
 
     from specivo.services.agent_work_session_reads import list_for_project
 
     await _api_and_agent_windows(client, db_session, w)
 
     async def count() -> tuple[int, int]:
-        statements: list[str] = []
-
-        def _count(conn, cursor, statement, *args) -> None:  # type: ignore[no-untyped-def]
-            statements.append(statement)
-
         clear_role_cache(db_session)
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _count)
-        try:
+        with recorded_statements(db_session) as statements:
             page = await list_for_project(db_session, w.p, w.manager)
-        finally:
-            event.remove(engine, "before_cursor_execute", _count)
-        return page.total, len([x for x in statements if not x.lstrip().upper().startswith(("SAVEPOINT", "RELEASE"))])
+        return page.total, len(statements)
 
     few_total, few_queries = await count()
     now = datetime.now(UTC)

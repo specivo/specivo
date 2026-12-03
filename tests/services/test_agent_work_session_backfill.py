@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, event, func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.cli import rebuild_agent_sessions as cli
@@ -54,6 +54,7 @@ from specivo.services.agent_work_session_service import PROJECTION_VERSION, Agen
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.tasks import agent_sessions as tasks
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -286,21 +287,6 @@ async def _snapshot(db: AsyncSession) -> tuple[int, int, int, int]:
     )
 
 
-@contextmanager
-def _statements(db: AsyncSession) -> Iterator[list[str]]:
-    seen: list[str] = []
-
-    def record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
-        seen.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield seen
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
-
-
 def _writes(statements: list[str]) -> list[str]:
     out = []
     for statement in statements:
@@ -357,7 +343,7 @@ async def test_running_it_twice_writes_nothing_the_second_time(db_session: Async
     await _apply(db_session)
     before = await _snapshot(db_session)
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         counts = await _apply(db_session, restart=True)
 
     assert counts.finished and counts.failed == 0 and counts.rows_written == 0
@@ -403,11 +389,11 @@ async def test_a_run_killed_between_batches_finishes_without_duplicates(db_sessi
 async def test_queries_per_client_session_are_constant(db_session: AsyncSession, world: World, threads: int) -> None:
     """One session adds the same reads whatever its threads: at most eight, the rebuild's budget."""
     await _shaped_session(db_session, world, "awbf-q-1", threads=threads)
-    with _statements(db_session) as one:
+    with recorded_statements(db_session) as one:
         await _apply(db_session, restart=True)
     await db_session.execute(update(Setting).where(Setting.key == MARKER_KEY).values(value="0"))
     await _shaped_session(db_session, world, "awbf-q-2", threads=threads)
-    with _statements(db_session) as two:
+    with recorded_statements(db_session) as two:
         await _apply(db_session, restart=True)
 
     per_session = len(_reads(two)) - len(_reads(one))
@@ -641,7 +627,7 @@ async def test_a_dry_run_writes_nothing_and_counts(db_session: AsyncSession, wor
     before = await _snapshot(db_session)
     await db_session.commit()
 
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         counts = await backfill(_factory(db_session))
 
     control = ("SELECT", "WITH", "SET TRANSACTION", "SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")
@@ -685,7 +671,7 @@ async def test_a_full_run_sets_the_marker_and_the_list_notice_goes(db_session: A
     assert await stored_version(db_session) == PROJECTION_VERSION
     assert await read_model_rebuilding(db_session) is False
     # Once seen current, the process asks no more.
-    with _statements(db_session) as statements:
+    with recorded_statements(db_session) as statements:
         assert await read_model_rebuilding(db_session) is False
     assert statements == []
 

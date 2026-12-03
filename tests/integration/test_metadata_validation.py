@@ -15,6 +15,7 @@ from specivo.core.exceptions import ValidationError
 from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.project import Project
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.lookups import StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 
@@ -548,24 +549,14 @@ class TestTheChangeIsJudged:
         self, db_session, project, tracker, priority, writer
     ):
         """Unchanged metadata costs no schema query and cannot fail."""
-        from sqlalchemy import event
 
         from specivo.services.metadata_schema_service import MetadataSchemaService
 
         await _schema(db_session, project, RELEASE_SCHEMA)
-        statements: list[str] = []
-
-        def _record(conn, cursor, statement, *args) -> None:
-            statements.append(statement)
-
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _record)
-        try:
+        with recorded_statements(db_session) as statements:
             await MetadataSchemaService().validate_metadata(
                 db_session, project.id, tracker.id, dict(OLD_INVALID), previous=dict(OLD_INVALID)
             )
-        finally:
-            event.remove(engine, "before_cursor_execute", _record)
         assert statements == []
 
     async def test_tightened_required_does_not_block_unrelated_edit(

@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import MAX_HIERARCHY_DEPTH
@@ -25,6 +25,7 @@ from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate, IssueUpdate
 from specivo.services.issue_service import IssueService
 from specivo.services.nested_set_service import NestedSetService
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
@@ -123,17 +124,8 @@ class TestSubtreeHeight:
     async def test_one_query_however_deep(self, db_session, project, tracker, admin):
         chain = await _chain(db_session, project, tracker, admin, 6, "Deep")
         target = await _issue(db_session, project, tracker, admin, "Target")
-        statements: list[str] = []
-
-        def _count(_conn, _cursor, statement, *_args):
-            statements.append(statement)
-
-        engine = db_session.bind.sync_engine if hasattr(db_session.bind, "sync_engine") else db_session.bind
-        event.listen(engine, "before_cursor_execute", _count)
-        try:
+        with recorded_statements(db_session) as statements:
             await _nested.validate_parent(db_session, chain[0], target)
-        finally:
-            event.remove(engine, "before_cursor_execute", _count)
         assert len(statements) == 1, statements
 
 

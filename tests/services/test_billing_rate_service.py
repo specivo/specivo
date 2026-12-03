@@ -15,7 +15,7 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import event, update
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError
@@ -30,6 +30,7 @@ from specivo.models.user import User
 from specivo.schemas.billing_rate import BillingRateCreate, BillingRateOut, BillingRateUpdate, BillingReportOut
 from specivo.schemas.money import MoneyIn
 from specivo.services.billing_rate_service import BillingRateService
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.project import ProjectFactory
 from tests.factories.time_entry import TimeEntryActivityFactory, TimeEntryFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -277,17 +278,8 @@ async def test_the_query_count_does_not_grow_with_the_entries(db_session: AsyncS
     )
 
     async def statements() -> int:
-        seen: list[str] = []
-
-        def _count(conn, cursor, statement, *args) -> None:
-            seen.append(statement)
-
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _count)
-        try:
+        with recorded_statements(db_session) as seen:
             await _service.billable_report(db_session, w.project, w.admin, *SPAN, policy=POLICY)
-        finally:
-            event.remove(engine, "before_cursor_execute", _count)
         return len(seen)
 
     await _add(db_session, _entry(w, extra[0], "1.00", date(2026, 10, 2)))

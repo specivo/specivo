@@ -29,7 +29,7 @@ from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.audit_batch import AuditBatchMiddleware
@@ -41,6 +41,7 @@ from specivo.services import acting_principal, api_key_scope, audit_throttle
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent, bind_audit_context, release_audit_context
+from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.meeting_world import World, build_world, call, create_meeting, forget_audit_throttle
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -299,29 +300,20 @@ async def test_a_task_that_outlives_its_request_writes_at_once(monkeypatch: pyte
 @contextmanager
 def _statements_before_the_audit_flush(db: AsyncSession) -> Iterator[list[str]]:
     """The SQL run outside ``AuditBatchMiddleware``'s write of its buffer, which comes after the response."""
-    statements: list[str] = []
-    flushing = False
     flush = AuditBatchMiddleware._flush_events
+    # Savepoints stay in: the test compares the two runs statement by statement.
+    with recorded_statements(db, savepoints=True) as statements:
 
-    def record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
-        if not flushing:
-            statements.append(re.sub(r"sa_savepoint_\d+", "sa_savepoint", statement))
+        async def flush_and_mark(self: AuditBatchMiddleware, events: list[dict], app: object = None) -> bool:
+            before = len(statements)
+            try:
+                return await flush(self, events, app)
+            finally:
+                del statements[before:]
 
-    async def flush_and_mark(self: AuditBatchMiddleware, events: list[dict], app: object = None) -> bool:
-        nonlocal flushing
-        flushing = True
-        try:
-            return await flush(self, events, app)
-        finally:
-            flushing = False
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", record)
-    try:
         with patch.object(AuditBatchMiddleware, "_flush_events", flush_and_mark):
             yield statements
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
+    statements[:] = [re.sub(r"sa_savepoint_\d+", "sa_savepoint", statement) for statement in statements]
 
 
 async def test_a_write_on_a_hidden_meeting_runs_the_queries_of_one_on_a_missing_meeting(

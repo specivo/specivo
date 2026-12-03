@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, event, func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +32,7 @@ from specivo.realtime.envelope import MessageType
 from specivo.services import transcript_parsing, transcript_service
 from specivo.services.transcript_service import PassageFilters, TranscriptService, TranscriptUpload
 from specivo.services.transcripts import parse
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.meeting import MeetingFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
@@ -455,19 +456,9 @@ async def test_twenty_thousand_passages_go_in_with_bounded_statements(db_session
     _project, admin, meeting = world
     rows: list[Row] = [(f"SPEAKER_{i % 7:02d}", i * 500, i * 500 + 400, f"Line {i}.") for i in range(20_000)]
     content = canonical(rows)
-    statements: list[str] = []
-    connection = (await db_session.connection()).sync_connection
-    assert connection is not None
-
-    def count(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
-        statements.append(statement)
-
-    event.listen(connection, "before_cursor_execute", count)
     started = time.monotonic()
-    try:
+    with recorded_statements(db_session) as statements:
         out = await _import(db_session, meeting, admin, content)
-    finally:
-        event.remove(connection, "before_cursor_execute", count)
     elapsed = time.monotonic() - started
 
     assert out.imported == 20_000 and out.last_number == 20_000

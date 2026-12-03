@@ -27,6 +27,7 @@ from specivo.services import agent_work_session_reads as reads
 from specivo.services.agent_session_figures import SessionFigures, figures_for
 from specivo.services.agent_session_usage import usage_by_session
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.user import UserFactory
 from tests.integration.agent_tree_world import Built, TreeWorld, build_tree_world, client_session, thread_id, usage_item
 
@@ -234,7 +235,6 @@ async def test_a_reader_with_own_ai_usage_visibility_sees_no_cost_of_another_acc
 
 
 async def test_the_breakdowns_cost_one_query_whatever_the_page(db_session: AsyncSession, tw: TreeWorld) -> None:
-    from sqlalchemy import event
 
     for n in range(3):
         await client_session(
@@ -247,17 +247,7 @@ async def test_the_breakdowns_cost_one_query_whatever_the_page(db_session: Async
         )
     page = await reads.list_for_project(db_session, tw.p, tw.manager)
     members = [m for tree in page.trees for m in tree.members]
-    seen: list[str] = []
-
-    def record(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
-        if "ai_model_prices" in statement:
-            seen.append(statement)
-
-    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", record)
-    try:
+    with recorded_statements(db_session) as seen:
         figures = await figures_for(db_session, tw.manager, tw.p, members)
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
-    assert len(seen) == 1
+    assert len([s for s in seen if "ai_model_prices" in s]) == 1
     assert len(figures.thread_usage) == 12

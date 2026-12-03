@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import event, insert
+from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.ai_subscription import AiSubscription
@@ -23,6 +23,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.ai_spend_report_service import AiSpendReportService, ReportFilters
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 from tests.services.test_ai_spend_reports import _member, _role
@@ -42,18 +43,9 @@ def _days() -> list[date]:
 
 
 async def _count(db: AsyncSession, viewer: User, project: Project | None, **kw: Any) -> tuple[int, Any]:
-    seen: list[str] = []
-
-    def _on(conn, cursor, statement, *args) -> None:
-        seen.append(statement)
-
     clear_role_cache(db)
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _on)
-    try:
+    with recorded_statements(db) as seen:
         report = await _svc.report(db, viewer, project=project, date_from=FIRST, date_to=LAST, currency="USD", **kw)
-    finally:
-        event.remove(engine, "before_cursor_execute", _on)
     return len(seen), report
 
 

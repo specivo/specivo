@@ -23,7 +23,7 @@ import pytest_asyncio
 from fastapi import UploadFile
 from httpx import AsyncClient
 from PIL import Image
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
 
@@ -43,6 +43,7 @@ from specivo.services.journal_service import JournalService
 from specivo.services.notification_email import IssueMail, MailEvent, build_payload
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.notification_email import sweep_mail
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -571,17 +572,8 @@ async def test_edit_rights_take_the_same_queries_for_any_number_of_comments(
 
     async def counted(subset: list[Journal]) -> tuple[set[int], int]:
         clear_role_cache(db_session)
-        statements: list[str] = []
-
-        def _count(conn, cursor, statement, *args) -> None:
-            statements.append(statement)
-
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _count)
-        try:
+        with recorded_statements(db_session) as statements:
             ids = await service.editable_ids(db_session, author, issue.project_id, subset)
-        finally:
-            event.remove(engine, "before_cursor_execute", _count)
         return ids, len(statements)
 
     await counted(journals[:2])  # warm-up: the project row lands in the identity map

@@ -17,13 +17,13 @@ from datetime import timedelta
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.models.user import User
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.agent_activity_world import activity, entry_of, span
 from tests.integration.agent_timeline_world import TimelineWorld, build_timeline_world
 
@@ -237,19 +237,9 @@ async def test_member_without_manage_project_gets_no_activity(
 
 async def _count(client: AsyncClient, db: AsyncSession, url: str, cookies: dict[str, str]) -> tuple[int, str]:
     await client.get(url, cookies=cookies)
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, *args) -> None:
-        if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
-            statements.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _record)
     start = time.perf_counter()
-    try:
+    with recorded_statements(db) as statements:
         resp = await client.get(url, cookies=cookies)
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
     assert resp.status_code == 200, resp.text
     assert time.perf_counter() - start < 30
     return len(statements), resp.text
