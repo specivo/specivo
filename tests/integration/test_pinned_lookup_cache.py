@@ -15,6 +15,7 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import lookup_cache
+from specivo.testing.conftest_base import pinned_lookup_cache as pinned_lookup_cache_fixture
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -64,11 +65,27 @@ async def test_the_pinned_cache_keeps_the_count_stable_when_it_is_aged(db_sessio
     assert await _statements_of_a_read(db_session) == 0
 
 
-@pytest.mark.usefixtures("pinned_lookup_cache")
-async def test_the_pinned_cache_starts_empty_whatever_an_earlier_test_left(db_session: AsyncSession) -> None:
+@pytest.fixture
+def _stale_cache() -> None:
+    """A copy an earlier test on this worker could have left behind."""
+    lookup_cache._cache = lookup_cache.Lookups()
+    lookup_cache._loaded_at = time.monotonic()
+
+
+async def test_the_pinned_cache_starts_empty_whatever_an_earlier_test_left(
+    _stale_cache: None, pinned_lookup_cache: None, db_session: AsyncSession
+) -> None:
     assert await _statements_of_a_read(db_session) == LOOKUP_TABLE_READS
 
 
-async def test_the_fixture_sets_an_infinite_time_to_live_while_it_is_active(pinned_lookup_cache: None) -> None:
-    del pinned_lookup_cache
-    assert lookup_cache.TTL_SECONDS == float("inf")
+async def test_the_fixture_empties_the_cache_and_restores_the_time_to_live_at_teardown() -> None:
+    before = lookup_cache.TTL_SECONDS
+    with pytest.MonkeyPatch.context() as patch:
+        generator = pinned_lookup_cache_fixture.__wrapped__(patch)
+        next(generator)
+        assert lookup_cache.TTL_SECONDS == float("inf")
+        lookup_cache._cache = lookup_cache.Lookups()
+        with pytest.raises(StopIteration):
+            next(generator)
+        assert lookup_cache._cache is None
+    assert lookup_cache.TTL_SECONDS == before
