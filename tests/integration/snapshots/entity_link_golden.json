@@ -56,6 +56,24 @@
      "degree": 2
     },
     {
+     "ref": "tag:ELGH/design",
+     "type": "tag",
+     "title": "design",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "tag:ELGH/ops",
+     "type": "tag",
+     "title": "ops",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
      "ref": "ELGH-2",
      "type": "issue",
      "title": "Bridge",
@@ -162,9 +180,33 @@
      "direction": "out"
     },
     {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
+     "direction": "out"
+    },
+    {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
      "direction": null
     },
     {
@@ -213,7 +255,7 @@
    "truncated": false
   },
   "agent_depth_2_compact": [
-   "root: ELGH-5 \"Root\" [ELG New] (files 1) (12 nodes, 15 edges)",
+   "root: ELGH-5 \"Root\" [ELG New] (files 1) (14 nodes, 19 edges)",
    "ELGH-5 -wiki_link-> wiki:ELGH/design-notes \"Design Notes\" (files 1)",
    "ELGH-5 -wiki_link-> wiki:ELGH/missing-page (broken)",
    "ELGH-5 -mention-> ELGH-3 \"Private rollout plan\" [ELG New]",
@@ -221,7 +263,11 @@
    "ELGH-5 -attachment_link-> attachment:<chart> \"chart.png\"",
    "ELGH-5 -relation:blocks-> ELGH-4",
    "ELGH-5 -tagged-> tag:ELGH/rollout (degree 2)",
+   "ELGH-5 -tagged-> tag:ELGH/design (degree 2)",
+   "ELGH-5 -tagged-> tag:ELGH/ops (degree 2)",
    "wiki:ELGH/design-notes -mention-> ELGH-2 \"Bridge\" [ELG New]",
+   "wiki:ELGH/design-notes -tagged-> tag:ELGH/design",
+   "wiki:ELGH/design-notes -tagged-> tag:ELGH/ops",
    "ELGH-3 -mention-> ELGH-1 \"Target\" [ELG New]",
    "ELGH-3 -commit-> commit:deadbeef2222 \"Private rollout\"",
    "ELGH-3 -pull_request-> pr:<private> \"#8 Rollout\" [closed]",
@@ -432,6 +478,24 @@
      "project": null
     },
     {
+     "ref": "tag:ELGH/design",
+     "type": "tag",
+     "title": "design",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "tag:ELGH/ops",
+     "type": "tag",
+     "title": "ops",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
      "ref": "attachment:<sketch>",
      "type": "attachment",
      "title": "sketch.png",
@@ -541,6 +605,18 @@
      "direction": null
     },
     {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
@@ -550,6 +626,18 @@
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
      "direction": null
     }
    ],
@@ -622,6 +710,75 @@
    "path: ELGH-5 -> ELGH-1, 2 hops",
    "ELGH-5 \"Root\" [ELG New] -mention-> ELGH-3 \"Private rollout plan\" [ELG New]",
    "ELGH-3 -mention-> ELGH-1 \"Target\" [ELG New]"
+  ],
+  "tag_path": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH"
+   },
+   "to": {
+    "ref": "wiki:ELGH/design-notes",
+    "type": "wiki_page",
+    "title": "Design Notes",
+    "status": null,
+    "url": "/projects/ELGH/wiki/design-notes/",
+    "project": "ELGH"
+   },
+   "path": {
+    "hops": 2,
+    "nodes": [
+     {
+      "ref": "ELGH-5",
+      "type": "issue",
+      "title": "Root",
+      "status": "ELG New",
+      "url": "/issue/ELGH-5/",
+      "project": "ELGH"
+     },
+     {
+      "ref": "tag:ELGH/design",
+      "type": "tag",
+      "title": "design",
+      "status": null,
+      "url": null,
+      "project": "ELGH",
+      "degree": 2
+     },
+     {
+      "ref": "wiki:ELGH/design-notes",
+      "type": "wiki_page",
+      "title": "Design Notes",
+      "status": null,
+      "url": "/projects/ELGH/wiki/design-notes/",
+      "project": "ELGH"
+     }
+    ],
+    "edges": [
+     {
+      "source": "ELGH-5",
+      "target": "tag:ELGH/design",
+      "kind": "tagged",
+      "direction": null
+     },
+     {
+      "source": "wiki:ELGH/design-notes",
+      "target": "tag:ELGH/design",
+      "kind": "tagged",
+      "direction": null
+     }
+    ]
+   },
+   "reason": null,
+   "explored": 5
+  },
+  "tag_path_compact": [
+   "path: ELGH-5 -> wiki:ELGH/design-notes, 2 hops",
+   "ELGH-5 \"Root\" [ELG New] -tagged-> tag:ELGH/design (degree 2)",
+   "wiki:ELGH/design-notes \"Design Notes\" -tagged-> tag:ELGH/design"
   ]
  },
  "reader": {
@@ -670,6 +827,24 @@
      "url": null,
      "project": "ELGH",
      "degree": 1
+    },
+    {
+     "ref": "tag:ELGH/design",
+     "type": "tag",
+     "title": "design",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "tag:ELGH/ops",
+     "type": "tag",
+     "title": "ops",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
     },
     {
      "ref": "ELGH-2",
@@ -738,9 +913,33 @@
      "direction": "out"
     },
     {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
+     "direction": "out"
+    },
+    {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
      "direction": null
     },
     {
@@ -759,14 +958,18 @@
    "truncated": false
   },
   "agent_depth_2_compact": [
-   "root: ELGH-5 \"Root\" [ELG New] (files 1) (7 nodes, 9 edges)",
+   "root: ELGH-5 \"Root\" [ELG New] (files 1) (9 nodes, 13 edges)",
    "ELGH-5 -wiki_link-> wiki:ELGH/design-notes \"Design Notes\" (files 1)",
    "ELGH-5 -wiki_link-> wiki:ELGH/missing-page (broken)",
    "ELGH-5 -mention-> ELGH-4 \"Blocked work\" [ELG New]",
    "ELGH-5 -attachment_link-> attachment:<chart> \"chart.png\"",
    "ELGH-5 -relation:blocks-> ELGH-4",
    "ELGH-5 -tagged-> tag:ELGH/rollout (degree 1)",
+   "ELGH-5 -tagged-> tag:ELGH/design (degree 2)",
+   "ELGH-5 -tagged-> tag:ELGH/ops (degree 2)",
    "wiki:ELGH/design-notes -mention-> ELGH-2 \"Bridge\" [ELG New]",
+   "wiki:ELGH/design-notes -tagged-> tag:ELGH/design",
+   "wiki:ELGH/design-notes -tagged-> tag:ELGH/ops",
    "ELGH-4 -commit-> commit:c0ffee001111 \"Unblock the work\"",
    "ELGH-4 -pull_request-> pr:<public> \"#7 Unblock\" [open]"
   ],
@@ -925,6 +1128,24 @@
      "degree": 1
     },
     {
+     "ref": "tag:ELGH/design",
+     "type": "tag",
+     "title": "design",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "tag:ELGH/ops",
+     "type": "tag",
+     "title": "ops",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
      "ref": "attachment:<sketch>",
      "type": "attachment",
      "title": "sketch.png",
@@ -998,6 +1219,18 @@
      "direction": null
     },
     {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
@@ -1007,6 +1240,18 @@
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
      "direction": null
     }
    ],
@@ -1094,6 +1339,75 @@
    "ELGH-5 \"Root\" [ELG New] -wiki_link-> wiki:ELGH/design-notes \"Design Notes\"",
    "wiki:ELGH/design-notes -mention-> ELGH-2 \"Bridge\" [ELG New]",
    "ELGH-2 -mention-> ELGH-1 \"Target\" [ELG New]"
+  ],
+  "tag_path": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH"
+   },
+   "to": {
+    "ref": "wiki:ELGH/design-notes",
+    "type": "wiki_page",
+    "title": "Design Notes",
+    "status": null,
+    "url": "/projects/ELGH/wiki/design-notes/",
+    "project": "ELGH"
+   },
+   "path": {
+    "hops": 2,
+    "nodes": [
+     {
+      "ref": "ELGH-5",
+      "type": "issue",
+      "title": "Root",
+      "status": "ELG New",
+      "url": "/issue/ELGH-5/",
+      "project": "ELGH"
+     },
+     {
+      "ref": "tag:ELGH/design",
+      "type": "tag",
+      "title": "design",
+      "status": null,
+      "url": null,
+      "project": "ELGH",
+      "degree": 2
+     },
+     {
+      "ref": "wiki:ELGH/design-notes",
+      "type": "wiki_page",
+      "title": "Design Notes",
+      "status": null,
+      "url": "/projects/ELGH/wiki/design-notes/",
+      "project": "ELGH"
+     }
+    ],
+    "edges": [
+     {
+      "source": "ELGH-5",
+      "target": "tag:ELGH/design",
+      "kind": "tagged",
+      "direction": null
+     },
+     {
+      "source": "wiki:ELGH/design-notes",
+      "target": "tag:ELGH/design",
+      "kind": "tagged",
+      "direction": null
+     }
+    ]
+   },
+   "reason": null,
+   "explored": 5
+  },
+  "tag_path_compact": [
+   "path: ELGH-5 -> wiki:ELGH/design-notes, 2 hops",
+   "ELGH-5 \"Root\" [ELG New] -tagged-> tag:ELGH/design (degree 2)",
+   "wiki:ELGH/design-notes \"Design Notes\" -tagged-> tag:ELGH/design"
   ]
  },
  "admin": {
@@ -1155,6 +1469,24 @@
      "ref": "tag:ELGH/rollout",
      "type": "tag",
      "title": "rollout",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "tag:ELGH/design",
+     "type": "tag",
+     "title": "design",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "tag:ELGH/ops",
+     "type": "tag",
+     "title": "ops",
      "status": null,
      "url": null,
      "project": "ELGH",
@@ -1275,9 +1607,33 @@
      "direction": "out"
     },
     {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": "out"
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
+     "direction": "out"
+    },
+    {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
      "direction": null
     },
     {
@@ -1326,7 +1682,7 @@
    "truncated": false
   },
   "agent_depth_2_compact": [
-   "root: ELGH-5 \"Root\" [ELG New] (files 1) (13 nodes, 16 edges)",
+   "root: ELGH-5 \"Root\" [ELG New] (files 1) (15 nodes, 20 edges)",
    "ELGH-5 -wiki_link-> wiki:ELGH/design-notes \"Design Notes\" (files 1)",
    "ELGH-5 -wiki_link-> wiki:ELGH/missing-page (broken)",
    "ELGH-5 -mention-> ELGH-3 \"Private rollout plan\" [ELG New]",
@@ -1335,7 +1691,11 @@
    "ELGH-5 -attachment_link-> attachment:<numbers> \"numbers.png\" (in ELGH-5#2)",
    "ELGH-5 -relation:blocks-> ELGH-4",
    "ELGH-5 -tagged-> tag:ELGH/rollout (degree 2)",
+   "ELGH-5 -tagged-> tag:ELGH/design (degree 2)",
+   "ELGH-5 -tagged-> tag:ELGH/ops (degree 2)",
    "wiki:ELGH/design-notes -mention-> ELGH-2 \"Bridge\" [ELG New]",
+   "wiki:ELGH/design-notes -tagged-> tag:ELGH/design",
+   "wiki:ELGH/design-notes -tagged-> tag:ELGH/ops",
    "ELGH-3 -mention-> ELGH-1 \"Target\" [ELG New]",
    "ELGH-3 -commit-> commit:deadbeef2222 \"Private rollout\"",
    "ELGH-3 -pull_request-> pr:<private> \"#8 Rollout\" [closed]",
@@ -1570,6 +1930,24 @@
      "project": null
     },
     {
+     "ref": "tag:ELGH/design",
+     "type": "tag",
+     "title": "design",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
+     "ref": "tag:ELGH/ops",
+     "type": "tag",
+     "title": "ops",
+     "status": null,
+     "url": null,
+     "project": "ELGH",
+     "degree": 2
+    },
+    {
      "ref": "attachment:<sketch>",
      "type": "attachment",
      "title": "sketch.png",
@@ -1687,6 +2065,18 @@
      "direction": null
     },
     {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "ELGH-5",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
@@ -1696,6 +2086,18 @@
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/design",
+     "kind": "tagged",
+     "direction": null
+    },
+    {
+     "source": "wiki:ELGH/design-notes",
+     "target": "tag:ELGH/ops",
+     "kind": "tagged",
      "direction": null
     }
    ],
@@ -1768,6 +2170,75 @@
    "path: ELGH-5 -> ELGH-1, 2 hops",
    "ELGH-5 \"Root\" [ELG New] -mention-> ELGH-3 \"Private rollout plan\" [ELG New]",
    "ELGH-3 -mention-> ELGH-1 \"Target\" [ELG New]"
+  ],
+  "tag_path": {
+   "root": {
+    "ref": "ELGH-5",
+    "type": "issue",
+    "title": "Root",
+    "status": "ELG New",
+    "url": "/issue/ELGH-5/",
+    "project": "ELGH"
+   },
+   "to": {
+    "ref": "wiki:ELGH/design-notes",
+    "type": "wiki_page",
+    "title": "Design Notes",
+    "status": null,
+    "url": "/projects/ELGH/wiki/design-notes/",
+    "project": "ELGH"
+   },
+   "path": {
+    "hops": 2,
+    "nodes": [
+     {
+      "ref": "ELGH-5",
+      "type": "issue",
+      "title": "Root",
+      "status": "ELG New",
+      "url": "/issue/ELGH-5/",
+      "project": "ELGH"
+     },
+     {
+      "ref": "tag:ELGH/design",
+      "type": "tag",
+      "title": "design",
+      "status": null,
+      "url": null,
+      "project": "ELGH",
+      "degree": 2
+     },
+     {
+      "ref": "wiki:ELGH/design-notes",
+      "type": "wiki_page",
+      "title": "Design Notes",
+      "status": null,
+      "url": "/projects/ELGH/wiki/design-notes/",
+      "project": "ELGH"
+     }
+    ],
+    "edges": [
+     {
+      "source": "ELGH-5",
+      "target": "tag:ELGH/design",
+      "kind": "tagged",
+      "direction": null
+     },
+     {
+      "source": "wiki:ELGH/design-notes",
+      "target": "tag:ELGH/design",
+      "kind": "tagged",
+      "direction": null
+     }
+    ]
+   },
+   "reason": null,
+   "explored": 5
+  },
+  "tag_path_compact": [
+   "path: ELGH-5 -> wiki:ELGH/design-notes, 2 hops",
+   "ELGH-5 \"Root\" [ELG New] -tagged-> tag:ELGH/design (degree 2)",
+   "wiki:ELGH/design-notes \"Design Notes\" -tagged-> tag:ELGH/design"
   ]
  }
 }

@@ -2,14 +2,16 @@
 
 One fixture world holds every kind of item the graph knows: issues (one of
 them private), wiki pages, a broken wiki link, attachments (on an issue, a
-wiki page and a private comment), commits, pull requests and a tag. Three
-readers read it: an insider who may see the private issue (it is assigned to
+wiki page and a private comment), commits, pull requests and tags (the root issue has three and
+the wiki page two, linked in another order than the tag ids, so the order of tag edges is covered).
+Three readers read it: an insider who may see the private issue (it is assigned to
 them), the plain reader, who may not, and an admin, who also sees the file on
 the private comment. For each the snapshot
 records ``get_links`` at depth 2 over the agent's default kinds (hubs on, as
 ``specivo_get_links`` reads it), the REST default kinds at depth 1 (attachment
 edges included), the compact text, the project graph, and the shortest path
-between two issues whose shortest route runs through the private issue.
+between two issues whose shortest route runs through the private issue, and the path from the root
+issue to the wiki page over tags only (two routes of equal length, through "design" or "ops").
 
 It guards refactors of the read side: any change in output, order or
 visibility fails here. When a change is intended, regenerate the file and
@@ -42,7 +44,17 @@ from specivo.services.entity_link_query import compact_graph, compact_path, find
 from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, ITEM_KINDS, resolve_root
 from tests.factories.user import UserFactory
 from tests.fixtures.forge_hooks import make_integration
-from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, links, page, rebuild
+from tests.integration.link_graph_helpers import (
+    World,
+    build_world,
+    comment,
+    grant,
+    issue,
+    links,
+    page,
+    rebuild,
+    wiki_ref,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -94,7 +106,20 @@ async def _build(db: AsyncSession, world: World) -> dict[str, Any]:
     tag = Tag(project_id=home.id, name="rollout")
     db.add(tag)
     await db.flush()
-    db.add_all([TagLink(tag_id=tag.id, issue_id=root.id), TagLink(tag_id=tag.id, issue_id=private.id)])
+    # Two more tags, created after "rollout" so their ids are higher. The links below are added in
+    # an order that differs from the tag id order (root: ops, rollout, design; notes: ops, design),
+    # so the heap order of the link rows is not the expected edge order and a read without ORDER BY
+    # shows it.
+    design_tag = Tag(project_id=home.id, name="design")
+    ops_tag = Tag(project_id=home.id, name="ops")
+    db.add_all([design_tag, ops_tag])
+    await db.flush()
+    db.add(TagLink(tag_id=ops_tag.id, issue_id=root.id))
+    db.add(TagLink(tag_id=tag.id, issue_id=root.id))
+    db.add(TagLink(tag_id=design_tag.id, issue_id=root.id))
+    db.add(TagLink(tag_id=tag.id, issue_id=private.id))
+    db.add(TagLink(tag_id=ops_tag.id, wiki_page_id=notes.id))
+    db.add(TagLink(tag_id=design_tag.id, wiki_page_id=notes.id))
     integration = await make_integration(db, home)
     public_commit = RepositoryCommit(integration_id=integration.id, sha=SHA_PUBLIC, message="Unblock the work\n\nbody")
     private_commit = RepositoryCommit(integration_id=integration.id, sha=SHA_PRIVATE, message="Private rollout")
@@ -136,6 +161,7 @@ async def _build(db: AsyncSession, world: World) -> dict[str, Any]:
         "insider": insider,
         "root": root.display_key,
         "target": target.display_key,
+        "notes": wiki_ref(home, notes.slug),
         "private": private.display_key,
         "ids": {
             "attachment": {chart.id: "chart", sketch.id: "sketch", numbers.id: "numbers"},
@@ -169,6 +195,10 @@ async def _reads(db: AsyncSession, user: User, world: World, made: dict[str, Any
     rest = await links.get_links(db, user, root, default_kinds=ITEM_KINDS)
     project = await links.get_project_graph(db, user, world.home.id)
     path = await find_path(db, user, root, goal)
+    notes = await resolve_root(db, user, made["notes"], hubs=True)
+    # Over tags only, the issue and the page meet through "design" or "ops": which one is found
+    # first follows the order of the batched tag read.
+    tag_path = await find_path(db, user, root, notes, types=["tagged"])
     out = {
         "agent_depth_2": agent_dict,
         "agent_depth_2_compact": agent_compact.splitlines(),
@@ -176,6 +206,8 @@ async def _reads(db: AsyncSession, user: User, world: World, made: dict[str, Any
         "project_graph": project.as_dict(),
         "path": path.as_dict(),
         "path_compact": compact_path(path).splitlines(),
+        "tag_path": tag_path.as_dict(),
+        "tag_path_compact": compact_path(tag_path).splitlines(),
     }
     return _normalise(out, made["ids"])
 
