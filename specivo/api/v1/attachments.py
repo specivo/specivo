@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Form, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.api.file_responses import FILE_HEADERS, HardenedFileResponse
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
@@ -129,27 +130,17 @@ async def get_attachment(
     return _attachment_out(attachment)
 
 
-#: Headers of every served file, so an uploaded file can never act as a page of this origin:
-#: a polyglot (valid audio and valid HTML at once) opened directly runs in a sandbox with nothing
-#: allowed, and other sites cannot embed it. ``X-Content-Type-Options: nosniff`` comes with every
-#: response from ``RequestIDMiddleware``; the middleware keeps this CSP instead of the page one.
-FILE_HEADERS: dict[str, str] = {
-    "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'none'",
-    "Cross-Origin-Resource-Policy": "same-origin",
-}
-
-
 @router.get("/attachments/{attachment_id}/download/")
 async def download_attachment(
     attachment_id: int,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> FileResponse:
-    """Download an attachment file; HTTP range requests (``Range: bytes=...``) answer 206.
+    """Download an attachment file, always as a download; HTTP range requests (``Range: bytes=...``) answer 206.
 
-    A meeting's recording is served inline (for ``<audio>``/``<video>``) as
-    the type sniffed from its content at upload, and only while that is an
-    allowed media type; every other file is served as a download.
+    A meeting's recording is not served here (404, to everyone, as for an id
+    that does not exist): it has its own routes,
+    ``/projects/{key}/meetings/{n}/media/stream/`` and ``.../media/download/``.
     """
     attachment = await _service.get_visible(db, attachment_id, current_user)
 
@@ -158,12 +149,12 @@ async def download_attachment(
 
     # Let Starlette's FileResponse handle Content-Disposition encoding
     # (RFC 5987) — avoids header injection from filenames with quotes.
-    return FileResponse(
+    return HardenedFileResponse(
         path=str(file_path),
+        missing=NotFoundError(f"Attachment {attachment_id} not found"),
         media_type=content_type,
         filename=attachment.filename,
         content_disposition_type=disposition,
-        headers=FILE_HEADERS,
     )
 
 
@@ -187,8 +178,9 @@ async def attachment_thumbnail(
     attachment = await _service.get_visible(db, attachment_id, current_user)
     path = await _service.thumbnail(attachment)
     # A preview Specivo itself encoded, so it is safe to show inline.
-    return FileResponse(
+    return HardenedFileResponse(
         path=str(path),
+        missing=NotFoundError(f"Attachment {attachment_id} not found"),
         media_type="image/webp",
         headers={"Cache-Control": "private, max-age=86400", **FILE_HEADERS},
     )

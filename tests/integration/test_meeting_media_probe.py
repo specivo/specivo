@@ -224,7 +224,7 @@ async def _assert_discarded(
     db: AsyncSession,
     number: int,
     upload_dir: Path,
-    url: str,
+    media: dict,
     reason: str,
     main_side: str,
 ) -> None:
@@ -237,13 +237,14 @@ async def _assert_discarded(
     assert got["media_deleted_at"] is not None and got["media_deleted_by"] is None
     assert meeting.media_attachment_id is None
     assert list((upload_dir / "meeting-media").iterdir()) == []
-    assert (await call(client, world, "member", "GET", url)).status_code == 404
+    for url in (media["url"], media["download_url"]):
+        assert (await call(client, world, "member", "GET", url)).status_code == 404
     rows = await _rejected_rows(db, meeting.id)
     assert len(rows) == 1
     assert rows[0].user_id is None and rows[0].project_id == world.project.id
     assert rows[0].details == {
         "number": number,
-        "attachment_id": int(url.rstrip("/").split("/")[-2]),
+        "attachment_id": media["attachment_id"],
         "reason": reason,
         "main_side": main_side,
     }
@@ -262,12 +263,12 @@ async def test_a_truncated_video_is_discarded_and_the_meeting_says_why(
     cut = tmp_path / "cut.mp4"
     cut.write_bytes(whole[: len(whole) // 2])
     number = await _meeting(client, world)
-    url = (await _upload(client, world, number, cut, "video/mp4"))["media"]["url"]
+    media = (await _upload(client, world, number, cut, "video/mp4"))["media"]
     meeting = await _row(db_session, world, number)
     version = meeting.lock_version
     stored = await _probe_now(db_session, world, number)
     assert stored is not None and stored.error == "unreadable"
-    await _assert_discarded(client, world, db_session, number, upload_dir, url, "unreadable", "disagree")
+    await _assert_discarded(client, world, db_session, number, upload_dir, media, "unreadable", "disagree")
     # A background verdict: the meeting's version does not move.
     assert (await _row(db_session, world, number)).lock_version == version
 
@@ -284,9 +285,7 @@ async def test_a_text_file_that_passes_the_mp3_check_is_discarded(
     assert uploaded["content_type"] == "audio/mpeg"
     stored = await _probe_now(db_session, world, number)
     assert stored is not None and stored.error in ("unreadable", "no_media_streams")
-    await _assert_discarded(
-        client, world, db_session, number, upload_dir, uploaded["url"], str(stored.error), "disagree"
-    )
+    await _assert_discarded(client, world, db_session, number, upload_dir, uploaded, str(stored.error), "disagree")
 
 
 @needs_ffmpeg
@@ -298,10 +297,10 @@ async def test_a_video_without_sound_is_discarded(
     media_dir: Path,  # noqa: F811
 ) -> None:
     number = await _meeting(client, world)
-    url = (await _upload(client, world, number, make(media_dir, "silent"), "video/mp4"))["media"]["url"]
+    media = (await _upload(client, world, number, make(media_dir, "silent"), "video/mp4"))["media"]
     stored = await _probe_now(db_session, world, number)
     assert stored is not None and stored.error == "no_audio_stream"
-    await _assert_discarded(client, world, db_session, number, upload_dir, url, "no_audio_stream", "disagree")
+    await _assert_discarded(client, world, db_session, number, upload_dir, media, "no_audio_stream", "disagree")
 
 
 @needs_ffmpeg

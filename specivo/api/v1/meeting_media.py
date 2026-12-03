@@ -5,8 +5,17 @@ with the file in ``file`` and answers the meeting (201). The file must be
 MP3, M4A/MP4, Ogg, WAV or WebM, told from its content (415
 ``media_type_not_allowed`` otherwise, whatever its name), and at most
 ``MEETING_MEDIA_MAX_SIZE_MB`` (413 ``media_too_large``). A second upload
-replaces the first. The recording is played from ``media.url``, the
-attachment download route, which serves HTTP range requests.
+replaces the first.
+
+``GET /projects/{key}/meetings/{n}/media/stream/`` (``media.url``) plays the
+recording inline, with HTTP range requests (206, 416); ``GET
+.../media/download/`` (``media.download_url``) sends the same file as a
+download. Both are for anyone who may open the meeting, answer ``HEAD``
+too, and answer 404 for a meeting without a recording, as for one the
+caller may not open. Audited: ``meeting_media_played`` once per caller,
+recording, address and hour; ``meeting_media_downloaded`` once per download
+(the request whose answer carries the file's first byte). The generic attachment routes
+never serve a recording. See ``specivo.services.meeting_media_files``.
 
 ``DELETE /projects/{key}/meetings/{n}/media/`` deletes the file and answers
 the meeting with ``media_deleted_at`` set; passages and their times stay.
@@ -23,32 +32,35 @@ under the meeting's lock once the file is in. See
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, status
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.api.file_responses import NO_STORE_FILE_HEADERS, HardenedFileResponse
 from specivo.core.database import DB_SESSION
 from specivo.core.security import get_current_user
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.meeting import MeetingOut
-from specivo.services import transcript_access
+from specivo.services import meeting_media_files, transcript_access
 from specivo.services.attachment_service import AttachmentService
-from specivo.services.meeting_access import require_access
+from specivo.services.meeting_access import meeting_not_found
 from specivo.services.meeting_link_service import MeetingLinkService
+from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_media_service import MeetingMediaService
 from specivo.services.meeting_media_upload import receive
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
-from specivo.services.project_service import ProjectService
 from specivo.services.transcript_service import release_connection
 
 router = APIRouter(tags=["meetings"])
-_projects = ProjectService()
 _meetings = MeetingService()
 _links = MeetingLinkService()
 _media = MeetingMediaService()
 
-_PATH = "/projects/{project_key}/meetings/{number}/media/"
+# ``:int``: only digits reach these routes, as the nginx locations for them match (a ``+1`` or ``1.0`` that
+# Pydantic would read as 1 is a 404 here, never served around those locations).
+_PATH = "/projects/{project_key}/meetings/{number:int}/media/"
 _UPLOAD_BODY = {
     "requestBody": {
         "required": True,
@@ -109,10 +121,60 @@ async def delete_media(
     db: AsyncSession = DB_SESSION,
 ) -> MeetingOut:
     """Delete the meeting's recording; the transcript and its times stay."""
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, current_user)
-    await require_access(db, current_user, project, request=request)
-    meeting = await _meetings.get_for_reader(db, project, number, current_user, write=Permission.MANAGE_MEETINGS)
-    await require_access(db, current_user, project, Permission.MANAGE_MEETINGS, request=request)
+    project, meeting = await find_meeting(
+        db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request=request
+    )
     meeting = await _media.delete(db, meeting, current_user)
     return await _out(db, project, meeting, current_user)
+
+
+_FILE_RESPONSES: dict[int | str, dict[str, object]] = {
+    206: {"description": "The range asked for"},
+    404: {"description": "No such meeting, or no recording, for the caller"},
+    416: {"description": "The range is outside the file"},
+}
+
+
+def _fetch(request: Request) -> meeting_media_files.Fetch:
+    return meeting_media_files.Fetch(
+        head=request.method == "HEAD", range=request.headers.get("range"), if_range=request.headers.get("if-range")
+    )
+
+
+def _send(served: meeting_media_files.ServedFile) -> FileResponse:
+    return HardenedFileResponse(
+        path=served.path,
+        missing=meeting_not_found(),
+        headers=NO_STORE_FILE_HEADERS,
+        media_type=served.content_type,
+        filename=served.filename,
+        content_disposition_type=served.disposition,
+    )
+
+
+@router.get(_PATH + "stream/", response_class=FileResponse, responses=_FILE_RESPONSES)
+@router.head(_PATH + "stream/", include_in_schema=False)
+async def stream_media(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> FileResponse:
+    """Play the meeting's recording, inline, with range requests; see the module docstring."""
+    served = await meeting_media_files.stream(db, project_key, number, current_user, request, _fetch(request))
+    return _send(served)
+
+
+@router.get(_PATH + "download/", response_class=FileResponse, responses=_FILE_RESPONSES)
+@router.head(_PATH + "download/", include_in_schema=False)
+async def download_media(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> FileResponse:
+    """Download the meeting's recording; see the module docstring."""
+    served = await meeting_media_files.download(db, project_key, number, current_user, request, _fetch(request))
+    return _send(served)

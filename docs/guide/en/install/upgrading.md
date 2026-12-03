@@ -214,6 +214,12 @@ deleted, and the meeting says why (see
 already stored when the worker probes them, so take a backup of the data directory first. The `celery-media` worker now runs one task at a time
 in its own process (`--pool=solo`); take the new `docker-compose.yml`.
 
+Recordings are played from `GET /api/v1/projects/<key>/meetings/<n>/media/stream/` and downloaded
+from `.../media/download/` (`media.url` and `media.download_url` in the meeting). The general
+attachment routes answer `404` for a recording, to administrators too. Take the new
+`nginx/default.conf`: it adds a location for these routes. Behind a proxy of your own, make sure it
+forwards the `Range` header for them and does not cache the answers.
+
 ### Schema clean-up
 
 Migration `0108` brings the database in line with the models: two API key columns become `BIGINT`,

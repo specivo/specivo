@@ -48,6 +48,24 @@ the wait leaves an event out and the row is written anyway. Only when the
 claims index is full (:data:`MAX_CLAIMS`, logged) is a count taken without
 a claim, and a late answer can then lose it, as before claims existed.
 
+A policy can also set its own window (``window``, seconds) and stop counting
+(``count=False``): the events left out after a key's row are then dropped,
+not counted, and nothing of the key waits for the sweep. For events whose
+repeats say nothing, such as the range requests of one playback
+(``meeting_media_played``: one row per caller, recording, address and hour).
+
+When Valkey cannot be asked, an event is written (losing the throttle is
+better than losing the row). An uncounted policy can ask for a fallback
+instead (``local_fallback``): the key's window is then kept in this
+process (:data:`LOCAL_WINDOWS`, oldest dropped first), so each worker
+writes at most one row per key and window while Valkey is down, and never
+none. Uncounted read events need it: their repeats are bounded by nothing
+but the throttle, so with Valkey down a player's every range request would
+otherwise become a row. When Valkey answered too late, the script may have
+opened the key's window all the same; an uncounted admission then gives
+that window back (only if it still holds its own mark), so a late answer
+cannot leave the rest of the window without a row.
+
 A caller's :class:`Policy` says what belongs to its keys. By default the
 address is not part of the key (forwarded headers can influence it, and the
 key must not grow with them), so the addresses are counted apart. Keys built
@@ -86,6 +104,8 @@ import asyncio
 import json
 import logging
 import secrets
+import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -167,6 +187,39 @@ _COUNT_DETAILS = ("suppressed", "ips", "ips_omitted", "first_at", "last_at", "su
 _ADDRESS_MAX = 45
 
 
+#: At most this many keys keep a window in this process while Valkey cannot be asked (``local_fallback``).
+#: Past it the oldest is dropped: its next event is written again (more rows, never none).
+MAX_LOCAL_WINDOWS = 10_000
+#: Keys with a window kept in this process: key -> when it closes (monotonic seconds), oldest first.
+LOCAL_WINDOWS: OrderedDict[str, float] = OrderedDict()
+#: The unavailable-Valkey warning is logged at most once per this many seconds per process.
+_WARN_INTERVAL_SECONDS = 60.0
+_last_warning = 0.0
+#: Background give-backs still running (kept so they are not collected before they finish).
+_BACKGROUND: set[asyncio.Task[Any]] = set()
+
+
+def _local_admit(key: str, window: int) -> bool:
+    """Admit *key* unless this process holds an open window for it; open one when admitted."""
+    now = time.monotonic()
+    closes = LOCAL_WINDOWS.get(key)
+    if closes is not None and closes > now:
+        return False
+    LOCAL_WINDOWS.pop(key, None)
+    LOCAL_WINDOWS[key] = now + window
+    while len(LOCAL_WINDOWS) > MAX_LOCAL_WINDOWS:
+        LOCAL_WINDOWS.popitem(last=False)
+    return True
+
+
+def _warn_unavailable() -> None:
+    global _last_warning
+    now = time.monotonic()
+    if now - _last_warning >= _WARN_INTERVAL_SECONDS:
+        _last_warning = now
+        logger.warning("Audit throttle: Valkey unavailable; keeping windows in this process")
+
+
 def overflow_keys(event_type: str) -> list[str]:
     """The overflow count, its addresses, its span and the list of event types with one, for *event_type*."""
     count = f"{OVERFLOW_PREFIX}{event_type}"
@@ -217,8 +270,24 @@ class Policy:
     #: Whether a row that cannot be stored reopens its window (so the next event writes at once). Not for
     #: keys anyone can repeat: while the database fails, each repeat would wait for it again.
     reopen: bool = True
+    #: At most one row per key in this many seconds.
+    window: int = WINDOW_SECONDS
+    #: Whether the events left out are counted (and written later, by the key's next row or the sweep). Off
+    #: for events whose repeats say nothing, such as the range requests of one playback: the key's one row
+    #: per window is all that is written, and nothing waits for the sweep.
+    count: bool = True
+    #: While Valkey cannot be asked (or does not answer in time), keep the key's window in this process
+    #: instead of writing every event. Only for uncounted events (a count needs Valkey to be kept).
+    local_fallback: bool = False
 
     def __post_init__(self) -> None:
+        if self.window <= 0:
+            raise ValueError("window must be at least one second")
+        if self.count and self.window > self.count_ttl:
+            # A count would expire before the window that holds it back closes, and be lost.
+            raise ValueError("count_ttl must be at least the window when the left-out events are counted")
+        if self.local_fallback and self.count:
+            raise ValueError("local_fallback is for uncounted events only (count=False)")
         if self.due_key not in DUE_INDEXES:
             raise ValueError(f"Unknown due index {self.due_key!r}")
         if not 0 < self.count_ttl <= DUE_INDEXES[self.due_key]:
@@ -338,7 +407,8 @@ async def admit(
     *event* is the full row (``event_type``, columns, ``details``, request
     columns). Atomic in Valkey, so concurrent requests write one row per
     window between them. When Valkey cannot be asked or does not answer
-    within *wait* seconds the event is admitted as it is. A script that ran
+    within *wait* seconds the event is admitted as it is (left out, logged,
+    when the policy does not fail open). A script that ran
     all the same, after the wait was given up, took its count into a claim
     that nothing drops, so the sweep gives it back later.
     """
@@ -354,7 +424,7 @@ async def admit(
             claim_key(mark),
             CLAIMS_KEY,
             mark,
-            WINDOW_SECONDS,
+            policy.window,
             policy.count_ttl,
             MAX_ADDRESSES,
             _template(event, policy),
@@ -365,11 +435,12 @@ async def admit(
             event_type,
             _address(event),
             *claim_args(),
+            "1" if policy.count else "0",
         )
         result = await asyncio.wait_for(answer, wait)
-    except Exception:
-        logger.debug("Audit throttle unavailable; writing the row", exc_info=True)
-        return Admission(key=key, row=event, policy=policy)
+    except Exception as exc:
+        logger.debug("Audit throttle: no answer from Valkey", exc_info=True)
+        return await _without_valkey(key, mark, event, policy, late=isinstance(exc, TimeoutError))
     if result is None:
         return None
     taken, at, claimed = Taken.read(*result[:5]), str(result[5]), bool(result[6])
@@ -384,6 +455,28 @@ async def admit(
         claimed=claimed,
         policy=policy,
     )
+
+
+async def _without_valkey(
+    key: str, mark: str, event: dict[str, Any], policy: Policy, *, late: bool
+) -> Admission | None:
+    """The admission of an event Valkey could not decide: written, or by this process's window (``local_fallback``).
+
+    *late*: the wait ran out, so the script may still have run and opened the
+    key's window; an uncounted key gives it back (if it still holds *mark*),
+    so the rest of the window is not left without a row.
+    """
+    if late and not policy.count:
+        # In the background, with the short wait: a slow Valkey must not stall the request further.
+        task = asyncio.create_task(
+            give_back(key, mark, Taken(), _template(event, policy), policy, wait=VALKEY_TIMEOUT_SECONDS)
+        )
+        _BACKGROUND.add(task)
+        task.add_done_callback(_BACKGROUND.discard)
+    if policy.local_fallback:
+        _warn_unavailable()
+        return Admission(key=key, row=event, policy=policy) if _local_admit(key, policy.window) else None
+    return Admission(key=key, row=event, policy=policy)
 
 
 async def run_script(script: str, keys: list[str], *args: Any, wait: float = HELD_VALKEY_TIMEOUT_SECONDS) -> Any:
@@ -404,6 +497,7 @@ async def give_back(
     policy: Policy = DEFAULT_POLICY,
     count_ttl: int | None = None,
     claim: str = "",
+    wait: float = HELD_VALKEY_TIMEOUT_SECONDS,
 ) -> int | None:
     """Give *taken* back to *key*'s count and reopen its window if it still holds *mark*.
 
@@ -429,6 +523,7 @@ async def give_back(
         *taken.args(),
         "1" if claim else "",
         *dict.fromkeys(taken.members),
+        wait=wait,
     )
     return None if result is None else int(result)
 
@@ -447,6 +542,9 @@ async def restore(admission: Admission) -> None:
     own = _address(admission.row, policy)
     template = _template(admission.row, policy)
     mark = admission.mark if policy.reopen else ""
+    if not policy.count:  # nothing was counted or claimed: only the window is reopened
+        await give_back(admission.key, mark, Taken(), template, policy)
+        return
     claim = admission.mark if admission.claimed else ""
     given = await give_back(admission.key, mark, admission.taken.plus(own, admission.at), template, policy, claim=claim)
     if given == 0:  # the sweep gave the claim back already (its TTL passed): only the lost event is left
@@ -482,7 +580,13 @@ async def admit_held(held: list[HeldEvent]) -> list[Admission]:
 
 
 async def write(
-    session: AsyncSession, key: str, event_type: AuditEvent, *, policy: Policy = DEFAULT_POLICY, **fields: Any
+    session: AsyncSession,
+    key: str,
+    event_type: AuditEvent,
+    *,
+    policy: Policy = DEFAULT_POLICY,
+    hold: bool = True,
+    **fields: Any,
 ) -> None:
     """Write a throttled audit event under *key*; see the module docstring.
 
@@ -494,6 +598,11 @@ async def write(
     *key* ending like a key's own state (``:suppressed``, ``:ips``,
     ``:row``, ``:span``), does (``ValueError``). While the database fails,
     each repeat tries again, since a row that is not stored reopens its window.
+
+    *hold* False decides and writes the row now even inside a request, before
+    the response: for an event whose response may take long (a file sent),
+    whose row must not wait for the transfer to end or be lost with a
+    worker killed during it.
     """
     from specivo.services.security_audit_service import _VALID_EVENTS, current_request_info
 
@@ -502,7 +611,7 @@ async def write(
     if key.endswith(_SUFFIXES):
         raise ValueError(f"Audit throttle key {key!r} ends like a key's own state ({', '.join(_SUFFIXES)})")
     event = {"event_type": str(event_type), "details": {}, **current_request_info(), **fields}
-    if _hold(key, event, policy):
+    if hold and _hold(key, event, policy):
         return
     admission = await admit(key, event, policy=policy)
     if admission is None:

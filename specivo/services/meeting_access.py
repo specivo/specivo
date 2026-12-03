@@ -156,13 +156,15 @@ async def person_sees(session: AsyncSession, actor: User, permission: Permission
 async def audit_hidden_write(
     session: AsyncSession, actor: User, permission: Permission, project_id: int, number: int
 ) -> None:
-    """Audit a write an agent attempted on a meeting hidden from it only by the person it acts for.
+    """Audit a write or an audited read an agent attempted on a meeting hidden from it only by the person it acts for.
 
     Called on the 404 of a write (``MeetingService.get_for_reader`` with
-    ``write``; the transcript preview counts as one, it needs
-    ``manage_meetings`` too). The answer stays 404, so the agent learns
+    ``audit_as``; the transcript preview counts as one, it needs
+    ``manage_meetings`` too), and of a read that is audited itself, with
+    ``view_meetings``: a recording played or downloaded
+    (``meeting_media_files``). The answer stays 404, so the agent learns
     nothing; the row is the one :func:`person_sees` writes for a refused
-    write (event ``on_behalf_of_refused``, reason
+    write, with *permission* the one asked for (event ``on_behalf_of_refused``, reason
     ``on_behalf_of_not_permitted``, the actor, its API key, the person, the
     project and *permission*, never the meeting). Nothing is written for
     anyone else, nor when the agent could not make the write by its own

@@ -852,9 +852,18 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   whole server). Caddy and Traefik have no body limit by default. Many CDNs cap uploads at
   100 MB; set a lower `MEETING_MEDIA_MAX_SIZE_MB` behind one. An upload over the proxy's limit is
   refused by the proxy with its own `413` page.
-- **Playback** uses HTTP range requests on the attachment download route, so people can jump to
-  any point. Proxies pass the `Range` header on by default; do not strip it or cache these
-  responses.
+- **Playback and download** have routes of their own:
+  `/api/v1/projects/<key>/meetings/<n>/media/stream/` plays the recording with HTTP range
+  requests, so people can jump to any point, and `.../media/download/` downloads it. Both are for
+  everyone who may open the meeting and are recorded in the
+  [audit log](audit-log.md#meeting-recordings). The general attachment routes
+  (`/api/v1/attachments/<id>/...`) never serve a recording. The bundled nginx passes `Range`
+  through without buffering or caching, and allows at most 20 open connections per client address
+  on these two routes (`429` past that). Proxies pass the `Range` header on by default; do not
+  strip it or cache these responses. nginx counts connections by the address that connects to it:
+  behind a proxy of your own, or Docker's userland proxy when it publishes nginx's port, every
+  client shares one address, so raise `limit_conn` in `nginx/default.conf` if many people play
+  recordings at once.
 - **Retention:** a project manager can set `meeting_media_retention_days` (project settings,
   `PATCH /api/v1/projects/<key>/`). Once a day the worker deletes the recordings of the project's
   meetings that were held (ended, else started) longer ago than that. Transcripts stay. `0` (the

@@ -73,6 +73,7 @@ from specivo.schemas.transcript_review import (
 from specivo.services import transcript_access
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
+from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_service import MeetingFilters, MeetingService
 from specivo.services.passage_revisions import RevisionReader
 from specivo.services.permission_service import Permission
@@ -104,13 +105,7 @@ async def _meeting(
     db: AsyncSession, project_key: str, number: int, user: User, permission: Permission, request: Request
 ) -> tuple[Project, Meeting]:
     """The meeting the caller may open, after the module and the view check; then *permission* (403)."""
-    project = await _project(db, project_key, user)
-    await require_access(db, user, project, request=request)
-    write = None if permission is Permission.VIEW_MEETINGS else permission
-    meeting = await _meetings.get_for_reader(db, project, number, user, write=write)
-    if permission is not Permission.VIEW_MEETINGS:
-        await require_access(db, user, project, permission, request=request)
-    return project, meeting
+    return await find_meeting(db, project_key, number, user, permission, request=request)
 
 
 def _when(value: str | None, field: str) -> datetime | date | None:

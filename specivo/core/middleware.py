@@ -47,7 +47,7 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     # Safari refuses the socket, and the realtime client then polls instead.
     #
     # media-src is spelled out for the same reason: meeting recordings play in
-    # <audio>/<video> from the attachment download route, same origin only.
+    # <audio>/<video> from the meeting media stream route, same origin only.
     (
         b"content-security-policy",
         b"default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline';"
