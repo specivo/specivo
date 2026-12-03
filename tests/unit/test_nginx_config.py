@@ -96,6 +96,7 @@ def test_recordings_are_served_through_an_unbuffered_location_that_passes_range(
         "proxy_set_header If-Range $http_if_range;",
         "proxy_buffering off;",
         "proxy_cache off;",
+        "proxy_max_temp_file_size 0;",
         "proxy_http_version 1.1;",
         "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
         "limit_conn specivo_media 20;",

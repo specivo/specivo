@@ -328,31 +328,40 @@ AI usage.
 | `meeting_media_uploaded`, `meeting_media_deleted` | the person or agent who uploaded or deleted the recording | `number` (the meeting's), for an upload `replaced`, the type and size; an agent's row adds `on_behalf_of` |
 | `meeting_media_expired` | none (the daily retention job) | `number`, `retention_days` |
 | `meeting_media_rejected` | none (the probe found the upload unreadable and deleted it) | `number`, `attachment_id`, `reason`, `main_side` |
-| `meeting_media_played` | whoever played the recording | `number`, `attachment_id`, `api_key_id` (none for a browser session); an agent's row adds `on_behalf_of` |
-| `meeting_media_downloaded` | whoever downloaded the recording | the same |
+| `meeting_media_played` | whoever played the recording | `number`, `attachment_id`, `api_key_id` (none for a browser session); an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
+| `meeting_media_downloaded` | whoever downloaded the recording | the same; `partial` for ranges that do not include the first byte; `suppressed` when repeats were counted into this row |
 
-Rows name the project and the meeting, never the file name.
+Rows name the project and the meeting, never the file name. They are written before the file is
+sent, not when the transfer ends, so a long download or a paused player does not delay its row.
 
 A player fetches a recording in many small range requests, so `meeting_media_played` is written
 **once per account, API key, recording, client address and hour** (UTC): the first request of the
 hour writes the row and the others write nothing; they are not counted. Playing from a second
 address in the same hour writes a second row (the addresses of one IPv6 /64 count as one). A
-person's browser session and their API key count apart.
+person's browser session and their API key count apart. Any `GET` of the stream counts, also one
+answered `416`.
 
-`meeting_media_downloaded` is written **once per download**: for the request that reads the file
-from its first byte (no `Range` header, or a range that starts at 0). The further range requests
-of a split or resumed download write nothing. `HEAD` requests write neither event.
+`meeting_media_downloaded` is written **once per download**: for the request that is answered
+with the file's first byte (no `Range` header, or ranges that include byte 0, however they are
+written). Downloads of the same recording by the same account, API key and address within a
+minute are counted into the next row (`suppressed`) instead of written one by one. Every other
+range request of the download route (the rest of a split or resumed download, or almost all of
+the file without its first byte) writes a row with `partial`, once per account, API key,
+recording, address and hour, its repeats counted. A request refused with `400` or `416` sends
+nothing and writes no download row. `HEAD` requests write neither event.
 
-A row is written for the request, before the answer is known: a range outside the file (`416`)
-still writes one. A request refused because the caller may not open the meeting, or the meeting
-has no recording, writes neither. An agent refused only because the person it works for may not
-open the meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
+The stream also sends the whole file to anyone who asks for it; such a request is recorded as
+`meeting_media_played`, not as a download. The two events say which route was used, not how much
+of the file a client kept.
 
-While the cache server (Valkey) is unreachable, Specivo cannot tell repeated playback requests
-apart. It then writes `meeting_media_played` for every request that starts a playback (from the
-first byte), and nothing for the other range requests (seeks, later parts of the file), so an
-outage gives about one row per playback instead of one per request. Downloads are written as
-always.
+A request refused because the caller may not open the meeting, or the meeting has no recording,
+writes neither event. An agent refused only because the person it works for may not open the
+meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
+
+While the cache server (Valkey) is unreachable, Specivo cannot tell repeated requests apart across
+its workers. Each worker then keeps the hour of `meeting_media_played` itself: at most one row per
+worker, account, API key, recording, address and hour, and never none. Download rows are written
+for every request while Valkey is down.
 
 ### Agent sessions and Hermes receivers
 

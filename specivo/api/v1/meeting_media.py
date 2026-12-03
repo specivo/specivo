@@ -14,7 +14,7 @@ download. Both are for anyone who may open the meeting, answer ``HEAD``
 too, and answer 404 for a meeting without a recording, as for one the
 caller may not open. Audited: ``meeting_media_played`` once per caller,
 recording, address and hour; ``meeting_media_downloaded`` once per download
-(the request that reads from the first byte). The generic attachment routes
+(the request whose answer carries the file's first byte). The generic attachment routes
 never serve a recording. See ``specivo.services.meeting_media_files``.
 
 ``DELETE /projects/{key}/meetings/{n}/media/`` deletes the file and answers
@@ -35,7 +35,7 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.file_responses import NO_STORE_FILE_HEADERS, HardenedFileResponse, starts_at_zero
+from specivo.api.file_responses import NO_STORE_FILE_HEADERS, HardenedFileResponse
 from specivo.core.database import DB_SESSION
 from specivo.core.security import get_current_user
 from specivo.models.meeting import Meeting
@@ -58,7 +58,9 @@ _meetings = MeetingService()
 _links = MeetingLinkService()
 _media = MeetingMediaService()
 
-_PATH = "/projects/{project_key}/meetings/{number}/media/"
+# ``:int``: only digits reach these routes, as the nginx locations for them match (a ``+1`` or ``1.0`` that
+# Pydantic would read as 1 is a 404 here, never served around those locations).
+_PATH = "/projects/{project_key}/meetings/{number:int}/media/"
 _UPLOAD_BODY = {
     "requestBody": {
         "required": True,
@@ -135,7 +137,7 @@ _FILE_RESPONSES: dict[int | str, dict[str, object]] = {
 
 def _fetch(request: Request) -> meeting_media_files.Fetch:
     return meeting_media_files.Fetch(
-        head=request.method == "HEAD", from_start=starts_at_zero(request.headers.get("range"))
+        head=request.method == "HEAD", range=request.headers.get("range"), if_range=request.headers.get("if-range")
     )
 
 

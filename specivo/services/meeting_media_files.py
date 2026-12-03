@@ -18,37 +18,46 @@ recording, a file that is not the meeting's, and a file missing on disk are
 all the same 404 as a meeting that does not exist.
 
 Audit, ids only (never the file name), only for a ``GET`` (``HEAD`` sends no
-file):
+file). Rows are decided and written before the response starts, never held
+for the end of the transfer: a long download or a paused player must not
+delay its row, and a worker killed mid-transfer must not lose it.
 
 - ``meeting_media_played``: one row per caller (user and API key; ``-`` for
   a browser session, so a key counts apart from its owner's session),
   recording, client address (``rate_limit_subject``: an IPv6 /64 is one)
-  and UTC hour. A player fetches a recording in many range requests, so
-  the rows go through the shared audit throttle (``audit_throttle``) with
-  :data:`PLAYED_POLICY`: the requests left out are not counted. A second
-  address in the same hour is a row of its own, so playing from somewhere
-  else leaves a trace.
+  and UTC hour, for any ``GET`` of the stream. A player fetches a recording
+  in many range requests, so the rows go through the shared audit throttle
+  (``audit_throttle``) with :data:`PLAYED_POLICY`: the requests left out are
+  not counted. A second address in the same hour is a row of its own, so
+  playing from somewhere else leaves a trace. While Valkey cannot be asked,
+  each worker keeps the hour's window itself (``local_fallback``): at most
+  one row per worker and key, never none.
+- ``meeting_media_downloaded``: one row per download. A download manager or
+  a resumed download sends several range requests; the request whose
+  answer carries the file's first byte is the download. Which request that
+  is, is decided by the parser that serves the bytes
+  (``core.http_ranges.bytes_sent``, Starlette's own): no ``Range``,
+  an ``If-Range``, or resolved ranges that include byte 0 (a suffix range
+  reaching the start, byte 0 in any part of a multi-range header, more
+  ranges than are served apart). Repeats of a key within a minute
+  (:data:`DOWNLOAD_POLICY`: user, API key, recording, address group) are
+  counted into the next row (``details.suppressed``) instead of written, so
+  a loop of one-byte downloads cannot flood the table.
 
-  While Valkey cannot be asked, the throttle cannot tell repeats apart. A
-  request that reads from the first byte (no ``Range``, or one starting at
-  0: how every playback starts) is then written all the same
-  (:data:`PLAYED_START_POLICY`); any other range request (a seek, the next
-  chunk) is left out (:data:`PLAYED_POLICY` does not fail open). So an
-  outage gives about one row per playback start, never one per range.
-- ``meeting_media_downloaded``: one row per download, not throttled. A
-  download manager or a resumed download sends several range requests; only
-  the request that reads from the first byte is counted, so a download is a
-  row however it is split. A client that never asks for the first byte
-  writes no download row; it still gets the generic ``api_request`` row an
-  API key's requests get.
+  Every other ``GET`` of the download route (a range that starts past byte
+  0: the rest of a split download, or almost all of the file without its
+  first byte) writes a row too, with ``details.partial`` set, throttled per
+  key and hour (:data:`PARTIAL_POLICY`), its repeats counted. So no part of
+  the file leaves the download route without a row.
 
-Both are besides the generic ``api_request`` / ``api_key_used`` rows an API
-key's requests get anyway. A row is written for the request, before the
-answer is known: a range outside the file (416) still counts.
+A header answered 400 or 416 sends nothing; it writes a played row (any
+``GET`` of the stream) but no download row. Both events are besides the
+generic ``api_request`` / ``api_key_used`` rows an API key's requests get.
 """
 
 from __future__ import annotations
 
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -57,6 +66,7 @@ import anyio
 from sqlalchemy import select
 
 from specivo.core.client_ip import rate_limit_subject
+from specivo.core.http_ranges import Sent, bytes_sent
 from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.services import acting_principal, audit_throttle
@@ -66,7 +76,7 @@ from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_media_access import media_file
 from specivo.services.meeting_media_types import served_as
 from specivo.services.meeting_service import principal_details
-from specivo.services.security_audit_service import AuditEvent, SecurityAuditService, current_request_info
+from specivo.services.security_audit_service import AuditEvent, current_request_info
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -76,13 +86,14 @@ if TYPE_CHECKING:
     from specivo.models.user import User
 
 _attachments = AttachmentService()
-_audit = SecurityAuditService()
 
-#: ``meeting_media_played``: one row per key and hour; the range requests between are not counted, and
-#: while Valkey is down a request that does not start a playback is left out.
-PLAYED_POLICY = audit_throttle.Policy(window=3600, count=False, fail_open=False)
-#: The same key for a request that starts a playback: written while Valkey is down.
-PLAYED_START_POLICY = audit_throttle.Policy(window=3600, count=False)
+#: ``meeting_media_played``: one row per key and hour; the range requests between are not counted. While
+#: Valkey is down each worker keeps the window itself.
+PLAYED_POLICY = audit_throttle.Policy(window=3600, count=False, local_fallback=True)
+#: ``meeting_media_downloaded`` for a request answered with byte 0: one row a minute per key, repeats counted.
+DOWNLOAD_POLICY = audit_throttle.Policy(window=60)
+#: ``meeting_media_downloaded`` with ``partial`` for any other range: one row an hour per key, repeats counted.
+PARTIAL_POLICY = audit_throttle.Policy(window=3600)
 
 Disposition = Literal["inline", "attachment"]
 
@@ -93,8 +104,13 @@ class Fetch:
 
     #: ``HEAD``: no file is sent, nothing is audited.
     head: bool
-    #: Whether it reads from the first byte (``file_responses.starts_at_zero``).
-    from_start: bool
+    #: Its ``Range`` and ``If-Range`` headers, as sent.
+    range: str | None = None
+    if_range: str | None = None
+
+    def sent(self, file_size: int) -> Sent:
+        """Which bytes the answer carries, by the parser that serves them (``core.http_ranges.bytes_sent``)."""
+        return bytes_sent(self.range, self.if_range, file_size)
 
 
 @dataclass(frozen=True)
@@ -106,6 +122,7 @@ class ServedFile:
     filename: str
     disposition: Disposition
     attachment_id: int
+    size: int
 
 
 async def stream(
@@ -115,7 +132,7 @@ async def stream(
     meeting = await _meeting(session, project_key, number, user, request)
     served = await _file(session, user, meeting, download=False)
     if not fetch.head:
-        await _audit_played(session, meeting, user, served.attachment_id, from_start=fetch.from_start)
+        await _audit(session, AuditEvent.MEETING_MEDIA_PLAYED, meeting, user, served.attachment_id, PLAYED_POLICY)
     return served
 
 
@@ -125,16 +142,17 @@ async def download(
     """The meeting's recording as a download, for *user*; 404 when there is none. Audited once per download."""
     meeting = await _meeting(session, project_key, number, user, request)
     served = await _file(session, user, meeting, download=True)
-    if fetch.from_start and not fetch.head:
-        await _audit.log_event(
+    sent = "nothing" if fetch.head else fetch.sent(served.size)
+    if sent != "nothing":
+        whole = sent == "from_start"
+        await _audit(
             session,
             AuditEvent.MEETING_MEDIA_DOWNLOADED,
-            user_id=user.id,
-            resource_type="meeting",
-            resource_id=meeting.id,
-            project_id=meeting.project_id,
-            details=_details(meeting, user, served.attachment_id),
-            request=request,
+            meeting,
+            user,
+            served.attachment_id,
+            DOWNLOAD_POLICY if whole else PARTIAL_POLICY,
+            partial=not whole,
         )
     return served
 
@@ -160,11 +178,15 @@ async def _file(session: AsyncSession, user: User, meeting: Meeting, *, download
     if attachment is None:
         raise meeting_not_found()
     path = _attachments.stored_path(attachment)
-    if not await anyio.to_thread.run_sync(path.is_file):
+    try:
+        found = await anyio.to_thread.run_sync(path.stat)
+    except OSError:
+        found = None
+    if found is None or not stat.S_ISREG(found.st_mode):
         raise meeting_not_found()
     content_type, kind = served_as(MEETING_CONTAINER, attachment.content_type or "application/octet-stream")
     disposition: Disposition = "inline" if kind == "inline" and not download else "attachment"
-    return ServedFile(path, content_type, attachment.filename, disposition, attachment.id)
+    return ServedFile(path, content_type, attachment.filename, disposition, attachment.id, found.st_size)
 
 
 def _details(meeting: Meeting, user: User, attachment_id: int) -> dict[str, Any]:
@@ -177,22 +199,47 @@ def _details(meeting: Meeting, user: User, attachment_id: int) -> dict[str, Any]
     }
 
 
-def played_key(user_id: int, api_key_id: int | None, attachment_id: int, ip: str | None) -> str:
-    """The throttle key of a playback: user, API key (``-``: a browser session), file, address group, UTC hour."""
-    hour = utcnow().strftime("%Y%m%d%H")
+def audit_key(
+    event: AuditEvent,
+    user_id: int,
+    api_key_id: int | None,
+    attachment_id: int,
+    ip: str | None,
+    *,
+    partial: bool = False,
+) -> str:
+    """The throttle key of a recording event: user, API key (``-``: a browser session), file, address group.
+
+    A played or partial key ends with the UTC hour, so its window is the
+    clock hour; a download's key does not (its window is a minute).
+    """
     subject = rate_limit_subject(ip) if ip else "-"
-    return f"{AuditEvent.MEETING_MEDIA_PLAYED}:{user_id}:{api_key_id or '-'}:{attachment_id}:{subject}:{hour}"
+    key = f"{event}:{user_id}:{api_key_id or '-'}:{attachment_id}:{subject}"
+    if event is AuditEvent.MEETING_MEDIA_PLAYED or partial:
+        key = f"{key}:{'partial:' if partial else ''}{utcnow().strftime('%Y%m%d%H')}"
+    return key
 
 
-async def _audit_played(
-    session: AsyncSession, meeting: Meeting, user: User, attachment_id: int, *, from_start: bool
+async def _audit(
+    session: AsyncSession,
+    event: AuditEvent,
+    meeting: Meeting,
+    user: User,
+    attachment_id: int,
+    policy: audit_throttle.Policy,
+    *,
+    partial: bool = False,
 ) -> None:
     details = _details(meeting, user, attachment_id)
+    if partial:
+        details["partial"] = True
+    ip = current_request_info()["ip_address"]
     await audit_throttle.write(
         session,
-        played_key(user.id, details["api_key_id"], attachment_id, current_request_info()["ip_address"]),
-        AuditEvent.MEETING_MEDIA_PLAYED,
-        policy=PLAYED_START_POLICY if from_start else PLAYED_POLICY,
+        audit_key(event, user.id, details["api_key_id"], attachment_id, ip, partial=partial),
+        event,
+        policy=policy,
+        hold=False,
         user_id=user.id,
         resource_type="meeting",
         resource_id=meeting.id,

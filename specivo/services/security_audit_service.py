@@ -128,8 +128,9 @@ class AuditEvent(StrEnum):
     MEETING_MEDIA_EXPIRED = "meeting_media_expired"
     MEETING_MEDIA_REJECTED = "meeting_media_rejected"
     # A meeting's recording was played (once per caller, recording, address and hour; throttled) or
-    # downloaded (once per download: the request that reads from the first byte). ``number``,
-    # ``attachment_id``, ``api_key_id`` and ``on_behalf_of`` / ``autonomous``; never the file name.
+    # downloaded (once per download: the request answered with the file's first byte; other ranges of the
+    # download route once an hour with ``partial``; repeats counted). ``number``, ``attachment_id``,
+    # ``api_key_id`` and ``on_behalf_of`` / ``autonomous``; never the file name.
     MEETING_MEDIA_PLAYED = "meeting_media_played"
     MEETING_MEDIA_DOWNLOADED = "meeting_media_downloaded"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"

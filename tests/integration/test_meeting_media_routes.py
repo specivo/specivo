@@ -220,7 +220,7 @@ async def test_a_missing_or_vanishing_file_is_the_same_404_as_a_missing_meeting(
     assert missing.status_code == 404
     assert (await _get(client, world, "member", _stream(world, empty))).json() == missing.json()
 
-    # Gone between the route's check and the send: the same 404, not a 500, and nothing half sent.
+    # Removed after the route found it, before the response opened it: the same 404, never a cut-off 200.
     real_file = meeting_media_files._file
 
     async def vanishing(*args: Any, **kwargs: Any) -> meeting_media_files.ServedFile:
@@ -233,7 +233,6 @@ async def test_a_missing_or_vanishing_file_is_the_same_404_as_a_missing_meeting(
         got = await _get(client, world, "member", url, "bytes=0-9")
         assert got.status_code == 404 and got.json() == missing.json(), url
     monkeypatch.undo()
-    # The rows were decided before the file went (a row is for the request, like one answered 416).
     meeting = await _row(db_session, world, number)
     events = ("meeting_media_played", "meeting_media_downloaded")
     before = [len(await _audit_rows(db_session, event, meeting.id)) for event in events]
@@ -245,6 +244,55 @@ async def test_a_missing_or_vanishing_file_is_the_same_404_as_a_missing_meeting(
         got = await _get(client, world, "member", url)
         assert got.status_code == 404 and got.json() == missing.json(), url
     assert [len(await _audit_rows(db_session, event, meeting.id)) for event in events] == before
+
+
+async def test_a_file_removed_after_the_response_opened_it_is_still_sent_whole(
+    client: AsyncClient, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.api.file_responses import HardenedFileResponse
+
+    number, _ = await _meeting_with_upload(client, world)
+    real = HardenedFileResponse.set_stat_headers
+
+    def then_removed(self: HardenedFileResponse, found: Any) -> None:
+        real(self, found)
+        Path(self.path).unlink(missing_ok=True)  # the file is open already
+
+    monkeypatch.setattr(HardenedFileResponse, "set_stat_headers", then_removed)
+    got = await _get(client, world, "member", _stream(world, number), "bytes=0-")
+    assert got.status_code == 206 and got.content == CONTENT
+
+
+async def test_only_digits_name_a_meeting_on_the_media_routes(
+    client: AsyncClient, world: World, upload_dir: Path
+) -> None:
+    """Pydantic reads ``+1`` or ``1.0`` as 1; the routes do not, so no request reaches them around nginx's location."""
+    number, _ = await _meeting_with_upload(client, world)
+    assert number == 1
+    for odd in ("+1", "1.0", "1_0", "%201", "01e0"):
+        for route in ("stream", "download"):
+            got = await _get(client, world, "member", f"{world.base}{odd}/media/{route}/")
+            assert got.status_code == 404, (odd, route)
+    assert (await _get(client, world, "member", _stream(world, number), "bytes=0-0")).status_code == 206
+
+
+async def test_the_rows_are_written_before_the_response_not_held_for_its_end(
+    client: AsyncClient, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Held events are written after the whole body is sent; recording rows must not wait for that."""
+    held: list[str] = []
+    real_hold = audit_throttle._hold
+
+    def recording_hold(key: str, event: dict, policy: audit_throttle.Policy) -> bool:
+        held.append(key)
+        return real_hold(key, event, policy)
+
+    monkeypatch.setattr(audit_throttle, "_hold", recording_hold)
+    number, _ = await _meeting_with_upload(client, world)
+    assert (await _get(client, world, "member", _stream(world, number), "bytes=0-9")).status_code == 206
+    assert (await _get(client, world, "member", _download(world, number))).status_code == 200
+    assert (await _get(client, world, "member", _download(world, number), "bytes=5-")).status_code == 206
+    assert not [key for key in held if key.startswith(("meeting_media_played", "meeting_media_downloaded"))]
 
 
 async def test_an_attachment_of_another_meeting_is_never_served(
@@ -459,24 +507,25 @@ async def test_an_api_key_counts_apart_from_its_owners_browser_session(
     assert key_row.details["api_key_id"] is not None
 
 
-async def test_while_valkey_is_down_only_requests_that_start_a_playback_are_written(
+async def test_while_valkey_is_down_each_worker_keeps_the_hour_itself(
     client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     number, _ = await _meeting_with_upload(client, world)
     meeting = await _row(db_session, world, number)
     url = _stream(world, number)
+    monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", audit_throttle.OrderedDict())
 
     async def valkey_down() -> None:
         raise ConnectionError("valkey down")
 
     monkeypatch.setattr(audit_throttle, "get_redis", valkey_down)
-    for start in range(100, 2000, 100):  # seeks and next chunks: left out
+    # Only seeks and later chunks, never byte 0: still one row, not none and not one per request.
+    for start in range(100, 2000, 100):
         assert (await _get(client, world, "member", url, f"bytes={start}-{start + 99}")).status_code == 206
-    assert await _audit_rows(db_session, "meeting_media_played", meeting.id) == []
-    for rng in ("bytes=0-", None):  # two playback starts: written, each
-        assert (await _get(client, world, "member", url, rng)).status_code in (200, 206)
     rows = await _audit_rows(db_session, "meeting_media_played", meeting.id)
-    assert len(rows) == 2 and all(r.details["attachment_id"] == meeting.media_attachment_id for r in rows)
+    assert len(rows) == 1 and rows[0].details["attachment_id"] == meeting.media_attachment_id
+    assert (await _get(client, world, "author", url, "bytes=1-")).status_code == 206
+    assert len(await _audit_rows(db_session, "meeting_media_played", meeting.id)) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -484,26 +533,80 @@ async def test_while_valkey_is_down_only_requests_that_start_a_playback_are_writ
 # ---------------------------------------------------------------------------
 
 
-async def test_every_download_writes_one_row_however_it_is_split(
+async def test_a_download_is_one_row_however_it_is_split(
     client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
 ) -> None:
     number, _ = await _meeting_with_upload(client, world)
     meeting = await _row(db_session, world, number)
     url = _download(world, number)
-    # A plain download, a download split in three ranges, and one more plain download.
-    assert (await _get(client, world, "member", url)).status_code == 200
+    # A download split in three ranges, and another person's plain download.
     for rng in ("bytes=0-999", "bytes=1000-1999", "bytes=2000-"):
         assert (await _get(client, world, "member", url, rng)).status_code == 206
     assert (await _get(client, world, "manager", url)).status_code == 200
     assert (await _get(client, world, "outsider", url)).status_code == 404
     rows = await _audit_rows(db_session, "meeting_media_downloaded", meeting.id)
-    assert [r.user_id for r in rows] == [world.user(w).id for w in ("member", "member", "manager")]
+    whole = [r for r in rows if not r.details.get("partial")]
+    parts = [r for r in rows if r.details.get("partial")]
+    assert [r.user_id for r in whole] == [world.user(w).id for w in ("member", "manager")]
+    # The rest of the split download: one partial row for the hour, its repeats counted, not written.
+    assert [r.user_id for r in parts] == [world.user("member").id]
     for row in rows:
         assert row.details["attachment_id"] == meeting.media_attachment_id and row.details["number"] == number
         assert row.resource_type == "meeting" and row.project_id == world.project.id
         assert "board call" not in str(row.details)
     # A download is not a playback.
     assert await _audit_rows(db_session, "meeting_media_played", meeting.id) == []
+
+
+async def test_repeated_downloads_are_counted_not_written(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    number, _ = await _meeting_with_upload(client, world)
+    meeting = await _row(db_session, world, number)
+    url = _download(world, number)
+    for _ in range(25):
+        assert (await _get(client, world, "member", url, "bytes=0-0")).status_code == 206
+    assert len(await _audit_rows(db_session, "meeting_media_downloaded", meeting.id)) == 1
+    await forget_audit_throttle()  # as if the minute had passed
+    assert (await _get(client, world, "member", url)).status_code == 200
+    rows = await _audit_rows(db_session, "meeting_media_downloaded", meeting.id)
+    assert len(rows) == 2 and rows[1].details["suppressed"] == 24
+
+
+async def test_every_range_of_the_download_route_leaves_a_row_by_the_bytes_it_is_sent(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    number, _ = await _meeting_with_upload(client, world)
+    meeting = await _row(db_session, world, number)
+    url = _download(world, number)
+    size = len(CONTENT)
+
+    async def kinds() -> list[str]:
+        rows = await _audit_rows(db_session, "meeting_media_downloaded", meeting.id)
+        return ["partial" if r.details.get("partial") else "whole" for r in rows]
+
+    for rng, if_range, status, body, kind in (
+        (f"bytes=-{size}", None, 206, CONTENT, "whole"),  # a suffix range covering the whole file
+        (f"bytes=-{size * 4}", None, 206, CONTENT, "whole"),
+        ("bytes=5-9,0-4", None, 206, CONTENT[:10], "whole"),  # byte 0 in a later part, merged by Starlette
+        ("bytes=,0-", None, 206, CONTENT, "whole"),  # an empty part, skipped by Starlette
+        ("BYTES = 0-99", None, 206, CONTENT[:100], "whole"),  # odd case and spacing that Starlette still serves
+        ("bytes=1-", '"no-such-etag"', 200, CONTENT, "whole"),  # If-Range that does not match: the whole file
+        ("bytes=1-", None, 206, CONTENT[1:], "partial"),  # all but the first byte: a row all the same
+        ("bytes=1000-1999", None, 206, CONTENT[1000:2000], "partial"),
+        (f"bytes={size + 1}-", None, 416, None, None),
+        ("bytes=9-3", None, 400, None, None),
+    ):
+        await forget_audit_throttle()
+        before = await kinds()
+        headers = {"Range": rng, "Authorization": f"Bearer {world.keys['member']}"}
+        if if_range is not None:
+            headers["If-Range"] = if_range
+        got = await client.get(url, headers=headers)
+        assert got.status_code == status, rng
+        if body is not None:
+            assert got.content == body, rng
+        assert await kinds() == before + ([kind] if kind else []), rng
 
 
 async def test_an_agents_download_row_names_its_person(

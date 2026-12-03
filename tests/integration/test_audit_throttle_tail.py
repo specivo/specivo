@@ -461,7 +461,7 @@ async def test_without_valkey_every_event_is_written_and_nothing_fails(
 # ---------------------------------------------------------------------------
 
 UNCOUNTED = audit_throttle.Policy(window=3600, count=False)
-UNCOUNTED_CLOSED = audit_throttle.Policy(window=3600, count=False, fail_open=False)
+UNCOUNTED_LOCAL = audit_throttle.Policy(window=3600, count=False, local_fallback=True)
 
 
 async def test_an_uncounted_key_leaves_nothing_for_the_sweep(db_engine: AsyncEngine) -> None:
@@ -501,25 +501,59 @@ async def test_an_uncounted_row_that_cannot_be_stored_only_reopens_its_window(
     assert len(rows) == 1 and "suppressed" not in rows[0].details
 
 
-async def test_a_policy_that_does_not_fail_open_leaves_events_out_without_valkey(
+async def test_a_local_fallback_keeps_one_row_per_key_and_window_without_valkey(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    key = _key()
+    key, other = _key(), _key()
+    monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", audit_throttle.OrderedDict())
 
     async def valkey_down() -> None:
         raise ConnectionError("Valkey is down")
 
     monkeypatch.setattr(audit_throttle, "get_redis", valkey_down)
-    assert await audit_throttle.admit(key, _event(key), policy=UNCOUNTED_CLOSED) is None
-    for _ in range(3):
+    for _ in range(5):
         await audit_throttle.write(
-            db_session, key, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED_CLOSED, **_fields(key)
+            db_session, key, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED_LOCAL, **_fields(key)
         )
-    assert await _rows(db_session, key) == []
-    # The same key with a policy that fails open is written, every time.
+        await audit_throttle.write(
+            db_session, other, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED_LOCAL, **_fields(other)
+        )
+    assert len(await _rows(db_session, key)) == 1
+    assert len(await _rows(db_session, other)) == 1
+    # A full table drops its oldest keys when a new one comes: those write again (more rows, never none).
+    monkeypatch.setattr(audit_throttle, "MAX_LOCAL_WINDOWS", 1)
+    third = _key()
+    await audit_throttle.write(
+        db_session, third, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED_LOCAL, **_fields(third)
+    )
+    assert len(await _rows(db_session, third)) == 1
+    await audit_throttle.write(db_session, key, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED_LOCAL, **_fields(key))
+    assert len(await _rows(db_session, key)) == 2
+    # Without the fallback, every event is written while Valkey is down.
     for _ in range(2):
         await audit_throttle.write(db_session, key, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED, **_fields(key))
-    assert len(await _rows(db_session, key)) == 2
+    assert len(await _rows(db_session, key)) == 4
+
+
+async def test_a_late_valkey_answer_does_not_leave_an_uncounted_window_without_a_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The script ran (the window is open) but the answer came after the wait: the window is given back."""
+    key = _key()
+    redis = await get_redis()
+    real_wait_for = asyncio.wait_for
+
+    async def too_late(awaitable: Any, _wait: float) -> Any:
+        await awaitable  # the script runs and opens the window...
+        raise TimeoutError  # ...but the throttle stopped waiting
+
+    monkeypatch.setattr(audit_throttle.asyncio, "wait_for", too_late)
+    monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", audit_throttle.OrderedDict())
+    assert await audit_throttle.admit(key, _event(key), policy=UNCOUNTED_LOCAL) is not None
+    monkeypatch.setattr(audit_throttle.asyncio, "wait_for", real_wait_for)
+    assert not await redis.exists(f"{KEY_PREFIX}{key}")
+    # So the next event, with Valkey answering, is admitted rather than left out for the hour.
+    assert await audit_throttle.admit(key, _event(key), policy=UNCOUNTED_LOCAL) is not None
 
 
 async def test_a_counted_policy_with_its_own_window_counts_into_the_next_row(db_session: AsyncSession) -> None:
@@ -543,7 +577,7 @@ async def test_a_counted_policy_with_its_own_window_counts_into_the_next_row(db_
     [
         ({"window": 0}, "window"),
         ({"window": 3600, "count_ttl": 1800}, "count_ttl must be at least the window"),
-        ({"fail_open": False}, "fail_open=False is for uncounted events"),
+        ({"local_fallback": True}, "local_fallback is for uncounted events"),
     ],
 )
 async def test_a_policy_refuses_settings_that_would_lose_or_flood_rows(fields: dict, message: str) -> None:
