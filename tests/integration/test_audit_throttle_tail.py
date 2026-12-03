@@ -24,8 +24,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.core.audit_batch import AuditBatchMiddleware
 from specivo.core.database import get_db
-from specivo.core.middleware import AuditBatchMiddleware
 from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import audit_throttle, audit_throttle_sweep
@@ -203,7 +203,7 @@ async def test_the_sweep_stops_at_the_first_row_the_database_refuses(
 async def test_keys_that_keep_going_do_not_hold_back_one_that_stopped(
     db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A key whose window is open again is moved to the window's end, so the limit reaches the others."""
+    """A key whose window is open again is moved to the window's end, so the next batch reaches the others."""
     busy, stopped = _key(), _key()
     await _repeat(busy, ["198.51.100.1", "198.51.100.1"])
     await _repeat(stopped, ["198.51.100.2", "198.51.100.2"])
@@ -213,10 +213,9 @@ async def test_keys_that_keep_going_do_not_hold_back_one_that_stopped(
     await redis.zadd(DUE_KEY, {busy: now - 2, stopped: now - 1})  # busy is met first, while its window is open
     monkeypatch.setattr(audit_throttle_sweep, "SWEEP_LIMIT", 1)
 
-    assert await _sweep_apart(db_engine) == 0
+    assert await _sweep_apart(db_engine) == 1  # batch one meets busy only; batch two writes stopped
     now, _ = await redis.time()
     assert await redis.zscore(DUE_KEY, busy) > now
-    assert await _sweep_apart(db_engine) == 1
     [row] = await _rows(db_session, stopped)
     assert row.details["summary"] is True
     assert await _rows(db_session, busy) == []

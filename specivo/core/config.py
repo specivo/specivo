@@ -314,6 +314,10 @@ class Settings(BaseSettings):
     redis_url: str = Field(repr=False)
     # Celery broker — defaults to redis_url. Override to isolate Celery from cache.
     celery_broker_url: str = Field(default="", repr=False)
+    # MiB of Valkey memory past which the health endpoint reports redis_memory
+    # "high" and the check-valkey-memory task logs a warning (specivo.core.valkey_memory).
+    # 0: only a maxmemory set on the server warns (at 80% of it).
+    valkey_memory_warn_mb: int = Field(default=512, ge=0)
 
     # Auth — no default for secret_key, MUST be set. It signs tokens and derives
     # the key that encrypts stored secrets. Known public keys are refused unless

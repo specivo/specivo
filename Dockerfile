@@ -95,4 +95,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["specivo-healthcheck"]
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536"]
+# On SIGTERM, requests still running after 5 s (open WebSockets and MCP streams among them) are
+# cancelled, so the shutdown runs (their audit rows get a 3 s grace) before Docker's stop timeout.
+CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536", "--timeout-graceful-shutdown", "5"]

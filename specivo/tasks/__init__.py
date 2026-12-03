@@ -32,6 +32,8 @@ _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 _REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
 # Mirrors specivo.services.audit_throttle.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS = 120
+# Mirrors specivo.tasks.valkey_memory.CHECK_INTERVAL_SECONDS; a literal for the same reason.
+_VALKEY_MEMORY_CHECK_INTERVAL_SECONDS = 300
 
 # Queue for the tasks that run the embedding model. Each worker process that
 # embeds loads its own copy of the model (several hundred MB), so these tasks go
@@ -101,6 +103,13 @@ celery_app.config_from_object(
                 "schedule": _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS,
                 # A run still queued when the next is due is dropped, never stacked up.
                 "options": {"expires": _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS - 10},
+            },
+            # Valkey runs without an eviction policy (it is the broker and the rate-limit store):
+            # a warning in the worker's log while its memory is past VALKEY_MEMORY_WARN_MB.
+            "check-valkey-memory": {
+                "task": "specivo.tasks.valkey_memory.check_valkey_memory",
+                "schedule": _VALKEY_MEMORY_CHECK_INTERVAL_SECONDS,
+                "options": {"expires": _VALKEY_MEMORY_CHECK_INTERVAL_SECONDS - 10},
             },
             "sweep-repository-deliveries": {
                 "task": "specivo.tasks.repositories.sweep_repository_deliveries",
@@ -199,5 +208,6 @@ from specivo.tasks import (  # noqa: E402, F401
     recurring,
     repositories,
     search,
+    valkey_memory,
     webhooks,
 )

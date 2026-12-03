@@ -290,6 +290,7 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `DATABASE_URL` | No | built from `POSTGRES_PASSWORD` | PostgreSQL connection string. Set it to use your own database; it then wins over the bundled default |
 | `VALKEY_PASSWORD` | Yes | — | Password of the bundled Valkey; Compose builds `REDIS_URL` from it and starts Valkey with it |
 | `REDIS_URL` | No | `redis://:<VALKEY_PASSWORD>@valkey:6379/0` | Cache and Celery broker (Redis protocol); the default is the bundled Valkey. Set it in `.env` to use your own server |
+| `VALKEY_MEMORY_WARN_MB` | No | `512` | Valkey memory (MiB) past which `/health/` reports `redis_memory: high` and the worker logs a warning every 5 minutes; see [Valkey memory](#valkey-memory). `0`: only a server `maxmemory` warns |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |
@@ -412,6 +413,10 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 - **Health check.** The image has a `HEALTHCHECK` that requests `/health/` (behind
   `STEALTH_PREFIX` when set) in the container that runs the web server; in the Celery containers it
   passes without probing.
+- **Stopping.** On `docker compose stop` uvicorn finishes the requests it can, cancels those still
+  open after 5 s (`--timeout-graceful-shutdown 5`: open live-update sockets and MCP streams), gives
+  their audit rows 3 s more and shuts down. The api service has `stop_grace_period: 20s` for that. If
+  you start uvicorn yourself, pass the same option.
 
 ### Using External Database
 
@@ -451,6 +456,38 @@ Set it in `.env`, like `DATABASE_URL`, with the password in it if the server has
 (`redis://:password@your-redis-host:6379/0`). Turn the `valkey` service off in
 `docker-compose.override.yml` (`profiles: [bundled-valkey]`). Like `db`, it is an optional dependency
 of the `api` container. Compose still asks for a `VALKEY_PASSWORD` (any generated value).
+
+### Valkey memory
+
+Valkey holds the Celery queue, the rate-limit counters, the audit throttle's counts and caches. The
+bundled server runs with no `maxmemory` and no eviction policy on purpose: evicting keys would drop
+queued tasks, rate-limit counters and counts of throttled audit events. Do not add an eviction policy
+(`maxmemory-policy allkeys-lru` and the like). With your own server, keep its policy at
+`noeviction`. Memory is watched instead:
+
+- `/health/` reports `redis_memory`: `ok`, `high` once Valkey uses more than `VALKEY_MEMORY_WARN_MB`
+  (default 512 MiB; with a `maxmemory` set on the server, 80 % of it when that is lower), or `unknown`
+  when the server refuses `INFO`. While it is `high`, `status` is `degraded`. The answer stays HTTP
+  200, so the container health check does not restart anything. The reading is taken at most every
+  10 s. The bundled nginx answers `/health/` only to private networks (the Docker networks and
+  localhost), so poll it from the host or your monitoring network, not from the internet.
+- The `check-valkey-memory` beat task logs a warning in the `celery-worker` log every 5 minutes while
+  the memory is high: `Valkey uses N MiB of memory, past the warning threshold ...`.
+
+A small install uses a few MiB. The audit throttle's waiting counts are bounded (at most 50,000
+per-address keys and 10,000 claims) and the sweep drains them every two minutes; each address also
+holds a one-minute window key. A heavy spray of refused credentials from many addresses stays in the
+order of 100 MiB, so the default threshold leaves room for it and warns about anything larger.
+
+**Recommended alert.** Poll `/health/` (behind `STEALTH_PREFIX` when set) from the host every minute
+and alert when
+`redis_memory` is `high` for 10 minutes, or alert on the warning line in the worker log. To see what
+grows: `docker compose exec valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --no-auth-warning --bigkeys'`
+and `INFO keyspace`. Without a limit, Valkey grows until the host runs out of memory and the kernel
+stops it. It restarts with its data, kept in its append-only file; if that data is what filled the
+memory, it can be stopped again while loading it. With a `maxmemory` and `noeviction`, Valkey refuses
+writes instead: new tasks are not queued, and every throttled audit event is written as a row of its
+own, so no audit row is lost, but the throttle no longer holds back a flood of rows.
 
 ## Multiple instances on one host
 

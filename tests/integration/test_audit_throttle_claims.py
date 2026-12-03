@@ -27,8 +27,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.core.audit_batch import AuditBatchMiddleware
 from specivo.core.database import get_db
-from specivo.core.middleware import AuditBatchMiddleware
 from specivo.core.redis import get_redis
 from specivo.core.security import audit_refused_credential
 from specivo.models.security_audit import SecurityAuditLog
