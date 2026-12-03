@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER
@@ -107,3 +109,27 @@ def test_spans_are_mapped_in_order_with_one_comparison() -> None:
         None,  # "beta" moved too far: given up
         "gamma",
     ]
+
+
+def test_a_worst_case_edit_stays_bounded_and_gives_spans_up_cleanly() -> None:
+    # The passage limit filled with one short word, a span on each of many places, and an edit that
+    # shifts every word so neither the diff nor the common ends carry them: the nearby search runs for each.
+    limit = 10_000
+    old = ("ab " * (limit // 3))[:limit]
+    new = "x" + old[:-1].replace("ab", "ba", 1)
+    spans = [(at, at + 2) for at in range(0, limit - 3, 3)][: transcript_text.MAX_REMAPPED_SPANS + 50]
+    began = time.perf_counter()
+    mapped = remap_spans(old, new, spans, WHOLE)
+    assert time.perf_counter() - began < 2.0
+    assert len(mapped) == len(spans)
+    # Past the cap: given up, so those links cover the whole passage.
+    assert mapped[transcript_text.MAX_REMAPPED_SPANS :] == [None] * 50
+    for span in mapped[: transcript_text.MAX_REMAPPED_SPANS]:
+        assert span is None or new[span[0] : span[1]] == "ab"
+
+
+def test_the_nearby_search_gives_up_after_its_tries() -> None:
+    # Every occurrence of the quote near its old place cuts a Thai character: none is taken.
+    quoted = "ก"
+    new = "ก่" * 40
+    assert transcript_text._nearby(new, quoted, 20) is None
