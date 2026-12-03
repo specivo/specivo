@@ -21,6 +21,7 @@ from specivo.api.v1.router import api_router
 from specivo.core.api_audit import ApiRequestAuditMiddleware, flush_open_windows
 from specivo.core.app_url import base_path
 from specivo.core.audit_batch import AuditBatchMiddleware
+from specivo.core.audit_batch import drain as drain_audit_batches
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION, get_engine
 from specivo.core.exceptions import (
@@ -44,7 +45,7 @@ from specivo.core.middleware import (
 )
 from specivo.core.plugin_manager import PluginManager, bootstrap
 from specivo.core.redis import close_redis, get_redis
-from specivo.core.valkey_memory import read_valkey_memory
+from specivo.core.valkey_memory import recent_valkey_memory
 from specivo.hooks.router import hooks_router
 from specivo.schemas.common import HealthResponse
 from specivo.scim.router import scim_error_handler, scim_router
@@ -152,7 +153,9 @@ async def lifespan(app: FastAPI):
         app.state.realtime = None
         if realtime is not None:
             await realtime.stop()
-        # Write the read windows that are still open, so a restart loses no row.
+        # Let cancelled requests finish writing their audit rows (a short grace), then write
+        # the read windows that are still open, so a restart loses no row.
+        await drain_audit_batches()
         await flush_open_windows()
 
     await close_redis()
@@ -401,9 +404,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     async def health_check():
         """Check database and Redis connectivity, and Valkey's memory.
 
-        Every reader gets the status of each part (``ok``/``error``) and of
-        Valkey's memory (``redis_memory``: ``ok``, ``high`` past
-        ``VALKEY_MEMORY_WARN_MB``, or ``unknown``), never the version or numbers.
+        The status of each part (``ok``/``error``) and of Valkey's memory
+        (``redis_memory``: ``ok``, ``high`` past ``VALKEY_MEMORY_WARN_MB``, or
+        ``unknown``), never the version or numbers. The bundled nginx serves
+        this route only to internal networks.
         Overall ``degraded`` when a part fails or the memory is high; the
         answer is 200 either way, so the container health check does not
         restart anything for it.
@@ -428,12 +432,12 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             redis_status = "error"
         else:
             with suppress(Exception):  # a server that refuses INFO is still up: memory unknown
-                memory_status = (await read_valkey_memory(r, settings.valkey_memory_warn_mb)).status
+                memory_status = (await recent_valkey_memory(r, settings.valkey_memory_warn_mb)).status
 
         healthy = db_status == "ok" and redis_status == "ok" and memory_status != "high"
         overall = "ok" if healthy else "degraded"
 
-        # Public response: only status field (no version/component details)
+        # Statuses only: no version, no numbers.
         return HealthResponse(
             status=overall,
             database=db_status,

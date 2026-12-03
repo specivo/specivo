@@ -1084,20 +1084,29 @@ logged and never fails the request. An endpoint that audits itself once per batc
   limit); what is left waits for the next run, two minutes later. It stops between rows, which is safe: a
   count taken into a claim and not committed is given back by a later sweep. An index whose next batch holds
   the same keys as its last (each failed to be taken), or a claims batch that repeats (each give-back
-  failed), ends the reading, so a key or claim that keeps failing is never read without end. Concurrent
-  sweeps still write each count once (every take and give-back is one script).
+  failed), ends the reading, so a key or claim that keeps failing is never read without end; a window still
+  open is moved to after the current second (rounded up), so it never repeats a batch. Every Valkey call of
+  the sweep waits at most 2 s, so a hanging Valkey cannot outlast the budget. Index entries older than their
+  count's TTL (written too late) are dropped with a warning naming how many. Concurrent sweeps still write
+  each count once (every take and give-back is one script).
 - **Held rows of a cancelled request.** `AuditBatchMiddleware` (`specivo/core/audit_batch.py`) writes a
-  request's audit rows, held throttled events included, in a task of its own. A request cancelled (server
-  shutdown) while it runs or while its rows are written still writes them: the write is shielded and gets
-  `FINISH_GRACE_SECONDS` (3 s) from the cancellation, then it is cancelled, and a second cancellation (the
-  event loop closing) ends it at once, so it never holds up a shutdown. Rows still unwritten then are lost
-  like any buffered row; a count their throttled events took waits in its claim for the sweep.
+  request's audit rows, held throttled events included, in a task of its own. On SIGTERM uvicorn cancels
+  the requests still open after `--timeout-graceful-shutdown 5` (the image's command; the api service has
+  `stop_grace_period: 20s`). A request cancelled while it runs or while its rows are written still writes
+  them: the write is shielded (also from anyio cancel scopes) and gets `FINISH_GRACE_SECONDS` (3 s) from
+  the cancellation, then it is cancelled, and a second cancellation (the event loop closing) ends it at
+  once, so it never holds up a shutdown. The lifespan shutdown waits for these writes (`audit_batch.drain`,
+  at most 3 s) before it closes Valkey and the database. Rows still unwritten then are lost like any
+  buffered row; a count their throttled events took into a claim waits for the sweep (one taken without a
+  claim, the claims index being full, is lost with the row). Rows of a request that failed or was cancelled
+  are written as they were buffered, even when the change they describe was rolled back.
 - **Valkey memory.** Valkey is the broker, the rate-limit store and the throttle's state, so the bundled
   server has no `maxmemory` and no eviction policy (evicting would drop rate-limit counters, throttle counts
   and queued tasks). `specivo/core/valkey_memory.py` reads `INFO memory` against `VALKEY_MEMORY_WARN_MB`
   (default 512; with a server `maxmemory`, 80 % of it if lower): `/health/` reports `redis_memory`
-  (`ok`/`high`/`unknown`, `status: degraded` when high, still HTTP 200), and the `check-valkey-memory` beat
-  task logs a warning every 5 minutes while it is high.
+  (`ok`/`high`/`unknown`, `status: degraded` when high, still HTTP 200; one reading per process every 10 s;
+  the bundled nginx serves `/health/` to internal networks only), and the `check-valkey-memory` beat task
+  logs a warning every 5 minutes while it is high.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise

@@ -413,6 +413,10 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 - **Health check.** The image has a `HEALTHCHECK` that requests `/health/` (behind
   `STEALTH_PREFIX` when set) in the container that runs the web server; in the Celery containers it
   passes without probing.
+- **Stopping.** On `docker compose stop` uvicorn finishes the requests it can, cancels those still
+  open after 5 s (`--timeout-graceful-shutdown 5`: open live-update sockets and MCP streams), gives
+  their audit rows 3 s more and shuts down. The api service has `stop_grace_period: 20s` for that. If
+  you start uvicorn yourself, pass the same option.
 
 ### Using External Database
 
@@ -464,7 +468,9 @@ queued tasks, rate-limit counters and counts of throttled audit events. Do not a
 - `/health/` reports `redis_memory`: `ok`, `high` once Valkey uses more than `VALKEY_MEMORY_WARN_MB`
   (default 512 MiB; with a `maxmemory` set on the server, 80 % of it when that is lower), or `unknown`
   when the server refuses `INFO`. While it is `high`, `status` is `degraded`. The answer stays HTTP
-  200, so the container health check does not restart anything.
+  200, so the container health check does not restart anything. The reading is taken at most every
+  10 s. The bundled nginx answers `/health/` only to private networks (the Docker networks and
+  localhost), so poll it from the host or your monitoring network, not from the internet.
 - The `check-valkey-memory` beat task logs a warning in the `celery-worker` log every 5 minutes while
   the memory is high: `Valkey uses N MiB of memory, past the warning threshold ...`.
 
@@ -473,13 +479,15 @@ per-address keys and 10,000 claims) and the sweep drains them every two minutes;
 holds a one-minute window key. A heavy spray of refused credentials from many addresses stays in the
 order of 100 MiB, so the default threshold leaves room for it and warns about anything larger.
 
-**Recommended alert.** Poll `/health/` (behind `STEALTH_PREFIX` when set) every minute and alert when
+**Recommended alert.** Poll `/health/` (behind `STEALTH_PREFIX` when set) from the host every minute
+and alert when
 `redis_memory` is `high` for 10 minutes, or alert on the warning line in the worker log. To see what
 grows: `docker compose exec valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --no-auth-warning --bigkeys'`
 and `INFO keyspace`. Without a limit, Valkey grows until the host runs out of memory and the kernel
-stops it (it restarts with its data, kept in its append-only file). With a `maxmemory` and
-`noeviction`, Valkey refuses writes instead: new tasks are not queued, and throttled audit events are
-written without the throttle (one row each), so no audit row is lost.
+stops it. It restarts with its data, kept in its append-only file; if that data is what filled the
+memory, it can be stopped again while loading it. With a `maxmemory` and `noeviction`, Valkey refuses
+writes instead: new tasks are not queued, and every throttled audit event is written as a row of its
+own, so no audit row is lost, but the throttle no longer holds back a flood of rows.
 
 ## Multiple instances on one host
 

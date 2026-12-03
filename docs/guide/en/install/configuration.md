@@ -188,8 +188,8 @@ on your own server too (`maxmemory-policy noeviction`). Specivo watches the memo
 | `VALKEY_MEMORY_WARN_MB` | Valkey memory in MiB past which the health check (`/health/`) reports `redis_memory: high` and `status: degraded`, and the worker logs a warning every 5 minutes. When the server has a `maxmemory` of its own, 80 % of it counts if that is lower. Default `512`; `0` leaves only the server's `maxmemory`. |
 
 The health check still answers HTTP 200 while the memory is high, so nothing restarts. For an alert, poll
-`/health/` and alert when `redis_memory` stays `high`, or watch the worker log for
-`past the warning threshold`.
+`/health/` from the host (the bundled nginx answers it only to private networks) and alert when
+`redis_memory` stays `high`, or watch the worker log for `past the warning threshold`.
 
 ### Turning the bundled services off {#turning-the-bundled-services-off}
 

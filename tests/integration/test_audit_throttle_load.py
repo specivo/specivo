@@ -18,6 +18,7 @@ import time
 import uuid
 from typing import Any
 
+import anyio
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -192,6 +193,9 @@ async def test_a_batch_that_makes_no_progress_ends_the_run(
     """A key whose count cannot be taken stays in its index; the run ends instead of reading it forever."""
     [stuck] = await _stopped(1)
     others = await _stopped(3)
+    redis = await get_redis()
+    now, _ = await redis.time()
+    await redis.zadd(DUE_KEY, {stuck: now - 10})  # read first in every batch
     claim_tail = audit_throttle_sweep._claim_tail
     tries: list[str] = []
 
@@ -204,7 +208,7 @@ async def test_a_batch_that_makes_no_progress_ends_the_run(
     monkeypatch.setattr(audit_throttle_sweep, "_claim_tail", failing)
     assert await asyncio.wait_for(_sweep(db_engine), 10) == 3
     assert await _summaries(db_session, others) == [2] * 3
-    assert 1 <= len(tries) <= 4  # once per batch, not without end
+    assert len(tries) == 4  # in each of the four batches ([stuck, other] three times, then [stuck]), once
     assert await (await get_redis()).zrange(DUE_KEY, 0, -1) == [stuck]
 
     tries.clear()
@@ -227,10 +231,31 @@ async def test_a_backlog_of_claims_larger_than_a_batch_is_settled_in_one_run(
     names = await redis.zrange(CLAIMS_KEY, 0, -1)
     await redis.zadd(CLAIMS_KEY, dict.fromkeys(names, 0), xx=True)  # their TTL has passed
 
-    await _sweep(db_engine)
+    assert await _sweep(db_engine) == 0  # given back, not written: their keys' windows are open again
 
     assert await redis.zcard(CLAIMS_KEY) == 0
     assert [await redis.get(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}") for key in keys] == ["2"] * 5
+
+
+async def test_a_window_in_its_last_second_is_moved_past_the_current_second(db_session: AsyncSession) -> None:
+    """Else a full batch of such keys would read the same again and end the index for the run."""
+    [key] = await _stopped(1)
+    redis = await get_redis()
+    await redis.set(f"{KEY_PREFIX}{key}", "open", px=300)  # open again, closing within the second
+    assert await audit_throttle_sweep._claim_tail(redis, key) is None
+    now, _ = await redis.time()
+    assert await redis.zscore(DUE_KEY, key) > now
+
+
+async def test_counts_that_expired_unwritten_are_logged(
+    db_engine: AsyncEngine, db_session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    redis = await get_redis()
+    now, _ = await redis.time()
+    await redis.zadd(PER_ADDRESS_DUE_KEY, {_key(): now - PER_ADDRESS_COUNT_TTL_SECONDS - 5})
+    with caplog.at_level("WARNING", "specivo.services.audit_throttle_sweep"):
+        assert await _sweep(db_engine) == 0
+    assert f"1 count(s) in {PER_ADDRESS_DUE_KEY} expired before they were written" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -330,12 +355,57 @@ async def test_a_second_cancellation_ends_the_grace_at_once(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(audit_batch, "FINISH_GRACE_SECONDS", 30)
+    in_grace = asyncio.Event()
+    grace = audit_batch._grace
+
+    async def entered(task: asyncio.Task[None]) -> None:
+        in_grace.set()
+        await grace(task)
+
+    monkeypatch.setattr(audit_batch, "_grace", entered)
     [key] = await _stopped(1)
     task = await _held_request(key, _app([], hang=True), block=True)
     task.cancel()
-    await asyncio.sleep(0.1)  # in its grace now
+    await asyncio.wait_for(in_grace.wait(), 5)
     started = time.monotonic()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert time.monotonic() - started < 2
+
+
+async def test_a_cancel_scope_above_the_request_does_not_cut_the_grace_short(db_session: AsyncSession) -> None:
+    """Starlette cancels through anyio cancel scopes, which cancel again and again: the shield holds."""
+    [key] = await _stopped(1)
+    written: list[SecurityAuditLog] = []
+    started = time.monotonic()
+    async with anyio.create_task_group() as group:
+        group.start_soon(_held_request_in_scope, key, _app(written, delay=0.3))
+        await asyncio.sleep(0.1)
+        group.cancel_scope.cancel()
+    [row] = written
+    assert row.details["suppressed"] == 2
+    assert time.monotonic() - started < 2
+
+
+async def _held_request_in_scope(key: str, app: Any) -> None:
+    async def handler(_scope: Any, _receive: Any, _send: Any) -> None:
+        await audit_throttle.write(None, key, AuditEvent.ON_BEHALF_OF_REFUSED, **_fields(key))  # type: ignore[arg-type]
+        await asyncio.Event().wait()
+
+    scope = {"type": "http", "headers": [], "client": ("203.0.113.71", 50000), "app": app}
+    await AuditBatchMiddleware(handler)(scope, None, None)  # type: ignore[arg-type]
+
+
+async def test_shutdown_waits_for_rows_still_being_written(db_session: AsyncSession) -> None:
+    """The app's lifespan drains the writes of cancelled requests before it closes Valkey and the database."""
+    [key] = await _stopped(1)
+    written: list[SecurityAuditLog] = []
+    task = await _held_request(key, _app(written, delay=0.3), block=True)
+    task.cancel()  # uvicorn cancels it and goes on to the lifespan shutdown without waiting
+    await asyncio.sleep(0.05)
+    await audit_batch.drain()
+    [row] = written
+    assert row.details["suppressed"] == 2
+    with pytest.raises(asyncio.CancelledError):
+        await task

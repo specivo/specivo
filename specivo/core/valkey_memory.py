@@ -6,15 +6,17 @@ throttle's state and a cache at once, so the bundled server runs without
 rate-limit counters, throttle counts and queued tasks. Memory is watched
 instead. The threshold is ``VALKEY_MEMORY_WARN_MB``; when the server has a
 ``maxmemory`` of its own, :data:`MAXMEMORY_WARN_SHARE` of it, whichever is
-lower. :func:`read_valkey_memory` is read by the health endpoint (its
-``redis_memory`` field) and by the ``check-valkey-memory`` beat task, which
-logs a warning while the threshold is passed.
+lower. The health endpoint reports it as ``redis_memory``
+(:func:`recent_valkey_memory`, read at most every :data:`HEALTH_CACHE_SECONDS`,
+so a flood of health requests does not tie up Valkey connections), and the
+``check-valkey-memory`` beat task logs a warning while the threshold is passed.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,6 +24,8 @@ from typing import Any
 MAXMEMORY_WARN_SHARE = 0.8
 #: How long a reading waits for Valkey.
 READ_TIMEOUT_SECONDS = 1.0
+#: How long the health endpoint reuses a reading.
+HEALTH_CACHE_SECONDS = 10.0
 _MIB = 1024 * 1024
 
 logger = logging.getLogger(__name__)
@@ -61,6 +65,20 @@ async def read_valkey_memory(redis: Any, warn_mb: int) -> ValkeyMemory:
     used = int(info.get("used_memory", 0))
     maxmemory = int(info.get("maxmemory", 0))
     return ValkeyMemory(used=used, maxmemory=maxmemory, warn_at=warn_threshold(warn_mb, maxmemory))
+
+
+_last: tuple[float, ValkeyMemory] | None = None
+#: The clock of that reuse (a test can patch it here without touching the event loop's).
+_clock = time.monotonic
+
+
+async def recent_valkey_memory(redis: Any, warn_mb: int) -> ValkeyMemory:
+    """:func:`read_valkey_memory`, reusing a reading younger than :data:`HEALTH_CACHE_SECONDS` (per process)."""
+    global _last
+    now = _clock()
+    if _last is None or now - _last[0] >= HEALTH_CACHE_SECONDS:
+        _last = (now, await read_valkey_memory(redis, warn_mb))
+    return _last[1]
 
 
 async def check_valkey_memory(warn_mb: int) -> ValkeyMemory | None:

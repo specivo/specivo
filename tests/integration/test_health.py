@@ -48,13 +48,13 @@ async def test_health_is_degraded_while_valkey_memory_is_high(unauth_client: Asy
     async def refused(_redis, _warn_mb):
         raise PermissionError("INFO is not allowed")
 
-    monkeypatch.setattr(main, "read_valkey_memory", high)
+    monkeypatch.setattr(main, "recent_valkey_memory", high)
     response = await unauth_client.get("/health/")
     assert response.status_code == 200  # the container health check passes: nothing restarts for it
     data = response.json()
     assert (data["status"], data["redis"], data["redis_memory"]) == ("degraded", "ok", "high")
     assert data["version"] == ""
 
-    monkeypatch.setattr(main, "read_valkey_memory", refused)
+    monkeypatch.setattr(main, "recent_valkey_memory", refused)
     data = (await unauth_client.get("/health/")).json()
     assert (data["redis"], data["redis_memory"]) == ("ok", "unknown")

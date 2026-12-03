@@ -8,7 +8,14 @@ from unittest.mock import patch
 
 import pytest
 
-from specivo.core.valkey_memory import ValkeyMemory, check_valkey_memory, read_valkey_memory, warn_threshold
+from specivo.core import valkey_memory
+from specivo.core.valkey_memory import (
+    ValkeyMemory,
+    check_valkey_memory,
+    read_valkey_memory,
+    recent_valkey_memory,
+    warn_threshold,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -86,6 +93,7 @@ def test_beat_runs_the_check_every_five_minutes() -> None:
 
 
 def test_the_task_checks_with_the_setting() -> None:
+    from specivo.core.config import get_settings
     from specivo.tasks.valkey_memory import check_valkey_memory as task
 
     seen: list[int] = []
@@ -96,4 +104,24 @@ def test_the_task_checks_with_the_setting() -> None:
 
     with patch("specivo.core.valkey_memory.check_valkey_memory", check):
         assert task() == 5
-    assert seen == [512]
+    assert seen == [get_settings().valkey_memory_warn_mb]
+
+
+async def test_the_health_reading_is_reused_for_a_few_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    class Counting(_Redis):
+        async def info(self, section: str) -> dict[str, Any]:
+            calls.append(section)
+            return await super().info(section)
+
+    clock = [100.0]
+    monkeypatch.setattr(valkey_memory, "_last", None)
+    monkeypatch.setattr(valkey_memory, "_clock", lambda: clock[0])
+    redis = Counting({"used_memory": MIB, "maxmemory": 0})
+    for _ in range(3):
+        await recent_valkey_memory(redis, 512)
+    assert len(calls) == 1
+    clock[0] += valkey_memory.HEALTH_CACHE_SECONDS
+    await recent_valkey_memory(redis, 512)
+    assert len(calls) == 2

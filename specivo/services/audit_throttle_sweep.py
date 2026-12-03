@@ -14,6 +14,7 @@ one there patches it here too.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
@@ -26,6 +27,8 @@ from specivo.services import audit_throttle as throttle
 from specivo.services import audit_throttle_lua as lua
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,11 @@ def _in_time(deadline: float) -> bool:
     return _clock() < deadline
 
 
+async def _bounded[T](call: Awaitable[T]) -> T:
+    """Await a Valkey call for at most the held wait, so a Valkey that hangs cannot outlast the budget."""
+    return await asyncio.wait_for(call, throttle.HELD_VALKEY_TIMEOUT_SECONDS)
+
+
 @dataclass(frozen=True, slots=True)
 class _Tail:
     key: str
@@ -64,14 +72,16 @@ class _Tail:
 
 async def _claim_tail(redis: Any, key: str, due_key: str = throttle.DUE_KEY) -> _Tail | None:
     mark = secrets.token_hex(8)
-    result = await redis.eval(
-        lua.CLAIM_TAIL,
-        8,
-        *throttle.state_keys(key, due_key),
-        throttle.claim_key(mark),
-        throttle.CLAIMS_KEY,
-        key,
-        *throttle.claim_args(),
+    result = await _bounded(
+        redis.eval(
+            lua.CLAIM_TAIL,
+            8,
+            *throttle.state_keys(key, due_key),
+            throttle.claim_key(mark),
+            throttle.CLAIMS_KEY,
+            key,
+            *throttle.claim_args(),
+        )
     )
     if result is None:
         return None
@@ -96,9 +106,11 @@ async def _due(redis: Any, due_key: str = throttle.DUE_KEY) -> list[str]:
     back the keys that stopped. Entries older than their counts can live
     are dropped first: nothing is left to write for them.
     """
-    now, _ = await redis.time()
-    await redis.zremrangebyscore(due_key, "-inf", f"({now - throttle.DUE_INDEXES[due_key]}")
-    return list(await redis.zrangebyscore(due_key, "-inf", now, start=0, num=SWEEP_LIMIT))
+    now, _ = await _bounded(redis.time())
+    expired = await _bounded(redis.zremrangebyscore(due_key, "-inf", f"({now - throttle.DUE_INDEXES[due_key]}"))
+    if expired:
+        logger.warning("Audit throttle sweep: %d count(s) in %s expired before they were written", expired, due_key)
+    return list(await _bounded(redis.zrangebyscore(due_key, "-inf", now, start=0, num=SWEEP_LIMIT)))
 
 
 async def _store(session: AsyncSession, row: dict[str, Any]) -> bool:
@@ -196,23 +208,23 @@ async def _due_claims(redis: Any) -> tuple[list[str], list[_Claim]]:
     Entries whose record expired are dropped. A record that cannot be read
     is logged and put back by one claim TTL, so it never blocks the others.
     """
-    seconds, micro = await redis.time()
+    seconds, micro = await _bounded(redis.time())
     now = seconds + micro / 1_000_000
-    names = list(await redis.zrangebyscore(throttle.CLAIMS_KEY, "-inf", now, start=0, num=CLAIMS_LIMIT))
+    names = list(await _bounded(redis.zrangebyscore(throttle.CLAIMS_KEY, "-inf", now, start=0, num=CLAIMS_LIMIT)))
     async with redis.pipeline(transaction=False) as pipe:
         for name in names:
             pipe.hgetall(name)
-        records = await pipe.execute() if names else []
+        records = await _bounded(pipe.execute()) if names else []
     claims: list[_Claim] = []
     for name, record in zip(names, records, strict=True):
         if not record:
-            await redis.zrem(throttle.CLAIMS_KEY, name)
+            await _bounded(redis.zrem(throttle.CLAIMS_KEY, name))
             continue
         try:
             claims.append(_Claim.read(name.removeprefix(throttle.CLAIM_PREFIX), record))
         except KeyError, TypeError, ValueError:
             logger.warning("Audit throttle sweep: unreadable claim %s; trying again later", name, exc_info=True)
-            await redis.zadd(throttle.CLAIMS_KEY, {name: now + throttle.CLAIM_TTL_SECONDS})
+            await _bounded(redis.zadd(throttle.CLAIMS_KEY, {name: now + throttle.CLAIM_TTL_SECONDS}))
     return names, claims
 
 
@@ -295,7 +307,7 @@ async def _sweep_overflow(session: AsyncSession, redis: Any, deadline: float) ->
     turned away.
     """
     try:
-        event_types = sorted(await redis.smembers(throttle.OVERFLOW_TYPES))
+        event_types = sorted(await _bounded(redis.smembers(throttle.OVERFLOW_TYPES)))
     except Exception:
         logger.warning("Audit throttle sweep: Valkey unavailable", exc_info=True)
         return 0, True
@@ -306,13 +318,15 @@ async def _sweep_overflow(session: AsyncSession, redis: Any, deadline: float) ->
         mark = secrets.token_hex(8)
         keys = [*throttle.overflow_keys(event_type), throttle.claim_key(mark), throttle.CLAIMS_KEY]
         try:
-            result = await redis.eval(
-                lua.CLAIM_OVERFLOW,
-                6,
-                *keys,
-                event_type,
-                *throttle.claim_args(),
-                throttle.PER_ADDRESS_COUNT_TTL_SECONDS,
+            result = await _bounded(
+                redis.eval(
+                    lua.CLAIM_OVERFLOW,
+                    6,
+                    *keys,
+                    event_type,
+                    *throttle.claim_args(),
+                    throttle.PER_ADDRESS_COUNT_TTL_SECONDS,
+                )
             )
         except Exception:
             logger.warning("Audit throttle sweep: could not take an overflow count", exc_info=True)

@@ -24,8 +24,13 @@ local function now()
   return tonumber(t[1]) + tonumber(t[2]) / 1000000
 end
 local function stamp(t) return string.format('%.6f', t) end
+-- When *window* closes, in whole seconds: now when it is closed, else rounded up, so a window still open
+-- always ends after the current second and the sweep never meets it again in the second it moved it.
 local function window_end(window)
-  return tonumber(redis.call('TIME')[1]) + math.max(redis.call('TTL', window), 0)
+  local t = redis.call('TIME')
+  local left = redis.call('PTTL', window)
+  if left <= 0 then return tonumber(t[1]) end
+  return math.ceil((tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000) + left) / 1000)
 end
 -- Puts *member* in the due index unless the index is full (cap 0: never); whether it is in.
 local function due_add(index, member, score, cap, ttl)

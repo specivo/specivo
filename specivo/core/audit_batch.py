@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 #: How long the audit rows of a cancelled request (server shutdown) may still take to be written.
 FINISH_GRACE_SECONDS = 3.0
 
+#: The tasks writing requests' audit rows right now: held here so none is dropped mid-run, and so the
+#: app's shutdown can wait for them (:func:`drain`) before it closes Valkey and the database.
+_finishing: set[asyncio.Task[None]] = set()
+
 
 class AuditBatchMiddleware:
     """Collect audit events during a request and flush them in a single batch INSERT.
@@ -37,12 +41,16 @@ class AuditBatchMiddleware:
     Throttled events (``specivo.services.audit_throttle``) are held back apart
     and decided only then, so the request asks Valkey nothing for them.
 
-    A request cancelled (server shutdown), before or while its events are
-    written, still writes them: the writing runs in a task of its own,
-    shielded, for at most :data:`FINISH_GRACE_SECONDS` once the cancellation
-    came, and is cancelled past that or on a second cancellation, so it never
-    holds up a shutdown. A count a held event took and could not settle in
-    that time is given back by the throttle's sweep (its claim).
+    A request cancelled (server shutdown: uvicorn cancels the requests still
+    running after ``--timeout-graceful-shutdown``), before or while its
+    events are written, still writes them: the writing runs in a task of its
+    own, shielded, for at most :data:`FINISH_GRACE_SECONDS` once the
+    cancellation came, and is cancelled past that or on a second
+    cancellation, so it never holds up a shutdown. The app's lifespan waits
+    for these tasks (:func:`drain`) before it closes Valkey and the database.
+    A count a held event took into a claim and could not settle in that
+    time is given back by the throttle's sweep; one taken without a claim
+    (the claims index full) is lost with the row.
 
     Errors during flush are logged as warnings but never fail the response.
     """
@@ -94,7 +102,9 @@ class AuditBatchMiddleware:
         """
         if not buffer and not held:
             return
-        task = asyncio.ensure_future(self._finish(scope, buffer, held))
+        task = asyncio.create_task(self._finish(scope, buffer, held))
+        _finishing.add(task)
+        task.add_done_callback(_finishing.discard)
         if not cancelled:
             try:
                 await asyncio.shield(task)
@@ -158,3 +168,9 @@ async def _grace(task: asyncio.Future[None]) -> None:
         if not task.done():
             task.cancel()
             logger.warning("Audit rows of a cancelled request were not written within %.0f s", FINISH_GRACE_SECONDS)
+
+
+async def drain(seconds: float = FINISH_GRACE_SECONDS) -> None:
+    """Wait at most *seconds* for the requests' audit rows still being written (at shutdown)."""
+    if _finishing:
+        await asyncio.wait(set(_finishing), timeout=seconds)
