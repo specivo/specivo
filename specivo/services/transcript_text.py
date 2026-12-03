@@ -15,8 +15,9 @@ end when the start is the start of the text:
 - a base letter and the marks that combine with it (Thai vowel and tone marks
   above and below a consonant, ``SARA AM``; any non-spacing, spacing or
   enclosing mark);
-- an emoji and its modifiers, variation selectors and tag characters, and two
-  characters joined by a zero-width joiner;
+- an emoji and its modifiers, variation selectors and tag characters, two
+  characters joined by a zero-width joiner, and the two regional indicators
+  of a flag;
 - ``CR LF``;
 - a surrogate pair. A stored text never holds surrogates (PostgreSQL's UTF-8
   cannot), so this only guards strings built in code.
@@ -75,8 +76,24 @@ def _attaches(previous: str, char: str) -> bool:
     return _extends(char) or _pairs(previous, char)
 
 
+def _regional(char: str) -> bool:
+    return 0x1F1E6 <= ord(char) <= 0x1F1FF
+
+
+def _inside_flag(text: str, at: int) -> bool:
+    """Whether *at* falls between the two regional indicators of one flag (an odd run of them before it)."""
+    if not (_regional(text[at - 1]) and _regional(text[at])):
+        return False
+    run = 0
+    while at - 1 - run >= 0 and _regional(text[at - 1 - run]):
+        run += 1
+    return run % 2 == 1
+
+
 def _is_boundary(text: str, at: int) -> bool:
-    return at <= 0 or at >= len(text) or not _attaches(text[at - 1], text[at])
+    if at <= 0 or at >= len(text):
+        return True
+    return not (_attaches(text[at - 1], text[at]) or _inside_flag(text, at))
 
 
 def safe_split_point(text: str, at: int) -> int:

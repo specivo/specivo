@@ -48,7 +48,8 @@ Import
     keeps its row and its mapping. The labels nobody has mapped are then
     matched automatically (``SpeakerService.auto_match``). A replace removes the speakers no passage
     uses any more (also when it replaced no passage). The meeting becomes ``held`` with ``transcript_status``
-    ``imported`` (a verified transcript is unverified), its warning counts
+    ``imported`` (a verified transcript is unverified, with an ``unverify`` row
+    and audit event after the import row), its warning counts
     are stored (a replace resets them, an append adds to them), one
     ``passage_revisions`` row of action ``import`` records who imported, and
     on whose behalf, and an audit event ``meeting_transcript_imported`` is
@@ -88,6 +89,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.meeting import (
     STATUS_HELD,
     TRANSCRIPT_IMPORTED,
+    TRANSCRIPT_VERIFIED,
     VISIBILITY_PARTICIPANTS,
     ExternalParticipant,
     Meeting,
@@ -309,9 +311,14 @@ class TranscriptService:
         async with session.begin_nested():
             replaced = await self._clear(session, meeting, upload)
             await self._check_room(session, meeting, upload, len(result.passages))
+            verified = meeting.transcript_status == TRANSCRIPT_VERIFIED
             first_number = await self._store(session, meeting, result, upload)
             auto_mapped = await _speakers.auto_match(session, meeting, actor)
             await self._record(session, meeting, actor, result, upload, replaced, first_number)
+            if verified:
+                await passage_revisions.set_unverified(
+                    session, meeting, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
+                )
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, meeting, actor, result, upload, replaced, auto_mapped)
         await domain_events.transcript_imported(session, meeting, actor)

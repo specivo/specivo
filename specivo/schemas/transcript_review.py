@@ -78,6 +78,7 @@ class TranscriptChangeOut(BaseModel):
     passages: list[PassageOut] = Field(description="The changed and new passages, in reading order")
     removed_numbers: list[int] = Field(default_factory=list)
     transcript_status: TranscriptStatus
+    meeting_lock_version: int = Field(description="The meeting's lock_version now (an unverify moves it)")
 
 
 class TranscriptVerificationOut(BaseModel):

@@ -22,11 +22,19 @@ from typing import Any, cast
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.meeting import Meeting
+from specivo.models.meeting import TRANSCRIPT_IMPORTED, TRANSCRIPT_VERIFIED, Meeting
 from specivo.models.passage import PassageRevision
 from specivo.models.user import User
 from specivo.schemas.transcript_review import PassageRevisionOut, RevisionAction
 from specivo.services import acting_principal, meeting_participants
+from specivo.services.meeting_service import principal_details
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+#: Why a verified transcript stopped being so: taken back on request, or changed (edit or import).
+REASON_REQUEST = "request"
+REASON_EDITED = "edited"
+
+_audit = SecurityAuditService()
 
 
 def principal_columns(actor: User) -> dict[str, Any]:
@@ -69,6 +77,43 @@ def record(
     )
     session.add(row)
     return row
+
+
+async def log_review_event(
+    session: AsyncSession, meeting: Meeting, actor: User, event: AuditEvent, extra: dict[str, Any]
+) -> None:
+    """The audit row of a verify or unverify: the meeting number, *extra* and the principal; never any text."""
+    details: dict[str, Any] = {"number": meeting.number, **extra}
+    details.update(principal_details(actor))
+    await _audit.log_event(
+        session,
+        event,
+        user_id=actor.id,
+        resource_type="meeting",
+        resource_id=meeting.id,
+        project_id=meeting.project_id,
+        details=details,
+    )
+
+
+async def set_unverified(
+    session: AsyncSession, meeting: Meeting, actor: User, reason: str, *, after: str | None = None
+) -> None:
+    """Make the transcript ``imported`` again with an ``unverify`` row and its audit event (*after*: the change)."""
+    meeting.transcript_status = TRANSCRIPT_IMPORTED
+    meeting.verified_by_id = None
+    meeting.verified_at = None
+    details: dict[str, Any] = {"reason": reason}
+    if after is not None:
+        details["after"] = after
+    record(session, meeting, actor, "unverify", details=details)
+    await log_review_event(session, meeting, actor, AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED, details)
+
+
+async def unverify_after_change(session: AsyncSession, meeting: Meeting, actor: User, action: str) -> None:
+    """After any change to a verified transcript (edit, split, merge, delete, import): it is no longer verified."""
+    if meeting.transcript_status == TRANSCRIPT_VERIFIED:
+        await set_unverified(session, meeting, actor, REASON_EDITED, after=action)
 
 
 class RevisionReader:

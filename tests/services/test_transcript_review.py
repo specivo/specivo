@@ -156,6 +156,7 @@ async def test_text_and_speaker_in_one_edit_write_two_rows_and_no_change_writes_
     _project, admin, meeting = world
     lock = await _lock(db_session, meeting, 1)
     await _review.edit(db_session, meeting, 1, PassageEditIn(lock_version=lock, text="Hello.", speaker="Mali"), admin)
+    assert await _lock(db_session, meeting, 1) == lock + 1  # one versioned update for both fields
     assert [r.action for r in await _revisions(db_session, meeting, "edit_text", "change_speaker")] == [
         "edit_text",
         "change_speaker",
@@ -505,7 +506,7 @@ async def test_link_hooks_follow_split_merge_and_block_delete(
 
         await _review.merge(db_session, meeting, 4, PassageMergeIn(), admin)
         assert links.calls[-1] == ("merge", four, seven, len("We ship Friday.") + 1)
-        assert reindexed[-1] == (meeting.id, [four], [7])
+        assert reindexed[-1] == (meeting.id, [four], [seven])
 
         links.linked.add(four)
         with pytest.raises(AppError) as err:
@@ -516,3 +517,59 @@ async def test_link_hooks_follow_split_merge_and_block_delete(
     finally:
         passage_hooks.unregister_link_hooks(links)
         passage_hooks.unregister_reindex(reindex)
+
+
+async def test_split_merge_and_delete_with_a_stale_lock_version_are_conflicts(
+    db_session: AsyncSession, world: tuple[Project, User, Meeting]
+) -> None:
+    _project, admin, meeting = world
+    stale = await _lock(db_session, meeting, 4) - 1
+    with pytest.raises(ConflictError):
+        await _review.split(db_session, meeting, 4, PassageSplitIn(at=15, lock_version=stale), admin)
+    with pytest.raises(ConflictError):
+        await _review.merge(db_session, meeting, 3, PassageMergeIn(lock_version=stale), admin)
+    with pytest.raises(ConflictError):
+        await _review.delete(db_session, meeting, 4, admin, lock_version=stale)
+    assert await _revisions(db_session, meeting, "split", "merge", "delete") == []
+    assert len(await _stored(db_session, meeting)) == len(ROWS)
+
+
+async def test_an_import_over_a_verified_transcript_writes_unverify(
+    db_session: AsyncSession, world: tuple[Project, User, Meeting]
+) -> None:
+    project, admin, meeting = world
+    await _review.verify(db_session, meeting, admin)
+    await _import.import_(
+        db_session,
+        meeting,
+        admin,
+        TranscriptUpload(content=canonical([("Alex Kim", 30_000, 31_000, "Bye.")]), mode="append"),
+    )
+    assert meeting.transcript_status == "imported" and meeting.verified_by_id is None
+    rows = await _revisions(db_session, meeting)
+    assert [r.action for r in rows][-3:] == ["verify", "import", "unverify"]
+    assert rows[-1].details == {"reason": "edited", "after": "import"}
+    events = list(
+        (
+            await db_session.execute(
+                only_own_audit_rows(
+                    select(SecurityAuditLog.event_type).where(
+                        SecurityAuditLog.project_id == project.id,
+                        SecurityAuditLog.event_type == "meeting_transcript_unverified",
+                    )
+                )
+            )
+        ).scalars()
+    )
+    assert events == ["meeting_transcript_unverified"]
+
+
+async def test_verify_a_transcript_whose_passages_were_all_deleted_is_refused(
+    db_session: AsyncSession, world: tuple[Project, User, Meeting]
+) -> None:
+    _project, admin, meeting = world
+    for number in range(1, len(ROWS) + 1):
+        await _review.delete(db_session, meeting, number, admin)
+    with pytest.raises(AppError) as err:
+        await _review.verify(db_session, meeting, admin)
+    assert err.value.code == "no_transcript"

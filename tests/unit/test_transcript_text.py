@@ -133,3 +133,18 @@ def test_merged_times() -> None:
     assert merged_times((10, 20), (None, None)) == (10, 20)
     assert merged_times((None, None), (None, None)) == (None, None)
     assert merged_times((50, 60), (10, 20)) == (50, 50)
+
+
+def test_a_flag_is_never_split() -> None:
+    th = chr(0x1F1F9) + chr(0x1F1ED)  # the flag of Thailand: two regional indicators
+    jp = chr(0x1F1EF) + chr(0x1F1F5)
+    text = f"Hi {th} there"
+    assert safe_split_point(text, 4) == 3
+    assert split_text(text, 4) == ("Hi", f"{th} there")
+    # Two flags in a row: the cut may fall between them, not inside either.
+    two = f"a{th}{jp}b"
+    assert safe_split_point(two, 2) == 1
+    assert safe_split_point(two, 3) == 3
+    assert safe_split_point(two, 4) == 3
+    # A flag at the start moves forward past it.
+    assert safe_split_point(f"{th} ok", 1) == 2

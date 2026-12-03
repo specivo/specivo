@@ -34,7 +34,6 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.v1.admin import refuse_api_key
 from specivo.api.v1.transcript_upload import read_upload
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
@@ -471,7 +470,8 @@ async def verify_transcript(
     db: AsyncSession = DB_SESSION,
 ) -> TranscriptVerificationOut:
     """Mark the transcript verified. A person's act: any API key gets 403 ``api_key_not_allowed``."""
-    refuse_api_key(request)
+    # The service refuses any API key (403 api_key_not_allowed) after this check, so an agent's probe of a
+    # meeting hidden by its person is audited as on the other writes.
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     return await _review.verify(db, meeting, current_user)
 

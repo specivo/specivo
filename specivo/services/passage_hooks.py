@@ -17,8 +17,8 @@ Passage links (:class:`PassageLinkHooks`)
       carries a link (:meth:`PassageLinkHooks.has_links`).
 
 Search (:data:`Reindex`)
-    Called after every change with the passages changed or added and the
-    numbers removed, so the search index can follow.
+    Called after every change with the ids of the passages changed or added
+    and of those removed, so the search index can follow.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ class PassageLinkHooks(Protocol):
         ...
 
 
-#: The search index follows a change: ``(session, meeting_id, changed passage ids, removed passage numbers)``.
+#: The search index follows a change: ``(session, meeting_id, changed passage ids, removed passage ids)``.
 Reindex = Callable[[AsyncSession, int, Sequence[int], Sequence[int]], Awaitable[None]]
 
 _link_hooks: list[PassageLinkHooks] = []

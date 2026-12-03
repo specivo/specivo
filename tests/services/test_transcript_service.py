@@ -192,10 +192,14 @@ async def test_import_holds_the_meeting_unverifies_and_records_a_revision(
 
     assert (meeting.status, meeting.transcript_status, meeting.verified_by_id) == ("held", "imported", None)
     assert out.meeting_lock_version == meeting.lock_version > version
-    revision = (
-        await db_session.execute(select(PassageRevision).where(PassageRevision.meeting_id == meeting.id))
-    ).scalar_one()
+    revision, unverify = (
+        await db_session.execute(
+            select(PassageRevision).where(PassageRevision.meeting_id == meeting.id).order_by(PassageRevision.id)
+        )
+    ).scalars()
     assert revision.action == "import" and revision.passage_number is None
+    # The verified mark goes with its own row, after the import's.
+    assert unverify.action == "unverify" and unverify.details == {"reason": "edited", "after": "import"}
     assert revision.user_id == admin.id
     # A signed-in session: no key, nobody acted for, not autonomous.
     assert (revision.api_key_id, revision.on_behalf_of_id, revision.autonomous) == (None, None, False)
