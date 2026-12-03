@@ -1,4 +1,6 @@
-"""Pure ASGI middleware for request ID propagation, security headers, CSRF, and audit batching.
+"""Pure ASGI middleware for request ID propagation, security headers and CSRF.
+
+Audit batching is in :mod:`specivo.core.audit_batch`.
 
 Uses a raw ASGI middleware instead of BaseHTTPMiddleware to avoid
 the extra task group that BaseHTTPMiddleware creates, which causes
@@ -16,14 +18,9 @@ import re
 import secrets
 import time
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
-from specivo.core.client_ip import client_ip_from_scope
-
-if TYPE_CHECKING:
-    from specivo.services.audit_throttle import HeldEvent
 
 logger = logging.getLogger(__name__)
 
@@ -677,95 +674,6 @@ class LocaleMiddleware:
                 return prefix
 
         return None
-
-
-class AuditBatchMiddleware:
-    """Collect audit events during a request and flush them in a single batch INSERT.
-
-    On request start, initialises ``scope["state"]["audit_events"]`` as an empty list.
-    Endpoint code (via SecurityAuditService) appends event dicts to this list instead
-    of issuing individual INSERTs.
-
-    After the response is produced, the middleware flushes all collected events in a
-    single DB round-trip in a session of its own (from the ``get_db`` dependency, so a
-    test's override applies).
-
-    Throttled events (``specivo.services.audit_throttle``) are held back apart
-    and decided only then, so the request asks Valkey nothing for them.
-
-    Errors during flush are logged as warnings but never fail the response.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        from specivo.services.security_audit_service import bind_audit_context, release_audit_context
-
-        # Initialise the per-request audit event buffer. The same list is bound
-        # to the context, so code without the request (record_event) fills it too.
-        state = scope.setdefault("state", {})
-        buffer: list[dict] = []
-        state["audit_events"] = buffer
-        user_agent = dict(scope.get("headers") or []).get(b"user-agent", b"").decode("latin-1") or None
-        token = bind_audit_context(
-            buffer,
-            ip_address=client_ip_from_scope(scope),
-            user_agent=user_agent,
-            state=state,
-            hold_throttled=True,
-        )
-        try:
-            await self.app(scope, receive, send)
-        except Exception:
-            # A request that fails past the exception handlers keeps its audit trail (a refusal
-            # held back before a 500 included). Cancellation is not an Exception: nothing runs then.
-            await self._finish(scope, buffer, release_audit_context(token))
-            raise
-        except BaseException:
-            release_audit_context(token)
-            raise
-        await self._finish(scope, buffer, release_audit_context(token))
-
-    async def _finish(self, scope: Scope, buffer: list[dict], held: list[HeldEvent]) -> None:
-        """Decide the held throttled events (``specivo.services.audit_throttle``), then write the buffer.
-
-        Then the throttle drops the claims of the admitted events, or gets their counts back when the write failed.
-        """
-        from specivo.services import audit_throttle
-
-        admitted = await audit_throttle.admit_held(held) if held else []
-        buffer.extend(admission.row for admission in admitted)
-        stored = not buffer or await self._flush_events(buffer, scope.get("app"))
-        await audit_throttle.settle(admitted, stored=stored)
-
-    async def _flush_events(self, events: list[dict], app: object = None) -> bool:
-        """Batch INSERT all collected audit events in a session of their own.
-
-        The session comes from the ``get_db`` dependency, honouring the app's
-        ``dependency_overrides`` like every endpoint does: in production a new
-        session that commits on its own (so the events survive a request whose
-        transaction rolled back), in tests a session on the test's rolled-back
-        connection (so the rows stay inside the test). False when the write failed.
-        """
-        try:
-            from contextlib import asynccontextmanager
-
-            from specivo.core.database import get_db
-            from specivo.services.security_audit_service import bounded_log
-
-            overrides = getattr(app, "dependency_overrides", None) or {}
-            provider = overrides.get(get_db, get_db)
-            async with asynccontextmanager(provider)() as session:
-                session.add_all(bounded_log(event_data) for event_data in events)
-        except Exception:
-            logger.warning("Batch audit flush failed", exc_info=True)
-            return False
-        return True
 
 
 class TokenRefreshMiddleware:

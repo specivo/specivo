@@ -3,7 +3,7 @@
 Async code writes events with :meth:`SecurityAuditService.log_event`. Code
 that cannot await (the SSO event functions, the session revocation primitive)
 calls :func:`record_event`, which appends the event to the audit buffer of
-the current request: :class:`specivo.core.middleware.AuditBatchMiddleware`
+the current request: :class:`specivo.core.audit_batch.AuditBatchMiddleware`
 binds that buffer (:func:`bind_audit_context`) and flushes it after the
 response. Outside a request, :func:`audit_scope` binds a buffer and writes it
 through a DB session.

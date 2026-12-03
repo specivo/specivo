@@ -759,7 +759,7 @@ All middleware uses **raw ASGI** (not `BaseHTTPMiddleware`) to avoid event loop 
 
 1. `RequestIDMiddleware` -- generates/propagates `X-Request-ID`, adds security headers (CSP, X-Frame-Options, X-Content-Type-Options, etc.).
 2. `CSRFMiddleware` -- double-submit cookie CSRF protection: sets a signed, non-HttpOnly `csrf_token` cookie on GET responses and requires a matching `X-CSRF-Token` header on POST/PATCH/PUT/DELETE. Exempt: requests carrying an `X-API-Key` or `Authorization` header (not cookie-based); the exact auth endpoints `login/`, `refresh/`, `forgot-password/` and `reset-password/` (listed one by one in `_CSRF_EXEMPT_PATHS`, never as an `/api/v1/auth/` prefix, so a new auth route is protected by default); and the MCP mount, which accepts Bearer API keys only.
-3. `AuditBatchMiddleware` -- initializes `scope["state"]["audit_events"]` list and binds the request's audit context (client address, user agent, request id); flushes collected audit events in a single batch INSERT after the response, in a session of its own. A failed flush is logged and never fails the response.
+3. `AuditBatchMiddleware` -- initializes `scope["state"]["audit_events"]` list and binds the request's audit context (client address, user agent, request id); flushes collected audit events in a single batch INSERT after the response, in a session of its own (`specivo/core/audit_batch.py`). A failed flush is logged and never fails the response; a cancelled request still flushes, within a short grace (§18).
 4. `SQLDebugMiddleware` -- per-request SQL profiler adding `X-SQL-Query-Count` and friends. Registered only when `settings.debug`; the middleware itself does not check the flag.
 5. `RateLimitHeaderMiddleware` -- copies `X-RateLimit-*` headers from `request.state` onto the ASGI response (survives endpoints that return custom `JSONResponse`).
 6. `TokenRefreshMiddleware` -- when `get_current_user_optional()` has transparently rotated an expired access token using the refresh cookie, it parks the new pair on `scope["state"]["refreshed_tokens"]`; this middleware appends the `Set-Cookie` headers for them.
@@ -1078,6 +1078,26 @@ logged and never fails the request. An endpoint that audits itself once per batc
   the latest one, so decoy addresses never hide the last address a key was used from (`ips` at most 10,
   `ips_omitted` past it). An address used only between the first nine and the latest shows only as
   `ips_omitted`.
+- **Throttle sweep under load.** The sweep (`services/audit_throttle_sweep.py`) reads claims (500 at a time,
+  one audit log lookup per batch) and due keys (1,000 at a time per index, the two indexes in turn) in
+  batches until nothing is due, or for at most 60 s (`SWEEP_BUDGET_SECONDS`, under the task's 90 s soft
+  limit); what is left waits for the next run, two minutes later. It stops between rows, which is safe: a
+  count taken into a claim and not committed is given back by a later sweep. An index whose next batch holds
+  the same keys as its last (each failed to be taken), or a claims batch that repeats (each give-back
+  failed), ends the reading, so a key or claim that keeps failing is never read without end. Concurrent
+  sweeps still write each count once (every take and give-back is one script).
+- **Held rows of a cancelled request.** `AuditBatchMiddleware` (`specivo/core/audit_batch.py`) writes a
+  request's audit rows, held throttled events included, in a task of its own. A request cancelled (server
+  shutdown) while it runs or while its rows are written still writes them: the write is shielded and gets
+  `FINISH_GRACE_SECONDS` (3 s) from the cancellation, then it is cancelled, and a second cancellation (the
+  event loop closing) ends it at once, so it never holds up a shutdown. Rows still unwritten then are lost
+  like any buffered row; a count their throttled events took waits in its claim for the sweep.
+- **Valkey memory.** Valkey is the broker, the rate-limit store and the throttle's state, so the bundled
+  server has no `maxmemory` and no eviction policy (evicting would drop rate-limit counters, throttle counts
+  and queued tasks). `specivo/core/valkey_memory.py` reads `INFO memory` against `VALKEY_MEMORY_WARN_MB`
+  (default 512; with a server `maxmemory`, 80 % of it if lower): `/health/` reports `redis_memory`
+  (`ok`/`high`/`unknown`, `status: degraded` when high, still HTTP 200), and the `check-valkey-memory` beat
+  task logs a warning every 5 minutes while it is high.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise

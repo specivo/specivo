@@ -4,7 +4,7 @@ FastAPI application entry point.
 """
 
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from specivo.api.v1.router import api_router
 from specivo.core.api_audit import ApiRequestAuditMiddleware, flush_open_windows
 from specivo.core.app_url import base_path
+from specivo.core.audit_batch import AuditBatchMiddleware
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION, get_engine
 from specivo.core.exceptions import (
@@ -33,7 +34,6 @@ from specivo.core.logging import setup_logging
 from specivo.core.middleware import (
     AnonymousResponseHeadersMiddleware,
     ApiKeyScopeMiddleware,
-    AuditBatchMiddleware,
     CSRFMiddleware,
     LocaleMiddleware,
     MarkdownRenderBudgetMiddleware,
@@ -44,6 +44,7 @@ from specivo.core.middleware import (
 )
 from specivo.core.plugin_manager import PluginManager, bootstrap
 from specivo.core.redis import close_redis, get_redis
+from specivo.core.valkey_memory import read_valkey_memory
 from specivo.hooks.router import hooks_router
 from specivo.schemas.common import HealthResponse
 from specivo.scim.router import scim_error_handler, scim_router
@@ -398,14 +399,18 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # Returns minimal info publicly; detailed diagnostics require admin auth.
     @application.get(f"{sp}/health/", response_model=HealthResponse, tags=["system"])
     async def health_check():
-        """Check database and Redis connectivity.
+        """Check database and Redis connectivity, and Valkey's memory.
 
-        The public (unauthenticated) response only contains ``{"status": "ok"}``.
-        Detailed fields (version, database/redis status) are included
-        only for admin users to prevent information disclosure.
+        Every reader gets the status of each part (``ok``/``error``) and of
+        Valkey's memory (``redis_memory``: ``ok``, ``high`` past
+        ``VALKEY_MEMORY_WARN_MB``, or ``unknown``), never the version or numbers.
+        Overall ``degraded`` when a part fails or the memory is high; the
+        answer is 200 either way, so the container health check does not
+        restart anything for it.
         """
         db_status = "ok"
         redis_status = "ok"
+        memory_status = "unknown"
 
         try:
             engine = get_engine()
@@ -421,14 +426,19 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).error("Health check Redis error: %s", exc)
             redis_status = "error"
+        else:
+            with suppress(Exception):  # a server that refuses INFO is still up: memory unknown
+                memory_status = (await read_valkey_memory(r, settings.valkey_memory_warn_mb)).status
 
-        overall = "ok" if db_status == "ok" and redis_status == "ok" else "degraded"
+        healthy = db_status == "ok" and redis_status == "ok" and memory_status != "high"
+        overall = "ok" if healthy else "degraded"
 
         # Public response: only status field (no version/component details)
         return HealthResponse(
             status=overall,
             database=db_status,
             redis=redis_status,
+            redis_memory=memory_status,
             version="",
         )
 

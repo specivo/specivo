@@ -27,3 +27,34 @@ async def test_health_response_structure(unauth_client: AsyncClient):
 
     # version is redacted from public health endpoint (info disclosure prevention)
     assert "version" in data  # field exists but value is empty
+
+
+@pytest.mark.integration
+async def test_health_reports_valkey_memory(unauth_client: AsyncClient):
+    """The test Valkey is far below the default threshold: ``redis_memory`` is ok, and no number is shown."""
+    data = (await unauth_client.get("/health/")).json()
+    assert data["redis"] == "ok"
+    assert data["redis_memory"] == "ok"
+
+
+@pytest.mark.integration
+async def test_health_is_degraded_while_valkey_memory_is_high(unauth_client: AsyncClient, monkeypatch):
+    from specivo import main
+    from specivo.core.valkey_memory import ValkeyMemory
+
+    async def high(_redis, _warn_mb):
+        return ValkeyMemory(used=600, maxmemory=0, warn_at=500)
+
+    async def refused(_redis, _warn_mb):
+        raise PermissionError("INFO is not allowed")
+
+    monkeypatch.setattr(main, "read_valkey_memory", high)
+    response = await unauth_client.get("/health/")
+    assert response.status_code == 200  # the container health check passes: nothing restarts for it
+    data = response.json()
+    assert (data["status"], data["redis"], data["redis_memory"]) == ("degraded", "ok", "high")
+    assert data["version"] == ""
+
+    monkeypatch.setattr(main, "read_valkey_memory", refused)
+    data = (await unauth_client.get("/health/")).json()
+    assert (data["redis"], data["redis_memory"]) == ("ok", "unknown")

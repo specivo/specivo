@@ -57,4 +57,6 @@ class HealthResponse(BaseModel):
     status: str
     database: str
     redis: str
+    #: Valkey's memory against VALKEY_MEMORY_WARN_MB: ok, high or unknown (specivo.core.valkey_memory).
+    redis_memory: str = "unknown"
     version: str

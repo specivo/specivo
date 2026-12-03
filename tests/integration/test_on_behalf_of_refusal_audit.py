@@ -32,8 +32,8 @@ from httpx import AsyncClient
 from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.audit_batch import AuditBatchMiddleware
 from specivo.core.config import get_settings
-from specivo.core.middleware import AuditBatchMiddleware
 from specivo.models.auth import ApiKey
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
