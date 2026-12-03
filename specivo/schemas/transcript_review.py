@@ -11,7 +11,9 @@ from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS, TRANSCRIPT_MAX_
 from specivo.schemas.meeting import ParticipantUserOut, TranscriptStatus
 from specivo.schemas.transcript import PassageOut
 
-RevisionAction = Literal["edit_text", "change_speaker", "split", "merge", "delete", "import", "verify", "unverify"]
+RevisionAction = Literal[
+    "edit_text", "change_speaker", "split", "merge", "delete", "import", "verify", "unverify", "redact"
+]
 
 
 class PassageEditIn(BaseModel):
@@ -72,6 +74,52 @@ class PassageMergeIn(BaseModel):
     lock_version: int | None = Field(default=None, description="When given, 409 if the passage changed since")
 
 
+class PassageRedactIn(BaseModel):
+    """``POST /{n}/passages/{number}/redact/``: hide a span of the passage's text, or all of it.
+
+    ``start`` and ``end`` count code points (as ``at`` of a split) and are
+    widened to whole characters; without both the whole passage is hidden. A
+    number that is no passage any more (deleted, merged away) hides its
+    history only and takes no span.
+    """
+
+    start: int | None = Field(default=None, ge=0, le=TRANSCRIPT_MAX_PASSAGE_CHARS)
+    end: int | None = Field(default=None, gt=0, le=TRANSCRIPT_MAX_PASSAGE_CHARS)
+    lock_version: int | None = Field(
+        default=None, description="Required with a span; when given, 409 if the passage changed since"
+    )
+
+    @model_validator(mode="after")
+    def _span(self) -> PassageRedactIn:
+        if (self.start is None) != (self.end is None):
+            raise ValueError("Give both start and end, or neither for the whole passage")
+        if self.start is not None and self.end is not None and self.end <= self.start:
+            raise ValueError("end must be after start")
+        if self.start is not None and self.lock_version is None:
+            raise ValueError("A span needs the passage's lock_version: offsets go stale when the text changes")
+        return self
+
+    @property
+    def whole(self) -> bool:
+        return self.start is None
+
+
+class PassageRedactionOut(BaseModel):
+    """One redaction. ``start``, ``end`` and ``text`` (what was hidden) only for a reader allowed to see it."""
+
+    id: int
+    passage_number: int
+    revision_id: int
+    whole: bool = Field(description="The whole passage was hidden")
+    history_only: bool = Field(description="A passage no longer in the transcript: only its history was hidden")
+    hidden_revisions: int = Field(description="How many earlier history rows it hid")
+    user: ParticipantUserOut | None
+    created_at: datetime
+    start: int | None = None
+    end: int | None = None
+    text: str | None = None
+
+
 class TranscriptChangeOut(BaseModel):
     """The result of an edit, split or merge: the passages as they are now, and the transcript's status."""
 
@@ -99,6 +147,10 @@ class PassageRevisionOut(BaseModel):
     involved (``numbers``) and what else the action changed: for a split the
     new number and the second part's text, for a merge the merged number and
     its text, for a speaker change the labels.
+
+    ``redacted`` marks a row whose text a later redaction hid: its text
+    fields then hold ``[redacted]``, except for a reader allowed to see
+    redacted text (a signed-in global or project administrator).
     """
 
     id: int
@@ -114,3 +166,4 @@ class PassageRevisionOut(BaseModel):
     via_api_key: bool
     autonomous: bool
     created_at: datetime
+    redacted: bool = False

@@ -41,6 +41,12 @@ Operations
     without one. Unverify takes it back. Both are idempotent (a no-op writes
     nothing) and write the audit events ``meeting_transcript_verified`` /
     ``meeting_transcript_unverified``.
+``redact``
+    Hides a span of the passage's text, or all of it, and the text of its
+    history, from everyone but signed-in administrators; a number that is no
+    passage any more hides its history only. A signed-in person's act, like
+    verify (403 ``api_key_not_allowed`` for any key). It does not unverify
+    the transcript. The rules are in :mod:`specivo.services.transcript_redaction`.
 
 Split, merge and delete take an optional ``lock_version`` of the passage
 (409 when stale), so two reviewers working on one passage cannot both win.
@@ -74,26 +80,36 @@ from specivo.core.constants import TRANSCRIPT_MAX_MEETING_PASSAGES, TRANSCRIPT_M
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import TRANSCRIPT_NONE, TRANSCRIPT_VERIFIED, Meeting
-from specivo.models.passage import MeetingSpeaker, Passage, normalize_label
+from specivo.models.passage import REDACTED_PLACEHOLDER, MeetingSpeaker, Passage, normalize_label
 from specivo.models.user import User
 from specivo.schemas.meeting import TranscriptStatus
 from specivo.schemas.transcript_review import (
     PassageEditIn,
     PassageMergeIn,
+    PassageRedactIn,
     PassageSplitIn,
     TranscriptChangeOut,
     TranscriptVerificationOut,
 )
-from specivo.services import acting_principal, domain_events, meeting_participants, passage_hooks, passage_revisions
+from specivo.services import (
+    acting_principal,
+    domain_events,
+    meeting_participants,
+    passage_hooks,
+    passage_revisions,
+    transcript_redaction,
+)
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.transcript_service import CODE_TOO_LONG, PassageFilters, TranscriptService
 from specivo.services.transcript_text import (
+    BadSpanError,
     BadSplitPointError,
     join_texts,
     merged_times,
     point_in_range,
+    redaction_span,
     safe_split_point,
     split_text,
     split_time,
@@ -107,6 +123,8 @@ CODE_HAS_LINKS = "passage_has_links"
 CODE_TOO_LONG_PASSAGE = "passage_too_long"
 CODE_NO_TRANSCRIPT = "no_transcript"
 CODE_API_KEY_NOT_ALLOWED = "api_key_not_allowed"
+CODE_BAD_SPAN = "bad_redaction_span"
+CODE_PASSAGE_MERGED = "passage_merged"
 
 _transcripts = TranscriptService()
 
@@ -126,6 +144,10 @@ def _bad_split(field: str) -> AppError:
         status_code=422,
         details={"field": field},
     )
+
+
+def _api_key_not_allowed(message: str) -> AppError:
+    return AppError(code=CODE_API_KEY_NOT_ALLOWED, message=message, status_code=403)
 
 
 class TranscriptReviewService:
@@ -466,11 +488,7 @@ class TranscriptReviewService:
         """Mark the transcript verified by *actor*, a person signed in; see the module docstring."""
         principal = acting_principal.principal_for(actor.id)
         if principal is not None and principal.api_key_id is not None:
-            raise AppError(
-                code=CODE_API_KEY_NOT_ALLOWED,
-                message=_("Only a person signed in can mark a transcript verified; API keys cannot."),
-                status_code=403,
-            )
+            raise _api_key_not_allowed(_("Only a person signed in can mark a transcript verified; API keys cannot."))
         await self._begin(session, meeting, actor)
         if meeting.transcript_status == TRANSCRIPT_NONE or await _transcripts.count(session, meeting) == 0:
             raise AppError(code=CODE_NO_TRANSCRIPT, message=_("The meeting has no transcript yet."), status_code=422)
@@ -494,6 +512,77 @@ class TranscriptReviewService:
             await session.flush()
             await domain_events.transcript_reviewed(session, meeting, actor, ["transcript_status"])
         return await self.status_out(session, meeting, actor)
+
+    # ------------------------------------------------------------------
+    # Redact
+    # ------------------------------------------------------------------
+
+    async def redact(
+        self, session: AsyncSession, meeting: Meeting, number: int, data: PassageRedactIn, actor: User
+    ) -> TranscriptChangeOut:
+        """Hide a span of passage *number*, or all of it, and its history; see the module docstring."""
+        if not acting_principal.is_signed_in(actor.id):
+            raise _api_key_not_allowed(_("Only a person signed in can redact a transcript; API keys cannot."))
+        await self._begin(session, meeting, actor)
+        passage = await self._redaction_target(session, meeting, number, data)
+        span = self._span(passage, data) if passage is not None else None
+        redaction = await transcript_redaction.apply(session, meeting, actor, number, passage, span)
+        if redaction is None:  # nothing left to hide: nothing written
+            return await self._out(session, meeting, actor, [number] if passage is not None else [])
+        await self._flush(session)
+        if passage is not None:
+            hidden = (int(redaction.start or 0), int(redaction.end or 0))
+            await passage_hooks.on_redact(session, passage.id, *hidden, len(REDACTED_PLACEHOLDER))
+            await passage_hooks.reindex(session, meeting.id, [passage.id], [])
+        await domain_events.transcript_reviewed(session, meeting, actor, ["transcript"])
+        return await self._out(session, meeting, actor, [number] if passage is not None else [])
+
+    async def _redaction_target(
+        self, session: AsyncSession, meeting: Meeting, number: int, data: PassageRedactIn
+    ) -> Passage | None:
+        """Passage *number*, row-locked (409 for a stale ``lock_version``), or None for one only in the history.
+
+        A number that is no passage any more takes no span, and must have existed (404 otherwise).
+        """
+        try:
+            return await self._passage(session, meeting, number, data.lock_version)
+        except NotFoundError:
+            if not data.whole or not await transcript_redaction.number_in_history(session, meeting, number):
+                raise
+        into = await transcript_redaction.merged_into(session, meeting, number)
+        if into is not None:
+            raise AppError(
+                code=CODE_PASSAGE_MERGED,
+                message=_("This passage was merged into another one; redact that passage instead."),
+                status_code=409,
+                details={"into": into},
+            )
+        return None
+
+    def _span(self, passage: Passage, data: PassageRedactIn) -> transcript_redaction.Span | None:
+        """The span to hide, widened to whole characters; None for the whole text.
+
+        422 ``bad_redaction_span`` outside the text, 422 ``passage_too_long`` when the placeholder
+        would make the text longer than a passage may be.
+        """
+        if data.start is None or data.end is None:
+            return None
+        try:
+            start, end = redaction_span(passage.text, data.start, data.end)
+        except BadSpanError as exc:
+            raise AppError(
+                code=CODE_BAD_SPAN,
+                message=_("The span must lie within the passage's text."),
+                status_code=422,
+                details={"field": "start" if data.start >= len(passage.text) else "end"},
+            ) from exc
+        if len(passage.text) - (end - start) + len(REDACTED_PLACEHOLDER) > TRANSCRIPT_MAX_PASSAGE_CHARS:
+            raise AppError(
+                code=CODE_TOO_LONG_PASSAGE,
+                message=_("A passage holds at most %(count)d characters.") % {"count": TRANSCRIPT_MAX_PASSAGE_CHARS},
+                status_code=422,
+            )
+        return transcript_redaction.Span(start, end)
 
     async def status_out(self, session: AsyncSession, meeting: Meeting, reader: User) -> TranscriptVerificationOut:
         """The transcript's review status as *reader* sees it (the verifier named as they may see them)."""

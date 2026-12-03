@@ -12,7 +12,10 @@ so the history of one passage (:meth:`RevisionReader.list_for_reader` with
 ``passage``) also finds the split that made it and the merge that ended it.
 
 Reading needs only that the reader may open the meeting (the router checks);
-users are named as the reader may see them ("Someone" otherwise).
+users are named as the reader may see them ("Someone" otherwise). The text
+fields of a row a redaction hid hold the placeholder, and only a reader
+allowed to see redacted text gets the originals
+(:func:`specivo.services.transcript_redaction.revision_texts`).
 """
 
 from __future__ import annotations
@@ -146,16 +149,21 @@ class RevisionReader:
         people = await meeting_participants.people_out(
             session, reader, {uid for r in rows for uid in (r.user_id, r.on_behalf_of_id) if uid is not None}
         )
+        # Imported here: transcript_redaction writes its rows through this module.
+        from specivo.services import transcript_redaction
+
+        texts = await transcript_redaction.revision_texts(session, meeting, reader, rows)
         return [
             PassageRevisionOut(
                 id=r.id,
                 action=cast("RevisionAction", r.action),
                 passage_number=r.passage_number,
-                old_text=r.old_text,
-                new_text=r.new_text,
+                old_text=texts[r.id].old_text,
+                new_text=texts[r.id].new_text,
                 old_speaker_id=r.old_speaker_id,
                 new_speaker_id=r.new_speaker_id,
-                details=r.details,
+                details=texts[r.id].details,
+                redacted=texts[r.id].redacted,
                 user=people.get(r.user_id) if r.user_id is not None else None,
                 on_behalf_of=people.get(r.on_behalf_of_id) if r.on_behalf_of_id is not None else None,
                 via_api_key=r.api_key_id is not None,

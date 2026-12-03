@@ -478,6 +478,9 @@ class _RecordingLinks:
         assert await session.get(Passage, second_id) is not None
         self.calls.append(("merge", first_id, second_id, shift))
 
+    async def on_redact(self, session: AsyncSession, passage_id: int, start: int, end: int, length: int) -> None:
+        self.calls.append(("redact", passage_id, start, end, length))
+
 
 async def _id(db: AsyncSession, meeting: Meeting, number: int) -> int:
     value = await db.scalar(select(Passage.id).where(Passage.meeting_id == meeting.id, Passage.number == number))

@@ -1,0 +1,45 @@
+"""Only the redaction module reads the hidden text of a transcript.
+
+The text a redaction hides lives in ``passage_redactions`` and
+``passage_revision_originals``; ``passages`` and ``passage_revisions`` hold
+the placeholder (``specivo.services.transcript_redaction``). So the only
+way to leak it is a new reader of those two tables. This test fails when any
+module of the application, other than the models, the redaction service and
+the migrations, names them: a new read path (passage search, quotes, MCP,
+the context pack) must go through ``transcript_redaction`` and its
+``can_see_redacted``.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+_ROOT = Path(__file__).resolve().parents[2] / "specivo"
+_NAMES = re.compile(r"PassageRedaction\b|PassageRevisionOriginal\b|passage_redactions|passage_revision_originals")
+_ALLOWED = {
+    "models/__init__.py",
+    "models/passage.py",
+    "services/transcript_redaction.py",
+}
+
+
+def test_no_module_but_the_redaction_service_reads_the_hidden_text() -> None:
+    offenders = sorted(
+        str(path.relative_to(_ROOT))
+        for path in _ROOT.rglob("*")
+        if path.suffix in {".py", ".html", ".sql", ".j2"}
+        and str(path.relative_to(_ROOT)) not in _ALLOWED
+        and _NAMES.search(path.read_text(encoding="utf-8"))
+    )
+    assert offenders == []
+
+
+def test_the_pattern_finds_the_allowed_readers() -> None:
+    """Guards the test itself: the names it looks for are the ones the code uses."""
+    for name in _ALLOWED:
+        assert _NAMES.search((_ROOT / name).read_text(encoding="utf-8")), name

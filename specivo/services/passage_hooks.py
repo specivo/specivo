@@ -15,10 +15,22 @@ Passage links (:class:`PassageLinkHooks`)
       deleted;
     - **delete**: refused with 409 ``passage_has_links`` while the passage
       carries a link (:meth:`PassageLinkHooks.has_links`).
+    - **redact**: code points ``start..end`` of the text were replaced by
+      the placeholder (:meth:`PassageLinkHooks.on_redact`). A span wholly
+      before stays; one wholly after moves by the change in length; one that
+      overlaps the hidden range is widened or cut to cover the placeholder
+      instead, so it never points into text that is gone. A link stores no
+      copy of the quoted words: a quote is always read from the passage.
 
 Search (:data:`Reindex`)
     Called after every change with the ids of the passages changed or added
-    and of those removed, so the search index can follow.
+    and of those removed, so the search index can follow. Passage search
+    indexes ``passages.text`` only, never the history or the redaction
+    tables. After a redaction the passage's id comes as changed: the hook
+    must replace its chunks **and their embeddings** in the same
+    transaction (not only queue a new embedding), so no snippet, keyword or
+    vector of the hidden text survives
+    (:mod:`specivo.services.transcript_redaction`).
 """
 
 from __future__ import annotations
@@ -49,6 +61,10 @@ class PassageLinkHooks(Protocol):
 
     async def on_merge(self, session: AsyncSession, first_id: int, second_id: int, shift: int) -> None:
         """Passage *second_id* is merged into *first_id*; its spans start *shift* code points later. Before delete."""
+        ...
+
+    async def on_redact(self, session: AsyncSession, passage_id: int, start: int, end: int, length: int) -> None:
+        """Code points *start*..*end* of the passage's old text are now a placeholder of *length* code points."""
         ...
 
 
@@ -99,6 +115,11 @@ async def on_split(session: AsyncSession, passage_id: int, new_passage_id: int, 
 async def on_merge(session: AsyncSession, first_id: int, second_id: int, shift: int) -> None:
     for hooks in _link_hooks:
         await hooks.on_merge(session, first_id, second_id, shift)
+
+
+async def on_redact(session: AsyncSession, passage_id: int, start: int, end: int, length: int) -> None:
+    for hooks in _link_hooks:
+        await hooks.on_redact(session, passage_id, start, end, length)
 
 
 async def reindex(session: AsyncSession, meeting_id: int, changed: Sequence[int], removed: Sequence[int]) -> None:

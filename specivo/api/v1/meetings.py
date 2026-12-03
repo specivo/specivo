@@ -25,6 +25,11 @@ Review: ``PATCH /{n}/passages/{number}/`` (text, speaker; ``lock_version``),
 session (403 ``api_key_not_allowed`` for any API key). ``GET /{n}/revisions/``
 (``passage`` narrows to one number) needs only to open the meeting
 (``specivo.services.transcript_review``, ``passage_revisions``).
+
+Redaction: ``POST /{n}/passages/{number}/redact/`` needs ``manage_meetings`` and
+a signed-in session (403 ``api_key_not_allowed`` for any API key);
+``GET /{n}/redactions/`` needs only to open the meeting and shows what was
+hidden only to a signed-in administrator (``specivo.services.transcript_redaction``).
 """
 
 from __future__ import annotations
@@ -65,12 +70,14 @@ from specivo.schemas.transcript import (
 from specivo.schemas.transcript_review import (
     PassageEditIn,
     PassageMergeIn,
+    PassageRedactIn,
+    PassageRedactionOut,
     PassageRevisionOut,
     PassageSplitIn,
     TranscriptChangeOut,
     TranscriptVerificationOut,
 )
-from specivo.services import transcript_access
+from specivo.services import transcript_access, transcript_redaction
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
@@ -507,3 +514,38 @@ async def list_revisions(
         db, meeting, current_user, passage=passage, offset=offset, limit=limit
     )
     return PaginatedResponse[PassageRevisionOut](total_count=total, offset=offset, limit=limit, items=items)
+
+
+@router.post(f"{_BASE}/{{number}}/passages/{{passage_number}}/redact/", response_model=TranscriptChangeOut)
+async def redact_passage(
+    project_key: str,
+    number: int,
+    passage_number: int,
+    request: Request,
+    data: PassageRedactIn | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TranscriptChangeOut:
+    """Hide a span of a passage (``start``, ``end``), or all of it, and its history from all but administrators.
+
+    A signed-in person's act: any API key gets 403 ``api_key_not_allowed``.
+    """
+    # As for verify, the service refuses any API key after this check, so a probe of a hidden meeting is audited.
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.redact(db, meeting, passage_number, data or PassageRedactIn(), current_user)
+
+
+@router.get(f"{_BASE}/{{number}}/redactions/", response_model=PaginatedResponse[PassageRedactionOut])
+async def list_redactions(
+    project_key: str,
+    number: int,
+    request: Request,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PaginatedResponse[PassageRedactionOut]:
+    """The transcript's redactions, oldest first; the hidden text only for a signed-in administrator."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
+    items, total = await transcript_redaction.list_for_reader(db, meeting, current_user, offset=offset, limit=limit)
+    return PaginatedResponse[PassageRedactionOut](total_count=total, offset=offset, limit=limit, items=items)

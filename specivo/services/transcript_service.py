@@ -30,6 +30,9 @@ Import
       which the audit row records.
     - ``append`` adds the passages after the last one; a meeting holds at
       most ``TRANSCRIPT_MAX_MEETING_PASSAGES`` (422 ``transcript_too_long``).
+    - A meeting with redactions takes an import only with ``force`` (409
+      ``transcript_has_redactions``): the file would bring the hidden words
+      back (:mod:`specivo.services.transcript_redaction`).
     - ``offset_ms`` is added to every time in both modes (an append of the
       second half of a recording).
 
@@ -105,7 +108,13 @@ from specivo.schemas.transcript import (
     TranscriptImportOut,
     TranscriptPreviewOut,
 )
-from specivo.services import domain_events, passage_revisions, transcript_access, transcript_parsing
+from specivo.services import (
+    domain_events,
+    passage_revisions,
+    transcript_access,
+    transcript_parsing,
+    transcript_redaction,
+)
 from specivo.services.external_participant_service import ExternalParticipantService
 from specivo.services.meeting_access import lock_meeting, person_sees
 from specivo.services.meeting_service import principal_details
@@ -119,6 +128,7 @@ MODE_APPEND: ImportMode = "append"
 CODE_INVALID = "transcript_invalid"
 CODE_HAS_LINKS = "transcript_has_links"
 CODE_TOO_LONG = "transcript_too_long"
+CODE_HAS_REDACTIONS = "transcript_has_redactions"
 
 #: A check whether any passage of a meeting carries a link, a decision or an action item.
 LinkCheck = Callable[[AsyncSession, int], Awaitable[bool]]
@@ -308,6 +318,12 @@ class TranscriptService:
         _check_offset(result.passages, upload.offset_ms)
         await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
         meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor, request)
+        if not upload.force and await transcript_redaction.has_redactions(session, meeting.id):
+            raise AppError(
+                code=CODE_HAS_REDACTIONS,
+                message=_("Parts of this transcript were redacted; import with force to bring the file's text in."),
+                status_code=409,
+            )
         async with session.begin_nested():
             replaced = await self._clear(session, meeting, upload)
             await self._check_room(session, meeting, upload, len(result.passages))
