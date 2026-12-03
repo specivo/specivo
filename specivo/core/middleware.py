@@ -740,8 +740,7 @@ class AuditBatchMiddleware:
 
         admitted = await audit_throttle.admit_held(held) if held else []
         buffer.extend(admission.row for admission in admitted)
-        events = scope["state"].get("audit_events", [])
-        stored = not events or await self._flush_events(events, scope.get("app"))
+        stored = not buffer or await self._flush_events(buffer, scope.get("app"))
         await audit_throttle.settle(admitted, stored=stored)
 
     async def _flush_events(self, events: list[dict], app: object = None) -> bool:

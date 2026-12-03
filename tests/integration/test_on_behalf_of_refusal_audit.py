@@ -107,7 +107,8 @@ async def test_a_hundred_retries_in_a_minute_write_one_row_and_the_next_row_coun
     assert len(rows) == 2
     # The 99 came from the same client address as the first.
     counted = dict(rows[1].details)
-    assert counted.pop("first_at") <= counted.pop("last_at") and counted.pop("throttle_claim")
+    first_at, last_at, claim = counted.pop("first_at"), counted.pop("last_at"), counted.pop("throttle_claim")
+    assert first_at <= last_at and claim
     assert counted == {**first.details, "suppressed": 99, "ips": [first.ip_address]}
     assert rows[1].request_id and rows[1].ip_address
 

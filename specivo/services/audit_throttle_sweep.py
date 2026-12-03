@@ -57,13 +57,16 @@ async def _claim_tail(redis: Any, key: str, due_key: str = throttle.DUE_KEY) -> 
     if result is None:
         return None
     events, template, members, ttl, latest, first, last, claimed = result
-    return _Tail(
+    tail = _Tail(
         key=key,
         taken=throttle.Taken.read(events, members, latest, first, last),
         template=json.loads(template),
         count_ttl=min(max(int(ttl), 1), throttle.DUE_INDEXES[due_key]),
         claim=mark if claimed else "",
     )
+    if not claimed:
+        throttle.warn_unclaimed(tail.taken.events)
+    return tail
 
 
 async def _due(redis: Any, due_key: str = throttle.DUE_KEY) -> list[str]:
@@ -95,7 +98,8 @@ async def _store(session: AsyncSession, row: dict[str, Any]) -> bool:
 async def sweep(session: AsyncSession) -> int:
     """Write a summary row for every key whose window closed with a count waiting; how many were written.
 
-    First the claims nobody dropped in time are settled (:func:`_reclaim`).
+    First the claims nobody dropped in time are settled (:func:`_reclaim`;
+    when that fails the rest of the run goes on).
     Then the overflow counts (events of keys a full due index could not
     take) are written, one row per event type, every run. Then each due
     index is read apart (at most :data:`SWEEP_LIMIT` keys each), so
@@ -110,8 +114,7 @@ async def sweep(session: AsyncSession) -> int:
     except Exception:
         logger.warning("Audit throttle sweep: Valkey unavailable", exc_info=True)
         return 0
-    if not await _reclaim(session, redis):
-        return 0
+    await _reclaim(session, redis)
     written, stored = await _sweep_overflow(session, redis)
     for due_key in throttle.DUE_INDEXES:
         if not stored:
@@ -154,27 +157,42 @@ class _Claim:
     async def give_back(self) -> None:
         """Give what the claim holds back to its key (or its overflow count), dropping the claim."""
         if self.kind == "overflow":
-            await _give_back_overflow(self.key, self.taken, claim=self.mark)
-        elif self.due in throttle.DUE_INDEXES:
+            given = await _give_back_overflow(self.key, self.taken, claim=self.mark)
+        elif self.due in throttle.DUE_INDEXES and self.template:
             policy = throttle.index_policy(self.due)
             ttl = min(self.count_ttl, throttle.DUE_INDEXES[self.due])
-            await throttle.give_back(self.key, "", self.taken, self.template, policy, ttl, claim=self.mark)
-        else:  # nothing it could go back to
-            await throttle.ack(self.mark)
+            given = await throttle.give_back(self.key, "", self.taken, self.template, policy, ttl, claim=self.mark)
+        else:
+            logger.warning("Audit throttle: dropping a claim of %d event(s) with nowhere to go", self.taken.events)
+            await throttle.ack(self.mark, wait=throttle.HELD_VALKEY_TIMEOUT_SECONDS)
+            return
+        if given:
+            logger.warning("Audit throttle: gave back %d event(s) of an unfinished claim", self.taken.events)
 
 
 async def _due_claims(redis: Any) -> list[_Claim]:
-    """The claims past their TTL (at most :data:`SWEEP_LIMIT`); entries whose record expired are dropped."""
+    """The claims past their TTL (at most :data:`SWEEP_LIMIT`).
+
+    Entries whose record expired are dropped. A record that cannot be read
+    is logged and put back by one claim TTL, so it never blocks the others.
+    """
     seconds, micro = await redis.time()
     now = seconds + micro / 1_000_000
     names = list(await redis.zrangebyscore(throttle.CLAIMS_KEY, "-inf", now, start=0, num=SWEEP_LIMIT))
+    async with redis.pipeline(transaction=False) as pipe:
+        for name in names:
+            pipe.hgetall(name)
+        records = await pipe.execute() if names else []
     claims: list[_Claim] = []
-    for name in names:
-        record = await redis.hgetall(name)
+    for name, record in zip(names, records, strict=True):
         if not record:
             await redis.zrem(throttle.CLAIMS_KEY, name)
             continue
-        claims.append(_Claim.read(name.removeprefix(throttle.CLAIM_PREFIX), record))
+        try:
+            claims.append(_Claim.read(name.removeprefix(throttle.CLAIM_PREFIX), record))
+        except KeyError, TypeError, ValueError:
+            logger.warning("Audit throttle sweep: unreadable claim %s; trying again later", name, exc_info=True)
+            await redis.zadd(throttle.CLAIMS_KEY, {name: now + throttle.CLAIM_TTL_SECONDS})
     return claims
 
 
@@ -185,41 +203,51 @@ async def _stored_claims(session: AsyncSession, claims: list[_Claim]) -> set[str
     from specivo.models.security_audit import SecurityAuditLog
 
     mark = SecurityAuditLog.details["throttle_claim"].astext
-    since = datetime.fromtimestamp(min(claim.at for claim in claims) - throttle.CLAIM_LOOKBACK_SECONDS, UTC)
-    stmt = select(mark).where(SecurityAuditLog.created_at >= since, mark.in_([claim.mark for claim in claims]))
+    # A row is committed after its claim and, short of the late commit counted twice by design, within
+    # the claim's TTL: the lookup reads only that stretch of the log (with a margin for the clocks).
+    margin = throttle.CLAIM_LOOKBACK_SECONDS
+    since = datetime.fromtimestamp(min(claim.at for claim in claims) - margin, UTC)
+    until = datetime.fromtimestamp(max(claim.at for claim in claims) + throttle.CLAIM_TTL_SECONDS + margin, UTC)
+    stmt = select(mark).where(
+        SecurityAuditLog.created_at.between(since, until), mark.in_([claim.mark for claim in claims])
+    )
     found = set((await session.execute(stmt)).scalars())
     await session.commit()
     return found
 
 
-async def _reclaim(session: AsyncSession, redis: Any) -> bool:
-    """Settle the claims nobody dropped in time: False when the database could not be asked.
+async def _reclaim(session: AsyncSession, redis: Any) -> None:
+    """Settle the claims nobody dropped in time; never raises.
 
     A claim whose row was committed is dropped (its taker could not drop
     it); any other is given back to its key, which writes it later. Two
     sweeps at once give a claim back once: the give-back drops it in the
-    same step and does nothing when it is gone.
+    same step and does nothing when it is gone. When the database cannot
+    be asked nothing is settled: the claims wait for the next run.
     """
     try:
         claims = await _due_claims(redis)
     except Exception:
         logger.warning("Audit throttle sweep: could not read the claims", exc_info=True)
-        return True
+        return
     if not claims:
-        return True
+        return
     try:
         stored = await _stored_claims(session, claims)
     except Exception:
         logger.warning("Audit throttle sweep: could not check claims against the audit log", exc_info=True)
         await session.rollback()
-        return False
+        return
+    await throttle.ack(
+        *(claim.mark for claim in claims if claim.mark in stored), wait=throttle.HELD_VALKEY_TIMEOUT_SECONDS
+    )
     for claim in claims:
         if claim.mark in stored:
-            await throttle.ack(claim.mark)
-        else:
-            logger.warning("Audit throttle: giving back %d event(s) of an unfinished claim", claim.taken.events)
+            continue
+        try:
             await claim.give_back()
-    return True
+        except Exception:
+            logger.warning("Audit throttle sweep: could not give back claim %s", claim.mark, exc_info=True)
 
 
 async def _sweep_overflow(session: AsyncSession, redis: Any) -> tuple[int, bool]:
@@ -254,6 +282,8 @@ async def _sweep_overflow(session: AsyncSession, redis: Any) -> tuple[int, bool]
         if result is None:
             continue
         taken, claim = throttle.Taken.read(*result[:5]), mark if result[5] else ""
+        if not claim:
+            throttle.warn_unclaimed(taken.events)
         logger.warning(
             "Audit throttle: a full due index turned away %d %s event(s); written as one overflow row",
             taken.events,
@@ -264,14 +294,19 @@ async def _sweep_overflow(session: AsyncSession, redis: Any) -> tuple[int, bool]
         if not await _store(session, row):
             await _give_back_overflow(event_type, taken, claim=claim)
             return written, False
-        if claim:
-            await throttle.ack(claim)
+        await _ack(claim)
         written += 1
     return written, True
 
 
-async def _give_back_overflow(event_type: str, taken: throttle.Taken, claim: str = "") -> None:
-    await throttle.run_script(
+async def _ack(claim: str) -> None:
+    if claim:
+        await throttle.ack(claim, wait=throttle.HELD_VALKEY_TIMEOUT_SECONDS)
+
+
+async def _give_back_overflow(event_type: str, taken: throttle.Taken, claim: str = "") -> int | None:
+    """Give *taken* back to *event_type*'s overflow count; as :func:`~specivo.services.audit_throttle.give_back`."""
+    result = await throttle.run_script(
         lua.RESTORE_OVERFLOW,
         [*throttle.overflow_keys(event_type), throttle.claim_key(claim) if claim else "", throttle.CLAIMS_KEY],
         event_type,
@@ -280,8 +315,9 @@ async def _give_back_overflow(event_type: str, taken: throttle.Taken, claim: str
         throttle.MAX_ADDRESSES,
         *taken.args(),
         "1" if claim else "",
-        *taken.members,
+        *dict.fromkeys(taken.members),
     )
+    return None if result is None else int(result)
 
 
 async def _sweep_index(session: AsyncSession, redis: Any, due_key: str) -> tuple[int, bool]:
@@ -305,7 +341,6 @@ async def _sweep_index(session: AsyncSession, redis: Any, due_key: str) -> tuple
             policy = throttle.index_policy(due_key)
             await throttle.give_back(key, "", tail.taken, template, policy, tail.count_ttl, claim=tail.claim)
             return written, False
-        if tail.claim:
-            await throttle.ack(tail.claim)
+        await _ack(tail.claim)
         written += 1
     return written, True

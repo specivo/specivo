@@ -34,11 +34,19 @@ Once the row is committed the claim is dropped. A claim still there
 :data:`CLAIM_TTL_SECONDS` later (the process was killed between taking and
 committing, or Valkey answered after the throttle stopped waiting) is
 given back by the sweep, unless a row naming it was committed: then it is
-only dropped. So a count is never lost to a killed worker, and a committed
-row whose claim could not be dropped is not counted twice. The one way
-left to count twice is a commit that lands more than
-:data:`CLAIM_TTL_SECONDS` after its claim; the throttle errs that way,
-never towards losing a count.
+only dropped. So a count of left-out events is never lost to a killed
+worker, and a committed row whose claim could not be dropped is not
+counted twice. The event being written is not in the claim: like any audit
+row buffered by a request, it is lost if the worker dies before the commit
+(holding it too would count it twice whenever Valkey answers late).
+
+Where the throttle cannot be exact it errs towards counting twice, never
+towards losing a count: a commit that lands more than
+:data:`CLAIM_TTL_SECONDS` after its claim, or one that went through but
+reported a failure, is given back as well; a Valkey answer that came after
+the wait leaves an event out and the row is written anyway. Only when the
+claims index is full (:data:`MAX_CLAIMS`, logged) is a count taken without
+a claim, and a late answer can then lose it, as before claims existed.
 
 A caller's :class:`Policy` says what belongs to its keys. By default the
 address is not part of the key (forwarded headers can influence it, and the
@@ -175,6 +183,11 @@ def claim_key(mark: str) -> str:
     return f"{CLAIM_PREFIX}{mark}"
 
 
+def warn_unclaimed(events: int) -> None:
+    """Log a count taken without a claim (the claims index is full): a killed taker would lose it."""
+    logger.warning("Audit throttle: the claims index is full; %d event(s) taken without a claim", events)
+
+
 def claim_args() -> list[Any]:
     """The ARGV of a script that takes a count into a claim: its TTL, the cap, how long the record lives."""
     return [CLAIM_TTL_SECONDS, MAX_CLAIMS, COUNT_TTL_SECONDS]
@@ -245,7 +258,7 @@ class Taken:
     @classmethod
     def read(cls, events: Any, members: Any, latest: Any, first: Any, last: Any) -> Taken:
         """From a script's answer (members as a list, or as JSON when read from a claim)."""
-        found = json.loads(members) or () if isinstance(members, str) else members
+        found = (json.loads(members) or ()) if isinstance(members, str) else members
         return cls(int(events), tuple(found), latest or "", first or "", last or "")
 
     def plus(self, address: str, at: str) -> Taken:
@@ -360,6 +373,8 @@ async def admit(
     if result is None:
         return None
     taken, at, claimed = Taken.read(*result[:5]), str(result[5]), bool(result[6])
+    if taken.events and not claimed:
+        warn_unclaimed(taken.events)
     return Admission(
         key=key,
         row=with_count(event, taken, mark if claimed else None),
@@ -371,11 +386,11 @@ async def admit(
     )
 
 
-async def run_script(script: str, keys: list[str], *args: Any) -> Any:
+async def run_script(script: str, keys: list[str], *args: Any, wait: float = HELD_VALKEY_TIMEOUT_SECONDS) -> Any:
     """Run *script* with a bounded wait; None when Valkey failed (logged)."""
     try:
         redis = await get_redis()
-        return await asyncio.wait_for(redis.eval(script, len(keys), *keys, *args), HELD_VALKEY_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(redis.eval(script, len(keys), *keys, *args), wait)
     except Exception:
         logger.warning("Audit throttle: Valkey failed", exc_info=True)
         return None
@@ -438,15 +453,16 @@ async def restore(admission: Admission) -> None:
         await give_back(admission.key, mark, Taken().plus(own, admission.at), template, policy)
 
 
-async def ack(claim: str) -> None:
-    """Drop the claim *claim*: its row is stored. A claim left behind is dropped by the sweep, not counted."""
-    await run_script(lua.ACK, [claim_key(claim), CLAIMS_KEY])
+async def ack(*claims: str, wait: float = VALKEY_TIMEOUT_SECONDS) -> None:
+    """Drop *claims* in one call: their rows are stored. A claim left behind is dropped by the sweep, not counted."""
+    if claims:
+        await run_script(lua.ACK, [CLAIMS_KEY, *(claim_key(claim) for claim in claims)], wait=wait)
 
 
 async def settle(admissions: Iterable[Admission], *, stored: bool) -> None:
     """After writing the rows of *admissions*: drop their claims when *stored*, else give back what they took."""
     if stored:
-        await asyncio.gather(*(ack(a.mark) for a in admissions if a.claimed and a.mark))
+        await ack(*(a.mark for a in admissions if a.claimed and a.mark))
     else:
         await asyncio.gather(*(restore(admission) for admission in admissions))
 

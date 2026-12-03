@@ -18,6 +18,7 @@ Every audit read is scoped to the rows this test inserted; every Valkey key is u
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -26,6 +27,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.core.database import get_db
+from specivo.core.middleware import AuditBatchMiddleware
 from specivo.core.redis import get_redis
 from specivo.core.security import audit_refused_credential
 from specivo.models.security_audit import SecurityAuditLog
@@ -133,7 +136,16 @@ def _span(row: SecurityAuditLog) -> tuple[datetime, datetime]:
 
 
 async def _let_claims_expire() -> None:
+    """Wait out :data:`SHORT_TTL` (the claims were taken with it)."""
     await asyncio.sleep(SHORT_TTL + 0.2)
+
+
+async def _make_claims_due() -> None:
+    """Move every claim to now, as if its TTL had passed (deterministic, unlike a wait under load)."""
+    redis = await get_redis()
+    names = await redis.zrange(CLAIMS_KEY, 0, -1)
+    if names:
+        await redis.zadd(CLAIMS_KEY, dict.fromkeys(names, 0), xx=True)
 
 
 # ---------------------------------------------------------------------------
@@ -141,7 +153,6 @@ async def _let_claims_expire() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("short_claims")
 async def test_a_sweep_killed_after_claiming_loses_no_count(
     db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -157,7 +168,7 @@ async def test_a_sweep_killed_after_claiming_loses_no_count(
     assert await _sweep(db_engine) == 0  # the claim's TTL has not passed: it may still be committing
     assert await _rows(db_session, key) == []
 
-    await _let_claims_expire()
+    await _make_claims_due()
     assert await _sweep(db_engine) == 1
     [row] = await _rows(db_session, key)
     assert row.details["suppressed"] == 3 and row.details["summary"] is True
@@ -171,7 +182,6 @@ async def test_a_sweep_killed_after_claiming_loses_no_count(
     assert len(await _rows(db_session, key)) == 1
 
 
-@pytest.mark.usefixtures("short_claims")
 async def test_an_overflow_count_survives_a_killed_sweep(
     db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -183,7 +193,7 @@ async def test_an_overflow_count_survives_a_killed_sweep(
     await _killed_sweep(db_engine, monkeypatch)  # killed on the overflow row, the first it writes
     assert not await (await get_redis()).exists(f"{audit_throttle.OVERFLOW_PREFIX}auth_failure")
 
-    await _let_claims_expire()
+    await _make_claims_due()
     await _close_window("auth_failure:198.51.100.141:invalid_jwt", PER_ADDRESS_DUE_KEY)
     assert await _sweep(db_engine) == 2  # the overflow row and the indexed key's summary
     [overflow] = await _overflow_rows(db_session)
@@ -191,7 +201,6 @@ async def test_an_overflow_count_survives_a_killed_sweep(
     assert overflow.details["ips"] == ["198.51.100.142"]
 
 
-@pytest.mark.usefixtures("short_claims")
 async def test_a_valkey_answer_after_the_wait_loses_no_count(
     db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -221,14 +230,13 @@ async def test_a_valkey_answer_after_the_wait_loses_no_count(
     [written] = await _rows(db_session, key)
     assert "suppressed" not in written.details  # written as it is, without the count the script took
 
-    await _let_claims_expire()
+    await _make_claims_due()
     await _close_window(key)  # the late script opened a window: let it pass
     assert await _sweep(db_engine) == 1
     summary = (await _rows(db_session, key))[-1]
     assert summary.details["suppressed"] == 2 and summary.details["summary"] is True
 
 
-@pytest.mark.usefixtures("short_claims")
 async def test_a_committed_summary_whose_claim_was_not_dropped_is_not_counted_again(
     db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -236,7 +244,7 @@ async def test_a_committed_summary_whose_claim_was_not_dropped_is_not_counted_ag
     await _repeat(key, ["198.51.100.1", "198.51.100.6", "198.51.100.6"])
     await _close_window(key)
 
-    async def ack_lost(_claim: str) -> None:
+    async def ack_lost(*_claims: str, wait: float = 0) -> None:
         """Valkey failed after the commit: the claim stays."""
 
     with monkeypatch.context() as patched:
@@ -247,7 +255,7 @@ async def test_a_committed_summary_whose_claim_was_not_dropped_is_not_counted_ag
     [row] = await _rows(db_session, key)
     assert row.details["throttle_claim"]
 
-    await _let_claims_expire()
+    await _make_claims_due()
     assert await _sweep(db_engine) == 0  # its row names the claim: only dropped
     assert await redis.zcard(CLAIMS_KEY) == 0
     assert not await redis.exists(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}")
@@ -256,7 +264,6 @@ async def test_a_committed_summary_whose_claim_was_not_dropped_is_not_counted_ag
     assert len(await _rows(db_session, key)) == 1
 
 
-@pytest.mark.usefixtures("short_claims")
 async def test_a_committed_row_whose_claim_was_not_dropped_is_not_counted_again(
     db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -265,7 +272,7 @@ async def test_a_committed_row_whose_claim_was_not_dropped_is_not_counted_again(
     await _repeat(key, ["198.51.100.1", "198.51.100.7"])
     await _close_window(key)
 
-    async def ack_lost(_claim: str) -> None:
+    async def ack_lost(*_claims: str, wait: float = 0) -> None:
         """Valkey failed after the commit: the claim stays."""
 
     with monkeypatch.context() as patched:
@@ -274,14 +281,13 @@ async def test_a_committed_row_whose_claim_was_not_dropped_is_not_counted_again(
     [row] = await _rows(db_session, key)
     assert row.details["suppressed"] == 1
 
-    await _let_claims_expire()
+    await _make_claims_due()
     await _close_window(key)
     assert await _sweep(db_engine) == 0
     assert await (await get_redis()).zcard(CLAIMS_KEY) == 0
     assert len(await _rows(db_session, key)) == 1
 
 
-@pytest.mark.usefixtures("short_claims")
 async def test_concurrent_sweeps_give_a_claim_back_once(
     db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -295,7 +301,7 @@ async def test_concurrent_sweeps_give_a_claim_back_once(
             await _killed_sweep(db_engine, monkeypatch)
     assert await (await get_redis()).zcard(CLAIMS_KEY) == 3
 
-    await _let_claims_expire()
+    await _make_claims_due()
     written = await asyncio.gather(*(_sweep(db_engine) for _ in range(4)))
     assert sum(written) == 3
     for n, key in enumerate(keys):
@@ -396,7 +402,6 @@ async def test_the_span_survives_a_failed_summary_row(
     assert row.details["first_at"] < row.details["last_at"]
 
 
-@pytest.mark.usefixtures("short_claims")
 async def test_the_span_survives_a_killed_sweep(
     db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -406,7 +411,7 @@ async def test_the_span_survives_a_killed_sweep(
     after = await _valkey_now()
     await _close_window(key)
     await _killed_sweep(db_engine, monkeypatch)
-    await _let_claims_expire()
+    await _make_claims_due()
 
     assert await _sweep(db_engine) == 1
     [row] = await _rows(db_session, key)
@@ -493,7 +498,7 @@ async def test_a_latest_address_given_back_never_replaces_a_newer_one(
     tail = await audit_throttle_sweep._claim_tail(await get_redis(), key)
     assert tail is not None
     await _repeat(key, ["198.51.100.1", "198.51.100.19"])  # newer events, in a window of their own
-    await audit_throttle.give_back(key, "", tail.taken, '{"event_type": "' + EVENT + '"}', claim=tail.claim)
+    await audit_throttle.give_back(key, "", tail.taken, json.dumps({"event_type": EVENT}), claim=tail.claim)
     await _close_window(key)
 
     admission = await audit_throttle.admit(key, _event(key, "198.51.100.1"))
@@ -502,3 +507,110 @@ async def test_a_latest_address_given_back_never_replaces_a_newer_one(
     assert details["suppressed"] == len(decoys) + 2
     assert "198.51.100.19" in details["ips"] and details["ips_omitted"] is True
     assert len(details["ips"]) == audit_throttle.MAX_ADDRESSES
+
+
+@pytest.mark.usefixtures("short_claims")
+async def test_a_claim_comes_back_once_its_short_ttl_has_passed(
+    db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real wait: a claim taken with a TTL of one second is given back by a sweep after it."""
+    key = _key()
+    await _repeat(key, ["198.51.100.1", "198.51.100.20", "198.51.100.20"])
+    await _close_window(key)
+    await _killed_sweep(db_engine, monkeypatch)
+
+    await _let_claims_expire()
+    assert await _sweep(db_engine) == 1
+    [row] = await _rows(db_session, key)
+    assert row.details["suppressed"] == 2
+    assert await (await get_redis()).zcard(CLAIMS_KEY) == 0
+
+
+async def test_a_request_drops_the_claims_of_the_rows_it_stored(db_session: AsyncSession) -> None:
+    key = _key()
+    await _repeat(key, ["198.51.100.1", "198.51.100.21"])
+    await _close_window(key)
+    written: list[SecurityAuditLog] = []
+
+    class Session:
+        def add_all(self, rows: Any) -> None:
+            written.extend(rows)
+
+    async def database_up() -> Any:
+        yield Session()
+
+    class App:
+        dependency_overrides = {get_db: database_up}
+
+    async def handler(_scope: Any, _receive: Any, _send: Any) -> None:
+        await audit_throttle.write(None, key, AuditEvent.ON_BEHALF_OF_REFUSED, **_fields(key))  # type: ignore[arg-type]
+
+    scope = {"type": "http", "headers": [], "client": ("203.0.113.60", 50000), "app": App()}
+    await AuditBatchMiddleware(handler)(scope, None, None)  # type: ignore[arg-type]
+
+    [row] = written
+    assert row.details["suppressed"] == 1 and row.details["throttle_claim"]
+    assert await (await get_redis()).zcard(CLAIMS_KEY) == 0
+
+
+async def test_a_restore_after_the_sweep_gave_the_claim_back_adds_only_the_lost_event(
+    db_engine: AsyncEngine, db_session: AsyncSession
+) -> None:
+    """A write that failed after the claim's TTL: the sweep gave the count back already, so it is not given twice."""
+    key = _key()
+    await _repeat(key, ["198.51.100.1", "198.51.100.22", "198.51.100.22"])
+    await _close_window(key)
+    admission = await audit_throttle.admit(key, _event(key, "198.51.100.23"))
+    assert admission is not None and admission.claimed and admission.suppressed == 2
+
+    await _make_claims_due()
+    assert await _sweep(db_engine) == 0  # given back; the admission's window is still open
+    redis = await get_redis()
+    assert await redis.get(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}") == "2"
+
+    await audit_throttle.restore(admission)  # its row could not be stored after all
+    assert await redis.get(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}") == "3"
+
+
+async def test_an_unreadable_claim_never_blocks_the_others(
+    db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    redis = await get_redis()
+    bad = f"{audit_throttle.CLAIM_PREFIX}unreadable"
+    await redis.hset(bad, mapping={"kind": "key"})  # no count, no time
+    key = _key()
+    await _repeat(key, ["198.51.100.1", "198.51.100.24"])
+    await _close_window(key)
+    await _killed_sweep(db_engine, monkeypatch)
+    await redis.zadd(CLAIMS_KEY, {bad: 0})
+    await _make_claims_due()
+
+    assert await _sweep(db_engine) == 1
+    [row] = await _rows(db_session, key)
+    assert row.details["suppressed"] == 1
+    now, _ = await redis.time()
+    assert await redis.zscore(CLAIMS_KEY, bad) > now  # put back, not dropped and not in the way
+
+
+async def test_a_failed_claim_check_does_not_stop_the_sweep(
+    db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    killed, stopped = _key(), _key()
+    await _repeat(killed, ["198.51.100.1", "198.51.100.25"])
+    await _close_window(killed)
+    await _killed_sweep(db_engine, monkeypatch)
+    await _make_claims_due()
+    await _repeat(stopped, ["198.51.100.1", "198.51.100.26"])
+    await _close_window(stopped)
+
+    async def unreachable(_session: AsyncSession, _claims: list) -> set[str]:
+        raise ConnectionError("statement timeout")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(audit_throttle_sweep, "_stored_claims", unreachable)
+        assert await _sweep(db_engine) == 1  # the stopped key's summary; the claim waits
+    assert [row.details["suppressed"] for row in await _rows(db_session, stopped)] == [1]
+    assert await (await get_redis()).zcard(CLAIMS_KEY) == 1
+
+    assert await _sweep(db_engine) == 1
+    assert [row.details["suppressed"] for row in await _rows(db_session, killed)] == [1]

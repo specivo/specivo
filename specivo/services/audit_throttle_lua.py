@@ -240,8 +240,12 @@ return 1
 """
 )
 
-# KEYS: [1] claim, [2] claims index. The claim's row is stored: drop the claim. 1 when it was still there.
+# KEYS: [1] claims index, [2..] claims whose rows are stored: drop them. How many were still there.
 ACK = """
-redis.call('ZREM', KEYS[2], KEYS[1])
-return redis.call('DEL', KEYS[1])
+local dropped = 0
+for i = 2, #KEYS do
+  redis.call('ZREM', KEYS[1], KEYS[i])
+  dropped = dropped + redis.call('DEL', KEYS[i])
+end
+return dropped
 """
