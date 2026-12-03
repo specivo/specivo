@@ -108,8 +108,8 @@ async def _build(db: AsyncSession, world: World) -> dict[str, Any]:
     await db.flush()
     # Two more tags, created after "rollout" so their ids are higher. The links below are added in
     # an order that differs from the tag id order (root: ops, rollout, design; notes: ops, design),
-    # so the heap order of the link rows is not the expected edge order and a read without ORDER BY
-    # shows it.
+    # so the heap order of the link rows is not the expected edge order and a sequential scan without
+    # ORDER BY shows it.
     design_tag = Tag(project_id=home.id, name="design")
     ops_tag = Tag(project_id=home.id, name="ops")
     db.add_all([design_tag, ops_tag])
@@ -217,9 +217,10 @@ def _refs_in(read: dict[str, Any]) -> set[str]:
     for graph in (read["agent_depth_2"], read["rest_depth_1"], read["project_graph"]):
         refs |= {n["ref"] for n in graph["nodes"]}
         refs |= {e["source"] for e in graph["edges"]} | {e["target"] for e in graph["edges"]}
-    path = read["path"]["path"] or {"nodes": [], "edges": []}
-    refs |= {n["ref"] for n in path["nodes"]}
-    refs |= {e["source"] for e in path["edges"]} | {e["target"] for e in path["edges"]}
+    for found in (read["path"], read["tag_path"]):
+        path = found["path"] or {"nodes": [], "edges": []}
+        refs |= {n["ref"] for n in path["nodes"]}
+        refs |= {e["source"] for e in path["edges"]} | {e["target"] for e in path["edges"]}
     return refs
 
 
