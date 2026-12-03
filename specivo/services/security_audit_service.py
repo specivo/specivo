@@ -342,6 +342,11 @@ class AuditEvent(StrEnum):
     HERMES_RECEIVER_CREATED = "hermes_receiver_created"
     HERMES_RECEIVER_UPDATED = "hermes_receiver_updated"
     HERMES_RECEIVER_DELETED = "hermes_receiver_deleted"
+    # An administrator switched an external system of the credential broker off
+    # or on again (details: ``system_id``, ``name``, ``system_type``). While it is
+    # off, no credential is issued for it and the ones issued earlier do not validate.
+    EXTERNAL_SYSTEM_DEACTIVATED = "external_system_deactivated"
+    EXTERNAL_SYSTEM_REACTIVATED = "external_system_reactivated"
     # An event a receiver refused (``reason``: ``unknown_receiver``,
     # ``missing_signature``, ``invalid_signature``, ``secret_unreadable``,
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
@@ -627,6 +632,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.HERMES_RECEIVER_CREATED,
             AuditEvent.HERMES_RECEIVER_UPDATED,
             AuditEvent.HERMES_RECEIVER_DELETED,
+            AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
+            AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
         ],
         AuditCategory.ADMINISTRATION,
     ),

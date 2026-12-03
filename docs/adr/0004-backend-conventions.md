@@ -38,6 +38,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-01 — recorded where MCP tools are registered: `specivo.mcp.app` and one `specivo.mcp.register` module per domain (§4).
 **Revised:** 2026-12-01 — recorded link provenance: `ProvenanceMixin`, the acting principal and its guard (§4), and the `on_behalf_of_refused` audit event (§18).
 **Revised:** 2026-12-02 — recorded the `on_behalf_of_refused` throttle: counts with their addresses, the summary row of a key that stopped, and the count given back when a row fails (§18).
+**Revised:** 2026-12-03 — recorded switching external systems of the credential broker off and on, what that does to issued credentials, and its audit events (§18).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -1238,6 +1239,15 @@ with the request so it survives the 4xx; an unknown receiver is written at most 
 `HERMES_RECEIVER_CREATED` / `_UPDATED` / `_DELETED` (Administration; actor = whoever made the change; `receiver_id`,
 `name`, `target_user_id`, `target_login`; an update adds `changes`, `secret_rotated` and `is_active`) never hold the
 token or the secret.
+
+**External systems (credential broker).** `CredentialBrokerService.deactivate_system` / `reactivate_system` set
+`external_systems.is_active` and write `EXTERNAL_SYSTEM_DEACTIVATED` / `_REACTIVATED` (Administration; actor = the
+administrator; `resource_type = "external_system"`; `system_id`, `name`, `system_type`). A call that changes nothing
+writes nothing. While a system is off, `issue_credential` raises `external_system_inactive` (409) and
+`validate_credential` rejects its credentials, because it reads the system's flag with the credential. Deactivation
+revokes nothing: reactivation brings back the credentials that have neither expired nor been revoked. To take them
+away for good, revoke them (`revoke_credential`, or the kill switch's `kill_system`). Deactivating takes access away,
+so an admin API key may do it; reactivating re-enables credentials and needs a session (`require_admin_session_api`).
 
 **Single sign-on events.** Each one is recorded by one function in `specivo.services.sso.events` (provider
 configuration through `ProviderService._emit`), which also writes a structured `specivo.sso` log line
