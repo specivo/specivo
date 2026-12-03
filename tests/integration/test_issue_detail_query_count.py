@@ -28,7 +28,6 @@ from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core import lookup_cache
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.member import Member, MemberRole
@@ -54,7 +53,11 @@ from tests.factories.time_entry import TimeEntryActivityFactory, TimeEntryFactor
 from tests.factories.user import TEST_PASSWORD, UserFactory
 from tests.fixtures.forge_hooks import make_integration
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [
+    pytest.mark.asyncio(loop_scope="function"),
+    pytest.mark.integration,
+    pytest.mark.usefixtures("pinned_lookup_cache"),
+]
 
 # The first page load, whatever the issue holds.
 PAGE_QUERY_BUDGET = 25
@@ -65,21 +68,6 @@ NOW = datetime.now(UTC)
 REPO_URL = "https://forge.example.com/example-org/gadgets"
 MEMBER_LOGIN = "qcount_member"
 OUTSIDER_LOGIN = "qcount_outsider"
-
-
-@pytest.fixture(autouse=True)
-def _pinned_lookup_cache(monkeypatch: pytest.MonkeyPatch):
-    """Keep the process-local lookup cache from expiring between a warm-up request and its counted one.
-
-    The cache keeps its copy for ``TTL_SECONDS`` and a worker carries it from test to
-    test. When it ran out between a warm-up and the counted request, that request
-    read the four lookup tables again (four extra statements) and the counts of two
-    pages differed. Start empty, so the warm-up fills it, and never let it expire.
-    """
-    lookup_cache.invalidate_lookups()
-    monkeypatch.setattr(lookup_cache, "TTL_SECONDS", float("inf"))
-    yield
-    lookup_cache.invalidate_lookups()
 
 
 @dataclass

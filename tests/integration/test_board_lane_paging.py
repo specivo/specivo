@@ -39,7 +39,11 @@ from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFacto
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [
+    pytest.mark.asyncio(loop_scope="function"),
+    pytest.mark.integration,
+    pytest.mark.usefixtures("pinned_lookup_cache"),
+]
 
 KEY = "BLP"
 

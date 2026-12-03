@@ -201,6 +201,30 @@ def global_engine_on(engine: AsyncEngine) -> Iterator[None]:
 
 
 @pytest.fixture
+def pinned_lookup_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep the process-local lookup cache from expiring in the middle of a test.
+
+    ``specivo.core.lookup_cache`` keeps its copy for ``TTL_SECONDS`` and a worker
+    carries it from test to test. When it runs out between a warm-up request and a
+    counted one, the counted request reads the four lookup tables again (four extra
+    statements), so a test comparing statement counts of a page flakes. Use it
+    (``pytest.mark.usefixtures("pinned_lookup_cache")``) in any test that counts or
+    compares the SQL statements of a request path reading cached lookups. The cache
+    starts empty, so the warm-up fills it, and never expires; a test that changes a
+    lookup table still calls ``invalidate_lookups()`` itself. It is emptied again at
+    teardown, so no copy leaks into the next test.
+    """
+    from specivo.core import lookup_cache
+
+    lookup_cache.invalidate_lookups()
+    monkeypatch.setattr(lookup_cache, "TTL_SECONDS", float("inf"))
+    try:
+        yield
+    finally:
+        lookup_cache.invalidate_lookups()
+
+
+@pytest.fixture
 def tool_engine(db_engine: AsyncEngine) -> Iterator[AsyncEngine]:
     """Run code that opens its own DB sessions on this test's engine and loop.
 
