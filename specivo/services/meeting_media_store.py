@@ -81,19 +81,16 @@ def retention_days(settings: dict[str, Any] | None) -> int:
 
 
 def played_attachment_id(meeting: Meeting, conversion_on: bool) -> int | None:
-    """The attachment played for *meeting*: its audio copy once converted, else the upload when it is played as it is.
+    """The attachment played for *meeting*: its audio copy once converted; the upload only while conversion is off.
 
-    The upload is played when it was not converted (conversion off at upload,
-    or before conversion existed), when no converter is installed
-    (``unavailable``), and when conversion is off now. While a conversion is
-    pending, running or failed, nothing is played.
+    While conversion is on, an upload is never played as it is: not while
+    its conversion is pending, running or failed, not while no converter is
+    there (``unavailable``), and not before the sweep reaches it (no status).
+    Only an administrator turning conversion off plays uploads as they are.
     """
     if meeting.media_audio_attachment_id is not None:
         return meeting.media_audio_attachment_id
-    status = meeting.media_conversion_status
-    if not conversion_on or status is None or status == meeting_media_convert.UNAVAILABLE:
-        return meeting.media_attachment_id
-    return None
+    return None if conversion_on else meeting.media_attachment_id
 
 
 def _original_out(meeting: Meeting, row: Any, purge_hours: int | None) -> MeetingMediaOriginalOut:

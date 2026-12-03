@@ -55,8 +55,6 @@ CONVERTING = "converting"
 READY = "ready"
 FAILED = "failed"
 UNAVAILABLE = "unavailable"
-#: Statuses in which the upload is not played (unless conversion is off): the copy is still to come.
-PROCESSING = (PENDING, CONVERTING, FAILED)
 
 _PENDING_KEY = "meeting_media_convert:pending"
 #: How long a queued conversion may wait for the media worker before the message is dropped.

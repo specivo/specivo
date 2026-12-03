@@ -117,9 +117,9 @@
     {% elif media_state.status == "off" %}
     <strong>{% trans %}Conversion is off.{% endtrans %}</strong> {% trans %}Recordings are played as they were uploaded.{% endtrans %}
     {% elif media_state.unavailable_reason == "ffmpeg_not_found" %}
-    <strong>{% trans %}Conversion is unavailable.{% endtrans %}</strong> {% trans %}The media worker has no ffmpeg, so recordings are played as they were uploaded. Install ffmpeg or set FFMPEG_PATH for the media worker.{% endtrans %}
+    <strong>{% trans %}Conversion is unavailable.{% endtrans %}</strong> {% trans %}The media worker has no ffmpeg, so new recordings are not converted and do not play; administrators can still download them. Install ffmpeg or set FFMPEG_PATH for the media worker, or turn conversion off below.{% endtrans %}
     {% else %}
-    <strong>{% trans %}Conversion is unavailable.{% endtrans %}</strong> {% trans %}No media worker has reported, so recordings are played as they were uploaded until one runs.{% endtrans %}
+    <strong>{% trans %}Conversion is unavailable.{% endtrans %}</strong> {% trans %}No media worker has reported, so new recordings are not converted and do not play until one runs; administrators can still download them. Or turn conversion off below.{% endtrans %}
     {% endif %}
   </p>
   {% if media_result == "saved" %}

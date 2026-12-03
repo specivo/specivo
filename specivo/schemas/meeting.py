@@ -328,9 +328,9 @@ class MeetingMediaOut(BaseModel):
     While conversion is on (the default), every upload is converted to an
     audio-only Opus copy, and only that copy is played: ``url`` is null while
     ``conversion_status`` is ``pending`` or ``converting`` ("processing"), and
-    after a ``failed`` conversion. Where no converter is installed
-    (``unavailable``), or conversion is off (``conversion_status`` null), the
-    upload itself is played. The upload is deleted a set time after its
+    after a ``failed`` conversion, and while no converter is there
+    (``unavailable``, with the reason in ``conversion_error``). Only while an
+    administrator has turned conversion off is the upload itself played. The upload is deleted a set time after its
     conversion (``original``, ``original_purged_at``); video recordings keep
     only their sound then.
 
@@ -431,8 +431,8 @@ class MeetingMediaSettingsOut(BaseModel):
         description="Default hours after conversion that an upload is deleted (projects may override); 0: at once"
     )
     status: Literal["converting", "unavailable", "off"] = Field(
-        description="converting: a media worker with ffmpeg reported; unavailable: none did (uploads are played "
-        "as they are); off: conversion is turned off"
+        description="converting: a media worker with ffmpeg reported; unavailable: none did (new recordings "
+        "do not play until one does); off: conversion is turned off"
     )
     unavailable_reason: Literal["no_media_worker", "ffmpeg_not_found"] | None = None
     ffmpeg_version: str | None = None

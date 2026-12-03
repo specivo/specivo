@@ -4,7 +4,7 @@
   hand the recording to the isolated media worker
   (``specivo.tasks.media.convert_media_file``) and queue
   collect_meeting_media_conversion. Without a media worker that has ffmpeg
-  the recording is marked ``unavailable`` (played as uploaded) instead.
+  the recording is marked ``unavailable`` (nothing plays; the reason is shown) instead.
 - collect_meeting_media_conversion: pick up the media worker's result from
   Valkey (bounded and schema-checked, like the probe's), copy and check the
   converted file (``meeting_media_output``) and store it as the meeting's

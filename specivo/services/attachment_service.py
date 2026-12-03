@@ -916,9 +916,9 @@ class AttachmentService:
             raise NotFoundError(f"Attachment {attachment_id} not found")
         if attachment.container_type == MEETING_CONTAINER:
             # A meeting's upload that is not the file played: administrators only.
-            from specivo.services.meeting_media_access import may_open_file
+            from specivo.services.meeting_media_access import attachment_media_file
 
-            if not await may_open_file(session, user, attachment):
+            if await attachment_media_file(session, user, attachment) is None:
                 raise NotFoundError(f"Attachment {attachment_id} not found")
         return attachment
 

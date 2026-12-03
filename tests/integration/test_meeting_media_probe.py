@@ -490,6 +490,14 @@ async def test_admin_dashboard_shows_what_the_media_worker_found(admin_client: A
     page = (await admin_client.get("/admin/", cookies=cookies)).text
     assert "ffprobe 7.1.5-0+deb13u1" in page
     assert "/usr/bin/ffprobe" not in page
+    # No ffmpeg in the report: conversion is unavailable, and the card says recordings do not play.
+    assert 'data-testid="admin-media-tools-ffmpeg-missing"' in page
+    assert "do not play" in page
+
+    report["ffmpeg"] = {"found": True, "path": "/usr/bin/ffmpeg", "version": "7.1.5-0+deb13u1"}
+    await redis.set(TOOLS_REPORT_KEY, json.dumps(report))
+    page = (await admin_client.get("/admin/", cookies=cookies)).text
+    assert 'data-testid="admin-media-tools-ffmpeg"' in page and "ffmpeg 7.1.5-0+deb13u1" in page
 
     report["ffprobe"] = {"found": False, "path": None, "version": None}
     await redis.set(TOOLS_REPORT_KEY, json.dumps(report))
