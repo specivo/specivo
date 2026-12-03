@@ -85,6 +85,7 @@
   --sp-success-subtle: #F0FDF4;
   --sp-warning: #D97706;
   --sp-warning-subtle: #FFFBEB;
+  --sp-warning-text: #B45309; /* warning as text: 5:1 on white */
   --sp-danger: #DC2626;
   --sp-danger-subtle: #FEF2F2;
   --sp-info: #2563EB;

@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from specivo.web.pages.admin import router as admin_pages
 from specivo.web.pages.admin_ai_model_prices import router as admin_ai_model_price_pages
 from specivo.web.pages.admin_exchange_rates import router as admin_exchange_rate_pages
+from specivo.web.pages.admin_meeting_media import router as admin_meeting_media_pages
 from specivo.web.pages.admin_roles import router as admin_role_pages
 from specivo.web.pages.admin_sso import router as admin_sso_pages
 from specivo.web.pages.agent_sessions import router as agent_session_pages
@@ -68,6 +69,7 @@ web_router.include_router(admin_pages)
 web_router.include_router(admin_role_pages)
 web_router.include_router(admin_sso_pages)
 web_router.include_router(admin_exchange_rate_pages)
+web_router.include_router(admin_meeting_media_pages)
 web_router.include_router(admin_ai_model_price_pages)
 web_router.include_router(ai_subscription_pages)
 web_router.include_router(ai_company_plan_pages)

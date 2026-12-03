@@ -57,6 +57,8 @@ MEDIA_WORKER = os.environ.get("SPECIVO_MEDIA_WORKER", "") == "1"
 _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS = 3600
 # Mirrors specivo.tasks.media.REPORT_INTERVAL_SECONDS; a literal for the same reason.
 _MEDIA_REPORT_INTERVAL_SECONDS = 3600
+# Mirrors specivo.tasks.meeting_media_convert.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
+_MEDIA_CONVERSION_SWEEP_INTERVAL_SECONDS = 3600
 
 celery_app = Celery("specivo")
 celery_app.config_from_object(
@@ -71,6 +73,7 @@ celery_app.config_from_object(
             "specivo.tasks.embeddings.embed_search_sources": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.embeddings.backfill_model_embeddings": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.media.probe_media_file": {"queue": MEDIA_QUEUE},
+            "specivo.tasks.media.convert_media_file": {"queue": MEDIA_QUEUE},
             "specivo.tasks.media.refresh_media_tools_report": {"queue": MEDIA_QUEUE},
         },
         # Beat's schedule (a pickle) lives in a private 0700 directory, never in
@@ -112,6 +115,19 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.meetings.sweep_media_probes",
                 "schedule": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS,
                 "options": {"expires": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS - 60},
+            },
+            # Conversion of recordings to audio-only Opus: queue again what was lost or failed for a
+            # reason that may pass, convert recordings stored while conversion was off, and purge the
+            # originals past their project's delay. Each does nothing while conversion is off.
+            "sweep-media-conversions": {
+                "task": "specivo.tasks.meeting_media_convert.sweep_media_conversions",
+                "schedule": _MEDIA_CONVERSION_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _MEDIA_CONVERSION_SWEEP_INTERVAL_SECONDS - 60},
+            },
+            "purge-meeting-media-originals": {
+                "task": "specivo.tasks.meeting_media_convert.purge_meeting_media_originals",
+                "schedule": _MEDIA_CONVERSION_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _MEDIA_CONVERSION_SWEEP_INTERVAL_SECONDS - 60},
             },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.
@@ -269,6 +285,7 @@ from specivo.tasks import (  # noqa: E402, F401
     exchange_rates,
     link_suggestions,
     media,
+    meeting_media_convert,
     meetings,
     notifications,
     recurring,

@@ -24,6 +24,7 @@ and events run as in production.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -226,3 +227,31 @@ async def forget_audit_throttle() -> None:
     windows = [key async for key in redis.scan_iter(f"{KEY_PREFIX}*") if is_window_key(key)]
     if windows:
         await redis.delete(*windows)
+
+
+def set_conversion(monkeypatch: Any, mode: str) -> None:
+    """Make the instance's meeting media conversion *mode* (``audio`` or ``off``) for this test.
+
+    Read through ``meeting_media_settings`` as if stored, without writing the
+    ``settings`` row: tests on other xdist workers share the table, and two
+    open transactions upserting the same key wait on each other.
+    """
+    from specivo.core.constants import MEETING_MEDIA_CONVERSION_SETTING
+    from specivo.services import meeting_media_settings
+
+    real = getattr(meeting_media_settings._settings, "real", meeting_media_settings._settings)
+
+    class _Forced:
+        def __init__(self) -> None:
+            self.real = real
+
+        async def get_all(self, session: AsyncSession) -> dict[str, str | None]:
+            return {**(await real.get_all(session)), MEETING_MEDIA_CONVERSION_SETTING: mode}
+
+        async def get(self, session: AsyncSession, name: str, default: str | None = None) -> str | None:
+            return mode if name == MEETING_MEDIA_CONVERSION_SETTING else await real.get(session, name, default)
+
+        async def set_many(self, session: AsyncSession, updates: dict[str, str | None]) -> dict[str, str | None]:
+            return await real.set_many(session, updates)
+
+    monkeypatch.setattr(meeting_media_settings, "_settings", _Forced())

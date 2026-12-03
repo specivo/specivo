@@ -56,7 +56,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from specivo.core.constants import MEDIA_PLAYABLE_VALUES, MEDIA_PROBE_STATUSES
+from specivo.core.constants import MEDIA_CONVERSION_STATUSES, MEDIA_PLAYABLE_VALUES, MEDIA_PROBE_STATUSES
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
 from specivo.models.provenance import ProvenanceMixin, provenance_table_args
 
@@ -102,6 +102,9 @@ TIMES_CHECK_SQL = "ends_at IS NULL OR ends_at >= starts_at"
 MEDIA_PROBE_STATUS_CHECK_SQL = "media_probe_status IS NULL OR " + _in("media_probe_status", MEDIA_PROBE_STATUSES)
 MEDIA_PLAYABLE_CHECK_SQL = "media_playable IS NULL OR " + _in("media_playable", MEDIA_PLAYABLE_VALUES)
 MEDIA_DURATION_CHECK_SQL = "media_duration_ms IS NULL OR media_duration_ms >= 0"
+MEDIA_CONVERSION_STATUS_CHECK_SQL = "media_conversion_status IS NULL OR " + _in(
+    "media_conversion_status", MEDIA_CONVERSION_STATUSES
+)
 ONE_PERSON_CHECK_SQL = "num_nonnulls(user_id, external_participant_id) = 1"
 ONE_TARGET_CHECK_SQL = "num_nonnulls(target_issue_id, target_wiki_page_id) = 1"
 
@@ -110,6 +113,7 @@ MEETING_OPTIONAL_FKS: tuple[str, ...] = (
     "fixed_version_id",
     "sprint_id",
     "media_attachment_id",
+    "media_audio_attachment_id",
     "media_deleted_by_id",
     "verified_by_id",
     "author_id",
@@ -137,6 +141,7 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
         CheckConstraint(MEDIA_PROBE_STATUS_CHECK_SQL, name="ck_meetings_media_probe_status"),
         CheckConstraint(MEDIA_PLAYABLE_CHECK_SQL, name="ck_meetings_media_playable"),
         CheckConstraint(MEDIA_DURATION_CHECK_SQL, name="ck_meetings_media_duration"),
+        CheckConstraint(MEDIA_CONVERSION_STATUS_CHECK_SQL, name="ck_meetings_media_conversion_status"),
         CheckConstraint("number > 0", name="ck_meetings_number"),
         CheckConstraint("passage_sequence >= 0", name="ck_meetings_passage_sequence"),
         # The list of a project, by date.
@@ -186,6 +191,16 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
     media_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     media_probe: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     media_playable: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # The audio-only Opus copy played instead of the upload (``meeting_media_convert``). While the
+    # conversion runs, ``media_conversion`` holds its state; ``media_attachment_id`` is the upload
+    # until the original is purged (``media_original_purged_at``), then null.
+    media_audio_attachment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("attachments.id", ondelete="SET NULL"), nullable=True
+    )
+    media_conversion_status: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    media_conversion: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    media_converted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    media_original_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verified_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

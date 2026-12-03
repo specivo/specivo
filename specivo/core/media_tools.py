@@ -1,4 +1,4 @@
-"""Run a native media tool (ffprobe, later ffmpeg) on an untrusted file, with limits.
+"""Run a native media tool (ffprobe, ffmpeg) on an untrusted file, with limits.
 
 Media tools parse files people uploaded, so a crafted file may exploit a bug
 in a decoder. Every run goes through :func:`run_media_tool`, which gives the
@@ -11,15 +11,16 @@ tool as little as possible:
 * its own process group, killed whole on the wall-clock timeout;
 * resource limits set in the child before ``exec``: CPU seconds, address
   space, the size of any file it writes (its standard output and error go to
-  files, so the same limit caps how much output is read back), open files,
-  and no core dumps;
+  files, so the same limit caps them), open files, and no core dumps; of its
+  standard output and error no more than ``max_capture_bytes`` is read back;
 * the worker's own unprivileged user (the image runs as uid 10001).
 
 The isolation around the process is the deployment's: the bundled Compose
 file runs these tasks in the ``celery-media`` service only, on a queue of
 their own (``MEDIA_QUEUE``), on a network that reaches Valkey and nothing
 else, without the database URL or the secret key, with the attachments
-mounted read-only, a read-only root file system, no capabilities and CPU,
+mounted read-only, one writable directory of bounded size for converted
+files (``MEDIA_OUTPUT_DIR``), a read-only root file system, no capabilities and CPU,
 memory and process limits (see ``docker-compose.yml``).
 
 Settings come from :class:`MediaToolSettings`, which reads only its own
@@ -35,7 +36,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -83,6 +84,14 @@ class MediaToolSettings(BaseSettings):
     #: Where the recordings are: the ``meeting-media`` subdirectory of ``Settings.attachment_upload_dir``
     #: (the only one the isolated media worker gets, read-only).
     media_input_dir: str = "data/attachments/meeting-media"
+    #: The ffmpeg binary; empty looks for ``ffmpeg`` on ``PATH``.
+    ffmpeg_path: str = ""
+    #: The longest one conversion may take, whatever the recording's length (each run's own limit
+    #: is scaled to the duration, ``specivo.services.media_convert.conversion_timeout``).
+    ffmpeg_timeout_seconds: int = Field(default=1800, ge=1, le=6 * 3600)
+    #: Where the media worker writes converted files, one directory per task, for the main side to
+    #: check and copy into place (the only directory the isolated media worker may write).
+    media_output_dir: str = "data/media-out"
     #: Run media tools in a worker that is not the isolated one (``MEDIA_QUEUE=celery``, installs
     #: without Compose). Off: such a worker refuses, and the metadata is ``unavailable: not_isolated``.
     media_allow_unisolated: bool = False
@@ -116,6 +125,13 @@ class ToolLimits:
     #: CPU seconds; defaults to the wall-clock timeout plus one.
     cpu_seconds: int | None = None
     max_open_files: int = 64
+    #: The most of the standard output and error read back; defaults to ``max_output_bytes``.
+    #: A tool that writes a large file (ffmpeg) gets a small cap here for its messages.
+    max_capture_bytes: int | None = None
+
+    @property
+    def capture_bytes(self) -> int:
+        return min(self.max_output_bytes, self.max_capture_bytes or self.max_output_bytes)
 
 
 @dataclass(frozen=True)
@@ -177,15 +193,140 @@ def _kill_group(process: subprocess.Popen[bytes]) -> None:
         process.kill()
 
 
-def run_media_tool(argv: Sequence[str], limits: ToolLimits) -> ToolRun:
+def _become_subreaper() -> bool:
+    """Make this process the reaper of its orphaned descendants (Linux ``PR_SET_CHILD_SUBREAPER``)."""
+    if sys.platform != "linux":
+        return False
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER = 36
+    except OSError, AttributeError:
+        return False
+
+
+#: How long the clean-up after a run may take before it gives up (and logs what is left).
+LEFTOVER_DEADLINE_SECONDS = 5.0
+_LEFTOVER_POLL_SECONDS = 0.02
+
+#: A process as seen once: its pid and its start time (``/proc/<pid>/stat`` field 22), so a reused
+#: pid is never taken for the process that was there before.
+type ProcessKey = tuple[int, int]
+
+
+def _start_time(pid: int) -> int | None:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    # The command name (field 2) may hold spaces and parentheses: count from the last ")".
+    fields = stat.rsplit(")", 1)[-1].split()
+    try:
+        return int(fields[19])  # field 22 overall
+    except IndexError, ValueError:
+        return None
+
+
+def _descendants(pid: int) -> list[ProcessKey]:
+    """Every process below *pid* with its start time (Linux ``/proc``); empty where that is not available."""
+    found: list[ProcessKey] = []
+    pending = [pid]
+    while pending:
+        parent = pending.pop()
+        for children in Path(f"/proc/{parent}/task").glob("*/children"):
+            try:
+                pids = [int(p) for p in children.read_text().split()]
+            except OSError, ValueError:
+                continue
+            for child in pids:
+                started = _start_time(child)
+                if started is not None:
+                    found.append((child, started))
+                    pending.append(child)
+    return found
+
+
+def _reap(pids: set[int]) -> None:
+    """Collect the exit of those of *pids* that are this process's children, without blocking."""
+    for pid in list(pids):
+        try:
+            done, _status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:  # not ours (yet): its parent reaps it, or it is handed to us later
+            pids.discard(pid)
+            continue
+        if done:
+            pids.discard(pid)
+
+
+def kill_leftovers(keep: frozenset[ProcessKey] = frozenset(), deadline: float = LEFTOVER_DEADLINE_SECONDS) -> int:
+    """Kill every process below this one but those in *keep* (there before the run); how many were signalled.
+
+    The tool runs in its own process group, which is killed first, but a tool
+    taken over through a decoder bug may ``setsid()`` out of it. This process
+    is a subreaper (:func:`_become_subreaper`), so such an orphan is handed
+    to it instead of to init and shows up here; the scan repeats, without
+    blocking, until nothing is left or *deadline* seconds have passed (then it
+    logs what is left). So nothing of a run survives to touch a later run's
+    output (they share the worker's user). The media worker's pids limit
+    bounds how many processes a fork loop can make in the meantime.
+    """
+    import time
+
+    signalled: set[int] = set()
+    unreaped: set[int] = set()
+    stop = time.monotonic() + deadline
+    while True:
+        left = [pid for pid, _started in _descendants(os.getpid()) if (pid, _started) not in keep]
+        if not left and not unreaped:
+            return len(signalled)
+        if time.monotonic() >= stop:
+            _give_up_cleaning(len(left) + len(unreaped), deadline)
+            return len(signalled)
+        fresh = _kill_all(pid for pid in left if pid not in signalled)
+        signalled |= fresh
+        unreaped |= fresh
+        _reap(unreaped)
+        time.sleep(_LEFTOVER_POLL_SECONDS)
+
+
+def _kill_all(pids: Iterable[int]) -> set[int]:
+    """SIGKILL *pids*; those that were signalled."""
+    done: set[int] = set()
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError, PermissionError:
+            continue
+        done.add(pid)
+    return done
+
+
+def _give_up_cleaning(left: int, deadline: float) -> None:
+    import logging
+
+    logging.getLogger(__name__).error("Media tool clean-up: %d processes still left after %.0f s", left, deadline)
+    if os.environ.get("SPECIVO_MEDIA_WORKER") == "1" and os.getpid() == 1:
+        # The isolated worker is PID 1 of its container: exiting kills every process in it,
+        # and Compose starts it again.
+        os._exit(1)
+
+
+def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, stdout_to: Path | None = None) -> ToolRun:
     """Run *argv* with *limits* (see the module docstring); never raises for the tool's own failure.
 
-    Raises ``OSError`` only when the binary cannot be started at all.
+    With *stdout_to*, the tool's standard output goes to that file, created
+    here (it must not exist), and is not read back: a converter writes its
+    output to ``pipe:1`` and needs no path of its own. Raises ``OSError`` only
+    when the binary cannot be started at all (or *stdout_to* cannot be created).
     """
+    _become_subreaper()
+    before = frozenset(_descendants(os.getpid()))
     with tempfile.TemporaryDirectory(prefix="specivo-media-") as scratch:
-        out_path = Path(scratch) / "stdout"
+        out_path = stdout_to if stdout_to is not None else Path(scratch) / "stdout"
         err_path = Path(scratch) / "stderr"
-        with out_path.open("wb") as out, err_path.open("wb") as err:
+        out_mode = "xb" if stdout_to is not None else "wb"
+        with out_path.open(out_mode) as out, err_path.open("wb") as err:
             process = subprocess.Popen(  # noqa: S603 - an argument list built by the caller, no shell
                 list(argv),
                 stdin=subprocess.DEVNULL,
@@ -208,9 +349,12 @@ def run_media_tool(argv: Sequence[str], limits: ToolLimits) -> ToolRun:
                 if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
                     _kill_group(process)
                     process.wait()
-        stdout = _read_capped(out_path, limits.max_output_bytes)
-        stderr = _read_capped(err_path, limits.max_output_bytes)
-        limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.max_output_bytes
+                # Whatever the tool left in its group, then whatever left the group (setsid).
+                _kill_group(process)
+                kill_leftovers(before)
+        stdout = b"" if stdout_to is not None else _read_capped(out_path, limits.capture_bytes)
+        stderr = _read_capped(err_path, limits.capture_bytes)
+        limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.capture_bytes
         return ToolRun(returncode, stdout, stderr, timed_out=timed_out, output_limited=limited)
 
 
@@ -257,6 +401,12 @@ def ffprobe_info() -> ToolInfo:
     return detect_tool("ffprobe", get_media_tool_settings().ffprobe_path)
 
 
+@lru_cache
+def ffmpeg_info() -> ToolInfo:
+    """ffmpeg as this process found it, once (``FFMPEG_PATH``, else ``PATH``)."""
+    return detect_tool("ffmpeg", get_media_tool_settings().ffmpeg_path)
+
+
 def make_not_dumpable() -> bool:
     """Mark this process not dumpable (Linux ``PR_SET_DUMPABLE`` 0); whether it worked.
 
@@ -279,3 +429,4 @@ def reset_media_tools() -> None:
     """Forget the cached settings and detection (tests, after changing the environment)."""
     get_media_tool_settings.cache_clear()
     ffprobe_info.cache_clear()
+    ffmpeg_info.cache_clear()

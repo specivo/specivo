@@ -41,7 +41,7 @@ from specivo.tasks import MEDIA_QUEUE, celery_app
 from specivo.tasks.media import probe_media_file
 from specivo.tasks.meetings import take_result
 from tests.fixtures.media_samples import make, media_dir, needs_ffmpeg  # noqa: F401
-from tests.integration.meeting_world import World, build_world, call, create_meeting
+from tests.integration.meeting_world import World, build_world, call, create_meeting, set_conversion
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
@@ -81,7 +81,9 @@ def _refused(call_: object) -> None:
     assert "NOPERM" in str(raised.value) or "permission" in str(raised.value).lower()
 
 
-async def test_the_media_user_reaches_nothing_but_its_queue_and_keys(media_user: redis.Redis) -> None:
+async def test_the_media_user_reaches_nothing_but_its_queue_and_keys(
+    media_user: redis.Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
     admin = redis.Redis.from_url(_broker_url())
     try:
         admin.set("specivo:session:abc", "secret")
@@ -121,6 +123,12 @@ async def world(db_session: AsyncSession) -> World:
     return await build_world(db_session, "MAC")
 
 
+@pytest.fixture(autouse=True)
+def conversion_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about the upload as it is played without conversion (see test_meeting_media_convert)."""
+    set_conversion(monkeypatch, "off")
+
+
 @pytest.fixture
 def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     target = tmp_path / "attachments"
@@ -131,13 +139,14 @@ def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path
     media_tools.reset_media_tools()
 
 
-def _start_worker(media_input: Path, home: Path) -> subprocess.Popen[bytes]:
+def _start_worker(media_input: Path, home: Path, media_output: Path | None = None) -> subprocess.Popen[bytes]:
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(home),
         "REDIS_URL": _media_url(),
         "SPECIVO_MEDIA_WORKER": "1",
         "MEDIA_INPUT_DIR": str(media_input),
+        "MEDIA_OUTPUT_DIR": str(media_output or home / "no-output"),
     }
     command = [
         sys.executable, "-m", "celery", "-A", "specivo.tasks", "worker", "--queues", MEDIA_QUEUE, "--pool", "solo",
@@ -214,3 +223,80 @@ async def test_a_real_worker_with_only_the_media_user_probes_and_the_result_reac
     assert got["media"]["playable"] == "yes"
     assert abs(got["media"]["duration_ms"] - 2000) <= 50
     assert got["lock_version"] == version
+
+
+def _snapshot(root: Path) -> dict[str, tuple[int, float]]:
+    return {str(p.relative_to(root)): (p.stat().st_size, p.stat().st_mtime) for p in root.rglob("*") if p.is_file()}
+
+
+@needs_ffmpeg
+async def test_a_real_worker_with_only_the_media_user_converts_into_its_output_area_only(
+    media_user: redis.Redis,
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from specivo.services import meeting_media_convert
+    from specivo.services.meeting_media_convert import claim as claim_conversion
+    from specivo.services.meeting_media_output import remove_output_dir
+    from specivo.services.meeting_media_service import MeetingMediaService
+    from specivo.tasks.media import convert_media_file
+
+    monkeypatch.setattr(meeting_media_convert, "queue_conversions", lambda items: len(items))
+    set_conversion(monkeypatch, "audio")
+    created = await create_meeting(client, world)
+    number = int(created["number"])
+    sample = await asyncio.to_thread(make(media_dir, "h264").read_bytes)
+    files = {"file": ("call.mp4", sample, "video/mp4")}
+    uploaded = await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)
+    assert uploaded.status_code == 201, uploaded.text
+    meeting = await db_session.scalar(
+        select(Meeting).where(Meeting.project_id == world.project.id, Meeting.number == number)
+    )
+    assert meeting is not None and meeting.media_attachment_id is not None
+    attachment_id = meeting.media_attachment_id
+
+    output = tmp_path / "media-out"
+    output.mkdir()
+    home = tmp_path / "worker"
+    home.mkdir()
+    before = _snapshot(upload_dir)
+    worker = _start_worker(upload_dir / "meeting-media", home, output)
+    try:
+        admin = redis.Redis.from_url(_broker_url())
+        try:
+            assert await _wait_for(lambda: admin.exists(TOOLS_REPORT_KEY), 60), (home / "worker.log").read_text()
+        finally:
+            admin.close()
+        task_id = str(uuid.uuid4())
+        name = await claim_conversion(db_session, meeting.id, attachment_id, task_id, utcnow(), ceiling_seconds=600)
+        assert name is not None
+        await db_session.commit()
+        convert_media_file.apply_async(args=[name], task_id=task_id)
+        result = await _wait_for(lambda: take_result(task_id), 120)
+        assert result, (home / "worker.log").read_text()
+    finally:
+        worker.terminate()
+        worker.wait(timeout=30)
+
+    log = (home / "worker.log").read_text()
+    assert "NOPERM" not in log and "NoPermission" not in log, log
+    assert result["status"] == "ok", result
+    # The worker wrote only its task's directory in the output area; the recordings are as they were.
+    assert [p.name for p in output.iterdir()] == [task_id]
+    assert _snapshot(upload_dir) == before
+    assert sorted(p.name for p in home.iterdir()) == ["worker.log"]
+
+    outcome = await MeetingMediaService().finish_conversion(
+        db_session, task_id, meeting.id, attachment_id, result, utcnow(), output_base=output
+    )
+    await db_session.commit()
+    remove_output_dir(output, task_id)
+    assert outcome.stored
+    got = (await call(client, world, "member", "GET", f"{world.base}{number}/")).json()["media"]
+    assert got["conversion_status"] == "ready" and got["content_type"] == "audio/ogg"
+    assert list(output.iterdir()) == []

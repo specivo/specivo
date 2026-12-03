@@ -38,7 +38,7 @@ from specivo.services.meeting_media_probe import (
 )
 from specivo.tasks.media import probe
 from tests.fixtures.media_samples import encoder_available, make, media_dir, needs_ffmpeg  # noqa: F401
-from tests.integration.meeting_world import World, build_world, call, create_meeting
+from tests.integration.meeting_world import World, build_world, call, create_meeting, set_conversion
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -46,6 +46,12 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 @pytest.fixture
 async def world(db_session: AsyncSession) -> World:
     return await build_world(db_session, "MPR")
+
+
+@pytest.fixture(autouse=True)
+def conversion_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about the upload as it is played without conversion (see test_meeting_media_convert)."""
+    set_conversion(monkeypatch, "off")
 
 
 @pytest.fixture

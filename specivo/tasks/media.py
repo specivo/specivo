@@ -13,10 +13,15 @@ before storing anything. Nothing here may import the database or the main
 settings.
 
 - probe_media_file: ffprobe a stored file (:func:`specivo.services.media_probe.probe_file`).
+- convert_media_file: convert a stored file to audio-only Opus with ffmpeg
+  (:func:`specivo.services.media_convert.convert_file`), into
+  ``<MEDIA_OUTPUT_DIR>/<task id>/``, the only place the media worker may
+  write; the main side checks the file and copies it into place
+  (``specivo.tasks.meeting_media_convert``).
 - refresh_media_tools_report: hourly (beat), say again what the worker found.
 
 The worker that consumes the queue logs at start whether it found ffprobe and
-writes what it found to Valkey (``TOOLS_REPORT_KEY``, expiring after
+ffmpeg and writes what it found to Valkey (``TOOLS_REPORT_KEY``, expiring after
 :data:`REPORT_TTL_SECONDS`); the admin dashboard reads it, and the main side
 queues probes only while a fresh report shows that a media worker is there.
 """
@@ -124,6 +129,54 @@ def probe_media_file(self, disk_filename: str) -> dict[str, Any]:
     return result
 
 
+def _convert_limits() -> tuple[int, int]:
+    from specivo.core.media_tools import get_media_tool_settings
+
+    settings = get_media_tool_settings()
+    soft = settings.ffmpeg_timeout_seconds + settings.ffprobe_timeout_seconds + _PROBE_SOFT_LIMIT_MARGIN
+    return soft, soft + 10
+
+
+def convert(disk_filename: str, task_id: str) -> dict[str, Any]:
+    """Convert the stored file *disk_filename* into the output directory of *task_id*; the result as JSON.
+
+    Never raises: a bad name or task id, a missing file or any failure is a
+    ``failed`` result. Outside the isolated media worker it refuses
+    (``unavailable: not_isolated``) unless ``MEDIA_ALLOW_UNISOLATED`` is set.
+    """
+    from specivo.core.media_tools import get_media_tool_settings
+    from specivo.schemas.media_convert import ConversionResult
+    from specivo.services.media_convert import convert_file, task_output_dir
+
+    settings = get_media_tool_settings()
+    path = media_file(disk_filename)
+    out_dir = task_output_dir(Path(settings.media_output_dir), task_id)
+    try:
+        if not MEDIA_WORKER and not settings.media_allow_unisolated:
+            logger.warning("Media conversion refused: not the isolated media worker and MEDIA_ALLOW_UNISOLATED is off")
+            result = ConversionResult(status="unavailable", error="not_isolated")
+        elif path is None or out_dir is None:
+            result = ConversionResult(status="failed", error="invalid_name")
+        elif not path.is_file():
+            result = ConversionResult(status="failed", error="file_missing")
+        else:
+            result = convert_file(path, out_dir)
+    except Exception as exc:  # the result must still be written  # noqa: BLE001
+        logger.warning("Converting a media file failed: %s", type(exc).__name__)
+        result = ConversionResult(status="failed", error=f"convert_error: {type(exc).__name__}")
+    return result.model_dump(mode="json", exclude_none=True)
+
+
+@celery_app.task(bind=True, ignore_result=True, soft_time_limit=_convert_limits()[0], time_limit=_convert_limits()[1])
+def convert_media_file(self, disk_filename: str) -> dict[str, Any]:
+    """Convert the stored file *disk_filename* to audio-only Opus; the result under ``media:result:<task id>``."""
+    if not self.request.id:
+        return {"status": "failed", "error": "invalid_name"}
+    result = convert(disk_filename, self.request.id)
+    write_result(self.request.id, result)
+    return result
+
+
 # ---------------------------------------------------------------------------
 # The tools report
 # ---------------------------------------------------------------------------
@@ -147,12 +200,13 @@ def _other_queues(consumer: object) -> list[str]:
 
 
 def tools_report() -> dict[str, Any]:
-    """What this process found: ffprobe's path and version, and when."""
-    from specivo.core.media_tools import ffprobe_info
+    """What this process found: ffprobe's and ffmpeg's path and version, and when."""
+    from specivo.core.media_tools import ffmpeg_info, ffprobe_info
 
-    info = ffprobe_info()
+    probe, convert = ffprobe_info(), ffmpeg_info()
     return {
-        "ffprobe": {"found": info.found, "path": info.path, "version": info.version},
+        "ffprobe": {"found": probe.found, "path": probe.path, "version": probe.version},
+        "ffmpeg": {"found": convert.found, "path": convert.path, "version": convert.version},
         "reported_at": datetime.now(UTC).isoformat(),
     }
 
@@ -191,8 +245,13 @@ def _report_media_tools(sender: object = None, **_kwargs) -> None:
         os._exit(_WRONG_QUEUE_EXIT)
     if sender is None or not _consumes_media_queue(sender):
         return
-    ffprobe = leave_report()["ffprobe"]
-    if ffprobe["found"]:
-        logger.info("Media tools: ffprobe %s at %s", ffprobe["version"] or "(version unknown)", ffprobe["path"])
+    report = leave_report()
+    _log_tool(report["ffprobe"], "ffprobe", "FFPROBE_PATH", "media metadata will be unavailable")
+    _log_tool(report.get("ffmpeg") or {"found": False}, "ffmpeg", "FFMPEG_PATH", "recordings will not be converted")
+
+
+def _log_tool(found: dict[str, Any], name: str, setting: str, without: str) -> None:
+    if found["found"]:
+        logger.info("Media tools: %s %s at %s", name, found["version"] or "(version unknown)", found["path"])
     else:
-        logger.warning("Media tools: ffprobe not found (FFPROBE_PATH or PATH); media metadata will be unavailable")
+        logger.warning("Media tools: %s not found (%s or PATH); %s", name, setting, without)

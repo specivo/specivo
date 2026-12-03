@@ -160,3 +160,40 @@ def test_the_worker_can_be_made_not_dumpable(tmp_path: Path) -> None:
 def test_not_dumpable_is_a_no_op_elsewhere() -> None:
     if sys.platform != "linux":
         assert media_tools.make_not_dumpable() is False
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs /proc and PR_SET_CHILD_SUBREAPER")
+def test_a_tool_that_escapes_its_process_group_is_killed_and_other_children_are_kept(tmp_path: Path) -> None:
+    import subprocess
+
+    marker = tmp_path / "escaped"
+    escaper = script(tmp_path, "escaper", f"setsid sh -c 'sleep 2; touch {marker}' &\necho started")
+    bystander = subprocess.Popen(["sleep", "30"])
+    try:
+        run = run_media_tool([str(escaper)], LIMITS)
+        assert run.stdout == b"started\n"
+        time.sleep(3)
+        assert not marker.exists()  # the setsid() child did not outlive the run
+        assert bystander.poll() is None  # a child that was there before is left alone
+    finally:
+        bystander.kill()
+        bystander.wait()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs /proc and PR_SET_CHILD_SUBREAPER")
+def test_a_forking_tool_that_ignores_sigterm_is_gone_within_the_deadline(tmp_path: Path) -> None:
+    marker = tmp_path / "survived"
+    # Grandchildren leave the group with setsid, ignore SIGTERM and keep forking for a while.
+    body = (
+        'spawn() { setsid sh -c \'trap "" TERM; i=0; while [ $i -lt 20 ]; do sleep 0.05 & i=$((i+1)); done; '
+        f"sleep 3; touch {marker}' & }}\n"
+        "spawn; spawn; spawn\necho started"
+    )
+    forker = script(tmp_path, "forker", body)
+    started = time.monotonic()
+    run = run_media_tool([str(forker)], LIMITS)
+    assert time.monotonic() - started < media_tools.LEFTOVER_DEADLINE_SECONDS + 2
+    assert run.stdout == b"started\n"
+    assert [key for key in media_tools._descendants(os.getpid())] == []
+    time.sleep(4)
+    assert not marker.exists()

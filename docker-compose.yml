@@ -93,8 +93,12 @@ services:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-specivo}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Put it in .env (run make configure), or set DATABASE_URL to your own database.}@db:5432/${POSTGRES_DB:-specivo}}"
       REDIS_URL: "${REDIS_URL:-redis://:${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure), or set REDIS_URL to your own server.}@valkey:6379/0}"
       SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
+      MEDIA_OUTPUT_DIR: /app/data/media-out
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}:/app/data
+      # Converted recordings the media worker left: this worker checks each and copies it into
+      # attachments/meeting-media (see celery-media).
+      - media-out:/app/data/media-out
     depends_on:
       api:
         condition: service_healthy
@@ -128,16 +132,24 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Runs only the tasks that parse uploaded media with a native tool (ffprobe;
-  # the `media` queue). A crafted recording may exploit a decoder bug, so this
+  # Runs only the tasks that parse uploaded media with a native tool (ffprobe
+  # reads metadata, ffmpeg converts every recording to an audio-only copy; the
+  # `media` queue). A crafted recording may exploit a decoder bug, so this
   # worker holds as little as possible: no .env, no database URL, no secret
   # key; the `media` network, which reaches Valkey and nothing else (no
   # database, no internet); in Valkey an ACL user of its own that may touch only
   # the `media` queue and `media:*` keys (it cannot read sessions or tokens, nor
   # queue work for the other workers); the meeting recordings read-only and no
-  # other file of the data directory; a read-only root file system; no
+  # other file of the data directory; one writable place, `media-out`, a size-
+  # limited tmpfs volume where it leaves converted files (a directory per task)
+  # for celery-worker to check and copy into place: it can neither change nor
+  # delete a stored recording; a read-only root file system; no
   # capabilities; CPU, memory and process limits. Each tool run gets its own
   # time, CPU and memory limits on top (specivo/core/media_tools.py).
+  # One task at a time, in the worker process itself (--pool=solo), which is PID 1:
+  # a taken-over tool can neither kill nor stop it, and everything a tool leaves
+  # behind is handed to it and killed after the run. Celery's time limits do not
+  # apply under solo; each tool run has its own wall-clock limit.
   # With REDIS_URL pointing at your own server, create the same ACL user there
   # and set MEDIA_REDIS_URL, and attach this service to a network that reaches
   # it (an override file). With MEDIA_QUEUE=celery, scale it to 0.
@@ -146,7 +158,7 @@ services:
     command: >-
       celery -A specivo.tasks worker --loglevel=info
       --queues=media
-      --concurrency=${MEDIA_WORKER_CONCURRENCY:-1}
+      --pool=solo
       --hostname=media@%h
       --without-gossip --without-mingle --without-heartbeat
     entrypoint: []
@@ -155,9 +167,13 @@ services:
       SPECIVO_MEDIA_WORKER: "1"
       FFPROBE_PATH: "${FFPROBE_PATH:-}"
       FFPROBE_TIMEOUT_SECONDS: "${FFPROBE_TIMEOUT_SECONDS:-30}"
+      FFMPEG_PATH: "${FFMPEG_PATH:-}"
+      FFMPEG_TIMEOUT_SECONDS: "${FFMPEG_TIMEOUT_SECONDS:-1800}"
       MEDIA_TOOL_MEMORY_MB: "${MEDIA_TOOL_MEMORY_MB:-1024}"
+      MEDIA_OUTPUT_DIR: /app/data/media-out
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/attachments/meeting-media:/app/data/attachments/meeting-media:ro
+      - media-out:/app/data/media-out
     networks:
       - media
     read_only: true
@@ -167,7 +183,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: ${MEDIA_WORKER_MEMORY:-1536m}
+    mem_limit: ${MEDIA_WORKER_MEMORY:-2048m}
     cpus: ${MEDIA_WORKER_CPUS:-1}
     pids_limit: 64
     depends_on:
@@ -308,6 +324,18 @@ services:
       retries: 10
       start_period: 5s
     restart: unless-stopped
+
+volumes:
+  # Converted recordings on their way from celery-media to celery-worker: a tmpfs of
+  # MEDIA_OUTPUT_SIZE (memory, used only while a conversion waits to be collected),
+  # owned by the app's user. Its contents do not survive a restart, which only means
+  # a conversion in flight is done again.
+  media-out:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=${MEDIA_OUTPUT_SIZE:-512m},uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev"
 
 networks:
   # Valkey and the celery-media worker only. Internal: no route out of the host.

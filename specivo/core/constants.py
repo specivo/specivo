@@ -293,3 +293,13 @@ MEETING_MEDIA_SUBDIR = "meeting-media"
 # Technical metadata of a meeting's recording, read with ffprobe (``services.media_probe``).
 MEDIA_PROBE_STATUSES: tuple[str, ...] = ("pending", "ok", "failed", "unavailable")
 MEDIA_PLAYABLE_VALUES: tuple[str, ...] = ("yes", "no", "unknown")
+# Conversion of a meeting's recording to audio-only Opus (``services.meeting_media_convert``).
+MEDIA_CONVERSION_STATUSES: tuple[str, ...] = ("pending", "converting", "ready", "failed", "unavailable")
+# Instance setting (``settings`` table): ``audio`` converts every recording, ``off`` serves uploads as they are.
+MEETING_MEDIA_CONVERSION_SETTING = "meeting_media_conversion"
+MEETING_MEDIA_CONVERSION_MODES: tuple[str, ...] = ("audio", "off")
+# Hours after a successful conversion that the original upload is deleted: an instance default
+# (``settings`` table) and a project override (``project.settings``). 0 deletes it right away.
+MEETING_MEDIA_ORIGINAL_HOURS_SETTING = "meeting_media_original_retention_hours"
+MEETING_MEDIA_ORIGINAL_HOURS_DEFAULT = 24
+MEETING_MEDIA_ORIGINAL_HOURS_MAX = 87_600
