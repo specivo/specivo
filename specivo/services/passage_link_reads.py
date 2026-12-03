@@ -18,7 +18,10 @@ redacted text, to administrators neither. It is cut to
 
 **A meeting's links** (:func:`links_for_reader`): the caller has checked
 that the reader may open the meeting; a link to an issue or page the
-reader may not see is left out, uncounted.
+reader may not see is left out in SQL, before paging and counting
+(:func:`visible_targets_clause`), so neither a page's size nor the total
+tells of it. Quotes need no such filter: their one target is the item the
+reader asked for and may see, and the meeting's rule is in their SQL.
 
 People in provenance are named as the reader may list them
 (``meeting_participants.people_out``: "Someone" otherwise).
@@ -29,16 +32,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, cast
 
-from sqlalchemy import Select, func, literal, select
+from sqlalchemy import Select, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.models.issue import Issue
 from specivo.models.meeting import TRANSCRIPT_VERIFIED, ExternalParticipant, Meeting
 from specivo.models.passage import MeetingSpeaker, Passage
 from specivo.models.passage_link import PassageLink
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.models.wiki import Wiki, WikiPage
 from specivo.schemas.meeting import ParticipantUserOut
 from specivo.schemas.passage_link import LinkProvenanceOut, MeetingQuoteOut, PassageLinkOut
 from specivo.services import meeting_participants, provenance
@@ -105,6 +111,42 @@ async def provenance_out(
     return out
 
 
+async def visible_targets_clause(session: AsyncSession, reader: User, meeting_id: int) -> ColumnElement[bool]:
+    """A predicate over ``passage_links`` of *meeting_id*: the link's target is one *reader* may see.
+
+    The issue's read rule (``IssueService.visible_issues_clause``) and the
+    wiki's (``view_wiki`` with the module on, in the page's project, page not
+    deleted), in SQL, so paging and counts see only the links the reader may
+    see: no short page or total tells of a hidden target.
+    """
+    from specivo.services.issue_service import IssueService
+    from specivo.services.permission_service import Permission, projects_granting
+
+    issues = select(Issue.id)
+    issue_rule = await IssueService().visible_issues_clause(session, reader)
+    if issue_rule is not None:
+        issues = issues.where(issue_rule)
+    page_projects = list(
+        (
+            await session.execute(
+                select(Project)
+                .join(Wiki, Wiki.project_id == Project.id)
+                .join(WikiPage, WikiPage.wiki_id == Wiki.id)
+                .join(PassageLink, PassageLink.target_wiki_page_id == WikiPage.id)
+                .where(PassageLink.meeting_id == meeting_id)
+                .distinct()
+            )
+        ).scalars()
+    )
+    granted = await projects_granting(session, reader, page_projects, Permission.VIEW_WIKI, module=True)
+    pages = (
+        select(WikiPage.id)
+        .join(Wiki, Wiki.id == WikiPage.wiki_id)
+        .where(Wiki.project_id.in_(sorted(granted)), WikiPage.deleted_at.is_(None))
+    )
+    return or_(PassageLink.target_issue_id.in_(issues), PassageLink.target_wiki_page_id.in_(pages))
+
+
 async def links_for_reader(
     session: AsyncSession,
     meeting: Meeting,
@@ -113,24 +155,28 @@ async def links_for_reader(
     *,
     offset: int = 0,
     limit: int = 200,
-) -> list[PassageLinkOut]:
-    """A page of the meeting's links (of one passage, when given), in reading order; see :func:`links_out`.
+) -> tuple[list[PassageLinkOut], int]:
+    """A page of the meeting's links (of one passage, when given) in reading order, and how many there are.
 
-    *offset* and *limit* page the stored links; a link to a target *reader*
-    may not see is then left out, so a page may hold fewer than *limit*.
+    Only links to targets *reader* may see are selected, paged and counted
+    (:func:`visible_targets_clause`).
     """
     start, end = aliased(Passage), aliased(Passage)
     stmt = (
         select(PassageLink, start.number, end.number)
         .join(start, start.id == PassageLink.passage_id)
         .outerjoin(end, end.id == PassageLink.end_passage_id)
-        .where(PassageLink.meeting_id == meeting.id)
-        .order_by(start.position, PassageLink.id)
+        .where(PassageLink.meeting_id == meeting.id, await visible_targets_clause(session, reader, meeting.id))
     )
     if passage_number is not None:
         stmt = stmt.where(start.number == passage_number)
-    rows = (await session.execute(stmt.offset(offset).limit(limit))).all()
-    return await links_out(session, reader, [(link, number, end_number) for link, number, end_number in rows])
+    total = int(
+        await session.scalar(select(func.count()).select_from(stmt.with_only_columns(PassageLink.id).subquery())) or 0
+    )
+    if total == 0:
+        return [], 0
+    rows = (await session.execute(stmt.order_by(start.position, PassageLink.id).offset(offset).limit(limit))).all()
+    return await links_out(session, reader, [(link, number, end_number) for link, number, end_number in rows]), total
 
 
 async def links_out(

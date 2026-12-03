@@ -76,7 +76,7 @@ async def _out(db: AsyncSession, link: PassageLink, reader: User) -> PassageLink
     return out
 
 
-@router.get(f"{_BASE}/passage-links/", response_model=list[PassageLinkOut])
+@router.get(f"{_BASE}/passage-links/", response_model=PaginatedResponse[PassageLinkOut])
 async def list_passage_links(
     project_key: str,
     number: int,
@@ -86,10 +86,13 @@ async def list_passage_links(
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> list[PassageLinkOut]:
-    """A page of the meeting's passage links in reading order; links to items the caller may not see are left out."""
+) -> PaginatedResponse[PassageLinkOut]:
+    """A page of the meeting's passage links in reading order; links to items the caller may not see do not count."""
     meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
-    return await passage_link_reads.links_for_reader(db, meeting, current_user, passage, offset=offset, limit=limit)
+    items, total = await passage_link_reads.links_for_reader(
+        db, meeting, current_user, passage, offset=offset, limit=limit
+    )
+    return PaginatedResponse[PassageLinkOut](total_count=total, offset=offset, limit=limit, items=items)
 
 
 @router.post(
