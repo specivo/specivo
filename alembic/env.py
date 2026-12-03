@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from specivo.core.config import get_settings
+from specivo.core.constants import SEMANTIC_INDEX_DIMENSIONS
 from specivo.models.base import Base
 
 config = context.config
@@ -30,7 +31,7 @@ _MIGRATION_ONLY: dict[str, frozenset[str]] = {
             "ix_issues_search_gin",
             "ix_wiki_contents_search_gin",
             # Partial expression index over a cast of the embedding, per dimension.
-            "ix_chunk_embeddings_hnsw_384",
+            f"ix_chunk_embeddings_hnsw_{SEMANTIC_INDEX_DIMENSIONS}",
         }
     ),
 }

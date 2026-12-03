@@ -60,12 +60,12 @@ async def _column_types() -> dict[str, str]:
     return {str(table): str(kind) for table, kind in rows}
 
 
-async def _is_active_nullable() -> str:
-    [(nullable,)] = await _execute(
-        "SELECT is_nullable FROM information_schema.columns "
+async def _is_active_column() -> tuple[str, str | None]:
+    [(nullable, default)] = await _execute(
+        "SELECT is_nullable, column_default FROM information_schema.columns "
         "WHERE table_name = 'external_systems' AND column_name = 'is_active'"
     )
-    return str(nullable)
+    return str(nullable), default
 
 
 async def _indexes() -> set[str]:
@@ -80,7 +80,7 @@ async def _is_active() -> bool | None:
 
 async def _assert_0108_shape() -> None:
     assert await _column_types() == {"journals": "bigint", "agent_sessions": "bigint"}
-    assert await _is_active_nullable() == "NO"
+    assert await _is_active_column() == ("NO", "true")
     assert await _indexes() == set()
 
 
@@ -88,7 +88,7 @@ async def test_upgrade_matches_models_and_downgrade_restores() -> None:
     try:
         _alembic("downgrade", "0107")
         assert await _column_types() == {"journals": "integer", "agent_sessions": "integer"}
-        assert await _is_active_nullable() == "YES"
+        assert await _is_active_column() == ("YES", None)
         assert await _indexes() == set(_INDEXES)
         await _execute(
             "INSERT INTO external_systems (system_type, name, config, is_active) VALUES ('github', :name, '{}', NULL)",
@@ -101,12 +101,14 @@ async def test_upgrade_matches_models_and_downgrade_restores() -> None:
 
         _alembic("downgrade", "0107")
         assert await _column_types() == {"journals": "integer", "agent_sessions": "integer"}
-        assert await _is_active_nullable() == "YES"
+        assert await _is_active_column() == ("YES", None)
         assert await _indexes() == set(_INDEXES)
         assert await _is_active() is True
 
         _alembic("upgrade", "0108")
         await _assert_0108_shape()
     finally:
-        _alembic("upgrade", "head")
-        await _execute("DELETE FROM external_systems WHERE name = :name", name=_SYSTEM)
+        try:
+            _alembic("upgrade", "head")
+        finally:
+            await _execute("DELETE FROM external_systems WHERE name = :name", name=_SYSTEM)
