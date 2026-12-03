@@ -34,9 +34,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
+from specivo.core.exceptions import PermissionDeniedError
+from specivo.core.i18n import gettext as _
 from specivo.core.security import get_current_user
 from specivo.models.meeting import Meeting
-from specivo.models.passage import Passage
 from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
 from specivo.schemas.common import PaginatedResponse
@@ -68,11 +69,11 @@ async def _meeting(
 
 async def _out(db: AsyncSession, link: PassageLink, reader: User) -> PassageLinkOut:
     """The link as *reader* sees it (they could see its target a moment ago)."""
-    first = await db.get(Passage, link.passage_id)
-    last = await db.get(Passage, link.end_passage_id) if link.end_passage_id is not None else None
-    number = first.number if first is not None else 0
-    out = await passage_link_reads.links_out(db, reader, [(link, number, last.number if last is not None else None)])
-    return out[0]
+    out = await passage_link_reads.link_out(db, link, reader)
+    if out is None:
+        # Only for an issue created by someone who may add issues but not see this one: refused, rolled back.
+        raise PermissionDeniedError(_("You could not see the item this link would point at"))
+    return out
 
 
 @router.get(f"{_BASE}/passage-links/", response_model=list[PassageLinkOut])
@@ -81,12 +82,14 @@ async def list_passage_links(
     number: int,
     request: Request,
     passage: int | None = Query(None, gt=0, description="Only the links of this passage number"),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> list[PassageLinkOut]:
-    """The meeting's passage links whose targets the caller may see, in reading order."""
+    """A page of the meeting's passage links in reading order; links to items the caller may not see are left out."""
     meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
-    return await passage_link_reads.links_for_reader(db, meeting, current_user, passage)
+    return await passage_link_reads.links_for_reader(db, meeting, current_user, passage, offset=offset, limit=limit)
 
 
 @router.post(

@@ -101,6 +101,7 @@ def upgrade() -> None:
         sa.CheckConstraint(_in("origin", _ORIGINS), name="ck_passage_links_origin"),
     )
     op.create_index("ix_passage_links_meeting_id", "passage_links", ["meeting_id"])
+    op.create_index("ix_passage_links_passage_id", "passage_links", ["passage_id"])
     _partial_index("ix_passage_links_end_passage_id", ["end_passage_id"], "end_passage_id IS NOT NULL")
     for column, name in (("target_issue_id", "issue"), ("target_wiki_page_id", "wiki_page")):
         _partial_index(

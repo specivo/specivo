@@ -73,23 +73,32 @@ class _Recorder:
     def __init__(self, runs: RuleRuns) -> None:
         self._runs = runs
 
-    def submit(self, _fn: object, meeting_ids: list[int]) -> None:
-        self._runs.queued.extend(meeting_ids)
+    def submit(self, _fn: object, runs: list[passage_link_hooks.RuleRun]) -> None:
+        self._runs.runs.extend(runs)
 
 
 class RuleRuns:
-    """The meetings whose rule run was queued after a commit, and a way to run them."""
+    """The rule runs queued after a commit, and a way to run them as the task does."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.queued: list[int] = []
+        self.runs: list[passage_link_hooks.RuleRun] = []
         monkeypatch.setattr(passage_link_hooks, "_executor", _Recorder(self))
 
+    @property
+    def queued(self) -> list[int]:
+        """The meetings queued so far, in order."""
+        return [meeting_id for meeting_id, _ids in self.runs]
+
+    def queue_all(self, meeting_id: int) -> None:
+        """Queue a run over the whole meeting, as after an import."""
+        self.runs.append((meeting_id, None))
+
     async def run(self, db: AsyncSession) -> list[tuple[int, int] | None]:
-        """Run the rule for every queued meeting (once each), as the task does; their ``(added, removed)``."""
-        ids, self.queued = sorted(set(self.queued)), []
+        """Run the queued rule runs (one per meeting, merged as when queued); their ``(added, removed)``."""
+        merged, self.runs = passage_link_hooks._merged(self.runs), []
         results = []
         with acting_principal.autonomous():
-            for meeting_id in ids:
-                results.append(await link_meeting(db, meeting_id))
+            for meeting_id, passage_ids in sorted(merged.items()):
+                results.append(await link_meeting(db, meeting_id, passage_ids))
         await db.commit()
         return results

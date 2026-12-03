@@ -75,3 +75,12 @@ def test_markdown_in_a_quote_is_escaped() -> None:
     assert escape_markdown("12. not a list") == "12\\. not a list"
     # Keys stay keys, so the issue's text links them.
     assert escape_markdown("close ACME-17 first.") == "close ACME-17 first."
+
+
+def test_a_quote_mentions_nobody_and_draws_no_rules() -> None:
+    from specivo.services.mention_service import _MENTION_RE
+
+    assert not _MENTION_RE.search(escape_markdown("ask @alice about it"))
+    assert escape_markdown("---") == "\\-\\-\\-"
+    assert escape_markdown("===") == "\\=\\=\\="
+    assert escape_markdown("a - b = c") == "a - b = c"

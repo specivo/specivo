@@ -61,6 +61,8 @@ class PassageLink(Base, ProvenanceMixin):
         CheckConstraint(SPAN_CHECK_SQL, name="ck_passage_links_span"),
         CheckConstraint(RANGE_CHECK_SQL, name="ck_passage_links_range"),
         Index("ix_passage_links_meeting_id", "meeting_id"),
+        # For the passage's own lookups and the cascade of a passage delete (the unique indexes are partial).
+        Index("ix_passage_links_passage_id", "passage_id"),
         Index("ix_passage_links_end_passage_id", "end_passage_id", postgresql_where=text("end_passage_id IS NOT NULL")),
         Index(
             "uq_passage_links_issue",

@@ -54,15 +54,15 @@ QUOTE_MAX_CHARS = 600
 _RANGE_MAX_PASSAGES = QUOTE_MAX_CHARS
 
 
-def cut_quote(text: str) -> tuple[str, bool]:
-    """*text* cut to :data:`QUOTE_MAX_CHARS` at a character boundary, and whether it was cut."""
+def cut_quote(text: str, limit: int = QUOTE_MAX_CHARS) -> tuple[str, bool]:
+    """*text* cut to *limit* code points at a character boundary, and whether it was cut."""
     text = text.strip()
-    if len(text) <= QUOTE_MAX_CHARS:
+    if len(text) <= limit:
         return text, False
     try:
-        point = safe_split_point(text, QUOTE_MAX_CHARS)
-    except BadSplitPointError:  # pragma: no cover - 600 lies inside any longer text
-        point = QUOTE_MAX_CHARS
+        point = safe_split_point(text, limit)
+    except BadSplitPointError:  # pragma: no cover - the limit lies inside any longer text
+        point = limit
     return text[:point].rstrip(), True
 
 
@@ -106,9 +106,19 @@ async def provenance_out(
 
 
 async def links_for_reader(
-    session: AsyncSession, meeting: Meeting, reader: User, passage_number: int | None = None
+    session: AsyncSession,
+    meeting: Meeting,
+    reader: User,
+    passage_number: int | None = None,
+    *,
+    offset: int = 0,
+    limit: int = 200,
 ) -> list[PassageLinkOut]:
-    """The meeting's links (of one passage, when given) whose targets *reader* may see, oldest first."""
+    """A page of the meeting's links (of one passage, when given), in reading order; see :func:`links_out`.
+
+    *offset* and *limit* page the stored links; a link to a target *reader*
+    may not see is then left out, so a page may hold fewer than *limit*.
+    """
     start, end = aliased(Passage), aliased(Passage)
     stmt = (
         select(PassageLink, start.number, end.number)
@@ -119,7 +129,7 @@ async def links_for_reader(
     )
     if passage_number is not None:
         stmt = stmt.where(start.number == passage_number)
-    rows = (await session.execute(stmt)).all()
+    rows = (await session.execute(stmt.offset(offset).limit(limit))).all()
     return await links_out(session, reader, [(link, number, end_number) for link, number, end_number in rows])
 
 
@@ -158,7 +168,12 @@ def _quotes_statement(item: tuple[str, int]) -> tuple[Select[Any], Any]:
     # Positions run 1..n without gaps, so the first passages of a range are a range of positions.
     range_text = (
         select(
-            func.string_agg(func.left(rng.text, QUOTE_MAX_CHARS + 1), aggregate_order_by(literal(" "), rng.position))
+            func.left(
+                func.string_agg(
+                    func.left(rng.text, QUOTE_MAX_CHARS + 1), aggregate_order_by(literal(" "), rng.position)
+                ),
+                QUOTE_MAX_CHARS + 1,
+            )
         )
         .where(
             rng.meeting_id == PassageLink.meeting_id,
@@ -248,3 +263,19 @@ async def _speaker_names(session: AsyncSession, reader: User, speaker_ids: set[i
         .where(MeetingSpeaker.id.in_(speaker_ids))
     )
     return await speaker_names(session, reader, [(sid, label, uid, name) for sid, label, uid, name in rows])
+
+
+async def link_out(session: AsyncSession, link: PassageLink, reader: User) -> PassageLinkOut | None:
+    """One link as *reader* sees it; None when they may not see its target."""
+    numbers = dict(
+        (
+            await session.execute(
+                select(Passage.id, Passage.number).where(
+                    Passage.id.in_([pid for pid in (link.passage_id, link.end_passage_id) if pid is not None])
+                )
+            )
+        ).all()
+    )
+    end = numbers.get(link.end_passage_id) if link.end_passage_id is not None else None
+    out = await links_out(session, reader, [(link, numbers.get(link.passage_id, 0), end)])
+    return out[0] if out else None

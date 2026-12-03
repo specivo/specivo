@@ -227,23 +227,25 @@ def sweep_media_probes() -> int:
 @celery_app.task(
     bind=True, ignore_result=True, max_retries=2, default_retry_delay=30, soft_time_limit=120, time_limit=150
 )
-def link_passages(self, meeting_id: int) -> None:
-    """Link the issue keys said in a meeting's passages (``passage_link_rules``); retried on a failure."""
+def link_passages(self, meeting_id: int, passage_ids: list[int] | None = None) -> None:
+    """Link the issue keys said in a meeting's passages (all, or *passage_ids*); retried when the database failed."""
+    from sqlalchemy.exc import DBAPIError
+
     try:
-        run_async(_link_passages_async(meeting_id))
-    except Exception as exc:  # noqa: BLE001
+        run_async(_link_passages_async(meeting_id, passage_ids))
+    except DBAPIError as exc:
         logger.warning("Passage links of meeting %d failed: %s", meeting_id, type(exc).__name__)
         raise self.retry(exc=exc)  # noqa: B904
 
 
-async def _link_passages_async(meeting_id: int) -> tuple[int, int] | None:
+async def _link_passages_async(meeting_id: int, passage_ids: list[int] | None = None) -> tuple[int, int] | None:
     from specivo.services import acting_principal
     from specivo.services.passage_link_rules import link_meeting
     from specivo.tasks._async import task_session
 
     with acting_principal.autonomous():
         async with task_session() as session:
-            result = await link_meeting(session, meeting_id)
+            result = await link_meeting(session, meeting_id, passage_ids)
             await session.commit()
     if result is not None and any(result):
         logger.info("Passage links of meeting %d: %d added, %d removed", meeting_id, *result)

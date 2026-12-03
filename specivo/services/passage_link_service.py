@@ -21,7 +21,8 @@ Link, remove, confirm, reject
       (``span_start``, ``span_end``) lies inside this passage's text (422
       ``bad_link_span``) and is widened to whole characters, as a redaction is.
     - One link per passage, type and target: 422 ``link_exists``. A rejected
-      rule link to the same target gives way to the new one.
+      rule link to the same target gives way to the new one (so if that link
+      is removed later, the rule may make its suggestion again).
     - Confirm and reject apply to links nobody made on purpose (the rule, a
       model, a suggestion): 422 ``link_not_pending`` for the others, which
       are removed instead. A rejected link stays, so the rule does not make it
@@ -32,11 +33,18 @@ Create an issue from a passage
     default; a project the caller may not reach is 404) and, for an agent,
     its person's ``add_issues`` and sight of the meeting. The passage text is
     copied into the description only with ``copy_quote``, which defaults to
-    false for a meeting of its participants only: what is copied is then
+    false for a meeting of its participants only and for an issue in another
+    project: what is copied is then
     visible to every reader of the issue (wiki section 7, rule 2). The quote
-    is copied as plain text (Markdown characters escaped), from
+    is copied as plain text (Markdown characters escaped, ``@`` names no one,
+    at most :data:`COPIED_QUOTE_MAX_CHARS`), from
     ``passages.text``, so redacted words stay the placeholder. The issue gets
-    a ``created_from`` link to the passage.
+    a ``created_from`` link to the passage. Like any deliberate link it
+    blocks deleting the passage until it is removed (by someone with
+    ``manage_meetings`` and ``edit_issues`` on the issue). ``copy_quote`` defaults to true
+    only for an open meeting and an issue of the meeting's own project; the
+    meeting's anchor is added only there. A later redaction does not reach a
+    copy (wiki section 5, redaction).
 
 Every write stamps provenance (``provenance.stamp``): a person signed in,
 an agent through its key (on behalf of its person, or autonomously).
@@ -58,7 +66,6 @@ from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.passage import Passage
 from specivo.models.passage_link import LINK_CREATED_FROM, PassageLink
 from specivo.models.project import Project
-from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE, ORIGIN_SIMILARITY
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
@@ -66,7 +73,8 @@ from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_link_service import authorize_target, resolve_target, target_of, visible_items
 from specivo.services.meeting_visibility import meeting_ref
-from specivo.services.passage_link_reads import span_text
+from specivo.services.passage_link_hooks import PENDING_ORIGINS
+from specivo.services.passage_link_reads import cut_quote
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.provenance import confirmation_stamp, stamp
 from specivo.services.transcript_text import BadSpanError, redaction_span
@@ -75,13 +83,17 @@ CODE_LINK_EXISTS = "link_exists"
 CODE_BAD_RANGE = "bad_passage_range"
 CODE_BAD_SPAN = "bad_link_span"
 CODE_NOT_PENDING = "link_not_pending"
+#: A quote copied into an issue is cut to this many code points (a long range would not fit a description).
+COPIED_QUOTE_MAX_CHARS = 20_000
 
-#: Origins of links nobody made on purpose: they can be confirmed or rejected.
-PENDING_ORIGINS = frozenset({ORIGIN_RULE, ORIGIN_LLM, ORIGIN_SIMILARITY})
 
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]()#!|<>~])")
 # A list marker at the start of a line ("- ", "+ ", "1. ").
 _LINE_START = re.compile(r"^(\s*)([-+]|\d+\.)(\s)")
+# A line of only -, = (and the escaped * and _): a thematic break or a setext heading underline.
+_RULE_LINE = re.compile(r"^[\s\\*_=-]*$")
+# A word joiner after "@" keeps the text as said but no longer names a login (no mention notification).
+_WORD_JOINER = "\u2060"
 
 
 def _passage_not_found() -> NotFoundError:
@@ -94,7 +106,9 @@ def _link_not_found() -> NotFoundError:
 
 def escape_markdown(text: str) -> str:
     """*text* with the Markdown punctuation escaped, so a quote renders as the words that were said."""
-    escaped = _MARKDOWN.sub(r"\\\1", text)
+    escaped = _MARKDOWN.sub(r"\\\1", text).replace("@", "@" + _WORD_JOINER)
+    if _RULE_LINE.match(escaped) and any(c in escaped for c in "-="):
+        return re.sub(r"([-=])", r"\\\1", escaped)
     return _LINE_START.sub(lambda m: f"{m.group(1)}{m.group(2)[:-1]}\\{m.group(2)[-1]}{m.group(3)}", escaped)
 
 
@@ -265,7 +279,7 @@ class PassageLinkService:
         await recheck_under_lock(session, actor, Permission.VIEW_MEETINGS, meeting)
         passage = await self._passage(session, meeting, number)
         end = await self._range_end(session, meeting, passage, data.end_number)
-        copy = data.copy_quote if data.copy_quote is not None else meeting.visibility != VISIBILITY_PARTICIPANTS
+        copy = data.copy_quote if data.copy_quote is not None else _copies_by_default(meeting, project)
         description = data.description or ""
         if copy:
             quote = await self._quote_markdown(session, meeting, project, passage, end)
@@ -292,7 +306,7 @@ class PassageLinkService:
     ) -> str:
         """The passage (or range) as a Markdown block quote, with the meeting's anchor; text escaped."""
         if end is None:
-            texts = [span_text(passage.text, None, None)]
+            texts = [passage.text]
         else:
             texts = list(
                 (
@@ -306,10 +320,25 @@ class PassageLinkService:
                     )
                 ).scalars()
             )
-        meeting_project = await session.get(Project, meeting.project_id)
-        key = meeting_project.key if meeting_project is not None else project.key
-        lines = [f"> {escape_markdown(line)}" if line else ">" for line in " ".join(texts).splitlines()]
-        return "\n".join([*lines, ">", f"> {meeting_ref(key, meeting.number)}#p{passage.number}"])
+        quoted, cut = cut_quote(" ".join(texts), COPIED_QUOTE_MAX_CHARS)
+        lines = [f"> {escape_markdown(line)}" if line else ">" for line in quoted.splitlines()]
+        if cut:
+            lines.append("> …")
+        if project.id != meeting.project_id:
+            # The anchor would name the meeting's project to the readers of another one.
+            return "\n".join(lines)
+        return "\n".join([*lines, ">", f"> {meeting_ref(project.key, meeting.number)}#p{passage.number}"])
+
+
+def _copies_by_default(meeting: Meeting, project: Project) -> bool:
+    """Copy the quote unless asked: only for an open meeting, into an issue of its own project, not a public one.
+
+    An issue elsewhere has readers the meeting does not know (another project,
+    the visitors of a public one, who never hold ``view_meetings``), and a
+    restricted meeting's readers are a few people: there the copy is only
+    ever an explicit choice.
+    """
+    return meeting.visibility != VISIBILITY_PARTICIPANTS and project.id == meeting.project_id and not project.is_public
 
 
 def _link_exists() -> AppError:

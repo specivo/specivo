@@ -46,9 +46,9 @@ class PassageIssueCreate(BaseModel):
     """``POST /{n}/passages/{number}/issue/``: create an issue from the passage.
 
     ``project_key`` defaults to the meeting's project. ``copy_quote`` copies
-    the passage text into the description; it defaults to false for a
-    meeting visible to its participants only (the issue's readers would see
-    the quote) and to true otherwise.
+    the passage text into the description (the issue's readers then see it,
+    whoever they are); it defaults to true only for a meeting open to its
+    project and an issue in that same project, false otherwise.
     """
 
     model_config = ConfigDict(extra="forbid")
