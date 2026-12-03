@@ -16,7 +16,8 @@ Operations
 ``edit`` (``PATCH``)
     New text and/or another speaker; ``lock_version`` is required and a stale
     one answers 409 ``conflict_lock_version``. A text change writes an
-    ``edit_text`` row, a speaker change a ``change_speaker`` row.
+    ``edit_text`` row, a speaker change a ``change_speaker`` row. The
+    passage's link spans follow the text or are dropped (``on_edit``).
 ``split``
     Cuts the text at code point ``at`` (moved off the inside of a Thai
     combining sequence or an emoji: :mod:`specivo.conversations.services.transcript_text`;
@@ -301,11 +302,14 @@ class TranscriptReviewService:
                 },
             )
             actions.append("change_speaker")
+        old_text = passage.text
         if data.text is not None:
             passage.text = data.text
         passage.speaker_id = new_speaker
         if actions:
             await self._flush(session)
+            if "edit_text" in actions:
+                await passage_hooks.on_edit(session, passage.id, old_text, passage.text)
             await self._finish(session, write, actor, actions[-1], [passage.id])
         return await self._out(session, write, actor, [number])
 
