@@ -454,3 +454,100 @@ async def test_without_valkey_every_event_is_written_and_nothing_fails(
     assert await _sweep_apart(db_engine) == 0
     admission = audit_throttle.Admission(key=key, row=_event(key), mark="m", taken=audit_throttle.Taken(2))
     await audit_throttle.restore(admission)  # logged, not raised
+
+
+# ---------------------------------------------------------------------------
+# Policies with a window of their own, uncounted policies (meeting_media_played)
+# ---------------------------------------------------------------------------
+
+UNCOUNTED = audit_throttle.Policy(window=3600, count=False)
+UNCOUNTED_CLOSED = audit_throttle.Policy(window=3600, count=False, fail_open=False)
+
+
+async def test_an_uncounted_key_leaves_nothing_for_the_sweep(db_engine: AsyncEngine) -> None:
+    key = _key()
+    redis = await get_redis()
+    assert await audit_throttle.admit(key, _event(key, "198.51.100.1"), policy=UNCOUNTED) is not None
+    for _ in range(5):
+        assert await audit_throttle.admit(key, _event(key, "198.51.100.2"), policy=UNCOUNTED) is None
+    # The window lasts the policy's hour; no count, addresses, template or due entry wait.
+    assert 3590 <= await redis.ttl(f"{KEY_PREFIX}{key}") <= 3600
+    for suffix in (COUNT_SUFFIX, ADDRESSES_SUFFIX, ROW_SUFFIX):
+        assert not await redis.exists(f"{KEY_PREFIX}{key}{suffix}")
+    assert await redis.zscore(DUE_KEY, key) is None
+    await _close_window(key)
+    assert await _sweep_apart(db_engine) == 0
+    # The next window's row carries no count.
+    admission = await audit_throttle.admit(key, _event(key, "198.51.100.3"), policy=UNCOUNTED)
+    assert admission is not None and "suppressed" not in admission.row["details"]
+
+
+async def test_an_uncounted_row_that_cannot_be_stored_only_reopens_its_window(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = _key()
+    redis = await get_redis()
+
+    async def database_down(_session: Any, _row: dict) -> None:
+        raise ConnectionError("database down")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(audit_throttle, "_write_apart", database_down)
+        await audit_throttle.write(db_session, key, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED, **_fields(key))
+    assert not await redis.exists(f"{KEY_PREFIX}{key}")
+    assert not await redis.exists(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}")
+    await audit_throttle.write(db_session, key, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED, **_fields(key))
+    rows = await _rows(db_session, key)
+    assert len(rows) == 1 and "suppressed" not in rows[0].details
+
+
+async def test_a_policy_that_does_not_fail_open_leaves_events_out_without_valkey(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = _key()
+
+    async def valkey_down() -> None:
+        raise ConnectionError("Valkey is down")
+
+    monkeypatch.setattr(audit_throttle, "get_redis", valkey_down)
+    assert await audit_throttle.admit(key, _event(key), policy=UNCOUNTED_CLOSED) is None
+    for _ in range(3):
+        await audit_throttle.write(
+            db_session, key, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED_CLOSED, **_fields(key)
+        )
+    assert await _rows(db_session, key) == []
+    # The same key with a policy that fails open is written, every time.
+    for _ in range(2):
+        await audit_throttle.write(db_session, key, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED, **_fields(key))
+    assert len(await _rows(db_session, key)) == 2
+
+
+async def test_a_counted_policy_with_its_own_window_counts_into_the_next_row(db_session: AsyncSession) -> None:
+    policy = audit_throttle.Policy(window=300, count_ttl=600)
+    key = _key()
+    redis = await get_redis()
+    assert await audit_throttle.admit(key, _event(key, "198.51.100.1"), policy=policy) is not None
+    assert 290 <= await redis.ttl(f"{KEY_PREFIX}{key}") <= 300
+    for _ in range(3):
+        assert await audit_throttle.admit(key, _event(key, "198.51.100.2"), policy=policy) is None
+    assert await redis.get(f"{KEY_PREFIX}{key}{COUNT_SUFFIX}") == "3"
+    await _close_window(key)
+    admission = await audit_throttle.admit(key, _event(key, "198.51.100.3"), policy=policy)
+    assert admission is not None
+    assert _counted(admission.row["details"])["suppressed"] == 3
+    await audit_throttle.ack(admission.mark or "")
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"window": 0}, "window"),
+        ({"window": 3600, "count_ttl": 1800}, "count_ttl must be at least the window"),
+        ({"fail_open": False}, "fail_open=False is for uncounted events"),
+    ],
+)
+async def test_a_policy_refuses_settings_that_would_lose_or_flood_rows(fields: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        audit_throttle.Policy(**fields)
+    # An uncounted window longer than its count TTL is fine: nothing is counted.
+    audit_throttle.Policy(window=3600, count_ttl=60, count=False)

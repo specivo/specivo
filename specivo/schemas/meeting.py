@@ -301,7 +301,13 @@ class MediaWarningOut(BaseModel):
 
 
 class MeetingMediaOut(BaseModel):
-    """A meeting's audio or video file; played from ``url`` (the attachment download, with HTTP range requests).
+    """A meeting's audio or video file; played from ``url``, downloaded from ``download_url``.
+
+    Both are the meeting's own routes (``.../meetings/{n}/media/stream/``,
+    inline with HTTP range requests, and ``.../media/download/``), for
+    everyone who may open the meeting; the generic attachment routes never
+    serve a recording. Playing and downloading are audited
+    (``meeting_media_played``, ``meeting_media_downloaded``).
 
     Its technical metadata is read with ffprobe after each upload, in the
     background: ``probe_status`` is ``pending`` until then, ``unavailable``
@@ -310,7 +316,8 @@ class MeetingMediaOut(BaseModel):
     """
 
     attachment_id: int
-    url: str
+    url: str = Field(description="Where it is played: ``.../meetings/{n}/media/stream/``, with range requests")
+    download_url: str = Field(description="Where it is downloaded: ``.../meetings/{n}/media/download/``")
     filename: str
     content_type: str
     filesize: int

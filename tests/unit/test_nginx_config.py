@@ -84,3 +84,28 @@ def test_only_the_meeting_media_route_lifts_the_body_limit():
     assert route.match("/api/v1/projects/ACME/meetings/12/media/")
     assert not route.match("/api/v1/projects/ACME/meetings/12/transcript/")
     assert not route.match("/api/v1/attachments/")
+
+
+def test_recordings_are_served_through_an_unbuffered_location_that_passes_range():
+    """``.../media/stream/`` and ``.../media/download/``: Range reaches the app, nothing is buffered or cached."""
+    body = _regex_location("^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/(stream|download)/$")
+    directives = {" ".join(line.split()) for line in body.splitlines() if line.strip().endswith(";")}
+    assert {
+        "proxy_pass $upstream;",
+        "proxy_set_header Range $http_range;",
+        "proxy_set_header If-Range $http_if_range;",
+        "proxy_buffering off;",
+        "proxy_cache off;",
+        "proxy_http_version 1.1;",
+        "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+        "limit_conn specivo_media 20;",
+        "limit_conn_status 429;",
+    } <= directives
+    # The app's own Cache-Control (private, no-store) is the only one: no second header from nginx.
+    assert not any(d.startswith(("add_header", "expires")) for d in directives)
+    assert "limit_conn_zone $binary_remote_addr zone=specivo_media:10m;" in _CONF.read_text()
+    route = re.compile(r"^/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/(stream|download)/$")
+    assert route.match("/api/v1/projects/ACME/meetings/12/media/stream/")
+    assert route.match("/api/v1/projects/ACME/meetings/12/media/download/")
+    assert not route.match("/api/v1/projects/ACME/meetings/12/media/")
+    assert not route.match("/api/v1/projects/ACME/meetings/12/media/original/")

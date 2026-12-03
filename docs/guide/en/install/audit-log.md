@@ -320,6 +320,40 @@ Usage people log for themselves through the web or the REST API is not recorded 
 always see their own entries. Over MCP, like every agent tool call, it is (`ai_usage_logged`). Comments
 are free text and never copied into the log, and no prompt, code or file name is ever stored with
 AI usage.
+
+### Meeting recordings
+
+| Event | Who acted | Details |
+|---|---|---|
+| `meeting_media_uploaded`, `meeting_media_deleted` | the person or agent who uploaded or deleted the recording | `number` (the meeting's), for an upload `replaced`, the type and size; an agent's row adds `on_behalf_of` |
+| `meeting_media_expired` | none (the daily retention job) | `number`, `retention_days` |
+| `meeting_media_rejected` | none (the probe found the upload unreadable and deleted it) | `number`, `attachment_id`, `reason`, `main_side` |
+| `meeting_media_played` | whoever played the recording | `number`, `attachment_id`, `api_key_id` (none for a browser session); an agent's row adds `on_behalf_of` |
+| `meeting_media_downloaded` | whoever downloaded the recording | the same |
+
+Rows name the project and the meeting, never the file name.
+
+A player fetches a recording in many small range requests, so `meeting_media_played` is written
+**once per account, API key, recording, client address and hour** (UTC): the first request of the
+hour writes the row and the others write nothing; they are not counted. Playing from a second
+address in the same hour writes a second row (the addresses of one IPv6 /64 count as one). A
+person's browser session and their API key count apart.
+
+`meeting_media_downloaded` is written **once per download**: for the request that reads the file
+from its first byte (no `Range` header, or a range that starts at 0). The further range requests
+of a split or resumed download write nothing. `HEAD` requests write neither event.
+
+A row is written for the request, before the answer is known: a range outside the file (`416`)
+still writes one. A request refused because the caller may not open the meeting, or the meeting
+has no recording, writes neither. An agent refused only because the person it works for may not
+open the meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
+
+While the cache server (Valkey) is unreachable, Specivo cannot tell repeated playback requests
+apart. It then writes `meeting_media_played` for every request that starts a playback (from the
+first byte), and nothing for the other range requests (seeks, later parts of the file), so an
+outage gives about one row per playback instead of one per request. Downloads are written as
+always.
+
 ### Agent sessions and Hermes receivers
 
 | Event | Who acted | Details |

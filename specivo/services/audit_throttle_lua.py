@@ -122,7 +122,7 @@ end
 # ARGV: [1] window mark, [2] window seconds, [3] count TTL, [4] address cap, [5] row template,
 #       [6] the event's address for the key or '', [7] the key (its member in the due index), [8] due index TTL,
 #       [9] due index cap (0: none), [10] event type, [11] the event's address or '', [12] claim TTL,
-#       [13] claims cap, [14] how long a claim record is kept.
+#       [13] claims cap, [14] how long a claim record is kept, [15] '1' to count the events left out, '0' not to.
 # Written: {count, address set, latest address, first, last, now, claimed} of the events left out since
 # the key's last row, all taken (into the claim when the count is not 0). Left out: nil.
 # The row template is kept only while a count waits in the due index, so a key without one costs its
@@ -143,6 +143,7 @@ if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
   end
   return {n, members, latest, first, last, t, claimed}
 end
+if ARGV[15] == '0' then return false end
 local ttl, cap = tonumber(ARGV[3]), tonumber(ARGV[4])
 if not due_add(KEYS[6], ARGV[7], window_end(KEYS[1]), tonumber(ARGV[9]), ARGV[8]) then
   overflow({KEYS[7], KEYS[8], KEYS[9], KEYS[10]}, ARGV[10], 1, ttl, cap, {}, ARGV[11], t, t)

@@ -48,6 +48,21 @@ the wait leaves an event out and the row is written anyway. Only when the
 claims index is full (:data:`MAX_CLAIMS`, logged) is a count taken without
 a claim, and a late answer can then lose it, as before claims existed.
 
+A policy can also set its own window (``window``, seconds) and stop counting
+(``count=False``): the events left out after a key's row are then dropped,
+not counted, and nothing of the key waits for the sweep. For events whose
+repeats say nothing, such as the range requests of one playback
+(``meeting_media_played``: one row per caller, recording, address and hour).
+
+When Valkey cannot be asked, a policy says what happens to the event
+(``fail_open``): written (the default, for every event whose rows must not
+be lost), or left out (``fail_open=False``). Uncounted read events need the
+latter: their repeats are not bounded by anything but the throttle, so with
+Valkey down a player's every range request would become a row. Their
+callers decide per event which one is worth a row without the throttle
+(``meeting_media_files``: the request that starts a playback is written,
+a seek is not).
+
 A caller's :class:`Policy` says what belongs to its keys. By default the
 address is not part of the key (forwarded headers can influence it, and the
 key must not grow with them), so the addresses are counted apart. Keys built
@@ -217,8 +232,24 @@ class Policy:
     #: Whether a row that cannot be stored reopens its window (so the next event writes at once). Not for
     #: keys anyone can repeat: while the database fails, each repeat would wait for it again.
     reopen: bool = True
+    #: At most one row per key in this many seconds.
+    window: int = WINDOW_SECONDS
+    #: Whether the events left out are counted (and written later, by the key's next row or the sweep). Off
+    #: for events whose repeats say nothing, such as the range requests of one playback: the key's one row
+    #: per window is all that is written, and nothing waits for the sweep.
+    count: bool = True
+    #: Whether an event is written when Valkey cannot be asked (or does not answer in time). Off only for
+    #: uncounted events whose repeats are unbounded without the throttle; such an event is then left out.
+    fail_open: bool = True
 
     def __post_init__(self) -> None:
+        if self.window <= 0:
+            raise ValueError("window must be at least one second")
+        if self.count and self.window > self.count_ttl:
+            # A count would expire before the window that holds it back closes, and be lost.
+            raise ValueError("count_ttl must be at least the window when the left-out events are counted")
+        if not self.fail_open and self.count:
+            raise ValueError("fail_open=False is for uncounted events only (count=False)")
         if self.due_key not in DUE_INDEXES:
             raise ValueError(f"Unknown due index {self.due_key!r}")
         if not 0 < self.count_ttl <= DUE_INDEXES[self.due_key]:
@@ -338,7 +369,8 @@ async def admit(
     *event* is the full row (``event_type``, columns, ``details``, request
     columns). Atomic in Valkey, so concurrent requests write one row per
     window between them. When Valkey cannot be asked or does not answer
-    within *wait* seconds the event is admitted as it is. A script that ran
+    within *wait* seconds the event is admitted as it is (left out, logged,
+    when the policy does not fail open). A script that ran
     all the same, after the wait was given up, took its count into a claim
     that nothing drops, so the sweep gives it back later.
     """
@@ -354,7 +386,7 @@ async def admit(
             claim_key(mark),
             CLAIMS_KEY,
             mark,
-            WINDOW_SECONDS,
+            policy.window,
             policy.count_ttl,
             MAX_ADDRESSES,
             _template(event, policy),
@@ -365,9 +397,13 @@ async def admit(
             event_type,
             _address(event),
             *claim_args(),
+            "1" if policy.count else "0",
         )
         result = await asyncio.wait_for(answer, wait)
     except Exception:
+        if not policy.fail_open:
+            logger.warning("Audit throttle unavailable; leaving out a %s event", event_type, exc_info=True)
+            return None
         logger.debug("Audit throttle unavailable; writing the row", exc_info=True)
         return Admission(key=key, row=event, policy=policy)
     if result is None:
@@ -447,6 +483,9 @@ async def restore(admission: Admission) -> None:
     own = _address(admission.row, policy)
     template = _template(admission.row, policy)
     mark = admission.mark if policy.reopen else ""
+    if not policy.count:  # nothing was counted or claimed: only the window is reopened
+        await give_back(admission.key, mark, Taken(), template, policy)
+        return
     claim = admission.mark if admission.claimed else ""
     given = await give_back(admission.key, mark, admission.taken.plus(own, admission.at), template, policy, claim=claim)
     if given == 0:  # the sweep gave the claim back already (its TTL passed): only the lost event is left

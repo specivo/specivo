@@ -428,6 +428,10 @@ class AttachmentService:
 
         return AttachmentUpload(attachment=attachment, journal=history)
 
+    def stored_path(self, attachment: Attachment) -> Path:
+        """Where *attachment*'s file is on disk (it may be gone; callers check)."""
+        return self._file_path(attachment.disk_filename)
+
     async def download(self, attachment_id: int, session: AsyncSession) -> tuple[Path, str]:
         """Return ``(file_path, content_type)`` for streaming response.
 
@@ -756,10 +760,11 @@ class AttachmentService:
         - ``WikiPage``: the page's project has the wiki module on and *user*
           holds ``view_wiki`` there (``check_module_permission``; the module
           binds admins too).
-        - ``Meeting`` (a meeting's media file): *user* may open the meeting
-          (``meeting_visibility``: the module, ``view_meetings``, a
-          restricted meeting's participants, the key's limit and, for an
-          agent, its person too; binds admins as well).
+        - ``Meeting`` (a meeting's recording): never, administrators
+          included. A recording is served only by the meeting's own routes
+          (``.../meetings/{n}/media/stream/`` and ``.../download/``), which
+          check the meeting and write its audit rows. Without this rule a
+          global administrator would pass below.
 
         Admins may open everything else, the anonymous user nothing. A missing
         container or an unknown type answers False. With a project-limited API
@@ -913,16 +918,18 @@ class AttachmentService:
         Raises ``NotFoundError`` — the same error as for a missing id — when
         the attachment does not exist or its container is hidden from *user*,
         so ids of hidden files cannot be probed.
+
+        A meeting's recording is never one: every generic route built on this
+        (metadata, download, thumbnail, change, delete) answers 404 for it, to
+        administrators too, exactly as for a missing id, so none of them
+        serves a recording around the meeting's own routes and their audit,
+        or tells that one exists.
         """
         attachment = await self.get_by_id(session, attachment_id)
-        if not await self.can_view_container(session, user, attachment.container_type, attachment.container_id):
+        if attachment.container_type == MEETING_CONTAINER or not await self.can_view_container(
+            session, user, attachment.container_type, attachment.container_id
+        ):
             raise NotFoundError(f"Attachment {attachment_id} not found")
-        if attachment.container_type == MEETING_CONTAINER:
-            # Only the meeting's current recording is served; any other file of the meeting is nobody's.
-            from specivo.services.meeting_media_access import attachment_media_file
-
-            if await attachment_media_file(session, user, attachment) is None:
-                raise NotFoundError(f"Attachment {attachment_id} not found")
         return attachment
 
     async def update_description(
@@ -1116,17 +1123,16 @@ async def _can_view_wiki_page_files(session: AsyncSession, user: User, page_id: 
     return await check_module_permission(session, user, project_id, Permission.VIEW_WIKI)
 
 
-async def _can_view_meeting_media(session: AsyncSession, user: User, meeting_id: int) -> bool:
-    """*user* may open the meeting (``meeting_visibility``; binds admins too)."""
-    from specivo.services.meeting_visibility import visible_ids
-
-    return bool(await visible_ids(session, user, [meeting_id]))
+async def _meeting_media_never(session: AsyncSession, user: User, meeting_id: int) -> bool:
+    """A meeting's recording is never opened through the generic attachment routes (see ``can_view_container``)."""
+    del session, user, meeting_id
+    return False
 
 
 #: Containers whose files follow a rule of their own, which binds administrators as well.
 _OWN_VIEW_RULES: dict[str, Callable[[AsyncSession, User, int], Awaitable[bool]]] = {
     "WikiPage": _can_view_wiki_page_files,
-    MEETING_CONTAINER: _can_view_meeting_media,
+    MEETING_CONTAINER: _meeting_media_never,
 }
 
 

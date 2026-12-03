@@ -2,8 +2,10 @@
 
 Runs with the attachments directory in a temporary directory, so every test
 asserts what is on disk after the request: a refused upload leaves nothing.
-Visibility is checked on the generic attachment routes too (metadata,
-download, the project's attachment map and search), as non-admin users.
+Recordings are served by the meeting's own routes (``.../media/stream/``,
+``.../media/download/``; test_meeting_media_routes); the generic attachment
+routes (metadata, download, thumbnail, change, delete, the project's
+attachment map and search) refuse them to everyone.
 """
 
 from __future__ import annotations
@@ -117,7 +119,7 @@ async def test_upload_attaches_and_plays_with_ranges(client: AsyncClient, world:
 
     got = await call(client, world, "member", "GET", f"{world.base}{number}/")
     url = got.json()["media"]["url"]
-    assert url == f"/api/v1/attachments/{media['attachment_id']}/download/"
+    assert url == f"{world.base}{number}/media/stream/"
 
     whole = await call(client, world, "member", "GET", url)
     assert whole.status_code == 200 and whole.content == content
@@ -348,7 +350,10 @@ async def test_a_reader_who_may_not_open_the_meeting_gets_404_everywhere(
     resp = await _upload(client, world, "author", number, samples.mp3(), filename="board-secret.mp3")
     assert resp.status_code == 201, resp.text
     attachment_id = resp.json()["media"]["attachment_id"]
+    stream = f"{world.base}{number}/media/stream/"
     paths = (
+        stream,
+        f"{world.base}{number}/media/download/",
         f"/api/v1/attachments/{attachment_id}/download/",
         f"/api/v1/attachments/{attachment_id}/",
         f"/api/v1/attachments/{attachment_id}/thumbnail/",
@@ -361,7 +366,7 @@ async def test_a_reader_who_may_not_open_the_meeting_gets_404_everywhere(
         meeting = await call(client, world, who, "GET", f"{world.base}{number}/")
         assert meeting.status_code in (401, 404), who
     for who in ("author", "participant", "admin"):
-        got = await _as(client, world, who, "GET", paths[0], headers={"Range": "bytes=0-9"})
+        got = await _as(client, world, who, "GET", stream, headers={"Range": "bytes=0-9"})
         assert got.status_code == 206, who
 
     # The module switched off hides it from administrators too.
@@ -371,7 +376,7 @@ async def test_a_reader_who_may_not_open_the_meeting_gets_404_everywhere(
     await db_session.delete(module)
     await db_session.commit()
     clear_role_cache(db_session)
-    assert (await call(client, world, "admin", "GET", paths[0])).status_code == 404
+    assert (await call(client, world, "admin", "GET", stream)).status_code == 404
 
 
 async def test_media_is_never_in_attachment_lists_or_search(
@@ -408,11 +413,11 @@ async def test_media_cannot_be_changed_through_the_generic_attachment_routes(
     attachment_id = resp.json()["media"]["attachment_id"]
     for who in ("author", "manager", "admin"):
         deleted = await call(client, world, who, "DELETE", f"/api/v1/attachments/{attachment_id}/")
-        assert deleted.status_code == 403, who
+        assert deleted.status_code == 404, who
         patched = await call(
             client, world, who, "PATCH", f"/api/v1/attachments/{attachment_id}/", json={"description": "x"}
         )
-        assert patched.status_code == 403, who
+        assert patched.status_code == 404, who
     direct = await call(
         client,
         world,
@@ -513,7 +518,8 @@ async def test_a_second_upload_replaces_the_first(
     assert second.json()["media"]["attachment_id"] != first_id
     assert [p.read_bytes() for p in _files(upload_dir)] == [second_content]
     assert await db_session.get(Attachment, first_id) is None
-    assert (await call(client, world, "author", "GET", f"/api/v1/attachments/{first_id}/download/")).status_code == 404
+    played = await call(client, world, "author", "GET", f"{world.base}{number}/media/stream/")
+    assert played.status_code == 200 and played.content == second_content
     rows = await _audit_rows(db_session, "meeting_media_uploaded", project_id=world.project.id)
     assert [row.details["replaced"] for row in rows] == [False, True]
 
@@ -536,8 +542,9 @@ async def test_delete_removes_the_file_and_keeps_the_transcript(
     assert body["media_deleted_by"]["id"] == world.user("author").id
     assert _files(upload_dir) == []
     assert await db_session.get(Attachment, attachment_id) is None
-    gone = await call(client, world, "author", "GET", f"/api/v1/attachments/{attachment_id}/download/")
-    assert gone.status_code == 404
+    for path in ("stream", "download"):
+        gone = await call(client, world, "author", "GET", f"{world.base}{number}/media/{path}/")
+        assert gone.status_code == 404
 
     passages = (
         await db_session.execute(

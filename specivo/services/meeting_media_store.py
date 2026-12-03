@@ -7,11 +7,11 @@ retention), so neither imports the other.
 The file is an ``attachments`` row with ``container_type = 'Meeting'`` and
 ``container_id`` the meeting's id, referenced by
 ``meetings.media_attachment_id``. Storage, hashing and the removal of the file
-after the commit are the attachment service's; the generic download route
-serves it with range requests and the meeting's visibility
-(``AttachmentService.can_view_container``). It is never in a project's
-attachment lists or the search index (both take issue, comment and wiki page
-files only).
+after the commit are the attachment service's. It is served only by the
+meeting's own routes (:func:`stream_url`, :func:`download_url`; see
+``meeting_media_files``), never by the generic attachment routes, and is
+never in a project's attachment lists or the search index (both take issue,
+comment and wiki page files only).
 
 Technical metadata read from the file (duration, codecs; ffprobe, in a task
 queued from ``meeting_media_service.media_stored``, see ``meeting_media_probe``)
@@ -33,6 +33,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.app_url import prefixed
 from specivo.core.constants import (
     MEETING_MEDIA_RETENTION_MAX_DAYS,
     MEETING_MEDIA_RETENTION_SETTING,
@@ -66,7 +67,17 @@ def retention_days(settings: dict[str, Any] | None) -> int:
     return min(raw, MEETING_MEDIA_RETENTION_MAX_DAYS)
 
 
-async def media_out(session: AsyncSession, meetings: Iterable[Meeting]) -> dict[int, MeetingMediaOut]:
+def stream_url(project_key: str, number: int) -> str:
+    """Where a meeting's recording is played from (``GET``, range requests), under the instance's URL prefix."""
+    return prefixed(f"/api/v1/projects/{project_key}/meetings/{number}/media/stream/")
+
+
+def download_url(project_key: str, number: int) -> str:
+    """Where a meeting's recording is downloaded from (``GET``, as an attachment), under the URL prefix."""
+    return prefixed(f"/api/v1/projects/{project_key}/meetings/{number}/media/download/")
+
+
+async def media_out(session: AsyncSession, project_key: str, meetings: Iterable[Meeting]) -> dict[int, MeetingMediaOut]:
     """The media file of each of *meetings* that has one, with its metadata and checks, by meeting id; two queries."""
     holding = {m.media_attachment_id: m for m in meetings if m.media_attachment_id is not None}
     if not holding:
@@ -83,7 +94,8 @@ async def media_out(session: AsyncSession, meetings: Iterable[Meeting]) -> dict[
         checks = media_checks(meeting, ends.get(meeting.id))
         out[meeting.id] = MeetingMediaOut(
             attachment_id=row.id,
-            url=AttachmentService.download_url(row.id),
+            url=stream_url(project_key, meeting.number),
+            download_url=download_url(project_key, meeting.number),
             filename=row.filename,
             content_type=row.content_type or "application/octet-stream",
             filesize=row.filesize,

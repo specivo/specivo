@@ -127,6 +127,11 @@ class AuditEvent(StrEnum):
     MEETING_MEDIA_DELETED = "meeting_media_deleted"
     MEETING_MEDIA_EXPIRED = "meeting_media_expired"
     MEETING_MEDIA_REJECTED = "meeting_media_rejected"
+    # A meeting's recording was played (once per caller, recording, address and hour; throttled) or
+    # downloaded (once per download: the request that reads from the first byte). ``number``,
+    # ``attachment_id``, ``api_key_id`` and ``on_behalf_of`` / ``autonomous``; never the file name.
+    MEETING_MEDIA_PLAYED = "meeting_media_played"
+    MEETING_MEDIA_DOWNLOADED = "meeting_media_downloaded"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -601,6 +606,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_MEDIA_DELETED,
             AuditEvent.MEETING_MEDIA_EXPIRED,
             AuditEvent.MEETING_MEDIA_REJECTED,
+            AuditEvent.MEETING_MEDIA_PLAYED,
+            AuditEvent.MEETING_MEDIA_DOWNLOADED,
             AuditEvent.TAG_CREATED,
             AuditEvent.TAG_UPDATED,
             AuditEvent.TAG_DELETED,

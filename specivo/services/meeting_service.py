@@ -158,21 +158,23 @@ class MeetingService:
     # ------------------------------------------------------------------
 
     async def get_for_reader(
-        self, session: AsyncSession, project: Project, number: int, reader: User, *, write: Permission | None = None
+        self, session: AsyncSession, project: Project, number: int, reader: User, *, audit_as: Permission | None = None
     ) -> Meeting:
         """Meeting *number* of *project* if *reader* may open it; else 404, the same for a missing one.
 
-        *write* is the permission of the write the meeting is read for: a 404
-        that only the person an agent acts for caused is then audited
-        (``meeting_access.audit_hidden_write``); the answer stays 404.
+        *audit_as* is the permission the meeting is read for, when a refusal
+        is audited: a write's, or ``view_meetings`` for a read that is audited
+        itself (a recording served). A 404 that only the person an agent acts
+        for caused is then audited (``meeting_access.audit_hidden_write``);
+        the answer stays 404.
         """
         clause = await visible_meetings_clause(session, reader)
         meeting = await session.scalar(
             select(Meeting).where(Meeting.project_id == project.id, Meeting.number == number, clause)
         )
         if meeting is None:
-            if write is not None:
-                await audit_hidden_write(session, reader, write, project.id, number)
+            if audit_as is not None:
+                await audit_hidden_write(session, reader, audit_as, project.id, number)
             raise meeting_not_found()
         return meeting
 
@@ -231,7 +233,7 @@ class MeetingService:
         participants, people = await meeting_participants.participants_out(
             session, reader, [m.id for m in meetings], authors
         )
-        media = await media_out(session, meetings)
+        media = await media_out(session, project.key, meetings)
         return [
             MeetingOut(
                 id=m.id,
