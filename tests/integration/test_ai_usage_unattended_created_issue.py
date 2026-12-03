@@ -502,7 +502,6 @@ async def test_a_subagent_record_counts_the_issue_its_parent_created(
 async def test_an_attended_record_without_cron_reads_one_audit_query_and_stops(
     db_session: AsyncSession, w: World
 ) -> None:
-
     row = await window(db_session, w)
     await created(db_session, row, w.issues[2])
     with recorded_statements(db_session) as statements:

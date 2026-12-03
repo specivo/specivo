@@ -320,7 +320,6 @@ class TestHistoryEntries:
 
 class TestQueryCost:
     async def _complete_counting(self, db: AsyncSession, w: World, name: str, issues: int) -> list[str]:
-
         sprint = await _sprints.create(db, w.project, SprintCreate(name=name))
         for _ in range(issues):
             await _issue(db, w, sprint_id=sprint.id)

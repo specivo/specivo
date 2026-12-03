@@ -7,9 +7,9 @@ and yields the list of statements run inside the ``with`` block::
         await service.do_work(db_session)
     assert len(statements) == 3
 
-By default the savepoint statements are left out. The test harness wraps work in savepoints
-(``commit()`` becomes a savepoint release and restart, a request can open one), a server does
-not, so counting them would make a test depend on how it is run. Pass ``savepoints=True`` for
+By default the savepoint statements are left out, whether the test harness or the code under
+test opened them (``commit()`` becomes a savepoint release and restart in the harness, a request
+can open one), so a count does not depend on how the test is run. Pass ``savepoints=True`` for
 the rare check that wants every statement the driver saw.
 """
 
@@ -28,7 +28,7 @@ SAVEPOINT_PREFIXES = ("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")
 
 def is_savepoint_statement(statement: str) -> bool:
     """True for the statements that open, release or roll back a savepoint."""
-    return statement.lstrip().upper().startswith(SAVEPOINT_PREFIXES)
+    return statement.lstrip()[:21].upper().startswith(SAVEPOINT_PREFIXES)
 
 
 def _sync_engine(source: AsyncSession | AsyncEngine | AsyncConnection | Engine) -> Engine:

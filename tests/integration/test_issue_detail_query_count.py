@@ -269,10 +269,8 @@ async def _counted_get(
     start = time.perf_counter()
     # The recorder leaves out the savepoints the test harness wraps each request in; a server has none.
     with recorded_statements(db) as statements:
-        try:
-            resp = await client.get(url, cookies=cookies, headers=headers)
-        finally:
-            elapsed = (time.perf_counter() - start) * 1000
+        resp = await client.get(url, cookies=cookies, headers=headers)
+    elapsed = (time.perf_counter() - start) * 1000
     return Counted(resp.status_code, resp.text, statements, elapsed)
 
 

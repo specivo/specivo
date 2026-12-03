@@ -630,7 +630,7 @@ async def test_a_dry_run_writes_nothing_and_counts(db_session: AsyncSession, wor
     with recorded_statements(db_session) as statements:
         counts = await backfill(_factory(db_session))
 
-    control = ("SELECT", "WITH", "SET TRANSACTION", "SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")
+    control = ("SELECT", "WITH", "SET TRANSACTION")
     assert [s for s in statements if not s.lstrip().upper().startswith(control)] == []
     assert _writes(statements) == []
     assert await _snapshot(db_session) == before

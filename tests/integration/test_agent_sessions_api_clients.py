@@ -283,7 +283,6 @@ async def test_an_api_client_window_has_no_detail_page(client: AsyncClient, db_s
 async def test_the_list_query_count_does_not_grow_with_api_client_windows(
     client: AsyncClient, db_session: AsyncSession, w: World
 ) -> None:
-
     from specivo.services.agent_work_session_reads import list_for_project
 
     await _api_and_agent_windows(client, db_session, w)

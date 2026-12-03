@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.testing.sql_recorder import SAVEPOINT_PREFIXES, is_savepoint_statement, recorded_statements
+from specivo.testing.sql_recorder import is_savepoint_statement, recorded_statements
 
 pytestmark = pytest.mark.integration
 
@@ -43,11 +43,16 @@ async def test_savepoints_are_kept_when_asked_for(db_session: AsyncSession) -> N
 
 async def test_it_accepts_an_async_connection_and_a_sync_engine(db_session: AsyncSession) -> None:
     connection = await db_session.connection()
+    async_engine = db_session.bind.engine  # type: ignore[union-attr]
     engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-    with recorded_statements(connection) as via_connection, recorded_statements(engine) as via_engine:
+    with (
+        recorded_statements(connection) as via_connection,
+        recorded_statements(async_engine) as via_async_engine,
+        recorded_statements(engine) as via_engine,
+    ):
         await db_session.execute(text("SELECT 1 AS shared"))
 
-    assert via_connection == via_engine == ["SELECT 1 AS shared"]
+    assert via_connection == via_async_engine == via_engine == ["SELECT 1 AS shared"]
 
 
 async def test_the_listener_is_removed_when_the_block_raises(db_session: AsyncSession) -> None:
@@ -78,4 +83,3 @@ def test_it_refuses_a_source_it_cannot_resolve() -> None:
 )
 def test_the_savepoint_filter_matches_only_savepoint_statements(statement: str, expected: bool) -> None:
     assert is_savepoint_statement(statement) is expected
-    assert len(SAVEPOINT_PREFIXES) == 3

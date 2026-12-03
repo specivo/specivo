@@ -235,7 +235,6 @@ async def test_a_reader_with_own_ai_usage_visibility_sees_no_cost_of_another_acc
 
 
 async def test_the_breakdowns_cost_one_query_whatever_the_page(db_session: AsyncSession, tw: TreeWorld) -> None:
-
     for n in range(3):
         await client_session(
             db_session,

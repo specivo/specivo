@@ -971,7 +971,6 @@ async def test_on_behalf_the_totals_are_the_target_users(client: AsyncClient, w:
 
 
 async def test_the_totals_are_read_once_per_batch(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
-
     await push_usage(client, w, "bot", usage("u-main", tokens={"input": 100000}))
     records = [thread_record(f"q-{n}", thread=f"thr{n:04d}", models=[model(input=10)]) for n in range(40)]
     records.append(activity("q-plain"))
