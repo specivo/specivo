@@ -72,6 +72,11 @@ async def _text(db: AsyncSession, meeting: Meeting, number: int) -> str:
 
 
 async def _redact(db: AsyncSession, meeting: Meeting, number: int, actor: User, **body: Any) -> None:
+    if "start" in body:
+        lock = await db.scalar(
+            select(Passage.lock_version).where(Passage.meeting_id == meeting.id, Passage.number == number)
+        )
+        body.setdefault("lock_version", lock)
     with acting_principal.signed_in(actor.id):
         await _review.redact(db, meeting, number, PassageRedactIn(**body), actor)
 
@@ -232,3 +237,58 @@ async def test_redact_without_a_signed_in_person_is_refused(
         await _review.redact(db_session, meeting, 2, PassageRedactIn(), admin)
     assert err.value.code == "api_key_not_allowed" and err.value.status_code == 403
     assert SECRET in await _text(db_session, meeting, 2)
+
+
+async def test_a_repeat_writes_nothing(db_session: AsyncSession, world: tuple[Project, User, Meeting]) -> None:
+    _project, admin, meeting = world
+    await _redact(db_session, meeting, 2, admin)
+    await _redact(db_session, meeting, 2, admin)
+    count = len((await db_session.execute(select(PassageRedaction))).scalars().all())
+    assert count == 1
+    actions = (
+        (await db_session.execute(select(PassageRevision.action).where(PassageRevision.meeting_id == meeting.id)))
+        .scalars()
+        .all()
+    )
+    assert list(actions).count("redact") == 1
+
+
+async def test_the_lineage_reaches_through_several_splits_and_merges(
+    db_session: AsyncSession, world: tuple[Project, User, Meeting]
+) -> None:
+    _project, admin, meeting = world
+    lock = int(
+        await db_session.scalar(
+            select(Passage.lock_version).where(Passage.number == 1, Passage.meeting_id == meeting.id)
+        )
+        or 0
+    )
+    await _review.edit(db_session, meeting, 1, PassageEditIn(lock_version=lock, text=f"Morning, {SECRET}."), admin)
+    # 1 is merged with 2; the result is split (making 5); 5 is merged with 3, and 5 is redacted.
+    await _review.merge(db_session, meeting, 1, PassageMergeIn(force=True), admin)
+    await _review.split(db_session, meeting, 1, PassageSplitIn(at=len(f"Morning, {SECRET}.")), admin)
+    await _review.merge(db_session, meeting, 5, PassageMergeIn(force=True), admin)
+    await _redact(db_session, meeting, 5, admin)
+    edit = await db_session.scalar(
+        select(PassageRevision).where(PassageRevision.meeting_id == meeting.id, PassageRevision.action == "edit_text")
+    )
+    assert edit is not None and edit.old_text == edit.new_text == "[redacted]"
+
+
+async def test_a_span_that_would_grow_the_passage_past_the_limit_is_refused(
+    db_session: AsyncSession, world: tuple[Project, User, Meeting]
+) -> None:
+    from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS
+
+    _project, admin, meeting = world
+    lock = int(
+        await db_session.scalar(
+            select(Passage.lock_version).where(Passage.number == 4, Passage.meeting_id == meeting.id)
+        )
+        or 0
+    )
+    long_text = "a" * TRANSCRIPT_MAX_PASSAGE_CHARS
+    await _review.edit(db_session, meeting, 4, PassageEditIn(lock_version=lock, text=long_text), admin)
+    with pytest.raises(AppError) as err:
+        await _redact(db_session, meeting, 4, admin, start=0, end=2)
+    assert err.value.code == "passage_too_long"

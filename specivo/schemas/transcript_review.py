@@ -85,7 +85,9 @@ class PassageRedactIn(BaseModel):
 
     start: int | None = Field(default=None, ge=0, le=TRANSCRIPT_MAX_PASSAGE_CHARS)
     end: int | None = Field(default=None, gt=0, le=TRANSCRIPT_MAX_PASSAGE_CHARS)
-    lock_version: int | None = Field(default=None, description="When given, 409 if the passage changed since")
+    lock_version: int | None = Field(
+        default=None, description="Required with a span; when given, 409 if the passage changed since"
+    )
 
     @model_validator(mode="after")
     def _span(self) -> PassageRedactIn:
@@ -93,6 +95,8 @@ class PassageRedactIn(BaseModel):
             raise ValueError("Give both start and end, or neither for the whole passage")
         if self.start is not None and self.end is not None and self.end <= self.start:
             raise ValueError("end must be after start")
+        if self.start is not None and self.lock_version is None:
+            raise ValueError("A span needs the passage's lock_version: offsets go stale when the text changes")
         return self
 
     @property

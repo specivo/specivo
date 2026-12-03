@@ -25,7 +25,8 @@ What a redaction does (:func:`apply`)
       holds text (``edit_text``, ``split``, ``merge``, ``delete``) has its
       text fields replaced, whole, by the placeholder (``old_text``,
       ``new_text`` and the text keys of ``details``,
-      :data:`REVISION_TEXT_DETAIL_KEYS`); the values it had are kept in
+      :data:`REVISION_TEXT_DETAIL_KEYS`), and a split's offsets into that
+      text (``at``, ``requested_at``) are dropped; the values it had are kept in
       ``passage_revision_originals``. The lineage is every passage number
       joined to this one by a split or a merge, transitively, so the text of
       a passage that was cut from, or merged into, this one is hidden too.
@@ -33,9 +34,14 @@ What a redaction does (:func:`apply`)
       the secret spelled differently (a mis-transcription corrected later),
       which a search for the span would miss. Actions, numbers, times,
       speakers and who made each change stay readable.
-    - **A history-only redaction.** A number that is no passage any more
-      (deleted, or merged away) can still be redacted: only its lineage's
-      history is hidden, and the redaction has no span.
+    - **A history-only redaction.** A deleted passage's number can still be
+      redacted: only its lineage's history is hidden, and the redaction has
+      no span. A number merged into a passage that is still there is
+      refused (409 ``passage_merged``, ``details.into``): its words live on
+      in that passage, which is the one to redact.
+    - **Nothing to hide** (a repeat): nothing is written.
+    - The passage may not grow past the passage text limit (422
+      ``passage_too_long``, hiding fewer characters than the placeholder has).
     - One ``redact`` revision row (``details``: ``numbers``,
       ``redaction_id``, ``whole``, ``history_only``, ``hidden_revisions``) and
       one audit event ``meeting_transcript_redacted`` with the same details;
@@ -64,6 +70,17 @@ vector of the old text survives.
 Passage links: a link span overlapping the hidden span is widened or moved
 to cover the placeholder (``passage_hooks.on_redact``); a quote is always
 re-read from ``passages.text``, never stored with the link.
+
+Recording: while a meeting has a redaction, its recording is served only to
+a reader who may see redacted text (``meeting_media_access``): the audio
+still holds the words, and the passage times point at them.
+
+Imports: a transcript import into a meeting with redactions needs ``force``
+(409 ``transcript_has_redactions`` otherwise), since a file imported again
+brings the hidden words back under new numbers.
+
+Span offsets go stale when the passage changes, so a span needs the
+passage's ``lock_version`` (409 when it changed); a whole passage does not.
 
 There is no hard purge: administrators can still read the hidden text.
 Deleting the meeting deletes it with everything else (``CASCADE``).
@@ -94,6 +111,8 @@ from specivo.services.security_audit_service import AuditEvent
 
 #: Revision actions whose rows hold transcript text.
 TEXT_ACTIONS: tuple[str, ...] = ("edit_text", "split", "merge", "delete")
+#: Keys of a hidden row's ``details`` that are offsets into the hidden text (they would give its length away).
+OFFSET_DETAIL_KEYS: tuple[str, ...] = ("at", "requested_at")
 #: Revision actions that join passage numbers into one lineage.
 LINEAGE_ACTIONS: tuple[str, ...] = ("split", "merge")
 
@@ -144,6 +163,12 @@ async def revision_texts(
     return out
 
 
+async def has_redactions(session: AsyncSession, meeting_id: int) -> bool:
+    """Whether the meeting has any redaction (its recording is then for privileged readers only)."""
+    found = await session.scalar(select(PassageRedaction.id).where(PassageRedaction.meeting_id == meeting_id).limit(1))
+    return found is not None
+
+
 async def number_in_history(session: AsyncSession, meeting: Meeting, number: int) -> bool:
     """Whether passage *number* ever existed in the meeting: some revision row names it."""
     found = await session.scalar(
@@ -182,20 +207,21 @@ def _involves(row: PassageRevision, lineage: set[int]) -> bool:
 
 
 def _hide(row: PassageRevision) -> None:
-    """Replace the text fields of *row* with the placeholder (whole fields)."""
+    """Replace the text fields of *row* with the placeholder (whole fields) and drop offsets into that text."""
     if row.old_text is not None:
         row.old_text = REDACTED_PLACEHOLDER
     if row.new_text is not None:
         row.new_text = REDACTED_PLACEHOLDER
-    if row.details and any(key in row.details for key in REVISION_TEXT_DETAIL_KEYS):
+    if row.details:
         row.details = {
             key: REDACTED_PLACEHOLDER if key in REVISION_TEXT_DETAIL_KEYS and value is not None else value
             for key, value in row.details.items()
+            if key not in OFFSET_DETAIL_KEYS
         }
 
 
-async def _hide_history(session: AsyncSession, meeting: Meeting, number: int, redaction: PassageRedaction) -> int:
-    """Hide the text of every earlier, not yet hidden, revision row of *number*'s lineage; how many."""
+async def _to_hide(session: AsyncSession, meeting: Meeting, number: int) -> list[PassageRevision]:
+    """The revision rows of *number*'s lineage that hold text and are not hidden yet, oldest first."""
     lineage = await _lineage(session, meeting, number)
     rows = await session.scalars(
         select(PassageRevision)
@@ -203,16 +229,16 @@ async def _hide_history(session: AsyncSession, meeting: Meeting, number: int, re
         .where(
             PassageRevision.meeting_id == meeting.id,
             PassageRevision.action.in_(TEXT_ACTIONS),
-            PassageRevision.id < redaction.revision_id,
             PassageRevisionOriginal.revision_id.is_(None),
         )
         .order_by(PassageRevision.id)
-        .with_for_update(of=PassageRevision)
     )
-    hidden = 0
+    return [row for row in rows if _involves(row, lineage)]
+
+
+def _hide_rows(session: AsyncSession, rows: list[PassageRevision], redaction: PassageRedaction) -> None:
+    """Keep the text of *rows* in ``passage_revision_originals`` and put the placeholder in its place."""
     for row in rows:
-        if not _involves(row, lineage):
-            continue
         session.add(
             PassageRevisionOriginal(
                 revision_id=row.id,
@@ -223,8 +249,32 @@ async def _hide_history(session: AsyncSession, meeting: Meeting, number: int, re
             )
         )
         _hide(row)
-        hidden += 1
-    return hidden
+
+
+async def merged_into(session: AsyncSession, meeting: Meeting, number: int) -> int | None:
+    """The live passage whose text now holds passage *number*'s, following merges; None when there is none."""
+    seen: set[int] = set()
+    while number not in seen:
+        seen.add(number)
+        target = await session.scalar(
+            select(PassageRevision.passage_number)
+            .where(
+                PassageRevision.meeting_id == meeting.id,
+                PassageRevision.action == "merge",
+                PassageRevision.details["merged_number"].as_integer() == number,
+            )
+            .order_by(PassageRevision.id.desc())
+            .limit(1)
+        )
+        if target is None:
+            return None
+        live = await session.scalar(
+            select(Passage.id).where(Passage.meeting_id == meeting.id, Passage.number == target)
+        )
+        if live is not None:
+            return int(target)
+        number = int(target)
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +285,14 @@ class Span:
     end: int
 
 
+def _hidden(passage: Passage | None, span: Span | None) -> tuple[int, int, str | None]:
+    """The offsets and text a redaction hides: *span* of *passage*, all of it, or nothing without a passage."""
+    if passage is None:
+        return 0, 0, None
+    start, end = (span.start, span.end) if span is not None else (0, len(passage.text))
+    return start, end, passage.text[start:end]
+
+
 async def apply(
     session: AsyncSession,
     meeting: Meeting,
@@ -242,24 +300,30 @@ async def apply(
     number: int,
     passage: Passage | None,
     span: Span | None,
-) -> PassageRedaction:
+) -> PassageRedaction | None:
     """Hide *span* of *passage* (all of it when None) and its history; *passage* None: the history only.
 
-    The caller holds the meeting's row lock and has checked who may redact.
+    Nothing is written, and None returned, when there is nothing left to hide:
+    no history row of the lineage holds text any more and the span is only
+    the placeholder (or there is no passage). The caller holds the meeting's
+    row lock and has checked who may redact.
     """
-    whole = passage is not None and (span is None or (span.start == 0 and span.end == len(passage.text)))
+    rows = await _to_hide(session, meeting, number)
+    start, end, hidden_text = _hidden(passage, span)
+    if not rows and hidden_text in (None, REDACTED_PLACEHOLDER):
+        return None
+    whole = passage is not None and start == 0 and end == len(passage.text)
     details: dict[str, Any] = {"whole": whole, "history_only": passage is None}
     row = passage_revisions.record(session, meeting, actor, "redact", passage_number=number, details=details)
     await session.flush()
     redaction = PassageRedaction(meeting_id=meeting.id, passage_number=number, revision_id=row.id)
     if passage is not None:
-        start, end = (0, len(passage.text)) if span is None else (span.start, span.end)
-        redaction.start, redaction.end, redaction.text = start, end, passage.text[start:end]
+        redaction.start, redaction.end, redaction.text = start, end, hidden_text
         passage.text = passage.text[:start] + REDACTED_PLACEHOLDER + passage.text[end:]
     session.add(redaction)
     await session.flush()
-    hidden = await _hide_history(session, meeting, number, redaction)
-    details = {**details, "numbers": [number], "redaction_id": redaction.id, "hidden_revisions": hidden}
+    _hide_rows(session, rows, redaction)
+    details = {**details, "numbers": [number], "redaction_id": redaction.id, "hidden_revisions": len(rows)}
     row.details = details
     await passage_revisions.log_review_event(
         session,

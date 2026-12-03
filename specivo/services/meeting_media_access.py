@@ -10,6 +10,13 @@ anything that is not an allowed media type is a download). Any other
 may not see. The generic attachment routes serve no ``Meeting`` attachment
 at all (``AttachmentService.get_visible``).
 
+**After a redaction** the recording still holds the words the transcript
+hides, and the passage times point at them. So while a meeting has any
+redaction its recording is served only to a reader allowed to see redacted
+text (a signed-in global or project administrator,
+``transcript_redaction.can_see_redacted``); everyone else, every API key
+included, gets 404, as for a file they may not see.
+
 Playing uploads as they are has risks an administrator should know (a
 crafted file can target the browser's media decoder; a recording can carry
 personal metadata); Admin, Settings, Meeting recordings and the
@@ -25,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.meeting import Meeting
 from specivo.models.user import User
+from specivo.services import transcript_redaction
 
 
 @dataclass(frozen=True)
@@ -42,7 +50,10 @@ async def media_file(session: AsyncSession, user: User, meeting: Meeting, attach
     meeting's media routes decide through it alone
     (``meeting_media_files``).
     """
-    del session, user
     if meeting.media_attachment_id is None or attachment_id != meeting.media_attachment_id:
+        return None
+    if await transcript_redaction.has_redactions(
+        session, meeting.id
+    ) and not await transcript_redaction.can_see_redacted(session, user, meeting.project_id):
         return None
     return MediaFile(attachment_id)

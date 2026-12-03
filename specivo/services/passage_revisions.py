@@ -29,7 +29,7 @@ from specivo.models.meeting import TRANSCRIPT_IMPORTED, TRANSCRIPT_VERIFIED, Mee
 from specivo.models.passage import PassageRevision
 from specivo.models.user import User
 from specivo.schemas.transcript_review import PassageRevisionOut, RevisionAction
-from specivo.services import acting_principal, meeting_participants, transcript_redaction
+from specivo.services import acting_principal, meeting_participants
 from specivo.services.meeting_service import principal_details
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -149,6 +149,9 @@ class RevisionReader:
         people = await meeting_participants.people_out(
             session, reader, {uid for r in rows for uid in (r.user_id, r.on_behalf_of_id) if uid is not None}
         )
+        # Imported here: transcript_redaction writes its rows through this module.
+        from specivo.services import transcript_redaction
+
         texts = await transcript_redaction.revision_texts(session, meeting, reader, rows)
         return [
             PassageRevisionOut(

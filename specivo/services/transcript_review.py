@@ -124,6 +124,7 @@ CODE_TOO_LONG_PASSAGE = "passage_too_long"
 CODE_NO_TRANSCRIPT = "no_transcript"
 CODE_API_KEY_NOT_ALLOWED = "api_key_not_allowed"
 CODE_BAD_SPAN = "bad_redaction_span"
+CODE_PASSAGE_MERGED = "passage_merged"
 
 _transcripts = TranscriptService()
 
@@ -526,6 +527,8 @@ class TranscriptReviewService:
         passage = await self._redaction_target(session, meeting, number, data)
         span = self._span(passage, data) if passage is not None else None
         redaction = await transcript_redaction.apply(session, meeting, actor, number, passage, span)
+        if redaction is None:  # nothing left to hide: nothing written
+            return await self._out(session, meeting, actor, [number] if passage is not None else [])
         await self._flush(session)
         if passage is not None:
             hidden = (int(redaction.start or 0), int(redaction.end or 0))
@@ -544,12 +547,24 @@ class TranscriptReviewService:
         try:
             return await self._passage(session, meeting, number, data.lock_version)
         except NotFoundError:
-            if data.whole and await transcript_redaction.number_in_history(session, meeting, number):
-                return None
-            raise
+            if not data.whole or not await transcript_redaction.number_in_history(session, meeting, number):
+                raise
+        into = await transcript_redaction.merged_into(session, meeting, number)
+        if into is not None:
+            raise AppError(
+                code=CODE_PASSAGE_MERGED,
+                message=_("This passage was merged into another one; redact that passage instead."),
+                status_code=409,
+                details={"into": into},
+            )
+        return None
 
     def _span(self, passage: Passage, data: PassageRedactIn) -> transcript_redaction.Span | None:
-        """The span to hide, widened to whole characters; None for the whole text. 422 ``bad_redaction_span``."""
+        """The span to hide, widened to whole characters; None for the whole text.
+
+        422 ``bad_redaction_span`` outside the text, 422 ``passage_too_long`` when the placeholder
+        would make the text longer than a passage may be.
+        """
         if data.start is None or data.end is None:
             return None
         try:
@@ -559,8 +574,14 @@ class TranscriptReviewService:
                 code=CODE_BAD_SPAN,
                 message=_("The span must lie within the passage's text."),
                 status_code=422,
-                details={"field": "end"},
+                details={"field": "start" if data.start >= len(passage.text) else "end"},
             ) from exc
+        if len(passage.text) - (end - start) + len(REDACTED_PLACEHOLDER) > TRANSCRIPT_MAX_PASSAGE_CHARS:
+            raise AppError(
+                code=CODE_TOO_LONG_PASSAGE,
+                message=_("A passage holds at most %(count)d characters.") % {"count": TRANSCRIPT_MAX_PASSAGE_CHARS},
+                status_code=422,
+            )
         return transcript_redaction.Span(start, end)
 
     async def status_out(self, session: AsyncSession, meeting: Meeting, reader: User) -> TranscriptVerificationOut:

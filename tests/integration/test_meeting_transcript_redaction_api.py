@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 from httpx import AsyncClient, Response
@@ -26,8 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.main import app
 from specivo.models.passage import PassageRevision
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services import attachment_service, meeting_media_probe
 from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.factories.user import TEST_PASSWORD
+from tests.fixtures import meeting_media as samples
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -93,6 +96,9 @@ async def _meeting_with_history(client: AsyncClient, world: World) -> int:
 async def _redact(
     client: AsyncClient, world: World, number: int, passage: int, headers: dict, **body: object
 ) -> Response:
+    if "start" in body and "lock_version" not in body:
+        found = (await _passages(client, world, number)).get(passage)
+        body["lock_version"] = found["lock_version"] if found else 1
     return await client.post(f"{world.base}{number}/passages/{passage}/redact/", json=body, headers=headers)
 
 
@@ -201,6 +207,10 @@ async def test_bad_spans_and_unknown_numbers(client: AsyncClient, world: World) 
     assert resp.status_code == 422 and _code(resp) == "bad_redaction_span"
     resp = await _redact(client, world, number, 2, author, start=5)
     assert resp.status_code == 422
+    resp = await client.post(f"{world.base}{number}/passages/2/redact/", json={"start": 0, "end": 3}, headers=author)
+    assert resp.status_code == 422  # a span needs the lock_version
+    resp = await client.post(f"{world.base}{number}/passages/2/redact/", json={"start": 0, "end": 3}, headers=author)
+    assert resp.status_code == 422  # a span needs the lock_version
     resp = await _redact(client, world, number, 99, author)
     assert resp.status_code == 404
     stale = (await _passages(client, world, number))[2]["lock_version"] - 1
@@ -258,3 +268,45 @@ async def test_a_deleted_passage_has_its_history_redacted(client: AsyncClient, w
     admin = await _session(client, world, "admin")
     history = await client.get(f"{world.base}{number}/revisions/", headers=admin, params={"passage": 2})
     assert f"The vault code is {SECRET}." in history.text
+
+
+async def test_a_number_merged_into_a_live_passage_points_at_it(client: AsyncClient, world: World) -> None:
+    number = await _meeting_with_history(client, world)
+    resp = await call(client, world, "author", "POST", f"{world.base}{number}/passages/2/merge/")
+    assert resp.status_code == 200, resp.text  # 4 ("Keep it safe.") is merged into 2
+    author = await _session(client, world, "author")
+    resp = await _redact(client, world, number, 4, author)
+    assert resp.status_code == 409 and _code(resp) == "passage_merged"
+    assert resp.json()["errors"][0]["details"]["into"] == 2
+
+
+async def test_an_import_into_a_redacted_meeting_needs_force(client: AsyncClient, world: World) -> None:
+    number = await _meeting_with_history(client, world)
+    resp = await _redact(client, world, number, 2, await _session(client, world, "author"))
+    assert resp.status_code == 200, resp.text
+    files = {"file": ("call.vtt", _vtt(*CUES), "text/vtt")}
+    path = f"{world.base}{number}/transcript/"
+    resp = await call(client, world, "author", "POST", path, files=files, data={"mode": "append"})
+    assert resp.status_code == 409 and _code(resp) == "transcript_has_redactions"
+    resp = await call(client, world, "author", "POST", path, files=files, data={"mode": "append", "force": "true"})
+    assert resp.status_code == 201, resp.text
+
+
+async def test_the_recording_of_a_redacted_meeting_is_for_signed_in_admins_only(
+    client: AsyncClient, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(attachment_service, "_upload_dir", tmp_path / "attachments")
+    monkeypatch.setattr(meeting_media_probe, "queue_probes", lambda items: len(items))
+    number = await _meeting_with_history(client, world)
+    files = {"file": ("call.mp3", samples.mp3(64 * 1024), "audio/mpeg")}
+    resp = await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)
+    assert resp.status_code == 201, resp.text
+    stream = f"{world.base}{number}/media/stream/"
+    assert (await call(client, world, "participant", "GET", stream)).status_code == 200
+    resp = await _redact(client, world, number, 2, await _session(client, world, "author"))
+    assert resp.status_code == 200, resp.text
+    for who in ("participant", "author", "manager", "admin", "agent"):
+        assert (await call(client, world, who, "GET", stream)).status_code == 404, who
+    assert (await client.get(stream, headers=await _session(client, world, "author"))).status_code == 404
+    for who in ADMIN_SESSIONS:
+        assert (await client.get(stream, headers=await _session(client, world, who))).status_code == 200, who
