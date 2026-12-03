@@ -69,8 +69,8 @@ def test_the_same_words_nearby_are_found_when_the_diff_loses_them() -> None:
         new = "c" * (1500 + moved_by) + " keep " + "d" * 1500
         assert len(old) * len(new) > transcript_text.MAX_DIFF_CELLS
         assert _one(old, new, start, start + 4) == (start + moved_by, start + moved_by + 4)
-    # Further away than its own length: given up.
-    new = "c" * 1510 + " keep " + "d" * 1500
+    # Further away than its own length and said twice: ambiguous, given up.
+    new = "c" * 1510 + " keep " + "d" * 1500 + " keep"
     assert _one(old, new, start, start + 4) is None
 
 
@@ -106,7 +106,7 @@ def test_spans_are_mapped_in_order_with_one_comparison() -> None:
     spans = [(0, 5), (6, 10), (old.index("gamma"), old.index("gamma") + 5)]
     assert [None if s is None else new[s[0] : s[1]] for s in remap_spans(old, new, spans, WHOLE)] == [
         "Alpha",
-        None,  # "beta" moved too far: given up
+        "beta",  # moved past the diff's reach, but said only once
         "gamma",
     ]
 
@@ -133,3 +133,37 @@ def test_the_nearby_search_gives_up_after_its_tries() -> None:
     quoted = "ก"
     new = "ก่" * 40
     assert transcript_text._nearby(new, quoted, 20) is None
+
+
+def test_the_only_occurrence_is_taken_after_a_big_insertion() -> None:
+    old = "q" * 1200 + " Mango " + "w" * 900
+    new = "z" * 600 + old.replace("q", "x").replace("w", "y")
+    start = old.index("Mango")
+    assert len(old) * len(new) > transcript_text.MAX_DIFF_CELLS
+    span = _one(old, new, start, start + 5)
+    assert span is not None and new[span[0] : span[1]] == "Mango"
+    # Said twice far from where it was: ambiguous, given up.
+    assert _one(old, new + " Mango", start, start + 5) is None
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "span", "quoted"),
+    [
+        ("Line one\r\nLine two", "Line one\r\nLine two!", (0, 9), None),  # ends between CR and LF
+        ("Hi 👍 there", "Hi 👍🏽 there", (3, 4), None),  # a skin tone added to the emoji
+        ("Team 👩‍👩 ok", "Team 👩‍👩‍👧 ok", (5, 8), None),  # the joined family grew
+        ("Go 🇹🇭 now", "Then go 🇹🇭 now", (3, 5), "🇹🇭"),  # a flag moves whole
+        ("Some words", "   ", (0, 4), None),  # only whitespace left
+        ("Some words", "", (0, 4), None),  # nothing left
+        ("Some words", "Some words!", (2, 2), None),  # an empty span
+        ("Same same", "Well, same same", (5, 9), "same"),  # the same quote twice: the diff keeps its own
+        (
+            f"a {REDACTED_PLACEHOLDER} b {REDACTED_PLACEHOLDER} c",
+            f"z a {REDACTED_PLACEHOLDER} b {REDACTED_PLACEHOLDER} c",
+            (17, 21),
+            REDACTED_PLACEHOLDER,  # an edge inside the second placeholder
+        ),
+    ],
+)
+def test_edge_cases(old: str, new: str, span: tuple[int, int], quoted: str | None) -> None:
+    assert _quoted(old, new, *span) == quoted

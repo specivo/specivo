@@ -590,6 +590,9 @@ async def test_split_handles_whitespace_spans_whole_links_and_rule_links(
         1,
         None,
     )
+    # It says when its span was given up; the link to the whole passage never had one.
+    assert by_target[_key(world, "Blank")]["span_dropped_at"] is not None
+    assert by_target[_key(world, "Whole")]["span_dropped_at"] is None
     # A link to the whole passage covers both parts.
     assert (by_target[_key(world, "Whole")]["passage_number"], by_target[_key(world, "Whole")]["end_number"]) == (
         1,

@@ -66,7 +66,6 @@ import logging
 import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
 
 from sqlalchemy import Update, and_, case, delete, exists, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -306,7 +305,8 @@ class PassageLinkHooks:
         for link, span in zip(links, spans, strict=True):
             if span is None:
                 link.span_start = link.span_end = None
-                link.span_dropped_at = datetime.now(UTC)
+                # The transaction's time, as in _clamp_spans.
+                link.span_dropped_at = func.now()
             else:
                 link.span_start, link.span_end = span
         await session.flush()

@@ -5,8 +5,8 @@ Revision ID: 0113
 Revises: 0112
 
 Adds ``passage_links.span_dropped_at`` (nullable): set when an edit of a
-passage's text changed the words a link's span quoted, so the link fell back
-to the whole passage (``specivo.services.passage_link_hooks``). Existing rows
+passage's text changed the words a link's span quoted, or a split left the
+span empty, so the link fell back to the whole passage (``specivo.services.passage_link_hooks``). Existing rows
 keep NULL; nothing needs to be run after the upgrade.
 
 Downgrade: drops the column; the links keep their current spans.

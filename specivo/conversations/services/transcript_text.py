@@ -44,7 +44,8 @@ A span of the old text (a passage link's) is carried into the new text by
 - Failing that, the exact quoted text is looked for near where the span's
   start lands (as far after the last unchanged stretch before it as it was
   in the old text): the nearest occurrence no further away than the quote's
-  own length is taken. The search goes outward from that place a bounded
+  own length is taken; failing that, the quote's only occurrence anywhere in
+  the new text (a big insertion before it, a sentence moved). The search goes outward from that place a bounded
   number of times (:data:`MAX_NEARBY_TRIES`), and at most
   :data:`MAX_REMAPPED_SPANS` spans of one passage are carried: past either
   bound a span is given up, so one edit's work stays bounded.
@@ -312,8 +313,19 @@ def _remapped(
         return None
     moved = _carried(blocks, starts, start, end)
     if moved is None or not (_is_boundary(new, moved[0]) and _is_boundary(new, moved[1])):
-        moved = _nearby(new, old[start:end], _projected(blocks, starts, start))
+        quoted = old[start:end]
+        moved = _nearby(new, quoted, _projected(blocks, starts, start)) or _only(new, quoted)
     return moved
+
+
+def _only(new: str, quoted: str) -> tuple[int, int] | None:
+    """The one occurrence of *quoted* in *new*, on whole characters; None when it is not there exactly once."""
+    at = new.find(quoted)
+    if at == -1 or new.find(quoted, at + 1) != -1:
+        return None
+    if not (_is_boundary(new, at) and _is_boundary(new, at + len(quoted))):
+        return None
+    return at, at + len(quoted)
 
 
 def split_text(text: str, at: int) -> tuple[str, str]:
