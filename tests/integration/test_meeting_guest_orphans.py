@@ -16,8 +16,8 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.meeting import ExternalParticipant
-from specivo.models.passage import MAPPED_PERSON, MeetingSpeaker, normalize_label
+from specivo.conversations.models.passage import MAPPED_PERSON, Speaker, normalize_label
+from specivo.models.meeting import ExternalParticipant, Meeting
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -146,8 +146,8 @@ async def test_a_guest_mapped_as_a_speaker_elsewhere_stays_and_stays_hidden(
         participants=[{"user_id": world.user("deleter").id}],
     )
     db_session.add(
-        MeetingSpeaker(
-            meeting_id=other["id"],
+        Speaker(
+            conversation_id=await db_session.scalar(select(Meeting.conversation_id).where(Meeting.id == other["id"])),
             label=GUEST,
             label_normalized=normalize_label(GUEST),
             external_participant_id=guest_id,
@@ -185,8 +185,8 @@ async def test_a_guest_only_mapped_as_a_speaker_of_the_deleted_meeting_goes_with
     assert created.status_code == 201, created.text
     guest_id = int(created.json()["id"])
     db_session.add(
-        MeetingSpeaker(
-            meeting_id=meeting["id"],
+        Speaker(
+            conversation_id=await db_session.scalar(select(Meeting.conversation_id).where(Meeting.id == meeting["id"])),
             label=GUEST,
             label_normalized=normalize_label(GUEST),
             external_participant_id=guest_id,

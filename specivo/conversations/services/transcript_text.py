@@ -1,6 +1,6 @@
 """Pure text and time arithmetic of transcript review: where a passage may be split, how parts and times divide.
 
-No database and no ORM: :mod:`specivo.services.transcript_review` calls these.
+No database and no ORM: :mod:`specivo.conversations.services.transcript_review` calls these.
 
 Split points
 ------------

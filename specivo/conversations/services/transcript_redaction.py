@@ -1,7 +1,7 @@
 """Redaction of transcript text: hide a secret said in a meeting from everyone but administrators.
 
 The operation itself is :meth:`TranscriptReviewService.redact
-<specivo.services.transcript_review.TranscriptReviewService.redact>`; this
+<specivo.conversations.services.transcript_review.TranscriptReviewService.redact>`; this
 module stores what it hides and decides who sees it again.
 
 Who may redact
@@ -18,7 +18,7 @@ Who sees redacted text (:func:`can_see_redacted`)
 
 What a redaction does (:func:`apply`)
     - **The passage.** A span (code points, widened to whole characters by
-      :func:`specivo.services.transcript_text.redaction_span`) or the whole
+      :func:`specivo.conversations.services.transcript_text.redaction_span`) or the whole
       text is replaced by the placeholder in ``passages.text``. The hidden
       span is kept in ``passage_redactions.text``.
     - **The history.** Every earlier row of the passage's *lineage* that
@@ -83,19 +83,27 @@ Span offsets go stale when the passage changes, so a span needs the
 passage's ``lock_version`` (409 when it changed); a whole passage does not.
 
 There is no hard purge: administrators can still read the hidden text.
-Deleting the meeting deletes it with everything else (``CASCADE``).
+Deleting the meeting deletes its conversation, and this text with it
+(``CASCADE`` inside schema ``conv``).
+
+Keys: a redaction's id and its ``redact`` revision row share one time (the
+passage's ``occurred_at``, or the conversation's base time for a history-only
+redaction), so they sit in the same month partition; the originals are keyed
+by the id of the revision they belong to.
 """
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.meeting import Meeting
-from specivo.models.passage import (
+from specivo.conversations.ids import timestamp_of, uuid7_at
+from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.passage import (
     REDACTED_PLACEHOLDER,
     REVISION_TEXT_DETAIL_KEYS,
     Passage,
@@ -103,11 +111,12 @@ from specivo.models.passage import (
     PassageRevision,
     PassageRevisionOriginal,
 )
+from specivo.conversations.policy import EVENT_TRANSCRIPT_REDACTED, TranscriptOwner, policy_for
+from specivo.conversations.schemas.transcript_review import PassageRedactionOut
+from specivo.conversations.services import passage_revisions
 from specivo.models.user import User
-from specivo.schemas.transcript_review import PassageRedactionOut
-from specivo.services import acting_principal, meeting_participants, passage_revisions
+from specivo.services import acting_principal, meeting_participants
 from specivo.services.permission_service import Permission, check_permission
-from specivo.services.security_audit_service import AuditEvent
 
 #: Revision actions whose rows hold transcript text.
 TEXT_ACTIONS: tuple[str, ...] = ("edit_text", "split", "merge", "delete")
@@ -139,21 +148,23 @@ class RevisionText:
 
 
 async def revision_texts(
-    session: AsyncSession, meeting: Meeting, reader: User, rows: list[PassageRevision]
-) -> dict[int, RevisionText]:
+    session: AsyncSession, conversation: Conversation, reader: User, rows: list[PassageRevision]
+) -> dict[uuid.UUID, RevisionText]:
     """The text fields of *rows* for *reader*: as stored, or the originals for a reader allowed to see them.
 
     Every read of revision text goes through here.
     """
     ids = [r.id for r in rows]
-    originals: dict[int, PassageRevisionOriginal] = {}
+    originals: dict[uuid.UUID, PassageRevisionOriginal] = {}
     if ids:
         found = await session.scalars(
-            select(PassageRevisionOriginal).where(PassageRevisionOriginal.revision_id.in_(ids))
+            select(PassageRevisionOriginal).where(
+                PassageRevisionOriginal.kind == conversation.kind, PassageRevisionOriginal.revision_id.in_(ids)
+            )
         )
         originals = {o.revision_id: o for o in found}
-    privileged = bool(originals) and await can_see_redacted(session, reader, meeting.project_id)
-    out: dict[int, RevisionText] = {}
+    privileged = bool(originals) and await can_see_redacted(session, reader, conversation.project_id)
+    out: dict[uuid.UUID, RevisionText] = {}
     for row in rows:
         original = originals.get(row.id)
         if original is not None and privileged:
@@ -163,18 +174,20 @@ async def revision_texts(
     return out
 
 
-async def has_redactions(session: AsyncSession, meeting_id: int) -> bool:
-    """Whether the meeting has any redaction (its recording is then for privileged readers only)."""
-    found = await session.scalar(select(PassageRedaction.id).where(PassageRedaction.meeting_id == meeting_id).limit(1))
+async def has_redactions(session: AsyncSession, conversation_id: int) -> bool:
+    """Whether the conversation has any redaction (a meeting's recording is then for privileged readers only)."""
+    found = await session.scalar(
+        select(PassageRedaction.id).where(PassageRedaction.conversation_id == conversation_id).limit(1)
+    )
     return found is not None
 
 
-async def number_in_history(session: AsyncSession, meeting: Meeting, number: int) -> bool:
-    """Whether passage *number* ever existed in the meeting: some revision row names it."""
+async def number_in_history(session: AsyncSession, conversation: Conversation, number: int) -> bool:
+    """Whether passage *number* ever existed in the conversation: some revision row names it."""
     found = await session.scalar(
         select(PassageRevision.id)
         .where(
-            PassageRevision.meeting_id == meeting.id,
+            *_history(conversation),
             (PassageRevision.passage_number == number) | PassageRevision.details["numbers"].contains([number]),
         )
         .limit(1)
@@ -182,11 +195,16 @@ async def number_in_history(session: AsyncSession, meeting: Meeting, number: int
     return found is not None
 
 
-async def _lineage(session: AsyncSession, meeting: Meeting, number: int) -> set[int]:
+def _history(conversation: Conversation) -> tuple[Any, Any]:
+    """The revision rows of *conversation* (the kind prunes to its partitions)."""
+    return PassageRevision.kind == conversation.kind, PassageRevision.conversation_id == conversation.id
+
+
+async def _lineage(session: AsyncSession, conversation: Conversation, number: int) -> set[int]:
     """*number* and every passage number a split or a merge joined to it, transitively."""
     rows = await session.scalars(
         select(PassageRevision.details["numbers"]).where(
-            PassageRevision.meeting_id == meeting.id, PassageRevision.action.in_(LINEAGE_ACTIONS)
+            *_history(conversation), PassageRevision.action.in_(LINEAGE_ACTIONS)
         )
     )
     groups = [set(numbers or []) for numbers in rows]
@@ -220,18 +238,22 @@ def _hide(row: PassageRevision) -> None:
         }
 
 
-async def _to_hide(session: AsyncSession, meeting: Meeting, number: int) -> list[PassageRevision]:
+async def _to_hide(session: AsyncSession, conversation: Conversation, number: int) -> list[PassageRevision]:
     """The revision rows of *number*'s lineage that hold text and are not hidden yet, oldest first."""
-    lineage = await _lineage(session, meeting, number)
+    lineage = await _lineage(session, conversation, number)
     rows = await session.scalars(
         select(PassageRevision)
-        .outerjoin(PassageRevisionOriginal, PassageRevisionOriginal.revision_id == PassageRevision.id)
+        .outerjoin(
+            PassageRevisionOriginal,
+            (PassageRevisionOriginal.kind == PassageRevision.kind)
+            & (PassageRevisionOriginal.revision_id == PassageRevision.id),
+        )
         .where(
-            PassageRevision.meeting_id == meeting.id,
+            *_history(conversation),
             PassageRevision.action.in_(TEXT_ACTIONS),
             PassageRevisionOriginal.revision_id.is_(None),
         )
-        .order_by(PassageRevision.id)
+        .order_by(PassageRevision.seq)
     )
     return [row for row in rows if _involves(row, lineage)]
 
@@ -241,7 +263,9 @@ def _hide_rows(session: AsyncSession, rows: list[PassageRevision], redaction: Pa
     for row in rows:
         session.add(
             PassageRevisionOriginal(
+                kind=row.kind,
                 revision_id=row.id,
+                conversation_id=row.conversation_id,
                 redaction_id=redaction.id,
                 old_text=row.old_text,
                 new_text=row.new_text,
@@ -251,7 +275,7 @@ def _hide_rows(session: AsyncSession, rows: list[PassageRevision], redaction: Pa
         _hide(row)
 
 
-async def merged_into(session: AsyncSession, meeting: Meeting, number: int) -> int | None:
+async def merged_into(session: AsyncSession, conversation: Conversation, number: int) -> int | None:
     """The live passage whose text now holds passage *number*'s, following merges; None when there is none."""
     seen: set[int] = set()
     while number not in seen:
@@ -259,17 +283,19 @@ async def merged_into(session: AsyncSession, meeting: Meeting, number: int) -> i
         target = await session.scalar(
             select(PassageRevision.passage_number)
             .where(
-                PassageRevision.meeting_id == meeting.id,
+                *_history(conversation),
                 PassageRevision.action == "merge",
                 PassageRevision.details["merged_number"].as_integer() == number,
             )
-            .order_by(PassageRevision.id.desc())
+            .order_by(PassageRevision.seq.desc())
             .limit(1)
         )
         if target is None:
             return None
         live = await session.scalar(
-            select(Passage.id).where(Passage.meeting_id == meeting.id, Passage.number == target)
+            select(Passage.id).where(
+                Passage.kind == conversation.kind, Passage.conversation_id == conversation.id, Passage.number == target
+            )
         )
         if live is not None:
             return int(target)
@@ -295,7 +321,8 @@ def _hidden(passage: Passage | None, span: Span | None) -> tuple[int, int, str |
 
 async def apply(
     session: AsyncSession,
-    meeting: Meeting,
+    conversation: Conversation,
+    owner: TranscriptOwner,
     actor: User,
     number: int,
     passage: Passage | None,
@@ -308,51 +335,64 @@ async def apply(
     the placeholder (or there is no passage). The caller holds the meeting's
     row lock and has checked who may redact.
     """
-    rows = await _to_hide(session, meeting, number)
+    policy = policy_for(conversation.kind)
+    rows = await _to_hide(session, conversation, number)
     start, end, hidden_text = _hidden(passage, span)
     if not rows and hidden_text in (None, REDACTED_PLACEHOLDER):
         return None
     whole = passage is not None and start == 0 and end == len(passage.text)
     details: dict[str, Any] = {"whole": whole, "history_only": passage is None}
-    row = passage_revisions.record(session, meeting, actor, "redact", passage_number=number, details=details)
+    at = passage.occurred_at if passage is not None else policy.base_time(owner)
+    row = passage_revisions.record(
+        session, conversation, actor, "redact", at=at, passage_number=number, details=details
+    )
     await session.flush()
-    redaction = PassageRedaction(meeting_id=meeting.id, passage_number=number, revision_id=row.id)
+    redaction = PassageRedaction(
+        kind=conversation.kind,
+        id=uuid7_at(timestamp_of(row.id)),
+        conversation_id=conversation.id,
+        passage_number=number,
+        revision_id=row.id,
+    )
     if passage is not None:
         redaction.start, redaction.end, redaction.text = start, end, hidden_text
         passage.text = passage.text[:start] + REDACTED_PLACEHOLDER + passage.text[end:]
     session.add(redaction)
     await session.flush()
     _hide_rows(session, rows, redaction)
-    details = {**details, "numbers": [number], "redaction_id": redaction.id, "hidden_revisions": len(rows)}
+    details = {**details, "numbers": [number], "redaction_id": str(redaction.id), "hidden_revisions": len(rows)}
     row.details = details
-    await passage_revisions.log_review_event(
+    await policy.audit(
         session,
-        meeting,
+        owner,
         actor,
-        AuditEvent.MEETING_TRANSCRIPT_REDACTED,
-        {"passage_number": number, "revision_id": row.id, **{k: v for k, v in details.items() if k != "numbers"}},
+        EVENT_TRANSCRIPT_REDACTED,
+        {"passage_number": number, "revision_id": str(row.id), **{k: v for k, v in details.items() if k != "numbers"}},
     )
     await session.flush()
     return redaction
 
 
 async def list_for_reader(
-    session: AsyncSession, meeting: Meeting, reader: User, *, offset: int = 0, limit: int = 50
+    session: AsyncSession, conversation: Conversation, reader: User, *, offset: int = 0, limit: int = 50
 ) -> tuple[list[PassageRedactionOut], int]:
-    """A page of the meeting's redactions, oldest first; the span and its text only for a privileged reader."""
-    where = PassageRedaction.meeting_id == meeting.id
-    total = int(await session.scalar(select(func.count(PassageRedaction.id)).where(where)) or 0)
+    """A page of the redactions, oldest first; the span and its text only for a privileged reader."""
+    where = (PassageRedaction.kind == conversation.kind, PassageRedaction.conversation_id == conversation.id)
+    total = int(await session.scalar(select(func.count()).select_from(PassageRedaction).where(*where)) or 0)
     rows = (
         await session.execute(
             select(PassageRedaction, PassageRevision)
-            .join(PassageRevision, PassageRevision.id == PassageRedaction.revision_id)
-            .where(where)
-            .order_by(PassageRedaction.id)
+            .join(
+                PassageRevision,
+                (PassageRevision.kind == PassageRedaction.kind) & (PassageRevision.id == PassageRedaction.revision_id),
+            )
+            .where(*where)
+            .order_by(PassageRevision.seq)
             .offset(offset)
             .limit(limit)
         )
     ).all()
-    privileged = bool(rows) and await can_see_redacted(session, reader, meeting.project_id)
+    privileged = bool(rows) and await can_see_redacted(session, reader, conversation.project_id)
     people = await meeting_participants.people_out(
         session, reader, {rev.user_id for _red, rev in rows if rev.user_id is not None}
     )

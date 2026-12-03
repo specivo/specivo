@@ -36,6 +36,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.file_responses import NO_STORE_FILE_HEADERS, HardenedFileResponse
+from specivo.conversations.api import release_connection
 from specivo.core.database import DB_SESSION
 from specivo.core.security import get_current_user
 from specivo.models.meeting import Meeting
@@ -51,7 +52,6 @@ from specivo.services.meeting_media_service import MeetingMediaService
 from specivo.services.meeting_media_upload import receive
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
-from specivo.services.transcript_service import release_connection
 
 router = APIRouter(tags=["meetings"])
 _meetings = MeetingService()

@@ -14,8 +14,8 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import Passage
 from specivo.models.meeting import Meeting
-from specivo.models.passage import Passage
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import attachment_service
 from specivo.services.meeting_media_service import MeetingMediaService
@@ -102,7 +102,9 @@ async def test_retention_deletes_past_the_boundary_and_runs_twice(
     assert expired.media_attachment_id is None
     assert expired.media_deleted_at is not None and expired.media_deleted_by_id is None
     passages = (
-        await db_session.execute(select(Passage.start_ms, Passage.end_ms).where(Passage.meeting_id == expired.id))
+        await db_session.execute(
+            select(Passage.start_ms, Passage.end_ms).where(Passage.conversation_id == expired.conversation_id)
+        )
     ).all()
     assert [tuple(p) for p in passages] == [(1000, 4000)]
     for number in (recent, long_one):

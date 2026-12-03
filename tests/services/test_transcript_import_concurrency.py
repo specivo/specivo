@@ -17,13 +17,15 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.passage import Passage, Speaker
+from specivo.conversations.services.transcript_service import TranscriptService, TranscriptUpload
 from specivo.models.meeting import Meeting
-from specivo.models.passage import MeetingSpeaker, Passage
 from specivo.models.project import EnabledModule, Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services.transcript_service import TranscriptService, TranscriptUpload
-from tests.factories.meeting import MeetingFactory
+from specivo.services.meeting_conversation import conversation_of
+from tests.factories.meeting import add_meeting, conversation_id_of
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
 
@@ -43,7 +45,7 @@ async def _run(db_engine: AsyncEngine, meeting_id: int, admin_id: int, upload: T
         meeting = await session.get(Meeting, meeting_id)
         actor = await session.get(User, admin_id)
         assert meeting is not None and actor is not None
-        out = await TranscriptService().import_(session, meeting, actor, upload)
+        out = await TranscriptService().import_(session, await conversation_of(session, meeting), actor, upload)
         await asyncio.sleep(0.05)  # hold the meeting's row lock while the other import waits
         await session.commit()
         return out.first_number
@@ -52,9 +54,9 @@ async def _run(db_engine: AsyncEngine, meeting_id: int, admin_id: int, upload: T
 async def _stored(db_engine: AsyncEngine, meeting_id: int) -> list[tuple[int, int, str]]:
     async with AsyncSession(db_engine) as check:
         rows = await check.execute(
-            select(Passage.number, Passage.position, MeetingSpeaker.label)
-            .join(MeetingSpeaker, MeetingSpeaker.id == Passage.speaker_id)
-            .where(Passage.meeting_id == meeting_id)
+            select(Passage.number, Passage.position, Speaker.label)
+            .join(Speaker, Speaker.id == Passage.speaker_id)
+            .where(Passage.conversation_id == conversation_id_of(meeting_id))
             .order_by(Passage.position)
         )
         return [tuple(r) for r in rows.all()]  # type: ignore[misc]
@@ -68,8 +70,7 @@ async def test_two_imports_at_once_never_interleave(db_engine: AsyncEngine, real
         setup.add_all([project, admin])
         await setup.flush()
         setup.add(EnabledModule(project_id=project.id, name="meetings"))
-        meeting = MeetingFactory.build(project_id=project.id, number=1, author_id=admin.id)
-        setup.add(meeting)
+        meeting = await add_meeting(setup, project_id=project.id, number=1, author_id=admin.id)
         await setup.commit()
 
     try:
@@ -91,10 +92,13 @@ async def test_two_imports_at_once_never_interleave(db_engine: AsyncEngine, real
             assert [n for n, _p, _label in stored] == list(range(later, later + len(stored)))
             assert [p for _n, p, _label in stored] == list(range(1, len(stored) + 1))
         async with AsyncSession(db_engine) as check:
-            sequence = await check.scalar(select(Meeting.passage_sequence).where(Meeting.id == meeting.id))
+            sequence = await check.scalar(
+                select(Conversation.passage_sequence).where(Conversation.id == meeting.conversation_id)
+            )
         assert sequence == 5
     finally:
         async with AsyncSession(db_engine) as cleanup:
+            await cleanup.execute(delete(Conversation).where(Conversation.project_id == project.id))
             await cleanup.execute(delete(Project).where(Project.id == project.id))
             await cleanup.execute(delete(SecurityAuditLog).where(SecurityAuditLog.user_id == admin.id))
             await cleanup.execute(delete(User).where(User.id == admin.id))

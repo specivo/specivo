@@ -1,8 +1,9 @@
 """Hooks other features fill in when a transcript is edited: passage links and the search index.
 
-Transcript review (:mod:`specivo.services.transcript_review`) calls these at
-fixed points, inside the edit's transaction and under the meeting's row lock;
-until a feature registers its hooks they do nothing.
+Transcript review (:mod:`specivo.conversations.services.transcript_review`) calls these at
+fixed points, inside the edit's transaction and under the owner's and the
+conversation's row locks; until a feature registers its hooks they do
+nothing. Passage ids are UUIDs.
 
 Passage links (:class:`PassageLinkHooks`)
     - **split**: the links of the passage stay on the part that holds the
@@ -14,7 +15,12 @@ Passage links (:class:`PassageLinkHooks`)
       (:meth:`PassageLinkHooks.on_merge`), before the second passage is
       deleted;
     - **delete**: refused with 409 ``passage_has_links`` while the passage
-      carries a link (:meth:`PassageLinkHooks.has_links`).
+      carries a held link (:meth:`PassageLinkHooks.has_links`); the links it
+      still has (unconfirmed rule links) go with it
+      (:meth:`PassageLinkHooks.on_delete`). Links have no foreign key to
+      passages, which live in another schema, so nothing cascades.
+    - **replace import**: every passage of the conversation goes, and its
+      links with it (:meth:`PassageLinkHooks.on_clear`).
     - **redact**: code points ``start..end`` of the text were replaced by
       the placeholder (:meth:`PassageLinkHooks.on_redact`). A span wholly
       before stays; one wholly after moves by the change in length; one that
@@ -23,7 +29,7 @@ Passage links (:class:`PassageLinkHooks`)
       copy of the quoted words: a quote is always read from the passage.
 
 After an import (:data:`Imported`)
-    Called with the meeting's id once an import (replace or append) has
+    Called with the conversation's id once an import (replace or append) has
     stored its passages, so derived data (the issue-key rule of passage
     links, later the search index) can follow.
 
@@ -35,11 +41,12 @@ Search (:data:`Reindex`)
     must replace its chunks **and their embeddings** in the same
     transaction (not only queue a new embedding), so no snippet, keyword or
     vector of the hidden text survives
-    (:mod:`specivo.services.transcript_redaction`).
+    (:mod:`specivo.conversations.services.transcript_redaction`).
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
@@ -49,12 +56,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 class PassageLinkHooks(Protocol):
     """How passage links follow a transcript edit; see the module docstring. Offsets count code points."""
 
-    async def has_links(self, session: AsyncSession, passage_id: int) -> bool:
+    async def has_links(self, session: AsyncSession, passage_id: uuid.UUID) -> bool:
         """Whether the passage carries a link, a decision or an action item (a delete is then refused)."""
         ...
 
     async def on_split(
-        self, session: AsyncSession, passage_id: int, new_passage_id: int, cut: int, second_offset: int
+        self, session: AsyncSession, passage_id: uuid.UUID, new_passage_id: uuid.UUID, cut: int, second_offset: int
     ) -> None:
         """Passage *passage_id* was split at code point *cut* of its old text; the rest is *new_passage_id*.
 
@@ -64,19 +71,27 @@ class PassageLinkHooks(Protocol):
         """
         ...
 
-    async def on_merge(self, session: AsyncSession, first_id: int, second_id: int, shift: int) -> None:
+    async def on_merge(self, session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, shift: int) -> None:
         """Passage *second_id* is merged into *first_id*; its spans start *shift* code points later. Before delete."""
         ...
 
-    async def on_redact(self, session: AsyncSession, passage_id: int, start: int, end: int, length: int) -> None:
+    async def on_redact(self, session: AsyncSession, passage_id: uuid.UUID, start: int, end: int, length: int) -> None:
         """Code points *start*..*end* of the passage's old text are now a placeholder of *length* code points."""
         ...
 
+    async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID]) -> None:
+        """Passages *passage_ids* are deleted (a delete, a merge): remove what still points at them."""
+        ...
 
-#: The search index follows a change: ``(session, meeting_id, changed passage ids, removed passage ids)``.
-Reindex = Callable[[AsyncSession, int, Sequence[int], Sequence[int]], Awaitable[None]]
+    async def on_clear(self, session: AsyncSession, conversation_id: int) -> None:
+        """Every passage of the conversation is deleted (a replace import)."""
+        ...
 
-#: Derived data follows an import: ``(session, meeting_id)``.
+
+#: The search index follows a change: ``(session, conversation_id, changed passage ids, removed passage ids)``.
+Reindex = Callable[[AsyncSession, int, Sequence[uuid.UUID], Sequence[uuid.UUID]], Awaitable[None]]
+
+#: Derived data follows an import: ``(session, conversation_id)``.
 Imported = Callable[[AsyncSession, int], Awaitable[None]]
 
 _link_hooks: list[PassageLinkHooks] = []
@@ -120,7 +135,7 @@ def unregister_imported(hook: Imported) -> None:
         _imported.remove(hook)
 
 
-async def has_links(session: AsyncSession, passage_id: int) -> bool:
+async def has_links(session: AsyncSession, passage_id: uuid.UUID) -> bool:
     """Whether any registered hook finds a link on the passage."""
     for hooks in _link_hooks:
         if await hooks.has_links(session, passage_id):
@@ -128,26 +143,40 @@ async def has_links(session: AsyncSession, passage_id: int) -> bool:
     return False
 
 
-async def on_split(session: AsyncSession, passage_id: int, new_passage_id: int, cut: int, second_offset: int) -> None:
+async def on_split(
+    session: AsyncSession, passage_id: uuid.UUID, new_passage_id: uuid.UUID, cut: int, second_offset: int
+) -> None:
     for hooks in _link_hooks:
         await hooks.on_split(session, passage_id, new_passage_id, cut, second_offset)
 
 
-async def on_merge(session: AsyncSession, first_id: int, second_id: int, shift: int) -> None:
+async def on_merge(session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, shift: int) -> None:
     for hooks in _link_hooks:
         await hooks.on_merge(session, first_id, second_id, shift)
 
 
-async def on_redact(session: AsyncSession, passage_id: int, start: int, end: int, length: int) -> None:
+async def on_redact(session: AsyncSession, passage_id: uuid.UUID, start: int, end: int, length: int) -> None:
     for hooks in _link_hooks:
         await hooks.on_redact(session, passage_id, start, end, length)
 
 
-async def reindex(session: AsyncSession, meeting_id: int, changed: Sequence[int], removed: Sequence[int]) -> None:
+async def on_delete(session: AsyncSession, passage_ids: Sequence[uuid.UUID]) -> None:
+    for hooks in _link_hooks:
+        await hooks.on_delete(session, passage_ids)
+
+
+async def on_clear(session: AsyncSession, conversation_id: int) -> None:
+    for hooks in _link_hooks:
+        await hooks.on_clear(session, conversation_id)
+
+
+async def reindex(
+    session: AsyncSession, conversation_id: int, changed: Sequence[uuid.UUID], removed: Sequence[uuid.UUID]
+) -> None:
     for hook in _reindex:
-        await hook(session, meeting_id, changed, removed)
+        await hook(session, conversation_id, changed, removed)
 
 
-async def imported(session: AsyncSession, meeting_id: int) -> None:
+async def imported(session: AsyncSession, conversation_id: int) -> None:
     for hook in _imported:
-        await hook(session, meeting_id)
+        await hook(session, conversation_id)

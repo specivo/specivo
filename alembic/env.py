@@ -36,27 +36,45 @@ _MIGRATION_ONLY: dict[str, frozenset[str]] = {
     ),
 }
 
-#: Partitions of a partitioned table (``security_audit_logs_2026_03``, ``..._default``).
-#: The partition task creates and drops them at run time; the model maps only the parent.
+#: The schemas the models live in: the core and the conversations (``specivo.conversations``).
+_SCHEMAS = frozenset({"public", "conv"})
+
+#: Partitions of a partitioned table (``security_audit_logs_2026_03``, ``conv.passages_meeting``,
+#: ``conv.passages_meeting_2026_12``, ``..._default``), as ``(schema, name)``. The partition task
+#: and the migrations create them; the model maps only the parent.
 _PARTITIONS_SQL = text(
-    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-    "WHERE c.relispartition AND c.relkind IN ('r', 'p') AND n.nspname = current_schema()"
-)
+    "SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE c.relispartition AND c.relkind IN ('r', 'p') AND n.nspname = ANY(:schemas)"
+).bindparams(schemas=sorted(_SCHEMAS))
+
+
+def _inherited_foreign_key(obj, type_) -> bool:
+    """A foreign key PostgreSQL adds per partition of a referenced partitioned table (``<name>_1``, ...)."""
+    if type_ != "foreign_key_constraint" or obj.name is None:
+        return False
+    stem, _sep, suffix = obj.name.rpartition("_")
+    return suffix.isdigit() and any(fk.name == stem for fk in obj.parent.foreign_key_constraints if fk is not obj)
 
 
 def _include_object(obj, name, type_, reflected, compare_to) -> bool:
     if not (reflected and compare_to is None):
         return True
+    if _inherited_foreign_key(obj, type_):
+        return False
     if type_ == "column":
         name = f"{obj.table.name}.{name}"
     return name not in _MIGRATION_ONLY.get(type_, frozenset())
 
 
-def _name_filter(partitions: frozenset[str]):
-    """Skip partition tables before reflection, so neither they nor their indexes are compared."""
+def _name_filter(partitions: frozenset[tuple[str, str]]):
+    """Only the model schemas; skip partition tables before reflection, so neither they nor their indexes count."""
 
-    def include_name(name, type_, _parent_names) -> bool:
-        return not (type_ == "table" and name in partitions)
+    def include_name(name, type_, parent_names) -> bool:
+        if type_ == "schema":
+            return name is None or name in _SCHEMAS
+        if type_ == "table":
+            return (parent_names.get("schema_name") or "public", name) not in partitions
+        return True
 
     return include_name
 
@@ -86,7 +104,7 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection) -> None:
-    partitions = frozenset(connection.scalars(_PARTITIONS_SQL))
+    partitions = frozenset((schema, name) for schema, name in connection.execute(_PARTITIONS_SQL))
     # End the transaction the query opened: Alembic must open its own, or it would
     # run the migrations inside this one and never commit them.
     connection.commit()
@@ -95,6 +113,7 @@ def do_run_migrations(connection) -> None:
         target_metadata=target_metadata,
         include_name=_name_filter(partitions),
         include_object=_include_object,
+        include_schemas=True,
         # Include schema comparison for new column types/constraints
         compare_type=True,
     )

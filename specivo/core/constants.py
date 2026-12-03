@@ -255,7 +255,7 @@ TRANSCRIPT_MAX_TIME_MS = 2_147_483_647
 # Warnings and errors kept in a parse report; the counts per code cover all of them.
 TRANSCRIPT_MAX_REPORTED_ISSUES = 200
 
-# Transcript preview and import (services/transcript_service).
+# Transcript preview and import (conversations/services/transcript_service).
 # Passages a preview returns; fatal errors a 422 ``transcript_invalid`` lists.
 TRANSCRIPT_PREVIEW_PASSAGES = 20
 TRANSCRIPT_ERRORS_SHOWN = 20

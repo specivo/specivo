@@ -1,12 +1,17 @@
 """Passage links: a passage, a range of passages or a span inside one, linked to an issue or a wiki page.
 
 ``passage_links``
-    ``passage_id`` is the passage (the first of a range); ``end_passage_id``
-    the last passage of a range in the same meeting (NULL for one passage);
-    ``span_start`` / ``span_end`` the code points of a span inside one
-    passage (NULL for the whole passage; never with a range). ``meeting_id``
-    is the passage's meeting, kept on the row so the readers of a meeting
-    and of a quote filter by it in one statement. ``link_type`` is
+    ``passage_id`` is the passage (the first of a range) and
+    ``passage_number`` its number; ``end_passage_id`` / ``end_passage_number``
+    the last passage of a range in the same conversation (NULL for one
+    passage); ``span_start`` / ``span_end`` the code points of a span inside
+    one passage (NULL for the whole passage; never with a range).
+    ``conversation_id`` is the passage's conversation, so the readers of a
+    meeting and of a quote filter by it in one statement. The passages live
+    in schema ``conv``: there is **no foreign key** to them, so the link hooks
+    move or delete links whenever passages are split, merged, deleted or
+    replaced, and a meeting's or project's delete removes its links
+    explicitly (``specivo.conversations.services.passage_link_hooks``). ``link_type`` is
     ``discussed``, ``created_from`` (the issue was created from the passage)
     or ``action_for``. The target is exactly one issue or one wiki page.
     One link per passage, type and target.
@@ -23,9 +28,11 @@ Who may read a link is the meeting's rule
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -47,7 +54,10 @@ SPAN_CHECK_SQL = (
     "(span_start IS NOT NULL AND span_end IS NOT NULL AND span_start >= 0 AND span_end > span_start"
     " AND end_passage_id IS NULL)"
 )
-RANGE_CHECK_SQL = "end_passage_id IS NULL OR end_passage_id <> passage_id"
+RANGE_CHECK_SQL = (
+    "(end_passage_id IS NULL AND end_passage_number IS NULL) OR "
+    "(end_passage_id IS NOT NULL AND end_passage_number IS NOT NULL AND end_passage_id <> passage_id)"
+)
 
 
 class PassageLink(Base, ProvenanceMixin):
@@ -60,8 +70,8 @@ class PassageLink(Base, ProvenanceMixin):
         CheckConstraint(ONE_TARGET_CHECK_SQL, name="ck_passage_links_one_target"),
         CheckConstraint(SPAN_CHECK_SQL, name="ck_passage_links_span"),
         CheckConstraint(RANGE_CHECK_SQL, name="ck_passage_links_range"),
-        Index("ix_passage_links_meeting_id", "meeting_id"),
-        # For the passage's own lookups and the cascade of a passage delete (the unique indexes are partial).
+        Index("ix_passage_links_conversation_id", "conversation_id"),
+        # For the passage's own lookups and the removal with a passage (the unique indexes are partial).
         Index("ix_passage_links_passage_id", "passage_id"),
         Index("ix_passage_links_end_passage_id", "end_passage_id", postgresql_where=text("end_passage_id IS NOT NULL")),
         Index(
@@ -93,9 +103,11 @@ class PassageLink(Base, ProvenanceMixin):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    meeting_id: Mapped[int] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"), nullable=False)
-    passage_id: Mapped[int] = mapped_column(ForeignKey("passages.id", ondelete="CASCADE"), nullable=False)
-    end_passage_id: Mapped[int | None] = mapped_column(ForeignKey("passages.id", ondelete="CASCADE"), nullable=True)
+    conversation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    passage_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    passage_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_passage_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    end_passage_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     span_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
     span_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
     link_type: Mapped[str] = mapped_column(String(16), nullable=False)

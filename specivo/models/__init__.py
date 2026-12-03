@@ -38,13 +38,6 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.notification import Notification, NotificationPreference
-from specivo.models.passage import (
-    MeetingSpeaker,
-    Passage,
-    PassageRedaction,
-    PassageRevision,
-    PassageRevisionOriginal,
-)
 from specivo.models.passage_link import PassageLink
 from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.reaction import Mention, Reaction
@@ -168,12 +161,7 @@ __all__ = [
     "Meeting",
     "MeetingLink",
     "MeetingParticipant",
-    "MeetingSpeaker",
-    "Passage",
     "PassageLink",
-    "PassageRedaction",
-    "PassageRevision",
-    "PassageRevisionOriginal",
     "Member",
     "MemberRole",
     "Project",
@@ -208,5 +196,8 @@ __all__ = [
 # Registers the session events that keep search chunks and the entity link
 # graph in step with content. Imported here, after every model, so that any
 # process that loads the models (api, worker, CLI, tests) indexes the same way.
+# The conversation models (schema ``conv``) join the metadata here, so Alembic and the
+# drift check see them; they are imported from their own package, never through this module.
+import specivo.conversations.models
 import specivo.services.entity_link_index
 import specivo.services.search_index_service  # noqa: F401

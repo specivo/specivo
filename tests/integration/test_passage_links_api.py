@@ -11,9 +11,9 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import Passage
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
-from specivo.models.passage import Passage
 from specivo.models.passage_link import PassageLink
 from specivo.models.role import Role
 from specivo.services.permission_service import clear_role_cache
@@ -67,8 +67,12 @@ async def _wiki_page(db: AsyncSession, w: World, title: str) -> str:
 
 
 async def _meeting_id(db: AsyncSession, w: World, number: int) -> int:
+    """The id of the meeting's conversation: the rule runs per conversation."""
     return int(
-        await db.scalar(select(Meeting.id).where(Meeting.project_id == w.project.id, Meeting.number == number)) or 0
+        await db.scalar(
+            select(Meeting.conversation_id).where(Meeting.project_id == w.project.id, Meeting.number == number)
+        )
+        or 0
     )
 
 
@@ -352,7 +356,9 @@ async def test_issue_keys_in_passages_link_by_rule(
     )
     assert confirmed.status_code == 200 and confirmed.json()["provenance"]["confirmation"] == "agent_confirmed"
     two = (await passages(client, world, number))[2]
-    two_id = await db_session.scalar(select(Passage.id).where(Passage.meeting_id == meeting_id, Passage.number == 2))
+    two_id = await db_session.scalar(
+        select(Passage.id).where(Passage.conversation_id == meeting_id, Passage.number == 2)
+    )
     resp = await call(
         client, world, "author", "PATCH", f"{world.base}{number}/passages/2/",
         json={"lock_version": two["lock_version"], "text": "Agreed."},
@@ -629,8 +635,8 @@ async def test_a_public_project_gets_no_quote_by_default(
 async def test_the_rule_task_and_its_queueing_never_fail_on_a_gone_meeting_or_broker(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from specivo.services import passage_link_hooks
-    from specivo.services.passage_link_rules import link_meeting
+    from specivo.conversations.services import passage_link_hooks
+    from specivo.conversations.services.passage_link_rules import link_conversation as link_meeting
     from specivo.tasks import meetings
 
     assert await link_meeting(db_session, 2_000_000_000) is None

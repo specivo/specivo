@@ -11,33 +11,46 @@ acting principal of the call. A browser session records only the user.
 so the history of one passage (:meth:`RevisionReader.list_for_reader` with
 ``passage``) also finds the split that made it and the merge that ended it.
 
+Rows are kept per conversation and read in ``seq`` order: their ids are UUID
+v7 built from the time of the passage they concern (the conversation's base
+time when none), so a month of a kind keeps its history in the same
+partitions as its passages, and the ids do not sort by when a change was made.
+
 Reading needs only that the reader may open the meeting (the router checks);
 users are named as the reader may see them ("Someone" otherwise). The text
 fields of a row a redaction hid hold the placeholder, and only a reader
 allowed to see redacted text gets the originals
-(:func:`specivo.services.transcript_redaction.revision_texts`).
+(:func:`specivo.conversations.services.transcript_redaction.revision_texts`).
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, cast
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.meeting import TRANSCRIPT_IMPORTED, TRANSCRIPT_VERIFIED, Meeting
-from specivo.models.passage import PassageRevision
+from specivo.conversations.ids import uuid7_at
+from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.passage import PassageRevision
+from specivo.conversations.policy import (
+    EVENT_TRANSCRIPT_UNVERIFIED,
+    TranscriptOwner,
+    policy_for,
+)
+from specivo.conversations.schemas.transcript_review import PassageRevisionOut, RevisionAction
 from specivo.models.user import User
-from specivo.schemas.transcript_review import PassageRevisionOut, RevisionAction
 from specivo.services import acting_principal, meeting_participants
-from specivo.services.meeting_service import principal_details
-from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 #: Why a verified transcript stopped being so: taken back on request, or changed (edit or import).
 REASON_REQUEST = "request"
 REASON_EDITED = "edited"
 
-_audit = SecurityAuditService()
+#: Transcript statuses an owner keeps (a meeting's ``transcript_status``).
+STATUS_NONE = "none"
+STATUS_IMPORTED = "imported"
+STATUS_VERIFIED = "verified"
 
 
 def principal_columns(actor: User) -> dict[str, Any]:
@@ -54,16 +67,19 @@ def principal_columns(actor: User) -> dict[str, Any]:
 
 def record(
     session: AsyncSession,
-    meeting: Meeting,
+    conversation: Conversation,
     actor: User,
     action: str,
     *,
+    at: datetime,
     passage_number: int | None = None,
     numbers: list[int] | None = None,
     **values: Any,
 ) -> PassageRevision:
     """Add one revision row of *action* by *actor*; *values* are the old and new columns and ``details``.
 
+    *at* is the time the row belongs to (the passage's ``occurred_at``, or the
+    conversation's base time), which gives its id and so its partition.
     *numbers* (default: *passage_number*) go into ``details["numbers"]``.
     """
     details = dict(values.pop("details", None) or {})
@@ -71,7 +87,9 @@ def record(
     if involved:
         details["numbers"] = involved
     row = PassageRevision(
-        meeting_id=meeting.id,
+        kind=conversation.kind,
+        id=uuid7_at(at),
+        conversation_id=conversation.id,
         passage_number=passage_number,
         action=action,
         details=details or None,
@@ -82,41 +100,33 @@ def record(
     return row
 
 
-async def log_review_event(
-    session: AsyncSession, meeting: Meeting, actor: User, event: AuditEvent, extra: dict[str, Any]
-) -> None:
-    """The audit row of a verify or unverify: the meeting number, *extra* and the principal; never any text."""
-    details: dict[str, Any] = {"number": meeting.number, **extra}
-    details.update(principal_details(actor))
-    await _audit.log_event(
-        session,
-        event,
-        user_id=actor.id,
-        resource_type="meeting",
-        resource_id=meeting.id,
-        project_id=meeting.project_id,
-        details=details,
-    )
-
-
 async def set_unverified(
-    session: AsyncSession, meeting: Meeting, actor: User, reason: str, *, after: str | None = None
+    session: AsyncSession,
+    conversation: Conversation,
+    owner: TranscriptOwner,
+    actor: User,
+    reason: str,
+    *,
+    after: str | None = None,
 ) -> None:
     """Make the transcript ``imported`` again with an ``unverify`` row and its audit event (*after*: the change)."""
-    meeting.transcript_status = TRANSCRIPT_IMPORTED
-    meeting.verified_by_id = None
-    meeting.verified_at = None
+    policy = policy_for(conversation.kind)
+    owner.transcript_status = STATUS_IMPORTED
+    owner.verified_by_id = None
+    owner.verified_at = None
     details: dict[str, Any] = {"reason": reason}
     if after is not None:
         details["after"] = after
-    record(session, meeting, actor, "unverify", details=details)
-    await log_review_event(session, meeting, actor, AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED, details)
+    record(session, conversation, actor, "unverify", at=policy.base_time(owner), details=details)
+    await policy.audit(session, owner, actor, EVENT_TRANSCRIPT_UNVERIFIED, details)
 
 
-async def unverify_after_change(session: AsyncSession, meeting: Meeting, actor: User, action: str) -> None:
+async def unverify_after_change(
+    session: AsyncSession, conversation: Conversation, owner: TranscriptOwner, actor: User, action: str
+) -> None:
     """After any change to a verified transcript (edit, split, merge, delete, import): it is no longer verified."""
-    if meeting.transcript_status == TRANSCRIPT_VERIFIED:
-        await set_unverified(session, meeting, actor, REASON_EDITED, after=action)
+    if owner.transcript_status == STATUS_VERIFIED:
+        await set_unverified(session, conversation, owner, actor, REASON_EDITED, after=action)
 
 
 class RevisionReader:
@@ -125,24 +135,24 @@ class RevisionReader:
     async def list_for_reader(
         self,
         session: AsyncSession,
-        meeting: Meeting,
+        conversation: Conversation,
         reader: User,
         *,
         passage: int | None = None,
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[list[PassageRevisionOut], int]:
-        """A page of the meeting's revisions, oldest first, and how many there are; *passage* narrows to one number."""
-        where = [PassageRevision.meeting_id == meeting.id]
+        """A page of the conversation's revisions, oldest first, and how many; *passage* narrows to one number."""
+        where = [PassageRevision.conversation_id == conversation.id]
         if passage is not None:
             where.append(
                 or_(PassageRevision.passage_number == passage, PassageRevision.details["numbers"].contains([passage]))
             )
-        total = int(await session.scalar(select(func.count(PassageRevision.id)).where(*where)) or 0)
+        total = int(await session.scalar(select(func.count()).where(*where)) or 0)
         rows = list(
             (
                 await session.execute(
-                    select(PassageRevision).where(*where).order_by(PassageRevision.id).offset(offset).limit(limit)
+                    select(PassageRevision).where(*where).order_by(PassageRevision.seq).offset(offset).limit(limit)
                 )
             ).scalars()
         )
@@ -150,9 +160,9 @@ class RevisionReader:
             session, reader, {uid for r in rows for uid in (r.user_id, r.on_behalf_of_id) if uid is not None}
         )
         # Imported here: transcript_redaction writes its rows through this module.
-        from specivo.services import transcript_redaction
+        from specivo.conversations.services import transcript_redaction
 
-        texts = await transcript_redaction.revision_texts(session, meeting, reader, rows)
+        texts = await transcript_redaction.revision_texts(session, conversation, reader, rows)
         return [
             PassageRevisionOut(
                 id=r.id,

@@ -22,10 +22,10 @@ from typing import cast
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import Speaker
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
-from specivo.models.passage import MeetingSpeaker
 from specivo.models.user import User
 from specivo.schemas.meeting import (
     ExternalParticipantOut,
@@ -206,9 +206,9 @@ async def external_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:
         select(MeetingParticipant.external_participant_id)
         .where(MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.external_participant_id.is_not(None))
         .union(
-            select(MeetingSpeaker.external_participant_id).where(
-                MeetingSpeaker.meeting_id == meeting_id, MeetingSpeaker.external_participant_id.is_not(None)
-            )
+            select(Speaker.external_participant_id)
+            .join(Meeting, Meeting.conversation_id == Speaker.conversation_id)
+            .where(Meeting.id == meeting_id, Speaker.external_participant_id.is_not(None))
         )
     )
     return [eid for eid in rows.scalars() if eid is not None]

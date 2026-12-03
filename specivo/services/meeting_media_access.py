@@ -14,7 +14,7 @@ at all (``AttachmentService.get_visible``).
 hides, and the passage times point at them. So while a meeting has any
 redaction its recording is served only to a reader allowed to see redacted
 text (a signed-in global or project administrator,
-``transcript_redaction.can_see_redacted``); everyone else, every API key
+``conversations.api.can_see_redacted``); everyone else, every API key
 included, gets 404, as for a file they may not see.
 
 Playing uploads as they are has risks an administrator should know (a
@@ -30,9 +30,9 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.models.meeting import Meeting
 from specivo.models.user import User
-from specivo.services import transcript_redaction
 
 
 @dataclass(frozen=True)
@@ -52,8 +52,8 @@ async def media_file(session: AsyncSession, user: User, meeting: Meeting, attach
     """
     if meeting.media_attachment_id is None or attachment_id != meeting.media_attachment_id:
         return None
-    if await transcript_redaction.has_redactions(
-        session, meeting.id
-    ) and not await transcript_redaction.can_see_redacted(session, user, meeting.project_id):
+    if await conversations.has_redactions(
+        session, meeting.conversation_id
+    ) and not await conversations.can_see_redacted(session, user, meeting.project_id):
         return None
     return MediaFile(attachment_id)

@@ -32,10 +32,10 @@ from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.conversations.models.passage import Speaker
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
-from specivo.models.passage import MeetingSpeaker
 from specivo.models.user import User
 from specivo.schemas.meeting import ExternalParticipantCreate, ExternalParticipantUpdate
 from specivo.services.meeting_visibility import visible_meetings_clause
@@ -86,9 +86,9 @@ def _uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
             .where(MeetingParticipant.external_participant_id == ExternalParticipant.id, *conditions)
         ),
         exists(
-            select(MeetingSpeaker.id)
-            .join(Meeting, Meeting.id == MeetingSpeaker.meeting_id)
-            .where(MeetingSpeaker.external_participant_id == ExternalParticipant.id, *conditions)
+            select(Speaker.id)
+            .join(Meeting, Meeting.conversation_id == Speaker.conversation_id)
+            .where(Speaker.external_participant_id == ExternalParticipant.id, *conditions)
         ),
     )
 

@@ -29,9 +29,10 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.conversation import KIND_MEETING
+from specivo.conversations.models.passage import Passage
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import Meeting
-from specivo.models.passage import Passage
 from specivo.schemas.media_probe import MediaProbeOut
 from specivo.schemas.meeting import MediaWarningOut
 from specivo.services.media_probe import unplayable_reason
@@ -62,9 +63,10 @@ async def transcript_ends(session: AsyncSession, meeting_ids: Iterable[int]) -> 
     if not ids:
         return {}
     rows = await session.execute(
-        select(Passage.meeting_id, func.max(func.coalesce(Passage.end_ms, Passage.start_ms)))
-        .where(Passage.meeting_id.in_(ids))
-        .group_by(Passage.meeting_id)
+        select(Meeting.id, func.max(func.coalesce(Passage.end_ms, Passage.start_ms)))
+        .join(Passage, (Passage.kind == KIND_MEETING) & (Passage.conversation_id == Meeting.conversation_id))
+        .where(Meeting.id.in_(ids))
+        .group_by(Meeting.id)
     )
     return {meeting_id: int(end) for meeting_id, end in rows.all() if meeting_id is not None and end is not None}
 

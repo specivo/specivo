@@ -3,8 +3,17 @@
 from specivo.testing.factories.meeting import (
     ExternalParticipantFactory,
     MeetingFactory,
-    MeetingSpeakerFactory,
     PassageFactory,
+    SpeakerFactory,
+    add_meeting,
+    conversation_id_of,
 )
 
-__all__ = ["ExternalParticipantFactory", "MeetingFactory", "MeetingSpeakerFactory", "PassageFactory"]
+__all__ = [
+    "ExternalParticipantFactory",
+    "MeetingFactory",
+    "PassageFactory",
+    "SpeakerFactory",
+    "add_meeting",
+    "conversation_id_of",
+]

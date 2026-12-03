@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from specivo.services.passage_link_hooks import _union
-from specivo.services.passage_link_reads import QUOTE_MAX_CHARS, cut_quote, span_text
-from specivo.services.passage_link_rules import MAX_KEYS_PER_PASSAGE, keys_in
-from specivo.services.passage_link_service import escape_markdown
+from specivo.conversations.services.passage_link_hooks import _union
+from specivo.conversations.services.passage_link_reads import QUOTE_MAX_CHARS, cut_quote, span_text
+from specivo.conversations.services.passage_link_rules import MAX_KEYS_PER_PASSAGE, keys_in
+from specivo.conversations.services.passage_link_service import escape_markdown
 
 pytestmark = pytest.mark.unit
 

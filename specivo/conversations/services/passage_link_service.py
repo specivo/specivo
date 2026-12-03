@@ -57,27 +57,30 @@ import re
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.conversations.models.conversation import KIND_MEETING
+from specivo.conversations.models.passage import Passage
+from specivo.conversations.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
+from specivo.conversations.services import conversation_service
+from specivo.conversations.services.passage_link_hooks import PENDING_ORIGINS
+from specivo.conversations.services.passage_link_reads import cut_quote
+from specivo.conversations.services.transcript_text import BadSpanError, redaction_span
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
-from specivo.models.passage import Passage
 from specivo.models.passage_link import LINK_CREATED_FROM, PassageLink
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
-from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_link_service import authorize_target, resolve_target, target_of, visible_items
 from specivo.services.meeting_visibility import meeting_ref
-from specivo.services.passage_link_hooks import PENDING_ORIGINS
-from specivo.services.passage_link_reads import cut_quote
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.provenance import confirmation_stamp, stamp
-from specivo.services.transcript_text import BadSpanError, redaction_span
 
 CODE_LINK_EXISTS = "link_exists"
 CODE_BAD_RANGE = "bad_passage_range"
@@ -94,6 +97,16 @@ _LINE_START = re.compile(r"^(\s*)([-+]|\d+\.)(\s)")
 _RULE_LINE = re.compile(r"^[\s\\*_=-]*$")
 # A word joiner after "@" keeps the text as said but no longer names a login (no mention notification).
 _WORD_JOINER = "\u2060"
+
+
+def _passages_of(meeting: Meeting) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    """The passages of the meeting's conversation (the kind prunes to its partitions)."""
+    return Passage.kind == KIND_MEETING, Passage.conversation_id == meeting.conversation_id
+
+
+async def _lock_transcript(session: AsyncSession, meeting: Meeting) -> None:
+    """The conversation's row lock, after the meeting's: link writes queue with edits and the issue-key rule."""
+    await conversation_service.lock(session, await conversation_service.get(session, meeting.conversation_id))
 
 
 def _passage_not_found() -> NotFoundError:
@@ -118,7 +131,7 @@ class PassageLinkService:
     async def _passage(self, session: AsyncSession, meeting: Meeting, number: int) -> Passage:
         passage = await session.scalar(
             select(Passage)
-            .where(Passage.meeting_id == meeting.id, Passage.number == number)
+            .where(*_passages_of(meeting), Passage.number == number)
             .execution_options(populate_existing=True)
         )
         if passage is None:
@@ -131,10 +144,8 @@ class PassageLinkService:
         """The last passage of a range: a later passage of the same meeting (422 otherwise); None for no range."""
         if end_number is None or end_number == passage.number:
             return None
-        end = await session.scalar(
-            select(Passage).where(Passage.meeting_id == meeting.id, Passage.number == end_number)
-        )
-        if end is None or end.position <= passage.position:
+        end = await session.scalar(select(Passage).where(*_passages_of(meeting), Passage.number == end_number))
+        if end is None or (end.position or 0) <= (passage.position or 0):
             raise AppError(
                 code=CODE_BAD_RANGE,
                 message=_("A range ends on a later passage of the same meeting."),
@@ -167,6 +178,7 @@ class PassageLinkService:
         """Link passage *number* (or a range, or a span of it) to ``data.target``; see the module docstring."""
         item = await resolve_target(session, actor, data.target)
         await authorize_target(session, meeting, item, actor)
+        await _lock_transcript(session, meeting)
         passage = await self._passage(session, meeting, number)
         end = await self._range_end(session, meeting, passage, data.end_number)
         span = self._span(passage, data.span_start, data.span_end)
@@ -196,9 +208,11 @@ class PassageLinkService:
             await session.delete(existing)  # a rejected suggestion gives way to a deliberate link
             await session.flush()
         link = PassageLink(
-            meeting_id=meeting.id,
+            conversation_id=meeting.conversation_id,
             passage_id=passage.id,
+            passage_number=passage.number,
             end_passage_id=end.id if end is not None else None,
+            end_passage_number=end.number if end is not None else None,
             span_start=span[0],
             span_end=span[1],
             link_type=link_type,
@@ -210,19 +224,20 @@ class PassageLinkService:
             async with session.begin_nested():
                 session.add(link)
                 await session.flush()
-        except IntegrityError as exc:  # pragma: no cover - the meeting's lock serialises link writes
+        except IntegrityError as exc:  # pragma: no cover - the conversation's lock serialises link writes
             raise _link_exists() from exc
         return link
 
     async def _own_link(self, session: AsyncSession, meeting: Meeting, link_id: int, actor: User) -> PassageLink:
         """A link of *meeting* whose target *actor* sees, after the target check; 404 otherwise."""
         link = await session.get(PassageLink, link_id, populate_existing=True)
-        if link is None or link.meeting_id != meeting.id:
+        if link is None or link.conversation_id != meeting.conversation_id:
             raise _link_not_found()
         item = target_of(link)
         if item not in await visible_items(session, actor, [item]):
             raise _link_not_found()
         await authorize_target(session, meeting, item, actor)
+        await _lock_transcript(session, meeting)
         # Read again under the meeting's lock: the rule or another reviewer may have changed it meanwhile.
         await session.refresh(link)
         return link
@@ -277,6 +292,7 @@ class PassageLinkService:
         await guard(session, actor, Permission.ADD_ISSUES, project.id)
         await guard(session, actor, Permission.VIEW_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.VIEW_MEETINGS, meeting)
+        await _lock_transcript(session, meeting)
         passage = await self._passage(session, meeting, number)
         end = await self._range_end(session, meeting, passage, data.end_number)
         copy = data.copy_quote if data.copy_quote is not None else _copies_by_default(meeting, project)
@@ -313,7 +329,7 @@ class PassageLinkService:
                     await session.execute(
                         select(Passage.text)
                         .where(
-                            Passage.meeting_id == meeting.id,
+                            *_passages_of(meeting),
                             Passage.position.between(passage.position, end.position),
                         )
                         .order_by(Passage.position)
