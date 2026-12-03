@@ -27,7 +27,7 @@ from specivo.core.middleware import AuditBatchMiddleware
 from specivo.core.redis import get_redis
 from specivo.core.security import audit_refused_credential
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services import audit_throttle
+from specivo.services import audit_throttle, audit_throttle_sweep
 from specivo.services.audit_throttle import (
     ADDRESSES_SUFFIX,
     COUNT_SUFFIX,
@@ -52,6 +52,12 @@ def _own_valkey(db_session: AsyncSession) -> None:
     """Every test takes ``db_session``, whose teardown empties this worker's Valkey database."""
 
 
+def _counted(details: dict) -> dict:
+    """*details* of a row that carries a count, without its time span and claim (checked to be there)."""
+    assert details["first_at"] <= details["last_at"]
+    return {k: v for k, v in details.items() if k not in ("first_at", "last_at", "throttle_claim")}
+
+
 async def _rows(db: AsyncSession, ip_prefix: str) -> list[SecurityAuditLog]:
     stmt = only_own_audit_rows(
         select(SecurityAuditLog)
@@ -73,7 +79,7 @@ async def _close_window(key: str) -> None:
 
 async def _sweep(engine: AsyncEngine) -> int:
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        return await audit_throttle.sweep(session)
+        return await audit_throttle_sweep.sweep(session)
 
 
 def _from(client: AsyncClient, ip: str) -> AsyncClient:
@@ -113,7 +119,7 @@ async def test_rest_hundred_bad_keys_write_one_row_and_the_next_says_99_were_lef
         assert (await http.get("/api/v1/my/api-keys/", headers=_bad_key())).status_code == 401
 
     first_row, second = await _rows(db_session, ip)
-    assert second.details == {"reason": "api_key_invalid", "suppressed": 99}
+    assert _counted(second.details) == {"reason": "api_key_invalid", "suppressed": 99}
     assert second.ip_address == ip and second.request_id is not None
 
 
@@ -182,7 +188,7 @@ async def test_mcp_hundred_refused_keys_write_one_row_and_the_next_says_99_were_
         await _refuse_mcp(ip, 1)
 
     _first, second = await _rows(db_session, ip)
-    assert second.details == {"reason": "api_key_invalid", "source": "mcp", "suppressed": 99}
+    assert _counted(second.details) == {"reason": "api_key_invalid", "source": "mcp", "suppressed": 99}
 
 
 async def test_an_mcp_refusal_does_not_hide_a_rest_refusal(db_engine: AsyncEngine, db_session: AsyncSession) -> None:
@@ -214,7 +220,7 @@ async def test_an_ipv6_64_is_one_key_and_its_addresses_are_listed(db_session: As
     await audit_refused_credential(db_session, "invalid_jwt", ip_address=f"{prefix}:c")
     last = (await _rows(db_session, prefix))[-1]
     assert last.ip_address == f"{prefix}:c"
-    assert last.details == {"reason": "invalid_jwt", "suppressed": 2, "ips": [f"{prefix}:b"]}
+    assert _counted(last.details) == {"reason": "invalid_jwt", "suppressed": 2, "ips": [f"{prefix}:b"]}
 
 
 async def test_the_sweep_writes_the_tail_count_with_the_address(
@@ -235,7 +241,7 @@ async def test_the_sweep_writes_the_tail_count_with_the_address(
 
     first, summary = await _rows(db_session, ip)
     assert first.details == {"reason": "api_key_expired"}
-    assert summary.details == {"reason": "api_key_expired", "suppressed": 4, "summary": True}
+    assert _counted(summary.details) == {"reason": "api_key_expired", "suppressed": 4, "summary": True}
     assert (summary.ip_address, summary.request_id, summary.user_agent) == (ip, None, None)
 
 
@@ -252,7 +258,7 @@ async def test_a_summary_row_that_fails_gives_its_count_back_with_its_own_ttl(
         return False
 
     with monkeypatch.context() as patched:
-        patched.setattr(audit_throttle, "_store", broken)
+        patched.setattr(audit_throttle_sweep, "_store", broken)
         assert await _sweep(db_engine) == 0
 
     redis = await get_redis()
@@ -303,7 +309,7 @@ async def test_a_full_per_address_index_stays_bounded_and_loses_no_count(
         if r.details.get("summary") and (r.ip_address in sprayed or r.details.get("overflow"))
     ]
     by_kind = {bool(r.details.get("overflow")): r for r in summaries}
-    assert by_kind[False].details == {"reason": "invalid_jwt", "suppressed": 9, "summary": True}
+    assert _counted(by_kind[False].details) == {"reason": "invalid_jwt", "suppressed": 9, "summary": True}
     overflow = by_kind[True]
     assert overflow.details["suppressed"] == 19 * 9  # left out in the spray, none lost
     assert overflow.details["ips_omitted"] is True and len(overflow.details["ips"]) == audit_throttle.MAX_ADDRESSES
@@ -325,14 +331,14 @@ async def test_an_overflow_row_that_fails_gives_its_count_back(
         return False
 
     with monkeypatch.context() as patched:
-        patched.setattr(audit_throttle, "_store", broken)
+        patched.setattr(audit_throttle_sweep, "_store", broken)
         assert await _sweep(db_engine) == 0
     redis = await get_redis()
     assert await redis.get(f"{audit_throttle.OVERFLOW_PREFIX}auth_failure") == "2"
 
     assert await _sweep(db_engine) == 1
     [overflow] = [r for r in await _rows_of_any_address(db_session) if r.details.get("overflow")]
-    assert overflow.details == {"overflow": True, "suppressed": 2, "ips": ["198.51.100.132"], "summary": True}
+    assert _counted(overflow.details) == {"overflow": True, "suppressed": 2, "ips": ["198.51.100.132"], "summary": True}
 
 
 async def _rows_of_any_address(db: AsyncSession) -> list[SecurityAuditLog]:
@@ -378,7 +384,7 @@ async def test_a_failed_per_address_row_gives_its_count_back_without_reopening_t
     await _close_window(key)
     assert await _sweep(db_engine) == 1
     [summary] = await _rows(db_session, ip)
-    assert summary.details == {"reason": "invalid_jwt", "suppressed": 2, "summary": True}
+    assert _counted(summary.details) == {"reason": "invalid_jwt", "suppressed": 2, "summary": True}
     assert summary.ip_address == ip
 
 
@@ -387,7 +393,7 @@ async def test_a_count_given_back_never_shortens_a_newer_counts_ttl() -> None:
     key = "auth_failure:198.51.100.105:invalid_jwt"
     count = f"{KEY_PREFIX}{key}{COUNT_SUFFIX}"
     await redis.set(count, "3", ex=3000)
-    await audit_throttle._give_back(key, "", 2, "{}", [], count_ttl=10)
+    await audit_throttle.give_back(key, "", audit_throttle.Taken(2), "{}", count_ttl=10)
     assert await redis.get(count) == "5"
     assert await redis.ttl(count) > 10
 

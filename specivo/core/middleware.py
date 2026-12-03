@@ -734,15 +734,14 @@ class AuditBatchMiddleware:
     async def _finish(self, scope: Scope, buffer: list[dict], held: list[HeldEvent]) -> None:
         """Decide the held throttled events (``specivo.services.audit_throttle``), then write the buffer.
 
-        When the write fails, the throttle gets back the counts the admitted events carried.
+        Then the throttle drops the claims of the admitted events, or gets their counts back when the write failed.
         """
         from specivo.services import audit_throttle
 
         admitted = await audit_throttle.admit_held(held) if held else []
         buffer.extend(admission.row for admission in admitted)
-        events = scope["state"].get("audit_events", [])
-        if events and not await self._flush_events(events, scope.get("app")):
-            await audit_throttle.restore_all(admitted)
+        stored = not buffer or await self._flush_events(buffer, scope.get("app"))
+        await audit_throttle.settle(admitted, stored=stored)
 
     async def _flush_events(self, events: list[dict], app: object = None) -> bool:
         """Batch INSERT all collected audit events in a session of their own.

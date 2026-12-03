@@ -1054,10 +1054,30 @@ logged and never fails the request. An endpoint that audits itself once per batc
   10, not part of this key) and written as `suppressed` and `ips` (`ips_omitted` past the cap) on the key's next
   row, or, when the key stops, as a `summary: true` row without request columns by the `sweep-audit-throttle`
   beat task once the window has closed (it finds the keys in a sorted set scored by window end, never by
-  scanning). Whichever comes first takes the count atomically, so it is written once (only a Valkey answer
-  that arrives after the throttle stopped waiting can lose one). A row that cannot be stored gives its count
-  (plus itself) back and reopens its window; the sweep stops at the first row the database refuses. Without
-  Valkey every refusal is written.
+  scanning). Whichever comes first takes the count atomically, so it is written once. A row that cannot be
+  stored gives its count (plus itself) back and reopens its window; the sweep stops at the first row the
+  database refuses. Without Valkey every refusal is written.
+- **Throttle claims, time span, addresses** (all throttled keys and overflow counts). Taking a count (the
+  key's next row, the sweep's summary or overflow row) moves it into a claim (`audit:throttle-claim:<mark>`,
+  found through the sorted set `audit:throttle-claims` scored by when it is due back, at most 10,000; past
+  that a count is taken without one and a warning is logged), and the row names it in
+  `details.throttle_claim`. The claims are dropped in one call once the rows are committed. One still there
+  10 minutes later (a worker killed between taking and committing, or a Valkey answer that came after the
+  throttle stopped waiting) is settled by the next sweep: dropped when a committed audit row names it (the
+  commit went through, only the drop failed; the lookup reads only the log from an hour before the claims to
+  an hour after their TTL), else given back to its key or overflow count, which writes it later. The
+  give-back drops the claim in the same script, so concurrent sweeps give it back once. An unreadable claim
+  is logged and put back by one TTL; a failed lookup leaves the claims for the next run and the sweep goes
+  on. The event being written is not in its claim: like any buffered audit row, it is lost if the worker
+  dies before the commit. Where the throttle cannot be exact it errs towards counting twice, never towards
+  losing a count of left-out events: a commit that lands after the claim's TTL, or one that went through but
+  reported a failure, is given back too, and a Valkey answer after the wait leaves an event out and writes
+  the row anyway. Only with a full claims index can a late Valkey answer still lose a count. Every row that
+  carries a count has `details.first_at` and `details.last_at` (when its left-out events happened, on
+  Valkey's clock), kept through give-backs. The address set keeps the first 9 distinct addresses and, apart,
+  the latest one, so decoy addresses never hide the last address a key was used from (`ips` at most 10,
+  `ips_omitted` past it). An address used only between the first nine and the latest shows only as
+  `ips_omitted`.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise

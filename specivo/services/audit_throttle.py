@@ -4,14 +4,15 @@ For events a caller can repeat without bound, such as an agent that keeps
 retrying a call refused on behalf of its person (``on_behalf_of_refused``).
 The first event of a key in a window (:data:`WINDOW_SECONDS`) is written;
 the others in that window are only counted, with the distinct client
-addresses they came from (at most :data:`MAX_ADDRESSES`; ``"+"`` in the set
-marks that more were left out). The count is written once, by whichever
-comes first:
+addresses they came from (the first ones met, and always the latest; at
+most :data:`MAX_ADDRESSES`, ``"+"`` in the set marking that more were left
+out) and when they happened (first and last, on Valkey's clock). The count
+is written once, by whichever comes first:
 
-- the key's next row, which carries it as ``details["suppressed"]`` and the
+- the key's next row, which carries it as ``details["suppressed"]``, the
   addresses as ``details["ips"]`` (``details["ips_omitted"]`` when the cap was
-  reached);
-- :func:`sweep`, run by Celery beat every :data:`SWEEP_INTERVAL_SECONDS`,
+  reached) and the time span as ``details["first_at"]``/``details["last_at"]``;
+- :func:`~specivo.services.audit_throttle_sweep.sweep`, run by Celery beat every :data:`SWEEP_INTERVAL_SECONDS`,
   which writes a *summary* row for each key whose window has closed with a
   count waiting: the event and columns of the key's last left-out event,
   ``details["summary"]`` set, and no request columns (address, request id,
@@ -26,6 +27,27 @@ module's keys, skips a window still open, drops index entries whose counts
 have expired, and leaves a count it cannot attribute (no row template) to
 the key's next row.
 
+**Claim and acknowledge.** Taking a count moves it into a *claim*
+(:data:`CLAIM_PREFIX`, found through the index :data:`CLAIMS_KEY`, at most
+:data:`MAX_CLAIMS`), and its row names the claim (``details["throttle_claim"]``).
+Once the row is committed the claim is dropped. A claim still there
+:data:`CLAIM_TTL_SECONDS` later (the process was killed between taking and
+committing, or Valkey answered after the throttle stopped waiting) is
+given back by the sweep, unless a row naming it was committed: then it is
+only dropped. So a count of left-out events is never lost to a killed
+worker, and a committed row whose claim could not be dropped is not
+counted twice. The event being written is not in the claim: like any audit
+row buffered by a request, it is lost if the worker dies before the commit
+(holding it too would count it twice whenever Valkey answers late).
+
+Where the throttle cannot be exact it errs towards counting twice, never
+towards losing a count: a commit that lands more than
+:data:`CLAIM_TTL_SECONDS` after its claim, or one that went through but
+reported a failure, is given back as well; a Valkey answer that came after
+the wait leaves an event out and the row is written anyway. Only when the
+claims index is full (:data:`MAX_CLAIMS`, logged) is a count taken without
+a claim, and a late answer can then lose it, as before claims existed.
+
 A caller's :class:`Policy` says what belongs to its keys. By default the
 address is not part of the key (forwarded headers can influence it, and the
 key must not grow with them), so the addresses are counted apart. Keys built
@@ -36,25 +58,26 @@ wait a shorter time (:data:`PER_ADDRESS_COUNT_TTL_SECONDS`) for the sweep.
 
 When the row of an admitted event cannot be stored (the database fails),
 :func:`restore` gives back what the admission took: the count it carried
-plus the lost event itself, and their addresses, go back to the key, and the
-window the admission opened is reopened, so the next event (or the sweep)
-writes them. The sweep restores a count whose summary row fails the same
-way. Like every audit write, this never fails the action.
+plus the lost event itself, and their addresses and times, go back to the
+key, and the window the admission opened is reopened, so the next event (or
+the sweep) writes them. The sweep restores a count whose summary row fails
+the same way. Like every audit write, this never fails the action.
 
-The window, the count, the addresses and the row template live in Valkey.
+The window, the count, the addresses, the span and the row template live
+in Valkey (the scripts are in :mod:`specivo.services.audit_throttle_lua`).
 When Valkey cannot be asked the row is written: losing the throttle is
 better than losing the row.
 
 Inside an HTTP request (:func:`write`) the event is held on the request's
 audit context and decided after the response, in
 ``AuditBatchMiddleware``, whose own session writes the rows that pass
-(:func:`admit_held`) and gives their counts back (:func:`restore`) when that
-write fails. So the request neither asks Valkey nor takes a second database
-connection, and a refusal that writes a row costs the same before the
-response as one that does not. Outside a request (a Celery task, a command,
-an MCP call answered on another stream) the event is decided at once and
-written in a session of its own on the caller's engine, never in the
-caller's transaction, which a refusal rolls back.
+(:func:`admit_held`) and then settles their claims (:func:`settle`). So the
+request neither asks Valkey nor takes a second database connection, and a
+refusal that writes a row costs the same before the response as one that
+does not. Outside a request (a Celery task, a command, an MCP call answered
+on another stream) the event is decided at once and written in a session
+of its own on the caller's engine, never in the caller's transaction, which
+a refusal rolls back.
 """
 
 from __future__ import annotations
@@ -64,10 +87,12 @@ import json
 import logging
 import secrets
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from specivo.core.client_ip import rate_limit_subject
 from specivo.core.redis import get_redis
+from specivo.services import audit_throttle_lua as lua
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -96,19 +121,19 @@ MAX_HELD = 32
 VALKEY_TIMEOUT_SECONDS = 0.5
 #: The same wait for held events, decided after the response, where a longer one delays nobody.
 HELD_VALKEY_TIMEOUT_SECONDS = 2.0
-#: At most this many distinct client addresses are kept for one count.
+#: At most this many distinct client addresses are kept for one count: the first ones met, and the latest.
 MAX_ADDRESSES = 10
-#: How often Celery beat runs :func:`sweep`: a stopped key's count is written within about this long
-#: after its window closes (so up to about three minutes after its last written row).
+#: How often Celery beat runs the sweep (:mod:`specivo.services.audit_throttle_sweep`): a stopped key's count
+#: is written within about this long after its window closes (up to about three minutes after its last row).
 SWEEP_INTERVAL_SECONDS = 120
-#: At most this many counts are written per sweep; the rest wait for the next one.
-SWEEP_LIMIT = 1000
 #: Valkey key prefix: ``<prefix><key>`` is the window, the suffixes below the rest of the key's state.
 KEY_PREFIX = "audit:throttle:"
 COUNT_SUFFIX = ":suppressed"
 ADDRESSES_SUFFIX = ":ips"
 ROW_SUFFIX = ":row"
-_SUFFIXES = (COUNT_SUFFIX, ADDRESSES_SUFFIX, ROW_SUFFIX)
+#: Hash of when the left-out events happened (``first``, ``last``) and the latest address (``ip``).
+SPAN_SUFFIX = ":span"
+_SUFFIXES = (COUNT_SUFFIX, ADDRESSES_SUFFIX, ROW_SUFFIX, SPAN_SUFFIX)
 #: Sorted set of the keys with a count waiting, scored by when their window closes (Unix seconds).
 #: Outside :data:`KEY_PREFIX` so it is never read as a key's window.
 DUE_KEY = "audit:throttle-due"
@@ -116,178 +141,60 @@ DUE_KEY = "audit:throttle-due"
 PER_ADDRESS_DUE_KEY = "audit:throttle-due:addr"
 #: Each due index and how long its counts wait: what the index lives without a write, and the age past
 #: which its entries are dropped (their counts expired).
-_DUE_INDEXES = {DUE_KEY: COUNT_TTL_SECONDS, PER_ADDRESS_DUE_KEY: PER_ADDRESS_COUNT_TTL_SECONDS}
+DUE_INDEXES = {DUE_KEY: COUNT_TTL_SECONDS, PER_ADDRESS_DUE_KEY: PER_ADDRESS_COUNT_TTL_SECONDS}
 #: ``<prefix><event type>`` counts the left-out events of keys a full due index could not take, and
-#: ``<prefix><event type>:ips`` their distinct addresses (capped); :data:`OVERFLOW_TYPES` lists the event
-#: types with such a count. Bounded by the event types, and drained by every sweep, whatever is due.
+#: ``<prefix><event type>:ips``/``:span`` their addresses (capped) and times; :data:`OVERFLOW_TYPES` lists
+#: the event types with such a count. Bounded by the event types, and drained by every sweep.
 OVERFLOW_PREFIX = "audit:throttle-overflow:"
 OVERFLOW_TYPES = "audit:throttle-overflow"
+#: ``<prefix><mark>`` holds what one taking took until its row is committed (a hash).
+CLAIM_PREFIX = "audit:throttle-claim:"
+#: Sorted set of the claims, scored by when the sweep gives them back (Unix seconds).
+CLAIMS_KEY = "audit:throttle-claims"
+#: A claim not dropped within this many seconds is given back by the sweep (unless its row is stored).
+#: Longer than any live taker holds one: the sweep task's hard limit, a request's flush.
+CLAIM_TTL_SECONDS = 600
+#: At most this many claims wait; past it a count is taken without one (as if it could not be lost).
+MAX_CLAIMS = 10_000
+#: How far before a claim the sweep looks for the row that names it (clocks of Valkey and the database).
+CLAIM_LOOKBACK_SECONDS = 3600
 #: Member of the address set that says more addresses were left out than it holds.
 _OMITTED = "+"
 #: Columns that describe the request an event came from, not the event; never in a summary row.
 _REQUEST_COLUMNS = ("ip_address", "request_id", "user_agent")
 #: What the throttle itself puts in ``details``.
-_COUNT_DETAILS = ("suppressed", "ips", "ips_omitted", "summary", "overflow")
+_COUNT_DETAILS = ("suppressed", "ips", "ips_omitted", "first_at", "last_at", "summary", "overflow", "throttle_claim")
 _ADDRESS_MAX = 45
 
-# Adds ARGV-style address *ip* to the set *set*: at most *cap* real addresses, then the marker '+'.
-_ADD_ADDRESS = """
-local function add_address(set, ip, cap)
-  if redis.call('SISMEMBER', set, ip) == 1 then return end
-  local real = redis.call('SCARD', set) - redis.call('SISMEMBER', set, '+')
-  if ip ~= '+' and real < cap then
-    redis.call('SADD', set, ip)
-  else
-    redis.call('SADD', set, '+')
-  end
-end
-local function window_end(window)
-  return tonumber(redis.call('TIME')[1]) + math.max(redis.call('TTL', window), 0)
-end
--- Puts *member* in the due index unless the index is full (cap 0: never); whether it is in.
-local function due_add(index, member, score, cap, ttl)
-  if cap > 0 and not redis.call('ZSCORE', index, member) and redis.call('ZCARD', index) >= cap then
-    return false
-  end
-  redis.call('ZADD', index, score, member)
-  redis.call('EXPIRE', index, ttl)
-  return true
-end
--- Sets *key* to expire in *ttl* seconds unless it already lives longer (a newer count keeps its own).
-local function lengthen(key, ttl)
-  if redis.call('TTL', key) < ttl then redis.call('EXPIRE', key, ttl) end
-end
--- Adds *n* events of *event_type* and their *ips* to the overflow count (KEYS 6, 7, 8 of the scripts).
-local function overflow(keys, event_type, n, ttl, cap, ips)
-  redis.call('INCRBY', keys[6], n)
-  lengthen(keys[6], ttl)
-  redis.call('SADD', keys[8], event_type)
-  for _, ip in ipairs(ips) do if ip ~= '' then add_address(keys[7], ip, cap) end end
-  if redis.call('EXISTS', keys[7]) == 1 then lengthen(keys[7], ttl) end
-end
-"""
 
-# KEYS: window, count, addresses, row template, due index, overflow count, overflow addresses, overflow types.
-# ARGV: [1] window mark, [2] window seconds, [3] count TTL, [4] address cap, [5] row template, [6] address or '',
-#       [7] the key (its member in the due index), [8] due index TTL, [9] due index cap (0: none),
-#       [10] event type, [11] the event's address or ''.
-# Written: {count, addresses} of the events left out since the key's last row, all taken. Left out: nil.
-# The row template is kept only while a count waits in the due index, so a key without one costs its
-# window only. A key the full due index cannot take counts its left-out events in the overflow count.
-_ADMIT = (
-    _ADD_ADDRESS
-    + """
-if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
-  local n = redis.call('GETDEL', KEYS[2])
-  local ips = redis.call('SMEMBERS', KEYS[3])
-  redis.call('DEL', KEYS[3], KEYS[4])
-  redis.call('ZREM', KEYS[5], ARGV[7])
-  return {n and tonumber(n) or 0, ips}
-end
-if not due_add(KEYS[5], ARGV[7], window_end(KEYS[1]), tonumber(ARGV[9]), ARGV[8]) then
-  overflow(KEYS, ARGV[10], 1, tonumber(ARGV[3]), tonumber(ARGV[4]), {ARGV[11]})
-  return false
-end
-redis.call('INCR', KEYS[2])
-redis.call('EXPIRE', KEYS[2], ARGV[3])
-if ARGV[6] ~= '' then
-  add_address(KEYS[3], ARGV[6], tonumber(ARGV[4]))
-  redis.call('EXPIRE', KEYS[3], ARGV[3])
-end
-redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3])
-return false
-"""
-)
-
-# KEYS: window, count, addresses, row template, due index, overflow count, overflow addresses, overflow types.
-# ARGV: [1] window mark to reopen or '', [2] events to give back, [3] count TTL, [4] address cap,
-#       [5] row template, [6] the key, [7] due index TTL, [8] due index cap (0: none), [9] event type,
-#       [10..] addresses.
-# A TTL is only ever lengthened: a newer count of the key keeps its own. When the full due index cannot
-# take the key, the events go to the overflow count.
-_RESTORE = (
-    _ADD_ADDRESS
-    + """
-if ARGV[1] ~= '' and redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('DEL', KEYS[1]) end
-local n = tonumber(ARGV[2])
-local ips = {}
-for i = 10, #ARGV do ips[#ips + 1] = ARGV[i] end
-if n > 0 and not due_add(KEYS[5], ARGV[6], window_end(KEYS[1]), tonumber(ARGV[8]), ARGV[7]) then
-  overflow(KEYS, ARGV[9], n, tonumber(ARGV[3]), tonumber(ARGV[4]), ips)
-  return 1
-end
-if n > 0 then
-  redis.call('INCRBY', KEYS[2], n)
-  lengthen(KEYS[2], tonumber(ARGV[3]))
-  if redis.call('EXISTS', KEYS[4]) == 0 then redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3]) end
-end
-for _, ip in ipairs(ips) do add_address(KEYS[3], ip, tonumber(ARGV[4])) end
-if redis.call('EXISTS', KEYS[3]) == 1 then lengthen(KEYS[3], tonumber(ARGV[3])) end
-return 1
-"""
-)
-
-# KEYS: window, count, addresses, row template, due index (the overflow keys are not used). ARGV: [1] the key.
-# Closed window with a count and a row template: {count, row template, addresses, the count's TTL}, all taken.
-# Else nil.
-# A window still open moves the key to its end in the due index; a key with nothing to write leaves it.
-_CLAIM_TAIL = (
-    _ADD_ADDRESS
-    + """
-if redis.call('EXISTS', KEYS[1]) == 1 then
-  redis.call('ZADD', KEYS[5], window_end(KEYS[1]), ARGV[1])
-  return false
-end
-redis.call('ZREM', KEYS[5], ARGV[1])
-local row = redis.call('GET', KEYS[4])
-if not row then return false end
-local ttl = redis.call('TTL', KEYS[2])
-local n = redis.call('GETDEL', KEYS[2])
-if not n then return false end
-local ips = redis.call('SMEMBERS', KEYS[3])
-redis.call('DEL', KEYS[3], KEYS[4])
-return {tonumber(n), row, ips, ttl}
-"""
-)
+def overflow_keys(event_type: str) -> list[str]:
+    """The overflow count, its addresses, its span and the list of event types with one, for *event_type*."""
+    count = f"{OVERFLOW_PREFIX}{event_type}"
+    return [count, f"{count}{ADDRESSES_SUFFIX}", f"{count}{SPAN_SUFFIX}", OVERFLOW_TYPES]
 
 
-# KEYS: overflow count, overflow addresses, overflow types. ARGV: [1] the event type.
-# {count, addresses}, both taken; nil when there is none. The type leaves the list either way.
-_CLAIM_OVERFLOW = """
-redis.call('SREM', KEYS[3], ARGV[1])
-local n = redis.call('GETDEL', KEYS[1])
-local ips = redis.call('SMEMBERS', KEYS[2])
-redis.call('DEL', KEYS[2])
-if not n then return false end
-return {tonumber(n), ips}
-"""
-
-# KEYS: as _CLAIM_OVERFLOW. ARGV: [1] event type, [2] events, [3] TTL, [4] address cap, [5..] addresses.
-_RESTORE_OVERFLOW = (
-    _ADD_ADDRESS
-    + """
-local ips = {}
-for i = 5, #ARGV do ips[#ips + 1] = ARGV[i] end
-overflow({'', '', '', '', '', KEYS[1], KEYS[2], KEYS[3]}, ARGV[1], tonumber(ARGV[2]), tonumber(ARGV[3]),
-  tonumber(ARGV[4]), ips)
-return 1
-"""
-)
-
-
-def _overflow_keys(event_type: str) -> list[str]:
-    """The overflow count, its addresses and the list of event types with one, for *event_type*."""
-    return [f"{OVERFLOW_PREFIX}{event_type}", f"{OVERFLOW_PREFIX}{event_type}{ADDRESSES_SUFFIX}", OVERFLOW_TYPES]
-
-
-def _keys(key: str, due_key: str = DUE_KEY, event_type: str = "") -> list[str]:
-    """The Valkey keys a script of *key* touches: its window, count, addresses, row template, due index, overflow."""
+def state_keys(key: str, due_key: str = DUE_KEY) -> list[str]:
+    """A key's window, count, addresses, row template, span, and its due index."""
     window = f"{KEY_PREFIX}{key}"
-    return [window, *(f"{window}{suffix}" for suffix in _SUFFIXES), due_key, *_overflow_keys(event_type)]
+    return [window, *(f"{window}{suffix}" for suffix in _SUFFIXES), due_key]
+
+
+def claim_key(mark: str) -> str:
+    return f"{CLAIM_PREFIX}{mark}"
+
+
+def warn_unclaimed(events: int) -> None:
+    """Log a count taken without a claim (the claims index is full): a killed taker would lose it."""
+    logger.warning("Audit throttle: the claims index is full; %d event(s) taken without a claim", events)
+
+
+def claim_args() -> list[Any]:
+    """The ARGV of a script that takes a count into a claim: its TTL, the cap, how long the record lives."""
+    return [CLAIM_TTL_SECONDS, MAX_CLAIMS, COUNT_TTL_SECONDS]
 
 
 def is_window_key(name: str) -> bool:
-    """Whether the Valkey key *name* is a throttle window (not a key's count, addresses or row template)."""
+    """Whether the Valkey key *name* is a throttle window (not a key's count, addresses, span or template)."""
     return name.startswith(KEY_PREFIX) and not name.endswith(_SUFFIXES)
 
 
@@ -312,14 +219,71 @@ class Policy:
     reopen: bool = True
 
     def __post_init__(self) -> None:
-        if self.due_key not in _DUE_INDEXES:
+        if self.due_key not in DUE_INDEXES:
             raise ValueError(f"Unknown due index {self.due_key!r}")
-        if not 0 < self.count_ttl <= _DUE_INDEXES[self.due_key]:
-            raise ValueError(f"count_ttl must be within 1..{_DUE_INDEXES[self.due_key]} seconds for {self.due_key}")
+        if not 0 < self.count_ttl <= DUE_INDEXES[self.due_key]:
+            raise ValueError(f"count_ttl must be within 1..{DUE_INDEXES[self.due_key]} seconds for {self.due_key}")
 
 
 #: The policy of keys that name no request column (``on_behalf_of_refused``).
 DEFAULT_POLICY = Policy()
+
+
+def index_policy(due_key: str) -> Policy:
+    """The policy the sweep gives counts back to *due_key* with."""
+    return Policy(
+        due_key=due_key,
+        count_ttl=DUE_INDEXES[due_key],
+        max_due=MAX_PER_ADDRESS_DUE if due_key == PER_ADDRESS_DUE_KEY else 0,
+    )
+
+
+def _iso(stamp: str) -> str | None:
+    return datetime.fromtimestamp(float(stamp), UTC).isoformat(timespec="seconds") if stamp else None
+
+
+@dataclass(frozen=True, slots=True)
+class Taken:
+    """Left-out events taken at once: how many, their addresses, and when they happened."""
+
+    events: int = 0
+    #: The address set: the first addresses met, and ``"+"`` when some were left out.
+    members: tuple[str, ...] = ()
+    #: The latest address ('' when none was counted).
+    latest: str = ""
+    #: When the first and the last of them happened (Unix seconds on Valkey's clock; '' when not known).
+    first: str = ""
+    last: str = ""
+
+    @classmethod
+    def read(cls, events: Any, members: Any, latest: Any, first: Any, last: Any) -> Taken:
+        """From a script's answer (members as a list, or as JSON when read from a claim)."""
+        found = (json.loads(members) or ()) if isinstance(members, str) else members
+        return cls(int(events), tuple(found), latest or "", first or "", last or "")
+
+    def plus(self, address: str, at: str) -> Taken:
+        """These events and one more after them, from *address* ('' when not counted) at *at*."""
+        members = self.members
+        if address and self.latest and self.latest != address:
+            members = (*members, self.latest)
+        return Taken(self.events + 1, members, address or self.latest, self.first or at, at)
+
+    def args(self) -> list[Any]:
+        """Latest address, first, last, as a script takes them."""
+        return [self.latest, self.first, self.last]
+
+    def details(self) -> dict[str, Any]:
+        """What a row that carries these events adds to its ``details``."""
+        found = set(self.members) | ({self.latest} if self.latest else set())
+        details: dict[str, Any] = {"suppressed": self.events}
+        if found - {_OMITTED}:
+            details["ips"] = sorted(found - {_OMITTED})
+        if _OMITTED in found:
+            details["ips_omitted"] = True
+        for name, stamp in (("first_at", self.first), ("last_at", self.last)):
+            if stamp:
+                details[name] = _iso(stamp)
+        return details
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,13 +291,20 @@ class Admission:
     """An event let through its throttle: the row to write, and what to give back if it cannot be stored."""
 
     key: str
-    #: The event as it is written, with the count and addresses of the events left out before it.
+    #: The event as it is written, with the count, addresses and times of the events left out before it.
     row: dict[str, Any]
     #: The mark of the window this admission opened; None when Valkey was not asked (nothing to give back).
     mark: str | None = None
-    suppressed: int = 0
-    addresses: tuple[str, ...] = field(default_factory=tuple)
+    taken: Taken = field(default_factory=Taken)
+    #: When the event was admitted (Valkey's clock).
+    at: str = ""
+    #: Whether what it took is held in its claim (named by the mark) until the row is stored.
+    claimed: bool = False
     policy: Policy = DEFAULT_POLICY
+
+    @property
+    def suppressed(self) -> int:
+        return self.taken.events
 
 
 def _address(event: dict[str, Any], policy: Policy = DEFAULT_POLICY) -> str:
@@ -350,15 +321,12 @@ def _template(event: dict[str, Any], policy: Policy = DEFAULT_POLICY) -> str:
     return json.dumps(row, default=str)
 
 
-def _with_count(event: dict[str, Any], suppressed: int, addresses: Iterable[str]) -> dict[str, Any]:
-    if not suppressed:
+def with_count(event: dict[str, Any], taken: Taken, claim: str | None = None) -> dict[str, Any]:
+    if not taken.events:
         return event
-    found = set(addresses)
-    details: dict[str, Any] = {**(event.get("details") or {}), "suppressed": suppressed}
-    if found - {_OMITTED}:
-        details["ips"] = sorted(found - {_OMITTED})
-    if _OMITTED in found:
-        details["ips_omitted"] = True
+    details = {**(event.get("details") or {}), **taken.details()}
+    if claim:
+        details["throttle_claim"] = claim
     return {**event, "details": details}
 
 
@@ -370,17 +338,21 @@ async def admit(
     *event* is the full row (``event_type``, columns, ``details``, request
     columns). Atomic in Valkey, so concurrent requests write one row per
     window between them. When Valkey cannot be asked or does not answer
-    within *wait* seconds the event is admitted as it is. (A script that
-    ran all the same, after the wait was given up, may have taken a count
-    that is then not written: the one case where a count can be lost.)
+    within *wait* seconds the event is admitted as it is. A script that ran
+    all the same, after the wait was given up, took its count into a claim
+    that nothing drops, so the sweep gives it back later.
     """
     mark = secrets.token_hex(8)
+    event_type = str(event.get("event_type", ""))
     try:
         redis = await get_redis()
         answer = redis.eval(
-            _ADMIT,
-            8,
-            *_keys(key, policy.due_key, str(event.get("event_type", ""))),
+            lua.ADMIT,
+            12,
+            *state_keys(key, policy.due_key),
+            *overflow_keys(event_type),
+            claim_key(mark),
+            CLAIMS_KEY,
             mark,
             WINDOW_SECONDS,
             policy.count_ttl,
@@ -388,10 +360,11 @@ async def admit(
             _template(event, policy),
             _address(event, policy),
             key,
-            _DUE_INDEXES[policy.due_key],
+            DUE_INDEXES[policy.due_key],
             policy.max_due,
-            str(event.get("event_type", "")),
+            event_type,
             _address(event),
+            *claim_args(),
         )
         result = await asyncio.wait_for(answer, wait)
     except Exception:
@@ -399,75 +372,99 @@ async def admit(
         return Admission(key=key, row=event, policy=policy)
     if result is None:
         return None
-    suppressed, addresses = int(result[0]), tuple(result[1])
+    taken, at, claimed = Taken.read(*result[:5]), str(result[5]), bool(result[6])
+    if taken.events and not claimed:
+        warn_unclaimed(taken.events)
     return Admission(
         key=key,
-        row=_with_count(event, suppressed, addresses),
+        row=with_count(event, taken, mark if claimed else None),
         mark=mark,
-        suppressed=suppressed,
-        addresses=addresses,
+        taken=taken,
+        at=at,
+        claimed=claimed,
         policy=policy,
     )
 
 
-async def _give_back(
-    key: str,
-    mark: str,
-    events: int,
-    template: str,
-    addresses: Iterable[str],
-    policy: Policy = DEFAULT_POLICY,
-    count_ttl: int | None = None,
-) -> None:
-    """Add *events* and their *addresses* to *key*'s count and reopen its window if it still holds *mark*.
-
-    The count waits *count_ttl* seconds (the policy's when None), or longer if it already does. When the
-    key's full due index cannot take it, the events go to the overflow count of the template's event type.
-    """
-    event_type = str(json.loads(template).get("event_type", ""))
+async def run_script(script: str, keys: list[str], *args: Any, wait: float = HELD_VALKEY_TIMEOUT_SECONDS) -> Any:
+    """Run *script* with a bounded wait; None when Valkey failed (logged)."""
     try:
         redis = await get_redis()
-        answer = redis.eval(
-            _RESTORE,
-            8,
-            *_keys(key, policy.due_key, event_type),
-            mark,
-            events,
-            policy.count_ttl if count_ttl is None else count_ttl,
-            MAX_ADDRESSES,
-            template,
-            key,
-            _DUE_INDEXES[policy.due_key],
-            policy.max_due,
-            event_type,
-            *dict.fromkeys(addresses),
-        )
-        await asyncio.wait_for(answer, HELD_VALKEY_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(redis.eval(script, len(keys), *keys, *args), wait)
     except Exception:
-        logger.warning("Audit throttle: could not give back %d event(s) of an unwritten row", events, exc_info=True)
+        logger.warning("Audit throttle: Valkey failed", exc_info=True)
+        return None
+
+
+async def give_back(
+    key: str,
+    mark: str,
+    taken: Taken,
+    template: str,
+    policy: Policy = DEFAULT_POLICY,
+    count_ttl: int | None = None,
+    claim: str = "",
+) -> int | None:
+    """Give *taken* back to *key*'s count and reopen its window if it still holds *mark*.
+
+    With *claim*, only while that claim is there (it is dropped in the same
+    step): 0 when it was already gone. The count waits *count_ttl* seconds
+    (the policy's when None), or longer if it already does. When the key's
+    full due index cannot take it, the events go to the overflow count of
+    the template's event type. 1 when given back; None when Valkey failed.
+    """
+    event_type = str(json.loads(template).get("event_type", ""))
+    result = await run_script(
+        lua.RESTORE,
+        [*state_keys(key, policy.due_key), *overflow_keys(event_type), claim_key(claim) if claim else "", CLAIMS_KEY],
+        mark,
+        taken.events,
+        policy.count_ttl if count_ttl is None else count_ttl,
+        MAX_ADDRESSES,
+        template,
+        key,
+        DUE_INDEXES[policy.due_key],
+        policy.max_due,
+        event_type,
+        *taken.args(),
+        "1" if claim else "",
+        *dict.fromkeys(taken.members),
+    )
+    return None if result is None else int(result)
 
 
 async def restore(admission: Admission) -> None:
     """Give back what *admission* took, its row not being stored; never raises.
 
     Its count goes back to the key with one more for the lost event itself,
-    their addresses with it, and the window the admission opened is
-    reopened (unless the policy says not to), so the key's next event (or
-    :func:`sweep`) writes them.
+    their addresses and times with it, and the window the admission opened
+    is reopened (unless the policy says not to), so the key's next event
+    (or the sweep) writes them.
     """
     if admission.mark is None:
         return  # Valkey was not asked: it took nothing
     policy = admission.policy
     own = _address(admission.row, policy)
-    addresses = (*admission.addresses, own) if own else admission.addresses
     template = _template(admission.row, policy)
     mark = admission.mark if policy.reopen else ""
-    await _give_back(admission.key, mark, admission.suppressed + 1, template, addresses, policy)
+    claim = admission.mark if admission.claimed else ""
+    given = await give_back(admission.key, mark, admission.taken.plus(own, admission.at), template, policy, claim=claim)
+    if given == 0:  # the sweep gave the claim back already (its TTL passed): only the lost event is left
+        await give_back(admission.key, mark, Taken().plus(own, admission.at), template, policy)
 
 
-async def restore_all(admissions: Iterable[Admission]) -> None:
-    """:func:`restore` each of *admissions* (the rows of a failed batch write), all at once."""
-    await asyncio.gather(*(restore(admission) for admission in admissions))
+async def ack(*claims: str, wait: float = VALKEY_TIMEOUT_SECONDS) -> None:
+    """Drop *claims* in one call: their rows are stored. A claim left behind is dropped by the sweep, not counted."""
+    if claims:
+        await run_script(lua.ACK, [CLAIMS_KEY, *(claim_key(claim) for claim in claims)], wait=wait)
+
+
+async def settle(admissions: Iterable[Admission], *, stored: bool) -> None:
+    """After writing the rows of *admissions*: drop their claims when *stored*, else give back what they took."""
+    if stored:
+        await ack(*(a.mark for a in admissions if a.claimed and a.mark))
+    else:
+        await asyncio.gather(*(restore(admission) for admission in admissions))
 
 
 #: A throttled event held back by a request: its key, the event, and its key's policy.
@@ -495,8 +492,8 @@ async def write(
     session of its own on *session*'s engine, committed at once. A failure
     of Valkey or the database never raises; an unknown *event_type*, or a
     *key* ending like a key's own state (``:suppressed``, ``:ips``,
-    ``:row``), does (``ValueError``). While the database fails, each repeat
-    tries again, since a row that is not stored reopens its window.
+    ``:row``, ``:span``), does (``ValueError``). While the database fails,
+    each repeat tries again, since a row that is not stored reopens its window.
     """
     from specivo.services.security_audit_service import _VALID_EVENTS, current_request_info
 
@@ -514,7 +511,9 @@ async def write(
         await _write_apart(session, admission.row)
     except Exception:  # an audit write never breaks the action it records
         logger.warning("Could not write a throttled audit event", exc_info=True)
-        await restore(admission)
+        await settle([admission], stored=False)
+        return
+    await settle([admission], stored=True)
 
 
 async def write_per_address(
@@ -576,169 +575,3 @@ async def _write_apart(session: AsyncSession, row: dict[str, Any]) -> None:
     async with _Session(engine) as audit:
         audit.add(bounded_log(row))
         await audit.commit()
-
-
-# ---------------------------------------------------------------------------
-# Sweep: the counts of keys that stopped
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class _Tail:
-    key: str
-    suppressed: int
-    template: dict[str, Any]
-    addresses: tuple[str, ...]
-    #: How long the count had left to wait when it was taken; a count given back waits no longer.
-    count_ttl: int
-
-    def summary(self) -> dict[str, Any]:
-        row = _with_count(self.template, self.suppressed, self.addresses)
-        return {**row, "details": {**row["details"], "summary": True}}
-
-
-async def _claim_tail(redis: Any, key: str, due_key: str = DUE_KEY) -> _Tail | None:
-    result = await redis.eval(_CLAIM_TAIL, 5, *_keys(key, due_key)[:5], key)
-    if result is None:
-        return None
-    suppressed, template, addresses, ttl = result
-    return _Tail(
-        key=key,
-        suppressed=int(suppressed),
-        template=json.loads(template),
-        addresses=tuple(addresses),
-        count_ttl=min(max(int(ttl), 1), _DUE_INDEXES[due_key]),
-    )
-
-
-async def _due(redis: Any, due_key: str = DUE_KEY) -> list[str]:
-    """The keys whose window has closed with a count waiting, oldest first, at most :data:`SWEEP_LIMIT`.
-
-    Read from the due index, not by scanning Valkey: a key that keeps going
-    is moved to its window's end when the sweep meets it, so it never holds
-    back the keys that stopped. Entries older than their counts can live
-    are dropped first: nothing is left to write for them.
-    """
-    now, _ = await redis.time()
-    await redis.zremrangebyscore(due_key, "-inf", f"({now - _DUE_INDEXES[due_key]}")
-    return list(await redis.zrangebyscore(due_key, "-inf", now, start=0, num=SWEEP_LIMIT))
-
-
-async def _store(session: AsyncSession, row: dict[str, Any]) -> bool:
-    from specivo.services.security_audit_service import bounded_log
-
-    try:
-        session.add(bounded_log(row))
-        await session.commit()
-    except Exception:
-        logger.warning("Audit throttle sweep: could not write a summary row", exc_info=True)
-        await session.rollback()
-        return False
-    return True
-
-
-async def sweep(session: AsyncSession) -> int:
-    """Write a summary row for every key whose window closed with a count waiting; how many were written.
-
-    The overflow counts (events of keys a full due index could not take)
-    are written first, one row per event type, every run. Then each due
-    index is read apart (at most :data:`SWEEP_LIMIT` keys each), so
-    per-address keys never hold back the others. Each count is taken
-    atomically (a window still open, or a count already taken by the key's
-    next row or by another sweep, is skipped) and its row committed on its
-    own. When a row fails, its count goes back and the sweep stops: the
-    database is not asked again until the next run. Never raises.
-    """
-    try:
-        redis = await get_redis()
-    except Exception:
-        logger.warning("Audit throttle sweep: Valkey unavailable", exc_info=True)
-        return 0
-    written, stored = await _sweep_overflow(session, redis)
-    for due_key in _DUE_INDEXES:
-        if not stored:
-            break
-        count, stored = await _sweep_index(session, redis, due_key)
-        written += count
-    return written
-
-
-async def _sweep_overflow(session: AsyncSession, redis: Any) -> tuple[int, bool]:
-    """Write each overflow count as one row of its event type: how many, and False when the database refused one.
-
-    The row has ``details["overflow"]`` and ``details["summary"]`` set, the
-    count and the addresses (capped), and nothing else: it stands for
-    events of many keys (addresses, reasons) a full due index turned away.
-    """
-    try:
-        event_types = sorted(await redis.smembers(OVERFLOW_TYPES))
-    except Exception:
-        logger.warning("Audit throttle sweep: Valkey unavailable", exc_info=True)
-        return 0, True
-    written = 0
-    for event_type in event_types:
-        try:
-            result = await redis.eval(_CLAIM_OVERFLOW, 3, *_overflow_keys(event_type), event_type)
-        except Exception:
-            logger.warning("Audit throttle sweep: could not take an overflow count", exc_info=True)
-            continue
-        if result is None:
-            continue
-        suppressed, addresses = int(result[0]), tuple(result[1])
-        logger.warning(
-            "Audit throttle: a full due index turned away %d %s event(s); written as one overflow row",
-            suppressed,
-            event_type,
-        )
-        row = _with_count({"event_type": event_type, "details": {"overflow": True}}, suppressed, addresses)
-        row["details"]["summary"] = True
-        if not await _store(session, row):
-            await _give_back_overflow(redis, event_type, suppressed, addresses)
-            return written, False
-        written += 1
-    return written, True
-
-
-async def _give_back_overflow(redis: Any, event_type: str, events: int, addresses: tuple[str, ...]) -> None:
-    try:
-        await redis.eval(
-            _RESTORE_OVERFLOW,
-            3,
-            *_overflow_keys(event_type),
-            event_type,
-            events,
-            PER_ADDRESS_COUNT_TTL_SECONDS,
-            MAX_ADDRESSES,
-            *addresses,
-        )
-    except Exception:
-        logger.warning("Audit throttle sweep: could not give back %d overflow event(s)", events, exc_info=True)
-
-
-async def _sweep_index(session: AsyncSession, redis: Any, due_key: str) -> tuple[int, bool]:
-    """:func:`sweep` one due index: how many rows were written, and False when the database refused one."""
-    try:
-        keys = await _due(redis, due_key)
-    except Exception:
-        logger.warning("Audit throttle sweep: Valkey unavailable", exc_info=True)
-        return 0, True
-    policy = Policy(
-        due_key=due_key,
-        count_ttl=_DUE_INDEXES[due_key],
-        max_due=MAX_PER_ADDRESS_DUE if due_key == PER_ADDRESS_DUE_KEY else 0,
-    )
-    written = 0
-    for key in keys:
-        try:
-            tail = await _claim_tail(redis, key, due_key)
-        except Exception:
-            logger.warning("Audit throttle sweep: could not take a count", exc_info=True)
-            continue
-        if tail is None:
-            continue
-        if not await _store(session, tail.summary()):
-            template = json.dumps(tail.template)
-            await _give_back(key, "", tail.suppressed, template, tail.addresses, policy, tail.count_ttl)
-            return written, False
-        written += 1
-    return written, True

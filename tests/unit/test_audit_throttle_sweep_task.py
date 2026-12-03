@@ -31,7 +31,7 @@ def test_the_task_sweeps_in_a_session_of_its_own() -> None:
     sweep = AsyncMock(return_value=4)
     with (
         patch("specivo.tasks.audit_throttle.task_session", fake_session),
-        patch("specivo.services.audit_throttle.sweep", sweep),
+        patch("specivo.services.audit_throttle_sweep.sweep", sweep),
     ):
         assert sweep_audit_throttle() == 4
     sweep.assert_awaited_once_with(session)
