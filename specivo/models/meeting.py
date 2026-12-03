@@ -39,6 +39,7 @@ created them, through which key and on whose behalf.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
@@ -55,6 +56,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from specivo.core.constants import MEDIA_PLAYABLE_VALUES, MEDIA_PROBE_STATUSES
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
 from specivo.models.provenance import ProvenanceMixin, provenance_table_args
 
@@ -97,6 +99,9 @@ TRANSCRIPT_STATUS_CHECK_SQL = _in("transcript_status", TRANSCRIPT_STATUSES)
 VISIBILITY_CHECK_SQL = _in("visibility", VISIBILITIES)
 PARTICIPANT_ROLE_CHECK_SQL = _in("role", PARTICIPANT_ROLES)
 TIMES_CHECK_SQL = "ends_at IS NULL OR ends_at >= starts_at"
+MEDIA_PROBE_STATUS_CHECK_SQL = "media_probe_status IS NULL OR " + _in("media_probe_status", MEDIA_PROBE_STATUSES)
+MEDIA_PLAYABLE_CHECK_SQL = "media_playable IS NULL OR " + _in("media_playable", MEDIA_PLAYABLE_VALUES)
+MEDIA_DURATION_CHECK_SQL = "media_duration_ms IS NULL OR media_duration_ms >= 0"
 ONE_PERSON_CHECK_SQL = "num_nonnulls(user_id, external_participant_id) = 1"
 ONE_TARGET_CHECK_SQL = "num_nonnulls(target_issue_id, target_wiki_page_id) = 1"
 
@@ -129,6 +134,9 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
         CheckConstraint(TRANSCRIPT_STATUS_CHECK_SQL, name="ck_meetings_transcript_status"),
         CheckConstraint(VISIBILITY_CHECK_SQL, name="ck_meetings_visibility"),
         CheckConstraint(TIMES_CHECK_SQL, name="ck_meetings_times"),
+        CheckConstraint(MEDIA_PROBE_STATUS_CHECK_SQL, name="ck_meetings_media_probe_status"),
+        CheckConstraint(MEDIA_PLAYABLE_CHECK_SQL, name="ck_meetings_media_playable"),
+        CheckConstraint(MEDIA_DURATION_CHECK_SQL, name="ck_meetings_media_duration"),
         CheckConstraint("number > 0", name="ck_meetings_number"),
         CheckConstraint("passage_sequence >= 0", name="ck_meetings_passage_sequence"),
         # The list of a project, by date.
@@ -172,6 +180,12 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
     media_offset_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     media_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     media_deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # The recording's technical metadata, read with ffprobe after each upload (``meeting_media_probe``);
+    # all null without an uploaded recording.
+    media_probe_status: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    media_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    media_probe: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    media_playable: Mapped[str | None] = mapped_column(String(8), nullable=True)
     verified_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

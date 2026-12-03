@@ -192,6 +192,16 @@ to do anything: it runs on its own when the `api` container starts.
 
 Entries of relations deleted since can't be told apart from correct ones and keep the turned type.
 
+### Recording metadata and the `celery-media` worker
+
+0.18.0 reads the duration and codecs of meeting recordings with ffprobe, in a new, isolated
+`celery-media` container (see [Recording metadata](configuration.md#recording-metadata)). Take the
+new `docker-compose.yml` with the upgrade: it adds the service and an internal `media` network that
+Valkey joins. The image now includes Debian's `ffmpeg` package, so it is about 585 MB larger on
+disk. Migration `0110` adds the metadata columns and marks recordings already stored as pending; the
+worker probes them within the hour. If `REDIS_URL` names your own server, attach `celery-media` to a
+network that reaches it in `docker-compose.override.yml`.
+
 ### Schema clean-up
 
 Migration `0108` brings the database in line with the models: two API key columns become `BIGINT`,

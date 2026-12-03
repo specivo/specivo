@@ -287,3 +287,6 @@ MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES = 64 * 1024
 # Project setting: days after a meeting was held that its media file is deleted (0 keeps it).
 MEETING_MEDIA_RETENTION_SETTING = "meeting_media_retention_days"
 MEETING_MEDIA_RETENTION_MAX_DAYS = 36_500
+# Technical metadata of a meeting's recording, read with ffprobe (``services.media_probe``).
+MEDIA_PROBE_STATUSES: tuple[str, ...] = ("pending", "ok", "failed", "unavailable")
+MEDIA_PLAYABLE_VALUES: tuple[str, ...] = ("yes", "no", "unknown")

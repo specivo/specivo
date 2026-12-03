@@ -24,6 +24,7 @@ from specivo.models.user import User as UserModel
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
+from specivo.services.media_tools_status import media_tools_status
 from specivo.services.security_audit_service import (
     EVENT_CATEGORIES,
     AuditCategory,
@@ -116,11 +117,19 @@ async def admin_dashboard(
     """Render the admin dashboard."""
     stats = await _settings_svc.get_dashboard_stats(db)
     database = await _database_report(db)
+    media_tools = await media_tools_status()
     templates = get_templates()
     return templates.TemplateResponse(
         request,
         "pages/admin/dashboard.html",
-        context={"user": user, "active_page": "admin", "stats": stats, "database": database},
+        context={
+            "user": user,
+            "active_page": "admin",
+            "stats": stats,
+            "database": database,
+            "media_tools": media_tools,
+            "media_tools_checked": True,
+        },
     )
 
 

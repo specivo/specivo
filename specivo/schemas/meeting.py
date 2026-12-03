@@ -24,6 +24,7 @@ from specivo.models.meeting import (
     TITLE_MAX,
 )
 from specivo.schemas.common import PaginatedResponse
+from specivo.schemas.media_probe import MediaProbeOut, Playable, ProbeStatus
 
 MeetingStatus = Literal["scheduled", "held", "cancelled"]
 TranscriptStatus = Literal["none", "imported", "verified"]
@@ -290,8 +291,23 @@ class MeetingLinkOut(BaseModel):
     created_at: datetime
 
 
+class MediaWarningOut(BaseModel):
+    """A mismatch between the transcript and the recording; informational, it blocks nothing."""
+
+    code: Literal["transcript_longer_than_media", "transcript_much_shorter_than_media"]
+    message: str
+    transcript_end_ms: int = Field(description="Where the transcript ends, in recording time (offset applied)")
+    media_duration_ms: int
+
+
 class MeetingMediaOut(BaseModel):
-    """A meeting's audio or video file; played from ``url`` (the attachment download, with HTTP range requests)."""
+    """A meeting's audio or video file; played from ``url`` (the attachment download, with HTTP range requests).
+
+    Its technical metadata is read with ffprobe after each upload, in the
+    background: ``probe_status`` is ``pending`` until then, ``unavailable``
+    where ffprobe is not installed, and ``failed`` (with ``probe_error``) for
+    a file it could not read.
+    """
 
     attachment_id: int
     url: str
@@ -299,6 +315,19 @@ class MeetingMediaOut(BaseModel):
     content_type: str
     filesize: int
     uploaded_at: datetime
+    probe_status: ProbeStatus | None = Field(default=None, description="pending, ok, failed or unavailable")
+    probe_error: str | None = Field(default=None, description="Why the probe failed or is unavailable")
+    duration_ms: int | None = Field(default=None, description="The recording's duration, as read from the file")
+    playable: Playable = Field(
+        default="unknown", description="Whether current browsers play it (a fixed list of containers and codecs)"
+    )
+    unplayable_reason: str | None = Field(default=None, description="Why it is not playable, when playable is no")
+    probe: MediaProbeOut | None = Field(default=None, description="Container, streams and codecs, when probed")
+    warnings: list[MediaWarningOut] = Field(default_factory=list)
+    suggested_starts_at: datetime | None = Field(
+        default=None,
+        description="When the file says it was recorded, if that differs from the meeting's start; never applied",
+    )
 
 
 class MeetingOut(BaseModel):

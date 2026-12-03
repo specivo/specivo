@@ -154,6 +154,10 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client > /dev/null 2>&1
           PGPASSWORD=specivo psql -h localhost -U specivo -d specivo_test -c "CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS vector;"
 
+      # The media metadata tests run the real ffmpeg and ffprobe (they skip without them).
+      - name: Install ffmpeg
+        run: sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null 2>&1
+
       - name: Run migrations
         run: uv run alembic upgrade head
 

@@ -1,0 +1,409 @@
+"""Probing media with the real ffprobe: duration, codecs, playability, and every way a probe fails.
+
+The happy paths run ffprobe on files the real ffmpeg made (``tests.fixtures.media_samples``),
+and skip cleanly without ffmpeg. The failure paths use a truncated file, a
+text file, a playlist, and fake ffprobe executables (a real script set through
+``FFPROBE_PATH``), not mocks of ``subprocess``.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from specivo.core import media_tools
+from specivo.core.config import Settings
+from specivo.schemas.media_probe import MediaProbeOut, ProbeResult
+from specivo.services import media_probe
+from specivo.services.media_probe import PLAYABLE, ffprobe_command, normalise, playability, probe_file
+from tests.fixtures import media_samples
+from tests.fixtures.media_samples import encoder_available, make, media_dir, needs_ffmpeg  # noqa: F401
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def fresh_detection(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Each test detects ffprobe again, after any FFPROBE_PATH it sets."""
+    monkeypatch.delenv("FFPROBE_PATH", raising=False)
+    monkeypatch.delenv("FFPROBE_TIMEOUT_SECONDS", raising=False)
+    media_tools.reset_media_tools()
+    yield
+    media_tools.reset_media_tools()
+
+
+def fake_ffprobe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> Path:
+    """A fake ffprobe script used through FFPROBE_PATH; it answers -version like the real one."""
+    path = tmp_path / "fake-ffprobe"
+    path.write_text(
+        '#!/bin/sh\nif [ "$1" = "-version" ]; then echo "ffprobe version 0.0-fake"; exit 0; fi\n' + body + "\n",
+        encoding="utf-8",
+    )
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("FFPROBE_PATH", str(path))
+    media_tools.reset_media_tools()
+    return path
+
+
+def _codecs(result: ProbeResult) -> list[tuple[str, str | None]]:
+    assert result.probe is not None
+    return [(s.type, s.codec) for s in result.probe.streams]
+
+
+# ---------------------------------------------------------------------------
+# Real files
+# ---------------------------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_mp3_duration_codec_and_playable(media_dir: Path) -> None:  # noqa: F811
+    result = probe_file(make(media_dir, "mp3"))
+    assert result.status == "ok", result.error
+    assert result.duration_ms is not None and abs(result.duration_ms - 2000) <= 50
+    assert _codecs(result) == [("audio", "mp3")]
+    assert result.playable == "yes"
+    assert result.probe is not None
+    assert result.probe.container == "mp3"
+    assert result.probe.streams[0].sample_rate == 48000
+    assert result.probe.streams[0].channels == 1
+    assert result.probe.ffprobe_version
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    ("sample", "container", "codecs"),
+    [
+        ("m4a", "mp4", [("audio", "aac")]),
+        ("opus", "ogg", [("audio", "opus")]),
+        ("wav", "wav", [("audio", "pcm_s16le")]),
+        ("h264", "mp4", [("video", "h264"), ("audio", "aac")]),
+        ("vp9", "webm", [("video", "vp9"), ("audio", "opus")]),
+    ],
+)
+def test_browser_formats_are_playable(media_dir: Path, sample: str, container: str, codecs: list) -> None:  # noqa: F811
+    result = probe_file(make(media_dir, sample))
+    assert result.status == "ok", result.error
+    assert result.probe is not None and result.probe.container == container
+    assert _codecs(result) == codecs
+    assert result.playable == "yes"
+
+
+@needs_ffmpeg
+def test_video_streams_carry_their_size(media_dir: Path) -> None:  # noqa: F811
+    result = probe_file(make(media_dir, "h264"))
+    assert result.probe is not None
+    video = result.probe.streams[0]
+    assert (video.width, video.height) == (64, 48)
+    assert video.profile
+
+
+@needs_ffmpeg
+def test_hevc_in_mp4_is_not_playable_with_a_reason(media_dir: Path) -> None:  # noqa: F811
+    if not encoder_available("libx265"):
+        pytest.skip("this ffmpeg has no HEVC encoder (libx265)")
+    result = probe_file(make(media_dir, "hevc"))
+    assert result.status == "ok", result.error
+    assert ("video", "hevc") in _codecs(result)
+    assert result.playable == "no"
+    assert media_probe.unplayable_reason(result.probe) == {"codec": "HEVC", "type": "video", "container": "MP4"}
+
+
+@needs_ffmpeg
+def test_a_file_named_for_another_format_is_probed_as_what_it_is(media_dir: Path, tmp_path: Path) -> None:  # noqa: F811
+    disguised = tmp_path / "x.mp3"
+    shutil.copy(make(media_dir, "opus"), disguised)
+    result = probe_file(disguised)
+    assert result.status == "ok"
+    assert _codecs(result) == [("audio", "opus")]
+    assert result.probe is not None and result.probe.container == "ogg"
+
+
+@needs_ffmpeg
+def test_creation_time_is_kept(media_dir: Path) -> None:  # noqa: F811
+    result = probe_file(make(media_dir, "tagged"))
+    assert result.probe is not None
+    assert result.probe.creation_time == "2026-11-20T09:30:00+00:00"
+    # Other tags (the title) are not kept.
+    assert "Weekly sync" not in result.model_dump_json()
+
+
+@needs_ffmpeg
+def test_a_path_with_a_leading_dash_and_spaces_is_passed_safely(media_dir: Path, tmp_path: Path) -> None:  # noqa: F811
+    odd = tmp_path / "-v quiet; echo pwned.mp3"
+    shutil.copy(make(media_dir, "mp3"), odd)
+    result = probe_file(odd)
+    assert result.status == "ok", result.error
+    assert _codecs(result) == [("audio", "mp3")]
+
+
+@needs_ffmpeg
+def test_a_relative_path_is_probed_from_the_working_directory(
+    media_dir: Path,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stored files' directory is relative by default (``data/attachments``); the tool runs elsewhere."""
+    (tmp_path / "data").mkdir()
+    shutil.copy(make(media_dir, "mp3"), tmp_path / "data" / "rec.mp3")
+    monkeypatch.chdir(tmp_path)
+    result = probe_file(Path("data/rec.mp3"))
+    assert result.status == "ok", result.error
+
+
+# ---------------------------------------------------------------------------
+# The command
+# ---------------------------------------------------------------------------
+
+
+def test_the_command_is_an_argument_list_limited_to_local_files_and_known_demuxers() -> None:
+    path = Path("/data/-odd name.mp3")
+    command = ffprobe_command("/usr/bin/ffprobe", path)
+    assert isinstance(command, list) and all(isinstance(part, str) for part in command)
+    assert command[0] == "/usr/bin/ffprobe"
+    assert command[command.index("-protocol_whitelist") + 1] == "file"
+    assert set(command[command.index("-format_whitelist") + 1].split(",")) == set(media_probe.DEMUXERS)
+    assert {"-show_format", "-show_streams"} <= set(command)
+    assert "-show_frames" not in command and "-show_packets" not in command
+    # The path is the last argument, right after the end of the options.
+    assert command[-2:] == ["--", str(path)]
+
+
+@needs_ffmpeg
+def test_a_playlist_is_refused_and_opens_nothing_else(media_dir: Path, tmp_path: Path) -> None:  # noqa: F811
+    target = make(media_dir, "mp3")
+    for name, body in (
+        ("list.m3u8", f"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n{target}\n#EXT-X-ENDLIST\n"),
+        ("list.txt", f"ffconcat version 1.0\nfile '{target}'\n"),
+    ):
+        playlist = tmp_path / name
+        playlist.write_text(body, encoding="utf-8")
+        result = probe_file(playlist)
+        assert result.status == "failed", name
+        assert result.error and result.error.startswith("unreadable"), result.error
+        # The error names no path of the host.
+        assert str(tmp_path) not in result.error
+
+
+# ---------------------------------------------------------------------------
+# Failures
+# ---------------------------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_a_truncated_file_fails_with_a_reason(media_dir: Path, tmp_path: Path) -> None:  # noqa: F811
+    whole = make(media_dir, "h264").read_bytes()
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(whole[: len(whole) // 2])
+    result = probe_file(cut)
+    assert result.status == "failed"
+    assert result.error and result.error.startswith("unreadable")
+    assert result.playable == "unknown"
+
+
+@needs_ffmpeg
+def test_a_text_file_named_mp4_fails(tmp_path: Path) -> None:
+    text = tmp_path / "notes.mp4"
+    text.write_text("These are meeting notes, not a recording.\n" * 20, encoding="utf-8")
+    result = probe_file(text)
+    assert result.status == "failed"
+    assert result.error and result.error.startswith("unreadable")
+
+
+def test_a_missing_ffprobe_is_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FFPROBE_PATH", str(tmp_path / "no" / "ffprobe"))
+    media_tools.reset_media_tools()
+    result = probe_file(tmp_path / "any.mp3")
+    assert result.status == "unavailable"
+    assert result.error == "ffprobe_not_found"
+
+
+def test_a_probe_past_the_timeout_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_ffprobe(tmp_path, monkeypatch, "sleep 30")
+    monkeypatch.setenv("FFPROBE_TIMEOUT_SECONDS", "1")
+    media_tools.reset_media_tools()
+    result = probe_file(tmp_path / "any.mp3")
+    assert result.status == "failed" and result.error == "timeout"
+    # The worker carries on: the next probe runs normally.
+    fake_ffprobe(
+        tmp_path,
+        monkeypatch,
+        'echo \'{"format": {"format_name": "mp3"}, "streams": [{"codec_type": "audio", "codec_name": "mp3"}]}\'',
+    )
+    assert probe_file(tmp_path / "any.mp3").status == "ok"
+
+
+def test_invalid_json_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_ffprobe(tmp_path, monkeypatch, "echo '{not json'")
+    result = probe_file(tmp_path / "any.mp3")
+    assert result.status == "failed" and result.error == "invalid_output"
+
+
+def test_json_that_is_not_an_object_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_ffprobe(tmp_path, monkeypatch, "echo '[1, 2]'")
+    assert probe_file(tmp_path / "any.mp3").error == "invalid_output"
+
+
+def test_flooding_output_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_ffprobe(tmp_path, monkeypatch, "yes '{}'")
+    result = probe_file(tmp_path / "any.mp3")
+    assert result.status == "failed" and result.error == "output_too_large"
+
+
+def test_no_audio_or_video_stream_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_ffprobe(
+        tmp_path, monkeypatch, 'echo \'{"format": {"format_name": "mp3"}, "streams": [{"codec_type": "data"}]}\''
+    )
+    assert probe_file(tmp_path / "any.mp3").error == "no_media_streams"
+
+
+def test_a_failing_ffprobe_reports_its_first_error_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "rec.mp3"
+    fake_ffprobe(tmp_path, monkeypatch, f'echo "{target}: Invalid data found" >&2; exit 1')
+    result = probe_file(target)
+    assert result.status == "failed"
+    assert result.error == "unreadable: input: Invalid data found"
+
+
+# ---------------------------------------------------------------------------
+# Normalising and playability (pure)
+# ---------------------------------------------------------------------------
+
+
+def test_normalise_bounds_what_a_crafted_file_declares() -> None:
+    raw = {
+        "format": {
+            "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+            "duration": "1e30",
+            "bit_rate": "-5",
+            "tags": {"creation_time": "1800-01-01T00:00:00Z", "location": "+13.7563+100.5018/"},
+        },
+        "streams": [{"codec_type": "audio", "codec_name": "a" * 500, "sample_rate": "48000", "duration": "3.5"}] * 100,
+    }
+    probe, duration = normalise(raw, "7.1")
+    assert duration == 3500  # the container's absurd duration is not believed, the streams' is
+    assert len(probe.streams) == media_probe.MAX_STREAMS
+    assert len(probe.streams[0].codec or "") == media_probe.MAX_TEXT
+    assert probe.bit_rate is None
+    assert probe.creation_time is None
+    assert "location" not in probe.model_dump_json()
+    assert probe.container == "mp4"
+
+
+def test_normalise_takes_garbage_without_raising() -> None:
+    for raw in ({}, {"format": "x", "streams": "y"}, {"format": {"duration": "nan"}, "streams": [1, None, "z"]}):
+        probe, duration = normalise(raw, None)  # type: ignore[arg-type]
+        assert duration is None and probe.streams == []
+
+
+def _probe(container: str, *streams: tuple[str, str], attached: bool = False) -> MediaProbeOut:
+    return MediaProbeOut.model_validate(
+        {
+            "container": container,
+            "streams": [
+                {"type": kind, "codec": codec, "attached_pic": attached and kind == "video"} for kind, codec in streams
+            ],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("probe", "verdict"),
+    [
+        (_probe("mp3", ("audio", "mp3")), "yes"),
+        (_probe("mp3", ("audio", "mp3"), ("video", "mjpeg"), attached=True), "yes"),  # cover art
+        (_probe("mp4", ("video", "h264"), ("audio", "aac")), "yes"),
+        (_probe("mp4", ("video", "av1")), "yes"),
+        (_probe("mp4", ("video", "hevc"), ("audio", "aac")), "no"),
+        (_probe("mp4", ("audio", "alac")), "no"),
+        (_probe("webm", ("video", "vp8"), ("audio", "vorbis")), "yes"),
+        (_probe("webm", ("video", "h264")), "no"),
+        (_probe("ogg", ("audio", "flac")), "no"),
+        (_probe("flac", ("audio", "flac")), "yes"),
+        (_probe("wav", ("audio", "pcm_s24le")), "yes"),
+        (_probe("wav", ("audio", "adpcm_ms")), "no"),
+        (_probe("avi", ("audio", "mp3")), "no"),
+        (_probe("mp4", ("data", "bin_data")), "unknown"),
+    ],
+)
+def test_playability_follows_the_allow_list(probe: MediaProbeOut, verdict: str) -> None:
+    assert playability(probe)[0] == verdict
+    assert playability(None)[0] == "unknown"
+
+
+def test_the_allow_list_is_the_documented_one() -> None:
+    assert set(PLAYABLE) == {"mp3", "mp4", "ogg", "webm", "flac", "wav"}
+    assert PLAYABLE["mp4"]["video"] == {"h264", "av1"}
+    assert PLAYABLE["webm"]["video"] == {"vp8", "vp9", "av1"}
+    assert PLAYABLE["ogg"]["audio"] == PLAYABLE["webm"]["audio"] == {"opus", "vorbis"}
+
+
+def test_the_media_settings_mirror_the_main_upload_directory() -> None:
+    assert (
+        media_tools.MediaToolSettings.model_fields["attachment_upload_dir"].default
+        == Settings.model_fields["attachment_upload_dir"].default
+    )
+
+
+# ---------------------------------------------------------------------------
+# The media worker's task, without the main settings
+# ---------------------------------------------------------------------------
+
+
+def test_the_task_refuses_names_that_are_not_stored_files() -> None:
+    from specivo.tasks.media import probe_media_file
+
+    for name in ("../../etc/passwd", "/etc/passwd", "x.mp3", "", "0f8fad5b-d9cb-469f-a165-70867728950e/../x"):
+        assert probe_media_file.run(name) == {
+            "status": "failed",
+            "duration_ms": None,
+            "probe": None,
+            "playable": "unknown",
+            "error": "invalid_name",
+        }
+
+
+def test_the_task_reports_a_missing_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.tasks.media import probe_media_file
+
+    monkeypatch.setenv("ATTACHMENT_UPLOAD_DIR", str(tmp_path))
+    media_tools.reset_media_tools()
+    assert probe_media_file.run("0f8fad5b-d9cb-469f-a165-70867728950e.mp3")["error"] == "file_missing"
+
+
+@needs_ffmpeg
+def test_the_media_worker_probes_without_database_url_or_secret_key(media_dir: Path, tmp_path: Path) -> None:  # noqa: F811
+    """The isolated worker gets only REDIS_URL: importing the tasks and probing must not need the main settings."""
+    name = "0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
+    shutil.copy(make(media_dir, "mp3"), tmp_path / name)
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "REDIS_URL": "redis://localhost:1/0",
+        "SPECIVO_MEDIA_WORKER": "1",
+        "ATTACHMENT_UPLOAD_DIR": str(tmp_path),
+    }
+    code = (
+        "import json, specivo.tasks as t\n"
+        "from specivo.tasks.media import probe_media_file\n"
+        "assert t.MEDIA_WORKER\n"
+        f"print(json.dumps(probe_media_file.run({name!r})))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    result = ProbeResult.model_validate_json(done.stdout.strip().splitlines()[-1])
+    assert result.status == "ok" and result.playable == "yes"
+
+
+def test_samples_module_lists_its_recipes() -> None:
+    assert {"mp3", "m4a", "opus", "wav", "h264", "hevc", "vp9"} <= set(media_samples.RECIPES)

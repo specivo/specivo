@@ -1,0 +1,147 @@
+"""Running a native media tool with limits: argument list, clean environment, timeout, output cap, detection.
+
+Uses small real executables written into a temporary directory (shell
+scripts), not mocks: the point is what happens to a real child process.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from specivo.core import media_tools
+from specivo.core.media_tools import ToolLimits, detect_tool, resolve_tool, run_media_tool, tool_version
+
+pytestmark = pytest.mark.unit
+
+LIMITS = ToolLimits(timeout_seconds=5, memory_bytes=1024 * 1024 * 1024, max_output_bytes=65536)
+
+
+def script(directory: Path, name: str, body: str) -> Path:
+    """An executable shell script *name* in *directory*."""
+    path = directory / name
+    path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def test_arguments_reach_the_tool_unchanged_without_a_shell(tmp_path: Path) -> None:
+    echo = script(tmp_path, "echo-args", 'for a in "$@"; do printf "%s\\n" "$a"; done')
+    tricky = ["-v", "--", "-starts with a dash.mp3", "a b; rm -rf /", "$(id)"]
+    run = run_media_tool([str(echo), *tricky], LIMITS)
+    assert run.returncode == 0
+    assert run.stdout.decode().splitlines() == tricky
+
+
+def test_the_tool_gets_a_clean_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECRET_KEY", "never-to-be-seen-by-the-tool-0123456789")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:secret@db/x")
+    env = script(tmp_path, "show-env", "env")
+    run = run_media_tool([str(env)], LIMITS)
+    lines = set(run.stdout.decode().splitlines())
+    assert not any(line.startswith(("SECRET_KEY=", "DATABASE_URL=", "REDIS_URL=")) for line in lines)
+    assert "LC_ALL=C" in lines
+
+
+def test_no_standard_input(tmp_path: Path) -> None:
+    reader = script(tmp_path, "read-stdin", "cat; echo done")
+    run = run_media_tool([str(reader)], LIMITS)
+    assert run.stdout == b"done\n"
+
+
+def test_a_tool_past_its_timeout_is_killed_with_its_children(tmp_path: Path) -> None:
+    marker = tmp_path / "child-survived"
+    sleeper = script(tmp_path, "sleeper", f"(sleep 3; touch {marker}) &\nsleep 30")
+    started = time.monotonic()
+    run = run_media_tool(
+        [str(sleeper)], ToolLimits(timeout_seconds=0.5, memory_bytes=LIMITS.memory_bytes, max_output_bytes=1024)
+    )
+    assert run.timed_out
+    assert run.returncode < 0
+    assert time.monotonic() - started < 3
+    time.sleep(3.5)
+    assert not marker.exists(), "the tool's child kept running after the timeout"
+
+
+def test_output_past_the_cap_stops_the_tool(tmp_path: Path) -> None:
+    flood = script(tmp_path, "flood", "yes 0123456789")
+    run = run_media_tool(
+        [str(flood)], ToolLimits(timeout_seconds=10, memory_bytes=LIMITS.memory_bytes, max_output_bytes=4096)
+    )
+    assert run.output_limited
+    assert not run.timed_out
+    assert len(run.stdout) <= 4097
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_CPU is enforced the same way only on Linux")
+def test_cpu_time_is_limited(tmp_path: Path) -> None:
+    spin = script(tmp_path, "spin", "while :; do :; done")
+    run = run_media_tool(
+        [str(spin)],
+        ToolLimits(timeout_seconds=20, memory_bytes=LIMITS.memory_bytes, max_output_bytes=1024, cpu_seconds=1),
+    )
+    assert not run.timed_out
+    assert run.returncode < 0
+
+
+def test_a_missing_binary_raises_oserror(tmp_path: Path) -> None:
+    with pytest.raises(OSError):
+        run_media_tool([str(tmp_path / "missing")], LIMITS)
+
+
+def test_resolve_prefers_the_configured_path(tmp_path: Path) -> None:
+    tool = script(tmp_path, "ffprobe", "exit 0")
+    assert resolve_tool("ffprobe", str(tool)) == str(tool)
+    assert resolve_tool("ffprobe", str(tmp_path / "missing")) is None
+    not_executable = tmp_path / "plain"
+    not_executable.write_text("x")
+    assert resolve_tool("ffprobe", str(not_executable)) is None
+
+
+def test_version_is_read_from_the_first_line(tmp_path: Path) -> None:
+    tool = script(tmp_path, "ffprobe", 'echo "ffprobe version 7.1.5-0+deb13u1 Copyright (c) 2007-2025"')
+    assert tool_version(str(tool), "ffprobe") == "7.1.5-0+deb13u1"
+    other = script(tmp_path, "other", 'echo "something else"')
+    assert tool_version(str(other), "ffprobe") is None
+    failing = script(tmp_path, "failing", "exit 3")
+    assert tool_version(str(failing), "ffprobe") is None
+
+
+def test_detection_with_a_missing_configured_binary(tmp_path: Path) -> None:
+    info = detect_tool("ffprobe", str(tmp_path / "nope" / "ffprobe"))
+    assert not info.found and info.path is None and info.version is None
+
+
+def test_ffprobe_info_follows_the_environment_once_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = script(tmp_path, "ffprobe", 'echo "ffprobe version 9.9 Copyright"')
+    monkeypatch.setenv("FFPROBE_PATH", str(tool))
+    media_tools.reset_media_tools()
+    try:
+        info = media_tools.ffprobe_info()
+        assert info.path == str(tool) and info.version == "9.9"
+    finally:
+        monkeypatch.delenv("FFPROBE_PATH")
+        media_tools.reset_media_tools()
+
+
+def test_settings_need_nothing_but_their_own_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("DATABASE_URL", "SECRET_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    settings = media_tools.MediaToolSettings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.ffprobe_timeout_seconds == 30
+    assert settings.ffprobe_path == ""
+    assert os.path.normpath(settings.attachment_upload_dir) == os.path.normpath("data/attachments")
+
+
+def test_a_worker_report_that_does_not_read_is_no_report() -> None:
+    from specivo.services.media_tools_status import parse_report
+
+    for raw in (None, b"", b"not json", b"[]", b'{"ffprobe": 1}', b'{"reported_at": "x"}'):
+        assert parse_report(raw) is None, raw
+    status = parse_report(b'{"ffprobe": {"found": true, "version": "7.1"}, "reported_at": "2026-12-03T08:00:00+00:00"}')
+    assert status is not None and status.ffprobe_found and status.ffprobe_version == "7.1"

@@ -128,6 +128,49 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Runs only the tasks that parse uploaded media with a native tool (ffprobe;
+  # the MEDIA_QUEUE queue). A crafted recording may exploit a decoder bug, so
+  # this worker holds as little as possible: no .env, no database URL, no
+  # secret key; the `media` network, which reaches Valkey and nothing else (no
+  # database, no internet); the attachments read-only and nothing else of the
+  # data directory; a read-only root file system; no capabilities; CPU, memory
+  # and process limits. Each tool run gets its own time, CPU and memory limits
+  # on top (specivo/core/media_tools.py). With REDIS_URL pointing at your own
+  # server, attach this service to a network that reaches it (an override file).
+  celery-media:
+    image: ${SPECIVO_IMAGE:-specivo/specivo}:${SPECIVO_VERSION:-latest}
+    command: >-
+      celery -A specivo.tasks worker --loglevel=info
+      --queues=${MEDIA_QUEUE:-media}
+      --concurrency=${MEDIA_WORKER_CONCURRENCY:-1}
+      --hostname=media@%h
+    entrypoint: []
+    environment:
+      REDIS_URL: "${REDIS_URL:-redis://:${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure), or set REDIS_URL to your own server.}@valkey:6379/0}"
+      SPECIVO_MEDIA_WORKER: "1"
+      MEDIA_QUEUE: "${MEDIA_QUEUE:-media}"
+      FFPROBE_PATH: "${FFPROBE_PATH:-}"
+      FFPROBE_TIMEOUT_SECONDS: "${FFPROBE_TIMEOUT_SECONDS:-30}"
+      MEDIA_TOOL_MEMORY_MB: "${MEDIA_TOOL_MEMORY_MB:-1024}"
+    volumes:
+      - ${SPECIVO_DATA_DIR:-./specivo-data}/attachments:/app/data/attachments:ro
+    networks:
+      - media
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${MEDIA_WORKER_MEMORY:-1536m}
+    cpus: ${MEDIA_WORKER_CPUS:-1}
+    pids_limit: 64
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
   celery-beat:
     image: ${SPECIVO_IMAGE:-specivo/specivo}:${SPECIVO_VERSION:-latest}
     command: celery -A specivo.tasks beat --loglevel=info
@@ -240,6 +283,10 @@ services:
         chown valkey:valkey /tmp/valkey-auth.conf
         grep -q '^requirepass "[^"][^"]*"$$' /tmp/valkey-auth.conf || exit 1
         exec docker-entrypoint.sh valkey-server /tmp/valkey-auth.conf --appendonly yes
+    # Also on `media`, the only network of the isolated celery-media worker.
+    networks:
+      - default
+      - media
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/valkey:/data
     healthcheck:
@@ -252,6 +299,9 @@ services:
     restart: unless-stopped
 
 networks:
+  # Valkey and the celery-media worker only. Internal: no route out of the host.
+  media:
+    internal: true
   # nginx and the api only. Change SPECIVO_PROXY_SUBNET, SPECIVO_PROXY_IP_RANGE
   # and SPECIVO_NGINX_IP together if the range is taken on your host.
   # Automatic addresses come from ip_range only, so the api, which starts

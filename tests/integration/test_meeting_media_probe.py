@@ -1,0 +1,386 @@
+"""A meeting recording's technical metadata end to end: upload, the probe with the real ffprobe, the meeting response.
+
+The Celery hops are run in the test, in order, with the services they call:
+the upload queues ``(meeting, attachment)``; ``stored_file`` finds the disk
+name (``probe_meeting_media``); ``probe_media_file`` runs ffprobe on it, as
+the media worker does; ``apply_result`` stores what came back
+(``store_meeting_media_probe``). Media comes from the real ffmpeg
+(``tests.fixtures.media_samples``); the tests skip without it, except the
+ones about a missing ffprobe.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Iterator
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core import media_tools
+from specivo.core.media_tools import TOOLS_REPORT_KEY
+from specivo.core.utils import utcnow
+from specivo.models.meeting import Meeting
+from specivo.services import attachment_service, meeting_media_probe
+from specivo.services.meeting_media_probe import apply_result, due_for_probe, pending_probes, stored_file
+from specivo.tasks.media import probe_media_file
+from tests.fixtures.media_samples import encoder_available, make, media_dir, needs_ffmpeg  # noqa: F401
+from tests.integration.meeting_world import World, build_world, call, create_meeting
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> World:
+    return await build_world(db_session, "MPR")
+
+
+@pytest.fixture
+def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Attachments in a temporary directory, for the app and for the media worker's settings alike."""
+    target = tmp_path / "attachments"
+    monkeypatch.setattr(attachment_service, "_upload_dir", target)
+    monkeypatch.setenv("ATTACHMENT_UPLOAD_DIR", str(target))
+    monkeypatch.delenv("FFPROBE_PATH", raising=False)
+    media_tools.reset_media_tools()
+    yield target
+    media_tools.reset_media_tools()
+
+
+@pytest.fixture(autouse=True)
+def no_broker(monkeypatch: pytest.MonkeyPatch) -> list[list[tuple[int, int]]]:
+    """Probes queued after a commit are recorded here instead of going to the broker."""
+    sent: list[list[tuple[int, int]]] = []
+    monkeypatch.setattr(meeting_media_probe, "queue_probes", lambda items: sent.append(list(items)) or len(items))
+    return sent
+
+
+async def _meeting(client: AsyncClient, world: World) -> int:
+    return int((await create_meeting(client, world))["number"])
+
+
+async def _upload(
+    client: AsyncClient, world: World, number: int, path: Path, content_type: str, name: str = ""
+) -> dict:
+    content = await asyncio.to_thread(path.read_bytes)
+    files = {"file": (name or path.name, content, content_type)}
+    resp = await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+async def _row(db: AsyncSession, world: World, number: int) -> Meeting:
+    meeting = await db.scalar(select(Meeting).where(Meeting.project_id == world.project.id, Meeting.number == number))
+    assert meeting is not None
+    await db.refresh(meeting)
+    return meeting
+
+
+async def _probe_now(db: AsyncSession, world: World, number: int) -> bool:
+    """Run the probe's three hops for the meeting's current recording, as the workers would."""
+    meeting = await _row(db, world, number)
+    assert meeting.media_attachment_id is not None
+    name = await stored_file(db, meeting.id, meeting.media_attachment_id)
+    assert name is not None
+    result = probe_media_file.run(name)
+    return await apply_result(db, meeting.id, meeting.media_attachment_id, result)
+
+
+async def _media(client: AsyncClient, world: World, number: int) -> dict:
+    resp = await call(client, world, "member", "GET", f"{world.base}{number}/")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["media"]
+
+
+# ---------------------------------------------------------------------------
+# Probing after an upload
+# ---------------------------------------------------------------------------
+
+
+@needs_ffmpeg
+async def test_an_uploaded_mp3_is_probed(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+    no_broker: list[list[tuple[int, int]]],
+) -> None:
+    number = await _meeting(client, world)
+    uploaded = (await _upload(client, world, number, make(media_dir, "mp3"), "audio/mpeg"))["media"]
+    assert uploaded["probe_status"] == "pending"
+    assert uploaded["playable"] == "unknown" and uploaded["duration_ms"] is None
+
+    meeting = await _row(db_session, world, number)
+    # Queued on the transaction, or already handed over if the request's commit was a real one.
+    queued = pending_probes(db_session) + [item for batch in no_broker for item in batch]
+    assert (meeting.id, uploaded["attachment_id"]) in queued
+
+    assert await _probe_now(db_session, world, number)
+    media = await _media(client, world, number)
+    assert media["probe_status"] == "ok"
+    assert abs(media["duration_ms"] - 2000) <= 50
+    assert [(s["type"], s["codec"]) for s in media["probe"]["streams"]] == [("audio", "mp3")]
+    assert media["playable"] == "yes" and media["unplayable_reason"] is None
+    assert media["probe"]["ffprobe_version"]
+    # The raw ffprobe dump is not stored.
+    assert set(meeting.media_probe or {}) <= set(media["probe"])
+
+
+@needs_ffmpeg
+async def test_hevc_is_not_playable_and_h264_is(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+) -> None:
+    h264 = await _meeting(client, world)
+    await _upload(client, world, h264, make(media_dir, "h264"), "video/mp4")
+    await _probe_now(db_session, world, h264)
+    assert (await _media(client, world, h264))["playable"] == "yes"
+
+    if not encoder_available("libx265"):
+        pytest.skip("this ffmpeg has no HEVC encoder (libx265)")
+    hevc = await _meeting(client, world)
+    await _upload(client, world, hevc, make(media_dir, "hevc"), "video/mp4")
+    await _probe_now(db_session, world, hevc)
+    media = await _media(client, world, hevc)
+    assert media["playable"] == "no"
+    assert media["unplayable_reason"] == "HEVC video in MP4 is not playable in most browsers."
+
+
+@needs_ffmpeg
+async def test_a_file_named_mp3_holding_ogg_is_probed_as_ogg(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+) -> None:
+    number = await _meeting(client, world)
+    await _upload(client, world, number, make(media_dir, "opus"), "audio/mpeg", name="x.mp3")
+    await _probe_now(db_session, world, number)
+    media = await _media(client, world, number)
+    assert media["content_type"] == "audio/ogg"
+    assert [s["codec"] for s in media["probe"]["streams"]] == ["opus"]
+    assert media["probe"]["container"] == "ogg"
+
+
+async def test_without_ffprobe_the_upload_works_and_the_status_is_unavailable(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.fixtures import meeting_media as tiny
+
+    monkeypatch.setenv("FFPROBE_PATH", str(upload_dir / "missing" / "ffprobe"))
+    media_tools.reset_media_tools()
+    number = await _meeting(client, world)
+    files = {"file": ("call.wav", tiny.wav(), "audio/wav")}
+    resp = await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)
+    assert resp.status_code == 201, resp.text
+
+    await _probe_now(db_session, world, number)
+    media = await _media(client, world, number)
+    assert media["probe_status"] == "unavailable"
+    assert media["probe_error"] == "ffprobe_not_found"
+    assert media["playable"] == "unknown"
+    played = await call(client, world, "member", "GET", media["url"])
+    assert played.status_code == 200 and played.content == tiny.wav()
+
+
+@needs_ffmpeg
+async def test_a_truncated_file_fails_but_stays_stored_and_served(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    whole = make(media_dir, "h264").read_bytes()
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(whole[: len(whole) // 2])
+    number = await _meeting(client, world)
+    await _upload(client, world, number, cut, "video/mp4")
+    await _probe_now(db_session, world, number)
+    media = await _media(client, world, number)
+    assert media["probe_status"] == "failed"
+    assert media["probe_error"].startswith("unreadable")
+    assert media["playable"] == "unknown" and media["probe"] is None
+    played = await call(client, world, "member", "GET", media["url"])
+    assert played.status_code == 200 and played.content == cut.read_bytes()
+
+
+# ---------------------------------------------------------------------------
+# Replace, delete, stale and forged results
+# ---------------------------------------------------------------------------
+
+
+@needs_ffmpeg
+async def test_replacing_probes_again_and_deleting_clears(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+) -> None:
+    number = await _meeting(client, world)
+    first = (await _upload(client, world, number, make(media_dir, "mp3"), "audio/mpeg"))["media"]
+    await _probe_now(db_session, world, number)
+    first_name = await stored_file(db_session, (await _row(db_session, world, number)).id, first["attachment_id"])
+    old_result = probe_media_file.run(str(first_name))
+
+    second = (await _upload(client, world, number, make(media_dir, "h264"), "video/mp4"))["media"]
+    assert second["probe_status"] == "pending"
+    assert second["duration_ms"] is None and second["probe"] is None and second["playable"] == "unknown"
+
+    # A late result of the first recording is dropped.
+    meeting = await _row(db_session, world, number)
+    assert not await apply_result(db_session, meeting.id, first["attachment_id"], old_result)
+    assert (await _row(db_session, world, number)).media_probe_status == "pending"
+
+    await _probe_now(db_session, world, number)
+    media = await _media(client, world, number)
+    assert media["probe_status"] == "ok"
+    assert [s["codec"] for s in media["probe"]["streams"]] == ["h264", "aac"]
+    assert abs(media["duration_ms"] - 1000) <= 100
+
+    deleted = await call(client, world, "author", "DELETE", f"{world.base}{number}/media/")
+    assert deleted.status_code == 200
+    meeting = await _row(db_session, world, number)
+    assert (meeting.media_probe_status, meeting.media_duration_ms, meeting.media_probe, meeting.media_playable) == (
+        None,
+        None,
+        None,
+        None,
+    )
+
+
+async def test_a_forged_result_is_stored_as_failed(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    from tests.fixtures import meeting_media as tiny
+
+    number = await _meeting(client, world)
+    files = {"file": ("call.wav", tiny.wav(), "audio/wav")}
+    uploaded = (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).json()
+    meeting = await _row(db_session, world, number)
+    forged = {"status": "ok", "duration_ms": -1, "probe": {"streams": [{"type": "audio"}] * 1000}, "playable": "yes"}
+    assert await apply_result(db_session, meeting.id, uploaded["media"]["attachment_id"], forged)
+    media = await _media(client, world, number)
+    assert media["probe_status"] == "failed" and media["probe_error"] == "invalid_result"
+    assert media["playable"] == "unknown"
+
+
+async def test_the_sweep_finds_recordings_still_pending(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    from tests.fixtures import meeting_media as tiny
+
+    number = await _meeting(client, world)
+    files = {"file": ("call.wav", tiny.wav(), "audio/wav")}
+    uploaded = (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).json()
+    meeting = await _row(db_session, world, number)
+    item = (meeting.id, uploaded["media"]["attachment_id"])
+
+    assert item not in await due_for_probe(db_session, utcnow() - timedelta(minutes=10), 1000)
+    assert item in await due_for_probe(db_session, utcnow() + timedelta(seconds=1), 1000)
+    meeting.media_probe_status = "ok"
+    await db_session.flush()
+    assert item not in await due_for_probe(db_session, utcnow() + timedelta(seconds=1), 1000)
+
+
+async def test_a_meeting_with_only_a_media_url_is_not_probed(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    created = await create_meeting(client, world, media_url="https://recordings.example.com/weekly")
+    assert created["media"] is None
+    meeting = await _row(db_session, world, int(created["number"]))
+    assert meeting.media_probe_status is None
+    assert pending_probes(db_session) == []
+
+
+# ---------------------------------------------------------------------------
+# Transcript length check
+# ---------------------------------------------------------------------------
+
+
+def _clock(seconds: int) -> str:
+    return f"00:{seconds // 60:02d}:{seconds % 60:02d}.000"
+
+
+def _vtt(end_seconds: int) -> bytes:
+    """Two cues; the last ends at *end_seconds*."""
+    return (
+        b"WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Alex Kim>We ship on Friday.</v>\n\n"
+        + f"{_clock(end_seconds - 3)} --> {_clock(end_seconds)}\n".encode()
+        + b"<v Priya Nair>Agreed.</v>\n"
+    )
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("end_seconds", "codes"), [(70, ["transcript_longer_than_media"]), (62, [])])
+async def test_transcript_longer_than_the_recording(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+    end_seconds: int,
+    codes: list[str],
+) -> None:
+    number = await _meeting(client, world)
+    imported = await call(
+        client,
+        world,
+        "author",
+        "POST",
+        f"{world.base}{number}/transcript/",
+        files={"file": ("c.vtt", _vtt(end_seconds), "text/vtt")},
+    )
+    assert imported.status_code == 201, imported.text
+    await _upload(client, world, number, make(media_dir, "minute"), "audio/mpeg")
+    # Before the probe there is no duration, so no warning.
+    assert (await _media(client, world, number))["warnings"] == []
+
+    await _probe_now(db_session, world, number)
+    media = await _media(client, world, number)
+    assert abs(media["duration_ms"] - 60_000) <= 100
+    assert [w["code"] for w in media["warnings"]] == codes
+    if codes:
+        assert media["warnings"][0]["transcript_end_ms"] == end_seconds * 1000
+
+
+# ---------------------------------------------------------------------------
+# Admin dashboard
+# ---------------------------------------------------------------------------
+
+
+async def test_admin_dashboard_shows_what_the_media_worker_found(admin_client: AsyncClient) -> None:
+    from specivo.core.redis import get_redis
+
+    cookies = {"access_token": admin_client.state.token}
+    redis = await get_redis()
+    await redis.delete(TOOLS_REPORT_KEY)
+    page = (await admin_client.get("/admin/", cookies=cookies)).text
+    assert 'data-testid="admin-media-tools-unknown"' in page
+
+    report = {
+        "ffprobe": {"found": True, "path": "/usr/bin/ffprobe", "version": "7.1.5-0+deb13u1"},
+        "reported_at": "2026-12-03T08:00:00+00:00",
+    }
+    await redis.set(TOOLS_REPORT_KEY, json.dumps(report))
+    page = (await admin_client.get("/admin/", cookies=cookies)).text
+    assert "ffprobe 7.1.5-0+deb13u1" in page
+    assert "/usr/bin/ffprobe" not in page
+
+    report["ffprobe"] = {"found": False, "path": None, "version": None}
+    await redis.set(TOOLS_REPORT_KEY, json.dumps(report))
+    page = (await admin_client.get("/admin/", cookies=cookies)).text
+    assert 'data-testid="admin-media-tools-missing"' in page
+    await redis.delete(TOOLS_REPORT_KEY)

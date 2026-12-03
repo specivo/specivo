@@ -272,6 +272,7 @@ rely on it.
 | **api** | specivo/specivo | FastAPI application server |
 | **celery-worker** | specivo/specivo | Async task processing (emails, webhooks, search reindex) |
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
+| **celery-media** | specivo/specivo | Reads meeting recordings' metadata with ffprobe, on the `media` queue; isolated: no `.env`, database or secret key, the `media` network to Valkey only, attachments read-only, read-only root, no capabilities, CPU/memory/process limits |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
 | **db** | pgvector/pgvector:pg19 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
 | **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
@@ -293,6 +294,11 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `VALKEY_MEMORY_WARN_MB` | No | `512` | Valkey memory (MiB) past which `/health/` reports `redis_memory: high` and the worker logs a warning every 5 minutes; see [Valkey memory](#valkey-memory). `0`: only a server `maxmemory` warns |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
 | `MEETING_MEDIA_MAX_SIZE_MB` | No | `500` | Largest meeting recording in MB (413 above it; at most `2000`). The bundled nginx lets this route through up to 2 GB and leaves the limit to the app; a proxy of your own needs a body limit at least this large for `.../meetings/<n>/media/` |
+| `FFPROBE_PATH` | No | empty (`ffprobe` on `PATH`) | ffprobe binary for recording metadata; the image bundles Debian's `ffmpeg`. Missing: metadata is `unavailable`, everything else works |
+| `FFPROBE_TIMEOUT_SECONDS` | No | `30` | Seconds one probe may run before its process group is killed |
+| `MEDIA_TOOL_MEMORY_MB` | No | `1024` | Address space one ffprobe run may use |
+| `MEDIA_QUEUE` | No | `media` | Celery queue of the media tool tasks, read by `celery-media`; `celery` runs them in `celery-worker` instead, without the isolation |
+| `MEDIA_WORKER_MEMORY` / `MEDIA_WORKER_CPUS` | No | `1536m` / `1` | Limits of the `celery-media` container |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |
 | `DEBUG` | No | `false` | Enable debug mode |

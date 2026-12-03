@@ -42,6 +42,19 @@ _VALKEY_MEMORY_CHECK_INTERVAL_SECONDS = 300
 # EMBEDDING_QUEUE=celery to run them in the general worker instead.
 EMBEDDING_QUEUE = os.environ.get("EMBEDDING_QUEUE", "embeddings")
 
+# Queue for the tasks that run a native media tool (ffprobe) on an uploaded file.
+# A crafted file may exploit a decoder bug, so these tasks run in the isolated
+# ``celery-media`` service (no database URL or secret key, Valkey its only
+# route, attachments read-only); they return JSON and a task on the default
+# queue stores it. Set MEDIA_QUEUE=celery to run them in the general worker
+# instead (installs without Compose), at the cost of that isolation.
+MEDIA_QUEUE = os.environ.get("MEDIA_QUEUE", "media")
+# Set in the isolated media worker: it runs only media tool tasks, which need
+# neither the plugins nor the main settings (it has no database URL or secret key).
+MEDIA_WORKER = os.environ.get("SPECIVO_MEDIA_WORKER", "") == "1"
+# Mirrors specivo.tasks.meetings.PROBE_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
+_MEDIA_PROBE_SWEEP_INTERVAL_SECONDS = 3600
+
 celery_app = Celery("specivo")
 celery_app.config_from_object(
     {
@@ -54,6 +67,7 @@ celery_app.config_from_object(
         "task_routes": {
             "specivo.tasks.embeddings.embed_search_sources": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.embeddings.backfill_model_embeddings": {"queue": EMBEDDING_QUEUE},
+            "specivo.tasks.media.probe_media_file": {"queue": MEDIA_QUEUE},
         },
         # Beat's schedule (a pickle) lives in a private 0700 directory, never in
         # the working directory or a shared temp dir; see specivo/core/celery_beat.py.
@@ -80,6 +94,13 @@ celery_app.config_from_object(
             "expire-meeting-media": {
                 "task": "specivo.tasks.meetings.expire_meeting_media",
                 "schedule": crontab(minute=30, hour=2),
+            },
+            # Recordings still waiting for their metadata (a probe lost with a broker or media worker
+            # that was down, or stored before the metadata existed): queue their probe again.
+            "sweep-media-probes": {
+                "task": "specivo.tasks.meetings.sweep_media_probes",
+                "schedule": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS - 60},
             },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.
@@ -160,6 +181,8 @@ def _bootstrap_worker(**_kwargs) -> None:
     module import for the same reason the settings are: importing this package
     must not require a configured environment.
     """
+    if MEDIA_WORKER:
+        return
     from specivo.core.plugin_manager import bootstrap
 
     bootstrap()
@@ -209,6 +232,7 @@ from specivo.tasks import (  # noqa: E402, F401
     entity_links,
     exchange_rates,
     link_suggestions,
+    media,
     meetings,
     notifications,
     recurring,
