@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import media_tools
@@ -38,7 +38,7 @@ from specivo.services.meeting_media_probe import (
     give_up,
     pending_probes,
 )
-from specivo.services.security_audit_service import AuditEvent
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.tasks.media import probe
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.fixtures.media_samples import encoder_available, make, media_dir, needs_ffmpeg  # noqa: F401
@@ -219,7 +219,14 @@ async def _rejected_rows(db: AsyncSession, meeting_id: int) -> list[SecurityAudi
 
 
 async def _assert_discarded(
-    client: AsyncClient, world: World, db: AsyncSession, number: int, upload_dir: Path, url: str, reason: str
+    client: AsyncClient,
+    world: World,
+    db: AsyncSession,
+    number: int,
+    upload_dir: Path,
+    url: str,
+    reason: str,
+    main_side: str,
 ) -> None:
     """The upload is gone (row, file, response), the meeting says why, and one audit row holds ids and the reason."""
     await db.commit()
@@ -234,8 +241,12 @@ async def _assert_discarded(
     rows = await _rejected_rows(db, meeting.id)
     assert len(rows) == 1
     assert rows[0].user_id is None and rows[0].project_id == world.project.id
-    assert set(rows[0].details) == {"number", "attachment_id", "reason"}
-    assert rows[0].details["reason"] == reason
+    assert rows[0].details == {
+        "number": number,
+        "attachment_id": int(url.rstrip("/").split("/")[-2]),
+        "reason": reason,
+        "main_side": main_side,
+    }
 
 
 @needs_ffmpeg
@@ -256,7 +267,7 @@ async def test_a_truncated_video_is_discarded_and_the_meeting_says_why(
     version = meeting.lock_version
     stored = await _probe_now(db_session, world, number)
     assert stored is not None and stored.error == "unreadable"
-    await _assert_discarded(client, world, db_session, number, upload_dir, url, "unreadable")
+    await _assert_discarded(client, world, db_session, number, upload_dir, url, "unreadable", "disagree")
     # A background verdict: the meeting's version does not move.
     assert (await _row(db_session, world, number)).lock_version == version
 
@@ -273,7 +284,9 @@ async def test_a_text_file_that_passes_the_mp3_check_is_discarded(
     assert uploaded["content_type"] == "audio/mpeg"
     stored = await _probe_now(db_session, world, number)
     assert stored is not None and stored.error in ("unreadable", "no_media_streams")
-    await _assert_discarded(client, world, db_session, number, upload_dir, uploaded["url"], str(stored.error))
+    await _assert_discarded(
+        client, world, db_session, number, upload_dir, uploaded["url"], str(stored.error), "disagree"
+    )
 
 
 @needs_ffmpeg
@@ -288,7 +301,7 @@ async def test_a_video_without_sound_is_discarded(
     url = (await _upload(client, world, number, make(media_dir, "silent"), "video/mp4"))["media"]["url"]
     stored = await _probe_now(db_session, world, number)
     assert stored is not None and stored.error == "no_audio_stream"
-    await _assert_discarded(client, world, db_session, number, upload_dir, url, "no_audio_stream")
+    await _assert_discarded(client, world, db_session, number, upload_dir, url, "no_audio_stream", "disagree")
 
 
 @needs_ffmpeg
@@ -353,6 +366,92 @@ async def test_only_a_clear_verdict_discards(
     played = await call(client, world, "member", "GET", got["media"]["url"])
     assert played.status_code == 200 and played.content == tiny.wav()
     assert await _rejected_rows(db_session, meeting.id) == []
+
+
+async def test_many_rejections_in_an_hour_raise_the_alarm(
+    admin_client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from specivo.services.meeting_media_probe import REJECTION_ALARM_COUNT, recent_rejections
+
+    audit = SecurityAuditService()
+    for n in range(REJECTION_ALARM_COUNT + 1):
+        await audit.log_event(
+            db_session,
+            AuditEvent.MEETING_MEDIA_REJECTED,
+            user_id=None,
+            resource_type="meeting",
+            resource_id=900_000 + n,
+            project_id=world.project.id,
+            details={"number": n, "attachment_id": n, "reason": "unreadable", "main_side": "media"},
+        )
+    await db_session.commit()
+    assert await recent_rejections(db_session, utcnow()) > REJECTION_ALARM_COUNT
+    cookies = {"access_token": admin_client.state.token}
+    page = (await admin_client.get("/admin/", cookies=cookies)).text
+    assert 'data-testid="admin-media-rejections-alarm"' in page
+
+
+async def test_a_late_rejection_of_a_replaced_upload_leaves_the_new_one(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    from tests.fixtures import meeting_media as tiny
+
+    number = await _meeting(client, world)
+    files = {"file": ("call.wav", tiny.wav(), "audio/wav")}
+    first = (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).json()
+    second = (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).json()
+    meeting = await _row(db_session, world, number)
+    late = {"status": "failed", "error": "unreadable"}
+    assert await apply_result(db_session, meeting.id, first["media"]["attachment_id"], late, utcnow()) is None
+    await db_session.commit()
+    got = (await call(client, world, "member", "GET", f"{world.base}{number}/")).json()
+    assert got["media_rejected"] is False
+    assert got["media"]["attachment_id"] == second["media"]["attachment_id"]
+    assert (await call(client, world, "member", "GET", got["media"]["url"])).status_code == 200
+    assert await _rejected_rows(db_session, meeting.id) == []
+
+
+@needs_ffmpeg
+async def test_a_stored_result_is_never_probed_again(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    media_dir: Path,  # noqa: F811
+) -> None:
+    number = await _meeting(client, world)
+    await _upload(client, world, number, make(media_dir, "mp3"), "audio/mpeg")
+    await _probe_now(db_session, world, number)
+    meeting = await _row(db_session, world, number)
+    assert meeting.media_probe_status == "ok" and meeting.media_attachment_id is not None
+    # A late message from a backed-up queue: no claim, so no second verdict on a stored result.
+    assert await claim(db_session, meeting.id, meeting.media_attachment_id, utcnow()) is None
+    assert (await _row(db_session, world, number)).media_probe_status == "ok"
+
+
+async def test_a_meeting_attachment_that_is_not_the_recording_is_served_to_nobody(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    from specivo.models.attachment import MEETING_CONTAINER, Attachment
+    from specivo.services.meeting_media_access import media_file
+
+    number = await _meeting(client, world)
+    meeting = await _row(db_session, world, number)
+    stray = Attachment(
+        container_type=MEETING_CONTAINER,
+        container_id=meeting.id,
+        filename="old.mp3",
+        disk_filename="meeting-media/stray.mp3",
+        content_type="audio/mpeg",
+        filesize=3,
+        author_id=world.users["author"].id,
+    )
+    db_session.add(stray)
+    await db_session.commit()
+    assert await media_file(db_session, world.users["admin"], meeting, stray.id) is None
+    for who in ("member", "manager", "admin"):
+        got = await call(client, world, who, "GET", f"/api/v1/attachments/{stray.id}/download/")
+        assert got.status_code == 404
 
 
 @needs_ffmpeg
@@ -436,7 +535,11 @@ async def test_a_forged_result_is_stored_as_failed(
         {"status": "done"},
         "not an object",
     ):
-        await claim(db_session, meeting.id, attachment_id, utcnow())
+        # Back to pending by hand: invalid_result is final, so no claim would follow it.
+        await db_session.execute(
+            update(Meeting).where(Meeting.id == meeting.id).values(media_probe_status="pending", media_probe={})
+        )
+        assert await claim(db_session, meeting.id, attachment_id, utcnow())
         assert await apply_result(db_session, meeting.id, attachment_id, forged, utcnow())
         media = await _media(client, world, number)
         assert media["probe_status"] == "failed" and media["probe_error"] == "invalid_result"
@@ -631,3 +734,11 @@ async def test_admin_dashboard_shows_what_the_media_worker_found(admin_client: A
     page = (await admin_client.get("/admin/", cookies=cookies)).text
     assert 'data-testid="admin-media-tools-missing"' in page
     await redis.delete(TOOLS_REPORT_KEY)
+
+
+async def test_the_admin_settings_page_explains_the_risks_of_playing_uploads(admin_client: AsyncClient) -> None:
+    cookies = {"access_token": admin_client.state.token}
+    page = (await admin_client.get("/admin/settings/", cookies=cookies)).text
+    assert 'data-testid="meeting-media-card"' in page and 'data-testid="meeting-media-risks"' in page
+    assert "media decoder" in page and "personal metadata" in page
+    assert 'type="radio"' not in page.split('data-testid="meeting-media-card"', 1)[1].split("</section>", 1)[0]

@@ -210,8 +210,8 @@ The image now includes Debian's `ffmpeg` package, so it is about 585 MB larger o
 them within the hour. New recordings are stored under `attachments/meeting-media/`, the only
 directory the media worker sees. An upload that ffprobe cannot read as a recording with sound is
 deleted, and the meeting says why (see
-[Unreadable uploads are discarded](configuration.md#rejected-recordings)); this includes recordings
-already stored when the worker probes them. The `celery-media` worker now runs one task at a time
+[Unreadable uploads are deleted](configuration.md#rejected-recordings)). This includes recordings
+already stored when the worker probes them, so take a backup of the data directory first. The `celery-media` worker now runs one task at a time
 in its own process (`--pool=solo`); take the new `docker-compose.yml`.
 
 ### Schema clean-up

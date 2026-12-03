@@ -22,7 +22,9 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
+import signal
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,7 @@ from specivo.core.media_tools import (
     ToolRun,
     ffprobe_info,
     get_media_tool_settings,
+    require_not_dumpable,
     run_media_tool,
 )
 from specivo.schemas.media_probe import (
@@ -143,24 +146,26 @@ def probe_file(path: Path) -> ProbeResult:
     not read the file (a non-zero exit); killed by a limit or a signal is
     ``ffprobe_killed``, which may pass and never discards the upload.
     """
+    try:
+        require_not_dumpable()
+    except NotIsolatedError:
+        logger.error("Media probe refused: the media worker could not be made not dumpable")
+        return ProbeResult(status="unavailable", error="not_isolated")
     tool = ffprobe_info()
     if tool.path is None:
         return ProbeResult(status="unavailable", error="ffprobe_not_found")
+    if tool.version is None:  # it did not even answer -version: a broken binary, not a broken file
+        return _failed("ffprobe_not_runnable")
     # Absolute: the tool runs in a scratch directory of its own, and a relative path would miss.
     path = path.absolute()
+    if not os.access(path, os.R_OK):  # a mount or permission problem, never the file's fault
+        return _failed("file_not_readable")
     run = _run_ffprobe(tool.path, path)
     if isinstance(run, ProbeResult):
         return run
-    if run.timed_out:
-        return _failed("timeout")
-    if run.output_limited or len(run.stdout) > MAX_OUTPUT_BYTES:
-        return _failed("output_too_large")
-    if run.returncode < 0:
-        return _failed("ffprobe_killed")
-    if run.returncode != 0:
-        # Only a fixed code leaves the worker: ffprobe's own words may echo the file or hold addresses.
-        logger.info("ffprobe could not read a recording: %s", _first_line(run.stderr, path))
-        return _failed("unreadable")
+    failure = _failure(run, path)
+    if failure is not None:
+        return _failed(failure)
     try:
         raw = json.loads(run.stdout)
     except ValueError:
@@ -168,6 +173,34 @@ def probe_file(path: Path) -> ProbeResult:
     if not isinstance(raw, dict):
         return _failed("invalid_output")
     return result_from(raw, tool.version)
+
+
+#: Signals of a crash, as opposed to a limit (SIGKILL on the timeout, SIGXCPU, SIGXFSZ).
+_CRASH_SIGNALS = frozenset({signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGABRT, signal.SIGFPE})
+#: What ffprobe prints (AVERROR_INVALIDDATA) when the input is not a media file it can read.
+_INVALID_DATA = "Invalid data found when processing input"
+
+
+def _failure(run: ToolRun, path: Path) -> ProbeError | None:
+    """Why the run gave no usable output, or None when it did.
+
+    ``unreadable`` only on positive evidence: ffprobe exited with an error and
+    said the input is invalid data. Any other error exit (a missing library, an
+    option this build lacks, no memory) is ``ffprobe_failed``, which may pass.
+    A crash is ``ffprobe_crashed``: final, never retried (a file that crashes
+    the parser may be built to), and the file is kept.
+    """
+    if run.timed_out:
+        return "timeout"
+    if run.output_limited or len(run.stdout) > MAX_OUTPUT_BYTES:
+        return "output_too_large"
+    if run.returncode < 0:
+        return "ffprobe_crashed" if -run.returncode in _CRASH_SIGNALS else "ffprobe_killed"
+    if run.returncode == 0:
+        return None
+    # Only a fixed code leaves the worker: ffprobe's own words may echo the file or hold addresses.
+    logger.info("ffprobe could not read a recording: %s", _first_line(run.stderr, path))
+    return "unreadable" if _INVALID_DATA in run.stderr.decode("utf-8", "replace") else "ffprobe_failed"
 
 
 def _run_ffprobe(binary: str, path: Path) -> ToolRun | ProbeResult:
@@ -193,12 +226,16 @@ def result_from(raw: dict[str, Any], version: str | None) -> ProbeResult:
 
     ``no_media_streams`` when it has neither audio nor video, ``no_audio_stream``
     for a video without sound: a meeting recording is there for what was said.
-    Both discard the upload (``meeting_media_probe.REJECTED``).
+    Both delete the upload (``meeting_media_probe.REJECTED``). Judged over
+    every stream ffprobe listed (its output is capped at 1 MiB), not only the
+    first :data:`MAX_STREAMS` kept.
     """
     probe, duration_ms = normalise(raw, version)
-    if not any(s.type in ("audio", "video") for s in probe.streams):
+    streams = raw.get("streams")
+    kinds = {s.get("codec_type") for s in streams if isinstance(s, dict)} if isinstance(streams, list) else set()
+    if not kinds & {"audio", "video"}:
         return _failed("no_media_streams")
-    if not any(s.type == "audio" for s in probe.streams):
+    if "audio" not in kinds:
         return _failed("no_audio_stream")
     verdict, _reason = playability(probe)
     return ProbeResult(status="ok", duration_ms=duration_ms, probe=probe, playable=verdict)

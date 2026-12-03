@@ -19,12 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
+from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
 from specivo.services.media_tools_status import media_tools_status
+from specivo.services.meeting_media_probe import recent_rejections, rejection_alarm
 from specivo.services.security_audit_service import (
     EVENT_CATEGORIES,
     AuditCategory,
@@ -118,6 +120,7 @@ async def admin_dashboard(
     stats = await _settings_svc.get_dashboard_stats(db)
     database = await _database_report(db)
     media_tools = await media_tools_status()
+    rejections = await recent_rejections(db, utcnow())
     templates = get_templates()
     return templates.TemplateResponse(
         request,
@@ -128,6 +131,8 @@ async def admin_dashboard(
             "stats": stats,
             "database": database,
             "media_tools": media_tools,
+            "media_rejections": rejections,
+            "media_rejection_alarm": rejection_alarm(rejections),
         },
     )
 

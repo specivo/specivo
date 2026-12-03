@@ -272,7 +272,7 @@ rely on it.
 | **api** | specivo/specivo | FastAPI application server |
 | **celery-worker** | specivo/specivo | Async task processing (emails, webhooks, search reindex) |
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
-| **celery-media** | specivo/specivo | Reads meeting recordings' metadata with ffprobe (and has unreadable uploads discarded), on the `media` queue, one task at a time in PID 1 (`--pool=solo`); isolated: no `.env`, database or secret key, the `media` network to Valkey only as the ACL user `specivo-media` (its queue and `media:*` keys), the recordings read-only, read-only root, no capabilities, CPU/memory/process limits |
+| **celery-media** | specivo/specivo | Reads meeting recordings' metadata with ffprobe (uploads it cannot read are deleted), on the `media` queue, one task at a time in PID 1 (`--pool=solo`); isolated: no `.env`, database or secret key, the `media` network to Valkey only as the ACL user `specivo-media` (its queue and `media:*` keys), the recordings read-only, read-only root, no capabilities, CPU/memory/process limits |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
 | **db** | pgvector/pgvector:pg19 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
 | **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |

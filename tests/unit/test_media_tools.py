@@ -273,3 +273,17 @@ def test_a_tool_cannot_read_the_not_dumpable_worker_environment(tmp_path: Path) 
     assert done.returncode == 0, done.stderr
     assert b"never-to-be-read" not in done.stdout
     assert b"rc=0" not in done.stdout
+
+
+def test_a_tools_report_that_is_oversized_nested_or_holds_free_text_is_cleaned() -> None:
+    import json
+
+    from specivo.services.media_tools_status import MAX_REPORT_BYTES, parse_report
+
+    good = {"ffprobe": {"found": True, "version": "7.1.5-0+deb13u1"}, "reported_at": "2026-12-03T10:00:00+00:00"}
+    assert parse_report(json.dumps(good)).ffprobe_version == "7.1.5-0+deb13u1"  # type: ignore[union-attr]
+    padded = {**good, "pad": "x" * MAX_REPORT_BYTES}
+    assert parse_report(json.dumps(padded)) is None
+    assert parse_report("[" * 1500 + "]" * 1500) is None
+    chatty = {**good, "ffprobe": {"found": True, "version": "7.1 and the notes of the board meeting"}}
+    assert parse_report(json.dumps(chatty)).ffprobe_version is None  # type: ignore[union-attr]

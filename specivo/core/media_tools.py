@@ -275,7 +275,9 @@ def kill_leftovers(keep: frozenset[ProcessKey] = frozenset(), deadline: float = 
             return len(signalled)
         fresh = _kill_all(pid for pid in left if pid not in signalled)
         signalled |= fresh
-        unreaped |= fresh
+        # Everything still listed, not only what was just signalled: a process killed while it was
+        # someone else's child is handed to this subreaper later, as a zombie, and must be reaped then.
+        unreaped |= fresh | set(left)
         _reap(unreaped)
         time.sleep(_LEFTOVER_POLL_SECONDS)
 

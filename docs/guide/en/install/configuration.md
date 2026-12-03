@@ -908,8 +908,8 @@ has run, the metadata is **pending**.
     **Remaining risk:** the worker sees every recording, read-only, not only the one it probes. A
     worker taken over through a decoder bug could read other meetings' recordings, and its only way
     out is the metadata of the recording it probes, which the readers of that meeting see. With no
-    free text, that leaves a few hundred bits per probe in the numbers (durations, bit rates, sizes),
-    one probe per upload. Giving the worker only the file it probes is a planned improvement.
+    free text, that leaves about a kilobit (some 170 bytes) per probe in the numbers (durations, bit
+    rates, sizes, times), one probe per upload. Giving the worker only the file it probes is a planned improvement.
 - **`MEDIA_VALKEY_PASSWORD`:** `make configure` generates it. The bundled Valkey creates the
   `specivo-media` user with it at every start; Compose stops with "MEDIA_VALKEY_PASSWORD is not
   set" until `.env` has one.
@@ -929,7 +929,7 @@ has run, the metadata is **pending**.
   database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and
   the metadata shows as **unavailable**.
 - **Without ffprobe** (not installed, or `FFPROBE_PATH` pointing nowhere): recordings still upload
-  and play as before; their metadata is **unavailable**, and nothing is discarded.
+  and play as before; their metadata is **unavailable**, and nothing is deleted.
 - **Checking it:** the admin dashboard has a **Media metadata** card with the ffprobe version the
   media worker reported (it reports at start and every hour; the report expires after three
   hours), or a note when it found none or none has reported. `docker compose logs celery-media`
@@ -941,25 +941,34 @@ has run, the metadata is **pending**.
   six hours later, up to five attempts; then the recording shows `failed` with `gave_up`.
   Recordings stored before the upgrade are probed by the same job.
 
-### Unreadable uploads are discarded {#rejected-recordings}
+### Unreadable uploads are deleted {#rejected-recordings}
 
-When ffprobe reads an upload to its end and finds no recording with sound in it, Specivo deletes
-the file. The meeting shows `media_rejected` with the reason, and the transcript stays:
+When ffprobe reads an upload and says it is not a recording with sound, Specivo deletes the file at
+once. The meeting shows `media_rejected` with the reason, and the transcript stays:
 
-- `unreadable`: corrupt, cut off, or not a media file at all (a text file named `.mp3` that passed
-  the type check, say);
+- `unreadable`: ffprobe reports invalid data: corrupt, cut off, or not a media file at all (a text
+  file named `.mp3` that passed the type check, say);
 - `no_media_streams`: a container with neither audio nor video;
 - `no_audio_stream`: a video without sound. Meetings are kept for what was said, and transcripts
   need audio, so a silent video is not kept.
 
-The deletion is audited as `meeting_media_rejected`, with the meeting, the file's id and the reason
-only. Nothing else deletes an upload: without ffprobe or a media worker, after a timeout, when
-ffprobe was killed by a limit, or for any other failure, the file stays and plays, and failures
-that may pass are retried. Upload the file again (converted, if need be) to replace it.
+The deletion is audited as `meeting_media_rejected`, with the meeting, the file's id, the reason and
+Specivo's own check of the file's first bytes (`main_side`: `agree` when they do not look like an
+accepted media type either, `disagree` when they do). The check is recorded; it does not overrule
+the verdict. File names are never logged. Upload the file again (converted, if need be) to replace
+it.
 
-The verdict comes from the media worker. A media worker taken over through a decoder bug could
-mark the recordings it is given as unreadable, so they would be deleted; it is given only new
-uploads and the retries of failed probes.
+Nothing else deletes an upload: without ffprobe or a media worker, after a timeout, when ffprobe was
+killed by a limit or crashed, could not open the file (permissions), or failed in any other way
+without saying the data is invalid, the file stays and plays. Failures that may pass are retried; a
+crash is not retried, so a file built to crash the parser is not parsed again and again.
+
+**The risk accepted:** the verdict comes from the media worker, which parses untrusted files. A media
+worker taken over through a decoder bug could get the recordings it is given (new uploads and the
+retries of failed probes) deleted by calling them unreadable. **Unusual numbers** make that
+visible: more than 10 rejections across the instance in an hour log a warning, and the admin
+dashboard's **Media metadata** card says "Unusual number of rejected recordings". Keep backups of
+the data directory.
 
 ### Playing uploads as they are {#playing-uploads}
 

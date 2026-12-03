@@ -41,6 +41,13 @@ def fresh_detection(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     media_tools.reset_media_tools()
 
 
+@pytest.fixture(autouse=True)
+def probed_files(tmp_path: Path) -> None:
+    """The files the fake ffprobe tests point at: they must exist and be readable to be probed at all."""
+    for name in ("any.mp3", "any.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+
+
 def fake_ffprobe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> Path:
     """A fake ffprobe script used through FFPROBE_PATH; it answers -version like the real one."""
     path = tmp_path / "fake-ffprobe"
@@ -188,7 +195,8 @@ def test_a_playlist_is_refused_and_opens_nothing_else(media_dir: Path, tmp_path:
         playlist.write_text(body, encoding="utf-8")
         result = probe_file(playlist)
         assert result.status == "failed", name
-        assert result.error == "unreadable", result.error
+        # Refused by the demuxer whitelist: an error, but not ffprobe's invalid-data verdict on the file.
+        assert result.error == "ffprobe_failed", result.error
         # The error names no path of the host.
         assert str(tmp_path) not in result.error
 
@@ -270,12 +278,67 @@ def test_a_failing_ffprobe_gives_a_fixed_code_only(
 ) -> None:
     """ffprobe's own words (which may echo the file, or hold addresses) stay in the worker's log."""
     target = tmp_path / "rec.mp3"
-    fake_ffprobe(tmp_path, monkeypatch, f'echo "[mp3 @ 0x7f00aa] {target}: Invalid data <script>" >&2; exit 1')
+    target.write_bytes(b"x")
+    fake_ffprobe(
+        tmp_path,
+        monkeypatch,
+        f'echo "[mp3 @ 0x7f00aa] {target}: Invalid data found when processing input <script>" >&2; exit 1',
+    )
     with caplog.at_level("INFO", logger="specivo.services.media_probe"):
         result = probe_file(target)
     assert result.status == "failed"
     assert result.error == "unreadable"
     assert str(target) not in caplog.text and "Invalid data" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    ["Permission denied", "Cannot allocate memory", "Unrecognized option 'format_whitelist'", "Input/output error"],
+)
+def test_an_error_exit_without_an_invalid_data_verdict_is_not_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stderr: str
+) -> None:
+    target = tmp_path / "rec.mp3"
+    target.write_bytes(b"x")
+    fake_ffprobe(tmp_path, monkeypatch, f'echo "{target}: {stderr}" >&2; exit 1')
+    assert probe_file(target).error == "ffprobe_failed"
+
+
+def test_a_crash_is_final_but_not_a_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "rec.mp3"
+    target.write_bytes(b"x")
+    fake_ffprobe(tmp_path, monkeypatch, "kill -SEGV $$")
+    assert probe_file(target).error == "ffprobe_crashed"
+
+
+def test_a_file_the_worker_cannot_read_is_not_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "rec.mp3"
+    target.write_bytes(b"x")
+    target.chmod(0)
+    fake_ffprobe(tmp_path, monkeypatch, 'echo "Invalid data found when processing input" >&2; exit 1')
+    try:
+        assert probe_file(target).error == "file_not_readable"
+    finally:
+        target.chmod(0o600)
+
+
+def test_a_binary_that_does_not_answer_version_is_not_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "rec.mp3"
+    target.write_bytes(b"x")
+    broken = tmp_path / "ffprobe"
+    broken.write_text("#!/bin/sh\necho 'Invalid data found when processing input' >&2; exit 1\n", encoding="utf-8")
+    broken.chmod(0o755)
+    monkeypatch.setenv("FFPROBE_PATH", str(broken))
+    media_tools.reset_media_tools()
+    assert probe_file(target).error == "ffprobe_not_runnable"
+
+
+def test_the_audio_check_sees_every_stream_not_only_the_kept_ones() -> None:
+    from specivo.services.media_probe import result_from
+
+    streams = [{"codec_type": "data", "codec_name": "bin_data"}] * 20 + [{"codec_type": "audio", "codec_name": "aac"}]
+    result = result_from({"format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2"}, "streams": streams}, "7.1")
+    assert result.status == "ok"
 
 
 # ---------------------------------------------------------------------------
@@ -566,5 +629,18 @@ def test_a_video_without_sound_fails_with_its_own_code(tmp_path: Path, monkeypat
 
 
 def test_a_killed_ffprobe_is_not_a_verdict_on_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_ffprobe(tmp_path, monkeypatch, "kill -SEGV $$")
+    fake_ffprobe(tmp_path, monkeypatch, "kill -XCPU $$")
     assert probe_file(tmp_path / "any.mp3").error == "ffprobe_killed"
+
+
+def test_the_main_side_check_reads_only_the_first_bytes(tmp_path: Path) -> None:
+    from specivo.services.meeting_media_probe import _main_side_check
+    from tests.fixtures import meeting_media as tiny
+
+    media = tmp_path / "a.mp3"
+    media.write_bytes(tiny.mp3())
+    text = tmp_path / "b.mp3"
+    text.write_bytes(b"Minutes of the weekly sync.\n" * 10)
+    assert _main_side_check(media, "audio/mpeg") == "disagree"
+    assert _main_side_check(text, "audio/mpeg") == "agree"
+    assert _main_side_check(tmp_path / "gone.mp3", "audio/mpeg") == "missing"
