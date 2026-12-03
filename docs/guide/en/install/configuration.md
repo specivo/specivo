@@ -982,8 +982,10 @@ from the decoded sound, so it carries neither.
   everything listed under [Recording metadata](#recording-metadata). It reads the recording
   read-only. ffmpeg itself gets no path to write: it writes to its standard output, which the
   media task points at a file in the `media-out` volume, a size-limited tmpfs (`MEDIA_OUTPUT_SIZE`)
-  shared with `celery-worker`, one directory per task. The task kills anything ffmpeg left running
-  (the worker reaps orphaned processes), so a decoder taken over in one run cannot touch the next.
+  shared with `celery-worker`, one directory per task. The worker runs one task at a time in its
+  own process, PID 1 of the container (`--pool=solo`), which a taken-over tool can neither kill
+  nor stop; after every run it kills whatever the tool left behind, including processes that left
+  its process group, so a decoder taken over in one run cannot touch the next.
   The media worker can neither change nor delete a stored recording. `celery-worker` then checks
   the file before keeping it: it copies it (never follows a link), reads it as Ogg Opus with one
   audio stream, ffmpeg's vendor string and no tag but the encoder's name, checks its duration
