@@ -26,6 +26,14 @@ Tables
     split, a merge, a delete, verify. Who did it (``user_id``), through which
     key and agent session, and on whose behalf or autonomously, taken from
     the acting principal.
+``passage_redactions`` and ``passage_revision_originals``
+    The text a redaction hid (:mod:`specivo.services.transcript_redaction`).
+    A redaction writes :data:`REDACTED_PLACEHOLDER` into ``passages.text``
+    and into the text columns of the revisions it hides, and keeps what was
+    there in these two tables, so every read of ``passages`` and
+    ``passage_revisions`` is safe by construction. Only
+    ``transcript_redaction`` reads these tables, and it gives their text only
+    to a reader allowed to see redacted text.
 
 Who may read any of this is the meeting's rule
 (``specivo.services.meeting_visibility``); nothing here is shown to a reader
@@ -73,7 +81,13 @@ REVISION_ACTIONS: tuple[str, ...] = (
     ACTION_IMPORT,
     "verify",
     "unverify",
+    "redact",
 )
+
+#: What a reader sees in place of redacted text, in a passage and in its history. Stored, never translated.
+REDACTED_PLACEHOLDER = "[redacted]"
+#: Keys of ``passage_revisions.details`` that hold transcript text (split: the second part; merge: the second text).
+REVISION_TEXT_DETAIL_KEYS: tuple[str, ...] = ("second_text", "merged_text")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -87,6 +101,11 @@ PASSAGE_START_CHECK_SQL = "start_ms IS NULL OR start_ms >= 0"
 SPEAKER_ONE_PERSON_CHECK_SQL = "num_nonnulls(user_id, external_participant_id) <= 1"
 MAPPED_BY_CHECK_SQL = "mapped_by IS NULL OR " + _in("mapped_by", MAPPED_BY)
 REVISION_ACTION_CHECK_SQL = _in("action", REVISION_ACTIONS)
+#: A span redaction has both offsets and its text, in order; a history-only one has none of them.
+REDACTION_SPAN_CHECK_SQL = (
+    '(start IS NULL AND "end" IS NULL AND text IS NULL) OR '
+    '(start IS NOT NULL AND "end" IS NOT NULL AND text IS NOT NULL AND start >= 0 AND "end" > start)'
+)
 
 #: Nullable foreign keys of ``meeting_speakers`` and ``passage_revisions``, each with a partial index.
 SPEAKER_OPTIONAL_FKS: tuple[str, ...] = (
@@ -225,3 +244,51 @@ class PassageRevision(Base):
     on_behalf_of_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     autonomous: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class PassageRedaction(Base):
+    """One redaction of a meeting's transcript and the text it hid; see the module docstring.
+
+    ``revision_id`` is the ``redact`` row of the history. ``start`` / ``end``
+    are the code point offsets of the hidden span in the passage's text as it
+    was, and ``text`` that span; all three are None for a redaction of a
+    passage's history only (a passage already deleted or merged away), whose
+    earlier text is in ``passage_revision_originals``.
+    """
+
+    __tablename__ = "passage_redactions"
+
+    __table_args__ = (
+        CheckConstraint(REDACTION_SPAN_CHECK_SQL, name="ck_passage_redactions_span"),
+        Index("ix_passage_redactions_meeting_id", "meeting_id"),
+        Index("ix_passage_redactions_revision_id", "revision_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    meeting_id: Mapped[int] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"), nullable=False)
+    passage_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision_id: Mapped[int] = mapped_column(ForeignKey("passage_revisions.id", ondelete="CASCADE"), nullable=False)
+    start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class PassageRevisionOriginal(Base):
+    """The text columns of one revision row as they were before a redaction hid them; see the module docstring.
+
+    One row per hidden revision: the first redaction that hides it keeps its
+    original values, a later one finds the row already hidden.
+    """
+
+    __tablename__ = "passage_revision_originals"
+
+    __table_args__ = (Index("ix_passage_revision_originals_redaction_id", "redaction_id"),)
+
+    revision_id: Mapped[int] = mapped_column(
+        ForeignKey("passage_revisions.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    redaction_id: Mapped[int] = mapped_column(ForeignKey("passage_redactions.id", ondelete="CASCADE"), nullable=False)
+    old_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)

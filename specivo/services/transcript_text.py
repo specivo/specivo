@@ -24,6 +24,13 @@ end when the start is the start of the text:
 
 A point at 0 or at the end, or one whose parts would be empty once the
 whitespace at the cut is trimmed, is refused (:class:`BadSplitPointError`).
+
+Redaction spans
+---------------
+A redacted span (:func:`redaction_span`) counts code points the same way and
+is widened, never narrowed, to whole user-perceived characters: its start
+moves back and its end forward to the nearest boundary, so no mark or joined
+half of a hidden character is left visible next to the placeholder.
 """
 
 from __future__ import annotations
@@ -45,6 +52,10 @@ _ZWJ = "‍"
 
 class BadSplitPointError(ValueError):
     """The split point leaves an empty part or lies outside the text."""
+
+
+class BadSpanError(ValueError):
+    """A redaction span that is empty or lies outside the text."""
 
 
 #: Ranges of code points that attach to the character before them.
@@ -116,6 +127,20 @@ def safe_split_point(text: str, at: int) -> int:
     if forward >= len(text):
         raise BadSplitPointError(at)
     return forward
+
+
+def redaction_span(text: str, start: int, end: int) -> tuple[int, int]:
+    """*start* and *end* widened to whole user-perceived characters; see the module docstring.
+
+    Raises :class:`BadSpanError` unless ``0 <= start < end <= len(text)``.
+    """
+    if start < 0 or end > len(text) or start >= end:
+        raise BadSpanError(start, end)
+    while start > 0 and not _is_boundary(text, start):
+        start -= 1
+    while end < len(text) and not _is_boundary(text, end):
+        end += 1
+    return start, end
 
 
 def split_text(text: str, at: int) -> tuple[str, str]:

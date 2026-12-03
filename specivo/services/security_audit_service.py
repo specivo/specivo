@@ -120,6 +120,9 @@ class AuditEvent(StrEnum):
     # A transcript was marked verified, or stopped being so (``reason``: ``request`` or ``edited``).
     MEETING_TRANSCRIPT_VERIFIED = "meeting_transcript_verified"
     MEETING_TRANSCRIPT_UNVERIFIED = "meeting_transcript_unverified"
+    # Transcript text was redacted: ``number``, ``passage_number``, ``revision_id`` (the ``redact`` row),
+    # ``redaction_id``, ``whole`` / ``history_only`` and ``hidden_revisions`` (a count); never the text.
+    MEETING_TRANSCRIPT_REDACTED = "meeting_transcript_redacted"
     # A meeting's recording was uploaded (``replaced``), deleted by hand, or deleted by the
     # project's retention (``retention_days``, no user). ``number``, ``content_type``,
     # ``filesize`` and ``on_behalf_of`` / ``autonomous``; never the file name.
@@ -603,6 +606,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_SPEAKER_MAPPED,
             AuditEvent.MEETING_TRANSCRIPT_VERIFIED,
             AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED,
+            AuditEvent.MEETING_TRANSCRIPT_REDACTED,
             AuditEvent.MEETING_MEDIA_UPLOADED,
             AuditEvent.MEETING_MEDIA_DELETED,
             AuditEvent.MEETING_MEDIA_EXPIRED,

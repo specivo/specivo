@@ -14,10 +14,12 @@ import unicodedata
 import pytest
 
 from specivo.services.transcript_text import (
+    BadSpanError,
     BadSplitPointError,
     join_texts,
     merged_times,
     point_in_range,
+    redaction_span,
     safe_split_point,
     split_text,
     split_time,
@@ -148,3 +150,32 @@ def test_a_flag_is_never_split() -> None:
     assert safe_split_point(two, 4) == 3
     # A flag at the start moves forward past it.
     assert safe_split_point(f"{th} ok", 1) == 2
+
+
+# ---------------------------------------------------------------------------
+# Redaction spans
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", [THAI, FAMILY])
+def test_a_redaction_span_never_leaves_part_of_a_character_visible(text: str) -> None:
+    """Every span of the text, hidden, leaves no mark or joined half next to the placeholder."""
+    for start in range(len(text)):
+        for end in range(start + 1, len(text) + 1):
+            low, high = redaction_span(text, start, end)
+            assert low <= start and high >= end
+            kept = text[:low] + "[redacted]" + text[high:]
+            if high < len(text):
+                assert unicodedata.category(text[high]) not in {"Mn", "Mc", "Me"} and text[high] != "\u0e33"
+                assert text[high - 1] != "\u200d"
+            assert low == 0 or text[low - 1] != "\u200d", kept
+
+
+@pytest.mark.parametrize(("start", "end"), [(-1, 3), (3, 3), (4, 2), (0, len(THAI) + 1)])
+def test_an_empty_or_outside_redaction_span_is_refused(start: int, end: int) -> None:
+    with pytest.raises(BadSpanError):
+        redaction_span(THAI, start, end)
+
+
+def test_a_whole_text_span_stays_whole() -> None:
+    assert redaction_span(THAI, 0, len(THAI)) == (0, len(THAI))
