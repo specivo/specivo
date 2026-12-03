@@ -292,7 +292,7 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `REDIS_URL` | No | `redis://:<VALKEY_PASSWORD>@valkey:6379/0` | Cache and Celery broker (Redis protocol); the default is the bundled Valkey. Set it in `.env` to use your own server |
 | `VALKEY_MEMORY_WARN_MB` | No | `512` | Valkey memory (MiB) past which `/health/` reports `redis_memory: high` and the worker logs a warning every 5 minutes; see [Valkey memory](#valkey-memory). `0`: only a server `maxmemory` warns |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
-| `MEETING_MEDIA_MAX_SIZE_MB` | No | `500` | Largest meeting recording in MB (413 above it). The bundled nginx leaves this route's size to the app; a proxy of your own needs a body limit at least this large for `.../meetings/<n>/media/` |
+| `MEETING_MEDIA_MAX_SIZE_MB` | No | `500` | Largest meeting recording in MB (413 above it; at most `2000`). The bundled nginx lets this route through up to 2 GB and leaves the limit to the app; a proxy of your own needs a body limit at least this large for `.../meetings/<n>/media/` |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |
 | `DEBUG` | No | `false` | Enable debug mode |

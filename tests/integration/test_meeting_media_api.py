@@ -36,7 +36,7 @@ VTT = (
     b"00:00:01.000 --> 00:00:04.000\n<v Alex Kim>We ship on Friday.</v>\n\n"
     b"00:00:04.500 --> 00:00:06.000\n<v Priya Nair>Agreed.</v>\n"
 )
-SANDBOX = "sandbox; default-src 'none'"
+SANDBOX = "sandbox; default-src 'none'; frame-ancestors 'none'"
 
 
 @pytest.fixture
@@ -205,6 +205,8 @@ async def test_an_html_mp3_polyglot_is_never_served_as_html(
     assert "html" not in got.headers["content-type"]
     assert got.headers["x-content-type-options"] == "nosniff"
     assert got.headers.get_list("content-security-policy") == [SANDBOX]
+    assert stored.json()["media"]["filename"] == "page.mp3"
+    assert 'filename="page.mp3"' in got.headers["content-disposition"]
     assert not any(p.suffix == ".html" for p in _files(upload_dir))
 
 
@@ -699,3 +701,118 @@ async def test_a_cut_off_upload_leaves_nothing(client: AsyncClient, world: World
     resp = await _post_stream(client, world, number, [_part_head(), samples.mp3(200 * 1024)])
     assert resp.status_code == 422
     assert _files(upload_dir) == []
+
+
+async def test_an_upload_that_pauses_too_long_is_408(
+    client: AsyncClient, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from specivo.services import meeting_media_upload
+
+    monkeypatch.setattr(meeting_media_upload, "MEETING_MEDIA_BODY_IDLE_SECONDS", 0.05)
+    number = await _meeting(client, world)
+
+    async def body() -> AsyncIterator[bytes]:
+        yield _part_head()
+        yield samples.mp3(8 * 1024)
+        await asyncio.sleep(0.5)
+        yield _END
+
+    resp = await _as(
+        client,
+        world,
+        "author",
+        "POST",
+        _media_url(world, number),
+        content=body(),
+        headers={"Content-Type": f"multipart/form-data; boundary={_BOUNDARY}"},
+    )
+    assert resp.status_code == 408 and resp.json()["errors"][0]["code"] == "request_timeout"
+    assert _files(upload_dir) == []
+
+
+async def test_a_cookie_only_form_is_refused_without_reading_it_all(
+    client: AsyncClient, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CSRF check reads a form for its token only up to the attachment limit plus 1 MiB, before any sign-in."""
+    monkeypatch.setattr(get_settings(), "attachment_max_size_mb", 1)
+    number = await _meeting(client, world)
+    sent = 0
+    total = 6 * 1024 * 1024
+
+    async def body() -> AsyncIterator[bytes]:
+        nonlocal sent
+        yield _part_head()
+        while sent < total:
+            sent += 64 * 1024
+            yield b"\xff" * (64 * 1024)
+        yield _END
+
+    resp = await client.post(
+        _media_url(world, number),
+        content=body(),
+        headers={"Content-Type": f"multipart/form-data; boundary={_BOUNDARY}", "Cookie": "access_token=forged"},
+    )
+    assert resp.status_code == 403
+    assert sent < total
+    assert _files(upload_dir) == []
+
+
+async def test_a_failure_after_the_file_is_in_place_keeps_the_old_recording(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services import meeting_media_service
+
+    number = await _meeting(client, world)
+    first = await _upload(client, world, "author", number, samples.mp3())
+    old_id = first.json()["media"]["attachment_id"]
+    old_files = _files(upload_dir)
+
+    async def broken(*_args: object) -> None:
+        raise RuntimeError("hook failed")
+
+    monkeypatch.setattr(meeting_media_service, "media_stored", broken)
+    with pytest.raises(RuntimeError, match="hook failed"):
+        await _upload(client, world, "author", number, samples.wav(), filename="call.wav")
+    await db_session.rollback()
+    assert _files(upload_dir) == old_files
+    assert await db_session.get(Attachment, old_id) is not None
+    meeting = (await call(client, world, "author", "GET", f"{world.base}{number}/")).json()
+    assert meeting["media"]["attachment_id"] == old_id
+
+
+async def test_a_meeting_deleted_while_the_body_arrives_leaves_nothing(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.api.v1 import meeting_media as route
+    from specivo.models.meeting import Meeting
+
+    number = await _meeting(client, world)
+    receive = route.receive
+
+    async def receive_then_delete(request: object, upload_dir_arg: Path) -> object:
+        received = await receive(request, upload_dir_arg)  # type: ignore[arg-type]
+        meeting = await db_session.scalar(
+            select(Meeting).where(Meeting.project_id == world.project.id, Meeting.number == number)
+        )
+        await db_session.delete(meeting)
+        await db_session.commit()
+        return received
+
+    monkeypatch.setattr(route, "receive", receive_then_delete)
+    resp = await _upload(client, world, "author", number, samples.mp3())
+    assert resp.status_code == 404
+    assert _files(upload_dir) == []
+
+
+async def test_deleting_the_project_removes_its_recordings(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    uploaded = await _upload(client, world, "author", number, samples.mp3())
+    attachment_id = uploaded.json()["media"]["attachment_id"]
+    resp = await call(client, world, "admin", "DELETE", f"/api/v1/projects/{world.project.key}/")
+    assert resp.status_code == 204, resp.text
+    assert _files(upload_dir) == []
+    assert await db_session.get(Attachment, attachment_id) is None

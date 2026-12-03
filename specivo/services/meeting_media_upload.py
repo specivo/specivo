@@ -18,7 +18,8 @@ Refusals, each leaving nothing on disk:
   whatever its name or declared type; 415 ``unsupported_media_type`` for a
   body that is not multipart;
 - 422 for a broken or cut-off form, no ``file`` part, more than one, or an empty file;
-- 408 when the body pauses for longer than ``MEETING_MEDIA_BODY_IDLE_SECONDS``.
+- 408 when the body pauses for longer than ``MEETING_MEDIA_BODY_IDLE_SECONDS``, or
+  arrives slower than ``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` on average after that.
 
 Callers run the access checks first and end the read transaction, so a
 reader who may not open the meeting gets its 404 before any byte of the
@@ -42,7 +43,11 @@ from fastapi import Request
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from specivo.core.config import get_settings
-from specivo.core.constants import MEETING_MEDIA_BODY_IDLE_SECONDS, MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES
+from specivo.core.constants import (
+    MEETING_MEDIA_BODY_IDLE_SECONDS,
+    MEETING_MEDIA_MIN_BYTES_PER_SECOND,
+    MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES,
+)
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.services.meeting_media_types import EXTENSIONS, SNIFF_BYTES, sniff
@@ -50,10 +55,14 @@ from specivo.services.meeting_media_types import EXTENSIONS, SNIFF_BYTES, sniff
 CODE_TOO_LARGE = "media_too_large"
 CODE_TYPE_NOT_ALLOWED = "media_type_not_allowed"
 FILE_FIELD = "file"
+#: Names of the files an upload is received into (``meeting_media_store.sweep_stale_parts`` removes stale ones).
+PART_PREFIX = ".media-"
 _FILENAME_MAX = 255
 #: Headers of one part: at most this many, and this many bytes together (413 beyond).
 MAX_PART_HEADERS = 8
 MAX_PART_HEADER_BYTES = 8 * 1024
+# The parser runs in a thread once per this many bytes of body.
+_WRITE_BATCH_BYTES = 1024 * 1024
 # The parser's own header limits, set loose so the bounds above (413) always decide first.
 _PARSER_HEADER_COUNT = 64
 _PARSER_HEADER_SIZE = 64 * 1024
@@ -81,12 +90,13 @@ def type_not_allowed() -> AppError:
 
 
 def _clean_filename(raw: str | None, content_type: str) -> str:
-    """The client's file name without any directory part, at most 255 characters; a default when there is none."""
+    """The client's file name without directories, with the extension of *content_type*; at most 255 characters."""
     name = PureWindowsPath(PurePosixPath(raw or "").name).name.strip()
     name = "".join(ch for ch in name if ch.isprintable())
-    if not name:
-        name = f"recording{EXTENSIONS[content_type]}"
-    return name[-_FILENAME_MAX:]
+    # The extension is the sniffed type's, never the client's: "Save as" must not offer page.html.
+    extension = EXTENSIONS[content_type]
+    stem = PurePosixPath(name).stem.strip() or "recording"
+    return stem[: _FILENAME_MAX - len(extension)] + extension
 
 
 @dataclass
@@ -240,11 +250,23 @@ def _check_declared(request: Request, bound: int) -> None:
         raise too_large()
 
 
+def _timed_out(message: str) -> AppError:
+    return AppError(code="request_timeout", message=message, status_code=408)
+
+
 async def _chunks(request: Request, bound: int) -> AsyncIterator[bytes]:
-    """The body's chunks; 413 once more than *bound* bytes arrived (with or without a Content-Length, true or not),
-    408 when the next one takes longer than the idle bound."""
+    """The body's chunks, refused with 413 or 408 as it arrives.
+
+    413 once more than *bound* bytes arrived, with or without a
+    ``Content-Length`` (true or not). 408 when the next chunk takes longer
+    than ``MEETING_MEDIA_BODY_IDLE_SECONDS``, or when, past that time, the
+    body has arrived slower than ``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` on
+    average: a trickle cannot hold the connection and the file open forever.
+    """
     stream = request.stream().__aiter__()
     received = 0
+    loop = asyncio.get_running_loop()
+    started = loop.time()
     while True:
         try:
             async with asyncio.timeout(MEETING_MEDIA_BODY_IDLE_SECONDS):
@@ -252,32 +274,48 @@ async def _chunks(request: Request, bound: int) -> AsyncIterator[bytes]:
         except StopAsyncIteration:
             return
         except TimeoutError as exc:
-            raise AppError(
-                code="request_timeout", message=_("The upload paused for too long; try again."), status_code=408
-            ) from exc
+            raise _timed_out(_("The upload paused for too long; try again.")) from exc
         received += len(chunk)
         if received > bound:
             raise too_large()
+        elapsed = loop.time() - started
+        if elapsed > MEETING_MEDIA_BODY_IDLE_SECONDS and received < elapsed * MEETING_MEDIA_MIN_BYTES_PER_SECOND:
+            raise _timed_out(_("The upload is too slow; try again on a faster connection."))
         yield chunk
+
+
+async def _batches(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """The chunks joined into pieces of about 1 MiB, so the parser runs off the event loop once per MiB."""
+    pending: list[bytes] = []
+    size = 0
+    async for chunk in chunks:
+        pending.append(chunk)
+        size += len(chunk)
+        if size >= _WRITE_BATCH_BYTES:
+            yield b"".join(pending)
+            pending, size = [], 0
+    if pending:
+        yield b"".join(pending)
 
 
 async def _parse_into(request: Request, out: IO[bytes], limit: int) -> _Receiver:
     receiver = _Receiver(out, limit)
-    parser = MultipartParser(
-        _boundary(request),
-        receiver.callbacks(),  # type: ignore[arg-type]
-        max_header_count=_PARSER_HEADER_COUNT,
-        max_header_size=_PARSER_HEADER_SIZE,
-    )
+    bound = limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES
     try:
-        async for chunk in _chunks(request, limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES):
-            if chunk:
-                # The callbacks write to disk: off the event loop.
-                await asyncio.to_thread(parser.write, chunk)
+        parser = MultipartParser(
+            _boundary(request),
+            receiver.callbacks(),  # type: ignore[arg-type]
+            max_size=bound,
+            max_header_count=_PARSER_HEADER_COUNT,
+            max_header_size=_PARSER_HEADER_SIZE,
+        )
+        async for piece in _batches(_chunks(request, bound)):
+            # The callbacks write to disk: off the event loop.
+            await asyncio.to_thread(parser.write, piece)
         parser.finalize()
     except AppError:
         raise
-    except Exception as exc:  # the parser's own errors on a malformed body
+    except Exception as exc:  # the parser's own errors on a malformed body or boundary
         raise ValidationError(_("The upload is not a valid multipart form"), field=FILE_FIELD) from exc
     return receiver
 
@@ -287,7 +325,7 @@ async def receive(request: Request, upload_dir: Path) -> ReceivedMedia:
     limit = file_limit()
     _check_declared(request, limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES)
     await asyncio.to_thread(upload_dir.mkdir, parents=True, exist_ok=True)
-    received = ReceivedMedia(path=upload_dir / f".media-{uuid.uuid4().hex}.part")
+    received = ReceivedMedia(path=upload_dir / f"{PART_PREFIX}{uuid.uuid4().hex}.part")
     try:
         with received.path.open("wb") as out:
             receiver = await _parse_into(request, out, limit)

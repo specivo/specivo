@@ -20,6 +20,8 @@ inside is read later from the file itself (ffprobe), never guessed in Python.
 
 from __future__ import annotations
 
+from specivo.models.attachment import MEETING_CONTAINER
+
 AUDIO_MPEG = "audio/mpeg"
 AUDIO_MP4 = "audio/mp4"
 AUDIO_OGG = "audio/ogg"
@@ -143,7 +145,7 @@ def served_as(container_type: str, stored_type: str) -> tuple[str, str]:
     the client; a stored type that is not an allowed media type (only after a
     bug or a hand edit) is served as ``application/octet-stream``, as a download.
     """
-    if container_type != "Meeting":
+    if container_type != MEETING_CONTAINER:
         return stored_type, "attachment"
     if stored_type in ALLOWED_MEDIA_TYPES:
         return stored_type, "inline"

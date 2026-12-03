@@ -134,7 +134,7 @@ async def get_attachment(
 #: allowed, and other sites cannot embed it. ``X-Content-Type-Options: nosniff`` comes with every
 #: response from ``RequestIDMiddleware``; the middleware keeps this CSP instead of the page one.
 FILE_HEADERS: dict[str, str] = {
-    "Content-Security-Policy": "sandbox; default-src 'none'",
+    "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'none'",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
 

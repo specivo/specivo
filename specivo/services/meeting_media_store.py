@@ -23,6 +23,8 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
@@ -31,7 +33,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.constants import MEETING_MEDIA_RETENTION_MAX_DAYS, MEETING_MEDIA_RETENTION_SETTING
 from specivo.core.utils import utcnow
-from specivo.models.attachment import Attachment
+from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.meeting import Meeting
 from specivo.models.user import User
 from specivo.schemas.meeting import MeetingMediaOut
@@ -41,7 +43,9 @@ from specivo.services.meeting_media_types import EXTENSIONS
 if TYPE_CHECKING:
     from specivo.services.meeting_media_upload import ReceivedMedia
 
-CONTAINER = "Meeting"
+CONTAINER = MEETING_CONTAINER
+#: Files of uploads still arriving (``meeting_media_upload``).
+PART_GLOB = ".media-*.part"
 
 _attachments = AttachmentService()
 
@@ -122,6 +126,33 @@ async def remove_media_file(session: AsyncSession, meeting: Meeting, actor: User
     if attachment is not None:
         await _attachments.delete(session, attachment, user=actor)
     return True
+
+
+async def remove_project_media(session: AsyncSession, project_id: int) -> int:
+    """Delete the recordings of every meeting of the project (before the project goes); how many."""
+    meetings = await session.execute(
+        select(Meeting).where(Meeting.project_id == project_id, Meeting.media_attachment_id.is_not(None))
+    )
+    removed = 0
+    for meeting in meetings.scalars().all():
+        removed += await remove_media_file(session, meeting, None)
+    return removed
+
+
+def sweep_stale_parts(upload_dir: Path, older_than: datetime) -> int:
+    """Remove ``.media-*.part`` files last written before *older_than*: uploads a killed process left behind."""
+    if not upload_dir.is_dir():
+        return 0
+    cutoff = older_than.timestamp()
+    removed = 0
+    for path in upload_dir.glob(PART_GLOB):
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def mark_deleted(meeting: Meeting, actor: User | None) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -55,3 +56,25 @@ async def test_the_task_skips_when_another_worker_holds_the_lock() -> None:
     count, expire, _session = await _run(acquired=False)
     assert count == 0
     expire.assert_not_awaited()
+
+
+def test_unfinished_uploads_are_swept_after_a_day(tmp_path: Path) -> None:
+    import os
+    from datetime import UTC, datetime, timedelta
+
+    from specivo.services.meeting_media_store import sweep_stale_parts
+
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+
+    stale = tmp_path / ".media-old.part"
+    fresh = tmp_path / ".media-new.part"
+    stored = tmp_path / "b1c2.mp3"
+    for path in (stale, fresh, stored):
+        path.write_bytes(b"x")
+    two_days_ago = (now - timedelta(days=2)).timestamp()
+    os.utime(stale, (two_days_ago, two_days_ago))
+    os.utime(stored, (two_days_ago, two_days_ago))
+    os.utime(fresh, (now.timestamp(), now.timestamp()))
+    assert sweep_stale_parts(tmp_path, now - timedelta(days=1)) == 1
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".media-new.part", "b1c2.mp3"]
+    assert sweep_stale_parts(tmp_path / "missing", now) == 0

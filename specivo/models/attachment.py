@@ -14,6 +14,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from specivo.models.base import Base, TimestampMixin
 
+#: ``container_type`` of a meeting's recording (``meetings.media_attachment_id``).
+MEETING_CONTAINER = "Meeting"
+
 
 class Attachment(Base, TimestampMixin):
     """A file attached to a tracker entity (issue, wiki page, journal).

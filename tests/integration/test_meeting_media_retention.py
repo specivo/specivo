@@ -146,3 +146,31 @@ async def test_no_usable_retention_keeps_everything(
     assert await MeetingMediaService().expire(db_session, NOW) == 0
     assert (await _get(db_session, world, number)).media_attachment_id is not None
     assert len(_files(upload_dir)) == 1
+
+
+async def test_the_boundary_is_exact_and_projects_keep_their_own_setting(
+    client: AsyncClient, world: World, db_session: AsyncSession, upload_dir: Path
+) -> None:
+    on_it = await _meeting_held(client, world, NOW - timedelta(days=30))
+    past_it = await _meeting_held(client, world, NOW - timedelta(days=30, seconds=1))
+    await _set_retention(db_session, world, 30)
+    # The other project keeps recordings (no setting), however old.
+    other_world = World(world.prefix, world.other, world.project, world.users, world.keys, 0, 0, 0)
+    created = await create_meeting(
+        client, other_world, who="scoped", starts_at=(NOW - timedelta(days=400)).isoformat(), timezone="UTC"
+    )
+    other = await call(
+        client,
+        other_world,
+        "scoped",
+        "POST",
+        f"{other_world.base}{created['number']}/media/",
+        files={"file": ("call.mp3", samples.mp3(), "audio/mpeg")},
+    )
+    assert other.status_code == 201, other.text
+
+    assert await MeetingMediaService().expire(db_session, NOW) == 1
+    await db_session.commit()
+    assert (await _get(db_session, world, on_it)).media_attachment_id is not None
+    assert (await _get(db_session, world, past_it)).media_attachment_id is None
+    assert len(_files(upload_dir)) == 2

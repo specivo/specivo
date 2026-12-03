@@ -420,9 +420,9 @@ class Settings(BaseSettings):
 
     # Meeting media: the largest audio or video file one meeting holds (413
     # ``media_too_large`` above it). Separate from ATTACHMENT_MAX_SIZE_MB; the
-    # bundled nginx passes the media route through unbuffered and lets the app
-    # enforce this limit (``nginx/default.conf``).
-    meeting_media_max_size_mb: int = Field(default=500, ge=1, le=100_000)
+    # bundled nginx passes the media route through unbuffered under a fixed 2g
+    # ceiling and lets the app enforce this limit (``nginx/default.conf``).
+    meeting_media_max_size_mb: int = Field(default=500, ge=1, le=2000)
 
     # Avatar photos
     avatar_upload_dir: str = "data/avatars"

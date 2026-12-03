@@ -61,6 +61,32 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
 # CSRF Protection (Double-Submit Cookie)
 # ---------------------------------------------------------------------------
 
+
+async def _read_bounded(receive: Receive, headers: dict[bytes, bytes], bound: int) -> bytes | None:
+    """The whole request body, or None (and nothing more read) once it is declared or found larger than *bound*."""
+    declared = headers.get(b"content-length", b"").decode("latin-1")
+    if declared.isdigit() and int(declared) > bound:
+        return None
+    parts: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        if size > bound:
+            return None
+        parts.append(chunk)
+        if not message.get("more_body", False):
+            return b"".join(parts)
+
+
+def _form_token_bound() -> int:
+    """The largest form body read for its ``csrf_token`` field: the attachment limit plus 1 MiB."""
+    from specivo.core.config import get_settings
+
+    return (get_settings().attachment_max_size_mb + 1) * 1024 * 1024
+
+
 _CSRF_COOKIE = "csrf_token"
 _CSRF_HEADER = b"x-csrf-token"
 # ``request.state`` key holding the CSRF token this response carries: the valid
@@ -273,15 +299,14 @@ class CSRFMiddleware:
         if not is_urlencoded and not is_multipart:
             return "", receive
 
-        # Buffer the body
-        body_parts: list[bytes] = []
-        while True:
-            message = await receive()
-            body_parts.append(message.get("body", b""))
-            if not message.get("more_body", False):
-                break
-
-        body = b"".join(body_parts)
+        # Buffer the body, at most as much as an ordinary attachment upload: a
+        # larger form (a meeting recording) must send the X-CSRF-Token header.
+        # Past the bound nothing more is read and the request is refused, so a
+        # cookie alone (unchecked until after this) cannot make the process hold
+        # an unbounded body in memory.
+        body = await _read_bounded(receive, headers, _form_token_bound())
+        if body is None:
+            return "", receive
         token = ""
 
         if is_urlencoded:

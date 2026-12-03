@@ -67,10 +67,15 @@ def _regex_location(pattern: str) -> str:
 
 
 def test_only_the_meeting_media_route_lifts_the_body_limit():
-    """The app enforces MEETING_MEDIA_MAX_SIZE_MB on this route; nginx streams the body to it unbuffered."""
+    """The app enforces MEETING_MEDIA_MAX_SIZE_MB on this route; nginx streams the body to it under a fixed ceiling."""
     body = _regex_location("^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/?$")
     directives = {" ".join(line.split()) for line in body.splitlines() if line.strip().endswith(";")}
-    assert {"client_max_body_size 0;", "proxy_request_buffering off;", "proxy_pass $upstream;"} <= directives
+    assert {"client_max_body_size 2g;", "proxy_request_buffering off;", "proxy_pass $upstream;"} <= directives
+    # The ceiling covers the largest limit the app accepts.
+    from specivo.core.config import Settings
+
+    ceiling_mb = 2 * 1024
+    assert Settings.model_fields["meeting_media_max_size_mb"].metadata[-1].le < ceiling_mb
     # Everything else keeps the server-wide limit.
     text = _CONF.read_text()
     assert text.count("client_max_body_size") == 2
