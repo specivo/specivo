@@ -41,8 +41,10 @@ test start → BEGIN → test runs (commits create savepoints) → ROLLBACK → 
 - `db_session` fixture creates a session bound to that connection
 - SQLAlchemy event listener intercepts `session.commit()` and converts it to a savepoint
 - On teardown, the outer transaction rolls back — all data vanishes
-- Security audit logs (written via separate connections) are cleaned up explicitly
+- Security audit logs (written via separate connections) are cleaned up explicitly: `db_engine` records the id of every audit row the test inserts and deletes only those, because other xdist workers write audit rows at the same time
 - Redis state is flushed between tests
+
+**Reading audit rows.** The table is shared with other workers and can hold rows a killed run left behind, so a test reads it through `only_own_audit_rows()` / `own_audit_row_ids()` (`specivo/testing/conftest_base.py`) unless the read is already pinned to something the test made up (its own user, project, address or resource). A count of all rows of an event type, or of the table, is never a valid assertion. The tracker sees only ORM inserts, the helpers raise outside a `db_engine` test, and the id list is taken when the statement is built, so flush first. Rows written after the response (held throttled events) or by the throttle sweep are ORM inserts too, so they are tracked while the test runs. A guard test writes through every audit entry point and fails if one is not tracked, or if a Core or bulk insert on the table appears in the app.
 
 ### HTTP client fixtures
 
@@ -98,7 +100,7 @@ The definitions live in `specivo/testing/factories/` so plugin repos can share t
 
 **Negative:**
 - Cannot test cross-connection visibility (e.g., NOTIFY/LISTEN)
-- Security audit logs need explicit cleanup (they bypass the rollback connection)
+- Security audit logs need explicit cleanup (they bypass the rollback connection), and reads must be limited to the test's own rows
 - Redis must be flushed between tests
 
 ## File locations
