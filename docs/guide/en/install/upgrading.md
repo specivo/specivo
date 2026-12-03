@@ -208,28 +208,11 @@ Entries of relations deleted since can't be told apart from correct ones and kee
 The image now includes Debian's `ffmpeg` package, so it is about 585 MB larger on disk. Migration
 `0110` adds the metadata columns and marks recordings already stored as pending; the worker probes
 them within the hour. New recordings are stored under `attachments/meeting-media/`, the only
-directory the media worker sees.
-
-### Meeting recordings are converted to an audio-only copy
-
-0.18.0 converts every meeting recording to an audio-only Opus copy without metadata, plays only
-that copy, and deletes the upload 24 hours after its conversion (see
-[Recording conversion](configuration.md#recording-conversion)). **Video recordings keep only their
-sound once the original is deleted.** Conversion is on by default.
-
-1. Take the new `docker-compose.yml`: it adds the `media-out` volume (a 512 MB tmpfs, memory used
-   only while a converted file waits to be collected) to `celery-media` and `celery-worker`, and
-   raises the default memory limit of `celery-media` (`MEDIA_WORKER_MEMORY`) to 2048 MB. If you set
-   `MEDIA_WORKER_MEMORY` yourself, keep it at least `MEDIA_TOOL_MEMORY_MB` + `MEDIA_OUTPUT_SIZE` +
-   300 MB.
-2. `docker compose up -d` as usual. Migration `0111` adds the conversion columns.
-3. Recordings already stored are converted by an hourly job, 50 at a time, and their uploads are
-   deleted 24 hours later. Until its copy is made, a recording does not play (administrators can
-   download it). Recordings stored outside `attachments/meeting-media/` (only from development
-   builds of 0.18.0) are never converted: they show `unavailable` and play only with conversion off. To keep the uploads longer, set **Delete uploads after conversion
-   (hours)** in **Administration → Settings → Meeting recordings** (or a project's
-   `meeting_media_original_retention_hours`) before the job runs. To keep playing uploads as they
-   are, turn conversion off there; read what that means first.
+directory the media worker sees. An upload that ffprobe cannot read as a recording with sound is
+deleted, and the meeting says why (see
+[Unreadable uploads are deleted](configuration.md#rejected-recordings)). This includes recordings
+already stored when the worker probes them, so take a backup of the data directory first. The `celery-media` worker now runs one task at a time
+in its own process (`--pool=solo`); take the new `docker-compose.yml`.
 
 ### Schema clean-up
 

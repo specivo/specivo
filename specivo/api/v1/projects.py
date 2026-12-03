@@ -36,7 +36,6 @@ from specivo.services.concept_extraction import confidence_threshold, extraction
 from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
 from specivo.services.link_suggestion_service import similarity_threshold
-from specivo.services.meeting_media_settings import project_original_hours
 from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import Principal, ProjectService
@@ -138,14 +137,6 @@ async def _ancestors_reachable(db: AsyncSession, project: Project, user: User) -
     return True
 
 
-def _meeting_media_settings(project: Project) -> dict[str, int | None]:
-    """The project's meeting recording settings, shown in the detail response."""
-    return {
-        "meeting_media_retention_days": retention_days(project.settings),
-        "meeting_media_original_retention_hours": project_original_hours(project.settings),
-    }
-
-
 def _project_out(
     project,
     parent_key: str | None,
@@ -164,7 +155,7 @@ def _project_out(
         concept_extraction=extraction_enabled(project.settings) if detail else None,
         concept_confidence_threshold=confidence_threshold(project.settings) if detail else None,
         concept_extraction_run_limit=run_limit(project.settings) if detail else None,
-        **(_meeting_media_settings(project) if detail else {}),
+        meeting_media_retention_days=retention_days(project.settings) if detail else None,
         reporting_currency_code=project.reporting_currency_code,
         reporting_currency=reporting_currency,
         ai_usage_payer_default=project_payer_default(project.settings) if detail else None,

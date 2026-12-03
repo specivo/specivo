@@ -19,12 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
+from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
 from specivo.services.media_tools_status import media_tools_status
+from specivo.services.meeting_media_probe import recent_rejections, rejection_alarm
 from specivo.services.security_audit_service import (
     EVENT_CATEGORIES,
     AuditCategory,
@@ -118,6 +120,7 @@ async def admin_dashboard(
     stats = await _settings_svc.get_dashboard_stats(db)
     database = await _database_report(db)
     media_tools = await media_tools_status()
+    rejections = await recent_rejections(db, utcnow())
     templates = get_templates()
     return templates.TemplateResponse(
         request,
@@ -128,6 +131,8 @@ async def admin_dashboard(
             "stats": stats,
             "database": database,
             "media_tools": media_tools,
+            "media_rejections": rejections,
+            "media_rejection_alarm": rejection_alarm(rejections),
         },
     )
 
@@ -818,9 +823,8 @@ async def admin_settings(
     request: Request,
     user: Annotated[User, Depends(require_admin)],
     db: AsyncSession = DB_SESSION,
-    media: str | None = None,
 ) -> Response:
-    """Render the settings management page; *media* is the result of the meeting media card's last save."""
+    """Render the settings management page."""
     from zoneinfo import available_timezones
 
     from specivo.core.locales import LANGUAGE_LABELS, get_available_locales
@@ -869,12 +873,10 @@ async def admin_settings(
     from specivo.services.exchange_rate_service import EXCHANGE_RATE_SETTING_KEYS
     from specivo.services.sso.auth_settings import AUTH_SETTING_KEYS, get_auth_settings
     from specivo.services.sso.provider_service import ProviderService
-    from specivo.web.pages.admin_meeting_media import MEDIA_SETTING_KEYS, meeting_media_context
 
     hidden_keys = (
         AUTH_SETTING_KEYS
         | EXCHANGE_RATE_SETTING_KEYS
-        | MEDIA_SETTING_KEYS
         | {
             ANONYMOUS_ACCESS_SETTING_KEY,
             SEARCH_ENGINE_INDEXING_SETTING_KEY,
@@ -910,7 +912,6 @@ async def admin_settings(
                 {"slug": p.slug, "display_name": p.display_name, "enabled": p.enabled} for p in sso_providers
             ],
             "sso_force_local_login": get_settings().sso_force_local_login,
-            **await meeting_media_context(db, media),
         },
     )
 

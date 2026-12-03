@@ -33,6 +33,7 @@ RECIPES: dict[str, tuple[float, list[str], list[str], str]] = {
     "h264": (1, _PICTURE + _TONE, ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"], "clip.mp4"),
     "hevc": (1, _PICTURE + _TONE, ["-c:v", "libx265", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"], "hevc.mp4"),
     "vp9": (1, _PICTURE + _TONE, ["-c:v", "libvpx-vp9", "-c:a", "libopus", "-shortest"], "clip.webm"),
+    "silent": (1, _PICTURE, ["-c:v", "libx264", "-pix_fmt", "yuv420p"], "silent.mp4"),
     "minute": (60, _TONE, ["-c:a", "libmp3lame", "-b:a", "8k", "-ac", "1", "-ar", "8000"], "minute.mp3"),
     "tagged": (
         1,

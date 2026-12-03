@@ -487,7 +487,10 @@ class AttachmentService:
         # committed; a rolled-back delete keeps them (see _unlink_committed).
         unlink_after_commit(session, [file_path, thumb_path])
 
-        logger.info("Deleted attachment id=%d filename=%r", att_id, att_filename)
+        if att_container_type == MEETING_CONTAINER:  # a recording's name stays out of logs, as out of the audit
+            logger.info("Deleted attachment id=%d (meeting recording)", att_id)
+        else:
+            logger.info("Deleted attachment id=%d filename=%r", att_id, att_filename)
 
         # Audit log
         try:
@@ -915,7 +918,7 @@ class AttachmentService:
         if not await self.can_view_container(session, user, attachment.container_type, attachment.container_id):
             raise NotFoundError(f"Attachment {attachment_id} not found")
         if attachment.container_type == MEETING_CONTAINER:
-            # A meeting's upload that is not the file played: administrators only.
+            # Only the meeting's current recording is served; any other file of the meeting is nobody's.
             from specivo.services.meeting_media_access import attachment_media_file
 
             if await attachment_media_file(session, user, attachment) is None:

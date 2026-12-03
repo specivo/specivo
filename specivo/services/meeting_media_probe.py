@@ -25,6 +25,29 @@ the recording (a replace or delete in between drops it), and none moves the
 meeting's ``lock_version``: storing metadata seconds after an upload must not
 make a client's next edit a conflict. Deleting the recording clears all four
 columns (:func:`clear`). A recording linked by ``media_url`` is never probed.
+
+**Unreadable uploads are deleted.** When ffprobe ran and said the file is
+not a recording it can read (:data:`REJECTED`: ``unreadable`` on its own
+invalid-data verdict, ``no_media_streams``, ``no_audio_stream``, the last
+for a video without sound: meetings are kept for what was said), the same
+``UPDATE`` detaches the file and sets ``media_deleted_at`` (no user), the
+probe state keeps ``{"error": code, "rejected": true}`` for the meeting's
+``media_rejected``, the attachment row goes and its file once the
+transaction commits. Audited ``meeting_media_rejected`` with ids, the code
+and the main side's own check of the file's first bytes (``main_side``:
+``agree`` when they do not look like an accepted media type either,
+``disagree`` when they do, ``missing``); the check is recorded, it does not
+overrule the verdict. Nothing else deletes: no ffprobe or no worker
+(``unavailable``), a timeout, a kill or crash, an unreadable file
+(permissions) or any other failure keep the file, and those that may pass
+are retried.
+
+The verdict comes from the media worker, which is not trusted: a worker
+taken over through a decoder bug could get the recordings it is given
+deleted by calling them unreadable (owner decision: accepted). More than
+:data:`REJECTION_ALARM_COUNT` rejections in :data:`REJECTION_ALARM_WINDOW`
+across the instance log a warning and show on the admin dashboard
+(:func:`recent_rejections`), which makes that visible.
 """
 
 from __future__ import annotations
@@ -32,6 +55,7 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
@@ -64,12 +88,18 @@ RETRY_FAILED_AFTER = timedelta(hours=6)
 RETRYABLE: tuple[str, ...] = (
     "file_missing",
     "timeout",
+    "ffprobe_killed",
+    "ffprobe_failed",
+    "file_not_readable",
     "ffprobe_not_found",
     "ffprobe_not_runnable",
     "not_isolated",
     "probe_error",
     "no_result",
 )
+
+#: Failure codes that discard the upload: ffprobe read it to the end and found no recording in it.
+REJECTED: tuple[str, ...] = ("unreadable", "no_media_streams", "no_audio_stream")
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="media-probe")
 
@@ -151,9 +181,9 @@ async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, now:
             .execution_options(synchronize_session=False)
         )
         return None
-    await session.execute(
+    claimed = await session.execute(
         update(Meeting)
-        .where(_holds(meeting_id, attachment_id), Meeting.media_probe_status.is_not(None))
+        .where(_holds(meeting_id, attachment_id), _claimable())
         .values(
             media_probe_status=PENDING,
             media_duration_ms=None,
@@ -162,7 +192,22 @@ async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, now:
         )
         .execution_options(synchronize_session=False)
     )
+    if not claimed.rowcount:  # type: ignore[attr-defined]
+        return None
     return disk_filename.removeprefix(prefix)
+
+
+def _claimable() -> ColumnElement[bool]:
+    """A probe may start from ``pending``, or from a failure that may pass; never over a stored result.
+
+    So a late message (a backed-up queue after the sweep queued again) never
+    probes an ``ok`` recording again, nor one already given up or rejected.
+    """
+    code = func.split_part(Meeting.media_probe["error"].astext, ":", 1)
+    return or_(
+        Meeting.media_probe_status == PENDING,
+        and_(Meeting.media_probe_status.in_(("failed", "unavailable")), code.in_(RETRYABLE)),
+    )
 
 
 def _validated(raw: Any) -> ProbeResult:
@@ -188,32 +233,131 @@ def _stored_values(result: ProbeResult, attempts: int, now: datetime) -> dict[st
     }
 
 
-async def apply_result(session: AsyncSession, meeting_id: int, attachment_id: int, raw: Any, now: datetime) -> bool:
-    """Store the probe result *raw* (validated again) if the meeting still holds *attachment_id*; whether it did.
+def rejected(result: ProbeResult) -> bool:
+    """Whether *result* is a verdict that discards the upload (:data:`REJECTED`)."""
+    return result.status == "failed" and result.error in REJECTED
 
-    Only a ``pending`` recording takes a result. Playability is judged again
-    here from the data, not taken from the worker. The caller commits.
+
+async def apply_result(
+    session: AsyncSession, meeting_id: int, attachment_id: int, raw: Any, now: datetime
+) -> ProbeResult | None:
+    """Store the probe result *raw* (validated again) if the meeting still holds *attachment_id*; what was stored.
+
+    Only a ``pending`` recording takes a result; None when it did not. Playability
+    is judged again here from the data, not taken from the worker. A
+    :func:`rejected` verdict discards the upload (see the module docstring).
+    The caller commits.
     """
     attempts = await session.scalar(
         select(_attempts()).where(_holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING)
     )
     if attempts is None:
-        return False
+        return None
     result = _validated(raw)
+    values = _stored_values(result, int(attempts), now)
+    discard = rejected(result)
+    if discard:
+        values.update(
+            media_attachment_id=None,
+            media_deleted_at=now,
+            media_deleted_by_id=None,
+            media_probe={**values["media_probe"], "rejected": True},
+        )
     done = await session.execute(
         update(Meeting)
         .where(_holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING)
-        .values(**_stored_values(result, int(attempts), now))
+        .values(**values)
         .execution_options(synchronize_session=False)
     )
     if not done.rowcount:  # type: ignore[attr-defined]
-        return False
+        return None
     meeting = await session.scalar(
         select(Meeting).where(Meeting.id == meeting_id).execution_options(populate_existing=True)
     )
     if meeting is not None:
+        if discard:
+            await _discard(session, meeting, attachment_id, str(result.error), now)
         await domain_events.meeting_media_changed(session, meeting, None)
-    return True
+    return result
+
+
+#: Rejections across the instance within the window past which the media worker looks suspect.
+REJECTION_ALARM_COUNT = 10
+REJECTION_ALARM_WINDOW = timedelta(hours=1)
+
+
+def _main_side_check(path: Path, declared: str | None) -> str:
+    """Whether the trusted side agrees, from the first bytes, that the file is not media: agree, disagree or missing."""
+    from specivo.services.meeting_media_types import sniff
+
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return "missing"
+    return "disagree" if sniff(head, declared) is not None else "agree"
+
+
+async def _discard(session: AsyncSession, meeting: Meeting, attachment_id: int, code: str, now: datetime) -> None:
+    """Delete the rejected upload's row (its file goes after the commit) and audit ``meeting_media_rejected``."""
+    import asyncio
+
+    from specivo.services.attachment_service import AttachmentService
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    attachment = await session.get(Attachment, attachment_id)
+    check = "missing"
+    if attachment is not None:
+        path = AttachmentService.upload_dir() / attachment.disk_filename
+        check = await asyncio.to_thread(_main_side_check, path, attachment.content_type)
+        await AttachmentService().delete(session, attachment, user=None)
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.MEETING_MEDIA_REJECTED,
+        user_id=None,
+        resource_type="meeting",
+        resource_id=meeting.id,
+        project_id=meeting.project_id,
+        details={"number": meeting.number, "attachment_id": attachment_id, "reason": code, "main_side": check},
+    )
+    logger.info("Meeting media: deleted the recording of meeting %d (%s, main side: %s)", meeting.id, code, check)
+    recent = await recent_rejections(session, now)
+    if rejection_alarm(recent):
+        logger.warning(
+            "Meeting media: %d recordings rejected in the last hour; check the media worker (celery-media)", recent
+        )
+
+
+async def recent_rejections(session: AsyncSession, now: datetime) -> int:
+    """How many recordings were rejected across the instance in the last :data:`REJECTION_ALARM_WINDOW`."""
+    from specivo.models.security_audit import SecurityAuditLog
+    from specivo.services.security_audit_service import AuditEvent
+
+    count = await session.scalar(
+        select(func.count())
+        .select_from(SecurityAuditLog)
+        .where(
+            SecurityAuditLog.event_type == AuditEvent.MEETING_MEDIA_REJECTED,
+            SecurityAuditLog.created_at >= now - REJECTION_ALARM_WINDOW,
+        )
+    )
+    return int(count or 0)
+
+
+def rejection_alarm(count: int) -> bool:
+    """Whether *count* rejections in the window are unusual (:data:`REJECTION_ALARM_COUNT`)."""
+    return count > REJECTION_ALARM_COUNT
+
+
+def rejection(meeting: Meeting) -> str | None:
+    """The code the meeting's last upload was discarded for (:data:`REJECTED`), or None."""
+    state = meeting.media_probe
+    if meeting.media_attachment_id is not None or meeting.media_probe_status != "failed":
+        return None
+    if not isinstance(state, dict) or state.get("rejected") is not True:
+        return None
+    code = state.get("error")
+    return code if code in REJECTED else None
 
 
 def _retryable_failure(now: datetime) -> ColumnElement[bool]:

@@ -15,7 +15,8 @@ Adds four nullable columns to ``meetings``, filled by ffprobe after each upload
 Meetings that already hold a recording get ``media_probe_status = 'pending'``.
 The worker's hourly ``sweep_media_probes`` queues a probe for each of them, so
 no command is needed after the upgrade. The downgrade drops the columns and
-their constraints; the recordings themselves are not touched either way.
+their constraints; the migration itself touches no recording. Probing may later
+delete one ffprobe reports as unreadable (``services.meeting_media_probe``).
 
 The values are written out here, not imported, so this revision stays as it
 is when the application's lists change.

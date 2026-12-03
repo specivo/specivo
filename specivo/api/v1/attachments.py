@@ -14,7 +14,6 @@ from specivo.models.user import User
 from specivo.schemas.attachment import AttachmentOut, AttachmentUpdateSchema
 from specivo.schemas.common import IdName
 from specivo.services.attachment_service import AttachmentService
-from specivo.services.meeting_media_access import attachment_media_file
 from specivo.services.meeting_media_types import served_as
 
 router = APIRouter(tags=["attachments"])
@@ -150,18 +149,12 @@ async def download_attachment(
 
     A meeting's recording is served inline (for ``<audio>``/``<video>``) as
     the type sniffed from its content at upload, and only while that is an
-    allowed media type and the file the meeting plays (its audio copy once
-    converted); the upload kept besides it is for administrators, as a
-    download. Every other file is served as a download.
+    allowed media type; every other file is served as a download.
     """
     attachment = await _service.get_visible(db, attachment_id, current_user)
 
     file_path, content_type = await _service.download(attachment_id, db)
     content_type, disposition = served_as(attachment.container_type, content_type)
-    if disposition == "inline":
-        served = await attachment_media_file(db, current_user, attachment)
-        if served is None or not served.inline:
-            disposition = "attachment"
 
     # Let Starlette's FileResponse handle Content-Disposition encoding
     # (RFC 5987) — avoids header injection from filenames with quotes.
