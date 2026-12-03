@@ -228,7 +228,11 @@ Migration `0108` brings the database in line with the models: two API key column
 `BIGINT` too. Both run on their own; you don't need to do anything. Changing a column type
 rewrites the table under an exclusive lock (`journals` and `agent_sessions` in `0108`,
 `ai_usage_entries` and `agent_work_activities` in `0109`), so on a large instance the upgrade can
-take a few minutes of downtime.
+take a few minutes of downtime. Migration `0114` makes the ids of comments and history entries and
+of search chunks `BIGINT`, drops indexes that other indexes already cover, and indexes foreign keys
+that had none. It rewrites `journals`, `journal_details`, `search_chunks`, `chunk_embeddings` (and
+its vector index), `attachments` and the tables that point at `journals`, so this upgrade takes
+longer than usual.
 
 ## Upgrading to 0.17.0
 

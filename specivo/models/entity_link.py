@@ -96,7 +96,6 @@ class EntityLink(Base, ProvenanceMixin):
             unique=True,
             postgresql_nulls_not_distinct=True,
         ),
-        Index("ix_entity_links_source_issue_id", "source_issue_id"),
         Index("ix_entity_links_source_journal_id", "source_journal_id"),
         Index("ix_entity_links_source_wiki_page_id", "source_wiki_page_id"),
         Index("ix_entity_links_source_project_id", "source_project_id"),

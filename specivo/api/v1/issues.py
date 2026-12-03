@@ -713,20 +713,26 @@ async def get_issue_development(
     return await development_for_issue(db, issue.id, kinds=kinds, offset=offset, limit=limit)
 
 
-# Journal and issue ids are int4 columns.
-_MAX_ID = 2**31 - 1
+# History entry ids are BIGINT, lock_version an INTEGER.
+_MAX_JOURNAL_ID = 2**63 - 1
+_MAX_LOCK_VERSION = 2**31 - 1
 
 
 @router.get("/issues/{issue_ref}/live-state/", response_model=IssueLiveStateOut)
 async def get_issue_live_state(
     issue_ref: str,
     response: Response,
-    since: int = Query(0, ge=0, le=_MAX_ID, description="The newest history entry the page shows (0 for none)."),
+    since: int = Query(
+        0, ge=0, le=_MAX_JOURNAL_ID, description="The newest history entry the page shows (0 for none)."
+    ),
     lock_version: int | None = Query(
-        None, ge=0, le=_MAX_ID, description="The issue's lock_version when the page was rendered."
+        None, ge=0, le=_MAX_LOCK_VERSION, description="The issue's lock_version when the page was rendered."
     ),
     fields_since: int | None = Query(
-        None, ge=0, le=_MAX_ID, description="The newest history entry when the page was rendered (since if omitted)."
+        None,
+        ge=0,
+        le=_MAX_JOURNAL_ID,
+        description="The newest history entry when the page was rendered (since if omitted).",
     ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,

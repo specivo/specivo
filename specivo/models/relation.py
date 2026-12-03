@@ -32,7 +32,6 @@ class IssueRelation(Base, TimestampMixin, ProvenanceMixin):
 
     __table_args__ = (
         UniqueConstraint("issue_from_id", "issue_to_id", "relation_type", name="uq_issue_relation"),
-        Index("ix_issue_relations_from", "issue_from_id"),
         Index("ix_issue_relations_to", "issue_to_id"),
         *provenance_table_args("issue_relations"),
     )

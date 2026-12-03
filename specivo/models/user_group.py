@@ -63,7 +63,6 @@ class UserGroupMember(Base, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("group_id", "user_id", name="uq_user_group_members_group_user"),
         # PostgreSQL does not auto-index FK columns.
-        Index("ix_user_group_members_group_id", "group_id"),
         Index("ix_user_group_members_user_id", "user_id"),
         Index(
             "ix_user_group_members_managed_by_provider_id",

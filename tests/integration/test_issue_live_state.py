@@ -245,7 +245,14 @@ async def test_an_issue_the_caller_may_not_see_is_not_found(
 
 
 async def test_bad_parameters_are_refused(client: AsyncClient, world: World) -> None:
-    for params in ({"since": -1}, {"since": 2**31}, {"lock_version": "x"}, {"fields_since": -1}):
+    for params in (
+        {"since": -1},
+        {"since": 2**63},
+        {"lock_version": "x"},
+        {"lock_version": 2**31},
+        {"fields_since": -1},
+        {"fields_since": 2**63},
+    ):
         resp = await client.get(URL, params=params, headers=_auth(world.reader))
         assert resp.status_code == 422, (params, resp.text)
 

@@ -6,7 +6,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     ForeignKey,
-    Index,
     Integer,
     String,
     Text,
@@ -148,10 +147,7 @@ class IssueCategory(Base):
 
     __tablename__ = "issue_categories"
 
-    __table_args__ = (
-        UniqueConstraint("project_id", "name", name="uq_issue_categories_project_name"),
-        Index("ix_issue_categories_project_id", "project_id"),
-    )
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_issue_categories_project_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 

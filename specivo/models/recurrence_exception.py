@@ -24,6 +24,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -42,7 +43,12 @@ class RecurrenceException(Base, TimestampMixin):
             "occurrence_at",
             name="uq_recurrence_exception",
         ),
-        Index("ix_recurrence_exceptions_pattern_id", "recurring_pattern_id"),
+        # Deleting an issue clears the link; most exceptions have none.
+        Index(
+            "ix_recurrence_exceptions_materialized_issue_id",
+            "materialized_issue_id",
+            postgresql_where=text("materialized_issue_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "kind IN ('skip','override')",
             name="ck_recurrence_exceptions_kind",

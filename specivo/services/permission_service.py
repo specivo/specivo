@@ -192,7 +192,7 @@ def member_principal_clause(user_id: int) -> ColumnElement[bool]:
     group.  A row reaches *user_id* when it is the user's own row, or when it
     belongs to a group the user is in.  The ``OR`` keeps this to a single
     join-free predicate over ``members``, so the planner can still use
-    ``ix_members_user_id`` / ``ix_members_group_id``.
+    ``uq_members_user_project`` / ``uq_members_group_project``.
 
     This is the one definition of "is this user a member"; use it for every
     membership read that feeds an access decision.  Membership rows looked up

@@ -94,7 +94,10 @@ ALLOWED_COLUMNS = frozenset(
         ("wiki_version", "text"),
     }
 )
-_MAX_ROW_ID = 2**31 - 1
+# The largest id of each entity type's table: journals and their details have
+# BIGINT ids, the others INTEGER.
+_INT4_MAX = 2**31 - 1
+_MAX_ROW_ID = {"issue": _INT4_MAX, "journal": 2**63 - 1, "journal_detail": 2**63 - 1, "wiki_version": _INT4_MAX}
 # Longest source text accepted from a file, in characters.
 _MAX_SOURCE_TEXT = 16 * 1024 * 1024
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -212,7 +215,7 @@ def well_formed(text: PendingText) -> bool:
         and isinstance(text.column, str)
         and (text.entity_type, text.column) in ALLOWED_COLUMNS
         and type(text.row_id) is int
-        and 0 < text.row_id <= _MAX_ROW_ID
+        and 0 < text.row_id <= _MAX_ROW_ID[text.entity_type]
         and isinstance(text.source_text, str)
         and len(text.source_text) <= _MAX_SOURCE_TEXT
         and isinstance(text.written_sha256, str)
