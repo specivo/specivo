@@ -166,7 +166,7 @@ async def test_every_format_is_stored_in_order_and_reads_back(db_session: AsyncS
     assert (out.first_number, out.last_number, out.imported) == (1, len(expected), len(expected))
     assert [(s.label, s.count) for s in out.speakers] == [(s.label, s.count) for s in parsed.speakers]
     # The service's read path returns the same rows.
-    listed, total = await _service.list_passages(db_session, meeting, PassageFilters(), 0, 200)
+    listed, total = await _service.list_passages(db_session, meeting, admin, PassageFilters(), 0, 200)
     assert total == len(expected)
     assert [(p.number, p.position, p.speaker, p.start_ms, p.end_ms, p.text) for p in listed] == expected
 
@@ -175,7 +175,7 @@ async def test_markup_like_text_is_stored_and_returned_as_written(db_session: As
     _project, admin, meeting = world
     text = "<script>alert(1)</script> & <b>bold</b>"
     await _import(db_session, meeting, admin, canonical([("Alex Kim", 0, 1000, text)]))
-    listed, _total = await _service.list_passages(db_session, meeting, PassageFilters(), 0, 10)
+    listed, _total = await _service.list_passages(db_session, meeting, admin, PassageFilters(), 0, 10)
     assert listed[0].text == text
 
 
@@ -246,7 +246,7 @@ async def test_one_speaker_row_per_label_as_written(db_session: AsyncSession, wo
         ("SPEAKER_00", "speaker_00", None, None),
     ]
     assert [(s.label, s.count) for s in out.speakers] == [("Alex Kim", 2), ("alex kim", 1), ("SPEAKER_00", 1)]
-    listed, _ = await _service.list_passages(db_session, meeting, PassageFilters(speaker="Alex Kim"), 0, 10)
+    listed, _ = await _service.list_passages(db_session, meeting, admin, PassageFilters(speaker="Alex Kim"), 0, 10)
     assert [p.text for p in listed] == ["First.", "Fourth."]
 
 
@@ -288,7 +288,7 @@ async def test_replace_never_reuses_numbers_and_restarts_positions(db_session: A
     ]
     # An anchor to an old passage (#p1) now finds nothing rather than different words.
     with pytest.raises(AppError) as caught:
-        await _service.list_passages(db_session, meeting, PassageFilters(from_number=1), 0, 10)
+        await _service.list_passages(db_session, meeting, admin, PassageFilters(from_number=1), 0, 10)
     assert caught.value.status_code == 422
     assert meeting.passage_sequence == 5
 

@@ -253,15 +253,14 @@ class ExternalParticipantService:
         return row
 
     async def delete(self, session: AsyncSession, row: ExternalParticipant) -> None:
-        """Delete a person who takes part in no meeting; 409 ``external_participant_in_use`` otherwise.
+        """Delete a person in no meeting (participant or mapped speaker); else 409 ``external_participant_in_use``.
 
         Refused rather than cascading, so deleting never changes meetings the
         actor may not open; the refusal names no meeting.
         """
-        used = await session.scalar(
-            select(MeetingParticipant.id).where(MeetingParticipant.external_participant_id == row.id).limit(1)
-        )
-        if used is not None:
+        # In a meeting as its participant or as the person a speaker of its transcript is mapped to.
+        used = await session.scalar(select(_uses()).where(ExternalParticipant.id == row.id))
+        if used:
             raise AppError(
                 code="external_participant_in_use",
                 message=_("This person takes part in meetings; remove them from those meetings first."),

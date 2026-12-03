@@ -14,6 +14,10 @@ need ``manage_meetings`` and take multipart (``file``) or JSON
 (``content``), at most ``MEETING_TRANSCRIPT_MAX_SIZE_MB`` (413); a fatal
 parse error is 422 ``transcript_invalid``. ``GET /{n}/passages/`` needs only
 to be able to open the meeting. The body is read only after those checks.
+
+Speakers: ``GET /{n}/speakers/`` needs only to open the meeting;
+``PATCH /{n}/speakers/{id}/`` maps a label and needs ``manage_meetings``
+(``specivo.services.speaker_service``).
 """
 
 from __future__ import annotations
@@ -42,6 +46,7 @@ from specivo.schemas.meeting import (
     MeetingUpdate,
     ParticipantsReplace,
 )
+from specivo.schemas.speaker import SpeakerMappingIn, SpeakerOut
 from specivo.schemas.transcript import (
     PassageOut,
     TranscriptContentIn,
@@ -55,6 +60,7 @@ from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_service import MeetingFilters, MeetingService
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
+from specivo.services.speaker_service import SpeakerService
 from specivo.services.transcript_service import PassageFilters, TranscriptService, release_connection
 
 router = APIRouter(tags=["meetings"])
@@ -62,6 +68,7 @@ _projects = ProjectService()
 _meetings = MeetingService()
 _links = MeetingLinkService()
 _transcripts = TranscriptService()
+_speakers = SpeakerService()
 
 _BASE = "/projects/{project_key}/meetings"
 
@@ -324,5 +331,46 @@ async def list_passages(
     """The meeting's passages in reading order; text and speaker labels are plain text."""
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
     filters = PassageFilters(speaker=speaker, from_number=from_number, q=(q or "").strip() or None)
-    items, total = await _transcripts.list_passages(db, meeting, filters, offset, limit)
+    items, total = await _transcripts.list_passages(db, meeting, current_user, filters, offset, limit)
     return PaginatedResponse[PassageOut](total_count=total, offset=offset, limit=limit, items=items)
+
+
+# ---------------------------------------------------------------------------
+# Speakers
+# ---------------------------------------------------------------------------
+
+
+@router.get(f"{_BASE}/{{number}}/speakers/", response_model=PaginatedResponse[SpeakerOut])
+async def list_speakers(
+    project_key: str,
+    number: int,
+    request: Request,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(MAX_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PaginatedResponse[SpeakerOut]:
+    """The transcript's speaker labels in order of first appearance, with passage counts and who each one is."""
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
+    items, total = await _speakers.list_for_reader(db, meeting, current_user, offset=offset, limit=limit)
+    return PaginatedResponse[SpeakerOut](total_count=total, offset=offset, limit=limit, items=items)
+
+
+@router.patch(f"{_BASE}/{{number}}/speakers/{{speaker_id}}/", response_model=SpeakerOut)
+async def map_speaker(
+    project_key: str,
+    number: int,
+    speaker_id: int,
+    data: SpeakerMappingIn,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> SpeakerOut:
+    """Map a speaker label to a user, an external participant (by id, or by name: found or created) or nobody.
+
+    Needs ``manage_meetings`` (403). A mapping grants the person no access to
+    the meeting; ``add_participant`` makes them a participant as well.
+    """
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    await _speakers.map(db, meeting, speaker_id, data, current_user)
+    return await _speakers.get_for_reader(db, meeting, speaker_id, current_user)

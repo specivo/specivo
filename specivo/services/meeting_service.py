@@ -334,6 +334,33 @@ class MeetingService:
             return meeting
         if meeting.visibility == VISIBILITY_PARTICIPANTS:
             await _externals.prune_orphans(session, meeting.project_id, result.removed_external_ids)
+        await self._participants_changed(session, meeting, actor, readers_before, result.added_user_ids)
+        return meeting
+
+    async def add_participant(
+        self, session: AsyncSession, meeting: Meeting, key: meeting_participants.PersonKey, actor: User
+    ) -> bool:
+        """Add one person (``("user", id)`` or ``("external", id)``) as an attendee unless they are one already.
+
+        For a caller that resolved and checked the person itself (the speaker
+        mapping) and holds the meeting's row lock. Whether a row was added.
+        """
+        readers_before = await reader_ids(session, meeting)
+        if not await meeting_participants.add(session, meeting, key, actor):
+            return False
+        added = (key[1],) if key[0] == "user" else ()
+        await self._participants_changed(session, meeting, actor, readers_before, added)
+        return True
+
+    async def _participants_changed(
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        actor: User,
+        readers_before: set[int],
+        added_user_ids: tuple[int, ...],
+    ) -> None:
+        """Touch the meeting, check the agent's person still opens it, audit and announce the change."""
         # Touch the meeting: its lock_version moves, so an editor holding the old one reloads.
         meeting.updated_at = func.now()
         await session.flush()
@@ -341,9 +368,8 @@ class MeetingService:
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, AuditEvent.MEETING_UPDATED, meeting, actor, ["participants"])
         await domain_events.meeting_updated(
-            session, meeting, actor, ["participants"], readers_before, added_user_ids=result.added_user_ids
+            session, meeting, actor, ["participants"], readers_before, added_user_ids=added_user_ids
         )
-        return meeting
 
     async def delete(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
         """Delete the meeting with its participants and links (database cascades).

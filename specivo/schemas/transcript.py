@@ -102,6 +102,11 @@ class PassageOut(BaseModel):
     number: int
     position: int
     speaker: str | None = Field(description="The speaker label as written in the transcript")
+    speaker_name: str | None = Field(
+        default=None,
+        description="Who the label is, as the reader may see it: the mapped user's display name, "
+        "the external participant's name, else the label",
+    )
     speaker_id: int | None
     start_ms: int | None
     end_ms: int | None
