@@ -180,7 +180,7 @@ async def delete_recurring_pattern(
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
     pattern = await _get_pattern_in_project(pattern_id, project, db)
-    await _pattern_service.delete(db, pattern)
+    await _pattern_service.delete(db, pattern, current_user)
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +244,7 @@ async def skip_occurrence(
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
     pattern = await _get_pattern_in_project(pattern_id, project, db)
-    exc = await _pattern_service.skip_occurrence(db, pattern, body.occurrence_at)
+    exc = await _pattern_service.skip_occurrence(db, pattern, body.occurrence_at, current_user)
     return RecurrenceExceptionOut.model_validate(exc)
 
 
@@ -262,7 +262,7 @@ async def override_occurrence(
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
     pattern = await _get_pattern_in_project(pattern_id, project, db)
-    exc = await _pattern_service.override_occurrence(db, pattern, body.occurrence_at, body.payload)
+    exc = await _pattern_service.override_occurrence(db, pattern, body.occurrence_at, body.payload, current_user)
     return RecurrenceExceptionOut.model_validate(exc)
 
 

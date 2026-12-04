@@ -1,17 +1,20 @@
 """The "on behalf of" guard of issue, comment and wiki writes.
 
 An agent never exceeds the person it acts for (``acting_principal.require``).
-The services that write issues (create, update, move, delete), comments and
-wiki pages (create, edit, rename, move, protect, delete, restore) call these helpers, so every entry point
+The services that write issues (create, update, move, delete), comments,
+wiki pages (create, edit, rename, move, protect, delete, restore) and recurring
+patterns (create, update, delete, skip, override, split) call these helpers, so every entry point
 gets the check: REST, MCP, bulk edit, the web pages and the tools built on
-the services (a passage's ``create_issue``, the scheduling cascade).
+the services (a passage's ``create_issue``, the scheduling cascade). Recurring
+generation runs a pattern by an agent under the agent's principal
+(``acting_principal.as_account``), so ``issue_create`` checks its person there too.
 
 Only the person is checked here (``check_actor=False``): the actor's own
 permission stays the caller's check, as for relations, since callers apply
 rules of their own (a recurring pattern's author, ``edit_own_notes``).
 Without a principal whose actor is the writer the helpers do nothing: a
 browser session, a person's own key, an autonomous agent, a Celery task
-(its principal has no actor: recurring generation included), the importer
+(its principal has no actor), the importer
 (autonomous) and repository hooks keep today's rules.
 
 A refusal is 403 ``on_behalf_of_not_permitted``, the same whether the person
@@ -138,6 +141,15 @@ async def issue_delete(session: AsyncSession, actor: User, issue: Issue) -> None
 async def comment_add(session: AsyncSession, user: User, issue: Issue) -> None:
     """A new comment on *issue*."""
     await require_in_project(session, user, Permission.ADD_ISSUE_NOTES, issue.project_id, issue_ids=[issue.id])
+
+
+async def recurring_pattern_write(session: AsyncSession, actor: User, project_id: int) -> None:
+    """A create, edit or delete of a recurring pattern of *project_id*, or a skip, override or split of an occurrence.
+
+    The pattern's later generation is checked again, for each run, by the
+    generator (``recurring_generation``), since the person may lose access.
+    """
+    await require_in_project(session, actor, Permission.MANAGE_RECURRING_TASKS, project_id)
 
 
 async def wiki_page_create(session: AsyncSession, author: User, project_id: int, parent_id: int | None) -> None:

@@ -236,7 +236,7 @@ async def _delete_recurring_pattern(
     await _require_permission(session, user, project.id, "manage_recurring_tasks")
     pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
     name = pattern.name
-    await _recurring_pattern_svc.delete(session, pattern)
+    await _recurring_pattern_svc.delete(session, pattern, user)
     await session.flush()
     await _log_tool(
         session,
@@ -263,7 +263,7 @@ async def _skip_recurrence_occurrence(
         occurrence = _parse_occurrence_at(occurrence_at)
     except ValueError as exc:
         raise ValidationError(f"invalid occurrence_at: {exc}", field="occurrence_at") from exc
-    await _recurring_pattern_svc.skip_occurrence(session, pattern, occurrence)
+    await _recurring_pattern_svc.skip_occurrence(session, pattern, occurrence, user)
     await session.flush()
     await _log_tool(
         session,

@@ -21,6 +21,10 @@ A Celery task nobody started (:func:`autonomous`)      --           --          
 Code that set none of the above                        nothing is claimed: ``unknown``
 =====================================================  ===========  ==============  ==========
 
+A write as a stored service account with no API key (the recurring generator
+writing as a pattern's author) runs under :func:`as_account`: the account's
+own principal, for its ``works_for_id`` person or autonomous, with no key.
+
 A person is never assumed: a write counts as the person's own only when
 :func:`sign_in` marked that person for the request (``authenticate_request``
 does, for a browser session or a login token). Code outside a request (a
@@ -265,6 +269,38 @@ def autonomous() -> AbstractContextManager[ActingPrincipal | None]:
     return bound(ActingPrincipal(actor_id=None, autonomous=True))
 
 
+def account_principal(user: User) -> ActingPrincipal | None:
+    """The principal of a write by *user* with no API key: a service account's own, else None.
+
+    A service account acts for its ``works_for_id`` person, or autonomously
+    when it has none; a person gets None, so their writes keep their own
+    rules. The value is read when called (a snapshot, like :func:`resolve`).
+    """
+    if not user.is_service_account:
+        return None
+    return ActingPrincipal(actor_id=user.id, on_behalf_of_id=user.works_for_id, autonomous=user.works_for_id is None)
+
+
+@contextmanager
+def as_account(user: User) -> Iterator[ActingPrincipal | None]:
+    """Run a write by *user* outside a request under its principal (:func:`account_principal`).
+
+    For code that writes as a stored user with no API key: the recurring
+    generator (a pattern's author) today, the repository webhook (a commit's
+    author) next. For a service account working for a person, the guards
+    (:func:`require`, ``agent_write_guard``) then check that person, and the
+    history names them. Nothing is checked on entry: the caller runs
+    :func:`require_active_person` (refusing) or :func:`person_refusal` (not
+    refusing). For a person the current principal is left as it is.
+    """
+    principal = account_principal(user)
+    if principal is None:
+        yield None
+        return
+    with bound(principal):
+        yield principal
+
+
 # ---------------------------------------------------------------------------
 # The guard
 # ---------------------------------------------------------------------------
@@ -298,18 +334,55 @@ async def require(
     principal = principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return
+    wanted = list(items)
+    code = await _refusal_code(session, actor if check_actor else None, principal, permission, project_id, wanted)
+    if code is not None:
+        await refuse(session, actor, principal, permission, project_id, code)
+
+
+async def person_refusal(
+    session: AsyncSession, actor: User, permission: Permission | str, project_id: int
+) -> str | None:
+    """The code :func:`require` would refuse *actor*'s person with (``check_actor=False``), or None; audits nothing.
+
+    For a caller that does not raise on a refusal but records it (the
+    recurring generator skips an occurrence) and audits it itself with
+    :func:`audit_refusal`. None unless *actor* is the current principal's
+    actor acting for somebody else. The person is read afresh (a long run
+    in one session sees a deactivation at once).
+    """
+    principal = principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return None
+    return await _refusal_code(session, None, principal, permission, project_id, [], fresh=True)
+
+
+async def _refusal_code(
+    session: AsyncSession,
+    actor: User | None,
+    principal: ActingPrincipal,
+    permission: Permission | str,
+    project_id: int,
+    items: list[Item],
+    *,
+    fresh: bool = False,
+) -> str | None:
+    """Why *principal*'s person (and *actor*, when given) may not write: a refusal code, or None.
+
+    *fresh* reads the person from the database even when the session holds them already.
+    """
     from specivo.models.user import User as UserModel
     from specivo.services.permission_service import check_permission
 
-    person = await session.get(UserModel, principal.on_behalf_of_id)
+    person = await session.get(UserModel, principal.on_behalf_of_id, populate_existing=fresh)
     if person is None or person.status != "active" or person.is_system_principal:
-        await refuse(session, actor, principal, permission, project_id, CODE_INACTIVE)
-    wanted = list(items)
-    for user in (actor, person) if check_actor else (person,):
+        return CODE_INACTIVE
+    for user in (person,) if actor is None else (actor, person):
         if not await check_permission(user, project_id, permission, session) or not await _sees_all(
-            session, user, wanted
+            session, user, items
         ):
-            await refuse(session, actor, principal, permission, project_id, CODE_NOT_PERMITTED)
+            return CODE_NOT_PERMITTED
+    return None
 
 
 async def _sees_all(session: AsyncSession, user: User, items: list[Item]) -> bool:

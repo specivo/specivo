@@ -1,0 +1,129 @@
+"""Recurring pattern writes over MCP by an agent acting for a person (world: ``on_behalf_recurring_world``).
+
+The tools reach the pattern service's "on behalf of" guard, authenticated by
+API key as a real client is. ``for_priya`` (person outside ``home``) and
+``for_dana`` (person without ``manage_recurring_tasks``) get a tool error for
+every write and nothing is stored. ``for_alex`` (for a member) and ``loner``
+(autonomous) work as before.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.recurring import (
+    specivo_create_recurring_pattern,
+    specivo_delete_recurring_pattern,
+    specivo_skip_recurrence_occurrence,
+    specivo_update_recurring_pattern,
+)
+from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
+from tests.integration.on_behalf_recurring_world import (
+    DTSTART,
+    World,
+    build_world,
+    exceptions_of,
+    pattern_count,
+    refusals,
+    stored_pattern,
+)
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.serial,
+    pytest.mark.asyncio(loop_scope="function"),
+    pytest.mark.usefixtures("tool_engine", "use_test_session"),
+]
+
+Tool = Callable[..., Awaitable[str]]
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> World:
+    return await build_world(db_session, "ORM")
+
+
+async def _call(w: World, who: str, tool: Tool, **kwargs: Any) -> str:
+    token = mcp_raw_key_var.set(w.keys[who])
+    try:
+        return await tool(**kwargs)
+    finally:
+        mcp_raw_key_var.reset(token)
+
+
+async def _reload(db: AsyncSession, w: World) -> None:
+    """The failed call rolled the shared session back: load the world's rows again."""
+    for row in (w.tracker, w.status, w.priority, *w.projects.values(), *w.users.values()):
+        await db.refresh(row)
+
+
+async def _refused(db: AsyncSession, w: World, who: str, tool: Tool, **kwargs: Any) -> None:
+    with pytest.raises(ToolError) as exc:
+        await _call(w, who, tool, **kwargs)
+    await _reload(db, w)
+    assert "may not make this change" in str(exc.value), str(exc.value)
+
+
+def _create_args(w: World, name: str) -> dict[str, Any]:
+    return {
+        "project_key": w.home.key,
+        "name": name,
+        "template_subject": name,
+        "template_tracker_id": w.tracker.id,
+        "freq": "daily",
+        "dtstart": DTSTART.isoformat(),
+        "creation_lead_time_days": 1,
+    }
+
+
+@pytest.mark.parametrize("who", ["for_priya", "for_dana"])
+async def test_pattern_writes_are_refused_when_the_person_may_not_manage_recurring_tasks(
+    db_session: AsyncSession, world: World, who: str
+) -> None:
+    w = world
+    home, pid = w.home.key, w.pattern_id
+    await _refused(db_session, w, who, specivo_create_recurring_pattern, **_create_args(w, "By agent"))
+    await _refused(db_session, w, who, specivo_update_recurring_pattern, project_key=home, pattern_id=pid, name="X")
+    await _refused(
+        db_session,
+        w,
+        who,
+        specivo_skip_recurrence_occurrence,
+        project_key=home,
+        pattern_id=pid,
+        occurrence_at=DTSTART.isoformat(),
+    )
+    await _refused(db_session, w, who, specivo_delete_recurring_pattern, project_key=home, pattern_id=pid)
+
+    assert await pattern_count(db_session, w.home) == 1
+    stored = await stored_pattern(db_session, pid)
+    assert stored is not None and stored.name == "Daily check"
+    assert await exceptions_of(db_session, pid) == []
+    rows = await refusals(db_session, w.user(who))
+    assert rows and {row.permission for row in rows} == {"manage_recurring_tasks"}
+
+
+@pytest.mark.parametrize("who", ["for_alex", "loner"])
+async def test_pattern_writes_work_for_an_agent_of_a_member_and_an_autonomous_one(
+    db_session: AsyncSession, world: World, who: str
+) -> None:
+    w = world
+    home, pid = w.home.key, w.pattern_id
+    out = await _call(w, who, specivo_create_recurring_pattern, **_create_args(w, f"By {who}"))
+    assert out.startswith("Created recurring pattern"), out
+    assert await pattern_count(db_session, w.home) == 2
+    await _call(w, who, specivo_update_recurring_pattern, project_key=home, pattern_id=pid, name="Renamed")
+    await _call(
+        w, who, specivo_skip_recurrence_occurrence, project_key=home, pattern_id=pid, occurrence_at=DTSTART.isoformat()
+    )
+    assert [(e.kind, e.reason) for e in await exceptions_of(db_session, pid)] == [("skip", None)]
+    stored = await stored_pattern(db_session, pid)
+    assert stored is not None and stored.name == "Renamed"
+    await _call(w, who, specivo_delete_recurring_pattern, project_key=home, pattern_id=pid)
+    assert await stored_pattern(db_session, pid) is None

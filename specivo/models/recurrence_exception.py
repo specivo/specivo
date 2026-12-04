@@ -10,6 +10,11 @@ materialised issue:
   differ from the template. ``override_payload`` carries the per-field changes applied
   on top of the template at generation time.
 
+A skip the generator records itself, because the person a pattern's agent works
+for may no longer add issues in the project, carries that refusal code in
+``reason`` (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``); a skip or
+override a person or agent saves has none.
+
 Once an (overridden) instance is materialised, ``materialized_issue_id`` records it, so
 the table doubles as the dedupe ledger for overrides.
 """
@@ -30,6 +35,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from specivo.models.base import Base, TimestampMixin
+
+#: A reason is a refusal code, and only on a skip (migration 0118 holds a copy).
+REASON_CHECK_SQL = (
+    "reason IS NULL OR (kind = 'skip' AND reason IN ('on_behalf_of_not_permitted', 'on_behalf_of_inactive'))"
+)
 
 
 class RecurrenceException(Base, TimestampMixin):
@@ -53,6 +63,7 @@ class RecurrenceException(Base, TimestampMixin):
             "kind IN ('skip','override')",
             name="ck_recurrence_exceptions_kind",
         ),
+        CheckConstraint(REASON_CHECK_SQL, name="ck_recurrence_exceptions_reason"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -68,6 +79,9 @@ class RecurrenceException(Base, TimestampMixin):
     kind: Mapped[str] = mapped_column(String(10), nullable=False)
 
     override_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    # Why the generator skipped the occurrence itself (a refusal code); None for a saved skip or override.
+    reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     materialized_issue_id: Mapped[int | None] = mapped_column(
         ForeignKey("issues.id", ondelete="SET NULL"),
