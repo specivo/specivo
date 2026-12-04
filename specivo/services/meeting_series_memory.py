@@ -5,12 +5,17 @@ Two hooks of the conversations speaker service
 ``register_mapping_listener``), registered on import from core's adapters
 (``conversation_ports.install``):
 
-- :func:`remember` runs after every hand mapping (``SpeakerService.map``,
-  a person or an agent) of a meeting's speaker. For a meeting of a series the
-  mapper may open it
-  stores the normalised label with the person in ``meeting_series_speakers``
-  (one row per label and series, the last mapping wins), with the writer's
-  provenance; a label mapped to nobody is forgotten.
+- :func:`remember` is asked at every hand mapping (``SpeakerService.map``,
+  a person or an agent) of a meeting's speaker, before the meeting's row
+  lock. For a meeting of a series it locks the series first (the order
+  ``materialise`` uses) and checks under that lock that the mapper (and an
+  agent's person) may still open it; only then, once the mapping is saved,
+  it stores the normalised label with the person in
+  ``meeting_series_speakers`` (one row per label and series, the last mapping
+  wins), with the writer's provenance; a label mapped to nobody is
+  forgotten. A mapper who lost the series still maps the speaker (the
+  meeting is checked on its own) but the memory is left alone. Whether a
+  guest the memory stops naming is pruned is read from the locked series too.
 - :func:`recall` runs first at every automatic match: for a meeting of a
   series it names the remembered person of each pending label. The speaker
   service maps them as ``series`` only when they pass the same checks as
@@ -35,7 +40,7 @@ from specivo.conversations import api as conversations
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesSpeaker
 from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_series_access import is_visible
+from specivo.services.meeting_series_access import lock_if_opens
 from specivo.services.provenance import stamp
 
 if TYPE_CHECKING:
@@ -50,15 +55,19 @@ async def _series_of(session: AsyncSession, conversation: conversations.Conversa
     return await session.scalar(select(Meeting.series_id).where(Meeting.conversation_id == conversation.id))
 
 
-async def _writable_series(
+async def _locked_series(
     session: AsyncSession, conversation: conversations.Conversation, actor: User
 ) -> MeetingSeries | None:
-    """The meeting's series, when the actor (and an agent's person) may open it; else None (nothing is written)."""
+    """The meeting's series, locked, when the actor (and an agent's person) may open it; else None.
+
+    A meeting never changes its series, so the id read before the meeting's
+    lock is the series the mapping belongs to.
+    """
     series_id = await _series_of(session, conversation)
     if series_id is None:
         return None
     series = await session.get(MeetingSeries, series_id)
-    if series is None or not await is_visible(session, series, actor):
+    if series is None or not await lock_if_opens(session, actor, series):
         return None
     return series
 
@@ -86,22 +95,36 @@ async def recall(
 
 
 async def remember(
+    session: AsyncSession, conversation: conversations.Conversation, actor: User
+) -> conversations.OnMapped | None:
+    """Before a hand mapping takes the meeting's lock: lock the meeting's series; what to keep once it is saved.
+
+    Only for a series the actor may open under that lock: someone mapping a
+    speaker in a meeting of a series hidden from them (or lost meanwhile)
+    must not change what that series remembers (None: nothing is written).
+    """
+    series = await _locked_series(session, conversation, actor)
+    if series is None:
+        return None
+
+    async def keep(label_normalized: str, key: conversations.PersonKey | None) -> None:
+        await _keep(session, series, label_normalized, key, actor)
+
+    return keep
+
+
+async def _keep(
     session: AsyncSession,
-    conversation: conversations.Conversation,
+    series: MeetingSeries,
     label_normalized: str,
     key: conversations.PersonKey | None,
     actor: User,
 ) -> None:
-    """Keep (or, for nobody, forget) the person a hand mapping gave *label_normalized* in the meeting's series.
+    """Keep (or, for nobody, forget) the person a hand mapping gave *label_normalized* in the locked *series*.
 
-    Only for a series the actor may open: someone mapping a speaker in a
-    meeting of a series hidden from them must not change what that series
-    remembers. A guest a restricted series no longer names is pruned like a
-    participant (``ExternalParticipantService.prune_orphans``).
+    A guest a restricted series no longer names is pruned like a participant
+    (``ExternalParticipantService.prune_orphans``).
     """
-    series = await _writable_series(session, conversation, actor)
-    if series is None:
-        return
     where = (MeetingSeriesSpeaker.series_id == series.id, MeetingSeriesSpeaker.label_normalized == label_normalized)
     before = await session.scalar(select(MeetingSeriesSpeaker.external_participant_id).where(*where))
     if key is None:

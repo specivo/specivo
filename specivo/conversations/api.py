@@ -109,6 +109,7 @@ from specivo.conversations.services.passage_reads import (
 from specivo.conversations.services.passage_revisions import RevisionReader
 from specivo.conversations.services.speaker_service import (
     MappingListener,
+    OnMapped,
     SeriesMemory,
     SpeakerService,
     names_of_speakers,
@@ -162,6 +163,7 @@ __all__ = [
     "Finding",
     "KindPartitions",
     "MappingListener",
+    "OnMapped",
     "PassageFilters",
     "PassageLinkHooks",
     "PassageRef",

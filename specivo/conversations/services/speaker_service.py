@@ -39,6 +39,10 @@ Automatic matching (:meth:`SpeakerService.auto_match`)
 Mapping by hand (:meth:`SpeakerService.map`)
     Every mapping saved by hand is passed on to the listeners registered with
     :func:`register_mapping_listener` (the meeting series remembers it there).
+    A listener is asked first, before the owner's row lock, and answers with
+    what to do once the mapping is saved (or nothing): so a listener that
+    locks a record the owner's writers lock before the owner (a meeting's
+    series) takes it in their order, and decides under that lock.
 
     Needs ``manage_meetings`` (the router checks the module, the meeting's
     visibility, 404, and the permission, 403). An agent acting for a person is
@@ -116,10 +120,23 @@ _DIARISATION = re.compile(r"^(?:(?:speaker|spk)[\s_-]*\d+|unknown(?:[\s_-]*speak
 #: The series memory: the person each of *speakers* (unmapped, not diarisation labels) was in the series.
 SeriesMemory = Callable[[AsyncSession, Conversation, Sequence[Speaker]], Awaitable[dict[int, PersonKey]]]
 _series_memory: list[SeriesMemory] = []
-#: Told of every hand mapping saved (the speaker, its label and its person, or None for "nobody"):
-#: the meeting series writes its memory here.
-MappingListener = Callable[[AsyncSession, Conversation, str, PersonKey | None, "User"], Awaitable[None]]
+#: Told of a hand mapping once it is saved: its label (normalised) and its person, or None for "nobody".
+OnMapped = Callable[[str, PersonKey | None], Awaitable[None]]
+#: Asked before a hand mapping takes the owner's row lock (it may take locks of its own that come first);
+#: answers with what to do once the mapping is saved, or None. The meeting series writes its memory here.
+MappingListener = Callable[[AsyncSession, Conversation, "User"], Awaitable[OnMapped | None]]
 _mapping_listeners: list[MappingListener] = []
+
+
+async def _ask_listeners(session: AsyncSession, conversation: Conversation, actor: User) -> list[OnMapped]:
+    """What each mapping listener does once the mapping is saved; asked before the owner's row lock.
+
+    A listener may lock what the owner's writers lock before the owner (a meeting's series).
+    Core registers its listeners when it loads, so it is loaded first.
+    """
+    ports.ensure_core()
+    answers = [await listener(session, conversation, actor) for listener in _mapping_listeners]
+    return [then for then in answers if then is not None]
 
 
 def is_diarisation_label(label: str) -> bool:
@@ -140,7 +157,7 @@ def unregister_series_memory(hook: SeriesMemory) -> None:
 
 
 def register_mapping_listener(listener: MappingListener) -> None:
-    """Call *listener* after every hand mapping (``SpeakerService.map``), in its transaction."""
+    """Ask *listener* at every hand mapping (``SpeakerService.map``), in its transaction (:data:`MappingListener`)."""
     if listener not in _mapping_listeners:
         _mapping_listeners.append(listener)
 
@@ -377,6 +394,7 @@ class SpeakerService:
         external participant.
         """
         policy = policy_for(conversation.kind)
+        on_mapped = await _ask_listeners(session, conversation, actor)
         owner = await policy.begin_write(session, conversation, actor)
         scope = _Scope(conversation, policy, owner)
         project_id = conversation.project_id
@@ -397,8 +415,8 @@ class SpeakerService:
             await self._change(session, scope, speaker, target, how, actor)
         if data.add_participant and target.key is not None:
             await policy.add_to_roster(session, owner, target.key, actor)
-        for listener in _mapping_listeners:
-            await listener(session, conversation, speaker.label_normalized, target.key, actor)
+        for then in on_mapped:
+            await then(speaker.label_normalized, target.key)
         return speaker
 
     async def _change(
