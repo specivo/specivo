@@ -622,3 +622,32 @@ async def test_a_manager_cannot_name_a_persons_private_account(db_session: Async
     assert "Choose an active billing account" in refused
     text = await specivo_ai_usage(op="update", entry_id=entry_id, payer="employee")
     assert "Payer: employee" in text
+
+
+async def test_a_personal_account_does_not_hide_an_instance_account_of_the_same_slug(
+    db_session: AsyncSession, w: World
+) -> None:
+    """The manager cannot see alice's own ``mau-shared`` and gets the instance one; alice gets her own."""
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+
+    accounts = AiBillingAccountService()
+    shared = await accounts.create(
+        db_session,
+        BillingAccountInput(slug="mau-shared", name="Corp gateway", kind="gateway", payer="employer"),
+        owner=None,
+        actor=w.users["admin"],
+    )
+    own = await accounts.create(
+        db_session,
+        BillingAccountInput(slug="mau-shared", name="Own key", kind="api_key", payer="employee"),
+        owner=w.users["alice"],
+        actor=w.users["admin"],
+    )
+    await db_session.commit()
+    entry_id = _entry_id(await _log(w, "alice", issue_ref="MAUA-1"))
+    _as(w, "mgr")
+    await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-shared")
+    assert (await _entry(db_session, entry_id)).billing_account_id == shared.id
+    _as(w, "alice")
+    await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-shared")
+    assert (await _entry(db_session, entry_id)).billing_account_id == own.id

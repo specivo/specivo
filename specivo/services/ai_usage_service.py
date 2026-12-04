@@ -1907,25 +1907,31 @@ class AiUsageService:
     async def _override_account(
         session: AsyncSession, actor: User, entry: AiUsageEntry, override: BillingOverride
     ) -> AiBillingAccount:
-        """The account *override* names (by id, else by slug), checked as ``_checked_override`` says; else a 422."""
+        """The account *override* names (by id, else by slug), checked as ``_checked_override`` says; else a 422.
+
+        A slug names the entry user's own account first, then an instance
+        account; a match the actor may not use is skipped, so a personal
+        account never hides an instance account of the same slug.
+        """
         if override.account_id is not None:
             account = await session.get(AiBillingAccount, override.account_id)
+            candidates = [account] if account is not None else []
         else:
-            account = await AiBillingAccountService().find_by_slug(
-                session, override.account_slug or "", user_id=entry.user_id, active_only=False
+            candidates = await AiBillingAccountService().slug_matches(
+                session, override.account_slug or "", user_id=entry.user_id
             )
-        if (
-            account is None
-            or account.owner_user_id not in (None, entry.user_id)
-            or not (account.is_active or account.id == entry.billing_account_id)
-            or not ai_usage_write_guard.ai_usage_sees_account(actor, account)
-        ):
-            raise _invalid(
-                "Choose an active billing account of the entry's user or of the instance",
-                "billing_account",
-                "ai_usage_billing_account_unknown",
-            )
-        return account
+        for account in candidates:
+            if (
+                account.owner_user_id in (None, entry.user_id)
+                and (account.is_active or account.id == entry.billing_account_id)
+                and ai_usage_write_guard.ai_usage_sees_account(actor, account)
+            ):
+                return account
+        raise _invalid(
+            "Choose an active billing account of the entry's user or of the instance",
+            "billing_account",
+            "ai_usage_billing_account_unknown",
+        )
 
     @staticmethod
     def _apply_override(entry: AiUsageEntry, override: tuple[AiBillingAccount | None, str] | None) -> None:

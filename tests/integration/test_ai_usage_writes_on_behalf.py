@@ -368,3 +368,9 @@ async def test_a_billing_override_uses_the_view_of_the_person_the_agent_works_fo
     entry = await stored_entry(db_session, entry_id)
     assert entry is not None
     assert (entry.billing_method, entry.billing_account_id) == ("manual", account.id)
+
+    # Leo's account is Leo's alone: not on the agent's own entry.
+    agents_own = await new_entry(db_session, w, "for_leo")
+    foreign = await _send(client, w, "for_leo", "PATCH", f"{agents_own}/", body)
+    assert foreign.status_code == 422, foreign.text
+    assert foreign.json()["errors"][0]["code"] == "ai_usage_billing_account_unknown"
