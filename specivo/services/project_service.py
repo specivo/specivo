@@ -33,6 +33,7 @@ from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
+from specivo.services import agent_write_guard
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
 from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
@@ -522,8 +523,10 @@ class ProjectService:
 
         When ``parent_id`` is present in the request payload (detected via
         ``model_fields_set``), the project is reparented.  A value of ``None``
-        moves the project to root; an integer value sets a new parent.
+        moves the project to root; an integer value sets a new parent. The new
+        parent is checked before anything changes.
         """
+        await self._require_new_parent_manageable(session, data, actor)
         if data.name is not None:
             project.name = data.name
         if data.description is not None:
@@ -571,8 +574,6 @@ class ProjectService:
             )
 
         if "parent_id" in data.model_fields_set:
-            if data.parent_id is not None and actor is not None:
-                await self._require_parent_manageable(session, data.parent_id, actor)
             project = await self._reparent(session, project, data.parent_id)
             return project  # noqa: RET504
 
@@ -580,6 +581,13 @@ class ProjectService:
         await session.flush()
         await session.refresh(project)
         return project
+
+    async def _require_new_parent_manageable(
+        self, session: AsyncSession, data: ProjectUpdate, actor: User | None
+    ) -> None:
+        """Check the new parent *data* names, if any, before :meth:`update` changes anything."""
+        if "parent_id" in data.model_fields_set and data.parent_id is not None and actor is not None:
+            await self._require_parent_manageable(session, data.parent_id, actor)
 
     async def _require_parent_manageable(self, session: AsyncSession, parent_id: int, actor: User) -> None:
         """Raise unless *actor* may put a project under project *parent_id*.
@@ -598,6 +606,7 @@ class ProjectService:
             raise not_found from None
         if not await check_permission(actor, parent.id, Permission.MANAGE_PROJECT, session):
             raise PermissionDeniedError("You do not have the 'manage_project' permission in the new parent project")
+        await agent_write_guard.project_setup_write(session, actor, Permission.MANAGE_PROJECT, parent.id)
 
     async def _reparent(
         self,

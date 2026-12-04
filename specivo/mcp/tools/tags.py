@@ -22,6 +22,8 @@ from specivo.mcp.tools._common import (
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.tag import MAX_TAG_NAMES, TAG_NAME_MAX, TagCreate, TagUpdate, normalize_tag_names
+from specivo.services import agent_write_guard
+from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -49,7 +51,8 @@ async def _create_tag(
     color: str | None = None,
 ) -> str:
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
     tag = await _tag_svc.create(session, project, TagCreate(name=name, color=color))
     await session.flush()
     await _log_tool(
@@ -72,7 +75,8 @@ async def _update_tag(
     color: str | None = None,
 ) -> str:
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
     tag = await _tag_svc.get_by_id(session, tag_id)
     if tag.project_id != project.id:
         raise NotFoundError(f"tag {tag_id} not found in project '{project.key}'")
@@ -92,7 +96,8 @@ async def _update_tag(
 
 async def _delete_tag(session: AsyncSession, user: User, project_key: str, tag_id: int) -> str:
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
     tag = await _tag_svc.get_by_id(session, tag_id)
     if tag.project_id != project.id:
         raise NotFoundError(f"tag {tag_id} not found in project '{project.key}'")
@@ -184,6 +189,8 @@ async def _resolve_tag_target(session: AsyncSession, user: User, target_ref: str
         # Before the page lookup, so a refusal does not reveal which slugs exist.
         await check(session, user, "wiki", project)
         page, _ = await _wiki_svc.get_page(session, project.id, slug)
+        if write:
+            await agent_write_guard.wiki_page_tags(session, user, project.id, [page.id])
         return "wiki", project, page.id, f"wiki {project.key}/{page.slug}"
 
     ref = target_ref[len("issue:") :] if target_ref.startswith("issue:") else target_ref

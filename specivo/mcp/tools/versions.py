@@ -16,6 +16,8 @@ from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _requ
 from specivo.mcp.tools.issue_listing import issue_listing_lines
 from specivo.models.user import User
 from specivo.schemas.version import VersionCreate, VersionUpdate
+from specivo.services import agent_write_guard
+from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -50,7 +52,8 @@ async def _create_version(
     due_date: date | None = None,
 ) -> str:
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_versions")
+    await _require_permission(session, user, project.id, Permission.MANAGE_VERSIONS)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_VERSIONS, project.id)
     data = VersionCreate(
         name=name,
         description=description,
@@ -81,7 +84,8 @@ async def _update_version(
     due_date: date | None = None,
 ) -> str:
     project = await _get_project(session, user, project_key)  # validate project
-    await _require_permission(session, user, project.id, "manage_versions")
+    await _require_permission(session, user, project.id, Permission.MANAGE_VERSIONS)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_VERSIONS, project.id)
     version = await _version_svc.get_by_id(session, version_id)
     if version.project_id != project.id:
         raise NotFoundError(message="Version not found in this project")
@@ -111,7 +115,8 @@ async def _delete_version(
     version_id: int,
 ) -> str:
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_versions")
+    await _require_permission(session, user, project.id, Permission.MANAGE_VERSIONS)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_VERSIONS, project.id)
     version = await _version_svc.get_by_id(session, version_id)
     if version.project_id != project.id:
         raise NotFoundError(message="Version not found in this project")

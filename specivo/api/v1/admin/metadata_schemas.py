@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
 from specivo.core.security import get_current_user
+from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.metadata_schema import (
     MetadataSchemaCreate,
@@ -21,6 +22,7 @@ from specivo.schemas.metadata_schema import (
     MetadataSchemaUpdate,
     MetadataSchemaUsageOut,
 )
+from specivo.services import agent_write_guard
 from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
@@ -36,7 +38,7 @@ async def _require_project_manage(
     project_key: str,
     user: User,
     db: AsyncSession,
-):
+) -> Project:
     """Resolve project and require manage_project permission (or global admin).
 
     Mirrors the helper in admin/metadata_presets.py so project managers can
@@ -44,6 +46,13 @@ async def _require_project_manage(
     """
     # A project the caller cannot reach is "not found", like a missing key.
     return await _project_service.get_permitted_by_key(db, project_key.upper(), user, Permission.MANAGE_PROJECT)
+
+
+async def _require_project_write(project_key: str, user: User, db: AsyncSession) -> Project:
+    """:func:`_require_project_manage` for a change: an agent's person needs ``manage_project`` too."""
+    project = await _require_project_manage(project_key, user, db)
+    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
+    return project
 
 
 @router.post(
@@ -59,7 +68,7 @@ async def create_metadata_schema(
     db: AsyncSession = DB_SESSION,
 ) -> MetadataSchemaOut:
     """Create a metadata schema for a project (manage_project permission)."""
-    project = await _require_project_manage(project_key, current_user, db)
+    project = await _require_project_write(project_key, current_user, db)
     schema = await _schema_service.create(db, project.id, data)
     try:  # noqa: SIM105
         await _audit.log_event(
@@ -127,7 +136,7 @@ async def update_metadata_schema(
     db: AsyncSession = DB_SESSION,
 ) -> MetadataSchemaOut:
     """Update a metadata schema (manage_project permission)."""
-    project = await _require_project_manage(project_key, current_user, db)
+    project = await _require_project_write(project_key, current_user, db)
     schema = await _schema_service.get_by_id(db, schema_id, project.id)
     changed_fields = sorted(data.model_dump(exclude_unset=True).keys())
     updated = await _schema_service.update(db, schema, data)
@@ -182,7 +191,7 @@ async def delete_metadata_schema(
     db: AsyncSession = DB_SESSION,
 ) -> None:
     """Delete a metadata schema (manage_project permission). Rejects if in use."""
-    project = await _require_project_manage(project_key, current_user, db)
+    project = await _require_project_write(project_key, current_user, db)
     schema = await _schema_service.get_by_id(db, schema_id, project.id)
     schema_name = schema.name
     schema_tracker_id = schema.tracker_id

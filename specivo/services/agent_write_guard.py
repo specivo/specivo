@@ -1,4 +1,4 @@
-"""The "on behalf of" guard of issue, comment and wiki writes.
+"""The "on behalf of" guard of issue, comment and wiki writes and of a project's setup.
 
 An agent never exceeds the person it acts for (``acting_principal.require``).
 The services that write issues (create, update, move, delete), comments,
@@ -9,7 +9,8 @@ entry or timer, ``TimeEntryService.require_can_log``; an edit or a deletion,
 (comment edits and thread resolution, ``CommentService``; reactions,
 ``ReactionService``; watching, ``WatcherService``; files,
 ``attachment_rights``; tags, ``TagService.require_write``; development
-links, ``repository_activity.detach_item``) call these helpers, so every entry point
+links, ``repository_activity.detach_item``; wiki page tags, :func:`wiki_page_tags`)
+call these helpers, so every entry point
 gets the check: REST, MCP, bulk edit, the web pages and the tools built on
 the services (a passage's ``create_issue``, the scheduling cascade). Recurring
 generation runs a pattern by an agent under the agent's principal
@@ -17,6 +18,11 @@ generation runs a pattern by an agent under the agent's principal
 and so do the commit commands of a commit by an agent's address
 (``repository_commands``): ``Fixes`` through ``issue_update`` and
 ``issue_workflow``, the time through ``time_entry_log``.
+
+A project's setup (versions, sprints, the tag vocabulary, metadata schemas,
+the project's settings, modules and members) is checked where the actor's
+own permission is, in the REST helpers and the MCP tools
+(:func:`project_setup_write`), since those service methods take no actor.
 
 Only the person is checked here (``check_actor=False``): the actor's own
 permission stays the caller's check, as for relations, since callers apply
@@ -494,6 +500,31 @@ async def wiki_page_write(
 async def wiki_page_restore(session: AsyncSession, user: User, project_id: int) -> None:
     """A restore of a deleted page of *project_id*'s wiki (the page itself is in the trash: only the permission)."""
     await require_in_project(session, user, Permission.DELETE_WIKI_PAGES, project_id)
+
+
+async def wiki_page_tags(session: AsyncSession, actor: User, project_id: int, page_ids: Iterable[int]) -> None:
+    """A change of the tags of wiki pages *page_ids* of *project_id*: the person needs ``manage_wiki`` and sees each.
+
+    The REST routes and ``specivo_tag`` check the permission before the page
+    lookup (``TagService.require_write``, no page yet: a refusal does not
+    tell which slugs exist) and again with the page once it is found.
+    """
+    await require_in_project(session, actor, Permission.MANAGE_WIKI, project_id, wiki_page_ids=page_ids)
+
+
+async def project_setup_write(session: AsyncSession, actor: User, permission: Permission, project_id: int) -> None:
+    """A change of *project_id*'s setup that needs *permission*, for the person as for the actor.
+
+    ``manage_versions``: a version created, edited or deleted;
+    ``manage_sprints``: a sprint created, edited, deleted, started or
+    completed (completing moves the open issues out of the sprint: that is
+    part of the sprint's lifecycle, so ``manage_sprints`` covers it, as it
+    does for the actor, without ``edit_issues`` on each issue);
+    ``manage_project``: the tag vocabulary, metadata schemas, the project's
+    settings, modules and members, and a new parent project. The callers
+    check the actor first (REST helpers, MCP tools), then this.
+    """
+    await require_in_project(session, actor, permission, project_id)
 
 
 def _acts_for_someone_else(actor: User) -> bool:

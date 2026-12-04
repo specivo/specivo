@@ -29,6 +29,7 @@ from specivo.schemas.project import (
     ProjectOut,
     ProjectUpdate,
 )
+from specivo.services import agent_write_guard
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
@@ -58,11 +59,8 @@ async def _require_manage(
     db: AsyncSession,
     request: Request | None = None,
 ) -> None:
-    """Raise 403 if user cannot manage the project. Logs failed attempts."""
-    if user.is_admin:
-        return
-    allowed = await check_permission(user, project.id, Permission.MANAGE_PROJECT, db)
-    if not allowed:
+    """Raise 403 if user cannot manage the project, or its person cannot (an agent). Logs failed attempts."""
+    if not user.is_admin and not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
         try:
             await _audit.log_member_change(
                 session=db,
@@ -77,6 +75,7 @@ async def _require_manage(
         except Exception:  # noqa: BLE001, S110
             pass
         raise PermissionDeniedError("You do not have permission to manage this project")
+    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
 
 
 async def _reachable(key: str, user: User, db: AsyncSession) -> Project:

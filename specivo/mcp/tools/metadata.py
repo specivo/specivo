@@ -13,7 +13,9 @@ from specivo.core.exceptions import (
 )
 from specivo.mcp.tools._common import _get_project, _log_tool, _require_permission
 from specivo.models.user import User
+from specivo.services import agent_write_guard
 from specivo.services.computed_metadata_service import load_project_settings, merge_computed
+from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -87,7 +89,8 @@ async def _create_metadata_schema(
     from specivo.services.metadata_schema_service import MetadataSchemaService
 
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
 
     payload = MetadataSchemaCreate(
         name=name,
@@ -141,7 +144,8 @@ async def _update_metadata_schema(
     from specivo.services.metadata_schema_service import MetadataSchemaService
 
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
 
     svc = MetadataSchemaService()
     existing = await svc.get_by_id(session, schema_id, project.id)
@@ -199,7 +203,8 @@ async def _delete_metadata_schema(
     from specivo.services.metadata_schema_service import MetadataSchemaService
 
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
 
     svc = MetadataSchemaService()
     existing = await svc.get_by_id(session, schema_id, project.id)

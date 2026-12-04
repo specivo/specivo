@@ -12,6 +12,7 @@ from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.schemas.sprint import BurndownOut, SprintCompleteRequest, SprintCreate, SprintOut, SprintUpdate
+from specivo.services import agent_write_guard
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.sprint_service import SprintService
@@ -38,12 +39,10 @@ async def _require_manage_sprints(
     user: User,
     db: AsyncSession,
 ) -> None:
-    """Raise 403 if user lacks manage_sprints on *project*."""
-    if user.is_admin:
-        return
-    allowed = await check_permission(user, project.id, Permission.MANAGE_SPRINTS, db)
-    if not allowed:
+    """Raise 403 if user lacks manage_sprints on *project*, or its person does (an agent)."""
+    if not user.is_admin and not await check_permission(user, project.id, Permission.MANAGE_SPRINTS, db):
         raise PermissionDeniedError("You do not have permission to manage sprints")
+    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_SPRINTS, project.id)
 
 
 async def _require_view_issues(

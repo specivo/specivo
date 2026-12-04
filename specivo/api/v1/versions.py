@@ -11,6 +11,7 @@ from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.version import RoadmapEntry, VersionCreate, VersionOut, VersionSort, VersionUpdate
+from specivo.services import agent_write_guard
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.version_service import VersionService
@@ -43,12 +44,10 @@ async def _require_manage_versions(
     user: User,
     db: AsyncSession,
 ) -> None:
-    """Raise 403 if user lacks manage_versions on *project*."""
-    if user.is_admin:
-        return
-    allowed = await check_permission(user, project.id, "manage_versions", db)
-    if not allowed:
+    """Raise 403 if user lacks manage_versions on *project*, or its person does (an agent)."""
+    if not user.is_admin and not await check_permission(user, project.id, Permission.MANAGE_VERSIONS, db):
         raise PermissionDeniedError("You do not have permission to manage versions")
+    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_VERSIONS, project.id)
 
 
 def _version_out(version, project_key: str) -> VersionOut:
