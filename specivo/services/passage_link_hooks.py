@@ -26,13 +26,17 @@ someone confirmed does.
   rest stay on the first part, their spans clamped to its text. A link of
   the issue-key rule (confirmed, rejected or not) goes to the part that
   still says its key, so a rejection follows the words.
-- **merge** (:meth:`PassageLinkHooks.on_merge`): the second passage's links
-  move to the first, spans shifted; a range from the first to the second
-  becomes the first passage alone; a range ending on the second ends on the
-  first. A link the first passage already has (same type and target) is
-  kept once: a link made on purpose or confirmed over a suggestion over a
-  rejected one, covering both (the union of the spans, no span when either
-  had none, the further end when either was a range).
+- **merge** (:meth:`PassageLinkHooks.on_merge`): every link keeps quoting
+  the words it quoted. The second passage's links move to the first, spans
+  shifted; a link to the whole of either passage becomes the span of that
+  passage's words in the merged text (no span when they are all of it); a
+  range from the first to the second becomes the first passage alone; a
+  range ending on the second ends on the first. Ranges and rule links stay
+  span-less (a range is whole passages; a rule link follows the text). A
+  link the first passage already has (same type and target) is kept once: a
+  link made on purpose or confirmed over a suggestion over a rejected one,
+  covering both (the union of their words, the further end when either was
+  a range).
 - **delete** (:meth:`PassageLinkHooks.has_links`): refused while the
   passage starts or ends a held link to a live target
   (``passage_link_guards.passage_has_live_links``); the links it still has
@@ -71,6 +75,7 @@ import logging
 import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 
 from sqlalchemy import Update, and_, case, exists, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -219,17 +224,33 @@ class PassageLinkHooks:
         await session.flush()
 
     async def on_merge(self, session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, shift: int) -> None:
-        first_number = (await _numbers(session, first_id))[first_id]
-        await self._fold_duplicates(session, first_id, second_id, shift)
+        refs = await conversations.passages_by_ids(session, (first_id, second_id))
+        layout = _MergeLayout.of(refs[first_id].text, refs[second_id].text, shift)
+        first_number = refs[first_id].number
         moves = update(PassageLink).execution_options(synchronize_session=False)
+        # A link to the whole first passage keeps to its words. Before the fold and the moves, so a link they
+        # leave on the merged passage without a span (it quotes all of it) is not taken for one.
+        if layout.first is not None:
+            await session.execute(
+                moves.where(PassageLink.passage_id == first_id, _whole_passage()).values(
+                    span_start=layout.first[0], span_end=layout.first[1]
+                )
+            )
+        await self._fold_duplicates(session, first_id, second_id, layout)
+        onto_first = {"passage_id": first_id, "passage_number": first_number}
         await session.execute(
-            moves.where(PassageLink.passage_id == second_id).values(
-                passage_id=first_id,
-                passage_number=first_number,
+            moves.where(PassageLink.passage_id == second_id, PassageLink.span_end.is_not(None)).values(
+                **onto_first,
                 span_start=func.greatest(PassageLink.span_start + shift, 0),
                 span_end=PassageLink.span_end + shift,
             )
         )
+        second_words = {} if layout.second is None else {"span_start": layout.second[0], "span_end": layout.second[1]}
+        await session.execute(
+            moves.where(PassageLink.passage_id == second_id, _whole_passage()).values(**onto_first, **second_words)
+        )
+        # The rest of the second's links (ranges, rule links) move as they are.
+        await session.execute(moves.where(PassageLink.passage_id == second_id).values(**onto_first))
         # A range of the two passages is the merged passage alone; one ending on the second ends on the first.
         await session.execute(
             moves.where(PassageLink.passage_id == first_id, PassageLink.end_passage_id == second_id).values(
@@ -243,7 +264,7 @@ class PassageLinkHooks:
         )
 
     async def _fold_duplicates(
-        self, session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, shift: int
+        self, session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, layout: _MergeLayout
     ) -> None:
         """Before the move: of two links with the same type and target, keep one (see the module docstring)."""
         rows = list(
@@ -262,7 +283,7 @@ class PassageLinkHooks:
             if first is None:
                 continue
             keep, drop = (second, first) if _rank(second) > _rank(first) else (first, second)
-            span = _union([_shifted(first, 0), _shifted(second, shift)])
+            span = layout.union(layout.words(first, on_second=False), layout.words(second, on_second=True))
             end = await _further_end(session, first.end_passage_id, second.end_passage_id)
             await session.delete(drop)
             await session.flush()
@@ -378,18 +399,60 @@ def _key(link: PassageLink) -> tuple[str, int | None, int | None]:
     return (link.link_type, link.target_issue_id, link.target_wiki_page_id)
 
 
-def _shifted(link: PassageLink, shift: int) -> tuple[int, int] | None:
-    if link.span_start is None or link.span_end is None:
-        return None
-    return (max(link.span_start + shift, 0), link.span_end + shift)
+def _whole_passage() -> ColumnElement[bool]:
+    """Links to a whole passage that take a span on a merge: no span, no range, not a rule link."""
+    return and_(PassageLink.span_end.is_(None), PassageLink.end_passage_id.is_(None), not_(_is_rule()))
 
 
-def _union(spans: list[tuple[int, int] | None]) -> tuple[int | None, int | None]:
-    """The smallest span covering all *spans*; no span (the whole passage) when any is None."""
-    if any(span is None for span in spans):
-        return (None, None)
-    present = [span for span in spans if span is not None]
-    return (min(s for s, _e in present), max(e for _s, e in present))
+Span = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class _MergeLayout:
+    """Where each passage's words are in the merged text (``join_texts``), in code points.
+
+    ``first`` and ``second`` are None when that passage's words are the whole
+    merged text (or it has none): a link to it then stays span-less.
+    """
+
+    shift: int
+    length: int
+    first: Span | None
+    second: Span | None
+
+    @classmethod
+    def of(cls, first_text: str, second_text: str, shift: int) -> _MergeLayout:
+        length = shift + len(second_text)
+        lead = len(second_text) - len(second_text.lstrip())
+        first: Span = (0, len(first_text.rstrip()))
+        second: Span = (shift + lead, length)
+        return cls(shift, length, cls._part(first, length), cls._part(second, length))
+
+    @staticmethod
+    def _part(span: Span, length: int) -> Span | None:
+        start, end = span
+        return None if end <= start or (start, end) == (0, length) else span
+
+    def words(self, link: PassageLink, *, on_second: bool) -> Span | None:
+        """The words *link* quotes as a span of the merged text; None for all of it."""
+        if link.span_start is not None and link.span_end is not None:
+            offset = self.shift if on_second else 0
+            return (max(link.span_start + offset, 0), link.span_end + offset)
+        if link.end_passage_id is not None or _is_rule_link(link):
+            return None
+        return self.second if on_second else self.first
+
+    def union(self, *spans: Span | None) -> tuple[int | None, int | None]:
+        """The smallest span covering all *spans*; no span when any is None or it covers the merged text."""
+        present = [span for span in spans if span is not None]
+        if len(present) < len(spans):
+            return (None, None)
+        covered = (min(s for s, _e in present), max(e for _s, e in present))
+        return (None, None) if self._part(covered, self.length) is None else covered
+
+
+def _is_rule_link(link: PassageLink) -> bool:
+    return link.origin == ORIGIN_RULE and link.origin_detail == RULE_ISSUE_KEY
 
 
 # ---------------------------------------------------------------------------
