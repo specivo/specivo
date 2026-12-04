@@ -6,8 +6,8 @@ wiki pages (create, edit, rename, move, protect, delete, restore), recurring
 patterns (create, update, delete, skip, override, split), time entries (a new
 entry or timer, ``TimeEntryService.require_can_log``; an edit or a deletion,
 ``TimeEntryService.update`` and ``delete``), AI usage entries (an edit, an
-exclusion, an inclusion or a deletion, ``AiUsageService.update``,
-``set_excluded`` and ``delete``, :func:`ai_usage_edit`; a move, :func:`ai_usage_move`) and the writes around an issue
+exclusion, an inclusion, a deletion, a move and new usage:
+:mod:`specivo.services.ai_usage_write_guard`) and the writes around an issue
 (comment edits and thread resolution, ``CommentService``; reactions,
 ``ReactionService``; watching, ``WatcherService``; files,
 ``attachment_rights``; tags, ``TagService.require_write``; development
@@ -71,7 +71,6 @@ from specivo.services.permission_service import Permission
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from specivo.models.ai_usage_entry import AiUsageEntry
     from specivo.models.attachment import Attachment
     from specivo.models.issue import Issue
     from specivo.models.journal import Journal
@@ -500,111 +499,6 @@ async def _person_reads_time_entry(session: AsyncSession, person_id: int | None,
         return False
     try:
         await TimeEntryService().get_visible(session, entry_id, person)
-    except NotFoundError:
-        return False
-    return True
-
-
-async def ai_usage_edit(session: AsyncSession, actor: User, entry: AiUsageEntry) -> None:
-    """An edit, an exclusion, an inclusion or a deletion of AI usage *entry*: the person must be able to make it.
-
-    The person's own entries and the agent's own need the person's right to
-    report usage (``log_ai_usage``, or ``manage_ai_usage``), anybody else's
-    (the person's other agents' included) ``manage_ai_usage``; an
-    administrator person passes. The person must see the entry's issue, and
-    read the entry as the REST route lets them (``AiUsageService.get_visible``),
-    except the agent's own entries, which the person reads through the issue
-    only (an ``own`` AI usage visibility never shows another account's
-    entries). Any entry in the agent's name counts as its own, also one
-    logged while it worked for somebody else. An unassigned entry (no
-    project) is the person's own or the agent's, or else needs an
-    administrator person, as for the actor (``AiUsageService.can_edit``).
-
-    Deliberately stricter than ``can_edit`` for the person's own entries,
-    which a person may change without any permission and whatever the issue:
-    an agent needs the person's ``log_ai_usage`` there and the issue seen.
-    """
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or not principal.acts_for_someone_else:
-        return
-    agents_own = entry.user_id == actor.id
-    owns = agents_own or entry.user_id == principal.on_behalf_of_id
-    if entry.project_id is None:
-        await _unassigned_ai_usage_edit(session, actor, entry, agents_own=agents_own, owns=owns)
-        return
-    permission = Permission.MANAGE_AI_USAGE
-    if owns and await acting_principal.person_refusal(session, actor, permission, entry.project_id) is not None:
-        permission = Permission.LOG_AI_USAGE
-    await require_in_project(session, actor, permission, entry.project_id, issue_ids=[entry.issue_id])
-    if not agents_own and not await _person_reads_ai_usage(session, principal.on_behalf_of_id, entry.id):
-        await acting_principal.refuse(
-            session, actor, principal, permission, entry.project_id, acting_principal.CODE_NOT_PERMITTED
-        )
-
-
-async def ai_usage_move(
-    session: AsyncSession, actor: User, entry: AiUsageEntry, project_id: int | None, issue_id: int | None
-) -> None:
-    """A move of AI usage *entry* to *project_id* and *issue_id*: the person must be able to log it there.
-
-    Called after :func:`ai_usage_edit` (which checked the entry where it is)
-    and after the actor's own move check. Within the same project the person
-    must see the new issue. To another project, as for logging there
-    (``AiUsageService.require_can_log``) with the person's own entries and the
-    agent's counting as the person's: ``log_ai_usage``, or
-    ``log_ai_usage_for_others`` for anybody else's, and the new issue seen.
-    Making somebody else's entry unassigned needs an administrator person.
-    """
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or not principal.acts_for_someone_else:
-        return
-    owns = entry.user_id in (actor.id, principal.on_behalf_of_id)
-    if project_id is not None and project_id == entry.project_id:
-        await require_person_rule(session, actor, Permission.VIEW_ISSUES, project_id, _anyone, issue_ids=[issue_id])
-    elif project_id is not None:
-        permission = Permission.LOG_AI_USAGE if owns else Permission.LOG_AI_USAGE_FOR_OTHERS
-        await require_in_project(session, actor, permission, project_id, issue_ids=[issue_id])
-    elif not owns:
-        from specivo.services.api_key_scope import is_global_admin
-
-        async def admin(person: User) -> bool:
-            return is_global_admin(person)
-
-        await require_person_rule(session, actor, Permission.LOG_AI_USAGE_FOR_OTHERS, None, admin)
-
-
-async def _anyone(_person: User) -> bool:
-    """A :data:`PersonRule` every active person passes (only the issues of the write are checked)."""
-    return True
-
-
-async def _unassigned_ai_usage_edit(
-    session: AsyncSession, actor: User, entry: AiUsageEntry, *, agents_own: bool, owns: bool
-) -> None:
-    """:func:`ai_usage_edit` for an entry without a project: anybody else's needs an administrator person."""
-    from specivo.services.api_key_scope import is_global_admin
-
-    async def rule(person: User) -> bool:
-        if agents_own:
-            return True
-        if not owns and not is_global_admin(person):
-            return False
-        return await _person_reads_ai_usage(session, person.id, entry.id)
-
-    permission = Permission.LOG_AI_USAGE if owns else Permission.MANAGE_AI_USAGE
-    await require_person_rule(session, actor, permission, None, rule)
-
-
-async def _person_reads_ai_usage(session: AsyncSession, person_id: int | None, entry_id: int) -> bool:
-    """Whether the person *person_id* may open AI usage entry *entry_id* (``AiUsageService.get_visible``)."""
-    from specivo.models.user import User as UserModel
-    from specivo.services.ai_usage_service import AiUsageService
-
-    person = await session.get(UserModel, person_id) if person_id is not None else None
-    if person is None:  # pragma: no cover - the permission check refused a missing person already
-        return False
-    try:
-        await AiUsageService().get_visible(session, entry_id, person)
     except NotFoundError:
         return False
     return True

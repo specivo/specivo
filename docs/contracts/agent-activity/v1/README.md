@@ -254,7 +254,7 @@ A batch whose envelope is valid always gets **HTTP 200**, even if every record w
 | `usage_not_found` | No usage entry with `usage_key` reported by this account for the target user | Yes, after pushing the usage record |
 | `key_conflict` | Another account reported the anchor entry, or this activity key, for this user | No |
 | `duplicate_key` | The batch already holds this key for this user | No |
-| `forbidden` | The account may not log this usage there; for `on_behalf_of`, any refusal (see above) | No |
+| `forbidden` | The account may not log this usage there (nor, for an agent working for a person, may that person, who must also see the anchor's issue); for `on_behalf_of`, any refusal (see above) | No |
 | `not_found` | The anchor entry's project cannot be reached | No |
 | `target_not_member`, `target_invalid` | The person is not an active member of the anchor's project, or not an active account | No |
 | `internal_error` | The server could not store the record (also when two pushes of the same key race) | Yes, later |

@@ -493,7 +493,11 @@ async def require(
 
 
 async def person_refusal(
-    session: AsyncSession, actor: User, permission: Permission | str, project_id: int
+    session: AsyncSession,
+    actor: User,
+    permission: Permission | str,
+    project_id: int,
+    items: Iterable[Item] = (),
 ) -> str | None:
     """The code :func:`require` would refuse *actor*'s person with (``check_actor=False``), or None; audits nothing.
 
@@ -506,7 +510,7 @@ async def person_refusal(
     principal = principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return None
-    return await _refusal_code(session, None, principal, permission, project_id, [], fresh=True)
+    return await _refusal_code(session, None, principal, permission, project_id, list(items), fresh=True)
 
 
 async def _refusal_code(
@@ -556,12 +560,17 @@ async def refuse(
     code: str,
 ) -> NoReturn:
     """Audit the refusal (:func:`audit_refusal`) and raise :class:`OnBehalfOfError` with *code*."""
+    await audit_refusal(session, actor, principal, permission, project_id, code)
+    raise refusal_error(code)
+
+
+def refusal_error(code: str) -> OnBehalfOfError:
+    """The :class:`OnBehalfOfError` of a refusal with *code*, unaudited (:func:`refuse` audits it first)."""
     from specivo.core.i18n import gettext as _
 
-    await audit_refusal(session, actor, principal, permission, project_id, code)
     if code == CODE_INACTIVE:
-        raise OnBehalfOfError(code, _("The person this agent works for is not active."))
-    raise OnBehalfOfError(code, _("The person this agent works for may not make this change."))
+        return OnBehalfOfError(code, _("The person this agent works for is not active."))
+    return OnBehalfOfError(code, _("The person this agent works for may not make this change."))
 
 
 async def audit_refusal(
