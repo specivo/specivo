@@ -14,7 +14,9 @@ bound by that person (:func:`guard`: ``acting_principal.require`` for the
 project and the issues the write names, then the person must open the series
 before and after the write); a series the person may not open is 404 for
 the agent, and a write it tried is audited (``on_behalf_of_refused``,
-:func:`get_for_reader` with ``audit_as``), as for meetings.
+:func:`get_for_reader` with ``audit_as``), as for meetings. Every write to
+an existing series checks the writer's (and the person's) sight again under
+the series' row lock (:func:`recheck_under_lock`), with the same 404.
 """
 
 from __future__ import annotations
@@ -103,6 +105,21 @@ async def lock_series(session: AsyncSession, series: MeetingSeries) -> None:
         await session.refresh(series, with_for_update={"key_share": True})
     except InvalidRequestError as exc:
         raise series_not_found() from exc
+
+
+async def recheck_under_lock(session: AsyncSession, actor: User, permission: Permission, series: MeetingSeries) -> None:
+    """Lock the series and check again that the actor (and an agent's person) may still open it.
+
+    The series' twin of ``meeting_access.recheck_under_lock``: every write
+    that acts on an existing series calls it right after :func:`guard`, so a
+    restriction or participant change committed since the route found the
+    series refuses the write with the route's own answer (404 "Meeting series
+    not found"), audited as that 404 is when only an agent's person lost it.
+    """
+    await lock_series(session, series)
+    if not await is_visible(session, series, actor):
+        await audit_hidden_write(session, actor, permission, series.project_id, series.id)
+        raise series_not_found()
 
 
 async def guard(

@@ -17,6 +17,13 @@ the same everywhere:
   ``on_behalf_of_not_permitted``, the actor, key and person, no meeting),
   throttled and written after the response, with the same queries before
   it as a 404 for a meeting that does not exist.
+- **Checked again under the row lock**: every write to an existing meeting
+  (its fields, participants, delete, links, transcript, speakers, media)
+  takes the meeting's row lock and checks there that the actor, and an
+  agent's person, may still open it (:func:`recheck_under_lock`; a
+  transcript import and a recording upload run the whole
+  ``transcript_access.recheck`` instead). Someone who lost the meeting while
+  the request waited gets the 404 above.
 - **Can open, lacks the write permission** (``manage_meetings``,
   ``delete_meetings``): 403.
 - **An agent acting for a person** (a service account whose key works for
@@ -74,16 +81,20 @@ async def lock_meeting(session: AsyncSession, meeting: Meeting) -> None:
 async def recheck_under_lock(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:
     """Lock the meeting and check again that the actor (and an agent's person) may still open it.
 
-    For writes that do not themselves change who may open the meeting (a
-    delete, a link): a participant change or restriction committed since the
-    first check refuses the write. The person's refusal is the guard's (403
-    ``on_behalf_of_not_permitted``, audited); the actor's own is 404.
+    Every write that acts on an existing meeting calls this right after the
+    "on behalf of" guard, before it reads or changes anything: a participant
+    change, restriction or delete committed since the route found the meeting
+    refuses the write. The refusal is the answer the route gives for a meeting
+    the caller may not open (404 "Meeting not found"), whoever lost the
+    meeting: a plain user, an agent by its own rights, or the person it acts
+    for; the last case is audited as that 404 is (:func:`audit_hidden_write`).
+    The meeting row holds the locked state afterwards.
     """
     from specivo.services.meeting_visibility import is_visible
 
     await lock_meeting(session, meeting)
-    await person_sees(session, actor, permission, meeting)
     if not await is_visible(session, meeting, actor):
+        await audit_hidden_write(session, actor, permission, meeting.project_id, meeting.number)
         raise meeting_not_found()
 
 

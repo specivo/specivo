@@ -54,7 +54,6 @@ from specivo.services.external_participant_service import ExternalParticipantSer
 from specivo.services.meeting_access import (
     audit_hidden_write,
     guard,
-    lock_meeting,
     meeting_not_found,
     person_sees,
     recheck_under_lock,
@@ -387,9 +386,12 @@ class MeetingService:
         return meeting
 
     async def update(self, session: AsyncSession, meeting: Meeting, data: MeetingUpdate, actor: User) -> Meeting:
-        """Apply the fields *data* sets; 409 for a stale ``lock_version``, 422 for an end before the start."""
+        """Apply the fields *data* sets; 409 for a stale ``lock_version``, 422 for an end before the start.
+
+        Checked again under the row lock (``meeting_access.recheck_under_lock``).
+        """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        await lock_meeting(session, meeting)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
         if data.lock_version != meeting.lock_version:
             raise ConflictError(_("The meeting was changed by someone else; reload it and try again"))
         sent = await self._requested(session, meeting, data, actor)
@@ -416,10 +418,11 @@ class MeetingService:
     ) -> Meeting:
         """Make *entries* the meeting's participants under the row lock; the people added are notified.
 
-        A change moves the meeting's ``lock_version``.
+        A change moves the meeting's ``lock_version``. Checked again under the
+        row lock (``meeting_access.recheck_under_lock``), like every meeting write.
         """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        await lock_meeting(session, meeting)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
         current = await meeting_participants.keys_of_meeting(session, meeting.id)
         wanted = await meeting_participants.resolve(session, meeting.project_id, entries, actor, current)
         readers_before = await reader_ids(session, meeting)
