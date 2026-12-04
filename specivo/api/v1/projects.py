@@ -35,6 +35,7 @@ from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
 from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
+from specivo.services.key_self_grant import refuse_key_granting_self
 from specivo.services.link_suggestion_service import similarity_threshold
 from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
@@ -419,6 +420,17 @@ async def _principal_label(db: AsyncSession, principal: Principal) -> str:
         return ""
 
 
+async def _refuse_key_granting_self(db: AsyncSession, request: Request, caller: User, principal: Principal) -> None:
+    """A key may not give its own account roles here, directly or through a group (``key_self_grant``)."""
+    await refuse_key_granting_self(
+        db,
+        api_key_id=getattr(request.state, "api_key_id", None),
+        caller_id=caller.id,
+        user_id=principal.user_id,
+        group_id=principal.group_id,
+    )
+
+
 @router.get("/{key}/members/", response_model=list[MemberOut])
 async def list_members(
     key: str,
@@ -479,6 +491,7 @@ async def add_member(
     await _require_manage(project, current_user, db, request)
 
     principal = Principal.of(user_id=data.user_id, group_id=data.group_id)
+    await _refuse_key_granting_self(db, request, current_user, principal)
     await _service.add_member(db, project, principal, data.role_ids)
 
     result = await _member_row(db, project, principal)
@@ -532,6 +545,7 @@ async def update_member_roles(
     principal = Principal.parse(principal_type, principal_id)
     project = await _reachable(key, current_user, db)
     await _require_manage(project, current_user, db, request)
+    await _refuse_key_granting_self(db, request, current_user, principal)
 
     await _service.update_member_roles(db, project, principal, data.role_ids)
 

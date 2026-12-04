@@ -34,6 +34,7 @@ from specivo.schemas.user_group import (
     UserGroupUserAdd,
     UserGroupUserOut,
 )
+from specivo.services.key_self_grant import refuse_key_granting_self
 from specivo.services.security_audit_service import GroupAction, SecurityAuditService
 from specivo.services.user_group_service import UNSET, UserGroupService
 
@@ -262,8 +263,13 @@ async def add_group_user(
 
     Adding a user who is already in the group is a no-op and still returns
     201 with the member's row; no audit event is written for the no-op,
-    because no access changed.
+    because no access changed. An API key cannot put its own account into a
+    group (403 ``api_key_not_allowed``): the group's project roles would then
+    be its own (``key_self_grant``).
     """
+    await refuse_key_granting_self(
+        db, api_key_id=getattr(request.state, "api_key_id", None), caller_id=admin.id, user_id=data.user_id
+    )
     added = await _service.add_user(db, group_id, data.user_id)
 
     user = (await db.execute(select(User).where(User.id == data.user_id))).scalar_one_or_none()
