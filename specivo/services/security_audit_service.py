@@ -129,6 +129,12 @@ class AuditEvent(StrEnum):
     # Transcript text was redacted: ``number``, ``passage_number``, ``revision_id`` (the ``redact`` row),
     # ``redaction_id``, ``whole`` / ``history_only`` and ``hidden_revisions`` (a count); never the text.
     MEETING_TRANSCRIPT_REDACTED = "meeting_transcript_redacted"
+    # A passage delete or a transcript replace removed held passage links whose target is dead (a wiki
+    # page in the trash, an item of a project whose module is off), which nobody could unlink: the
+    # meeting's ``number``, ``trigger`` (``delete`` or ``replace``), ``links`` (each link's ``id``, the
+    # target's ``kind``, ``target_id`` and ``project_id``) and ``on_behalf_of`` / ``autonomous``. Never
+    # in the passage revision: meeting readers see that, and it would tell them hidden targets exist.
+    MEETING_PASSAGE_LINKS_DROPPED = "meeting_passage_links_dropped"
     # A meeting's recording was uploaded (``replaced``), deleted by hand, or deleted by the
     # project's retention (``retention_days``, no user). ``number``, ``content_type``,
     # ``filesize`` and ``on_behalf_of`` / ``autonomous``; never the file name.
@@ -622,6 +628,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_VERIFIED,
             AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTED,
+            AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
             AuditEvent.MEETING_MEDIA_UPLOADED,
             AuditEvent.MEETING_MEDIA_DELETED,
             AuditEvent.MEETING_MEDIA_EXPIRED,

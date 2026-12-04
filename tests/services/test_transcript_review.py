@@ -573,10 +573,10 @@ class _RecordingLinks:
         assert stored == new_text
         self.calls.append(("edit", passage_id, old_text, new_text))
 
-    async def on_delete(self, session: AsyncSession, passage_ids: Sequence[Any]) -> None:
+    async def on_delete(self, session: AsyncSession, passage_ids: Sequence[Any], actor: User) -> None:
         self.calls.append(("delete", list(passage_ids)))
 
-    async def on_clear(self, session: AsyncSession, conversation_id: int) -> None:
+    async def on_clear(self, session: AsyncSession, conversation_id: int, actor: User) -> None:
         self.calls.append(("clear", conversation_id))
 
 
