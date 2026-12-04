@@ -95,7 +95,17 @@ class MeetingFilters:
     date_to: datetime | date | None = None
     status: str | None = None
     participant_id: int | None = None
+    series_id: int | None = None
     ascending: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Occurrence:
+    """What makes a new meeting the occurrence of a series: the series, the occurrence, its people (resolved)."""
+
+    series_id: int
+    occurrence_at: datetime
+    participants: tuple[meeting_participants.Wanted, ...]
 
 
 def to_utc(value: datetime, zone: str) -> datetime:
@@ -198,6 +208,8 @@ class MeetingService:
             stmt = stmt.where(Meeting.starts_at < end)
         if filters.status is not None:
             stmt = stmt.where(Meeting.status == filters.status)
+        if filters.series_id is not None:
+            stmt = stmt.where(Meeting.series_id == filters.series_id)
         if filters.participant_id is not None:
             if not await _may_list_user(session, reader, filters.participant_id):
                 return [], 0
@@ -280,15 +292,30 @@ class MeetingService:
     # Writing
     # ------------------------------------------------------------------
 
-    async def create(self, session: AsyncSession, project: Project, data: MeetingCreate, actor: User) -> Meeting:
-        """Create a meeting numbered next in *project*; the caller checked ``manage_meetings``."""
+    async def create(
+        self,
+        session: AsyncSession,
+        project: Project,
+        data: MeetingCreate,
+        actor: User,
+        *,
+        occurrence: Occurrence | None = None,
+    ) -> Meeting:
+        """Create a meeting numbered next in *project*; the caller checked ``manage_meetings``.
+
+        *occurrence* makes it the occurrence of a meeting series (``meeting_series_service``),
+        with the participants the series resolved instead of ``data.participants``.
+        """
         await guard(session, actor, Permission.MANAGE_MEETINGS, project.id)
         starts_at = to_utc(data.starts_at, data.timezone)
         ends_at = to_utc(data.ends_at, data.timezone) if data.ends_at is not None else None
         _check_times(starts_at, ends_at)
         await self._check_version(session, project, actor, data.fixed_version_id)
         await self._check_sprint(session, project, data.sprint_id)
-        wanted = await meeting_participants.resolve(session, project.id, data.participants, actor)
+        if occurrence is not None:
+            wanted = list(occurrence.participants)
+        else:
+            wanted = await meeting_participants.resolve(session, project.id, data.participants, actor)
         number = int(
             await session.scalar(
                 update(Project)
@@ -320,6 +347,8 @@ class MeetingService:
             media_url=data.media_url,
             media_offset_ms=data.media_offset_ms,
             author_id=actor.id,
+            series_id=occurrence.series_id if occurrence is not None else None,
+            occurrence_at=occurrence.occurrence_at if occurrence is not None else None,
         )
         session.add(meeting)
         await session.flush()

@@ -33,7 +33,9 @@ Refs are ``meeting:<PROJECT KEY>/<number>`` (:func:`parse_meeting_ref`,
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import and_, exists, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -90,6 +92,23 @@ def _participant_clause(user_id: int) -> ColumnElement[bool]:
     return exists(select(mine.id).where(mine.meeting_id == Meeting.id, mine.user_id == user_id))
 
 
+@dataclass(frozen=True, slots=True)
+class ReadShape:
+    """The columns rules 1 to 4 read on a table shaped like ``meetings`` (a meeting series is one too).
+
+    ``participant(user_id)`` is a predicate correlated to the table: true
+    where the user is one of the row's user participants.
+    """
+
+    project_id: Any
+    visibility: Any
+    author_id: Any
+    participant: Callable[[int], ColumnElement[bool]]
+
+
+MEETINGS = ReadShape(Meeting.project_id, Meeting.visibility, Meeting.author_id, _participant_clause)
+
+
 async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnElement[bool]:
     """A predicate over ``meetings`` selecting every meeting *user* may open; see the module docstring.
 
@@ -110,7 +129,12 @@ async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnEl
     and wiki pages, passage search, the context pack, graph edges through
     meetings, and the calendar, agenda and ICS feeds.
     """
-    clause = await _reader_clause(session, user)
+    return await visible_clause_for(session, user, MEETINGS)
+
+
+async def visible_clause_for(session: AsyncSession, user: User, shape: ReadShape) -> ColumnElement[bool]:
+    """Rules 1 to 5 over the table of *shape*: the one read rule, for meetings and meeting series alike."""
+    clause = await _reader_clause(session, user, shape)
     principal = acting_principal.principal_for(user.id)
     if principal is None or not principal.acts_for_someone_else:
         return clause
@@ -118,28 +142,37 @@ async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnEl
     person = await session.get(User, principal.on_behalf_of_id, populate_existing=True)
     if person is None or person.status != "active" or person.is_system_principal:
         return false()
-    return and_(clause, await _reader_clause(session, person))
+    return and_(clause, await _reader_clause(session, person, shape))
 
 
-async def _reader_clause(session: AsyncSession, user: User) -> ColumnElement[bool]:
+async def _reader_clause(session: AsyncSession, user: User, shape: ReadShape = MEETINGS) -> ColumnElement[bool]:
     """Rules 1 to 4 for *user* alone."""
     if user.is_admin:
         enabled = select(EnabledModule.project_id).where(EnabledModule.name == MODULE_MEETINGS)
-        clause: ColumnElement[bool] = Meeting.project_id.in_(enabled)
-        limit = scope_clause(Meeting.project_id)
+        clause: ColumnElement[bool] = shape.project_id.in_(enabled)
+        limit = scope_clause(shape.project_id)
         return clause if limit is None else and_(clause, limit)
     granted = await meeting_project_ids(session, user)
     if not granted:
         return false()
     return and_(
-        Meeting.project_id.in_(sorted(granted)),
+        shape.project_id.in_(sorted(granted)),
         or_(
-            Meeting.visibility != VISIBILITY_PARTICIPANTS,
-            # Never NULL for a meeting whose author was deleted, so ``~clause`` stays two-valued.
-            Meeting.author_id.is_not_distinct_from(user.id),
-            _participant_clause(user.id),
+            shape.visibility != VISIBILITY_PARTICIPANTS,
+            # Never NULL for a row whose author was deleted, so ``~clause`` stays two-valued.
+            shape.author_id.is_not_distinct_from(user.id),
+            shape.participant(user.id),
         ),
     )
+
+
+async def own_rights_clause(session: AsyncSession, user: User, shape: ReadShape) -> ColumnElement[bool]:
+    """Rules 1 to 4 for *user* alone over the table of *shape*, ignoring rule 5.
+
+    Not a read check: only for telling, after a 404, whether an agent was
+    stopped by the person it acts for.
+    """
+    return await _reader_clause(session, user, shape)
 
 
 async def opens_alone(session: AsyncSession, user: User, project_id: int, number: int) -> bool:
@@ -232,13 +265,17 @@ async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
 
 
 __all__ = [
+    "MEETINGS",
     "REF_SCHEME",
+    "ReadShape",
     "is_visible",
     "meeting_project_ids",
     "meeting_ref",
     "opens_alone",
+    "own_rights_clause",
     "parse_meeting_ref",
     "reader_ids",
+    "visible_clause_for",
     "visible_ids",
     "visible_meetings_clause",
 ]

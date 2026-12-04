@@ -15,7 +15,8 @@ here (:func:`register_ports`).
   and the parts of the allowed cross-schema statements
   (:mod:`~specivo.conversations.cross_schema_allowlist`).
 - **Hooks** core fills in: passage links follow edits, the link check of a
-  replace import, the series memory of speakers.
+  replace import, the series memory of speakers (read before matching,
+  written on every hand mapping).
 - **Policies** of the kinds register here.
 - **The orphan sweep** (:func:`sweep_orphans`).
 - **Partitions** of the passage tables per kind
@@ -105,7 +106,14 @@ from specivo.conversations.services.passage_reads import (
     texts_between,
 )
 from specivo.conversations.services.passage_revisions import RevisionReader
-from specivo.conversations.services.speaker_service import SpeakerService, names_of_speakers
+from specivo.conversations.services.speaker_service import (
+    MappingListener,
+    SeriesMemory,
+    SpeakerService,
+    names_of_speakers,
+    register_mapping_listener,
+    register_series_memory,
+)
 from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions
 from specivo.conversations.services.transcript_redaction import list_for_reader as redactions_for_reader
 from specivo.conversations.services.transcript_review import TranscriptReviewService
@@ -149,6 +157,7 @@ __all__ = [
     "ExpectedAccess",
     "Finding",
     "KindPartitions",
+    "MappingListener",
     "PassageFilters",
     "PassageLinkHooks",
     "PassageRef",
@@ -160,6 +169,7 @@ __all__ = [
     "ProjectFacts",
     "RevisionReader",
     "RosterClause",
+    "SeriesMemory",
     "SpeakerService",
     "TargetItem",
     "Targets",
@@ -197,9 +207,11 @@ __all__ = [
     "register_imported",
     "register_link_check",
     "register_link_hooks",
+    "register_mapping_listener",
     "register_policy",
     "register_ports",
     "register_reindex",
+    "register_series_memory",
     "remap_spans",
     "release_connection",
     "replace_members",

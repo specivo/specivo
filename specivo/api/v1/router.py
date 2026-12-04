@@ -48,6 +48,7 @@ from specivo.api.v1.link_suggestions import router as link_suggestions_router
 from specivo.api.v1.links import router as links_router
 from specivo.api.v1.markdown import router as markdown_router
 from specivo.api.v1.meeting_media import router as meeting_media_router
+from specivo.api.v1.meeting_series import router as meeting_series_router
 from specivo.api.v1.meetings import router as meetings_router
 from specivo.api.v1.metadata import router as metadata_router
 from specivo.api.v1.notifications import router as notifications_router
@@ -86,6 +87,7 @@ api_router.include_router(sprints_router)
 api_router.include_router(meetings_router)
 api_router.include_router(passage_links_router)
 api_router.include_router(meeting_media_router)
+api_router.include_router(meeting_series_router)
 api_router.include_router(external_participants_router)
 api_router.include_router(tags_router)
 api_router.include_router(attachments_router)

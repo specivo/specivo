@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import cast
+from typing import Protocol, cast
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -145,7 +145,16 @@ async def resolve(
     return list(wanted.values())
 
 
-def _key_of(row: MeetingParticipant) -> PersonKey:
+class PersonRow(Protocol):
+    """A row naming one person (a meeting's or a series' participant), with a role."""
+
+    user_id: int | None
+    external_participant_id: int | None
+    role: str
+
+
+def key_of(row: PersonRow) -> PersonKey:
+    """``("user", id)`` or ``("external", id)`` of *row*."""
     if row.user_id is not None:
         return ("user", row.user_id)
     return ("external", int(row.external_participant_id or 0))
@@ -162,9 +171,9 @@ def _new_row(meeting: Meeting, item: Wanted, actor: User) -> MeetingParticipant:
     )
 
 
-def _plan(
-    current: dict[PersonKey, MeetingParticipant], wanted: Sequence[Wanted]
-) -> tuple[list[MeetingParticipant], list[Wanted], list[tuple[MeetingParticipant, str]]]:
+def plan[R: PersonRow](
+    current: dict[PersonKey, R], wanted: Sequence[Wanted]
+) -> tuple[list[R], list[Wanted], list[tuple[R, str]]]:
     """The rows to delete, the people to add and the rows whose role changes."""
     keep = {w.key for w in wanted}
     gone = [row for key, row in current.items() if key not in keep]
@@ -176,7 +185,7 @@ def _plan(
 async def replace(session: AsyncSession, meeting: Meeting, wanted: Sequence[Wanted], actor: User) -> Replaced:
     """Make *wanted* the meeting's participants; see the module docstring."""
     rows = await session.execute(select(MeetingParticipant).where(MeetingParticipant.meeting_id == meeting.id))
-    gone, new, recast = _plan({_key_of(row): row for row in rows.scalars()}, wanted)
+    gone, new, recast = plan({key_of(row): row for row in rows.scalars()}, wanted)
     if gone:
         await session.execute(delete(MeetingParticipant).where(MeetingParticipant.id.in_([row.id for row in gone])))
     session.add_all(_new_row(meeting, item, actor) for item in new)

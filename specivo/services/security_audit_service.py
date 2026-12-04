@@ -115,6 +115,12 @@ class AuditEvent(StrEnum):
     MEETING_CREATED = "meeting_created"
     MEETING_UPDATED = "meeting_updated"
     MEETING_DELETED = "meeting_deleted"
+    # A meeting series was created, changed or deleted. Details hold the ``series_id``,
+    # ``visibility``, the names of the ``changed`` fields and, through a key, ``on_behalf_of`` or
+    # ``autonomous``; never its name, title or any text of it.
+    MEETING_SERIES_CREATED = "meeting_series_created"
+    MEETING_SERIES_UPDATED = "meeting_series_updated"
+    MEETING_SERIES_DELETED = "meeting_series_deleted"
     MEETING_TRANSCRIPT_IMPORTED = "meeting_transcript_imported"
     MEETING_SPEAKER_MAPPED = "meeting_speaker_mapped"
     # A transcript was marked verified, or stopped being so (``reason``: ``request`` or ``edited``).
@@ -608,6 +614,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_CREATED,
             AuditEvent.MEETING_UPDATED,
             AuditEvent.MEETING_DELETED,
+            AuditEvent.MEETING_SERIES_CREATED,
+            AuditEvent.MEETING_SERIES_UPDATED,
+            AuditEvent.MEETING_SERIES_DELETED,
             AuditEvent.MEETING_TRANSCRIPT_IMPORTED,
             AuditEvent.MEETING_SPEAKER_MAPPED,
             AuditEvent.MEETING_TRANSCRIPT_VERIFIED,
