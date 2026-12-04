@@ -49,7 +49,8 @@ async def test_answers_in_order_with_since(client: AsyncClient, world: World) ->
     assert [i["ref"] for i in items] == refs
     assert [i["visible"] for i in items] == [True, True, False, True, True, False]
     assert items[0]["url"] == "/issue/RFA-1/" and items[0]["changed"] is True and items[0]["current"] is None
-    assert items[4]["current"] == "RFA-1"
+    # Only another item ref is a correction; the same ref in another case is not.
+    assert items[4]["current"] is None and items[4]["url"] == "/issue/RFA-1/"
     assert items[5]["error"] == "unknown_type"
     assert {k: v for k, v in items[2].items() if k != "ref"} == {
         "visible": False,

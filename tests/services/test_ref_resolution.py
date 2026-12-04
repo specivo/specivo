@@ -406,7 +406,9 @@ async def test_a_batch_costs_the_same_statements_whatever_its_size(
             await resolve_refs(db_session, user, _batch(n))
         counts.append(len(statements))
     assert counts[0] == counts[1], counts
-    assert counts[0] <= 14, counts
+    # Keys, one per item type and anchor kind, and the permission reads behind them (memberships,
+    # roles, module switches): about twenty for a reader with access, whatever the batch.
+    assert counts[0] <= 22, counts
 
 
 @pytest.mark.parametrize(
