@@ -18,6 +18,10 @@ A refusal is 403 ``on_behalf_of_not_permitted``, the same whether the person
 lacks the permission or cannot see an item, audited (throttled) without
 naming the item, before the change is written (anything flushed earlier in
 the request is rolled back with the refusal).
+
+The workflow binds the person too (:func:`issue_workflow`): a status change
+or a field write the person's roles forbid is refused the same way, after
+the actor's own workflow check, without the person's allowed statuses.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.services import acting_principal
 from specivo.services.permission_service import Permission
 
@@ -35,6 +39,10 @@ if TYPE_CHECKING:
     from specivo.models.issue import Issue
     from specivo.models.user import User
     from specivo.models.wiki import WikiPage
+    from specivo.schemas.issue import IssueUpdate
+
+#: The codes of a workflow refusal (``WorkflowService``): for the person they become ``on_behalf_of_not_permitted``.
+_WORKFLOW_CODES = frozenset({"workflow_transition_denied", "workflow_field_required", "workflow_field_readonly"})
 
 
 async def require_in_project(
@@ -68,6 +76,49 @@ async def issue_update(session: AsyncSession, user: User, issue: Issue, new_pare
     await require_in_project(
         session, user, Permission.EDIT_ISSUES, issue.project_id, issue_ids=[issue.id, new_parent_id or None]
     )
+
+
+async def issue_workflow(
+    session: AsyncSession, actor: User, issue: Issue, data: IssueUpdate, target_status_id: int
+) -> None:
+    """Refuse an edit of *issue* the workflow of the person *actor* acts for forbids.
+
+    Runs the transition (when the status changes) and the field rules of
+    *target_status_id* with the person's roles; the administrator bypass
+    applies only when the person is an administrator. Called after the
+    actor's own workflow check, so an agent's own denial keeps its 422. A
+    denial for the person is 403 ``on_behalf_of_not_permitted``, audited like
+    the other refusals, and never carries the person's allowed statuses.
+    No query unless *actor* acts for somebody else.
+    """
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
+    from specivo.models.user import User as UserModel
+
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    if person is None or not await workflow_allows(session, person, issue, data, target_status_id):
+        await acting_principal.refuse(
+            session, actor, principal, Permission.EDIT_ISSUES, issue.project_id, acting_principal.CODE_NOT_PERMITTED
+        )
+
+
+async def workflow_allows(
+    session: AsyncSession, person: User, issue: Issue, data: IssueUpdate, target_status_id: int
+) -> bool:
+    """Whether *person*'s workflow allows *data* on *issue*, ending in *target_status_id*; audits nothing."""
+    from specivo.services.workflow_service import WorkflowService
+
+    workflow = WorkflowService()
+    try:
+        if target_status_id != issue.status_id:
+            await workflow.validate_transition(session, issue, target_status_id, person)
+        await workflow.validate_field_rules(session, issue, data, person, target_status_id)
+    except AppError as exc:
+        if exc.code not in _WORKFLOW_CODES:
+            raise
+        return False
+    return True
 
 
 async def issue_move(session: AsyncSession, user: User, issue: Issue, target_project_id: int) -> None:

@@ -546,6 +546,71 @@ class TestOnBehalfOf:
         assert [r.details["reason"] for r in refusals] == ["on_behalf_of_not_permitted"]
         assert "Manufacture" not in str(refusals[0].details)
 
+    async def test_a_date_rule_of_the_person_blocks_the_cascade(self, db_session, cast):
+        """Start dates are read-only for Alex's role in the status; the bot's own role has no rule."""
+        a, b, c = await chain(db_session, cast)
+        role_id = (
+            await db_session.execute(select(Role.id).where(Role.name == f"role-{cast.world.home.key}-sch_alex"))
+        ).scalar_one()
+        db_session.add(
+            WorkflowFieldRule(
+                tracker_id=cast.world.tracker_id,
+                role_id=role_id,
+                status_id=c.status_id,
+                field_name="start_date",
+                rule="readonly",
+            )
+        )
+        await db_session.commit()
+        key, agent_session_id = await _key(db_session, cast.bot)
+        bot_id = cast.bot.id
+        changes = [Change(a.id, due=dec(8))]
+        with through(cast.bot, key, agent_session_id):
+            plan = await _scheduling.plan(db_session, cast.bot, changes)
+            assert {m.reason for m in plan.blocked} == {"on_behalf_of_not_permitted"}
+            assert all(m.message is None for m in plan.blocked)
+            with pytest.raises(CascadeBlockedError):
+                await _scheduling.apply(db_session, cast.bot, changes, Mode.PUSH, plan.plan_token)
+        await db_session.rollback()
+        assert await reread(db_session, a, b, c) == [(dec(1), dec(5)), (dec(6), dec(10)), (dec(11), dec(12))]
+        refusals = (
+            (
+                await db_session.execute(
+                    select(SecurityAuditLog).where(
+                        SecurityAuditLog.event_type == "on_behalf_of_refused", SecurityAuditLog.user_id == bot_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [r.details["reason"] for r in refusals] == ["on_behalf_of_not_permitted"]
+
+    async def test_a_date_rule_of_the_person_does_not_bind_an_autonomous_agent(self, db_session, cast):
+        """The rule binds Alex only: the autonomous agent's cascade goes through."""
+        a, b, c = await chain(db_session, cast)
+        role_id = (
+            await db_session.execute(select(Role.id).where(Role.name == f"role-{cast.world.home.key}-sch_alex"))
+        ).scalar_one()
+        db_session.add(
+            WorkflowFieldRule(
+                tracker_id=cast.world.tracker_id,
+                role_id=role_id,
+                status_id=c.status_id,
+                field_name="start_date",
+                rule="readonly",
+            )
+        )
+        await db_session.commit()
+        key, agent_session_id = await _key(db_session, cast.loner)
+        changes = [Change(a.id, due=dec(8))]
+        with through(cast.loner, key, agent_session_id):
+            plan = await _scheduling.plan(db_session, cast.loner, changes)
+            assert plan.blocked == ()
+            await _scheduling.apply(db_session, cast.loner, changes, Mode.PUSH, plan.plan_token)
+        await db_session.commit()
+        assert await reread(db_session, b, c) == [(dec(9), dec(13)), (dec(16), dec(17))]
+
     async def test_a_private_issue_of_the_agent_that_alex_cannot_see_is_only_counted(self, db_session, cast):
         a = await dated(db_session, cast, "Design", dec(1), dec(5))
         secret = await dated(db_session, cast, "Quiet harbour plan", dec(6), dec(9), private=True)

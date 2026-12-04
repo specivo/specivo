@@ -1352,6 +1352,7 @@ class IssueService:
         # Field rules apply on every update, for the status the issue ends up in.
         target_status_id = data.status_id if data.status_id is not None else issue.status_id
         await self.workflow_service.validate_field_rules(session, issue, data, user, target_status_id)
+        await agent_write_guard.issue_workflow(session, user, issue, data, target_status_id)
         # Only a change is checked: an assignee sent back unchanged stays, even
         # one who has since become inactive or left the project.
         if data.assigned_to_id is not None and data.assigned_to_id != issue.assigned_to_id:
