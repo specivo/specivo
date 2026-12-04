@@ -17,8 +17,10 @@ the agent, and a write it tried is audited (``on_behalf_of_refused``,
 :func:`get_for_reader` with ``audit_as``), as for meetings. Every write to
 an existing series (its row, participants and topics, its delete and its
 occurrences) checks the writer's (and the person's) sight again under the
-series' row lock (:func:`recheck_under_lock`), with the same 404. The speaker
-memory is written under the meeting's lock instead (``meeting_series_memory``).
+series' row lock (:func:`recheck_under_lock`), with the same 404. A speaker
+mapping in a meeting of the series decides the series' speaker memory under
+that lock too, taken before the meeting's (:func:`lock_if_opens`, from
+``meeting_series_memory``): a mapper who lost the series writes nothing to it.
 """
 
 from __future__ import annotations
@@ -99,9 +101,9 @@ async def lock_series(session: AsyncSession, series: MeetingSeries) -> None:
     """Take the series' row lock (writes and materialising queue on it); a series deleted meanwhile is 404.
 
     ``FOR NO KEY UPDATE``: it does not block the foreign key checks of rows
-    that point at the series (a speaker mapping remembering a label while
-    holding its meeting's lock), so no lock cycle forms with them. A delete
-    takes the full lock itself.
+    that point at the series. Whoever holds a meeting of the series locked
+    takes this lock before the meeting's (``materialise``, a speaker
+    mapping), so no lock cycle forms. A delete takes the full lock itself.
     """
     try:
         await session.refresh(series, with_for_update={"key_share": True})
@@ -120,6 +122,20 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     """
     await lock_series(session, series)
     await _require_opens(session, actor, permission, series)
+
+
+async def lock_if_opens(session: AsyncSession, actor: User, series: MeetingSeries) -> bool:
+    """Lock the series; whether the actor (and an agent's person) may open it now (False when it was deleted).
+
+    For a write the series only follows from (a speaker mapping's memory):
+    a series the actor lost is skipped, not refused, and nothing is audited,
+    since the write the actor asked for goes on.
+    """
+    try:
+        await lock_series(session, series)
+    except NotFoundError:
+        return False
+    return await is_visible(session, series, actor)
 
 
 async def _require_opens(session: AsyncSession, actor: User, permission: Permission, series: MeetingSeries) -> None:
