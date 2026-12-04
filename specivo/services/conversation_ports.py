@@ -46,6 +46,7 @@ from specivo.services.api_key_scope import current_project_scope
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
     ExternalParticipantService,
+    key_share_locked,
     lock_guest_changes,
     visible_clause,
 )
@@ -209,9 +210,7 @@ class CorePeople:
             stmt = stmt.where(func.lower(ExternalParticipant.name).in_(sorted(names)))
         for viewer in viewers:
             stmt = stmt.where(await visible_clause(session, viewer))
-        rows = await session.execute(
-            stmt.order_by(ExternalParticipant.id).with_for_update(key_share=True, of=ExternalParticipant)
-        )
+        rows = await session.execute(key_share_locked(stmt.order_by(ExternalParticipant.id)))
         return [conversations.Candidate(("external", eid), name, None, bool(p)) for eid, name, p in rows.all()]
 
     async def externals_by_ids(

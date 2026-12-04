@@ -54,7 +54,6 @@ from specivo.services.external_participant_service import ExternalParticipantSer
 from specivo.services.meeting_access import (
     audit_hidden_write,
     guard,
-    lock_meeting,
     meeting_not_found,
     person_sees,
     recheck_under_lock,
@@ -387,9 +386,12 @@ class MeetingService:
         return meeting
 
     async def update(self, session: AsyncSession, meeting: Meeting, data: MeetingUpdate, actor: User) -> Meeting:
-        """Apply the fields *data* sets; 409 for a stale ``lock_version``, 422 for an end before the start."""
+        """Apply the fields *data* sets; 409 for a stale ``lock_version``, 422 for an end before the start.
+
+        Checked again under the row lock (``meeting_access.recheck_under_lock``).
+        """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        await lock_meeting(session, meeting)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
         if data.lock_version != meeting.lock_version:
             raise ConflictError(_("The meeting was changed by someone else; reload it and try again"))
         sent = await self._requested(session, meeting, data, actor)
@@ -416,10 +418,11 @@ class MeetingService:
     ) -> Meeting:
         """Make *entries* the meeting's participants under the row lock; the people added are notified.
 
-        A change moves the meeting's ``lock_version``.
+        A change moves the meeting's ``lock_version``. Checked again under the
+        row lock (``meeting_access.recheck_under_lock``), like every meeting write.
         """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        await lock_meeting(session, meeting)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
         current = await meeting_participants.keys_of_meeting(session, meeting.id)
         wanted = await meeting_participants.resolve(session, meeting.project_id, entries, actor, current)
         readers_before = await reader_ids(session, meeting)
@@ -429,6 +432,37 @@ class MeetingService:
         if meeting.visibility == VISIBILITY_PARTICIPANTS:
             await _externals.prune_orphans(session, meeting.project_id, result.removed_external_ids)
         await self._participants_changed(session, meeting, actor, readers_before, result.added_user_ids)
+        return meeting
+
+    async def update_with_participants(
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        data: MeetingUpdate | None,
+        entries: list[ParticipantIn] | None,
+        actor: User,
+    ) -> Meeting:
+        """Apply *data* and replace the participants with *entries* in one transaction (either may be None).
+
+        Each step checks again that the actor may still open the meeting, so
+        the order keeps them in it: the people first when *data* makes an open
+        meeting restricted (the actor may be adding themselves), the fields
+        first otherwise (the actor may be leaving a meeting that stays
+        restricted or is made open). With both, the row lock is taken first,
+        so ``data.lock_version`` is checked against the meeting both steps change.
+        """
+        if data is not None and entries is not None:
+            await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+            await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
+            if data.lock_version != meeting.lock_version:
+                raise ConflictError(_("The meeting was changed by someone else; reload it and try again"))
+            if data.visibility == VISIBILITY_PARTICIPANTS and meeting.visibility != VISIBILITY_PARTICIPANTS:
+                meeting = await self.replace_participants(session, meeting, entries, actor)
+                data, entries = data.model_copy(update={"lock_version": meeting.lock_version}), None
+        if data is not None:
+            meeting = await self.update(session, meeting, data, actor)
+        if entries is not None:
+            meeting = await self.replace_participants(session, meeting, entries, actor)
         return meeting
 
     async def add_participant(

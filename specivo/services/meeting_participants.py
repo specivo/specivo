@@ -31,7 +31,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, cast
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -109,10 +109,16 @@ async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set
 async def _logins_listable(
     session: AsyncSession, viewer: User, logins: list[str], known: Collection[int]
 ) -> dict[str, int]:
-    """Lower-cased login to id, for the real users among *logins* that *viewer* may list: active, or in *known*."""
-    active = User.status == "active"
+    """Lower-cased login to id, for the users among *logins* that *viewer* may list: usable, or in *known*.
+
+    The rule of the id path (:func:`_nameable_user_ids`): a new participant is
+    an active real user (:func:`usable_users`); a current one (in *known*) is
+    matched as a read names them (:func:`listable_by_viewers`), whatever their
+    status or kind of account, so a read sent back is accepted.
+    """
+    usable = and_(User.status == "active", real_users_clause())
     stmt = select(func.lower(User.login), User.id).where(
-        func.lower(User.login).in_(logins), or_(active, User.id.in_(known)) if known else active, real_users_clause()
+        func.lower(User.login).in_(logins), or_(usable, User.id.in_(known)) if known else usable
     )
     clause = await visible_users_clause(session, viewer)
     if clause is not None:
@@ -131,8 +137,8 @@ async def user_ids_by_login(
     """The ids of the users *logins* name (ignoring case), in order; 422 unless each is usable.
 
     Usable as for an id (:func:`usable_users`): an active real user whom the
-    actor, and an agent's person, may list; an inactive one too when *known*
-    (the current participants' user ids) holds them. One statement per
+    actor, and an agent's person, may list; any user they may list when
+    *known* (the current participants' user ids) holds them. One statement per
     viewer, the same whether a login does not exist or may not be named.
     """
     wanted = _normalised_logins(logins)
@@ -198,8 +204,10 @@ def _ids_of(kind: str, keys: Iterable[PersonKey]) -> set[int]:
 async def _nameable_user_ids(session: AsyncSession, actor: User, user_ids: set[int], known: set[int]) -> set[int]:
     """The ids among *user_ids* a request may name.
 
-    Usable by every viewer (:func:`usable_users`), or a current participant
-    (in *known*) every viewer may list: an inactive user a read names.
+    Usable by every viewer (:func:`usable_users`: active, real), or a current
+    participant (in *known*) every viewer may list (:func:`listable_by_viewers`,
+    the read's rule: an inactive user, say, whom a read names). The login path
+    applies the same rule (:func:`_logins_listable`).
     """
     allowed = set(user_ids)
     for viewer in await viewers(session, actor):

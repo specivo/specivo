@@ -382,11 +382,8 @@ async def _update_meeting(
         known = await meeting_participants.user_ids_of(session, meeting.id)
         entries = await _participant_entries(session, user, people, known)
         wanted = validated(ParticipantsReplace, {"participants": entries}).participants
-    if changes:
-        data = validated(MeetingUpdate, {"lock_version": before, **changes})
-        meeting = await _meetings.update(session, meeting, data, user)
-    if wanted is not None:
-        meeting = await _meetings.replace_participants(session, meeting, wanted, user)
+    data = validated(MeetingUpdate, {"lock_version": before, **changes}) if changes else None
+    meeting = await _meetings.update_with_participants(session, meeting, data, wanted, user)
     await session.refresh(meeting)
     changed = meeting.lock_version != before
     await _log_tool(

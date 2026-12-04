@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.meeting import Meeting, MeetingLink, MeetingParticipant
 from specivo.models.role import Role
-from specivo.services import meeting_access, meeting_link_service, meeting_service
+from specivo.services import meeting_access, meeting_link_service, meeting_service, meeting_visibility
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.version import VersionFactory
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, join
@@ -291,18 +291,18 @@ async def test_the_last_check_runs_under_the_meeting_lock(
     issue = await add_issue(db_session, world, "Follow-up")
     target = f"{world.project.key}-{issue.sequence_number}"
     calls: list[str] = []
-    real_lock, real_sees = meeting_access.lock_meeting, meeting_access.person_sees
+    real_lock, real_visible = meeting_access.lock_meeting, meeting_visibility.is_visible
 
     async def lock(*args: object, **kwargs: object) -> None:
         calls.append("lock")
         await real_lock(*args, **kwargs)  # type: ignore[arg-type]
 
-    async def sees(*args: object, **kwargs: object) -> None:
+    async def visible(*args: object, **kwargs: object) -> bool:
         calls.append("check")
-        await real_sees(*args, **kwargs)  # type: ignore[arg-type]
+        return await real_visible(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(meeting_access, "lock_meeting", lock)
-    monkeypatch.setattr(meeting_access, "person_sees", sees)
+    monkeypatch.setattr(meeting_visibility, "is_visible", visible)
     url = f"{world.base}{meeting['number']}/"
     if write == "delete":
         resp = await call(client, world, AGENT, "DELETE", url)

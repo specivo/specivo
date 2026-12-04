@@ -28,7 +28,10 @@ service does the rest:
 - **Deleting a series** keeps its meetings (``series_id`` becomes NULL); its
   participants, topics and speaker memory go.
 
-Writes run the "on behalf of" guard and are audited (``meeting_series_*``:
+Writes to an existing series (update, delete, materialise) run the "on behalf of" guard, then take the
+series' row lock and check again under it that the writer (and an agent's
+person) may still open the series (``meeting_series_access.recheck_under_lock``:
+404 as for a series they may not open). They are audited (``meeting_series_*``:
 ids, visibility and field names; never the name or title), with the principal
 (``on_behalf_of`` or ``autonomous``). Participants and topics carry the
 writer's provenance.
@@ -86,9 +89,9 @@ from specivo.schemas.meeting_series import (
 from specivo.services import meeting_participants, meeting_series_rule
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_access import lock_meeting, meeting_not_found
+from specivo.services.meeting_access import audit_hidden_write, lock_meeting, meeting_not_found
 from specivo.services.meeting_link_service import resolve_target
-from specivo.services.meeting_series_access import guard, lock_series, person_sees, visible_series_clause
+from specivo.services.meeting_series_access import guard, person_sees, recheck_under_lock, visible_series_clause
 from specivo.services.meeting_series_agenda import AgendaFor, issue_cards
 from specivo.services.meeting_service import MeetingService, Occurrence, principal_details
 from specivo.services.meeting_visibility import meeting_ref, visible_ids, visible_meetings_clause
@@ -381,7 +384,7 @@ class MeetingSeriesService:
     ) -> MeetingSeries:
         """Apply the fields *data* sets; 409 for a stale ``lock_version``, 422 for an incoherent rule."""
         await guard(session, actor, Permission.MANAGE_MEETINGS, project.id, series=series)
-        await lock_series(session, series)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, series)
         if data.lock_version != series.lock_version:
             raise _stale()
         sent = self._requested(series, data)
@@ -462,7 +465,7 @@ class MeetingSeriesService:
         External people only this restricted series named go with it (``ExternalParticipantService.prune_orphans``).
         """
         await guard(session, actor, Permission.DELETE_MEETINGS, series.project_id, series=series)
-        await lock_series(session, series)
+        await recheck_under_lock(session, actor, Permission.DELETE_MEETINGS, series)
         # Series, then its meetings (the order materialising takes), then the full row lock of the delete.
         await session.execute(
             select(Meeting.id).where(Meeting.series_id == series.id).order_by(Meeting.id).with_for_update()
@@ -491,13 +494,14 @@ class MeetingSeriesService:
         actor may not open is 404 (``meeting_not_found``).
         """
         await guard(session, actor, Permission.MANAGE_MEETINGS, project.id, series=series)
-        await lock_series(session, series)
+        await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, series)
         at = _utc(meeting_series_rule.anchor(occurrence_at, series.timezone))
         existing = await session.scalar(
             select(Meeting).where(Meeting.series_id == series.id, Meeting.occurrence_at == at)
         )
         if existing is not None:
             if not await visible_ids(session, actor, [existing.id]):
+                await audit_hidden_write(session, actor, Permission.MANAGE_MEETINGS, project.id, existing.number)
                 raise meeting_not_found()
             if cancel and existing.status != STATUS_CANCELLED:
                 await lock_meeting(session, existing)

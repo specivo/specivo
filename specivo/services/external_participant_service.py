@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 
-from sqlalchemy import ARRAY, Text, and_, delete, exists, func, literal, or_, select
+from sqlalchemy import ARRAY, Select, Text, and_, delete, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -88,6 +88,18 @@ async def lock_guest_changes(session: AsyncSession, project_id: int) -> None:
     """
     key = f"external_participants:{project_id}"
     await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+
+def key_share_locked[*Ts](stmt: Select[*Ts]) -> Select[*Ts]:
+    """*stmt* taking ``FOR KEY SHARE`` on the external people rows it reads, until the transaction ends.
+
+    The lock a request takes on the people it names: a prune (``FOR UPDATE``,
+    then ``DELETE``) and a rename or edit (:meth:`ExternalParticipantService.change`,
+    ``FOR UPDATE``) wait for this transaction, while other requests naming
+    the same people, and the key checks of the participant rows inserted, do
+    not. It is the lock those inserts take anyway, held from the check on.
+    """
+    return stmt.with_for_update(read=True, key_share=True, of=ExternalParticipant)
 
 
 def _name_taken(field: str = "name") -> AppError:
@@ -224,8 +236,9 @@ class ExternalParticipantService:
     ) -> dict[int, ExternalParticipant]:
         """The people of *ids* in the project that *reader* may see.
 
-        The rows are share-locked until the transaction ends, so a concurrent
-        :meth:`prune_orphans` waits for this transaction (and then sees the
+        The rows are key-share-locked until the transaction ends
+        (:func:`key_share_locked`), so a concurrent :meth:`prune_orphans`
+        waits for this transaction (and then sees the
         meeting it adds them to), or has deleted them already (then they are
         unknown here). Callers in a meeting write take
         :func:`lock_guest_changes` first, so this cannot deadlock with a prune.
@@ -233,13 +246,13 @@ class ExternalParticipantService:
         if not ids:
             return {}
         rows = await session.execute(
-            select(ExternalParticipant)
-            .where(
-                ExternalParticipant.project_id == project_id,
-                ExternalParticipant.id.in_(set(ids)),
-                await visible_clause(session, reader),
+            key_share_locked(
+                select(ExternalParticipant).where(
+                    ExternalParticipant.project_id == project_id,
+                    ExternalParticipant.id.in_(set(ids)),
+                    await visible_clause(session, reader),
+                )
             )
-            .with_for_update(key_share=True, of=ExternalParticipant)
         )
         return {row.id: row for row in rows.scalars()}
 
@@ -261,25 +274,25 @@ class ExternalParticipantService:
             stmt = stmt.where(await visible_clause(session, viewer))
         if other_than is not None:
             stmt = stmt.where(ExternalParticipant.id != other_than)
-        stmt = stmt.order_by(ExternalParticipant.id).limit(1).with_for_update(key_share=True, of=ExternalParticipant)
-        return await session.scalar(stmt)
+        return await session.scalar(key_share_locked(stmt.order_by(ExternalParticipant.id).limit(1)))
 
     async def _known_by_name(
         self, session: AsyncSession, project_id: int, name: str, known: Collection[int]
     ) -> ExternalParticipant | None:
-        """The oldest of *known* in the project called *name* (any case), row-locked as in :meth:`by_ids`."""
+        """The oldest of *known* in the project called *name* (any case), key-share-locked as in :meth:`by_ids`."""
         if not known:
             return None
         return await session.scalar(
-            select(ExternalParticipant)
-            .where(
-                ExternalParticipant.project_id == project_id,
-                ExternalParticipant.id.in_(set(known)),
-                func.lower(ExternalParticipant.name) == name.lower(),
+            key_share_locked(
+                select(ExternalParticipant)
+                .where(
+                    ExternalParticipant.project_id == project_id,
+                    ExternalParticipant.id.in_(set(known)),
+                    func.lower(ExternalParticipant.name) == name.lower(),
+                )
+                .order_by(ExternalParticipant.id)
+                .limit(1)
             )
-            .order_by(ExternalParticipant.id)
-            .limit(1)
-            .with_for_update(key_share=True, of=ExternalParticipant)
         )
 
     async def find_or_create(
@@ -343,7 +356,7 @@ class ExternalParticipantService:
         writes take it first), then the advisory locks of the current and the
         new name in key order (:func:`_lock_names`), and only then the row
         lock. Naming a person by name takes the name lock before it
-        share-locks the row, and a meeting write may hold several rows and
+        key-share-locks the row, and a meeting write may hold several rows and
         names; taking the row first could deadlock with either. The current
         name is read before the locks: if a rename commits in between, its
         lock is merely not needed, since every name lock taken after the row lock
@@ -412,7 +425,7 @@ class ExternalParticipantService:
         The project's guest lock (:func:`lock_guest_changes`) comes first,
         then the rows are locked, so two such changes at once cannot
         both see the other's meeting and both keep the person, and a request
-        naming the person waits (``by_ids`` share-locks it) or finds them gone.
+        naming the person waits (``by_ids`` key-share-locks it) or finds them gone.
         """
         if not ids:
             return 0

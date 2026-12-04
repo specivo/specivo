@@ -176,7 +176,7 @@ class People(Protocol):
     ) -> list[Candidate]:
         """The project's external participants every one of *viewers* sees, by id or by lower-cased name.
 
-        Share-locked against a prune, after :meth:`lock_external_changes`.
+        Key-share-locked (``FOR KEY SHARE``) against a prune, after :meth:`lock_external_changes`.
         """
         ...
 
