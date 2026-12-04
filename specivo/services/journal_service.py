@@ -27,7 +27,7 @@ from specivo.models.journal import (
 )
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
-from specivo.services import domain_events
+from specivo.services import agent_write_guard, domain_events
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission, check_permission
 
@@ -541,6 +541,7 @@ class JournalService:
         Returns the created ``Journal``.
         """
         check_markdown_length(notes, "notes")
+        await agent_write_guard.comment_add(session, user, issue)
         if reply_to_id is not None:
             result = await session.execute(select(Journal).where(Journal.id == reply_to_id))
             parent_journal = result.scalar_one_or_none()

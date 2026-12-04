@@ -29,7 +29,7 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
-from specivo.services import domain_events
+from specivo.services import agent_write_guard, domain_events
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
@@ -101,6 +101,10 @@ class CreateChecks:
     - ``assignee``: ``issue_assignees.check_assignee`` (off: the import keeps
       the source's historical assignee, a user it imported who may have left
       since).
+
+    The "on behalf of" guard (``agent_write_guard``) has no switch: it acts
+    only for an agent working for a person, which the import never is (it
+    runs autonomous).
     """
 
     privacy_permission: bool = True
@@ -799,6 +803,7 @@ class IssueService:
         """
         if checks.text_length:
             check_markdown_length(data.description, "description")
+        await agent_write_guard.issue_create(session, author, project.id, data.parent_id)
 
         # Resolve optional fields to defaults before writing anything
         status_id = data.status_id
@@ -1286,6 +1291,7 @@ class IssueService:
         """
         check_markdown_length(data.description, "description")
         check_markdown_length(notes, "notes")
+        await agent_write_guard.issue_update(session, user, issue, data.parent_id)
         await self._check_update_allowed(session, issue, data, user)
 
         # Snapshot current values BEFORE applying changes
@@ -1469,6 +1475,7 @@ class IssueService:
                 message=_("Issue is already in this project."),
                 field="target_project_key",
             )
+        await agent_write_guard.issue_move(session, user, issue, target_project.id)
 
         # Guard hierarchy: refuse to orphan a subtree across projects.
         child_count = await session.scalar(select(func.count()).select_from(Issue).where(Issue.parent_id == issue.id))
@@ -1575,6 +1582,8 @@ class IssueService:
 
         ``actor`` is who deleted it, for the ``issue.deleted`` webhook event.
         """
+        if actor is not None:
+            await agent_write_guard.issue_delete(session, actor, issue)
         subtasks = await session.scalar(select(func.count()).select_from(Issue).where(Issue.parent_id == issue.id))
         if subtasks:
             raise ConflictError(

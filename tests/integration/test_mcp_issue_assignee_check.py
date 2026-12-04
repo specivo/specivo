@@ -105,7 +105,8 @@ async def test_create_assigns_a_member_and_a_service_account(db_session: AsyncSe
 async def test_an_agent_may_not_assign_someone_its_person_cannot_list(db_session: AsyncSession, world: World) -> None:
     w = world
     message = await _refused(db_session, w, "agent", specivo_create_issue, **_create(w, "agent", w.user("mate").id))
-    assert "cannot be assigned" in message
+    # The person cannot reach ``main`` at all: the "on behalf of" guard refuses before the assignee check.
+    assert "may not make this change" in message
     assert await issue_count(db_session, w.main) == 0
 
 
