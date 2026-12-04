@@ -267,8 +267,9 @@ Only an administrator signed in to Specivo can change who an agent works for. An
 with the code `api_key_not_allowed`, whoever the key belongs to, so an agent cannot clear its own
 **Works for**, or another agent's, to keep its administrator rights after its person loses theirs.
 For the same reason a key cannot grant rights to its own account: it cannot put its account into a
-group, or give its account a project membership or new roles there, directly or through a group
-it is in. Each refusal is recorded in the [audit log](../install/audit-log.md#what-is-recorded) as
+group, give its account a project membership or change the roles of one, directly or through a
+group it is in, or change the permissions or visibility of a role its account holds (the
+**Non member** role included). To give up roles, remove the membership instead. Each refusal is recorded in the [audit log](../install/audit-log.md#what-is-recorded) as
 an API request with status `403`.
 
 !!! tip "Match the role to the job"
@@ -312,8 +313,9 @@ signed in to Specivo, and a key gets `403` with the code `api_key_not_allowed`:
 - granting rights to the key's own account: adding it to a group
   (`POST /api/v1/admin/groups/{id}/users/`), or adding or changing a project membership held by
   the account or by a group it is in (`POST /api/v1/projects/{key}/members/`,
-  `PATCH /api/v1/projects/{key}/members/{type}/{id}/`). The same changes for other accounts, and
-  leaving a group or a project, still work with a key;
+  `PATCH /api/v1/projects/{key}/members/{type}/{id}/`), or changing the permissions or visibility
+  of a role the account holds (`PATCH /api/v1/admin/roles/{id}/`). The same changes for other
+  accounts and roles, renaming a role, and leaving a group or a project, still work with a key;
 - changing single sign-on: creating, editing or deleting identity providers and their group
   mappings, and saving the authentication settings (see
   [Single sign-on](../install/single-sign-on/index.md#offboarding-people)).
