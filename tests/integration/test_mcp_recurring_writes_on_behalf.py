@@ -7,7 +7,10 @@ every write and nothing is stored. ``for_alex`` (for a member) and ``loner``
 (autonomous) work as before. Taking a series over follows the same rule. An
 agent's update of someone else's pattern makes it the last writer, checked for
 its person at generation. A skip leaves a generated issue the agent itself
-cannot see (even when its person can) and removes one it can see.
+cannot see (even when its person can) and removes one it can see. A series
+an agent saved for one person is skipped after the agent is moved to another
+(``on_behalf_of_reassigned``, listed to managers) and resumes for the new
+person once the agent saves it again or takes it over.
 """
 
 from __future__ import annotations
@@ -165,7 +168,7 @@ async def test_take_over_makes_the_caller_the_author(db_session: AsyncSession, w
         SecurityAuditLog.user_id == w.user(who).id, SecurityAuditLog.event_type == "recurring_pattern_taken_over"
     )
     [row] = list(await db_session.scalars(stmt))
-    assert row.details == {"previous_author_id": w.user("alex").id}
+    assert row.details == {"previous_author_id": w.user("alex").id, "previous_author_person_id": None}
 
 
 async def test_an_agents_update_of_someone_elses_pattern_is_checked_for_its_person(
@@ -231,3 +234,55 @@ async def test_skip_removes_a_generated_issue_the_agent_can_see(db_session: Asyn
         occurrence_at=DTSTART.isoformat(),
     )
     assert issue.id not in [i.id for i in await issues_of(db_session, w.pattern_id)]
+
+
+# ---------------------------------------------------------------------------
+# The person a save records
+# ---------------------------------------------------------------------------
+
+
+async def _moved_series(db: AsyncSession, w: World) -> int:
+    """A series ``for_alex`` created over MCP for alex, then ``for_alex`` moved to sam and one run skipped."""
+    out = await _call(w, "for_alex", specivo_create_recurring_pattern, **_create_args(w, "Moved"))
+    pattern_id = int(out.split("(ID: ")[1].split(")")[0])
+    w.user("for_alex").works_for_id = w.user("sam").id
+    await db.commit()
+    stored = await stored_pattern(db, pattern_id)
+    assert stored is not None and stored.author_person_id == w.user("alex").id
+    created = await RecurringPatternService().materialize(db, stored, DTSTART + timedelta(hours=1))
+    await db.commit()
+    assert created == []
+    return pattern_id
+
+
+async def test_a_moved_agents_skips_are_listed_with_the_reason(db_session: AsyncSession, world: World) -> None:
+    from specivo.mcp.tools import _list_recurrence_occurrences
+
+    w = world
+    pattern_id = await _moved_series(db_session, w)
+
+    out = await _list_recurrence_occurrences(db_session, w.user("alex"), w.home.key, pattern_id)
+    _upcoming, skipped = out.split("Skipped occurrences")
+    assert f"  {DTSTART.isoformat()}  on_behalf_of_reassigned" in skipped
+    out = await _list_recurrence_occurrences(db_session, w.user("dana"), w.home.key, pattern_id)
+    assert "on_behalf_of_reassigned" not in out
+
+
+@pytest.mark.parametrize("how", ["update", "take_over"])
+async def test_a_moved_agent_saving_again_over_mcp_resumes_for_its_new_person(
+    db_session: AsyncSession, world: World, how: str
+) -> None:
+    w = world
+    pattern_id = await _moved_series(db_session, w)
+    args = {"project_key": w.home.key, "pattern_id": pattern_id}
+    if how == "update":
+        await _call(w, "for_alex", specivo_update_recurring_pattern, **args, name="Saved again")
+    else:
+        out = await _call(w, "for_alex", specivo_take_over_recurring_pattern, **args)
+        assert out.startswith("You are now the author"), out
+
+    stored = await stored_pattern(db_session, pattern_id)
+    assert stored is not None and stored.author_person_id == w.user("sam").id
+    created = await RecurringPatternService().materialize(db_session, stored, DTSTART + timedelta(hours=1))
+    await db_session.commit()
+    assert [(i.author_id, i.on_behalf_of_id) for i in created] == [(w.user("for_alex").id, w.user("sam").id)]

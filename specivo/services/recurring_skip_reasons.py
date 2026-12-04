@@ -4,7 +4,9 @@ A skip a person or agent saved has no ``reason``. One the generator recorded
 carries the refusal code: the pattern's author is not active
 (``author_inactive``) or lacks a permission (``author_not_permitted``, with
 ``add_issues`` or ``set_issues_private``), or the person a pattern's agent works for was refused
-(``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With
+(``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``), or that agent
+now works for another person than when it saved the pattern
+(``on_behalf_of_reassigned``, no permission). With
 ``on_behalf_of_not_permitted`` it names the permission the person lacks
 (``add_issues`` or ``set_issues_private``; NULL on rows older than that column
 whose cause is unknown). See :mod:`specivo.services.recurring_generation`.
@@ -24,7 +26,11 @@ from typing import TYPE_CHECKING
 
 from specivo.core.i18n import LazyString
 from specivo.core.i18n import gettext_lazy as _l
-from specivo.models.recurrence_exception import REASON_AUTHOR_INACTIVE, REASON_AUTHOR_NOT_PERMITTED
+from specivo.models.recurrence_exception import (
+    REASON_AUTHOR_INACTIVE,
+    REASON_AUTHOR_NOT_PERMITTED,
+    REASON_ON_BEHALF_OF_REASSIGNED,
+)
 from specivo.services.acting_principal import CODE_INACTIVE, CODE_NOT_PERMITTED
 from specivo.services.api_key_scope import admin_reaches
 from specivo.services.permission_service import Permission, check_permission
@@ -47,6 +53,9 @@ _LABELS: dict[tuple[str, str | None], LazyString] = {
     (CODE_NOT_PERMITTED, "add_issues"): _l("The person the agent works for may not add issues"),
     (CODE_NOT_PERMITTED, "set_issues_private"): _l("The person the agent works for may not make issues private"),
     (CODE_NOT_PERMITTED, None): _l("The person the agent works for lacks a permission"),
+    (REASON_ON_BEHALF_OF_REASSIGNED, None): _l(
+        "The agent now works for another person than the one it saved the pattern for"
+    ),
     (REASON_AUTHOR_INACTIVE, None): _l("The pattern's author is not active"),
     (REASON_AUTHOR_NOT_PERMITTED, "add_issues"): _l("The pattern's author may not add issues"),
     (REASON_AUTHOR_NOT_PERMITTED, "set_issues_private"): _l("The pattern's author may not make issues private"),

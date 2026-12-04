@@ -259,8 +259,9 @@ class SkippedOccurrenceOut(BaseModel):
     recorded holds the refusal code: the pattern's author is not active
     (``author_inactive``) or lacks a permission (``author_not_permitted``), or
     the person a pattern's agent (or the agent that saved it last) works for was refused
-    (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With a
-    ``*_not_permitted`` code, ``missing_permission`` names what was lacking
+    (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``), or that
+    agent now works for another person than when it saved the pattern
+    (``on_behalf_of_reassigned``). With a ``*_not_permitted`` code, ``missing_permission`` names what was lacking
     (``add_issues`` or ``set_issues_private``; None when unknown).
     A caller who may not manage recurring tasks sees ``generator`` and None instead.
     """

@@ -364,7 +364,9 @@ async def specivo_list_recurrence_occurrences(
     ``author_not_permitted, missing <permission>``), or for the person the
     pattern's agent, or the agent that saved it last, works for (``on_behalf_of_inactive``, or
     ``on_behalf_of_not_permitted, missing <permission>`` with ``add_issues``
-    or ``set_issues_private``; the bare code when the permission is unknown).
+    or ``set_issues_private``; the bare code when the permission is unknown),
+    or ``on_behalf_of_reassigned`` when that agent now works for another
+    person than the one it saved the pattern for.
     The refusal is shown only to a caller who may manage recurring tasks;
     others see ``generator`` for a skip the generator recorded.
     """

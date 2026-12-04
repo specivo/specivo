@@ -515,7 +515,7 @@ async def test_a_take_over_is_audited_with_the_previous_author(db_session: Async
     assert (row.resource_id, row.project_id, row.details) == (
         w.pattern_id,
         w.home.id,
-        {"previous_author_id": w.user("alex").id},
+        {"previous_author_id": w.user("alex").id, "previous_author_person_id": None},
     )
     # Taking over one's own pattern again writes nothing.
     pattern = await stored_pattern(db_session, w.pattern_id)

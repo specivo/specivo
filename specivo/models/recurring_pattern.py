@@ -59,6 +59,16 @@ class RecurringPattern(Base, TimestampMixin, LockVersionMixin):
             "last_written_by_id",
             postgresql_where=text("last_written_by_id IS NOT NULL"),
         ),
+        Index(
+            "ix_recurring_patterns_author_person_id",
+            "author_person_id",
+            postgresql_where=text("author_person_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_recurring_patterns_last_writer_person_id",
+            "last_writer_person_id",
+            postgresql_where=text("last_writer_person_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "freq IN ('daily','weekly','monthly','yearly')",
             name="ck_recurring_patterns_freq",
@@ -109,6 +119,20 @@ class RecurringPattern(Base, TimestampMixin, LockVersionMixin):
     # agent working for a person and not the author, generation also checks that
     # person before each run. SET NULL: a deleted writer drops the extra check.
     last_written_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    # The person the author, and the last writer, worked for when they saved the pattern: an agent's
+    # ``works_for_id`` at that save, NULL for a person or an autonomous agent. Generation acts for this
+    # person, and skips while the agent's current ``works_for_id`` differs (``on_behalf_of_reassigned``).
+    # SET NULL: a person can be deleted only once no agent works for them, so their series is skipped
+    # by then; after the delete it matches an agent that works for nobody (autonomous issues, no person).
+    author_person_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    last_writer_person_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )

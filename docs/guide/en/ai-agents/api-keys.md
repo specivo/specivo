@@ -204,8 +204,13 @@ too: the person sees it in the issue list, in search and on its page, and the ag
 editing, commenting on, tagging and resolving it. Whatever their role's visibility, the person also
 sees such an issue when it is private, as they see private issues they created. Nobody else sees
 more because of it. The person is recorded when the issue is created, so making the agent work for
-somebody else later changes nothing for the issues it already made; the occurrences its recurring
-patterns generate after that are recorded for the new person.
+somebody else later changes nothing for the issues it already made. A recurring pattern records the
+person too, when the agent saves it: its occurrences are always created for that person, never for
+the one the agent works for later. While the agent works for somebody else (or for nobody), the
+pattern's due occurrences are skipped with the reason `on_behalf_of_reassigned`, so the new person
+never gets issues written for the old one. The series resumes when the agent works for that person
+again, when the agent edits the pattern again (for its new person), or when someone takes the series
+over (see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent)).
 
 Workflow rules (which status changes are allowed, read-only and required fields) bind both as well:
 a status change or a field edit must be allowed by the agent's roles and by the person's. If the

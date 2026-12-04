@@ -21,9 +21,12 @@ A Celery task nobody started (:func:`autonomous`)      --           --          
 Code that set none of the above                        nothing is claimed: ``unknown``
 =====================================================  ===========  ==============  ==========
 
-A write as a stored service account with no API key (the recurring generator
-writing as a pattern's author) runs under :func:`as_account`: the account's
-own principal, for its ``works_for_id`` person or autonomous, with no key.
+A write as a stored service account with no API key runs under
+:func:`as_account`: the account's own principal, for its ``works_for_id``
+person or autonomous, with no key. Work saved for a person and done later
+(the recurring generator writing as a pattern's author) runs under
+:func:`as_saved_account`, for the person recorded at the save; the caller
+refuses the work while the account works for somebody else.
 
 A person is never assumed: a write counts as the person's own only when
 :func:`sign_in` marked that person for the request (``authenticate_request``
@@ -421,6 +424,15 @@ def autonomous() -> AbstractContextManager[ActingPrincipal | None]:
     return bound(ActingPrincipal(actor_id=None, autonomous=True))
 
 
+def account_person_id(user: User) -> int | None:
+    """The person *user* works for now: a service account's ``works_for_id``, None for a person.
+
+    What a stored snapshot of "the person this agent worked for" records
+    (a recurring pattern's ``author_person_id`` and ``last_writer_person_id``).
+    """
+    return user.works_for_id if user.is_service_account else None
+
+
 def account_principal(user: User) -> ActingPrincipal | None:
     """The principal of a write by *user* with no API key: a service account's own, else None.
 
@@ -428,13 +440,23 @@ def account_principal(user: User) -> ActingPrincipal | None:
     when it has none; a person gets None, so their writes keep their own
     rules. The value is read when called (a snapshot, like :func:`resolve`).
     """
+    return saved_principal(user, account_person_id(user))
+
+
+def saved_principal(user: User, person_id: int | None) -> ActingPrincipal | None:
+    """The principal of a write by service account *user* for *person_id*, recorded earlier; None for a person.
+
+    For work saved for a person and done later (a recurring pattern's
+    generation): the agent acts for the person it worked for at the save,
+    autonomously when that was nobody. The caller makes sure the agent still
+    works for that person before it writes anything.
+    """
     if not user.is_service_account:
         return None
-    return ActingPrincipal(actor_id=user.id, on_behalf_of_id=user.works_for_id, autonomous=user.works_for_id is None)
+    return ActingPrincipal(actor_id=user.id, on_behalf_of_id=person_id, autonomous=person_id is None)
 
 
-@contextmanager
-def as_account(user: User) -> Iterator[ActingPrincipal | None]:
+def as_account(user: User) -> AbstractContextManager[ActingPrincipal | None]:
     """Run a write by *user* outside a request under its principal (:func:`account_principal`).
 
     For code that writes as a stored user with no API key: the recurring
@@ -445,7 +467,17 @@ def as_account(user: User) -> Iterator[ActingPrincipal | None]:
     :func:`require_active_person` (refusing) or :func:`person_refusal` (not
     refusing). For a person the current principal is left as it is.
     """
-    principal = account_principal(user)
+    return _as_principal(account_principal(user))
+
+
+def as_saved_account(user: User, person_id: int | None) -> AbstractContextManager[ActingPrincipal | None]:
+    """:func:`as_account`, for the person *user* worked for when the work was saved (:func:`saved_principal`)."""
+    return _as_principal(saved_principal(user, person_id))
+
+
+@contextmanager
+def _as_principal(principal: ActingPrincipal | None) -> Iterator[ActingPrincipal | None]:
+    """Run a block under *principal*; with None, leave the current principal as it is."""
     if principal is None:
         yield None
         return
@@ -580,16 +612,20 @@ async def audit_refusal(
     permission: Permission | str | None,
     project_id: int | None,
     code: str,
+    *,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     """Audit a refusal on behalf of a person: ``on_behalf_of_refused``, throttled, never in the caller's transaction.
 
     The row names the actor, the project and the permission (None for a whole
     call refused), and in ``details`` the reason code, the person acted for
-    and the API key; the IP address, request id and user agent come from the
+    and the API key, plus *extra* (``works_for``, the agent's current person,
+    for ``on_behalf_of_reassigned``); the IP address, request id and user agent come from the
     bound audit context.
 
     An agent that keeps retrying would write a row per call, so the rows are
-    throttled per actor, API key, reason, project and permission: one a
+    throttled per actor, API key, reason, project, permission and *extra*
+    (so a second reassignment is never folded into the first): one a
     minute, the next one carrying how many were left out and their
     distinct addresses (``details["suppressed"]``, ``details["ips"]``;
     ``specivo.services.audit_throttle``), or, when the agent stops, a
@@ -611,10 +647,16 @@ async def audit_refusal(
     await audit_throttle.write(
         session,
         f"{AuditEvent.ON_BEHALF_OF_REFUSED}:{actor.id}:{principal.api_key_id or '-'}:{code}"
-        f":{project_id or '-'}:{permission or '-'}",
+        f":{project_id or '-'}:{permission or '-'}"
+        + "".join(f":{key}={value}" for key, value in sorted((extra or {}).items())),
         AuditEvent.ON_BEHALF_OF_REFUSED,
         user_id=actor.id,
         project_id=project_id,
         permission=None if permission is None else str(permission),
-        details={"reason": code, "on_behalf_of": principal.on_behalf_of_id, "api_key_id": principal.api_key_id},
+        details={
+            "reason": code,
+            "on_behalf_of": principal.on_behalf_of_id,
+            "api_key_id": principal.api_key_id,
+            **(extra or {}),
+        },
     )
