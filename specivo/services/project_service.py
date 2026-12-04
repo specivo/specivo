@@ -1016,7 +1016,7 @@ class ProjectService:
                     "avatar_color": (user.preferences or {}).get("avatar_color", ""),
                     "is_service_account": bool(user.is_service_account),
                     # An inactive member stays listed but cannot be made an assignee
-                    # (``IssueService.check_assignee``); pickers offer them only as
+                    # (``issue_assignees.check_assignee``); pickers offer them only as
                     # the current value.
                     "is_active": user.status == "active",
                     "_last_login_at": user.last_login_at,

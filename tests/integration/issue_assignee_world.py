@@ -10,6 +10,8 @@ Every person is a non-admin with the ``Dev`` role (view, add and edit issues):
 - ``idle``: member of ``main``, deactivated;
 - ``colleague``: member of ``side`` only: the creator may list them, but they are no member of ``main``;
 - ``stranger``: member of ``far`` only: the creator may not even list them;
+- ``grouped``: reaches ``main`` only through a user group with the Dev role:
+  not assignable there, as the pickers do not offer them either;
 - ``person``: member of ``side`` only, and ``agent``, a service account member
   of ``main`` working for ``person``, who cannot list the people of ``main``;
 - ``helper``: a service account member of ``main`` working for ``creator``.
@@ -28,6 +30,7 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.user import User
+from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.watcher import Watcher
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
@@ -109,6 +112,18 @@ async def build_world(db: AsyncSession, prefix: str, *, keys: bool = False) -> W
         for project_name in projects:
             await _join(db, user, w.projects[project_name], role)
         w.users[name] = user
+
+    grouped = UserFactory.build(login=f"{prefix.lower()}_grouped", status="active")
+    group = UserGroup(name=f"{prefix} Group")
+    db.add_all([grouped, group])
+    await db.flush()
+    db.add(UserGroupMember(group_id=group.id, user_id=grouped.id))
+    group_member = Member(group_id=group.id, project_id=w.main.id)
+    db.add(group_member)
+    await db.flush()
+    db.add(MemberRole(member_id=group_member.id, role_id=role.id))
+    await db.flush()
+    w.users["grouped"] = grouped
 
     accounts = {"bot": None, "agent": "person", "helper": "creator"}
     for name, works_for in accounts.items():

@@ -133,6 +133,10 @@ members. Select the members to rotate through; Specivo assigns each new occurren
 person in the list, cycling back to the beginning. Rotation overrides the default assignee when
 both are set.
 
+The default assignee and the people in the rotation must be active members of the project; anyone else
+is refused (default assignee) or left out (rotation) when you save. If someone has been deactivated or
+has left the project by the time an occurrence is created, that occurrence is created unassigned.
+
 ## Date macros
 
 The template **Subject** and **Description** support date macros that expand to each occurrence's

@@ -21,13 +21,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError
+from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.watcher import Watcher
 from specivo.schemas.issue import IssueCreate, IssueUpdate
+from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
 from specivo.services import acting_principal
 from specivo.services.acting_principal import ActingPrincipal
 from specivo.services.auth_service import _make_access_token
 from specivo.services.issue_service import IssueService
 from specivo.services.recurring_pattern_service import RecurringPatternService
+from specivo.services.watcher_service import WatcherService
 from tests.factories.recurring_pattern import RecurringPatternFactory
 from tests.integration.issue_assignee_world import (
     MISSING_USER_ID,
@@ -97,6 +100,7 @@ async def test_create_refuses_every_unassignable_user_with_one_answer(
         "listable non-member": w.user("colleague").id,
         "unlistable user": w.user("stranger").id,
         "inactive member": w.user("idle").id,
+        "member through a group only": w.user("grouped").id,
     }
     answers = {}
     for label, user_id in targets.items():
@@ -287,8 +291,8 @@ async def test_an_agent_may_not_change_the_assignee_to_someone_its_person_cannot
     assert (await stored(db_session, issue_id)).assigned_to_id is None
 
 
-async def test_the_service_refusal_does_not_depend_on_the_entry_point(db_session: AsyncSession, world: World) -> None:
-    """Any caller of the service (MCP, the passage tool, recurring tasks) gets the check."""
+async def test_the_service_itself_refuses_a_non_member(db_session: AsyncSession, world: World) -> None:
+    """The check is in ``IssueService.create``, not in a route: every caller of the service gets it."""
     w = world
     with pytest.raises(AppError) as exc:
         await IssueService().create(
@@ -333,3 +337,116 @@ async def test_a_series_keeps_running_unassigned_when_its_assignee_may_not_be_as
     for issue in created:
         row = await stored(db_session, issue.id)
         assert row.assigned_to_id == (w.user(assignee).id if kept else None)
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups: re-watching, bulk across projects, move, pattern saves
+# ---------------------------------------------------------------------------
+
+
+async def test_resending_the_unchanged_assignee_does_not_rewatch(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    issue_id = await _issue(db_session, w, "mate")
+    await WatcherService().unwatch(db_session, await stored(db_session, issue_id), w.user("mate"))
+    await db_session.commit()
+    resp = await _patch(client, w, db_session, issue_id, subject="Again", assigned_to_id=w.user("mate").id)
+    assert resp.status_code == 200, resp.text
+    assert w.user("mate").id not in await watcher_ids(db_session, issue_id)
+
+
+async def test_bulk_edit_across_projects_assigns_only_where_the_user_is_a_member(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    in_main = await _issue(db_session, w)
+    in_side = (
+        await IssueService().create(
+            db_session,
+            w.projects["side"],
+            IssueCreate(project_key=w.projects["side"].key, tracker_id=w.tracker.id, subject="Side"),
+            w.user("creator"),
+        )
+    ).id
+    await db_session.commit()
+    resp = await client.post(
+        "/api/v1/issues/bulk-update/",
+        json={"issue_ids": [in_main, in_side], "updates": {"assigned_to_id": w.user("mate").id}},
+        headers=_auth(w, "creator"),
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [item["id"] for item in body["succeeded"]] == [in_main]
+    assert [(item["id"], item["error"]["code"]) for item in body["failed"]] == [(in_side, REFUSED)]
+    assert (await stored(db_session, in_main)).assigned_to_id == w.user("mate").id
+    assert (await stored(db_session, in_side)).assigned_to_id is None
+
+
+@pytest.mark.parametrize(("assignee", "kept"), [("mate", False), ("creator", True)])
+async def test_a_move_keeps_the_assignee_only_where_they_may_be_assigned(
+    db_session: AsyncSession, world: World, assignee: str, kept: bool
+) -> None:
+    w = world
+    issue = await stored(db_session, await _issue(db_session, w, assignee))
+    await IssueService().move(db_session, issue, w.projects["side"], w.user("creator"))
+    await db_session.commit()
+    row = await stored(db_session, issue.id)
+    assert row.project_id == w.projects["side"].id
+    assert row.assigned_to_id == (w.user(assignee).id if kept else None)
+
+
+def _pattern(w: World, **fields: Any) -> RecurringPatternCreate:
+    return RecurringPatternCreate(
+        name="Weekly check",
+        template_tracker_id=w.tracker.id,
+        template_subject="Weekly check",
+        freq="weekly",
+        dtstart=datetime(2026, 1, 5, 9, 0, tzinfo=UTC),
+        timezone="Asia/Bangkok",
+        **fields,
+    )
+
+
+@pytest.mark.parametrize("target", ["stranger", "idle", "grouped"])
+async def test_a_pattern_refuses_a_default_assignee_who_may_not_be_assigned(
+    db_session: AsyncSession, world: World, target: str
+) -> None:
+    w = world
+    with pytest.raises(AppError) as exc:
+        await RecurringPatternService().create(
+            db_session, w.main, _pattern(w, template_assigned_to_id=w.user(target).id), w.user("creator")
+        )
+    assert exc.value.code == REFUSED and exc.value.field == "template_assigned_to_id"
+    await db_session.rollback()
+    assert await db_session.scalar(select(RecurringPattern.id).where(RecurringPattern.project_id == w.main.id)) is None
+
+
+async def test_a_pattern_keeps_only_assignable_people_in_its_rotation(db_session: AsyncSession, world: World) -> None:
+    w = world
+    roster = [w.user(n).id for n in ("idle", "mate", "grouped", "stranger", "bot", "mate")]
+    service = RecurringPatternService()
+    pattern = await service.create(
+        db_session, w.main, _pattern(w, assignee_rotation={"user_ids": roster}), w.user("creator")
+    )
+    await db_session.commit()
+    row = await db_session.scalar(
+        select(RecurringPattern).where(RecurringPattern.id == pattern.id).execution_options(populate_existing=True)
+    )
+    assert row is not None
+    assert row.assignee_rotation["user_ids"] == [w.user("mate").id, w.user("bot").id]
+
+    await service.update(
+        db_session,
+        row,
+        RecurringPatternUpdate(
+            lock_version=row.lock_version, assignee_rotation={"user_ids": [w.user("colleague").id, w.user("bot").id]}
+        ),
+        w.user("creator"),
+    )
+    await db_session.commit()
+    row = await db_session.scalar(
+        select(RecurringPattern).where(RecurringPattern.id == pattern.id).execution_options(populate_existing=True)
+    )
+    assert row is not None
+    assert row.assignee_rotation["user_ids"] == [w.user("bot").id]

@@ -250,7 +250,7 @@
         <div class="assignee-dropdown" :class="{ 'open': open }">
           <input type="text" class="assignee-search" placeholder="{{ _('Search members...') }}" x-model="search" @click.stop>
           <div class="assignee-list">
-            {% for m in members %}
+            {% for m in members if m.is_active is not false %}
             <div class="assignee-option"
                  x-show="matchesSearch('{{ m.login }}')"
                  hx-patch="{{ base }}/api/v1/issues/{{ issue.display_key }}/"

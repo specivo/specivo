@@ -33,7 +33,7 @@ from specivo.services import domain_events
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
-from specivo.services.issue_assignees import check_assignee
+from specivo.services.issue_assignees import assignable_or_none, check_assignee
 from specivo.services.issue_list_filters import NO_VALUE
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
@@ -1455,7 +1455,9 @@ class IssueService:
         never changes.
 
         Project-scoped fields that do not carry across projects are cleared:
-        fixed version, sprint, category and tag links. Project-derived
+        fixed version, sprint, category and tag links, and the assignee when
+        *user* may not assign issues of the target project to them
+        (``issue_assignees``). Project-derived
         (computed) metadata recomputes automatically because it is never stored.
 
         The issue must be standalone — cross-project moves of a hierarchy are
@@ -1508,6 +1510,7 @@ class IssueService:
         issue.fixed_version_id = None
         issue.sprint_id = None
         issue.category_id = None
+        issue.assigned_to_id = await assignable_or_none(session, target_project, issue.assigned_to_id, user)
 
         # Tags are project-scoped — drop the source project's tag links.
         await session.execute(delete(TagLink).where(TagLink.issue_id == issue.id))

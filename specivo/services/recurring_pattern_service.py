@@ -62,15 +62,13 @@ from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
-from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
-from specivo.models.user_group import UserGroupMember
 from specivo.schemas.issue import IssueCreate, IssueUpdate
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
-from specivo.services.issue_assignees import assignable_or_none
+from specivo.services.issue_assignees import assignable_ids, assignable_or_none, check_assignee
 from specivo.services.issue_service import CreateChecks, IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.markdown_budget import check_markdown_length
@@ -85,8 +83,9 @@ from specivo.services.recurring_occurrences import RecurringOccurrenceReader
 
 logger = logging.getLogger(__name__)
 
-#: A generated issue takes the privacy and metadata its pattern was saved with.
-_GENERATED_CHECKS = CreateChecks(privacy_permission=False, metadata=False)
+#: A generated issue takes the privacy and metadata its pattern was saved with;
+#: its assignee was already filtered by ``assignable_or_none`` (one check, not two).
+_GENERATED_CHECKS = CreateChecks(privacy_permission=False, metadata=False, assignee=False)
 
 # A short validation window used purely to surface incoherent recurrence rules
 # at create/update time (the engine raises ValueError on a bad spec).
@@ -123,7 +122,9 @@ class RecurringPatternService(RecurringOccurrenceReader):
         - ``template_metadata`` is validated against the project/tracker schemas.
         - The recurrence rule is validated for coherence (engine ValueError ->
           ValidationError).
-        - ``assignee_rotation.user_ids`` is filtered to actual project members.
+        - ``template_assigned_to_id`` must be someone the actor may assign the
+          project's issues to (``issue_assignees.check_assignee``, 422), and
+          ``assignee_rotation.user_ids`` is filtered to such people.
         - ``is_private`` None takes the template tracker's
           ``private_by_default``; overriding it needs ``set_issues_private``
           (``IssueService.resolve_is_private``). Generated issues then carry
@@ -155,7 +156,11 @@ class RecurringPatternService(RecurringOccurrenceReader):
             rrule_raw=data.rrule_raw,
         )
 
-        rotation = await self._filter_rotation(session, project.id, data.assignee_rotation)
+        if data.template_assigned_to_id is not None:
+            await check_assignee(
+                session, project, data.template_assigned_to_id, actor or author, field="template_assigned_to_id"
+            )
+        rotation = await self._filter_rotation(session, project, data.assignee_rotation, actor or author)
 
         pattern = RecurringPattern(
             project_id=project.id,
@@ -303,17 +308,31 @@ class RecurringPatternService(RecurringOccurrenceReader):
 
         await self._resolve_update_privacy(session, pattern, updates, actor)
 
-        # Filter the rotation roster to project members if it changed.
-        if "assignee_rotation" in updates:
-            updates["assignee_rotation"] = await self._filter_rotation(
-                session, pattern.project_id, updates["assignee_rotation"]
-            )
+        await self._check_updated_assignees(session, pattern, updates, actor)
 
         for field, value in updates.items():
             setattr(pattern, field, value)
         session.add(pattern)
         await session.flush()
         return pattern
+
+    async def _check_updated_assignees(
+        self, session: AsyncSession, pattern: RecurringPattern, updates: dict[str, Any], actor: User
+    ) -> None:
+        """A changed default assignee must be assignable (422); a changed rotation keeps only assignable people."""
+        assignee = updates.get("template_assigned_to_id")
+        changed = assignee is not None and assignee != pattern.template_assigned_to_id
+        if not changed and "assignee_rotation" not in updates:
+            return
+        project = await session.get(Project, pattern.project_id)
+        if project is None:
+            raise NotFoundError(_("Project not found"))
+        if changed and assignee is not None:
+            await check_assignee(session, project, assignee, actor, field="template_assigned_to_id")
+        if "assignee_rotation" in updates:
+            updates["assignee_rotation"] = await self._filter_rotation(
+                session, project, updates["assignee_rotation"], actor
+            )
 
     async def _resolve_update_privacy(
         self, session: AsyncSession, pattern: RecurringPattern, updates: dict[str, Any], actor: User
@@ -804,50 +823,26 @@ class RecurringPatternService(RecurringOccurrenceReader):
     async def _filter_rotation(
         self,
         session: AsyncSession,
-        project_id: int,
+        project: Project,
         rotation: dict | None,
+        actor: User,
     ) -> dict | None:
-        """Filter ``assignee_rotation.user_ids`` to actual project members.
+        """Filter ``assignee_rotation.user_ids`` to the people *actor* may assign the project's issues to.
 
         The DB-free rotation engine assumes ``user_ids`` is already vetted; the
-        service is responsible for dropping non-members. Order is preserved.
-        Returns the rotation dict with a filtered ``user_ids`` list, or the
-        original value when there is nothing to filter.
-
-        A user reached through a member user group is a project member and
-        stays in the rotation. This asks the membership question for a set of
-        users at once, so it expands the group rows here rather than using
-        ``member_principal_clause()``, which is scoped to a single user.
+        service drops everyone else (``issue_assignees.assignable_ids``: a
+        direct, active member the actor may list, so not a user who reaches
+        the project only through a group). Order is preserved, duplicates
+        dropped. Returns the rotation dict with a filtered ``user_ids`` list,
+        or the original value when there is nothing to filter.
         """
         if not rotation:
             return rotation
         user_ids = rotation.get("user_ids")
         if not user_ids:
             return rotation
-
-        candidates = list(user_ids)
-        direct = select(Member.user_id).where(
-            Member.project_id == project_id,
-            Member.user_id.in_(candidates),
-        )
-        via_group = (
-            select(UserGroupMember.user_id)
-            .join(Member, Member.group_id == UserGroupMember.group_id)
-            .where(
-                Member.project_id == project_id,
-                UserGroupMember.user_id.in_(candidates),
-            )
-        )
-        result = await session.execute(direct.union(via_group))
-        members = {row[0] for row in result.all()}
-        # Preserve the caller's ordering; drop non-members / duplicates.
-        seen: set[int] = set()
-        filtered: list[int] = []
-        for uid in user_ids:
-            if uid in members and uid not in seen:
-                filtered.append(uid)
-                seen.add(uid)
-        return {**rotation, "user_ids": filtered}
+        allowed = await assignable_ids(session, project, user_ids, actor)
+        return {**rotation, "user_ids": [uid for uid in dict.fromkeys(user_ids) if uid in allowed]}
 
     async def _issue_for_occurrence(
         self, session: AsyncSession, pattern_id: int, occurrence_at: datetime

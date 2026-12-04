@@ -33,9 +33,11 @@ async def viewers(session: AsyncSession, actor: User) -> list[User]:
     if principal is None or not principal.acts_for_someone_else:
         return [actor]
     person = await session.get(User, principal.on_behalf_of_id)
-    if person is None:
+    if person is None or person.status != "active":
         # Fail closed: never fall back to the account's own rights (403 ``on_behalf_of_inactive``).
+        # Keys of such agents are refused when they authenticate; this holds without that.
         await acting_principal.require_active_person(session, actor, principal)
+    if person is None:
         raise AssertionError("unreachable: a missing person is refused above")
     return [actor, person]
 

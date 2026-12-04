@@ -28,6 +28,7 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
+from specivo.services.issue_assignees import assignee_choices
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -175,7 +176,7 @@ async def recurring_create_form(
     if not await _can_manage(user, project, db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    members = await _project_svc.list_members(db, project)
+    members = assignee_choices(await _project_svc.list_members(db, project))
     lookups = await _lookups_context(db)
 
     templates = get_templates()
@@ -221,7 +222,10 @@ async def recurring_edit_form(
     if pattern.project_id != project.id:
         raise HTTPException(status_code=404, detail="Recurring pattern not found")
 
-    members = await _project_svc.list_members(db, project)
+    rotation = (pattern.assignee_rotation or {}).get("user_ids") or []
+    members = assignee_choices(
+        await _project_svc.list_members(db, project), [pattern.template_assigned_to_id, *rotation]
+    )
     lookups = await _lookups_context(db)
 
     templates = get_templates()
