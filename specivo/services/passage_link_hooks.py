@@ -34,12 +34,12 @@ detail is not made again from the text, so it is held like any other.
   a link to the whole of either passage becomes the span of that
   passage's words in the merged text (no span when they are all of it); a
   range from the first to the second becomes the first passage alone; a
-  range ending on the second ends on the first. Ranges and rule links stay
-  span-less (a range is whole passages; a rule link follows the text). A
-  link the first passage already has (same type and target) is kept once: a
-  link made on purpose or confirmed over a suggestion over a rejected one,
-  covering both (the union of their words, the further end when either was
-  a range).
+  range ending on the second ends on the first. Ranges and issue-key rule
+  links stay span-less (a range is whole passages; such a rule link follows
+  the text). A link the first passage already has (same type and target) is
+  kept once: a link made on purpose or confirmed over a suggestion over a
+  rejected one, covering both (the union of their words, the further end
+  when either was a range).
 - **delete** (:meth:`PassageLinkHooks.has_links`): refused while the
   passage starts or ends a held link to a live target
   (``passage_link_guards.passage_has_live_links``); the links it still has
@@ -441,7 +441,7 @@ def _key(link: PassageLink) -> tuple[str, int | None, int | None]:
 
 
 def _whole_passage() -> ColumnElement[bool]:
-    """Links to a whole passage that take a span on a merge: no span, no range, not a rule link."""
+    """Links to a whole passage that take a span on a merge: no span, no range, not an issue-key rule link."""
     return and_(PassageLink.span_end.is_(None), PassageLink.end_passage_id.is_(None), not_(_is_rule()))
 
 

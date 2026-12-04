@@ -66,7 +66,11 @@ async def passages(client: AsyncClient, world: World, number: int) -> dict[int, 
 
 
 async def rule_link_without_detail(db: AsyncSession, conversation_id: int, passage: int, issue_id: int) -> int:
-    """A link of origin ``rule`` with no ``origin_detail``, unconfirmed, inserted directly: no code path writes one."""
+    """A link of origin ``rule`` with no ``origin_detail``, unconfirmed, inserted directly.
+
+    No code path writes one (the issue-key rule always names itself), but
+    restored or hand-edited data, or a later rule, may hold such a row.
+    """
     passage_id = await db.scalar(
         select(Passage.id).where(Passage.conversation_id == conversation_id, Passage.number == passage)
     )
