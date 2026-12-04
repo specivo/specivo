@@ -127,7 +127,7 @@ async def project_for_meetings(
         await require_access(session, user, project)
     except NotFoundError:
         key = _one_line(project_key.strip())[:40]
-        raise NotFoundError(f"Project '{key}' not found, or you may not read its meetings") from None
+        raise NotFoundError(f"Project '{key}' not found") from None
     if permission is not Permission.VIEW_MEETINGS:
         await require_access(session, user, project, permission)
     return project
