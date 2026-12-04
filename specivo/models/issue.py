@@ -156,7 +156,7 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
     # The person an agent created the issue for, copied from the acting
     # principal when the issue is created (``IssueService.create``) and never
     # changed afterwards. Under the ``own`` issue visibility the issue counts as
-    # that person's own, like one they authored (``IssueService._visibility_clause``).
+    # that person's own, like one they authored (``IssueService._own_clause``).
     on_behalf_of_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,

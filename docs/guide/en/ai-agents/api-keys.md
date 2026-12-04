@@ -178,9 +178,11 @@ An issue the agent creates while it works for a person (through the REST API, ov
 its recurring patterns) is recorded as created for that person. Where the person's role shows them
 only their own issues (the ones they created or are assigned to), such an issue counts as theirs
 too: the person sees it in the issue list, in search and on its page, and the agent can keep
-editing, commenting on, tagging and resolving it. Nobody else sees more because of it. The person
-is recorded when the issue is created, so making the agent work for somebody else later changes
-nothing for the issues it already made.
+editing, commenting on, tagging and resolving it. Whatever their role's visibility, the person also
+sees such an issue when it is private, as they see private issues they created. Nobody else sees
+more because of it. The person is recorded when the issue is created, so making the agent work for
+somebody else later changes nothing for the issues it already made; the occurrences its recurring
+patterns generate after that are recorded for the new person.
 
 Workflow rules (which status changes are allowed, read-only and required fields) bind both as well:
 a status change or a field edit must be allowed by the agent's roles and by the person's. If the

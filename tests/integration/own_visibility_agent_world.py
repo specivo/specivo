@@ -3,13 +3,13 @@
 One private project with issue tracking, statuses ``Open`` and ``Done`` of one
 tracker. Roles, each allowed to move ``Open`` to ``Done``:
 
-- ``Own``: view, add and edit issues, comment; sees only the issues that are
+- ``Own``: view, add and edit issues, comment, make issues private; sees only the issues that are
   the holder's own (``issues_visibility="own"``);
 - ``Writer``: the same permissions, sees every issue (``"default"``).
 
 People: ``omar`` and ``nina`` (``Own``), ``alex`` (``Writer``). Service
-accounts, each ``Writer``: ``for_omar`` and ``for_nina`` work for that
-person, ``loner`` for nobody. Each account and each person has an API key.
+accounts, each ``Writer``: ``for_omar``, ``for_nina`` and ``for_alex`` work
+for that person, ``loner`` for nobody. Each account and each person has an API key.
 """
 
 from __future__ import annotations
@@ -34,10 +34,10 @@ from tests.factories.user import ServiceAccountFactory, UserFactory
 
 REFUSED = "on_behalf_of_not_permitted"
 
-_PERMISSIONS = ["view_issues", "add_issues", "edit_issues", "add_issue_notes"]
+_PERMISSIONS = ["view_issues", "add_issues", "edit_issues", "add_issue_notes", "set_issues_private"]
 _ROLES = {"Own": "own", "Writer": "default"}
 _PEOPLE = {"omar": "Own", "nina": "Own", "alex": "Writer"}
-_AGENTS: dict[str, str | None] = {"for_omar": "omar", "for_nina": "nina", "loner": None}
+_AGENTS: dict[str, str | None] = {"for_omar": "omar", "for_nina": "nina", "for_alex": "alex", "loner": None}
 
 
 @dataclass

@@ -18,8 +18,8 @@ no such entry and keep NULL; so do issues people created and issues of
 autonomous agents.
 
 Downgrade: drops the index and the column (its foreign key goes with it).
-The journals still record the person, so a second upgrade restores the same
-values.
+A second upgrade restores the values of the issues that have a creation
+journal; the others keep NULL.
 """
 
 from __future__ import annotations

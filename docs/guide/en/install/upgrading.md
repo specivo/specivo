@@ -220,6 +220,13 @@ attachment routes answer `404` for a recording, to administrators too. Take the 
 `nginx/default.conf`: it adds a location for these routes. Behind a proxy of your own, make sure it
 forwards the `Range` header for them and does not cache the answers.
 
+### Issues remember whom an agent created them for
+
+Migration `0119` adds `issues.on_behalf_of_id` and fills it from each issue's creation history
+(see [Use a dedicated service account](../ai-agents/api-keys.md#use-a-dedicated-service-account)).
+It runs on its own; you don't need to do anything. Issues an agent created without a description
+before this release have no such history entry and stay unmarked.
+
 ### Schema clean-up
 
 Migration `0108` brings the database in line with the models: two API key columns become `BIGINT`,

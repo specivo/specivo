@@ -198,11 +198,13 @@ async def test_another_own_person_does_not_see_it(client: AsyncClient, world: Wo
 
 
 async def test_the_person_does_not_see_issues_their_agent_did_not_create_for_them(
-    client: AsyncClient, world: World
+    client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """An issue the agent created while working for nobody stays hidden (``loner`` is the same kind of account)."""
+    """An issue ``for_omar`` created while it worked for nobody stays hidden from ``omar``."""
     w = world
-    key = (await _create(client, w, "loner"))["key"]
+    w.user("for_omar").works_for_id = None
+    await db_session.commit()
+    key = (await _create(client, w, "for_omar"))["key"]
     assert key not in await _listed_keys(client, w, "omar")
     resp = await _send(client, w, "omar", "GET", f"/issues/{key}/")
     assert resp.status_code == 404, resp.text
@@ -218,3 +220,19 @@ async def test_the_person_keeps_seeing_it_after_the_agent_works_for_somebody_els
     await db_session.commit()
     assert key in await _listed_keys(client, w, "omar")
     assert key not in await _listed_keys(client, w, "nina")
+
+
+async def test_a_private_issue_an_agent_created_is_seen_by_its_person_at_default_visibility(
+    client: AsyncClient, world: World
+) -> None:
+    """``alex`` sees every issue but private ones that are not his; one his agent created for him is his."""
+    w = world
+    key = (await _create(client, w, "for_alex", is_private=True))["key"]
+    resp = await _send(client, w, "alex", "GET", f"/issues/{key}/")
+    assert resp.status_code == 200, resp.text
+    assert key in await _listed_keys(client, w, "alex")
+    for other in ("omar", "nina"):
+        assert key not in await _listed_keys(client, w, other)
+
+    hidden = (await _create(client, w, "loner", is_private=True))["key"]
+    assert hidden not in await _listed_keys(client, w, "alex")

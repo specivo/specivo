@@ -160,3 +160,25 @@ def test_grant_staleness():
     assert not grant.is_stale(NOW + timedelta(seconds=300), 300)
     assert grant.is_stale(NOW + timedelta(seconds=301), 300)
     assert grant.expired().is_stale(NOW, 300)
+
+
+@pytest.mark.parametrize("kind", ["all", "own"])
+def test_the_person_an_agent_created_a_private_issue_for_receives_its_events(kind):
+    """The audience of an issue names the person it was created for, so they get its events like its author."""
+    from specivo.services.domain_events import IssueSnapshot, _audience
+
+    issue = SimpleNamespace(
+        project_id=PROJECT,
+        is_private=True,
+        author_id=OTHER,
+        assigned_to_id=None,
+        on_behalf_of_id=ME,
+        status_id=1,
+        sprint_id=None,
+        description=None,
+    )
+    before = IssueSnapshot.of(issue)  # type: ignore[arg-type]
+    audience = _audience(issue, before)  # type: ignore[arg-type]
+    assert ME in audience.user_ids and ME in (audience.was_user_ids or ())
+    assert audience_allows(_grant(kind, False), ME, audience) is True
+    assert audience_allows(_grant(kind, False), OTHER + 1, audience) is False
