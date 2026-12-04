@@ -35,7 +35,7 @@ administrator verified) acts under its own principal
 (``acting_principal.as_account``), as when it calls with its API key: an
 agent working for a person needs that person to be able to make the change
 too (``agent_write_guard``: ``edit_issues``, the person's workflow and
-``log_time``), and the history names the person. A refused command changes
+``log_time``), and the issue history names the person. A refused command changes
 nothing and reports ``refused:on_behalf_of_not_permitted``; while the person
 is missing or not active, every command of the commit is refused
 (``refused:on_behalf_of_inactive``). An autonomous service account (one that
@@ -74,7 +74,7 @@ from specivo.models.repository import PullRequest, RepositoryCommit, RepositoryI
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.repository import RepositorySettings
-from specivo.services import acting_principal
+from specivo.services import acting_principal, agent_write_guard
 
 logger = logging.getLogger(__name__)
 
@@ -278,31 +278,38 @@ async def run_commit_commands(
     :data:`FixState`; ``wait`` reports ``not_default_branch``); *log_time* is
     true only for a newly inserted link, so the time is logged once.
     """
-    wants_fix = ref.keyword == "fixes" and fix != "skip"
-    wants_time = ref.hours is not None and log_time
-    if not (wants_fix or wants_time):
+    planned = _planned_commands(ref, fix=fix, log_time=log_time)
+    if not planned:
         return []
     settings = integration_settings(integration)
     if not settings.commands_enabled:
         return [("commands", "commands_disabled")]
-    outcomes: list[tuple[str, str]] = []
+    if not settings.time_logging_enabled:
+        planned = [(c, "time_logging_disabled" if c == "time" else o) for c, o in planned]
     user = await _matched_user(session, commit)
-    skip = await _skip_reason(session, user, issue.project_id)
+    # Checked (and a refusal audited) only when a command will actually run.
+    skip = await _skip_reason(session, user, issue.project_id) if any(o is None for _, o in planned) else None
+    outcomes: list[tuple[str, str]] = []
     with _acting_as(user):
-        if wants_fix:
-            fixed = (
-                "not_default_branch"
-                if fix == "wait"
-                else skip or await _fix(session, settings, commit, issue, user, commit_label)
-            )
-            outcomes.append(("fixes", fixed))
-        if wants_time:
-            assert ref.hours is not None  # noqa: S101
-            if not settings.time_logging_enabled:
-                outcomes.append(("time", "time_logging_disabled"))
-            else:
-                outcomes.append(("time", skip or await _log_time(session, commit, issue, user, ref)))
+        for command, outcome in planned:
+            if outcome is None:
+                outcome = skip or (
+                    await _fix(session, settings, commit, issue, user, commit_label)
+                    if command == "fixes"
+                    else await _log_time(session, commit, issue, user, ref)
+                )
+            outcomes.append((command, outcome))
     return outcomes
+
+
+def _planned_commands(ref: Ref, *, fix: FixState, log_time: bool) -> list[tuple[str, str | None]]:
+    """The commands *ref* carries in this push, each with the outcome it already has (None: it runs)."""
+    planned: list[tuple[str, str | None]] = []
+    if ref.keyword == "fixes" and fix != "skip":
+        planned.append(("fixes", "not_default_branch" if fix == "wait" else None))
+    if ref.hours is not None and log_time:
+        planned.append(("time", None))
+    return planned
 
 
 async def _skip_reason(session: AsyncSession, user: User | None, project_id: int) -> str | None:
@@ -356,6 +363,11 @@ async def _fix(
         return "issue_not_visible"
     if not await check_permission(user, issue.project_id, Permission.EDIT_ISSUES, session):
         return "missing_permission:edit_issues"
+    # An agent's person is checked before the issue's state is reported, as the update path would.
+    try:
+        await agent_write_guard.issue_update(session, user, issue, None)
+    except acting_principal.OnBehalfOfError as exc:
+        return f"refused:{exc.code}"
     reason = await _status_checks(session, issue, settings.fixing_status_id)
     if reason is not None:
         return reason

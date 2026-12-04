@@ -531,8 +531,11 @@ address an administrator verified), its commands follow the same rules as its
   [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. A move
   that goes ahead is recorded in the issue history as made on that person's behalf.
 - While that person is deactivated, locked or otherwise not active, every command of the agent's
-  commits is refused with `refused:on_behalf_of_inactive`.
+  commits that would run is refused with `refused:on_behalf_of_inactive`.
 - An agent that **works for nobody** (autonomous) acts with its own roles only, like a person.
+
+Anyone who can push may use the agent's address too, so verify an agent's committer address only
+for repositories where everyone with push access is trusted (see the warning below).
 
 The default branch is the one the forge reports with each delivery (`main` until the first
 delivery arrives).

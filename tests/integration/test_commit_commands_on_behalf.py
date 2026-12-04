@@ -37,7 +37,7 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.models.time_entry import TimeEntry, TimeEntryActivity
+from specivo.models.time_entry import ActiveTimer, TimeEntry, TimeEntryActivity
 from specivo.models.user import User
 from specivo.models.workflow import WorkflowTransition
 from specivo.services.api_key_service import ApiKeyService
@@ -166,13 +166,16 @@ def queued(monkeypatch) -> list[int]:
     return calls
 
 
-async def _push(client, db: AsyncSession, w: World, author: str, message: str, queued: list[int]) -> str:
+async def _push(
+    client, db: AsyncSession, w: World, author: str, message: str, queued: list[int], *, branch: str = "main"
+) -> str:
     integration = await make_integration(
         db,
         w.project,
         settings={"commands_enabled": True, "time_logging_enabled": True, "fixing_status_id": w.fixed.id},
     )
-    body = json.dumps(push_payload(integration.provider, [commit(author, message, email=email(author))])).encode()
+    payload = push_payload(integration.provider, [commit(author, message, email=email(author))], branch=branch)
+    body = json.dumps(payload).encode()
     headers = signed_headers(integration.provider, body, delivery=str(uuid.uuid4()))
     resp = await client.post(hook_path(integration), content=body, headers=headers)
     assert resp.status_code == 202, resp.text
@@ -227,6 +230,22 @@ class TestFixes:
         assert f"OBO-1 fixes: {REFUSED}" in detail
         assert (await _stored(db_session, w)).status_id == w.new.id
 
+    async def test_a_private_issue_the_person_cannot_see_is_refused_before_its_state(
+        self, client, db_session, world, queued
+    ):
+        """The agent wrote the private issue and sees it; ``pat`` cannot, so the issue's state is not reported."""
+        w = world
+        issue = await _stored(db_session, w)
+        issue.is_private, issue.author_id, issue.status_id = True, w.user("for_pat").id, w.fixed.id
+        await db_session.commit()
+
+        detail = await _push(client, db_session, w, "for_pat", "Fixes OBO-1", queued)
+
+        assert f"OBO-1 fixes: {REFUSED}" in detail and "already" not in detail
+        assert all(j.user_id != w.user("for_pat").id for j in await _journals(db_session, w))
+        [row] = await _refusals(db_session, w.user("for_pat"))
+        assert row.permission == "edit_issues"
+
     async def test_an_agent_whose_person_may_moves_it_on_their_behalf(self, client, db_session, world, queued):
         w = world
         detail = await _push(client, db_session, w, "for_pat", "Fixes OBO-1", queued)
@@ -254,7 +273,8 @@ class TestFixes:
         detail = await _push(client, db_session, w, author, "Fixes OBO-1 @2h", queued)
 
         assert ("OBO-1 fixes: moved" in detail) is moves
-        assert "transition_not_allowed" in detail or moves
+        if not moves:
+            assert "OBO-1 fixes: transition_not_allowed" in detail
         assert (await _stored(db_session, w)).status_id == (w.fixed.id if moves else w.new.id)
         assert await _entries(db_session, w) == [(w.user(author).id, Decimal("2.00"))]
         mine = [j for j in await _journals(db_session, w) if j.user_id == w.user(author).id]
@@ -295,6 +315,54 @@ class TestTime:
         assert await _entries(db_session, w) == [(w.user("for_pat").id, Decimal("1.00"))]
 
 
+class TestTimers:
+    """Starting and stopping a timer through an agent's key checks its person too (``require_can_log``)."""
+
+    @staticmethod
+    def _headers(w: World, agent: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {w.keys[agent]}"}
+
+    @staticmethod
+    async def _timers(db: AsyncSession, user: User) -> list[ActiveTimer]:
+        return list(await db.scalars(select(ActiveTimer).where(ActiveTimer.user_id == user.id)))
+
+    async def test_an_agent_whose_person_may_not_log_time_starts_no_timer(self, client, db_session, world):
+        w = world
+        resp = await client.post(
+            "/api/v1/timer/start/",
+            json={"project_id": w.project.id, "issue_id": w.issue.id},
+            headers=self._headers(w, "for_vic"),
+        )
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+        assert await self._timers(db_session, w.user("for_vic")) == []
+
+    async def test_a_timer_is_discarded_when_the_person_loses_log_time(self, client, db_session, world):
+        w = world
+        headers = self._headers(w, "for_pat")
+        resp = await client.post(
+            "/api/v1/timer/start/", json={"project_id": w.project.id, "issue_id": w.issue.id}, headers=headers
+        )
+        assert resp.status_code == 201, resp.text
+        role = await db_session.scalar(select(Role).where(Role.name == "Obo Viewer"))
+        member_role = await db_session.scalar(select(MemberRole).join(Member).where(Member.user_id == w.user("pat").id))
+        assert role is not None and member_role is not None
+        member_role.role_id = role.id
+        await db_session.commit()
+        clear_role_cache(db_session)
+        activity = await db_session.scalar(select(TimeEntryActivity).where(TimeEntryActivity.name == "Obo Development"))
+        assert activity is not None
+
+        resp = await client.post("/api/v1/timer/stop/", json={"activity_id": activity.id}, headers=headers)
+
+        assert resp.status_code == 403, resp.text
+        assert "discarded" in resp.json()["errors"][0]["message"]
+        assert await self._timers(db_session, w.user("for_pat")) == []
+        assert await _entries(db_session, w) == []
+        [row] = await _refusals(db_session, w.user("for_pat"))
+        assert row.permission == "log_time" and row.details["on_behalf_of"] == w.user("pat").id
+
+
 class TestInactivePerson:
     async def test_every_command_of_the_commit_is_refused(self, client, db_session, world, queued):
         w = world
@@ -303,5 +371,15 @@ class TestInactivePerson:
         assert f"OBO-1 fixes: {INACTIVE}" in detail and f"OBO-1 time: {INACTIVE}" in detail
         assert (await _stored(db_session, w)).status_id == w.new.id
         assert await _entries(db_session, w) == []
+        assert all(j.user_id != w.user("for_gus").id for j in await _journals(db_session, w))
         rows = await _refusals(db_session, w.user("for_gus"))
         assert rows and {r.details["reason"] for r in rows} == {"on_behalf_of_inactive"}
+        assert all(r.project_id is None and r.permission is None for r in rows)
+
+    async def test_a_command_that_does_not_run_audits_nothing(self, client, db_session, world, queued):
+        """``Fixes`` on another branch waits for the default branch: no refusal is recorded for it yet."""
+        w = world
+        detail = await _push(client, db_session, w, "for_gus", "Fixes OBO-1", queued, branch="feat/login")
+
+        assert "OBO-1 fixes: not_default_branch" in detail
+        assert await _refusals(db_session, w.user("for_gus")) == []
