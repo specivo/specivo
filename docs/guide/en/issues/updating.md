@@ -22,6 +22,11 @@ Change the **Assignee** to hand the issue to someone else. The new assignee is r
 then on; add **watchers** if other people still need to follow along. Everyone who watches the issue gets a
 [notification](../notifications/index.md) about changes.
 
+An issue can be assigned only to an active member of its project, a service account (agent) that is a member
+included. Deactivated members are not offered; an issue already assigned to someone who has since been
+deactivated or left the project keeps its assignee until you change it. An agent can assign an issue only to
+someone the person it works for can see.
+
 ## Edit the subject and description
 
 Click into the **subject** or **description** to fix wording, add detail, or restructure. The

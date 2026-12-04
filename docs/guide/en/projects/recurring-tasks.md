@@ -110,7 +110,7 @@ The lower half of the form defines what each generated issue looks like.
 | **Tracker** | The issue type (Bug, Feature, Task, etc.) |
 | **Status** | The starting status; leave as "Tracker default" to use the tracker's configured default |
 | **Priority** | The starting priority |
-| **Default assignee** | Who the issue is assigned to when created |
+| **Default assignee** | Who the issue is assigned to when created. If that person has been deactivated or has left the project since, the issue is created unassigned |
 | **Description template** | The issue body — also supports date macros |
 
 ### Carry over and reset
