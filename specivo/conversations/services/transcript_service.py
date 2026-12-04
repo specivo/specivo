@@ -26,8 +26,8 @@ Import
     after the write.
 
     - ``replace`` removes the meeting's passages first. It is refused with
-      409 ``transcript_has_links`` while any passage carries a link, a
-      decision or an action item (the checks registered with
+      409 ``transcript_has_links`` while a passage carries a link, a
+      decision or an action item that blocks it (the checks registered with
       :func:`register_link_check`: passage links,
       :mod:`specivo.services.passage_link_hooks`), unless
       ``force`` is set, which the audit row records; the links go with the
