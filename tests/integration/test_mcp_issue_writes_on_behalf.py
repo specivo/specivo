@@ -127,6 +127,7 @@ async def test_wiki_writes_are_refused_for_a_person_outside_the_project(db_sessi
         db_session, w, "for_priya", specivo_create_wiki, project_key=w.home.key, title="Agent page", text="Hello"
     )
     await _refused(
+        db_session,
         w,
         "for_priya",
         specivo_edit_wiki,
