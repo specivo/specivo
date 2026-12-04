@@ -326,6 +326,7 @@ def account_holds_admin_clause() -> ColumnElement[bool]:
     an administrator unless it works for a person who is not an active
     administrator. Only a service account can have ``works_for_id`` (check
     ``ck_users_works_for_agent``), so a person keeps their flag as it is.
+    It correlates to the unaliased ``users`` entity of the enclosing query.
     """
     from specivo.models.user import User as UserModel
 

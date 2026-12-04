@@ -207,7 +207,8 @@ async def visible_ids(session: AsyncSession, user: User, ids: Iterable[int]) -> 
 async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
     """Every active user who may open *meeting* now, regardless of any API key limit or acting principal.
 
-    The audience of the meeting's live events: active administrators, plus the
+    The audience of the meeting's live events: active administrators (the
+    rule for stored accounts, ``acting_principal.account_holds_admin_clause``), plus the
     active members whose roles (held directly or through a group) grant
     ``view_meetings``, narrowed to its user participants and its author when
     it is visible to participants only. Nobody when the module is off.
@@ -227,7 +228,10 @@ async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
     if enabled is None:
         return set()
     active = and_(User.status == "active", User.is_anonymous.is_(False))
-    admins = set((await session.execute(select(User.id).where(User.is_admin.is_(True), active))).scalars())
+    # Administrators by the rule for stored accounts: an administrator agent whose person is not
+    # an active administrator is judged by its own roles.
+    holds_admin = acting_principal.account_holds_admin_clause()
+    admins = set((await session.execute(select(User.id).where(holds_admin, active))).scalars())
     direct = (
         select(Member.user_id.label("user_id"), Role.permissions)
         .join(MemberRole, MemberRole.member_id == Member.id)

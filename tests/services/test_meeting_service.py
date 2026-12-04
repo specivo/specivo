@@ -85,6 +85,25 @@ async def test_visibility_rule(
     assert (user.id in await reader_ids(db_session, open_meeting)) is project_visible
 
 
+async def test_readers_hold_back_an_admin_agent_of_a_non_admin_person(db_session: AsyncSession, world: World) -> None:
+    from tests.factories.user import ServiceAccountFactory
+
+    restricted = await _create(db_session, world, "participants", "participant")
+    agents = {
+        name: ServiceAccountFactory.build(
+            login=f"mts_{name}", status="active", is_admin=True, works_for_id=world.user(person).id
+        )
+        for name, person in (("held", "outsider"), ("kept", "admin"))
+    }
+    db_session.add_all(agents.values())
+    await db_session.commit()
+
+    readers = await reader_ids(db_session, restricted)
+
+    assert agents["held"].id not in readers
+    assert agents["kept"].id in readers
+
+
 async def test_a_participant_who_leaves_the_project_keeps_the_row_but_loses_sight(
     db_session: AsyncSession, world: World
 ) -> None:

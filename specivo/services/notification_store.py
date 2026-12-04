@@ -138,7 +138,7 @@ async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElem
     if principal is None or not principal.acts_for_someone_else:
         return clause
     cache: dict[tuple[int, acting_principal.ActingPrincipal], ColumnElement[bool]]
-    cache = session.info.setdefault("notification_meetings_clause", {})
+    cache = session.info.setdefault("notification_agent_rows_clause", {})
     narrowed = cache.get((user_id, principal))
     if narrowed is None:
         narrowed = await _agent_rows(session, user_id)
@@ -154,7 +154,8 @@ async def _agent_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool
     writer gives it no rows about other issues (the stored-account rule), but
     rows written earlier, or before its person was demoted, stay; they are
     left out here as well, so its pages and its unread and per-kind and
-    per-project counts never show activity on issues it cannot open.
+    per-project counts never show activity on issues it cannot open, nor a
+    private note it may not read (:func:`_readable_note_rows`).
     """
     reader = await session.get(User, user_id)
     if reader is None:
@@ -162,7 +163,7 @@ async def _agent_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool
     meetings = await _visible_meeting_rows(session, reader)
     if acting_principal.admin_held_back(reader) is None:
         return meetings
-    return and_(meetings, await _visible_issue_rows(session, reader))
+    return and_(meetings, await _visible_issue_rows(session, reader), await _readable_note_rows(session, reader))
 
 
 async def _visible_meeting_rows(session: AsyncSession, reader: User) -> ColumnElement[bool]:
@@ -173,12 +174,40 @@ async def _visible_meeting_rows(session: AsyncSession, reader: User) -> ColumnEl
     return or_(Notification.meeting_id.is_(None), Notification.meeting_id.in_(visible))
 
 
+async def _readable_note_rows(session: AsyncSession, reader: User) -> ColumnElement[bool]:
+    """Rows whose latest history entry is not a private note *reader* may not read (nor wrote).
+
+    The private note rule of rendering (``view_private_notes`` in the
+    project), checked once for the projects of *reader*'s rows that point at
+    somebody else's private note: two queries, then a correlated ``NOT EXISTS``.
+    """
+    from specivo.models.journal import Journal
+    from specivo.models.project import Project
+    from specivo.services.permission_service import Permission, projects_granting
+
+    others_private = and_(Journal.is_private, Journal.user_id != reader.id)
+    project_ids = (
+        await session.execute(
+            select(Journal.project_id)
+            .join(Notification, Notification.journal_id == Journal.id)
+            .where(Notification.user_id == reader.id, others_private)
+            .distinct()
+        )
+    ).scalars()
+    projects = (await session.execute(select(Project).where(Project.id.in_(list(project_ids))))).scalars()
+    allowed = await projects_granting(session, reader, list(projects), Permission.VIEW_PRIVATE_NOTES)
+    unreadable = select(Journal.id).where(
+        Journal.id == Notification.journal_id, others_private, Journal.project_id.not_in(sorted(allowed))
+    )
+    return ~exists(unreadable)
+
+
 async def _visible_issue_rows(session: AsyncSession, reader: User) -> ColumnElement[bool]:
     """Rows about no issue, or about one *reader* may see now (``IssueService.visible_issues_clause``)."""
     from specivo.services.issue_service import IssueService
 
     clause = await IssueService().visible_issues_clause(session, reader)
-    if clause is None:
+    if clause is None:  # an administrator: never the case for a held-back agent, kept as a safe default
         return true()
     visible = select(Issue.id).where(clause)
     return or_(Notification.issue_id.is_(None), Notification.issue_id.in_(visible))

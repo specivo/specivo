@@ -10,6 +10,7 @@ and assignee) and no ``view_private_notes``. In it:
   its own role;
 - ``kept``, an administrator service account working for ``boss``, an
   administrator person; no membership;
+- ``loner``, an administrator service account working for nobody;
 - ``boss`` and ``reader`` (a ``Reader`` member), people.
 
 Everyone but ``actor`` watches every issue. ``held`` gets no row for a hidden
@@ -35,10 +36,10 @@ from specivo.models.project import Project
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.watcher import Watcher
+from specivo.services import acting_principal
 from specivo.services.acting_principal import account_holds_admin, admin_account_ids
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.domain_events import IssueEvent, IssueSnapshot
-from specivo.services.notification_store import NotificationStore
 from specivo.services.notification_writer import write_for_event
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.issue import IssueFactory
@@ -93,9 +94,9 @@ async def world(db_session: AsyncSession) -> World:
     }
     db.add_all(users.values())
     await db.flush()
-    for name, person in (("held", "dana"), ("kept", "boss")):
+    for name, person in (("held", "dana"), ("kept", "boss"), ("loner", None)):
         users[name] = ServiceAccountFactory.build(
-            login=f"hbn_{name}", status="active", is_admin=True, works_for_id=users[person].id
+            login=f"hbn_{name}", status="active", is_admin=True, works_for_id=users[person].id if person else None
         )
         db.add(users[name])
     await db.flush()
@@ -110,8 +111,9 @@ async def world(db_session: AsyncSession) -> World:
     return World(project, users, keys, lookups)
 
 
-async def _issue(db: AsyncSession, w: World, *, private: bool) -> Issue:
+async def _issue(db: AsyncSession, w: World, *, private: bool, assignee: str | None = None) -> Issue:
     issue: Issue = IssueFactory.build(
+        assigned_to_id=w.id(assignee) if assignee else None,
         project_id=w.project.id,
         project_key=w.project.key,
         subject="HBN hidden subject" if private else "HBN public subject",
@@ -156,9 +158,9 @@ def _headers(w: World, who: str) -> dict[str, str]:
 
 
 async def test_the_sql_rule_matches_account_holds_admin(db_session: AsyncSession, world: World) -> None:
-    names = ("held", "kept", "boss", "dana", "reader")
+    names = ("held", "kept", "loner", "boss", "dana", "reader")
     expected = {world.id(n) for n in names if await account_holds_admin(db_session, world.users[n])}
-    assert expected == world.ids("kept", "boss")
+    assert expected == world.ids("kept", "loner", "boss")
     assert await admin_account_ids(db_session, [world.id(n) for n in names]) == expected
 
 
@@ -183,7 +185,6 @@ async def test_a_hidden_issue_notifies_no_held_back_admin_agent(db_session: Asyn
     await db_session.commit()
 
     assert await _notified(db_session, issue) == world.ids("kept", "boss")
-    assert await NotificationStore().unread_count(db_session, world.id("held")) == 0
 
 
 async def test_a_private_note_notifies_no_held_back_admin_agent(db_session: AsyncSession, world: World) -> None:
@@ -192,7 +193,6 @@ async def test_a_private_note_notifies_no_held_back_admin_agent(db_session: Asyn
     await _comment(db_session, world, issue, private=True)
 
     assert await _notified(db_session, issue) == world.ids("kept", "boss")
-    assert (await NotificationStore().counts(db_session, world.id("held"))).total == 0
 
 
 async def test_a_public_comment_still_reaches_the_held_back_agent_by_its_own_role(
@@ -203,6 +203,34 @@ async def test_a_public_comment_still_reaches_the_held_back_agent_by_its_own_rol
     await _comment(db_session, world, issue, private=False)
 
     assert await _notified(db_session, issue) == world.ids(*WATCHERS)
+
+
+async def test_a_held_back_agent_still_hears_about_a_hidden_issue_it_is_assigned_to(
+    db_session: AsyncSession, world: World
+) -> None:
+    issue = await _issue(db_session, world, private=True, assignee="held")
+
+    details = (("attr", "status_id", "1", "2"),)
+    await write_for_event(
+        db_session, IssueEvent("updated", issue, world.users["actor"], None, IssueSnapshot.of(issue), details)
+    )
+    await db_session.commit()
+
+    assert await _notified(db_session, issue) == world.ids("held", "kept", "boss")
+
+
+async def test_the_rule_does_not_depend_on_who_triggers_the_change(db_session: AsyncSession, world: World) -> None:
+    issue = await _issue(db_session, world, private=True)
+    held = world.users["held"]
+    principal = acting_principal.ActingPrincipal(actor_id=held.id, on_behalf_of_id=world.id("dana"))
+
+    details = (("attr", "status_id", "1", "2"),)
+    with acting_principal.bound(principal):
+        await write_for_event(db_session, IssueEvent("updated", issue, held, None, IssueSnapshot.of(issue), details))
+    await db_session.commit()
+
+    # The acting agent is dropped as the actor; the others are judged by the stored-account rule.
+    assert await _notified(db_session, issue) == world.ids("kept", "boss")
 
 
 # ---------------------------------------------------------------------------
@@ -241,8 +269,61 @@ async def test_the_held_back_agents_inbox_leaves_out_rows_about_issues_it_cannot
     hidden_row = rows[("held", hidden.id)].id
     assert (await client.get(f"/api/v1/notifications/{hidden_row}/", headers=held)).status_code == 404
 
+    by_project = await client.get(
+        "/api/v1/notifications/counts/", headers=held, params={"project_key": world.project.key}
+    )
+    assert by_project.json()["total"] == 1
+    bulk = await client.post("/api/v1/notifications/bulk/", headers=held, json={"action": "done", "ids": [hidden_row]})
+    assert bulk.status_code == 200, bulk.text
+    assert bulk.json() == {"updated": 0, "unread_count": 1}
+    await db_session.refresh(rows[("held", hidden.id)])
+    assert rows[("held", hidden.id)].done_at is None
+
     kept = await client.get("/api/v1/notifications/counts/", headers=_headers(world, "kept"))
     assert kept.json()["total"] == 2
+
+
+async def test_the_held_back_agents_inbox_leaves_out_rows_about_private_notes_it_may_not_read(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    issue = await _issue(db_session, world, private=False)
+    notes = []
+    for private in (True, False):
+        journal = Journal(
+            issue_id=issue.id,
+            project_id=world.project.id,
+            user_id=world.id("actor"),
+            notes="HBN note",
+            is_private=private,
+            sequence=len(notes) + 1,
+        )
+        db_session.add(journal)
+        await db_session.flush()
+        notes.append(journal)
+    # A row written before the rule for each agent about the private note, and one for held about a public comment.
+    for who, journal, kind in (
+        ("held", notes[0], "comment"),
+        ("kept", notes[0], "comment"),
+        ("held", notes[1], "mention"),
+    ):
+        db_session.add(
+            Notification(
+                user_id=world.id(who),
+                kind=kind,
+                reason="watching",
+                project_id=world.project.id,
+                issue_id=issue.id,
+                journal_id=journal.id,
+                group_key=group_key(kind, issue.id),
+            )
+        )
+    await db_session.commit()
+
+    counts = await client.get("/api/v1/notifications/counts/", headers=_headers(world, "held"))
+    assert counts.json()["total"] == 1
+    assert counts.json()["by_kind"]["comment"] == 0
+    kept = await client.get("/api/v1/notifications/counts/", headers=_headers(world, "kept"))
+    assert kept.json()["by_kind"]["comment"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -263,3 +344,20 @@ async def test_the_admin_page_says_when_an_agent_is_held_back(client: AsyncClien
     page = await browser.get(f"/admin/users/{world.id('kept')}/")
     assert page.status_code == 200
     assert 'data-testid="admin-held-back"' not in page.text
+
+
+async def test_the_admin_page_holds_back_an_agent_of_an_inactive_admin(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from tests.integration.test_email_change_web import Browser
+
+    admin = AdminUserFactory.build(login="hbn_other_admin", status="active")
+    db_session.add(admin)
+    world.users["boss"].status = "locked"
+    await db_session.commit()
+    browser = Browser(client)
+    await browser.sign_in(admin.login)
+
+    page = await browser.get(f"/admin/users/{world.id('kept')}/")
+    assert page.status_code == 200
+    assert 'data-testid="admin-held-back"' in page.text
