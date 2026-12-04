@@ -421,3 +421,106 @@ async def test_the_delete_check_runs_one_statement_whatever_the_links_point_at(
         shapes.append(statements)
     assert answers == [False, False, True]
     assert len(shapes[0]) == 1 and shapes[1] == shapes[0] and shapes[2] == shapes[0]
+
+
+# ---------------------------------------------------------------------------
+# 6. A plain replace: held links to dead targets do not refuse it either
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "dead", [_trashed_page, _wiki_off, _issues_off], ids=["page-in-the-trash", "wiki-off", "issue-tracking-off"]
+)
+async def test_a_transcript_linked_only_to_a_dead_target_is_replaced_without_force(
+    client: AsyncClient, world: World, db_session: AsyncSession, dead: Callable[..., Awaitable[int]]
+) -> None:
+    """Nobody can see or unlink a dead target's link; a plain replace goes ahead and the link goes too."""
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    link_id = await dead(db_session, world, client, number, 2)
+    assert await _link_ids(db_session, conversation_id) == {link_id}
+
+    # meeting_only manages meetings but may not even change pages.
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="meeting_only")
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["replaced"] == len(CUES)
+    assert await _state(db_session, conversation_id) == (["Replaced."], 0)
+
+
+async def test_a_live_hidden_target_still_refuses_a_plain_replace_next_to_a_dead_one(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    await _trashed_page(db_session, world, client, number, 2)
+    assert (await link(client, world, "manager", number, 3, _key(world, PRIVATE))).status_code == 201
+    before = await _state(db_session, conversation_id)
+
+    # The author may not see the private issue: refused, and nothing names it.
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."))
+    assert resp.status_code == 409 and code(resp) == "transcript_has_links", resp.text
+    _private_not_named(world, resp.text)
+    assert await _state(db_session, conversation_id) == before
+    # Forced, the author still may not remove a link to an item they may not see.
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), force="true")
+    assert resp.status_code == 403 and code(resp) == "transcript_links_not_removable", resp.text
+    _private_not_named(world, resp.text)
+    assert await _state(db_session, conversation_id) == before
+    # The manager may: the forced replace removes both links.
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="manager", force="true")
+    assert resp.status_code == 201, resp.text
+    assert await _state(db_session, conversation_id) == (["Replaced."], 0)
+
+
+async def _restored(db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int) -> None:
+    """A link to a page in the trash, then the page is restored: live again."""
+    from specivo.services.wiki_service import WikiService
+
+    link_id = await _trashed_page(db, w, client, number, passage)
+    page_id = await db.scalar(select(PassageLink.target_wiki_page_id).where(PassageLink.id == link_id))
+    await WikiService().restore_page(db, int(page_id or 0), project_id=w.project.id)
+    await db.commit()
+
+
+async def _dead_and_visible(db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int) -> None:
+    """A link to a page in the trash next to a live link the importer may see."""
+    await _trashed_page(db, w, client, number, passage)
+    assert (await link(client, w, "manager", number, passage + 1, _key(w, "Open"))).status_code == 201
+
+
+@pytest.mark.parametrize("held", [_restored, _dead_and_visible], ids=["page-restored", "next-to-a-visible-link"])
+async def test_a_live_target_refuses_a_plain_replace(
+    client: AsyncClient, world: World, db_session: AsyncSession, held: Callable[..., Awaitable[None]]
+) -> None:
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    await held(db_session, world, client, number, 1)
+    before = await _state(db_session, conversation_id)
+
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."))
+    assert resp.status_code == 409 and code(resp) == "transcript_has_links", resp.text
+    assert await _state(db_session, conversation_id) == before
+
+
+async def test_the_replace_check_runs_one_statement_whatever_the_links_point_at(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """No link, a dead target only, a live hidden one: the same statement, so its shape tells nothing of them."""
+    from specivo.services.passage_link_hooks import conversation_has_links
+
+    conversations = []
+    for passage in (None, 2, 3):
+        number = await _meeting(client, world)
+        if passage == 2:
+            await _trashed_page(db_session, world, client, number, passage)
+        elif passage == 3:
+            assert (await link(client, world, "manager", number, passage, _key(world, PRIVATE))).status_code == 201
+        conversations.append(await _conversation_id(db_session, world, number))
+
+    answers, shapes = [], []
+    for conversation_id in conversations:
+        with recorded_statements(db_session) as statements:
+            answers.append(await conversation_has_links(db_session, conversation_id))
+        shapes.append(statements)
+    assert answers == [False, False, True]
+    assert len(shapes[0]) == 1 and shapes[1] == shapes[0] and shapes[2] == shapes[0]

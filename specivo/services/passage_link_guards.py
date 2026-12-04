@@ -1,7 +1,8 @@
 """What a transcript change that would take held passage links away may tell, and when it is refused.
 
 Held links (``passage_link_hooks.held_clause``: not rejected, not an
-unconfirmed rule link) block a passage delete and a replace import. Two
+unconfirmed rule link) to live targets block a passage delete and a replace
+import. Two
 rules keep those refusals from saying or doing more than the actor's own
 rights allow, and a third keeps a link nobody can reach from blocking
 anyone:
@@ -26,11 +27,13 @@ anyone:
   project whose module is off; :func:`live_held_targets`) blocks nothing:
   nobody can remove it (a link to an issue of a project with issue tracking
   off may still be listed), and it would otherwise block the passage delete
-  and the forced replace for everyone. A passage delete
-  (:func:`passage_has_live_links`, the ``has_links`` hook) and a forced
-  replace go ahead and remove such links with the passages; the delete
-  refusal does not count them among the items the reader may not see. A
-  link to a live target the actor may not see still blocks both.
+  and the replace for everyone. A passage delete
+  (:func:`passage_has_live_links`, the ``has_links`` hook) and a replace
+  import, plain (:func:`conversation_has_live_links`, the link check) or
+  forced, go ahead and remove such links with the passages (the
+  ``on_delete`` and ``on_clear`` hooks); the delete refusal does not count
+  them among the items the reader may not see. A link to a live target the
+  actor may not see still blocks all three.
 
 Out of scope, on purpose: deleting a meeting or a project removes its links
 whatever their targets (it needs ``delete_meetings`` or the project's
@@ -100,16 +103,20 @@ async def live_held_targets(
     return await _live_projects(session, held) if held else {}
 
 
-def _live_held_of_passage(passage_id: uuid.UUID) -> ColumnElement[bool]:
-    """Held links starting or ending on the passage whose target is live (:func:`_live_issues`, :func:`_live_pages`)."""
+def _live_held() -> ColumnElement[bool]:
+    """Held links whose target is live (:func:`_live_issues`, :func:`_live_pages`): they block a delete, a replace."""
     return and_(
-        or_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id == passage_id),
         held_clause(),
         or_(
             PassageLink.target_issue_id.in_(_live_issues(Issue.id)),
             PassageLink.target_wiki_page_id.in_(_live_pages(WikiPage.id)),
         ),
     )
+
+
+def _live_held_of_passage(passage_id: uuid.UUID) -> ColumnElement[bool]:
+    """Held links starting or ending on the passage whose target is live."""
+    return and_(or_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id == passage_id), _live_held())
 
 
 async def passage_has_live_links(session: AsyncSession, passage_id: uuid.UUID) -> bool:
@@ -119,6 +126,15 @@ async def passage_has_live_links(session: AsyncSession, passage_id: uuid.UUID) -
     tells nothing of hidden or dead targets.
     """
     return bool(await session.scalar(select(exists().where(_live_held_of_passage(passage_id)))))
+
+
+async def conversation_has_live_links(session: AsyncSession, conversation_id: int) -> bool:
+    """Whether a passage of the conversation holds a link to a live target: a replace without ``force`` is refused.
+
+    One statement whatever the links point at, as :func:`passage_has_live_links`.
+    """
+    live = and_(PassageLink.conversation_id == conversation_id, _live_held())
+    return bool(await session.scalar(select(exists().where(live))))
 
 
 async def live_held_link_ids(session: AsyncSession, passage_id: uuid.UUID) -> set[int]:

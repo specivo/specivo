@@ -26,8 +26,8 @@ Import
     after the write.
 
     - ``replace`` removes the meeting's passages first. It is refused with
-      409 ``transcript_has_links`` while any passage carries a link, a
-      decision or an action item (the checks registered with
+      409 ``transcript_has_links`` while a passage carries a link, a
+      decision or an action item that blocks it (the checks registered with
       :func:`register_link_check`: passage links,
       :mod:`specivo.services.passage_link_hooks`), unless
       ``force`` is set, which the audit row records; the links go with the
@@ -129,7 +129,7 @@ CODE_HAS_REDACTIONS = "transcript_has_redactions"
 #: What an import makes of the owner: held, with an imported transcript.
 OWNER_STATUS_HELD = "held"
 
-#: A check whether any passage of a conversation carries a link, a decision or an action item.
+#: A check whether a passage of a conversation carries a link, decision or action item that blocks a replace.
 LinkCheck = Callable[[AsyncSession, int], Awaitable[bool]]
 _link_checks: list[LinkCheck] = []
 #: A check run before a forced replace removes the links of a conversation: raises to refuse it.
@@ -375,7 +375,7 @@ class TranscriptService:
     async def _clear(
         self, session: AsyncSession, conversation: Conversation, upload: TranscriptUpload, actor: User
     ) -> int:
-        """For a replace: refuse while passages carry links (unless forced), then delete them and their links.
+        """For a replace: refuse while passages carry blocking links (unless forced), then delete them and their links.
 
         A forced replace first runs the registered forced-clear checks, which
         refuse it when a link it would remove is one the actor may not remove.

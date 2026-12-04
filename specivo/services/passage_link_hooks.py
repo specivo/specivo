@@ -53,8 +53,10 @@ someone confirmed does.
   over the passage after the commit. A quote is read from the new text,
   which holds only the placeholder where something was redacted.
 - **replace import**: refused with 409 ``transcript_has_links`` while the
-  conversation holds a held link (:func:`conversation_has_links`); with
-  ``force`` the passages go and their links with them
+  conversation holds a held link to a live target
+  (:func:`conversation_has_links`, ``passage_link_guards.conversation_has_live_links``);
+  with ``force`` (or with no such link) the passages go and all their links
+  with them, held links to dead targets included
   (:meth:`PassageLinkHooks.on_clear`).
 - **after an import or a review change**: the issue-key rule runs again
   once the transaction commits (task ``link_passages``, one per conversation
@@ -92,10 +94,11 @@ def held_clause() -> ColumnElement[bool]:
 
 
 async def conversation_has_links(session: AsyncSession, conversation_id: int) -> bool:
-    """Whether any passage of the conversation carries a held link (a replace import is then refused)."""
-    return bool(
-        await session.scalar(select(exists().where(PassageLink.conversation_id == conversation_id, held_clause())))
-    )
+    """Whether a passage of the conversation holds a link to a live target (a replace without ``force`` is refused)."""
+    # Imported when first needed: passage_link_guards imports this module.
+    from specivo.services.passage_link_guards import conversation_has_live_links
+
+    return await conversation_has_live_links(session, conversation_id)
 
 
 async def _numbers(session: AsyncSession, *passage_ids: uuid.UUID) -> dict[uuid.UUID, int]:
