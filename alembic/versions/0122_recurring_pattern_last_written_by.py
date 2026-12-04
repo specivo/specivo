@@ -5,8 +5,8 @@ Revision ID: 0122
 Revises: 0121
 
 Adds ``recurring_patterns.last_written_by_id`` (nullable, ``ON DELETE SET
-NULL``) and its partial index. Create, update, split and take-over set it to
-the caller. When the last writer is an agent working for a person and is not
+NULL``) and its partial index. Create, update, split, take-over and an
+occurrence override set it to the caller. When the last writer is an agent working for a person and is not
 the pattern's author, the generator also checks that person before each run
 (``add_issues``, and ``set_issues_private`` for a pattern whose privacy differs
 from its tracker's default); a refusal skips the due occurrences with

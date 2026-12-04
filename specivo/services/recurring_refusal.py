@@ -30,7 +30,15 @@ The last writer's person
     writer agent's own state is not asked: the issues are written as the
     author, and the writer's say came from its person. When a person or the
     author saves the pattern again, they become the last writer and the
-    extra check goes away.
+    extra check goes away. An occurrence override counts as a save (it adds
+    content); a skip does not (it only removes some).
+
+    The person is the one the writer works for at the run, read afresh, as
+    for an agent author (``acting_principal.as_account``): reassigning the
+    agent moves the check to its new person, making it autonomous drops it.
+    Both are administrator actions; whether a series should keep the person
+    it was saved for is a separate question for agent authors and writers
+    alike.
 """
 
 from __future__ import annotations

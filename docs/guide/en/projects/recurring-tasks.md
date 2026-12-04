@@ -219,8 +219,8 @@ point forward.
 
 Every issue a pattern generates is created as the pattern's **author**: the person or agent who
 created it. A this-and-future split makes whoever splits the series the author of the new series
-(see [Splits and edits by someone else](#splits-and-edits-by-someone-else)). Saving a pattern needs its author to have **Add
-issues** in the project, and before each generation run Specivo checks that the author is still
+(see [Splits and edits by someone else](#splits-and-edits-by-someone-else)). Saving a pattern
+needs its author to have **Add issues** in the project, and before each generation run Specivo checks that the author is still
 active and still has it. For a pattern whose privacy differs from its tracker's default (read at each
 run), the author also needs **Make issues private**. A Specivo administrator passes without being a
 member of the project, as everywhere else; an administrator agent that works for a person counts as
@@ -260,7 +260,7 @@ every run like any other: for its author, and, when an agent split it, for the p
 works for. The original series up to the split keeps its author and runs as before.
 
 A plain edit keeps the author. Specivo records who saved the pattern last (`last_written_by_id` in the
-REST API). When that is an agent that works for a person and is not the author, each run also checks
+REST API); overriding one occurrence counts as saving the pattern, skipping one does not. When that is an agent that works for a person and is not the author, each run also checks
 that person, as for an agent's own pattern (see [Through an AI agent](#through-an-ai-agent)): they
 must be active, have **Add issues** in the project and, for a pattern whose privacy differs from its
 tracker's default, **Make issues private**. If not, the due occurrences are skipped with the reason

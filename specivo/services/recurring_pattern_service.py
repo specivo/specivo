@@ -30,8 +30,8 @@ Handing a series over
 Who a write makes the author, and the last writer
     Create and take-over make the caller the author; so does a split, for
     the new series (the old one, cut at the boundary, keeps its author). A
-    plain update keeps the author. Each of these four records the caller as
-    the pattern's ``last_written_by_id``: when that is an agent working for
+    plain update keeps the author. Each of these, and an occurrence
+    override, records the caller as the pattern's ``last_written_by_id``: when that is an agent working for
     a person other than the author, generation checks that person too
     (``recurring_generation``), so an agent's edit of someone else's series
     stops counting once its person loses access.
@@ -474,6 +474,9 @@ class RecurringPatternService(RecurringGenerator):
             project = await self._resolve_project(session, pattern.project_id)
             await check_assignee(session, project, payload["assigned_to_id"], actor, field="assigned_to_id")
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="override", payload=payload)
+        # An override adds content the generator writes as the author: *actor* is the last writer, as for an update.
+        pattern.last_written_by_id = actor.id
+        session.add(pattern)
 
         existing = await self._issue_for_occurrence(session, pattern.id, occurrence_at)
         if existing is not None:

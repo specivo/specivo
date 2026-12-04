@@ -289,3 +289,46 @@ async def test_create_and_take_over_set_the_last_writer(db_session: AsyncSession
     await db_session.commit()
     stored = await _stored(db_session, w.pattern_id)
     assert (stored.author_id, stored.last_written_by_id) == (w.user("for_alex").id,) * 2
+
+
+async def test_an_agent_writer_of_an_agents_pattern_is_checked_for_its_own_person(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Author ``for_sam`` (sam keeps access), last writer ``for_alex`` (alex loses it): the writer is named."""
+    w = world
+    pattern = await new_pattern(db_session, w, "for_sam", "By for_sam")
+    await _patch(client, db_session, w, "for_alex", pattern.id, name="Renamed")
+    await leave(db_session, w.user("alex"), w.home)
+
+    assert await _materialize(db_session, pattern.id) == 0
+    assert _skips(await exceptions_of(db_session, pattern.id), REFUSED, "add_issues")
+    [row] = await refusals(db_session, w.user("for_alex"))
+    assert row.details["on_behalf_of"] == w.user("alex").id
+    assert await refusals(db_session, w.user("for_sam")) == []
+
+
+async def test_taking_over_ones_own_pattern_keeps_the_last_writer(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    pattern = await new_pattern(db_session, w, "sam", "By sam")
+    await _patch(client, db_session, w, "for_alex", pattern.id, name="Renamed")
+    stored = await _stored(db_session, pattern.id)
+    await _service.take_over(db_session, stored, w.user("sam"), lock_version=stored.lock_version)
+    await db_session.commit()
+    assert (await _stored(db_session, pattern.id)).last_written_by_id == w.user("for_alex").id
+
+
+async def test_an_agents_override_makes_it_the_last_writer(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    pattern = await new_pattern(db_session, w, "sam", "By sam")
+    body = {"occurrence_at": AHEAD.isoformat(), "payload": {"subject": "Agent text"}}
+    resp = await _send(client, w, "for_alex", "POST", f"{pattern.id}/override/", body)
+    assert resp.status_code in (200, 201), resp.text
+    assert (await _stored(db_session, pattern.id)).last_written_by_id == w.user("for_alex").id
+
+    await leave(db_session, w.user("alex"), w.home)
+    assert await _materialize(db_session, pattern.id) == 0
+    assert await issues_of(db_session, pattern.id) == []

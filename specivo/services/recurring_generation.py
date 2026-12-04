@@ -60,8 +60,8 @@ The author must still be allowed
     (``recurring_author_refused``). The pattern stays as it is, so the series
     resumes when the author gets access back or a manager takes the series
     over (``RecurringPatternService.take_over``). The checks themselves live
-    in :mod:`specivo.services.recurring_refusal`, with the last writer's
-    (an agent that edited someone else's pattern).
+    in :mod:`specivo.services.recurring_refusal`, together with the check of
+    the last writer's person (an agent that edited someone else's pattern).
 
 An agent's pattern acts for the agent's person
     Generation writes as the pattern's author. When the author is a service
