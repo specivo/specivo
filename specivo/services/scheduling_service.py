@@ -57,7 +57,7 @@ from specivo.models.lookups import IssueStatus, StatusCategory
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.schemas.issue import IssueUpdate
-from specivo.services import acting_principal, notification_writer
+from specivo.services import acting_principal, agent_write_guard, notification_writer
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.scheduling_planner import (
     BECAUSE_FOLLOWS,
@@ -382,6 +382,11 @@ class _Access:
             )
         except AppError as exc:
             return REASON_WORKFLOW, exc.message
+        if self.person is not None and not await agent_write_guard.workflow_allows(
+            self.session, self.person, issue, data, issue.status_id
+        ):
+            # The person's rules are not shown: the same reason as any other refusal for them.
+            return acting_principal.CODE_NOT_PERMITTED, None
         return None
 
 

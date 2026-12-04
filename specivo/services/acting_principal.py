@@ -230,7 +230,7 @@ async def require_active_person(session: AsyncSession, actor: User, principal: A
     person = await session.get(UserModel, principal.on_behalf_of_id, populate_existing=True)
     if person is not None and person.status == "active" and not person.is_system_principal:
         return
-    await _refuse(session, actor, principal, None, None, CODE_INACTIVE)
+    await refuse(session, actor, principal, None, None, CODE_INACTIVE)
 
 
 def start_context() -> ContextTokens:
@@ -303,13 +303,13 @@ async def require(
 
     person = await session.get(UserModel, principal.on_behalf_of_id)
     if person is None or person.status != "active" or person.is_system_principal:
-        await _refuse(session, actor, principal, permission, project_id, CODE_INACTIVE)
+        await refuse(session, actor, principal, permission, project_id, CODE_INACTIVE)
     wanted = list(items)
     for user in (actor, person) if check_actor else (person,):
         if not await check_permission(user, project_id, permission, session) or not await _sees_all(
             session, user, wanted
         ):
-            await _refuse(session, actor, principal, permission, project_id, CODE_NOT_PERMITTED)
+            await refuse(session, actor, principal, permission, project_id, CODE_NOT_PERMITTED)
 
 
 async def _sees_all(session: AsyncSession, user: User, items: list[Item]) -> bool:
@@ -320,7 +320,7 @@ async def _sees_all(session: AsyncSession, user: User, items: list[Item]) -> boo
     return all(reader.visible(item) for item in items)
 
 
-async def _refuse(
+async def refuse(
     session: AsyncSession,
     actor: User,
     principal: ActingPrincipal,
@@ -328,6 +328,7 @@ async def _refuse(
     project_id: int | None,
     code: str,
 ) -> NoReturn:
+    """Audit the refusal (:func:`audit_refusal`) and raise :class:`OnBehalfOfError` with *code*."""
     from specivo.core.i18n import gettext as _
 
     await audit_refusal(session, actor, principal, permission, project_id, code)

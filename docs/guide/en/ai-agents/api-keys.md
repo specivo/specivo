@@ -110,8 +110,15 @@ relate issues or work with meetings, both the agent's account and the person nee
 to see the issue or page. A move needs it in both projects. Otherwise the request is refused with
 403 `on_behalf_of_not_permitted`, nothing is saved, and the
 [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. An agent that
-works for nobody keeps the rights of its own roles. Workflow rules (which status changes are allowed,
-read-only and required fields) are still checked against the agent's own roles only.
+works for nobody keeps the rights of its own roles.
+
+Workflow rules (which status changes are allowed, read-only and required fields) bind both as well:
+a status change or a field edit must be allowed by the agent's roles and by the person's. If the
+agent's own roles forbid it, the agent gets the usual workflow error. If only the person's roles
+forbid it, the request is refused with 403 `on_behalf_of_not_permitted` and audited as above, without
+listing the person's allowed statuses. In a bulk edit such an issue is listed under failed with that
+code, and a date cascade marks it as blocked. The administrator bypass of workflow rules applies only
+when the person is an administrator.
 
 !!! tip "Match the role to the job"
     The agent can only do what its account's role allows. Give the service account a read-only role
