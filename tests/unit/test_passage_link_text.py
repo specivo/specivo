@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from specivo.conversations.services.transcript_review import _merge_shift
+from specivo.conversations.services.transcript_text import join_texts
 from specivo.services.passage_link_hooks import _MergeLayout
 from specivo.services.passage_link_reads import QUOTE_MAX_CHARS, cut_quote, span_text
 from specivo.services.passage_link_rules import MAX_KEYS_PER_PASSAGE, keys_in
@@ -73,9 +75,6 @@ def test_a_merge_layout_places_each_passage_s_words(
 @pytest.mark.parametrize("first", ["One two.", "  One two.  ", "One", " ", ""])
 @pytest.mark.parametrize("second", ["Three four.", "   Three four. ", "x", "  ", ""])
 def test_a_merge_layout_matches_the_merged_text(first: str, second: str) -> None:
-    from specivo.conversations.services.transcript_review import _merge_shift
-    from specivo.conversations.services.transcript_text import join_texts
-
     merged = join_texts(first, second)
     layout = _MergeLayout.of(first, second, _merge_shift(first, second))
     assert layout.length == len(merged)

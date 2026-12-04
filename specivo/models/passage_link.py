@@ -6,9 +6,10 @@
     the last passage of a range in the same conversation (NULL for one
     passage); ``span_start`` / ``span_end`` the code points of a span inside
     one passage (NULL for the whole passage; never with a range).
-    ``span_dropped_at`` is when a transcript edit or split gave up the
+    ``span_dropped_at`` is when a transcript edit, split or merge gave up the
     link's span because its words changed or were cut away (the link then
-    covers the whole passage).
+    covers the whole passage, or after a merge that passage's words in the
+    merged one).
     ``conversation_id`` is the passage's conversation, so the readers of a
     meeting and of a quote filter by it in one statement. The passages live
     in schema ``conv``: there is **no foreign key** to them, so the link hooks
