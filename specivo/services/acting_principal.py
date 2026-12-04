@@ -286,8 +286,8 @@ def as_account(user: User) -> Iterator[ActingPrincipal | None]:
     """Run a write by *user* outside a request under its principal (:func:`account_principal`).
 
     For code that writes as a stored user with no API key: the recurring
-    generator (a pattern's author), the repository webhook (a commit's
-    author). For a service account working for a person, the guards
+    generator (a pattern's author) today, the repository webhook (a commit's
+    author) next. For a service account working for a person, the guards
     (:func:`require`, ``agent_write_guard``) then check that person, and the
     history names them. Nothing is checked on entry: the caller runs
     :func:`require_active_person` (refusing) or :func:`person_refusal` (not
@@ -348,12 +348,13 @@ async def person_refusal(
     For a caller that does not raise on a refusal but records it (the
     recurring generator skips an occurrence) and audits it itself with
     :func:`audit_refusal`. None unless *actor* is the current principal's
-    actor acting for somebody else.
+    actor acting for somebody else. The person is read afresh (a long run
+    in one session sees a deactivation at once).
     """
     principal = principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return None
-    return await _refusal_code(session, None, principal, permission, project_id, [])
+    return await _refusal_code(session, None, principal, permission, project_id, [], fresh=True)
 
 
 async def _refusal_code(
@@ -363,12 +364,17 @@ async def _refusal_code(
     permission: Permission | str,
     project_id: int,
     items: list[Item],
+    *,
+    fresh: bool = False,
 ) -> str | None:
-    """Why *principal*'s person (and *actor*, when given) may not write: a refusal code, or None."""
+    """Why *principal*'s person (and *actor*, when given) may not write: a refusal code, or None.
+
+    *fresh* reads the person from the database even when the session holds them already.
+    """
     from specivo.models.user import User as UserModel
     from specivo.services.permission_service import check_permission
 
-    person = await session.get(UserModel, principal.on_behalf_of_id)
+    person = await session.get(UserModel, principal.on_behalf_of_id, populate_existing=fresh)
     if person is None or person.status != "active" or person.is_system_principal:
         return CODE_INACTIVE
     for user in (person,) if actor is None else (actor, person):

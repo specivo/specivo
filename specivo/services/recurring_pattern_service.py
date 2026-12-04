@@ -345,13 +345,20 @@ class RecurringPatternService(RecurringGenerator):
         was already materialised for the occurrence and is *untouched* (still in
         its default/open status with done_ratio 0), it is deleted; otherwise the
         existing issue is left alone and only the skip is recorded.
+
+        The deletion is *actor*'s (``IssueService.delete`` with the actor): the
+        ``issue.deleted`` event names them, and for an agent working for a
+        person that person must also hold ``delete_issues`` and see the issue
+        (403 ``on_behalf_of_not_permitted``, nothing stored). The actor's own
+        right to remove an untouched generated issue comes with
+        ``manage_recurring_tasks``, as before.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="skip", payload=None)
 
         existing = await self._issue_for_occurrence(session, pattern.id, occurrence_at)
         if existing is not None and await self._is_untouched(session, existing):
-            await self._issue_service.delete(session, existing)
+            await self._issue_service.delete(session, existing, actor)
             exc.materialized_issue_id = None
             session.add(exc)
             await session.flush()
@@ -418,6 +425,7 @@ class RecurringPatternService(RecurringGenerator):
         pattern carries the edited template/rule going forward; history on the
         old series is preserved untouched.
         """
+        # Checked before the old series is cut; ``create`` checks again for the new one.
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         # Terminate the old series at the boundary. Use COUNT/UNTIL exclusivity:
         # clear any COUNT so UNTIL is valid, then set UNTIL just before the split.

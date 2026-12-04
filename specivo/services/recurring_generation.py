@@ -236,9 +236,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
         if latest is None:
             # No instance yet: generate the first occurrence within the horizon.
             occurrences = expand_occurrences(self.build_spec(pattern), pattern.dtstart, run.horizon, run.exdates)
-            if not occurrences:
-                return []
-            return await self._produce(session, run, occurrences[0])
+            return await self._produce_next(session, run, occurrences)
 
         # An instance exists — only advance once it is done/closed.
         status = await session.get(IssueStatus, latest.status_id)
@@ -256,17 +254,30 @@ class RecurringGenerator(RecurringOccurrenceReader):
         # after it. We widen the window start a touch before the anchor so the
         # engine's inclusive lower bound never drops the boundary occurrence.
         spec = self.build_spec(pattern)
-        candidates = expand_occurrences(spec, anchor - timedelta(seconds=1), run.horizon, run.exdates)
-        next_occ = next((o for o in candidates if o > anchor), None)
-        if next_occ is None:
+        candidates = [
+            o for o in expand_occurrences(spec, anchor - timedelta(seconds=1), run.horizon, run.exdates) if o > anchor
+        ]
+        # Guard against a duplicate if the next occurrence somehow already exists.
+        if candidates and candidates[0] in await self._existing_occurrences(session, pattern.id):
             return []
+        return await self._produce_next(session, run, candidates)
 
-        # Guard against a duplicate if this occurrence somehow already exists.
-        existing = await self._existing_occurrences(session, pattern.id)
-        if next_occ in existing:
+    async def _produce_next(self, session: AsyncSession, run: _Run, candidates: list[datetime]) -> list[Issue]:
+        """Flexible mode: the issue of the first of *candidates*.
+
+        When the run is refused, every candidate whose time has come is
+        skipped at once (one at a time would take one poll each, and a
+        return of access would then still create the overdue ones).
+        """
+        if not candidates:
             return []
-
-        return await self._produce(session, run, next_occ)
+        if run.refusal is None:
+            return await self._produce(session, run, candidates[0])
+        for occurrence in candidates:
+            if occurrence > run.now:
+                break
+            await self._record_refused_skip(session, run, occurrence)
+        return []
 
     async def _produce(self, session: AsyncSession, run: _Run, occurrence: datetime) -> list[Issue]:
         """The issue of *occurrence* as a list, or none when the run is refused (the occurrence is skipped once due)."""
@@ -277,11 +288,12 @@ class RecurringGenerator(RecurringOccurrenceReader):
         return []
 
     async def _record_refused_skip(self, session: AsyncSession, run: _Run, occurrence: datetime) -> None:
-        """Record *occurrence* as skipped with the refusal code as its reason; an override's payload stays."""
+        """Record *occurrence* as skipped with the refusal code as its reason; an override there becomes the skip."""
         exc = run.overrides.get(occurrence)
         if exc is None:
             exc = RecurrenceException(recurring_pattern_id=run.pattern.id, occurrence_at=occurrence)
         exc.kind = "skip"
+        exc.override_payload = None
         exc.reason = run.refusal
         session.add(exc)
         await session.flush()
@@ -483,7 +495,8 @@ class RecurringGenerator(RecurringOccurrenceReader):
         return project
 
     async def _resolve_author(self, session: AsyncSession, author_id: int) -> User:
-        author = await session.get(User, author_id)
+        # Read afresh: the poller runs every pattern in one session, and a changed ``works_for_id`` must count.
+        author = await session.get(User, author_id, populate_existing=True)
         if author is None:
             raise NotFoundError(f"User {author_id} not found")
         return author

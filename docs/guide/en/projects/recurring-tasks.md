@@ -228,14 +228,17 @@ the available tools.
 
 An agent that [works for a person](../ai-agents/api-keys.md) never does more than that person could.
 To create, edit, delete or split a pattern, or to skip or override one of its occurrences, the person
-needs **Manage recurring tasks** in the project as well as the agent. Otherwise the request is
-refused with 403 `on_behalf_of_not_permitted` and nothing is saved.
+needs **Manage recurring tasks** in the project as well as the agent. If the occurrence already has
+an issue, skipping it (which removes an untouched issue) also needs the person's **Delete issues**,
+and overriding it needs the person's **Edit issues** and their workflow rules; in both cases the
+person must be able to see the issue. Otherwise the request is refused with 403
+`on_behalf_of_not_permitted` and nothing is saved.
 
-A pattern an agent created keeps acting for that person. Each generation run checks that the person
-can still add issues in the project and is still active. If not, no issue is created. Each occurrence
-whose date has passed is recorded as skipped, with the reason `on_behalf_of_not_permitted` or
-`on_behalf_of_inactive` (the `reason` field of the pattern's exceptions in the API), and the
-[audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. The pattern
-itself stays enabled and unchanged. Once the person gets access back, later occurrences are generated
-again, and the occurrences skipped in the meantime are not created after the fact. Patterns created
-by people, and by agents that work for nobody, are generated as before.
+A pattern an agent created acts, at each generation run, for the person the agent works for at that
+time (for nobody, if the agent has since been made to work for nobody). Each run checks that this
+person can still add issues in the project and is still active. If not, no issue is created: each
+occurrence whose date has passed is skipped (it no longer shows under **Upcoming occurrences**), and
+the [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused` for the
+agent. The pattern itself stays enabled and unchanged. Once the person gets access back, later
+occurrences are generated again, and the occurrences skipped in the meantime are not created after
+the fact. Patterns created by people, and by agents that work for nobody, are generated as before.

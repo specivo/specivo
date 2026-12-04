@@ -234,14 +234,6 @@ class RecurrenceExceptionOut(BaseModel):
     kind: str
     override_payload: dict | None
     materialized_issue_id: int | None
-    reason: str | None = Field(
-        default=None,
-        description=(
-            "Set when generation skipped the occurrence itself: the person the pattern's agent works for "
-            "may not add issues in the project (on_behalf_of_not_permitted) or is not active "
-            "(on_behalf_of_inactive). None for a skip or override someone saved."
-        ),
-    )
 
 
 class OccurrencePreview(BaseModel):

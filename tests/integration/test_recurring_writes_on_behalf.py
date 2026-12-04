@@ -160,7 +160,6 @@ async def test_every_write_works_for_an_agent_of_a_member_and_an_autonomous_one(
     body = {"occurrence_at": second, "payload": {"subject": "Special"}}
     resp = await _send(client, w, who, "POST", f"{_base(w)}/{pattern_id}/override/", body)
     assert resp.status_code == 200, resp.text
-    assert resp.json()["reason"] is None
     kinds = [(e.kind, e.reason) for e in await exceptions_of(db_session, pattern_id)]
     assert kinds == [("skip", None), ("override", None)]
 
@@ -220,3 +219,46 @@ async def test_override_of_a_generated_issue_is_applied_as_the_caller(
     )
     assert journals[0].user_id == w.user("for_alex").id
     assert journals[0].on_behalf_of_id == w.user("alex").id
+
+
+# ---------------------------------------------------------------------------
+# A skip that removes a generated issue is a deletion by the caller
+# ---------------------------------------------------------------------------
+
+
+async def _generated(db: AsyncSession, w: World) -> int:
+    """Generate the pattern's first issues; the id of the one at :data:`DTSTART`."""
+    pattern = await stored_pattern(db, w.pattern_id)
+    assert pattern is not None
+    await RecurringPatternService().materialize(db, pattern, DTSTART)
+    await db.commit()
+    issue = (await issues_of(db, w.pattern_id))[0]
+    assert issue.original_occurrence_at == DTSTART
+    return issue.id
+
+
+async def test_skip_removing_an_issue_is_refused_when_the_person_may_not_delete_issues(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    issue_id = await _generated(db_session, w)
+    body = {"occurrence_at": DTSTART.isoformat()}
+    _refused(await _send(client, w, "for_sam", "POST", f"{_base(w)}/{w.pattern_id}/skip/", body))
+    assert issue_id in [i.id for i in await issues_of(db_session, w.pattern_id)]
+    assert await exceptions_of(db_session, w.pattern_id) == []
+    rows = await refusals(db_session, w.user("for_sam"))
+    assert rows and rows[0].permission == "delete_issues" and rows[0].details["on_behalf_of"] == w.user("sam").id
+
+
+async def test_skip_removes_the_issue_for_an_agent_whose_person_may_delete_it(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    issue_id = await _generated(db_session, w)
+    body = {"occurrence_at": DTSTART.isoformat()}
+    resp = await _send(client, w, "for_alex", "POST", f"{_base(w)}/{w.pattern_id}/skip/", body)
+    assert resp.status_code == 200, resp.text
+    assert issue_id not in [i.id for i in await issues_of(db_session, w.pattern_id)]
+    assert [(e.kind, e.materialized_issue_id) for e in await exceptions_of(db_session, w.pattern_id)] == [
+        ("skip", None)
+    ]

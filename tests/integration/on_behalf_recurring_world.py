@@ -2,17 +2,19 @@
 
 Two private projects, ``home`` and ``away``, with issue tracking on. Roles:
 ``Planner`` (view, add, edit and delete issues, manage recurring tasks) and
-``Reporter`` (view and add issues, no recurring tasks).
+``Reporter`` (view and add issues, no recurring tasks) and ``Scheduler`` (view and add
+issues, manage recurring tasks, no deleting issues).
 
 People:
 
 - ``alex``: ``Planner`` in ``home`` and ``away``;
 - ``priya``: ``Planner`` in ``away`` only: cannot reach ``home``;
-- ``dana``: ``Reporter`` in ``home``: may add issues, not manage recurring tasks.
+- ``dana``: ``Reporter`` in ``home``: may add issues, not manage recurring tasks;
+- ``sam``: ``Scheduler`` in ``home``: manages recurring tasks, may not delete issues.
 
 Service accounts, each ``Planner`` in ``home`` and ``away``:
 
-- ``for_alex``, ``for_priya``, ``for_dana``: each works for that person;
+- ``for_alex``, ``for_priya``, ``for_dana``, ``for_sam``: each works for that person;
 - ``loner``: works for nobody (autonomous).
 
 ``pattern_id`` is a daily pattern of ``home`` saved by ``alex``.
@@ -52,13 +54,21 @@ DTSTART = datetime(2026, 1, 1, 9, 0, tzinfo=UTC)
 _ROLES: dict[str, list[str]] = {
     "Planner": ["view_issues", "add_issues", "edit_issues", "delete_issues", "manage_recurring_tasks"],
     "Reporter": ["view_issues", "add_issues"],
+    "Scheduler": ["view_issues", "add_issues", "manage_recurring_tasks"],
 }
 _PEOPLE: dict[str, list[tuple[str, str]]] = {
     "alex": [("home", "Planner"), ("away", "Planner")],
     "priya": [("away", "Planner")],
     "dana": [("home", "Reporter")],
+    "sam": [("home", "Scheduler")],
 }
-_AGENTS: dict[str, str | None] = {"for_alex": "alex", "for_priya": "priya", "for_dana": "dana", "loner": None}
+_AGENTS: dict[str, str | None] = {
+    "for_alex": "alex",
+    "for_priya": "priya",
+    "for_dana": "dana",
+    "for_sam": "sam",
+    "loner": None,
+}
 
 
 @dataclass

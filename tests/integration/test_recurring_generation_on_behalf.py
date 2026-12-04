@@ -123,9 +123,14 @@ async def test_an_agent_for_a_member_and_an_autonomous_agent_generate_as_before(
 
     assert await _materialize(db_session, pattern.id) == len(DUE) + 1
 
-    assert [i.original_occurrence_at for i in await issues_of(db_session, pattern.id)] == [*DUE, AHEAD]
+    issues = await issues_of(db_session, pattern.id)
+    assert [i.original_occurrence_at for i in issues] == [*DUE, AHEAD]
     assert await exceptions_of(db_session, pattern.id) == []
     assert await refusals(db_session, w.user(author)) == []
+    # The history names the person an agent works for, and nobody for an autonomous one.
+    journal = await db_session.scalar(select(Journal).where(Journal.issue_id == issues[0].id))
+    assert journal is not None and journal.user_id == w.user(author).id
+    assert journal.on_behalf_of_id == (w.user("alex").id if author == "for_alex" else None)
 
 
 async def test_a_persons_pattern_is_unchanged(db_session: AsyncSession, world: World) -> None:
@@ -138,14 +143,45 @@ async def test_a_persons_pattern_is_unchanged(db_session: AsyncSession, world: W
     assert await exceptions_of(db_session, pattern.id) == []
 
 
-async def test_flexible_pattern_skips_its_due_occurrence_and_waits(db_session: AsyncSession, world: World) -> None:
+async def test_flexible_pattern_skips_its_due_occurrences_at_once_and_resumes(
+    db_session: AsyncSession, world: World
+) -> None:
     w = world
     pattern = await new_pattern(db_session, w, "for_alex", "Flexible", anchor_mode="flexible")
     await leave(db_session, w.user("alex"), w.home)
 
     assert await _materialize(db_session, pattern.id) == 0
+    assert [(e.occurrence_at, e.reason) for e in await exceptions_of(db_session, pattern.id)] == [
+        (d, REFUSED) for d in DUE
+    ]
 
-    assert [(e.occurrence_at, e.reason) for e in await exceptions_of(db_session, pattern.id)] == [(DUE[0], REFUSED)]
+    await join(db_session, w.user("alex"), w.home, w.roles["Planner"])
+    await db_session.commit()
+    clear_role_cache(db_session)
+    assert await _materialize(db_session, pattern.id) == 1
+    assert [i.original_occurrence_at for i in await issues_of(db_session, pattern.id)] == [AHEAD]
+
+
+async def test_a_refused_override_becomes_a_skip_and_a_new_override_clears_the_reason(
+    db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    pattern = await new_pattern(db_session, w, "for_alex", "Agent check")
+    service = RecurringPatternService()
+    await service.override_occurrence(db_session, pattern, DUE[0], {"subject": "Special"}, w.user("alex"))
+    await db_session.commit()
+    await leave(db_session, w.user("alex"), w.home)
+
+    assert await _materialize(db_session, pattern.id) == 0
+    first = (await exceptions_of(db_session, pattern.id))[0]
+    assert (first.occurrence_at, first.kind, first.reason, first.override_payload) == (DUE[0], "skip", REFUSED, None)
+
+    stored = await stored_pattern(db_session, pattern.id)
+    assert stored is not None
+    await service.override_occurrence(db_session, stored, DUE[0], {"subject": "Again"}, w.user("alex"))
+    await db_session.commit()
+    first = (await exceptions_of(db_session, pattern.id))[0]
+    assert (first.kind, first.reason, first.override_payload) == ("override", None, {"subject": "Again"})
 
 
 async def test_the_celery_poller_isolates_a_refused_pattern(db_session: AsyncSession, world: World) -> None:
@@ -155,8 +191,9 @@ async def test_the_celery_poller_isolates_a_refused_pattern(db_session: AsyncSes
 
     processed, created, errors = await recurring._generate_for_session(db_session, NOW, batch_size=10)
 
-    assert errors == 0 and processed >= 3
+    # Three patterns: the world's own (by alex), the refused one and the allowed one.
+    assert (processed, errors) == (3, 0)
     assert await issues_of(db_session, refused.id) == []
     assert {e.reason for e in await exceptions_of(db_session, refused.id)} == {REFUSED}
     assert len(await issues_of(db_session, allowed.id)) == len(DUE) + 1
-    assert created >= len(DUE) + 1
+    assert created == 2 * (len(DUE) + 1)
