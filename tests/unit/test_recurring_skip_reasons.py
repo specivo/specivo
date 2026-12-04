@@ -30,6 +30,8 @@ _CASES = [
         "The person the agent works for lacks a permission",
         "on_behalf_of_not_permitted",
     ),
+    # A pair the checks refuse (or a future code) falls back to a generic text.
+    ("on_behalf_of_inactive", "add_issues", "Skipped by the generator", "on_behalf_of_inactive, missing add_issues"),
 ]
 
 
