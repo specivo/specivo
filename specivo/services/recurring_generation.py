@@ -59,7 +59,9 @@ The author must still be allowed
     audited once per run that skipped something
     (``recurring_author_refused``). The pattern stays as it is, so the series
     resumes when the author gets access back or a manager takes the series
-    over (``RecurringPatternService.take_over``).
+    over (``RecurringPatternService.take_over``). The checks themselves live
+    in :mod:`specivo.services.recurring_refusal`, together with the check of
+    the last writer's person (an agent that edited someone else's pattern).
 
 An agent's pattern acts for the agent's person
     Generation writes as the pattern's author. When the author is a service
@@ -114,35 +116,24 @@ from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.project import Project
-from specivo.models.recurrence_exception import (
-    REASON_AUTHOR_INACTIVE,
-    REASON_AUTHOR_NOT_PERMITTED,
-    RecurrenceException,
-)
+from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
-from specivo.services import acting_principal, issue_privacy
+from specivo.services import acting_principal, recurring_refusal
 from specivo.services.issue_assignees import assignable_ids, assignable_or_none
 from specivo.services.issue_service import CreateChecks, IssueService
 from specivo.services.journal_service import JournalService
-from specivo.services.permission_service import Permission, check_permission
 from specivo.services.recurrence import expand_macros, expand_occurrences, next_assignable, rotation_user_ids
 from specivo.services.recurring_occurrences import RecurringOccurrenceReader
-from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 logger = logging.getLogger(__name__)
-
-#: The refusals that name a permission in ``RecurrenceException.missing_permission``.
-_NOT_PERMITTED = frozenset({acting_principal.CODE_NOT_PERMITTED, REASON_AUTHOR_NOT_PERMITTED})
-#: The refusals of the author itself (the others are of the person an agent works for).
-_AUTHOR_REFUSALS = frozenset({REASON_AUTHOR_INACTIVE, REASON_AUTHOR_NOT_PERMITTED})
 
 #: A generated issue takes the privacy and metadata its pattern was saved with;
 #: its assignee was already filtered by ``assignable_or_none`` or, for a rotation, by
 #: ``assignable_ids`` in ``_rotation_assignee`` (one check, not two).
 #: For an agent's pattern the person's ``set_issues_private`` is asked before the
-#: run (``_check_person``), and the "on behalf of" guard, which has no switch,
+#: run (``recurring_refusal``), and the "on behalf of" guard, which has no switch,
 #: asks it again in ``issue_privacy.resolve``.
 _GENERATED_CHECKS = CreateChecks(privacy_permission=False, metadata=False, assignee=False)
 
@@ -159,10 +150,8 @@ class _Run:
     exdates: set[datetime]
     overrides: dict[datetime, RecurrenceException]
     locale: str
-    #: Why the author, or the author's person, may not create this series' issues now (a refusal code), or None.
-    refusal: str | None = None
-    #: The permission lacking when :attr:`refusal` is set (named in the audit row).
-    refused_permission: Permission = Permission.ADD_ISSUES
+    #: Why the series' issues may not be created now (:func:`recurring_refusal.check`), or None.
+    refusal: recurring_refusal.Refusal | None = None
     #: The occurrences this run recorded as skipped because of :attr:`refusal`.
     skipped: list[datetime] = field(default_factory=list)
     #: The rotation members who may be assigned, asked once per run (it cannot change within one).
@@ -223,76 +212,16 @@ class RecurringGenerator(RecurringOccurrenceReader):
         )
 
         with acting_principal.as_account(author) as principal:
-            await self._check_author(session, run, principal)
+            run.refusal = await recurring_refusal.check(session, pattern, project, author, principal)
             if pattern.anchor_mode == "fixed":
                 created = await self._materialize_fixed(session, run)
             else:
                 created = await self._materialize_flexible(session, run)
             if run.refusal is not None and run.skipped:
-                await self._report_refusal(session, run, principal)
+                await recurring_refusal.report(session, pattern, project, author, run.refusal, len(run.skipped))
 
         await self._record_run(session, pattern, now, created)
         return created
-
-    async def _check_author(
-        self, session: AsyncSession, run: _Run, principal: acting_principal.ActingPrincipal | None
-    ) -> None:
-        """Set :attr:`_Run.refusal` when the author, or an agent author's person, may not create the series' issues.
-
-        In this order, so the reason names the first cause: the author is not
-        active; the person an agent works for is refused (:meth:`_check_person`);
-        the author does not hold ``add_issues``, or ``set_issues_private`` for a
-        pattern whose privacy differs from its tracker's default (an
-        administrator holds both, by the rule of
-        ``acting_principal.account_holds_admin``). Runs under the
-        author's principal, so an administrator agent working for a person who
-        is not an administrator is judged by its own roles.
-        """
-        author, project_id = run.author, run.project.id
-        if author.status != "active" or author.is_system_principal:
-            run.refusal = REASON_AUTHOR_INACTIVE
-            return
-        if principal is not None and principal.acts_for_someone_else:
-            await self._check_person(session, run)
-            if run.refusal is not None:
-                return
-        # Asked separately from ``check_permission``: it reads an agent's person afresh, so an administrator
-        # agent counts as one only while its person is an active administrator, also for an autonomous run.
-        if await acting_principal.account_holds_admin(session, author):
-            return
-        for permission in await self._author_permissions(session, run.pattern):
-            if not await check_permission(author, project_id, permission, session):
-                run.refused_permission = permission
-                run.refusal = REASON_AUTHOR_NOT_PERMITTED
-                return
-
-    @staticmethod
-    async def _author_permissions(session: AsyncSession, pattern: RecurringPattern) -> list[Permission]:
-        """What the author must hold for *pattern*'s issues: ``add_issues``, and ``set_issues_private`` when needed.
-
-        The privacy is needed when the pattern's differs from its tracker's
-        default, read now (the tracker's default may have changed since the save).
-        """
-        if pattern.is_private == await issue_privacy.private_by_default(session, pattern.template_tracker_id):
-            return [Permission.ADD_ISSUES]
-        return [Permission.ADD_ISSUES, Permission.SET_ISSUES_PRIVATE]
-
-    async def _check_person(self, session: AsyncSession, run: _Run) -> None:
-        """Set :attr:`_Run.refusal` when the author's person may not create the series' issues now.
-
-        The person must add issues in the project, and, when the pattern's
-        privacy differs from its tracker's default, hold ``set_issues_private``
-        there too (the check its save made, asked again: the person may have
-        lost it since). Called only for an agent working for a person.
-        """
-        pattern, author, project_id = run.pattern, run.author, run.project.id
-        run.refusal = await acting_principal.person_refusal(session, author, Permission.ADD_ISSUES, project_id)
-        if run.refusal is not None or pattern.is_private == await issue_privacy.private_by_default(
-            session, pattern.template_tracker_id
-        ):
-            return
-        run.refused_permission = Permission.SET_ISSUES_PRIVATE
-        run.refusal = await acting_principal.person_refusal(session, author, Permission.SET_ISSUES_PRIVATE, project_id)
 
     @staticmethod
     async def _record_run(
@@ -406,68 +335,19 @@ class RecurringGenerator(RecurringOccurrenceReader):
 
         A ``*_not_permitted`` skip also names the permission that was lacking.
         """
+        refusal = run.refusal
+        if refusal is None:  # called only for a refused run
+            return
         exc = run.overrides.get(occurrence)
         if exc is None:
             exc = RecurrenceException(recurring_pattern_id=run.pattern.id, occurrence_at=occurrence)
         exc.kind = "skip"
         exc.override_payload = None
-        exc.reason = run.refusal
-        exc.missing_permission = run.refused_permission.value if run.refusal in _NOT_PERMITTED else None
+        exc.reason = refusal.code
+        exc.missing_permission = refusal.missing_permission
         session.add(exc)
         await session.flush()
         run.skipped.append(occurrence)
-
-    @staticmethod
-    async def _report_refusal(
-        session: AsyncSession, run: _Run, principal: acting_principal.ActingPrincipal | None
-    ) -> None:
-        """Log and audit a run that skipped occurrences because of :attr:`_Run.refusal`.
-
-        The author's own refusal is audited as ``recurring_author_refused``,
-        one row per run (a run skips only occurrences not skipped before);
-        the person's as ``on_behalf_of_refused``, throttled.
-        """
-        code = run.refusal
-        if code is None:
-            return
-        if code in _AUTHOR_REFUSALS:
-            await RecurringGenerator._report_author_refusal(session, run, code)
-            return
-        if principal is None:  # a person's refusal comes only from ``_check_person``, run under an agent's principal
-            raise RuntimeError(f"refusal {code} without an acting principal")
-        logger.warning(
-            "Recurring pattern %d: the person its agent works for lacks %s in project %d (%s); "
-            "skipped %d occurrence(s)",
-            run.pattern.id,
-            run.refused_permission.value,
-            run.project.id,
-            code,
-            len(run.skipped),
-        )
-        project_id, permission = run.project.id, run.refused_permission
-        await acting_principal.audit_refusal(session, run.author, principal, permission, project_id, code)
-
-    @staticmethod
-    async def _report_author_refusal(session: AsyncSession, run: _Run, code: str) -> None:
-        """Log and audit (``recurring_author_refused``) a run refused because of its author (*code*)."""
-        logger.warning(
-            "Recurring pattern %d: its author %d may not create issues in project %d (%s); skipped %d occurrence(s)",
-            run.pattern.id,
-            run.author.id,
-            run.project.id,
-            code,
-            len(run.skipped),
-        )
-        await SecurityAuditService().log_event(
-            session,
-            AuditEvent.RECURRING_AUTHOR_REFUSED,
-            user_id=run.author.id,
-            resource_type="recurring_pattern",
-            resource_id=run.pattern.id,
-            project_id=run.project.id,
-            permission=run.refused_permission.value if code == REASON_AUTHOR_NOT_PERMITTED else None,
-            details={"reason": code, "skipped": len(run.skipped)},
-        )
 
     # ------------------------------------------------------------------
     # Per-occurrence issue generation

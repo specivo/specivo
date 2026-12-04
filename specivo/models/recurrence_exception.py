@@ -12,8 +12,8 @@ materialised issue:
 
 A skip the generator records itself carries why in ``reason``: the pattern's
 author is not active (``author_inactive``) or may no longer add issues in the
-project (``author_not_permitted``), or the person a pattern's agent works for
-was refused (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With
+project (``author_not_permitted``), or the person a pattern's agent (or the
+agent that saved it last) works for was refused (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With
 a ``*_not_permitted`` reason, ``missing_permission`` names the permission that
 was lacking (``add_issues`` or ``set_issues_private``); a skip or override a
 person or agent saves has neither.

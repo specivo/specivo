@@ -4,12 +4,15 @@ The tools reach the pattern service's "on behalf of" guard, authenticated by
 API key as a real client is. ``for_priya`` (person outside ``home``) and
 ``for_dana`` (person without ``manage_recurring_tasks``) get a tool error for
 every write and nothing is stored. ``for_alex`` (for a member) and ``loner``
-(autonomous) work as before. Taking a series over follows the same rule.
+(autonomous) work as before. Taking a series over follows the same rule. An
+agent's update of someone else's pattern makes it the last writer, checked for
+its person at generation.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -26,12 +29,14 @@ from specivo.mcp.register.recurring import (
     specivo_update_recurring_pattern,
 )
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.recurring_pattern_service import RecurringPatternService
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.on_behalf_recurring_world import (
     DTSTART,
     World,
     build_world,
     exceptions_of,
+    leave,
     pattern_count,
     refusals,
     stored_pattern,
@@ -159,3 +164,23 @@ async def test_take_over_makes_the_caller_the_author(db_session: AsyncSession, w
     )
     [row] = list(await db_session.scalars(stmt))
     assert row.details == {"previous_author_id": w.user("alex").id}
+
+
+async def test_an_agents_update_of_someone_elses_pattern_is_checked_for_its_person(
+    db_session: AsyncSession, world: World
+) -> None:
+    """The author stays; the agent is the last writer, so its person's loss of access stops the series."""
+    w = world
+    args = {"project_key": w.home.key, "pattern_id": w.pattern_id}
+    await _call(w, "for_sam", specivo_update_recurring_pattern, **args, template_subject="Rewritten")
+    stored = await stored_pattern(db_session, w.pattern_id)
+    assert stored is not None
+    assert (stored.author_id, stored.last_written_by_id) == (w.user("alex").id, w.user("for_sam").id)
+
+    await leave(db_session, w.user("sam"), w.home)
+    created = await RecurringPatternService().materialize(db_session, stored, DTSTART + timedelta(hours=1))
+    await db_session.commit()
+    assert created == []
+    assert [(e.reason, e.missing_permission) for e in await exceptions_of(db_session, w.pattern_id)] == [
+        ("on_behalf_of_not_permitted", "add_issues")
+    ]

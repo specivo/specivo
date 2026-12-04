@@ -277,8 +277,8 @@ async def test_pattern_rest_update_and_split_check_the_caller(
     )
     assert resp.status_code == 403
 
-    # A split creates a new pattern authored by the original author (the lead);
-    # its privacy is still checked against the reporter making the split.
+    # A split makes the reporter the new series' author, and its privacy is
+    # checked against them.
     new_pattern = _pattern(world, template_tracker_id=world["plain"].id, is_private=True).model_dump(mode="json")
     resp = await client.post(
         f"{base}split/",

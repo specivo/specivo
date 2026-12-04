@@ -218,8 +218,9 @@ point forward.
 ## When the author leaves
 
 Every issue a pattern generates is created as the pattern's **author**: the person or agent who
-created it (a split keeps the original author). Saving a pattern needs its author to have **Add
-issues** in the project, and before each generation run Specivo checks that the author is still
+created it. A this-and-future split makes whoever splits the series the author of the new series
+(see [Splits and edits by someone else](#splits-and-edits-by-someone-else)). Saving a pattern
+needs its author to have **Add issues** in the project, and before each generation run Specivo checks that the author is still
 active and still has it. For a pattern whose privacy differs from its tracker's default (read at each
 run), the author also needs **Make issues private**. A Specivo administrator passes without being a
 member of the project, as everywhere else; an administrator agent that works for a person counts as
@@ -247,9 +248,27 @@ permissions. Taking a series over works whether or not its author is still activ
 hand over a series of someone who stays; the change and the previous author are recorded in the
 [audit log](../install/audit-log.md#recurring-patterns) as `recurring_pattern_taken_over`. The
 default assignee and the rotation are then judged for the new author at every run: someone they may
-not assign issues to is left out. A this-and-future split keeps the original author, so split a
-refused author's series only after taking it over. There is no take-over on the web page yet; there,
+not assign issues to is left out. There is no take-over on the web page yet; there,
 delete the pattern and create it again under your name.
+
+### Splits and edits by someone else
+
+A **this-and-future split** makes the person or agent who splits the series the author of the new
+series, so splitting needs the same **Add issues** (and, for a pattern whose privacy differs from its
+tracker's default, **Make issues private**) as creating a pattern. The new series is then checked at
+every run like any other: for its author, and, when an agent split it, for the person that agent
+works for. The original series up to the split keeps its author and runs as before.
+
+A plain edit keeps the author. Specivo records who saved the pattern last (`last_written_by_id` in the
+REST API); overriding one occurrence counts as saving the pattern, skipping one does not. When that is an agent that works for a person and is not the author, each run also checks
+that person, as for an agent's own pattern (see [Through an AI agent](#through-an-ai-agent)): they
+must be active, have **Add issues** in the project and, for a pattern whose privacy differs from its
+tracker's default, **Make issues private**. If not, the due occurrences are skipped with the reason
+`on_behalf_of_inactive` or `on_behalf_of_not_permitted`, and the
+[audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused` for the agent
+that made the edit. Only the person counts; whether that agent itself is still active does not, as
+the issues are created as the author. When the author or another person saves the pattern again, or
+someone takes it over, they become the last writer and this extra check no longer applies.
 
 ## Skipping a single occurrence
 
@@ -293,6 +312,8 @@ the [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_
 agent. The pattern itself stays enabled and unchanged. Once the person gets access back, later
 occurrences are generated again, and the occurrences skipped in the meantime are not created after
 the fact. The author's own check ([When the author leaves](#when-the-author-leaves)) runs as well.
+The same person check runs for a series an agent split, which it authors, and for someone else's pattern an agent
+saved last (see [Splits and edits by someone else](#splits-and-edits-by-someone-else)).
 
 The pattern page lists the latest skipped occurrences under **Skipped occurrences**, each with the
 reason: skipped by a person or agent, the pattern's author is not active or lacks a permission (see

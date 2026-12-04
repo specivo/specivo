@@ -173,6 +173,8 @@ class RecurringPatternOut(BaseModel):
     enabled: bool
     #: Who generated issues are written as; generation stops while they may not add issues.
     author_id: int
+    #: Who saved the pattern last; an agent working for a person other than the author is checked for its person too.
+    last_written_by_id: int | None
 
     anchor_mode: str
     base_date_strategy: str
@@ -246,7 +248,7 @@ class SkippedOccurrenceOut(BaseModel):
     ``reason`` is None for a skip a person or agent saved. A skip the generator
     recorded holds the refusal code: the pattern's author is not active
     (``author_inactive``) or lacks a permission (``author_not_permitted``), or
-    the person a pattern's agent works for was refused
+    the person a pattern's agent (or the agent that saved it last) works for was refused
     (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With a
     ``*_not_permitted`` code, ``missing_permission`` names what was lacking
     (``add_issues`` or ``set_issues_private``; None when unknown).
