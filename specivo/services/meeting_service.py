@@ -187,14 +187,11 @@ def principal_details(actor: User) -> dict[str, Any]:
 
 
 async def _may_list_user(session: AsyncSession, reader: User, user_id: int) -> bool:
-    """Whether *reader* may be told who *user_id* is (filtering by someone shown as "Someone" would name them)."""
-    from specivo.services.permission_service import visible_users_clause
+    """Whether *reader* (and an agent's person) may be told who *user_id* is.
 
-    stmt = select(User.id).where(User.id == user_id)
-    clause = await visible_users_clause(session, reader)
-    if clause is not None:
-        stmt = stmt.where(clause)
-    return await session.scalar(stmt) is not None
+    Filtering by someone shown as "Someone" would name them.
+    """
+    return user_id in await meeting_participants.listable_by_viewers(session, reader, {user_id})
 
 
 class MeetingService:

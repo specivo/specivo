@@ -11,6 +11,10 @@ Replacing keeps the rows of people who stay (their role may change), deletes
 the others and inserts the new ones with the actor's provenance. Rows outlive
 the user's membership: being a participant grants nothing without
 ``view_meetings`` in the project (``meeting_visibility``).
+
+Reading names users the same way: a user is named only when the reader, and
+the person an agent acts for, may both list them (:func:`people_out`);
+anyone else is "Someone".
 """
 
 from __future__ import annotations
@@ -155,7 +159,7 @@ async def still_nameable(
 
 
 async def viewers(session: AsyncSession, actor: User) -> list[User]:
-    """The actor, and the person an agent acts for: both must be able to see what a write names.
+    """The actor, and the person an agent acts for: both must be able to see what a write names or a read shows.
 
     For external participants the actor's own check already includes the
     person (``meeting_visibility``, rule 5); the person stays in the list for
@@ -166,7 +170,11 @@ async def viewers(session: AsyncSession, actor: User) -> list[User]:
     if principal is None or not principal.acts_for_someone_else:
         return [actor]
     person = await session.get(User, principal.on_behalf_of_id)
-    return [actor] if person is None else [actor, person]
+    if person is None:
+        # Fail closed: never fall back to the account's own rights (403 ``on_behalf_of_inactive``).
+        await acting_principal.require_active_person(session, actor, principal)
+        raise AssertionError("unreachable: a missing person is refused above")
+    return [actor, person]
 
 
 async def _check_ids(session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User) -> None:
@@ -293,13 +301,32 @@ async def user_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:
     return [uid for uid in rows.scalars() if uid is not None]
 
 
-async def people_out(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, ParticipantUserOut]:
-    """How *reader* sees each of *user_ids*: named when they may list the user, else "Someone" without an id."""
+async def listable_by_viewers(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, User]:
+    """The users among *user_ids* that *reader*, and the person an agent acts for, may both list.
+
+    A meeting read of an agent is bound by its person (``meeting_visibility``,
+    rule 5), and so is every name it shows: one statement with the visibility
+    clause of each viewer.
+    """
     if not user_ids:
         return {}
     stmt = select(User).where(User.id.in_(user_ids))
-    clause = await visible_users_clause(session, reader)
-    listed = {u.id: u for u in (await session.execute(stmt.where(clause) if clause is not None else stmt)).scalars()}
+    for viewer in await viewers(session, reader):
+        clause = await visible_users_clause(session, viewer)
+        if clause is not None:
+            stmt = stmt.where(clause)
+    return {u.id: u for u in (await session.execute(stmt)).scalars()}
+
+
+async def people_out(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, ParticipantUserOut]:
+    """How *reader* sees each of *user_ids*: named when every viewer may list the user, else "Someone" without an id.
+
+    The viewers are the reader and, for an agent, the person it acts for
+    (:func:`viewers`), so an agent never names a user its person could not list.
+    """
+    if not user_ids:
+        return {}
+    listed = await listable_by_viewers(session, reader, user_ids)
     someone = _("Someone")
     return {
         uid: (

@@ -14,8 +14,9 @@ current permissions:
 * the journal, with the private note rule (``view_private_notes`` in the
   project, or the reader wrote it); an unreadable journal gives no excerpt
   and no anchor;
-* actors, only those the reader may list (``visible_users_clause``); anyone
-  else is "Someone", without an id;
+* actors, only those the reader may list (``visible_users_clause``); on a
+  ``meeting`` row read by an agent, only those its person may list too
+  (``meeting_visibility``, rule 5); anyone else is "Someone", without an id;
 * field names and values through :mod:`specivo.services.activity_lookups`, as
   the issue history names them.
 
@@ -216,10 +217,10 @@ class NotificationRenderer:
         meetings = await _visible_meetings(session, reader, rows)
         accessible = [r for r in rows if _subject_visible(r, issues, meetings)]
         journals = await self._readable_journals(session, reader, accessible, issues)
-        actors = await self._actors(session, reader, {i for r in accessible for i in _actor_ids(r)})
+        actors = await self._row_actors(session, reader, accessible)
         changes = {r.id: _combined_changes(r.data or {}) for r in accessible}
         names = await self._lookups(session, reader, accessible, changes)
-        views = [self._view(r, issues, journals, actors, changes.get(r.id, []), names) for r in rows]
+        views = [self._view(r, issues, journals, actors.get(r.id, {}), changes.get(r.id, []), names) for r in rows]
         return _with_meetings(views, rows, meetings)
 
     # ------------------------------------------------------------------
@@ -263,14 +264,31 @@ class NotificationRenderer:
             jid: j for jid, j in found.items() if not j.is_private or j.user_id == reader.id or j.project_id in allowed
         }
 
-    async def _actors(self, session: AsyncSession, reader: User, ids: set[int]) -> dict[int, ActorView]:
-        """The actors the reader may list, by id; anyone missing renders as "Someone"."""
+    async def _row_actors(
+        self, session: AsyncSession, reader: User, rows: Sequence[Notification]
+    ) -> dict[int, dict[int, ActorView]]:
+        """The actors each of *rows* may name, by row id.
+
+        A ``meeting`` row names only actors the reader and an agent's person
+        may both list (:func:`_meeting_viewers`); any other row, those the
+        reader may list.
+        """
+        ids: dict[bool, set[int]] = {True: set(), False: set()}
+        for row in rows:
+            ids[row.meeting_id is not None].update(_actor_ids(row))
+        plain = await self._actors(session, [reader], ids[False])
+        bound = await self._actors(session, await _meeting_viewers(session, reader), ids[True])
+        return {row.id: bound if row.meeting_id is not None else plain for row in rows}
+
+    async def _actors(self, session: AsyncSession, viewers: Sequence[User], ids: set[int]) -> dict[int, ActorView]:
+        """The actors every one of *viewers* may list, by id; anyone missing renders as "Someone"."""
         if not ids:
             return {}
         stmt = select(User.id, User.display_name, User.login, User.is_service_account).where(User.id.in_(ids))
-        visible = await visible_users_clause(session, reader)
-        if visible is not None:
-            stmt = stmt.where(visible)
+        for viewer in viewers:
+            visible = await visible_users_clause(session, viewer)
+            if visible is not None:
+                stmt = stmt.where(visible)
         out: dict[int, ActorView] = {}
         for row in (await session.execute(stmt)).all():
             automation = str(row.login).startswith("$")
@@ -392,6 +410,17 @@ class NotificationRenderer:
                 return tpl.STATUS_CHANGE_SINGLE_UNNAMED.format(actor=actor)
             return tpl.STATUS_CHANGE_SINGLE.format(actor=actor, status=status)
         return tpl.SINGLE.get(row.kind, tpl.ISSUE_CHANGE_SINGLE).format(actor=actor)
+
+
+async def _meeting_viewers(session: AsyncSession, reader: User) -> list[User]:
+    """Who must be able to list an actor named on a ``meeting`` row: the reader, and an agent's person.
+
+    Every meeting read of an agent is bound by the person it acts for, names
+    included (``meeting_visibility``, rule 5; ``meeting_participants.people_out``).
+    """
+    from specivo.services.meeting_participants import viewers
+
+    return await viewers(session, reader)
 
 
 async def _visible_meetings(
