@@ -16,7 +16,8 @@ Revises: 0114
 
 Each partition has an HNSW index on ``(<vector>::halfvec(<dimensions>))
 halfvec_cosine_ops`` (``ix_<table>_m<id>_hnsw``), built after its rows are
-copied, with a raised ``maintenance_work_mem`` (transaction-local). The names
+copied, with a raised ``maintenance_work_mem`` and no parallel workers
+(transaction-local; see :data:`_INDEX_BUILD_MEMORY`). The names
 are the ones :mod:`specivo.core.vector_partitions` uses for models registered
 later. Rows are copied with a cast; nothing is embedded again. A stored vector
 whose size is not its model's (no search could use it) is left out and counted
@@ -49,7 +50,10 @@ logger = logging.getLogger("alembic.runtime.migration")
 
 #: The largest halfvec pgvector indexes with HNSW (``specivo.core.vector_partitions``).
 _MAX_INDEXED_DIMENSIONS = 4000
-_INDEX_BUILD_MEMORY = "512MB"
+#: Memory for each index build, in the server process: the build runs without parallel workers,
+#: whose shared memory segment is as large as this and does not fit the 64 MB ``/dev/shm`` a
+#: Docker container gets by default (the build would fail with "could not resize shared memory").
+_INDEX_BUILD_MEMORY = "256MB"
 _OLD = "_0115"
 # Constraint names are given: PostgreSQL would pick "..._fkey1" for a new table while the
 # renamed old one still holds "..._fkey".
@@ -87,14 +91,14 @@ _COPY = {
         "embedding",
         "INSERT INTO chunk_embeddings_m{id} (chunk_id, model_id, created_at, updated_at, embedding)"
         " SELECT chunk_id, model_id, created_at, updated_at, embedding::halfvec FROM {old}"
-        " WHERE model_id = {id} AND vector_dims(embedding) = {dims}",
+        " WHERE model_id = {id} AND vector_dims(embedding) = {dims} ORDER BY chunk_id",
     ),
     "entity_vectors": (
         "vector",
         "INSERT INTO entity_vectors_m{id} (search_source_id, model_id, project_id, source_type, vector, updated_at)"
         " SELECT ev.search_source_id, ev.model_id, ss.project_id, ss.source_type, ev.vector::halfvec, ev.updated_at"
         " FROM {old} ev JOIN search_sources ss ON ss.id = ev.search_source_id"
-        " WHERE ev.model_id = {id} AND vector_dims(ev.vector) = {dims}",
+        " WHERE ev.model_id = {id} AND vector_dims(ev.vector) = {dims} ORDER BY ev.search_source_id",
     ),
 }
 
@@ -112,6 +116,7 @@ def _models() -> list[tuple[int, int]]:
 
 def _set_index_memory() -> None:
     op.execute(f"SET LOCAL maintenance_work_mem = '{_INDEX_BUILD_MEMORY}'")
+    op.execute("SET LOCAL max_parallel_maintenance_workers = 0")
 
 
 def _rename_old(table: str) -> str:
@@ -180,8 +185,7 @@ def downgrade() -> None:
                 CONSTRAINT chunk_embeddings_model_id_fkey REFERENCES embedding_models (id) ON DELETE CASCADE,
             created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
             updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-            embedding VECTOR NOT NULL,
-            CONSTRAINT uq_chunk_embedding UNIQUE (chunk_id, model_id)
+            embedding VECTOR NOT NULL
         )
         """
     )
@@ -191,6 +195,7 @@ def downgrade() -> None:
         " ORDER BY model_id, chunk_id"
     )
     op.execute(f"DROP TABLE {old}")
+    op.execute("ALTER TABLE chunk_embeddings ADD CONSTRAINT uq_chunk_embedding UNIQUE (chunk_id, model_id)")
     op.execute("CREATE INDEX ix_chunk_embeddings_model_id ON chunk_embeddings (model_id)")
     op.execute(
         "CREATE INDEX ix_chunk_embeddings_hnsw_384 ON chunk_embeddings"

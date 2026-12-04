@@ -422,9 +422,8 @@ slowly with the number of chunks. Check that each model's index exists and is va
       "SELECT m.name, x.indisvalid FROM embedding_models m
          LEFT JOIN pg_index x ON x.indexrelid = to_regclass('ix_chunk_embeddings_m' || m.id || '_hnsw')"
 
-`t` is what you want. An empty `indisvalid` means the index is missing: restart the `api` container
-(the seed creates the local model's storage) or start a [backfill](#index-existing-content), which
-both create it. `f` means it is broken; rebuild it without blocking search with
+`t` is what you want. An empty `indisvalid` means the index is missing: start a
+[backfill](#index-existing-content), which builds it (content saves wait while it does). `f` means it is broken; rebuild it without blocking search with
 `REINDEX INDEX CONCURRENTLY ix_chunk_embeddings_m<id>_hnsw` in the same `psql`. Check the pgvector
 version too (`SELECT extversion FROM pg_extension WHERE extname = 'vector'`): before 0.8 the index
 is not used. With the index in place, a reader who can see only a few projects of a large instance is the

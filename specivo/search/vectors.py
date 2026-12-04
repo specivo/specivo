@@ -46,9 +46,11 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.constants import SEMANTIC_MAX_INDEX_CANDIDATES
 from specivo.core.postgres_support import MIN_PGVECTOR_VERSION, parse_version
 from specivo.core.vector_partitions import (
     ModelVectorTable,
+    VectorStorageBusyError,
     VectorStorageError,
     check_dimensions,
     drop_partition,
@@ -61,10 +63,11 @@ from specivo.models.vectors import ChunkEmbedding, EntityVector
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "CENTRED_COSINE_SQL",
     "CHUNKS",
     "ENTITIES",
+    "VectorStorageBusyError",
     "VectorStorageError",
+    "analyze",
     "best_chunk_ranking",
     "chunk_mean_ranking",
     "count_embeddings",
@@ -94,6 +97,10 @@ _TABLES = (CHUNKS, ENTITIES)
 #: Callers pass ``vector`` (single precision) expressions: differences of ``halfvec`` lose digits.
 CENTRED_COSINE_SQL = "1 - (({a} - {m}) <=> ({b} - {m}))"
 
+#: Tuples an iterative index scan may visit (``hnsw.max_scan_tuples``, default 20,000): enough for the
+#: largest candidate round, so a scan that stops at the cap is not taken for an index that ran out.
+_MAX_SCAN_TUPLES = 4 * SEMANTIC_MAX_INDEX_CANDIDATES
+
 # Whether the database's pgvector supports iterative index scans, read once per
 # process by :func:`prepare_index_scan` (None until then).
 _iterative_scan: bool | None = None
@@ -104,17 +111,19 @@ _iterative_scan: bool | None = None
 # ---------------------------------------------------------------------------
 
 
-async def ensure_model_storage(session: AsyncSession, model: EmbeddingModel) -> bool:
+async def ensure_model_storage(session: AsyncSession, model: EmbeddingModel, *, build_index: bool = True) -> bool:
     """Create *model*'s partition and HNSW index in both vector tables where missing; True when any was created.
 
     Raises :class:`VectorStorageError` for a model pgvector cannot index
     (more than 4,000 dimensions), before anything is created: such a model
-    would otherwise be searched by an exact scan of every vector.
+    would otherwise be searched by an exact scan of every vector. With
+    *build_index* False (the seed, at every start), an index missing over
+    existing rows is logged instead of built.
     """
     check_dimensions(model.dimensions)
     created = False
     for table in _TABLES:
-        created |= await ensure_partition(session, table, model.id, model.dimensions)
+        created |= await ensure_partition(session, table, model.id, model.dimensions, build_index=build_index)
     return created
 
 
@@ -153,9 +162,10 @@ async def prepare_index_scan(session: AsyncSession) -> bool:
     await session.execute(
         text(
             "SELECT set_config('hnsw.ef_search', :ef_search, true), "
-            "set_config('hnsw.iterative_scan', 'relaxed_order', true)"
+            "set_config('hnsw.iterative_scan', 'relaxed_order', true), "
+            "set_config('hnsw.max_scan_tuples', :max_scan, true)"
         ),
-        {"ef_search": str(get_settings().search_hnsw_ef_search)},
+        {"ef_search": str(get_settings().search_hnsw_ef_search), "max_scan": str(_MAX_SCAN_TUPLES)},
     )
     return True
 
@@ -209,7 +219,11 @@ async def nearest(
 async def upsert(
     session: AsyncSession, model_id: int, chunk_id: int, vector: Sequence[float], *, replace: bool = False
 ) -> None:
-    """Store a chunk's embedding; an existing one is kept, or replaced with *replace*."""
+    """Store a chunk's embedding; an existing one is kept, or replaced with *replace*.
+
+    *vector* must have the model's size (the caller holds the model): the
+    index's cast would refuse any other, aborting the transaction.
+    """
     stmt = pg_insert(ChunkEmbedding).values(chunk_id=chunk_id, model_id=model_id, embedding=list(vector))
     if replace:
         stmt = stmt.on_conflict_do_update(
@@ -254,6 +268,12 @@ def source_has_embedding(model_id: int) -> ColumnElement[bool]:
     )
 
 
+async def analyze(session: AsyncSession) -> None:
+    """Refresh the planner statistics of both vector tables (autovacuum never analyzes a partitioned parent)."""
+    for table in _TABLES:
+        await session.execute(text(f"ANALYZE {table.parent}"))
+
+
 async def count_embeddings(session: AsyncSession, model_id: int) -> int:
     """How many chunks *model_id* has embedded."""
     stmt = select(func.count()).select_from(ChunkEmbedding).where(ChunkEmbedding.model_id == model_id)
@@ -295,6 +315,7 @@ async def refresh_entity_vectors(session: AsyncSession, model_id: int, scope: Co
         where=or_(
             EntityVector.vector.is_distinct_from(insert.excluded.vector),
             EntityVector.project_id.is_distinct_from(insert.excluded.project_id),
+            EntityVector.source_type.is_distinct_from(insert.excluded.source_type),
         ),
     ).returning(EntityVector.search_source_id)
     changed = set((await session.execute(upserted)).scalars())

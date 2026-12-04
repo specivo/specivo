@@ -358,6 +358,54 @@ async def test_two_concurrent_calls_create_one_partition() -> None:
         await engine.dispose()
 
 
+@pytest.mark.serial
+async def test_a_delete_behind_a_long_writer_gives_up_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A writer holds the embeddings table: the delete waits LOCK_TIMEOUT, answers busy, changes nothing."""
+    from specivo.core import vector_partitions
+    from specivo.core.exceptions import AppError
+
+    monkeypatch.setattr(vector_partitions, "LOCK_TIMEOUT", "500ms")
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    model_id: int | None = None
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            model = EmbeddingModel(name="vst-busy", provider="mock", model_name="busy", dimensions=DIMS)
+            session.add(model)
+            await session.flush()
+            await vectors.ensure_model_storage(session, model)
+            await session.commit()
+            model_id = model.id
+        async with engine.connect() as writer:
+            await writer.execute(text("LOCK TABLE chunk_embeddings IN ROW EXCLUSIVE MODE"))
+            async with AsyncSession(engine) as session:
+                row = await session.get(EmbeddingModel, model_id)
+                assert row is not None
+                with pytest.raises(AppError) as raised:
+                    await EmbeddingService().delete_model(session, row)
+                assert (raised.value.code, raised.value.status_code) == ("vector_storage_busy", 409)
+            await writer.rollback()
+        async with AsyncSession(engine) as session:
+            assert (await _catalogue(session, model_id))["chunk_embeddings"][0] == "chunk_embeddings"
+    finally:
+        if model_id is not None:
+            async with AsyncSession(engine) as session:
+                await vectors.retire_model_storage(session, model_id)
+                await session.execute(text("DELETE FROM embedding_models WHERE id = :id"), {"id": model_id})
+                await session.commit()
+        await engine.dispose()
+
+
+async def test_the_seed_logs_a_missing_index_rather_than_building_it(
+    db_session: AsyncSession, world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    model = await _model(db_session, "vst-seedidx")
+    await db_session.execute(text(f"DROP INDEX {index_name(model)}"))
+    with caplog.at_level("WARNING", logger="specivo.core.vector_partitions"):
+        assert await vectors.ensure_model_storage(db_session, model, build_index=False) is False
+    assert "is missing; a backfill of the model builds it" in caplog.text
+    assert (await _catalogue(db_session, model.id))["chunk_embeddings"][1] is None
+
+
 # ---------------------------------------------------------------------------
 # Writes, coverage, document vectors
 # ---------------------------------------------------------------------------

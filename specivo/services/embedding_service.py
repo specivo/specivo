@@ -211,7 +211,10 @@ class EmbeddingService:
                 message=f"Embedding model {model.name} is the default; make another model the default first",
                 status_code=409,
             )
-        await vectors.retire_model_storage(session, model.id)
+        try:
+            await vectors.retire_model_storage(session, model.id)
+        except vectors.VectorStorageBusyError as exc:
+            raise AppError(code="vector_storage_busy", message=str(exc), status_code=409) from exc
         await session.delete(model)
         await session.flush()
 
@@ -359,6 +362,16 @@ class EmbeddingService:
         """Embed one chunk and store the vector; True when a vector was written."""
         vector = await self.generate_embedding(content, model)
         if vector is None:
+            return False
+        if len(vector) != model.dimensions:
+            # The model's index takes vectors of its size only; one of another size would abort the batch.
+            logger.warning(
+                "Embedding model %s returned %d numbers, not %d; chunk %d left unembedded",
+                model.name,
+                len(vector),
+                model.dimensions,
+                chunk_id,
+            )
             return False
         await vectors.upsert(session, model.id, chunk_id, vector, replace=replace)
         return True

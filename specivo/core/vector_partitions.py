@@ -21,7 +21,8 @@ functions here create and drop them:
 - Both lock the tables the foreign keys point at first, in the application's
   write order (:attr:`ModelVectorTable.locks_first`), so they wait once and
   cannot deadlock with a writer. Those locks stop content writes until the
-  caller's transaction ends: keep it short.
+  caller's transaction ends: keep it short. Each waits at most
+  :data:`LOCK_TIMEOUT` and then raises :class:`VectorStorageBusyError`.
 - :func:`hnsw_index_sql` is the ``CREATE INDEX`` statement alone, with an
   optional predicate, for tables whose models share a partition (one partial
   index per model, ``WHERE model_id = N``).
@@ -38,9 +39,12 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -49,7 +53,12 @@ logger = logging.getLogger(__name__)
 MAX_INDEXED_DIMENSIONS = 4000
 #: The first key of the advisory locks taken while a partition is created or dropped.
 ADVISORY_NAMESPACE = 0x5350_0002
-#: ``maintenance_work_mem`` for building an index over rows already loaded (session-local).
+#: How long creating or dropping a partition waits for each table lock. While it waits, content
+#: writes (and, for a drop, searches) queue behind it, so it gives up rather than stall them.
+LOCK_TIMEOUT = "10s"
+#: ``maintenance_work_mem`` for building an index over rows already loaded (transaction-local). The
+#: build runs without parallel workers: their shared memory segment is this large, and a Docker
+#: container's default 64 MB ``/dev/shm`` cannot hold it.
 INDEX_BUILD_MEMORY = "256MB"
 
 _NAME = re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$")
@@ -57,6 +66,10 @@ _NAME = re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$")
 
 class VectorStorageError(RuntimeError):
     """A model's vectors cannot be stored with an index (its size is outside what pgvector indexes)."""
+
+
+class VectorStorageBusyError(VectorStorageError):
+    """A lock the change needs was held longer than :data:`LOCK_TIMEOUT`; nothing changed, try again."""
 
 
 def _checked(value: str) -> str:
@@ -85,13 +98,13 @@ def vector_cast(column: str, dimensions: int) -> str:
     return f"{_checked(column)}::halfvec({check_dimensions(dimensions)})"
 
 
-def hnsw_index_sql(index: str, table: str, column: str, dimensions: int, *, where: str | None = None) -> str:
+def hnsw_index_sql(index: str, table: str, column: str, dimensions: int, *, model_id: int | None = None) -> str:
     """``CREATE INDEX IF NOT EXISTS`` for an HNSW cosine index on *column* cast to the model's size.
 
-    *where* is a predicate built by the caller from constants and integer ids
-    (``model_id = 7``), for a partial index per model on a shared table.
+    With *model_id*, a partial index ``WHERE model_id = <id>``: one index per
+    model on a table whose models share a partition.
     """
-    predicate = f" WHERE {where}" if where else ""
+    predicate = f" WHERE model_id = {int(model_id)}" if model_id is not None else ""
     return (
         f"CREATE INDEX IF NOT EXISTS {_checked(index)} ON {_checked(table)} "
         f"USING hnsw (({vector_cast(column, dimensions)}) halfvec_cosine_ops){predicate}"
@@ -160,6 +173,20 @@ async def _lock(session: AsyncSession, table: ModelVectorTable, model_id: int) -
     )
 
 
+@asynccontextmanager
+async def _lock_timeout(session: AsyncSession, what: str) -> AsyncIterator[None]:
+    """Run the block with :data:`LOCK_TIMEOUT`; the caller's own setting is put back after it."""
+    previous = await session.scalar(text("SELECT current_setting('lock_timeout')"))
+    await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": LOCK_TIMEOUT})
+    try:
+        yield
+    except DBAPIError as exc:
+        if "lock timeout" in str(exc):
+            raise VectorStorageBusyError(f"{what}: a table lock was busy for {LOCK_TIMEOUT}; try again") from exc
+        raise
+    await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
+
+
 async def _lock_tables(session: AsyncSession, names: tuple[str, ...], mode: str) -> None:
     if names:
         await session.execute(text(f"LOCK TABLE {', '.join(_checked(n) for n in names)} IN {mode} MODE"))
@@ -167,16 +194,26 @@ async def _lock_tables(session: AsyncSession, names: tuple[str, ...], mode: str)
 
 async def _set_index_memory(session: AsyncSession) -> None:
     await session.execute(
-        text("SELECT set_config('maintenance_work_mem', :memory, true)"), {"memory": INDEX_BUILD_MEMORY}
+        text(
+            "SELECT set_config('maintenance_work_mem', :memory, true),"
+            " set_config('max_parallel_maintenance_workers', '0', true)"
+        ),
+        {"memory": INDEX_BUILD_MEMORY},
     )
 
 
-async def ensure_partition(session: AsyncSession, table: ModelVectorTable, model_id: int, dimensions: int) -> bool:
+async def ensure_partition(
+    session: AsyncSession, table: ModelVectorTable, model_id: int, dimensions: int, *, build_index: bool = True
+) -> bool:
     """Create the partition of *model_id* and its index where missing; True when anything was created.
 
     Runs in the caller's transaction: the partition and its index appear when
     it commits. Raises :class:`VectorStorageError` for a size pgvector cannot
-    index, before anything is created.
+    index, before anything is created. With *build_index* False, an index
+    missing on an existing partition is only logged: building it over the rows
+    blocks writes to the partition for as long as the build takes. The caller
+    must not have written to the ``locks_first`` tables earlier in its
+    transaction, or the lock order no longer prevents a deadlock.
     """
     check_dimensions(dimensions)
     partition, index = table.partition(model_id), table.qualified_index(model_id)
@@ -185,15 +222,23 @@ async def ensure_partition(session: AsyncSession, table: ModelVectorTable, model
     await _lock(session, table, model_id)
     created = False
     if not await _exists(session, partition):
-        await _lock_tables(session, table.locks_first, "SHARE ROW EXCLUSIVE")
-        await session.execute(
-            text(f"CREATE TABLE {partition} (LIKE {_checked(table.parent)} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)")
-        )
-        await session.execute(
-            text(f"ALTER TABLE {_checked(table.parent)} ATTACH PARTITION {partition} FOR VALUES IN ({int(model_id)})")
-        )
+        async with _lock_timeout(session, f"creating {partition}"):
+            await _lock_tables(session, table.locks_first, "SHARE ROW EXCLUSIVE")
+            await session.execute(
+                text(
+                    f"CREATE TABLE {partition} (LIKE {_checked(table.parent)} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
+                )
+            )
+            await session.execute(
+                text(
+                    f"ALTER TABLE {_checked(table.parent)} ATTACH PARTITION {partition} FOR VALUES IN ({int(model_id)})"
+                )
+            )
         created = True
     if not await _exists(session, index):
+        if not (created or build_index):
+            logger.warning("Vector index %s is missing; a backfill of the model builds it", index)
+            return False
         await _set_index_memory(session)
         await session.execute(text(table.index_sql(model_id, dimensions)))
         created = True
@@ -208,9 +253,10 @@ async def drop_partition(session: AsyncSession, table: ModelVectorTable, model_i
     await _lock(session, table, model_id)
     if not await _exists(session, partition):
         return False
-    await _lock_tables(session, table.locks_first, "SHARE ROW EXCLUSIVE")
-    await _lock_tables(session, (table.parent,), "ACCESS EXCLUSIVE")
-    await session.execute(text(f"ALTER TABLE {_checked(table.parent)} DETACH PARTITION {partition}"))
-    await session.execute(text(f"DROP TABLE {partition}"))
+    async with _lock_timeout(session, f"dropping {partition}"):
+        await _lock_tables(session, table.locks_first, "SHARE ROW EXCLUSIVE")
+        await _lock_tables(session, (table.parent,), "ACCESS EXCLUSIVE")
+        await session.execute(text(f"ALTER TABLE {_checked(table.parent)} DETACH PARTITION {partition}"))
+        await session.execute(text(f"DROP TABLE {partition}"))
     logger.info("Dropped vector storage %s", partition)
     return True

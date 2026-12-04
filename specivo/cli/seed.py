@@ -464,8 +464,9 @@ async def seed_embedding_model(session: AsyncSession) -> None:
             logger.info("Made embedding model 'multilingual-e5-small' the default (no default was set)")
         else:
             logger.info("Embedding model 'multilingual-e5-small' already exists, skipping")
-        # Its vector partitions and indexes, should they be missing; nothing when they exist.
-        await vectors.ensure_model_storage(session, existing)
+        # Its vector partitions, should they be missing; a missing index is only logged (building
+        # it over the rows would hold up the start), and the backfill builds it.
+        await vectors.ensure_model_storage(session, existing, build_index=False)
         return
 
     model = EmbeddingModel(

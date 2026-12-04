@@ -1205,7 +1205,8 @@ no bring-your-own-key (BYOK) option and no way to switch to another model (see
 [Changing the model](semantic-search.md#changing-the-model)).
 
 Embeddings are stored as half-precision vectors, in a partition of their own per model with its own
-vector index; a model of any size is indexed, and deleting a model drops its vectors at once. See
+vector index; a model of up to 4,000 numbers is indexed, and deleting a model drops its vectors at
+once. See
 [Vector index](semantic-search.md#vector-index).
 
 | Variable | Purpose / default |

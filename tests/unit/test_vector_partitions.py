@@ -52,7 +52,7 @@ def test_names_per_model_and_schema() -> None:
 
 
 def test_a_partial_index_per_model_for_a_shared_table() -> None:
-    sql = hnsw_index_sql("ix_passages_m3_hnsw", "conv.passages_2026_12", "embedding", 768, where="model_id = 3")
+    sql = hnsw_index_sql("ix_passages_m3_hnsw", "conv.passages_2026_12", "embedding", 768, model_id=3)
     assert sql.endswith("USING hnsw ((embedding::halfvec(768)) halfvec_cosine_ops) WHERE model_id = 3")
 
 

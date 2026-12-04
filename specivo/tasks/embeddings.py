@@ -195,6 +195,10 @@ async def _backfill_async(model_id: int, reembed: bool = False) -> None:
     async with task_session() as session:
         count = await embedding.backfill_model(session, model_id, reembed=reembed)
         await session.commit()
+        if count:
+            # The parents' statistics feed the join estimates; nothing else refreshes them.
+            await vectors.analyze(session)
+            await session.commit()
         logger.info("Backfill complete: %d embeddings for model %d", count, model_id)
         # Every vector may have moved: recompute the suggested links of each project now.
         from specivo.services.link_suggestion_service import dispatch_compute, projects_with_vectors_or_embeddings
