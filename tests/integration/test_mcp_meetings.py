@@ -176,6 +176,32 @@ async def test_update_changes_only_what_is_given_and_repeats_change_nothing(
     assert "timezone" in bad
 
 
+@pytest.mark.parametrize("restrict", [True, False], ids=["restrict-and-join", "open-and-leave"])
+async def test_one_update_may_change_the_visibility_and_the_callers_own_place(
+    world: World, db_session: AsyncSession, restrict: bool
+) -> None:
+    """Each step checks the caller may still open the meeting; the order keeps a caller who stays able to."""
+    caller, other = world.user("deleter").login, world.user("participant").login
+    await _create(
+        world, visibility="project" if restrict else "participants", participants=[other] if restrict else [caller]
+    )
+    names = ["deleter", "participant"] if restrict else ["participant"]
+    wanted = [world.user(name).login for name in names]
+    visibility = "participants" if restrict else "project"
+    updated = await call(
+        world, "deleter", specivo_update_meeting, ref="meeting:MMC/1", visibility=visibility, participants=wanted
+    )
+    assert updated.startswith("Updated meeting:MMC/1."), updated
+    meeting = await db_session.scalar(select(Meeting).where(Meeting.project_id == world.project.id))
+    assert meeting is not None
+    await db_session.refresh(meeting)
+    assert meeting.visibility == visibility
+    people = (
+        await db_session.execute(select(MeetingParticipant.user_id).where(MeetingParticipant.meeting_id == meeting.id))
+    ).scalars()
+    assert set(people) == {world.user(name).id for name in names}
+
+
 async def test_writes_need_manage_meetings_and_are_audited(world: World, db_session: AsyncSession) -> None:
     await _create(world)
     author_id, project_id = world.user("author").id, world.project.id

@@ -434,6 +434,36 @@ class MeetingService:
         await self._participants_changed(session, meeting, actor, readers_before, result.added_user_ids)
         return meeting
 
+    async def update_with_participants(
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        data: MeetingUpdate | None,
+        entries: list[ParticipantIn] | None,
+        actor: User,
+    ) -> Meeting:
+        """Apply *data* and replace the participants with *entries* in one transaction (either may be None).
+
+        Each step checks again that the actor may still open the meeting, so
+        the order keeps them in it: the people first when *data* restricts the
+        meeting (the actor may be adding themselves), the fields first
+        otherwise (a meeting made open may then drop them). The row lock is
+        taken first, so ``data.lock_version`` is checked against the meeting
+        both steps change.
+        """
+        if data is not None and entries is not None and data.visibility == VISIBILITY_PARTICIPANTS:
+            await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+            await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
+            if data.lock_version != meeting.lock_version:
+                raise ConflictError(_("The meeting was changed by someone else; reload it and try again"))
+            meeting = await self.replace_participants(session, meeting, entries, actor)
+            data, entries = data.model_copy(update={"lock_version": meeting.lock_version}), None
+        if data is not None:
+            meeting = await self.update(session, meeting, data, actor)
+        if entries is not None:
+            meeting = await self.replace_participants(session, meeting, entries, actor)
+        return meeting
+
     async def add_participant(
         self, session: AsyncSession, meeting: Meeting, key: meeting_participants.PersonKey, actor: User
     ) -> bool:

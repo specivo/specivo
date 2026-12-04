@@ -90,9 +90,14 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     for; the last case is audited as that 404 is (:func:`audit_hidden_write`).
     The meeting row holds the locked state afterwards.
     """
+    await lock_meeting(session, meeting)
+    await _require_opens(session, actor, permission, meeting)
+
+
+async def _require_opens(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:
+    """404 (audited as the route's) unless *actor*, and an agent's person, may open *meeting* now."""
     from specivo.services.meeting_visibility import is_visible
 
-    await lock_meeting(session, meeting)
     if not await is_visible(session, meeting, actor):
         await audit_hidden_write(session, actor, permission, meeting.project_id, meeting.number)
         raise meeting_not_found()
@@ -131,11 +136,19 @@ async def guard(
 
     *items* are the issues and pages (``("issue", id)``, ``("wiki_page", id)``)
     of *project_id* the write touches; a write touching another project calls
-    this once more for that project, with its own permission.
+    this once more for that project, with its own permission. With *meeting*,
+    the agent and its person must still open it: 404 as from the route (and
+    audited the same way), the answer :func:`recheck_under_lock` gives too.
     """
     await acting_principal.require(session, actor, permission, project_id, list(items))
-    if meeting is not None:
-        await person_sees(session, actor, permission, meeting)
+    if meeting is not None and _acts_for_someone_else(actor):
+        # Before the write the person's loss of the meeting is the route's 404, as under the lock.
+        await _require_opens(session, actor, permission, meeting)
+
+
+def _acts_for_someone_else(actor: User) -> bool:
+    principal = acting_principal.principal_for(actor.id)
+    return principal is not None and principal.acts_for_someone_else
 
 
 async def person_sees(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:

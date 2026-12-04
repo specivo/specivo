@@ -28,7 +28,7 @@ service does the rest:
 - **Deleting a series** keeps its meetings (``series_id`` becomes NULL); its
   participants, topics and speaker memory go.
 
-Writes to an existing series run the "on behalf of" guard, then take the
+Writes to an existing series (update, delete, materialise) run the "on behalf of" guard, then take the
 series' row lock and check again under it that the writer (and an agent's
 person) may still open the series (``meeting_series_access.recheck_under_lock``:
 404 as for a series they may not open). They are audited (``meeting_series_*``:
@@ -89,7 +89,7 @@ from specivo.schemas.meeting_series import (
 from specivo.services import meeting_participants, meeting_series_rule
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_access import lock_meeting, meeting_not_found
+from specivo.services.meeting_access import audit_hidden_write, lock_meeting, meeting_not_found
 from specivo.services.meeting_link_service import resolve_target
 from specivo.services.meeting_series_access import guard, person_sees, recheck_under_lock, visible_series_clause
 from specivo.services.meeting_series_agenda import AgendaFor, issue_cards
@@ -501,6 +501,7 @@ class MeetingSeriesService:
         )
         if existing is not None:
             if not await visible_ids(session, actor, [existing.id]):
+                await audit_hidden_write(session, actor, Permission.MANAGE_MEETINGS, project.id, existing.number)
                 raise meeting_not_found()
             if cancel and existing.status != STATUS_CANCELLED:
                 await lock_meeting(session, existing)

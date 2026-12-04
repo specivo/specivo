@@ -26,7 +26,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import ValidationError
+from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.mcp.register.meetings import specivo_create_meeting, specivo_show_meeting, specivo_update_meeting
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
@@ -35,6 +35,7 @@ from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.meeting import ParticipantIn
 from specivo.schemas.meeting_series import MeetingSeriesUpdate, SeriesParticipantIn
+from specivo.services import meeting_participants
 from specivo.services.meeting_series_service import MeetingSeriesService
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import USERS_VISIBILITY_MEMBERS, clear_role_cache
@@ -372,8 +373,19 @@ async def test_mcp_adding_an_inactive_non_participant_is_refused_like_an_unknown
 
 
 # ---------------------------------------------------------------------------
-# Guests the actor may not see (service level: a meeting the actor may not open)
+# Guests the actor may not see (the participant rule alone)
+#
+# A current guest is visible to whoever may open the meeting, so the actor
+# here is one who may not: the services refuse such an actor under the row
+# lock (404, ``test_meeting_write_recheck``), and these tests run the rule
+# (``meeting_participants.resolve`` and ``replace``) on its own.
 # ---------------------------------------------------------------------------
+
+
+async def _replace(db: AsyncSession, meeting: Meeting, entries: list[ParticipantIn], actor: User) -> None:
+    current = await meeting_participants.keys_of_meeting(db, meeting.id)
+    wanted = await meeting_participants.resolve(db, meeting.project_id, entries, actor, current)
+    await meeting_participants.replace(db, meeting, wanted, actor)
 
 
 async def _restricted_with_guest(client: AsyncClient, w: World, db: AsyncSession) -> tuple[Meeting, int]:
@@ -397,7 +409,7 @@ async def _restricted_with_guest(client: AsyncClient, w: World, db: AsyncSession
 
 async def _refusal(db: AsyncSession, meeting: Meeting, entry: ParticipantIn, actor: User) -> tuple[str, str | None]:
     with pytest.raises(ValidationError) as refused:
-        await MeetingService().replace_participants(db, meeting, [entry], actor)
+        await _replace(db, meeting, [entry], actor)
     return refused.value.message, refused.value.field
 
 
@@ -406,7 +418,7 @@ async def test_a_hidden_guest_is_kept_by_naming_it(client: AsyncClient, world: W
     actor = world.user("meeting_only")
     entries = [ParticipantIn(user_id=world.user("participant").id), ParticipantIn(external_participant_id=guest_id)]
 
-    await MeetingService().replace_participants(db_session, meeting, entries, actor)
+    await _replace(db_session, meeting, entries, actor)
 
     assert await _stored(db_session, world, meeting.number) == {
         world.user("participant").id: "attendee",
@@ -414,11 +426,24 @@ async def test_a_hidden_guest_is_kept_by_naming_it(client: AsyncClient, world: W
     }
 
 
+async def test_the_service_refuses_an_actor_who_may_not_open_the_meeting(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    meeting, guest_id = await _restricted_with_guest(client, world, db_session)
+    before = await _stored(db_session, world, meeting.number)
+    entries = [ParticipantIn(user_id=world.user("participant").id), ParticipantIn(external_participant_id=guest_id)]
+
+    with pytest.raises(NotFoundError):
+        await MeetingService().replace_participants(db_session, meeting, entries, world.user("meeting_only"))
+
+    assert await _stored(db_session, world, meeting.number) == before
+
+
 async def test_a_hidden_guest_is_kept_by_its_name(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
     """The MCP way: the name finds the participant guest, no namesake is created."""
     meeting, _guest_id = await _restricted_with_guest(client, world, db_session)
 
-    await MeetingService().replace_participants(
+    await _replace(
         db_session, meeting, [ParticipantIn(external_name=GUEST.upper(), role="organizer")], world.user("meeting_only")
     )
 
@@ -447,7 +472,7 @@ async def test_a_hidden_guest_of_another_meeting_is_refused_like_an_unknown_id(
 async def test_a_hidden_guest_left_out_is_removed(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
     meeting, _guest_id = await _restricted_with_guest(client, world, db_session)
 
-    await MeetingService().replace_participants(
+    await _replace(
         db_session, meeting, [ParticipantIn(user_id=world.user("participant").id)], world.user("meeting_only")
     )
 
@@ -544,7 +569,10 @@ async def test_series_adding_an_inactive_non_participant_is_refused_like_an_unkn
 async def test_series_hidden_guest_is_kept_by_naming_it(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
-    """A restricted series P is not in: P cannot see its guest, but may keep it by naming it."""
+    """A restricted series P is not in: P cannot see its guest, but the rule keeps it when named.
+
+    The service refuses P (404 under the series' lock); the rule runs on its own, as for meetings above.
+    """
     created = await _series(client, world, db_session, visibility="participants")
     series = await db_session.get(MeetingSeries, created["id"], populate_existing=True)
     assert series is not None
@@ -556,21 +584,22 @@ async def test_series_hidden_guest_is_kept_by_naming_it(
         SeriesParticipantIn(external_participant_id=guest_id, role="organizer"),
     ]
 
-    await service.update(
-        db_session,
-        world.project,
-        series,
-        MeetingSeriesUpdate(lock_version=series.lock_version, participants=kept),
-        actor,
-    )
+    with pytest.raises(NotFoundError):
+        await service.update(
+            db_session,
+            world.project,
+            series,
+            MeetingSeriesUpdate(lock_version=series.lock_version, participants=kept),
+            actor,
+        )
 
+    async def replace(entries: list[SeriesParticipantIn]) -> None:
+        current = await service._people_keys(db_session, series)
+        wanted = await service._resolve_people(db_session, world.project.id, entries, actor, current)
+        await service._replace_people(db_session, series, wanted, actor)
+
+    await replace(kept)
     assert await _series_rows(db_session, series.id) == {world.user("participant").id: "attendee", GUEST: "organizer"}
 
-    await service.update(
-        db_session,
-        world.project,
-        series,
-        MeetingSeriesUpdate(lock_version=series.lock_version, participants=kept[:1]),
-        actor,
-    )
+    await replace(kept[:1])
     assert await _series_rows(db_session, series.id) == {world.user("participant").id: "attendee"}

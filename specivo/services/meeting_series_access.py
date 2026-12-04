@@ -15,8 +15,10 @@ project and the issues the write names, then the person must open the series
 before and after the write); a series the person may not open is 404 for
 the agent, and a write it tried is audited (``on_behalf_of_refused``,
 :func:`get_for_reader` with ``audit_as``), as for meetings. Every write to
-an existing series checks the writer's (and the person's) sight again under
-the series' row lock (:func:`recheck_under_lock`), with the same 404.
+an existing series (its row, participants and topics, its delete and its
+occurrences) checks the writer's (and the person's) sight again under the
+series' row lock (:func:`recheck_under_lock`), with the same 404. The speaker
+memory is written under the meeting's lock instead (``meeting_series_memory``).
 """
 
 from __future__ import annotations
@@ -117,6 +119,11 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     not found"), audited as that 404 is when only an agent's person lost it.
     """
     await lock_series(session, series)
+    await _require_opens(session, actor, permission, series)
+
+
+async def _require_opens(session: AsyncSession, actor: User, permission: Permission, series: MeetingSeries) -> None:
+    """404 (audited as the route's) unless *actor*, and an agent's person, may open *series* now."""
     if not await is_visible(session, series, actor):
         await audit_hidden_write(session, actor, permission, series.project_id, series.id)
         raise series_not_found()
@@ -131,10 +138,15 @@ async def guard(
     series: MeetingSeries | None = None,
     items: Iterable[acting_principal.Item] = (),
 ) -> None:
-    """The "on behalf of" guard of a series write; a no-op unless *actor* is an agent acting for someone else."""
+    """The "on behalf of" guard of a series write; a no-op unless *actor* is an agent acting for someone else.
+
+    With *series*, the agent and its person must still open it: 404 as from
+    the route, audited the same way (:func:`recheck_under_lock` answers alike).
+    """
     await acting_principal.require(session, actor, permission, project_id, list(items))
-    if series is not None:
-        await person_sees(session, actor, permission, series)
+    principal = acting_principal.principal_for(actor.id)
+    if series is not None and principal is not None and principal.acts_for_someone_else:
+        await _require_opens(session, actor, permission, series)
 
 
 async def person_sees(session: AsyncSession, actor: User, permission: Permission, series: MeetingSeries) -> None:

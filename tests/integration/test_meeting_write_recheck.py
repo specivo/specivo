@@ -140,6 +140,10 @@ async def _write(client: AsyncClient, world: World, kind: Kind, who: str, url: s
     return await call(client, world, who, "PATCH", url, json=body)
 
 
+def _missing_url(world: World, kind: Kind) -> str:
+    return f"{kind.base(world)}999999/"
+
+
 async def _added(db: AsyncSession, world: World, kind: Kind, row_id: int) -> bool:
     owner = getattr(kind.participant, kind.owner_column)
     found = await db.scalar(
@@ -198,19 +202,26 @@ async def test_a_participant_write_is_refused_when_the_caller_loses_it_meanwhile
         )
         assert refusal is not None
         assert TITLE not in str(refusal.details)
-    # The same answer as the route gives once the change is in, without any race.
+    # The route's answer for a meeting or series the caller may not open (the same as for one that does not exist).
     monkeypatch.setattr(kind.module, "guard", real_guard)
-    normal = await _write(client, world, kind, who, url, made)
-    assert normal.status_code == 404, normal.text
-    assert (resp.status_code, resp.json()) == (normal.status_code, normal.json())
+    missing = await _write(client, world, kind, who, _missing_url(world, kind), made)
+    assert missing.status_code == 404, missing.text
+    assert (resp.status_code, resp.json()) == (missing.status_code, missing.json())
 
 
 @pytest.mark.parametrize("who", [PERSON, AGENT])
-async def test_a_meeting_update_is_refused_when_the_caller_is_dropped_meanwhile(
-    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, who: str
+@pytest.mark.parametrize("restricted", [True, False], ids=["dropped", "made-restricted"])
+async def test_a_meeting_update_is_refused_when_the_caller_loses_it_meanwhile(
+    client: AsyncClient,
+    world: World,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    who: str,
+    restricted: bool,
 ) -> None:
-    made, url = await _create(client, world, MEETING, restricted=True)
-    ran = _hold_after_first_check(monkeypatch, db_session, world, MEETING, made["id"], _drop(who))
+    made, url = await _create(client, world, MEETING, restricted=restricted)
+    change = _drop(who) if restricted else _restrict
+    ran = _hold_after_first_check(monkeypatch, db_session, world, MEETING, made["id"], change)
     body = {"lock_version": made["lock_version"], "title": "Renamed"}
     resp = await call(client, world, who, "PATCH", url, json=body)
     assert ran
