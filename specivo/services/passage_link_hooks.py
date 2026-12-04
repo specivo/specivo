@@ -75,6 +75,7 @@ from specivo.conversations import api as conversations
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.models.passage_link import RULE_ISSUE_KEY, PassageLink
 from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE, ORIGIN_SIMILARITY
+from specivo.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -449,6 +450,13 @@ async def _after_import(session: AsyncSession, conversation_id: int) -> None:
     _pending.append(session, (conversation_id, None))
 
 
+async def _refuse_forced_clear(session: AsyncSession, conversation_id: int, actor: User) -> None:
+    """``passage_link_guards.refuse_forced_clear``, imported when first needed (it imports this module)."""
+    from specivo.services.passage_link_guards import refuse_forced_clear
+
+    await refuse_forced_clear(session, conversation_id, actor)
+
+
 _hooks = PassageLinkHooks()
 
 
@@ -458,6 +466,7 @@ def install() -> None:
     conversations.register_reindex(_after_change)
     conversations.register_imported(_after_import)
     conversations.register_link_check(conversation_has_links)
+    conversations.register_forced_clear_check(_refuse_forced_clear)
 
 
 install()

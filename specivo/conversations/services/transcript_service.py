@@ -132,6 +132,9 @@ OWNER_STATUS_HELD = "held"
 #: A check whether any passage of a conversation carries a link, a decision or an action item.
 LinkCheck = Callable[[AsyncSession, int], Awaitable[bool]]
 _link_checks: list[LinkCheck] = []
+#: A check run before a forced replace removes the links of a conversation: raises to refuse it.
+ForcedClearCheck = Callable[[AsyncSession, int, "User"], Awaitable[None]]
+_forced_clear_checks: list[ForcedClearCheck] = []
 
 _speakers = SpeakerService()
 
@@ -144,6 +147,17 @@ def register_link_check(check: LinkCheck) -> None:
     """
     if check not in _link_checks:
         _link_checks.append(check)
+
+
+def register_forced_clear_check(check: ForcedClearCheck) -> None:
+    """Run *check* before a forced replace removes linked passages; it raises to refuse the replace.
+
+    The passage link service registers one that refuses (403) when a link the
+    replace would remove points at an item the actor may not change, as
+    removing that link by hand would be refused.
+    """
+    if check not in _forced_clear_checks:
+        _forced_clear_checks.append(check)
 
 
 async def transcript_has_links(session: AsyncSession, conversation_id: int) -> bool:
@@ -328,7 +342,7 @@ class TranscriptService:
                 status_code=409,
             )
         async with session.begin_nested():
-            replaced = await self._clear(session, conversation, upload)
+            replaced = await self._clear(session, conversation, upload, actor)
             await self._check_room(session, conversation, policy, upload, len(result.passages))
             verified = owner.transcript_status == passage_revisions.STATUS_VERIFIED
             first_number = await self._store(session, conversation, policy, owner, result, upload)
@@ -358,19 +372,28 @@ class TranscriptService:
             meeting_lock_version=owner.lock_version,
         )
 
-    async def _clear(self, session: AsyncSession, conversation: Conversation, upload: TranscriptUpload) -> int:
-        """For a replace: refuse while passages carry links (unless forced), then delete them and their links."""
+    async def _clear(
+        self, session: AsyncSession, conversation: Conversation, upload: TranscriptUpload, actor: User
+    ) -> int:
+        """For a replace: refuse while passages carry links (unless forced), then delete them and their links.
+
+        A forced replace first runs the registered forced-clear checks, which
+        refuse it when a link it would remove is one the actor may not remove.
+        """
         if upload.mode != MODE_REPLACE:
             return 0
         existing = await self.count(session, conversation)
         if existing == 0:
             return 0
-        if not upload.force and await transcript_has_links(session, conversation.id):
-            raise AppError(
-                code=CODE_HAS_LINKS,
-                message=_("Passages of this transcript are linked; replace it with force to remove them anyway."),
-                status_code=409,
-            )
+        if await transcript_has_links(session, conversation.id):
+            if not upload.force:
+                raise AppError(
+                    code=CODE_HAS_LINKS,
+                    message=_("Passages of this transcript are linked; replace it with force to remove them anyway."),
+                    status_code=409,
+                )
+            for check in _forced_clear_checks:
+                await check(session, conversation.id, actor)
         await passage_hooks.on_clear(session, conversation.id)
         await session.execute(
             delete(Passage).where(Passage.kind == conversation.kind, Passage.conversation_id == conversation.id)

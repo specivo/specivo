@@ -59,7 +59,7 @@ from specivo.models.meeting import TRANSCRIPT_VERIFIED, Meeting
 from specivo.models.passage_link import LINK_TYPES
 from specivo.models.user import User
 from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate, PassageLinkOut
-from specivo.services import meeting_participants, passage_link_reads
+from specivo.services import meeting_participants, passage_link_guards, passage_link_reads
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_service import principal_details
 from specivo.services.passage_link_service import CODE_LINK_EXISTS, PassageLinkService
@@ -271,6 +271,16 @@ async def _do_edit(session: AsyncSession, user: User, target: _Target, op: str, 
     return await _EDIT_OPS[op](session, _Edit(user, target, conversation, edit, was_verified))
 
 
+async def _blocked_by_hidden(session: AsyncSession, user: User, target: _Target) -> bool:
+    """Whether a held link of the passage points at an item *user* may not see."""
+    found = await conversations.passage_by_number(
+        session, target.meeting.conversation_id, conversations.KIND_MEETING, target.number
+    )
+    if found is None:
+        return False
+    return (await passage_link_guards.blockers_for(session, user, target.meeting.conversation_id, found.id)).hidden
+
+
 async def _blocking_links(session: AsyncSession, user: User, target: _Target) -> str:
     """The held links starting or ending on the passage whose targets *user* sees, for the delete refusal."""
     links, _total = await passage_link_reads.links_for_reader(session, target.meeting, user)
@@ -309,6 +319,10 @@ async def _edit_passage(
         # The refusal came before any write, so the session still reads.
         blocking = await _blocking_links(session, user, target)
         named = f" Linked to: {blocking}." if blocking else ""
+        if await _blocked_by_hidden(session, user, target):
+            # Never which, nor how many: only that someone who sees them must remove those links.
+            also = "Also linked" if blocking else "Linked"
+            named += f" {also} to items you may not see: someone who can see them must remove those links."
         raise AppError(
             code=conversations.PASSAGE_HAS_LINKS,
             message=(

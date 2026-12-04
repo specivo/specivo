@@ -79,6 +79,15 @@ async def passages_by_ids(session: AsyncSession, ids: Iterable[uuid.UUID]) -> di
     return {ref.id: ref for ref in map(_ref, rows.all())}
 
 
+async def passage_homes(session: AsyncSession, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """The conversation of each of *ids* that exists, by passage id; no text is read (sweeps, checks)."""
+    wanted = sorted(set(ids))
+    if not wanted:
+        return {}
+    rows = await session.execute(select(Passage.id, Passage.conversation_id).where(Passage.id.in_(wanted)))
+    return {pid: int(cid) for pid, cid in rows.all()}
+
+
 async def texts_between(
     session: AsyncSession, conversation_id: int, kind: str, first_position: int | None, last_position: int | None
 ) -> list[str]:

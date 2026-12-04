@@ -1,0 +1,184 @@
+"""What a transcript change that would take held passage links away may tell, and when it is refused.
+
+Held links (``passage_link_hooks.held_clause``: not rejected, not an
+unconfirmed rule link) block a passage delete and a replace import. Two
+rules keep those refusals from saying or doing more than the actor's own
+rights allow:
+
+- **A delete refused because of links** names only the links whose targets
+  the reader may see (``passage_link_reads.links_for_reader``). When a held
+  link points at an item they may not see, the refusal says only that the
+  passage is linked to items they may not see: never which, nor how many.
+  That one bit is unavoidable: the refusal itself is why the passage stays.
+- **A forced replace** removes the held links with the passages. It is
+  refused (403 ``transcript_links_not_removable``) when one of them points
+  at a live item the actor may not see or may not change, because removing
+  that link by hand would be refused too (``meeting_link_service.authorize_target``:
+  ``edit_issues`` or ``manage_wiki`` on the target, and an agent's person,
+  whose refusal is audited as ``on_behalf_of_refused`` and answered with the
+  same code). The refusal names no item. That a 403 instead of a 201 tells
+  the importer that some hidden link exists in the transcript is accepted:
+  the alternative is removing it silently. A link to a **dead** target (a
+  wiki page in the trash, an item of a project whose module is off) blocks
+  nothing: nobody can see or remove it, and it would otherwise block the
+  replace for everyone. Registered with the conversations package
+  (``register_forced_clear_check``), so it runs under the import's locks,
+  right before the links would go.
+
+Out of scope, on purpose: deleting a meeting or a project removes its links
+whatever their targets (it needs ``delete_meetings`` or the project's
+deletion), and links that are not held (rejected ones, unconfirmed rule
+links) go with their passages without a check, as they block nothing.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.conversations import api as conversations
+from specivo.core.exceptions import AppError
+from specivo.core.i18n import gettext as _
+from specivo.models.issue import Issue
+from specivo.models.meeting import Meeting
+from specivo.models.passage_link import PassageLink
+from specivo.models.project import EnabledModule
+from specivo.models.user import User
+from specivo.models.wiki import Wiki, WikiPage
+from specivo.services.acting_principal import CODE_NOT_PERMITTED, OnBehalfOfError
+from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
+from specivo.services.meeting_access import guard
+from specivo.services.meeting_link_service import target_of, visible_items
+from specivo.services.passage_link_hooks import held_clause
+from specivo.services.permission_service import Permission, check_module_permission
+
+CODE_NOT_REMOVABLE = "transcript_links_not_removable"
+
+#: The module an item's project must have on for the item to be live.
+_MODULE = {ISSUE: "issue_tracking", WIKI_PAGE: "wiki"}
+
+
+@dataclass(frozen=True, slots=True)
+class Blockers:
+    """What a reader may be told about the held links of a passage."""
+
+    visible: bool
+    hidden: bool
+
+
+async def _held_targets(
+    session: AsyncSession, conversation_id: int, passage_id: uuid.UUID | None = None
+) -> list[tuple[str, int]]:
+    """The distinct targets of the held links of the conversation (of one passage, either end, when given)."""
+    stmt = select(PassageLink.target_issue_id, PassageLink.target_wiki_page_id).where(
+        PassageLink.conversation_id == conversation_id, held_clause()
+    )
+    if passage_id is not None:
+        stmt = stmt.where(or_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id == passage_id))
+    rows = (await session.execute(stmt.distinct())).all()
+    return sorted({target_of(row) for row in rows})
+
+
+async def blockers_for(session: AsyncSession, reader: User, conversation_id: int, passage_id: uuid.UUID) -> Blockers:
+    """Whether the held links of the passage (either end) point at items *reader* may see, and at ones they may not."""
+    items = await _held_targets(session, conversation_id, passage_id)
+    seen = await visible_items(session, reader, items) if items else set()
+    return Blockers(visible=bool(seen), hidden=len(seen) < len(items))
+
+
+def has_links_message(blockers: Blockers) -> str:
+    """The delete refusal's text, worded by what the reader may see of the passage's links."""
+    if blockers.hidden and blockers.visible:
+        return _(
+            "The passage is linked, also to items you may not see; remove the links you can, and ask someone "
+            "who can see the others to remove those, before deleting it."
+        )
+    if blockers.hidden:
+        return _(
+            "The passage is linked to items you may not see; those links must be removed by someone who can "
+            "see them before it can be deleted."
+        )
+    return _("The passage is linked; remove its links before deleting it.")
+
+
+async def delete_refusal(session: AsyncSession, reader: User, meeting: Meeting, number: int) -> AppError:
+    """The 409 ``passage_has_links`` of a refused delete of passage *number*, worded for *reader*."""
+    passage = await conversations.passage_by_number(
+        session, meeting.conversation_id, conversations.KIND_MEETING, number
+    )
+    blockers = (
+        await blockers_for(session, reader, meeting.conversation_id, passage.id)
+        if passage is not None
+        else Blockers(visible=False, hidden=False)
+    )
+    return AppError(code=conversations.PASSAGE_HAS_LINKS, message=has_links_message(blockers), status_code=409)
+
+
+def _not_removable() -> AppError:
+    return AppError(
+        code=CODE_NOT_REMOVABLE,
+        message=_(
+            "Passages of this transcript are linked to items you may not change; the replace would remove "
+            "those links. Ask someone who may change them to remove the links first."
+        ),
+        status_code=403,
+    )
+
+
+async def _live_projects(session: AsyncSession, items: list[tuple[str, int]]) -> dict[tuple[str, int], int]:
+    """The project of each live item among *items* (it exists, not in the trash, its module on); two statements."""
+    out: dict[tuple[str, int], int] = {}
+    issue_ids = [target_id for kind, target_id in items if kind == ISSUE]
+    if issue_ids:
+        rows = await session.execute(
+            select(Issue.id, Issue.project_id)
+            .join(
+                EnabledModule, and_(EnabledModule.project_id == Issue.project_id, EnabledModule.name == _MODULE[ISSUE])
+            )
+            .where(Issue.id.in_(issue_ids))
+        )
+        out.update({(ISSUE, int(iid)): int(pid) for iid, pid in rows.all()})
+    page_ids = [target_id for kind, target_id in items if kind == WIKI_PAGE]
+    if page_ids:
+        rows = await session.execute(
+            select(WikiPage.id, Wiki.project_id)
+            .join(Wiki, Wiki.id == WikiPage.wiki_id)
+            .join(
+                EnabledModule,
+                and_(EnabledModule.project_id == Wiki.project_id, EnabledModule.name == _MODULE[WIKI_PAGE]),
+            )
+            .where(WikiPage.id.in_(page_ids), WikiPage.deleted_at.is_(None))
+        )
+        out.update({(WIKI_PAGE, int(pid_)): int(project) for pid_, project in rows.all()})
+    return out
+
+
+async def refuse_forced_clear(session: AsyncSession, conversation_id: int, actor: User) -> None:
+    """403 unless *actor* could remove every held link to a live item of the conversation by hand; see the module.
+
+    The targets' projects are read in two statements, and the permission and
+    an agent's person are checked once per project and permission.
+    """
+    projects = await _live_projects(session, await _held_targets(session, conversation_id))
+    if not projects:
+        return
+    if len(await visible_items(session, actor, list(projects))) < len(projects):
+        raise _not_removable()
+    by_project: dict[tuple[int, Permission], list[tuple[str, int]]] = defaultdict(list)
+    for item, project_id in projects.items():
+        permission = Permission.EDIT_ISSUES if item[0] == ISSUE else Permission.MANAGE_WIKI
+        by_project[(project_id, permission)].append(item)
+    for (project_id, permission), items in sorted(by_project.items()):
+        if not await check_module_permission(session, actor, project_id, permission):
+            raise _not_removable()
+        try:
+            # An agent's person must be allowed to change the targets too, as for an unlink by hand (audited).
+            await guard(session, actor, permission, project_id, items=items)
+        except OnBehalfOfError as exc:
+            if exc.code != CODE_NOT_PERMITTED:
+                raise
+            raise _not_removable() from None
