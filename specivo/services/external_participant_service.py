@@ -29,7 +29,7 @@ another meeting still names them.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from sqlalchemy import ARRAY, Text, and_, delete, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -264,19 +264,49 @@ class ExternalParticipantService:
         stmt = stmt.order_by(ExternalParticipant.id).limit(1).with_for_update(key_share=True, of=ExternalParticipant)
         return await session.scalar(stmt)
 
+    async def _known_by_name(
+        self, session: AsyncSession, project_id: int, name: str, known: Collection[int]
+    ) -> ExternalParticipant | None:
+        """The oldest of *known* in the project called *name* (any case), share-locked like :meth:`by_ids`."""
+        if not known:
+            return None
+        return await session.scalar(
+            select(ExternalParticipant)
+            .where(
+                ExternalParticipant.project_id == project_id,
+                ExternalParticipant.id.in_(set(known)),
+                func.lower(ExternalParticipant.name) == name.lower(),
+            )
+            .order_by(ExternalParticipant.id)
+            .limit(1)
+            .with_for_update(key_share=True, of=ExternalParticipant)
+        )
+
     async def find_or_create(
-        self, session: AsyncSession, project_id: int, name: str, actor: User, viewers: Sequence[User] = ()
+        self,
+        session: AsyncSession,
+        project_id: int,
+        name: str,
+        actor: User,
+        viewers: Sequence[User] = (),
+        *,
+        known: Collection[int] = (),
     ) -> ExternalParticipant:
         """The person called *name* (any case) whom the actor and *viewers* may see, created when there is none.
 
-        A namesake they may not see (someone only in meetings they cannot
-        open) is never reused, changed or hinted at: a new person is created
-        beside them, exactly as for a name nobody has. Names are serialised
-        per project, so two requests naming a new person at once end with one.
+        Among *known* (the guests already participants of the meeting or
+        series being changed, whose names a read shows) the name is matched
+        first, seen or not. A namesake they may not see (someone only in
+        meetings they cannot open) is never reused, changed or hinted at: a
+        new person is created beside them, exactly as for a name nobody has.
+        Names are serialised per project, so two requests naming a new person
+        at once end with one.
         """
         name = _normal(name)
         await _lock_name(session, project_id, name)
-        found = await self.find_visible_by_name(session, project_id, name, viewers or (actor,))
+        found = await self._known_by_name(session, project_id, name, known)
+        if found is None:
+            found = await self.find_visible_by_name(session, project_id, name, viewers or (actor,))
         if found is not None:
             return found
         row = ExternalParticipant(project_id=project_id, name=name, **stamp(actor).columns())

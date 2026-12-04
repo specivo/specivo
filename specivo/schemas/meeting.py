@@ -196,6 +196,8 @@ class ParticipantsReplace(BaseModel):
     """``PUT /projects/{key}/meetings/{n}/participants/``: the whole new list.
 
     Users the caller sees as "Someone" (no id) cannot be named, so they stay.
+    Inactive users and guests already on the meeting may be named (by the id
+    a read shows) to keep them; left out, they go.
     """
 
     model_config = ConfigDict(extra="forbid")
