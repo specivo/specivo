@@ -7,7 +7,7 @@ conversations package defines (``conversations.api.partition_groups``).
 The conversation groups are kept by the conversations task
 (``specivo.services.conversation_partitions``).
 
-:func:`managed_partitioned_tables` also names the partitioned tables whose
+`:func:`known_partitioned_tables` also names the partitioned tables whose
 partitions are not months, each with the module that owns them: the hash
 partitions of ``conv.message_keys`` (a fixed set, nothing to manage) and the
 vector tables, list partitioned per embedding model by
@@ -90,12 +90,12 @@ def registry() -> list[SiblingGroup]:
 def partitioned_tables_owned_elsewhere() -> dict[str, tuple[str, ...]]:
     """The partitioned tables whose partitions are not months, by the module that owns them."""
     return {
-        "specivo.conversations": conversations.FIXED_PARTITIONED_TABLES,  # hash, a fixed set
-        "specivo.search.vectors": vectors.PARTITIONED_TABLES,  # list, one partition per embedding model
+        conversations.__name__: conversations.FIXED_PARTITIONED_TABLES,  # hash, a fixed set
+        vectors.__name__: vectors.PARTITIONED_TABLES,  # list, one partition per embedding model
     }
 
 
-def managed_partitioned_tables() -> set[str]:
+def known_partitioned_tables() -> set[str]:
     """The qualified names of every partitioned table with a known owner: the registry's months, or another module."""
     names = {table.parent for group in registry() for table in group.tables}
     names |= {table.level.root for group in registry() for table in group.tables if table.level}

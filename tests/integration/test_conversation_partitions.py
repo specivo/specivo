@@ -32,7 +32,7 @@ from specivo.core import partitioning
 from specivo.core.partitioning import PartitionBlockedError, PartitionsBusyError
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import conversation_partitions
-from specivo.tasks.partition_management import ensure_partitions, managed_partitioned_tables
+from specivo.tasks.partition_management import ensure_partitions, known_partitioned_tables
 from specivo.testing.conftest_base import only_own_audit_rows
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
@@ -480,7 +480,11 @@ async def test_the_registry_covers_every_partitioned_table(session: AsyncSession
     await ensure_conversation_partitions(session, today=TODAY)  # adds the chat list partitions
     found = await _partitioned_tables(session)
 
-    assert found - managed_partitioned_tables() == set()
+    # Both ways: no partitioned table without an owner, and no owner naming a table that is not partitioned.
+    assert found - known_partitioned_tables() == set(), (
+        "register it in registry() or partitioned_tables_owned_elsewhere()"
+    )
+    assert known_partitioned_tables() - found == set()
     assert "conv.passages_chat" in found
     assert {"public.chunk_embeddings", "public.entity_vectors"} <= found  # owned by the vector store
 
@@ -489,7 +493,7 @@ async def test_a_partitioned_table_without_an_owner_is_reported(session: AsyncSe
     await session.execute(text("CREATE TABLE public.unowned_partitioned (id int) PARTITION BY LIST (id)"))
     found = await _partitioned_tables(session)
 
-    assert found - managed_partitioned_tables() == {"public.unowned_partitioned"}
+    assert found - known_partitioned_tables() == {"public.unowned_partitioned"}
 
 
 async def test_the_audit_log_is_unchanged_by_a_conversation_run(session: AsyncSession) -> None:

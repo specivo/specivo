@@ -14,9 +14,15 @@ import pytest
 from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
 from specivo.core import partitioning
+from specivo.search import vectors
 from specivo.services import conversation_partitions
 from specivo.tasks import conversations as conversation_tasks
-from specivo.tasks.partition_management import AUDIT_LOG, managed_partitioned_tables, registry
+from specivo.tasks.partition_management import (
+    AUDIT_LOG,
+    known_partitioned_tables,
+    partitioned_tables_owned_elsewhere,
+    registry,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -75,18 +81,16 @@ def test_the_audit_log_keeps_its_names_and_bounds() -> None:
 
 
 def test_the_registry_names_the_fixed_and_the_list_partitioned_tables() -> None:
-    names = managed_partitioned_tables()
+    names = known_partitioned_tables()
     assert {"public.security_audit_logs", "conv.message_keys", "conv.passages", "conv.passages_email"} <= names
 
 
 def test_the_vector_tables_are_named_with_their_owner() -> None:
-    from specivo.search import vectors
-    from specivo.tasks.partition_management import partitioned_tables_owned_elsewhere
-
     owned = partitioned_tables_owned_elsewhere()
-    assert owned["specivo.search.vectors"] == vectors.PARTITIONED_TABLES
-    assert set(vectors.PARTITIONED_TABLES) == {"public.chunk_embeddings", "public.entity_vectors"}
-    assert set(vectors.PARTITIONED_TABLES) <= managed_partitioned_tables()
+
+    assert set(owned) == {"specivo.conversations.api", "specivo.search.vectors"}
+    assert set(owned[vectors.__name__]) == {"chunk_embeddings", "entity_vectors"}
+    assert {"public.chunk_embeddings", "public.entity_vectors"} <= known_partitioned_tables()
 
 
 @pytest.mark.parametrize("bad", ["conv.passages; DROP TABLE x", "Conv.Passages", "a.b.c", "passages_'x'"])
