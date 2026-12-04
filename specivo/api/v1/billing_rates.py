@@ -14,6 +14,7 @@ from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.billing_rate import BillingRateCreate, BillingRateOut, BillingRateUpdate, BillingReportOut
+from specivo.services import acting_principal, agent_write_guard
 from specivo.services.billing_rate_service import BillingRateService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -30,6 +31,7 @@ async def _require_project_permission(
     project = await _project_service.get_by_key(db, project_key)
     await _project_service.require_project_access(db, project, user)
     if not await check_permission(user, project.id, permission, db, request=request):
+        await acting_principal.refuse_held_back_admin(db, user)
         raise PermissionDeniedError(message)
     return project
 
@@ -39,6 +41,15 @@ async def _require_project_permission(
 # ``view_time_entries``, like the billing report that applies them.
 _MANAGE_RATES_DENIED = "You do not have permission to manage billing rates in this project"
 _VIEW_RATES_DENIED = "You do not have permission to view billing rates in this project"
+
+
+async def _rates_manager_project(db: AsyncSession, project_key: str, user: User, request: Request) -> Project:
+    """The project whose rates *user* may change (``manage_project``); an agent's person needs it too."""
+    project = await _require_project_permission(
+        db, project_key, user, Permission.MANAGE_PROJECT, request, _MANAGE_RATES_DENIED
+    )
+    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
+    return project
 
 
 # ---------------------------------------------------------------------------
@@ -58,9 +69,7 @@ async def create_billing_rate(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> BillingRateOut:
-    project = await _require_project_permission(
-        db, project_key, current_user, Permission.MANAGE_PROJECT, request, _MANAGE_RATES_DENIED
-    )
+    project = await _rates_manager_project(db, project_key, current_user, request)
     rate = await _billing_service.create_rate(db, project.id, data)
     return BillingRateOut.from_model(rate)
 
@@ -94,9 +103,7 @@ async def update_billing_rate(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> BillingRateOut:
-    project = await _require_project_permission(
-        db, project_key, current_user, Permission.MANAGE_PROJECT, request, _MANAGE_RATES_DENIED
-    )
+    project = await _rates_manager_project(db, project_key, current_user, request)
     rate = await _billing_service.update_rate(db, rate_id, project.id, data)
     return BillingRateOut.from_model(rate)
 
@@ -112,9 +119,7 @@ async def delete_billing_rate(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    project = await _require_project_permission(
-        db, project_key, current_user, Permission.MANAGE_PROJECT, request, _MANAGE_RATES_DENIED
-    )
+    project = await _rates_manager_project(db, project_key, current_user, request)
     await _billing_service.delete_rate(db, rate_id, project.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

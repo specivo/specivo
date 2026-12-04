@@ -332,7 +332,8 @@ async def test_an_administrator_agent_is_held_to_its_person(
     refused(await send(client, w, who, "PATCH", f"/projects/{home}/", json={"name": "Renamed"}))
     assert await counts(db_session, s) == before
     rows = await refusals(db_session, w.user(who))
-    assert {r.permission for r in rows} == {"manage_versions", "manage_project"}
+    # "admin": the metadata schema route audits the 404 of an agent whose admin rights are held back.
+    assert {r.permission for r in rows} == {"admin", "manage_versions", "manage_project"}
     resp = await send(client, w, ADMIN_ALLOWED, "POST", f"/projects/{home}/versions/", json={"name": "v2"})
     assert resp.status_code == 201, resp.text
     resp = await send(client, w, ADMIN_ALLOWED, "PATCH", f"/projects/{home}/", json={"name": "Renamed"})

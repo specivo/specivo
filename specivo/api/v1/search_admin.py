@@ -35,6 +35,7 @@ from specivo.core.redis import get_redis
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import agent_write_guard
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
 from specivo.services.settings_service import SettingsService
@@ -74,6 +75,11 @@ class ProjectLanguageIn(BaseModel):
 async def _require_project_manage(project_key: str, user: User, db: AsyncSession) -> Project:
     # A project the caller cannot reach is "not found", like a missing key.
     return await _project_service.get_permitted_by_key(db, project_key.upper(), user, Permission.MANAGE_PROJECT)
+
+
+async def _require_project_write(project_key: str, user: User, db: AsyncSession) -> Project:
+    """:func:`_require_project_manage` for a change: an agent's person needs ``manage_project`` too."""
+    return await agent_write_guard.managed_project(db, project_key, user, Permission.MANAGE_PROJECT)
 
 
 def _validate_language(value: str) -> str:
@@ -300,7 +306,7 @@ async def set_project_fts(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
-    project = await _require_project_manage(project_key, current_user, db)
+    project = await _require_project_write(project_key, current_user, db)
     value = (data.language or "").strip().lower()
     project.fts_language = None if value in ("", "inherit") else _validate_language(value)
     db.add(project)
@@ -315,7 +321,7 @@ async def reindex_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
-    project = await _require_project_manage(project_key, current_user, db)
+    project = await _require_project_write(project_key, current_user, db)
     return await _dispatch_reindex(db, project.id)
 
 

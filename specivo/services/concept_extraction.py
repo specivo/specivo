@@ -673,9 +673,11 @@ async def _owner(session: AsyncSession, project: Project, owner_id: int | None) 
     """Whose AI usage the run is: *owner_id* (who asked for this run), else who switched the extraction on.
 
     Only an active person who may still manage the project (or an
-    administrator) pays for a run; anyone else means no run.
+    administrator) pays for a run; anyone else means no run. An agent that
+    works for a person counts only while that person may manage it too
+    (``acting_principal.account_holds``).
     """
-    from specivo.services.permission_service import Permission, check_permission
+    from specivo.services.permission_service import Permission
 
     raw: Any = owner_id if owner_id is not None else (project.settings or {}).get(ENABLED_BY_SETTING)
     if isinstance(raw, bool) or not isinstance(raw, int):
@@ -683,10 +685,7 @@ async def _owner(session: AsyncSession, project: Project, owner_id: int | None) 
     user = await session.get(User, raw)
     if user is None or user.status != "active" or user.is_anonymous:
         return None
-    if not (
-        await acting_principal.account_holds_admin(session, user)
-        or await check_permission(user, project.id, Permission.MANAGE_PROJECT, session)
-    ):
+    if not await acting_principal.account_holds(session, user, Permission.MANAGE_PROJECT, project.id):
         return None
     return user
 
@@ -722,7 +721,7 @@ async def extract_project(
     if owner is None:
         logger.warning("Concept extraction of project %d has nobody to log its AI usage for; skipped", project_id)
         return RunResult(STATUS_NO_OWNER)
-    with acting_principal.for_user(owner_id) if owner_id is not None else acting_principal.autonomous():
+    with acting_principal.for_user(owner.works_for_id or owner.id) if owner_id else acting_principal.autonomous():
         run = _Run(session, project_id, owner, provider, client or AiProviderService.client_for(provider))
 
         await _forget_departed_sources(session, project_id)

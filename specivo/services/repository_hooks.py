@@ -381,22 +381,22 @@ async def _scope_projects(session: AsyncSession, integration: RepositoryIntegrat
         )
     )
     scope = {key: project_id for key, project_id in rows.all()}
-    # A subproject counts only while the person who connected the repository
-    # may manage it, so a subproject created later, or one they never managed,
-    # never receives journals from a repository they chose.
+    # A subproject counts only while whoever connected the repository (and an
+    # agent's person) may manage it: one created later, or never managed by
+    # them, never receives journals from a repository they chose.
     creator = await session.get(User, integration.created_by_id) if integration.created_by_id else None
-    if creator is not None and await acting_principal.account_holds_admin(session, creator):
+    if creator is None or creator.status != "active":
+        return {root.key: root.id}
+    if await acting_principal.account_holds_admin(session, creator):
         return scope
-    from specivo.services.permission_service import Permission, check_permission
+    from specivo.services.permission_service import Permission
 
-    allowed = {root.key: root.id}
-    if creator is not None:
-        for key, project_id in scope.items():
-            if project_id != root.id and await check_permission(
-                creator, project_id, Permission.MANAGE_PROJECT, session
-            ):
-                allowed[key] = project_id  # noqa: PERF403
-    return allowed
+    return {
+        key: project_id
+        for key, project_id in scope.items()
+        if project_id == root.id
+        or await acting_principal.account_holds(session, creator, Permission.MANAGE_PROJECT, project_id)
+    }
 
 
 async def resolve_references(

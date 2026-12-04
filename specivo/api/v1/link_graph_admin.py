@@ -23,6 +23,7 @@ from specivo.core.redis import get_redis
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import agent_write_guard
 from specivo.services.link_graph_admin_service import (
     LINK_REBUILD_LOCK_TTL,
     last_result,
@@ -40,6 +41,11 @@ _project_service = ProjectService()
 async def _require_project_manage(project_key: str, user: User, db: AsyncSession) -> Project:
     # A project the caller cannot reach is "not found", like a missing key.
     return await _project_service.get_permitted_by_key(db, project_key.upper(), user, Permission.MANAGE_PROJECT)
+
+
+async def _require_project_write(project_key: str, user: User, db: AsyncSession) -> Project:
+    """:func:`_require_project_manage` for a change: an agent's person needs ``manage_project`` too."""
+    return await agent_write_guard.managed_project(db, project_key, user, Permission.MANAGE_PROJECT)
 
 
 async def _lock(project_id: int | None) -> TokenLock:
@@ -117,7 +123,7 @@ async def rebuild_project_links(
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     """Start rebuilding every stored link of the project (issue descriptions, comments, wiki pages)."""
-    project = await _require_project_manage(project_key, current_user, db)
+    project = await _require_project_write(project_key, current_user, db)
     return await _dispatch(db, project.id, current_user)
 
 
