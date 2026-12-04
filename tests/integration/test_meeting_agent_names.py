@@ -84,8 +84,9 @@ async def world(db_session: AsyncSession) -> World:
 
 async def _meeting(client: AsyncClient, w: World, db: AsyncSession) -> int:
     """F's meeting: F a participant and the mapped speaker "Alex Kim"; then F leaves the project."""
+    # Every reader takes part, so each gets the "added to a meeting" notification with F as its actor.
     meeting = await create_meeting(
-        client, w, "former", participants=[{"user_id": w.user("former").id}, {"user_id": w.user("member").id}]
+        client, w, "former", participants=[{"user_id": w.user(n).id} for n in ("former", *UNNAMED, *NAMED)]
     )
     number = int(meeting["number"])
     url = f"{w.base}{number}/"
@@ -146,6 +147,8 @@ async def test_rest_reads_name_a_user_only_when_the_agents_person_may_list_them(
         alex = next(s for s in speakers if s["label"] == "Alex Kim")
         assert alex["user"] == {"id": None, "login": None, "name": "Someone"}, who
         assert alex["mapped_by_user"] == {"id": None, "login": None, "name": "Someone"}, who
+        # F's own key mapped the label, so F is also "on behalf of".
+        assert alex["on_behalf_of"] == {"id": None, "login": None, "name": "Someone"}, who
         assert alex["name"] == "Alex Kim", who
         passages = await call(client, world, who, "GET", f"{url}passages/")
         assert passages.status_code == 200, passages.text
@@ -192,7 +195,8 @@ async def test_mcp_meeting_tools_name_a_user_only_when_the_agents_person_may_lis
     for who in UNNAMED:
         for tool, kwargs in reads():
             text = await mcp_meeting_world.call(world, who, tool, **kwargs)  # type: ignore[arg-type]
-            assert "Someone" in text or "Alex Kim" in text, (who, tool, text)
+            if tool is not specivo_read_transcript:
+                assert "Someone" in text, (who, tool, text)
             assert not _named(text), (who, tool, text)
         transcript = await mcp_meeting_world.call(world, who, specivo_read_transcript, ref=ref)
         assert "Alex Kim] The rollout" in transcript, transcript
@@ -203,3 +207,23 @@ async def test_mcp_meeting_tools_name_a_user_only_when_the_agents_person_may_lis
             assert FORMER_NAME in text, (who, tool, text)
 
     assert await _stored(db_session, world, number) == before
+
+
+async def test_meeting_notifications_name_the_actor_only_when_the_agents_person_may_list_them(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await _meeting(client, world, db_session)
+
+    async def meeting_rows(who: str) -> list[dict]:
+        resp = await call(client, world, who, "GET", "/api/v1/notifications/", params={"state": "all"})
+        assert resp.status_code == 200, resp.text
+        rows = [item for item in resp.json()["items"] if item["kind"] == "meeting"]
+        assert rows, (who, resp.text)  # the row is there; only the actor's name is withheld
+        return rows
+
+    for who in UNNAMED:
+        rows = await meeting_rows(who)
+        assert not _named(str(rows)), (who, rows)
+        assert "Someone" in str(rows), (who, rows)
+    for who in NAMED:
+        assert FORMER_NAME in str(await meeting_rows(who)), who

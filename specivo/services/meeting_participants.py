@@ -11,6 +11,10 @@ Replacing keeps the rows of people who stay (their role may change), deletes
 the others and inserts the new ones with the actor's provenance. Rows outlive
 the user's membership: being a participant grants nothing without
 ``view_meetings`` in the project (``meeting_visibility``).
+
+Reading names users the same way: a user is named only when the reader, and
+the person an agent acts for, may both list them (:func:`people_out`);
+anyone else is "Someone".
 """
 
 from __future__ import annotations
@@ -155,7 +159,7 @@ async def still_nameable(
 
 
 async def viewers(session: AsyncSession, actor: User) -> list[User]:
-    """The actor, and the person an agent acts for: both must be able to see what a write names.
+    """The actor, and the person an agent acts for: both must be able to see what a write names or a read shows.
 
     For external participants the actor's own check already includes the
     person (``meeting_visibility``, rule 5); the person stays in the list for
@@ -166,7 +170,11 @@ async def viewers(session: AsyncSession, actor: User) -> list[User]:
     if principal is None or not principal.acts_for_someone_else:
         return [actor]
     person = await session.get(User, principal.on_behalf_of_id)
-    return [actor] if person is None else [actor, person]
+    if person is None:
+        # Fail closed: never fall back to the account's own rights (403 ``on_behalf_of_inactive``).
+        await acting_principal.require_active_person(session, actor, principal)
+        raise AssertionError("unreachable: a missing person is refused above")
+    return [actor, person]
 
 
 async def _check_ids(session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User) -> None:
