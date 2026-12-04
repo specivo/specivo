@@ -335,3 +335,36 @@ async def test_people_signed_in_keep_their_own_rules(
     assert await stored_entry(db_session, leos) is None
     assert await refusals(db_session, w.user("leo")) == []
     assert await refusals(db_session, w.user("mia")) == []
+
+
+# ---------------------------------------------------------------------------
+# Billing override: the account is checked with the person's view
+# ---------------------------------------------------------------------------
+
+
+async def test_a_billing_override_uses_the_view_of_the_person_the_agent_works_for(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Leo's agent may set Leo's personal account on Leo's entry; Mia's agent, like Mia, may not see it."""
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+
+    w = world
+    account = await AiBillingAccountService().create(
+        db_session,
+        BillingAccountInput(slug="obu-leo-key", name="Leo key", kind="api_key", payer="employee"),
+        owner=w.user("leo"),
+        actor=w.user("ada"),
+    )
+    await db_session.commit()
+    entry_id = await new_entry(db_session, w, "leo")
+    body = {"billing_account_id": account.id}
+
+    hidden = await _send(client, w, "for_mia", "PATCH", f"{entry_id}/", body)
+    assert hidden.status_code == 422, hidden.text
+    assert hidden.json()["errors"][0]["code"] == "ai_usage_billing_account_unknown"
+
+    resp = await _send(client, w, "for_leo", "PATCH", f"{entry_id}/", body)
+    assert resp.status_code == 200, resp.text
+    entry = await stored_entry(db_session, entry_id)
+    assert entry is not None
+    assert (entry.billing_method, entry.billing_account_id) == ("manual", account.id)
