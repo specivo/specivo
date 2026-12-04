@@ -2,12 +2,16 @@
 
 An agent never exceeds the person it acts for (``acting_principal.require``).
 The services that write issues (create, update, move, delete), comments,
-wiki pages (create, edit, rename, move, protect, delete, restore) and recurring
-patterns (create, update, delete, skip, override, split) call these helpers, so every entry point
+wiki pages (create, edit, rename, move, protect, delete, restore), recurring
+patterns (create, update, delete, skip, override, split) and time entries (a new
+entry or timer, ``TimeEntryService.require_can_log``) call these helpers, so every entry point
 gets the check: REST, MCP, bulk edit, the web pages and the tools built on
 the services (a passage's ``create_issue``, the scheduling cascade). Recurring
 generation runs a pattern by an agent under the agent's principal
-(``acting_principal.as_account``), so ``issue_create`` checks its person there too.
+(``acting_principal.as_account``), so ``issue_create`` checks its person there too,
+and so do the commit commands of a commit by an agent's address
+(``repository_commands``): ``Fixes`` through ``issue_update`` and
+``issue_workflow``, the time through ``time_entry_log``.
 
 Only the person is checked here (``check_actor=False``): the actor's own
 permission stays the caller's check, as for relations, since callers apply
@@ -15,7 +19,7 @@ rules of their own (a recurring pattern's author, ``edit_own_notes``).
 Without a principal whose actor is the writer the helpers do nothing: a
 browser session, a person's own key, an autonomous agent, a Celery task
 (its principal has no actor), the importer
-(autonomous) and repository hooks keep today's rules.
+(autonomous) and the repository hook's own writes as ``$git`` keep today's rules.
 
 A refusal is 403 ``on_behalf_of_not_permitted``, the same whether the person
 lacks the permission or cannot see an item, audited (throttled) without
@@ -150,6 +154,11 @@ async def recurring_pattern_write(session: AsyncSession, actor: User, project_id
     generator (``recurring_generation``), since the person may lose access.
     """
     await require_in_project(session, actor, Permission.MANAGE_RECURRING_TASKS, project_id)
+
+
+async def time_entry_log(session: AsyncSession, user: User, project_id: int, issue_id: int | None) -> None:
+    """A new time entry (or a timer) in *project_id*, on *issue_id* when given: the person needs ``log_time``."""
+    await require_in_project(session, user, Permission.LOG_TIME, project_id, issue_ids=[issue_id])
 
 
 async def wiki_page_create(session: AsyncSession, author: User, project_id: int, parent_id: int | None) -> None:

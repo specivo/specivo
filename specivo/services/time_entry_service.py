@@ -344,8 +344,12 @@ class TimeEntryService:
         - ``ValidationError`` (422) for an issue of another project.
 
         Every way of writing a time entry on a user's behalf goes through it:
-        the REST and MCP create, and starting and stopping a timer.
+        the REST and MCP create, starting and stopping a timer, and a
+        commit's ``KEY-1 @2h``. Last, an agent working for a person needs
+        that person to be able to log there too (``agent_write_guard``, 403
+        ``on_behalf_of_not_permitted``).
         """
+        from specivo.services import agent_write_guard
         from specivo.services.issue_service import IssueService
         from specivo.services.permission_service import Permission, check_permission
         from specivo.services.project_service import ProjectService
@@ -357,6 +361,7 @@ class TimeEntryService:
             issue = await IssueService().get_by_id(session, issue_id, user=user)
             if issue.project_id != project.id:
                 raise ValidationError(message="The issue belongs to another project", field="issue_id")
+        await agent_write_guard.time_entry_log(session, user, project.id, issue_id)
 
     async def can_edit(self, session: AsyncSession, user: User, entry: TimeEntry) -> bool:
         """Return whether *user* may edit or delete *entry*.

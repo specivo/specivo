@@ -520,6 +520,23 @@ author email. That person's permissions and the workflow apply exactly as in the
   timezone, with the default activity, and the commit's first line and short SHA as its comment
   (see [Time tracking](../projects/time-tracking.md)).
 
+When the matched account is a **service account** (for example an AI agent whose git committer
+address an administrator verified), its commands follow the same rules as its
+[API key](../ai-agents/api-keys.md#use-a-dedicated-service-account):
+
+- An agent that **works for a person** never does more than that person could. Moving the issue
+  also needs the person's **Edit issues**, their right to see the issue and a transition their
+  roles allow; logging time also needs the person's **Log time**. Otherwise the command changes
+  nothing, the delivery log shows `refused:on_behalf_of_not_permitted`, and the
+  [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. A move
+  that goes ahead is recorded in the issue history as made on that person's behalf.
+- While that person is deactivated, locked or otherwise not active, every command of the agent's
+  commits that would run is refused with `refused:on_behalf_of_inactive`.
+- An agent that **works for nobody** (autonomous) acts with its own roles only, like a person.
+
+Anyone who can push may use the agent's address too, so verify an agent's committer address only
+for repositories where everyone with push access is trusted (see the warning below).
+
 The default branch is the one the forge reports with each delivery (`main` until the first
 delivery arrives).
 
@@ -688,6 +705,8 @@ commands_disabled`):
 | `no_activity` | No default time entry activity exists. |
 | `no_git_membership` | Git has no role in the project; turn merge automation off and on again. |
 | `out_of_scope` | The issue's project left the scope after the link was made. |
+| `refused:on_behalf_of_not_permitted` | The matched account is an agent, and the person it works for may not make this change. |
+| `refused:on_behalf_of_inactive` | The matched account is an agent, and the person it works for is not active. |
 | `refused:`*code* | The issue update or time entry was refused for another reason, such as a required field. |
 
 ### The forge reports an error
