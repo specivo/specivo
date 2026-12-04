@@ -225,7 +225,7 @@ async def restore_wiki_page(
 
     page = await _service.find_deleted_page(db, project.id, slug)
 
-    await _service.restore_page(db, page.id, project_id=project.id)
+    await _service.restore_page(db, page.id, project_id=project.id, actor=current_user)
     await db.refresh(page)
     return _page_out(page)
 
@@ -315,7 +315,7 @@ async def update_wiki_page(
 
     # Rename if title changed
     if data.title and data.title != page.title:
-        page = await _service.rename_page(db, page.id, data.title, data.lock_version)
+        page = await _service.rename_page(db, page.id, data.title, data.lock_version, current_user)
         # lock_version was bumped by rename — refresh for update_page
         data.lock_version = page.lock_version
 
@@ -323,7 +323,7 @@ async def update_wiki_page(
     if data.parent_slug is not None:
         new_parent = (await _service.get_page(db, project.id, data.parent_slug))[0] if data.parent_slug else None
         if (new_parent.id if new_parent is not None else None) != page.parent_id:
-            await _service.set_parent(db, page, new_parent)
+            await _service.set_parent(db, page, new_parent, current_user)
             await db.refresh(page)
             data.lock_version = page.lock_version
 
@@ -376,7 +376,7 @@ async def rename_wiki_page(
     await _require_manage_wiki(current_user, project.id, db)
 
     page, _ = await _service.get_page(db, project.id, slug)
-    page = await _service.rename_page(db, page.id, data.title, data.lock_version)
+    page = await _service.rename_page(db, page.id, data.title, data.lock_version, current_user)
 
     # Get latest content for the response
     _, content = await _service.get_page(db, project.id, page.slug)
