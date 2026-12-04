@@ -31,7 +31,9 @@ For one event:
 2. the actor is dropped;
 3. only users who can see the issue now are kept
    (``IssueService.users_who_can_view``); for a private note only those who
-   may read private notes in the project, or wrote it;
+   may read private notes in the project, or wrote it. Administrators pass
+   both by the rule for stored accounts: an administrator agent whose person
+   is not an administrator counts with its own roles;
 4. one row per user: the strongest reason wins (:data:`REASON_RANK`), then
    the kind (``assignment`` over a field change for a new assignee);
 5. preferences (:mod:`specivo.services.notification_preferences`): project
@@ -506,42 +508,60 @@ async def _private_note_readers(
 
     *View private notes* through a membership role (direct or through a
     group), else on a public project the Non member and anonymous roles;
-    admins hold every permission. A constant number of queries.
+    administrators hold every permission, by the rule for stored accounts
+    (``acting_principal.admin_account_ids``: an administrator agent of a
+    person who is not an administrator counts with its roles only). A
+    constant number of queries.
     """
-    from specivo.models.user_group import UserGroupMember
-    from specivo.services.permission_service import Permission, anonymous_role, get_non_member_role, role_grants
+    from specivo.services.acting_principal import admin_account_ids
 
-    to_check = [u.id for u in users if not u.is_admin and u.id != note_author_id]
+    admins = await admin_account_ids(session, [u.id for u in users if u.is_admin and u.id != note_author_id])
+    to_check = [u.id for u in users if u.id not in admins and u.id != note_author_id]
+    granted = await _private_note_grants(session, issue, to_check) if to_check else set()
+    return [u for u in users if u.id in admins or u.id == note_author_id or u.id in granted]
+
+
+async def _private_note_grants(session: AsyncSession, issue: Issue, user_ids: list[int]) -> set[int]:
+    """The ids among *user_ids* whose roles in *issue*'s project grant *view private notes*."""
+    from specivo.models.user_group import UserGroupMember
+    from specivo.services.permission_service import Permission, role_grants
+
+    direct = select(Member.user_id.label("user_id"), Member.id.label("member_id")).where(
+        Member.project_id == issue.project_id, Member.user_id.in_(user_ids)
+    )
+    via_group = (
+        select(UserGroupMember.user_id, Member.id)
+        .join(Member, Member.group_id == UserGroupMember.group_id)
+        .where(Member.project_id == issue.project_id, UserGroupMember.user_id.in_(user_ids))
+    )
+    principals = union_all(direct, via_group).subquery()
+    rows = await session.execute(
+        select(principals.c.user_id, Role.permissions)
+        .select_from(principals)
+        .outerjoin(MemberRole, MemberRole.member_id == principals.c.member_id)
+        .outerjoin(Role, Role.id == MemberRole.role_id)
+    )
     granted: set[int] = set()
-    if to_check:
-        direct = select(Member.user_id.label("user_id"), Member.id.label("member_id")).where(
-            Member.project_id == issue.project_id, Member.user_id.in_(to_check)
-        )
-        via_group = (
-            select(UserGroupMember.user_id, Member.id)
-            .join(Member, Member.group_id == UserGroupMember.group_id)
-            .where(Member.project_id == issue.project_id, UserGroupMember.user_id.in_(to_check))
-        )
-        principals = union_all(direct, via_group).subquery()
-        rows = await session.execute(
-            select(principals.c.user_id, Role.permissions)
-            .select_from(principals)
-            .outerjoin(MemberRole, MemberRole.member_id == principals.c.member_id)
-            .outerjoin(Role, Role.id == MemberRole.role_id)
-        )
-        members: set[int] = set()
-        for user_id, permissions in rows:
-            members.add(user_id)
-            if permissions is not None and role_grants(permissions, Permission.VIEW_PRIVATE_NOTES):
-                granted.add(user_id)
-        outsiders = [uid for uid in to_check if uid not in members]
-        if outsiders:
-            project = await session.get(Project, issue.project_id)
-            if project is not None and project.is_public:
-                fallback = [await get_non_member_role(session), await anonymous_role(session, project)]
-                if any(role is not None and role.grants(Permission.VIEW_PRIVATE_NOTES) for role in fallback):
-                    granted.update(outsiders)
-    return [u for u in users if u.is_admin or u.id == note_author_id or u.id in granted]
+    members: set[int] = set()
+    for user_id, permissions in rows:
+        members.add(user_id)
+        if permissions is not None and role_grants(permissions, Permission.VIEW_PRIVATE_NOTES):
+            granted.add(user_id)
+    outsiders = [uid for uid in user_ids if uid not in members]
+    if outsiders and await _non_members_read_private_notes(session, issue):
+        granted.update(outsiders)
+    return granted
+
+
+async def _non_members_read_private_notes(session: AsyncSession, issue: Issue) -> bool:
+    """Whether, on a public project, the Non member or anonymous role grants *view private notes*."""
+    from specivo.services.permission_service import Permission, anonymous_role, get_non_member_role
+
+    project = await session.get(Project, issue.project_id)
+    if project is None or not project.is_public:
+        return False
+    fallback = [await get_non_member_role(session), await anonymous_role(session, project)]
+    return any(role is not None and role.grants(Permission.VIEW_PRIVATE_NOTES) for role in fallback)
 
 
 # ---------------------------------------------------------------------------
