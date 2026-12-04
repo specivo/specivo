@@ -40,7 +40,7 @@ from specivo.conversations import api as conversations
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesSpeaker
 from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_series_access import lock_if_opens
+from specivo.services.meeting_series_access import is_visible, lock_if_opens
 from specivo.services.provenance import stamp
 
 if TYPE_CHECKING:
@@ -67,7 +67,10 @@ async def _locked_series(
     if series_id is None:
         return None
     series = await session.get(MeetingSeries, series_id)
-    if series is None or not await lock_if_opens(session, actor, series):
+    # Checked first without the lock, so a mapper who never opens the series does not hold it up.
+    if series is None or not await is_visible(session, series, actor):
+        return None
+    if not await lock_if_opens(session, actor, series):
         return None
     return series
 

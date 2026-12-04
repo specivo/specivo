@@ -7,7 +7,8 @@ conversation comes from its policy, looked up with :func:`policy_for`:
 
 - **access**: the checks before a write, the owner's row lock and then the
   conversation's row lock, in that order (:meth:`ConversationPolicy.begin_write`,
-  :meth:`ConversationPolicy.begin_import`);
+  :meth:`ConversationPolicy.begin_import`); a hand speaker mapping asks its
+  listeners first, which may lock what comes before the owner (a meeting's series);
 - **limits**: the passage cap and whether review (split, merge, replace
   import, verify) is offered;
 - **time**: the ``occurred_at`` of a passage, which also gives its id and so

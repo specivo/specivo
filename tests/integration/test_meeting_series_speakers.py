@@ -14,6 +14,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.meeting import ExternalParticipant
 from specivo.models.meeting_series import MeetingSeriesSpeaker
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
@@ -194,8 +195,8 @@ async def test_a_mapper_who_cannot_open_the_series_writes_no_memory(
     assert remembered is None
 
 
-async def test_a_guest_remembered_from_a_restricted_meeting_stays_hidden(client: AsyncClient, world: World) -> None:
-    """The memory of a series every member opens does not show a guest mapped in one of its restricted meetings."""
+async def _restricted_meeting_of_open_series(client: AsyncClient, world: World) -> tuple[int, int]:
+    """A series every member opens and its first meeting, restricted to ``participant``: (series id, number)."""
     series_id = await _series(client, world)
     url = f"/api/v1/projects/{world.project.key}/meeting-series/{series_id}/occurrences/"
     meeting = (await call(client, world, "author", "POST", url, json={"occurrence_at": WEEKS[0]})).json()
@@ -218,6 +219,12 @@ async def test_a_guest_remembered_from_a_restricted_meeting_stays_hidden(client:
         json={"lock_version": resp.json()["lock_version"], "visibility": "participants"},
     )
     assert resp.status_code == 200, resp.text
+    return series_id, int(number)
+
+
+async def test_a_guest_remembered_from_a_restricted_meeting_stays_hidden(client: AsyncClient, world: World) -> None:
+    """The memory of a series every member opens does not show a guest mapped in one of its restricted meetings."""
+    series_id, number = await _restricted_meeting_of_open_series(client, world)
     speakers = await _import(client, world, number, "Guest speaker")
     await _map(client, world, number, speakers["Guest speaker"]["id"], external_name="Niran Chaiyaporn")
 
@@ -231,3 +238,26 @@ async def test_a_guest_remembered_from_a_restricted_meeting_stays_hidden(client:
 
 def _series_url(world: World, series_id: int) -> str:
     return f"/api/v1/projects/{world.project.key}/meeting-series/{series_id}/"
+
+
+async def test_a_guest_mapped_away_in_a_restricted_meeting_is_pruned_not_shown(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """Mapped away from the guest only that restricted meeting and the series' memory named: the guest goes.
+
+    The meeting's prune runs after the memory forgot the guest, so the guest
+    is not left "in no meeting" for every member of the project to see.
+    """
+    _series_id, number = await _restricted_meeting_of_open_series(client, world)
+    speakers = await _import(client, world, number, "Guest speaker")
+    await _map(client, world, number, speakers["Guest speaker"]["id"], external_name="Niran Chaiyaporn")
+    await _map(client, world, number, speakers["Guest speaker"]["id"])
+
+    hidden = await call(client, world, "member", "GET", f"/api/v1/projects/{world.project.key}/external-participants/")
+    assert hidden.status_code == 200 and "Niran Chaiyaporn" not in hidden.text
+    gone = await db_session.scalar(
+        select(ExternalParticipant).where(
+            ExternalParticipant.project_id == world.project.id, ExternalParticipant.name == "Niran Chaiyaporn"
+        )
+    )
+    assert gone is None

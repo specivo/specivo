@@ -60,7 +60,8 @@ Mapping by hand (:meth:`SpeakerService.map`)
     ``mapped_via_api_key_id`` and ``mapped_on_behalf_of_id`` from the acting
     principal. A restricted meeting that stops naming an external participant
     prunes them like a participant change
-    (``ExternalParticipantService.prune_orphans``).
+    (``ExternalParticipantService.prune_orphans``), after the listeners ran, so
+    a guest the series' memory named until then goes too.
 
     **A mapping grants nothing.** Meeting visibility counts only user
     participants and the author, so a user mapped as a speaker who is not a
@@ -132,6 +133,7 @@ async def _ask_listeners(session: AsyncSession, conversation: Conversation, acto
     """What each mapping listener does once the mapping is saved; asked before the owner's row lock.
 
     A listener may lock what the owner's writers lock before the owner (a meeting's series).
+    That runs before the owner's access checks: a write they refuse rolls back and the lock goes with it.
     Core registers its listeners when it loads, so it is loaded first.
     """
     ports.ensure_core()
@@ -415,19 +417,33 @@ class SpeakerService:
             await self._change(session, scope, speaker, target, how, actor)
         if data.add_participant and target.key is not None:
             await policy.add_to_roster(session, owner, target.key, actor)
+        await self._after_saving(session, scope, speaker, target, old_external, on_mapped)
+        return speaker
+
+    async def _after_saving(
+        self,
+        session: AsyncSession,
+        scope: _Scope,
+        speaker: Speaker,
+        target: Target,
+        old_external: int | None,
+        on_mapped: Sequence[OnMapped],
+    ) -> None:
+        """Tell the listeners, then prune the guest the speaker named before if a restricted owner no longer names them.
+
+        In that order: the series' memory may have named the guest until its listener ran.
+        """
         for then in on_mapped:
             await then(speaker.label_normalized, target.key)
-        return speaker
+        if old_external is not None and old_external != target.external_participant_id:
+            await scope.policy.prune_external_people(session, scope.owner, [old_external])
 
     async def _change(
         self, session: AsyncSession, scope: _Scope, speaker: Speaker, target: Target, how: str, actor: User
     ) -> None:
-        """Store the mapping, prune a guest a restricted owner no longer names, audit and announce it."""
-        old_external = speaker.external_participant_id
+        """Store the mapping, audit and announce it (the caller prunes a guest it no longer names)."""
         self._record(speaker, target, how, actor)
         await session.flush()
-        if old_external is not None and old_external != target.external_participant_id:
-            await scope.policy.prune_external_people(session, scope.owner, [old_external])
         await self._log(session, scope, speaker, target, actor)
         await scope.policy.announce_speakers(session, scope.owner, actor)
 

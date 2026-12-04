@@ -74,11 +74,11 @@ async def test_concurrent_materialise_returns_one_meeting(db_engine: AsyncEngine
 
 
 async def test_the_series_lock_does_not_block_rows_that_point_at_it(db_engine: AsyncEngine, realtime_recorder) -> None:
-    """A writer holding the series' lock does not stop a speaker mapping from remembering a label meanwhile.
+    """A writer holding the series' lock does not block rows that point at the series (here a memory row).
 
-    The mapping holds its meeting's lock while it inserts the memory row, whose
-    foreign key check share-locks the series; a full row lock there would let
-    the two wait on each other (a deadlock with materialise or update).
+    Their foreign key checks only share-lock the series' key, which the
+    series' ``FOR NO KEY UPDATE`` leaves free, so inserts of participants,
+    topics or memory by other writers never queue behind a series write.
     """
     async with AsyncSession(db_engine, expire_on_commit=False) as setup:
         project = ProjectFactory.build(key="MSL", identifier="msl")

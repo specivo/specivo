@@ -49,6 +49,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from specivo.conversations import api as conversations
 from specivo.core.constants import TRANSCRIPT_MAX_MEETING_PASSAGES
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, VISIBILITY_PROJECT, Meeting, MeetingParticipant
+from specivo.models.meeting_series import MeetingSeries
 from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
 from specivo.services import domain_events
@@ -127,7 +128,17 @@ async def delete_transcript(session: AsyncSession, conversation_id: int) -> None
 
 
 async def delete_project_transcripts(session: AsyncSession, project_id: int) -> None:
-    """Before a project is deleted: lock its meetings, then delete their passage links and every conversation."""
+    """Before a project is deleted: lock its series and meetings, then delete their passage links and conversations.
+
+    The series first (``FOR NO KEY UPDATE``, as ``meeting_series_access.lock_series``), then the meetings: the
+    order of ``materialise`` and of a speaker mapping, so the project's cascade to its series waits for neither.
+    """
+    await session.execute(
+        select(MeetingSeries.id)
+        .where(MeetingSeries.project_id == project_id)
+        .order_by(MeetingSeries.id)
+        .with_for_update(key_share=True)
+    )
     await session.execute(
         select(Meeting.id).where(Meeting.project_id == project_id).order_by(Meeting.id).with_for_update()
     )

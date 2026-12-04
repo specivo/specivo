@@ -43,6 +43,7 @@ from specivo.models.meeting_series import MeetingSeries, MeetingSeriesSpeaker
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.schemas.meeting_series import MeetingSeriesCreate, SeriesRecurrence
 from specivo.services import meeting_series_service
@@ -135,7 +136,9 @@ async def cast(db_engine: AsyncEngine) -> AsyncIterator[Cast]:
             await session.execute(delete(Member).where(Member.project_id == ids.project.id))
             await session.execute(delete(EnabledModule).where(EnabledModule.project_id == ids.project.id))
             await session.execute(delete(Role).where(Role.id == role_id))
-            await session.execute(delete(User).where(User.id.in_([ids.author.id, ids.mapper.id])))
+            people = [ids.author.id, ids.mapper.id]
+            await session.execute(delete(SecurityAuditLog).where(SecurityAuditLog.user_id.in_(people)))
+            await session.execute(delete(User).where(User.id.in_(people)))
             await session.execute(delete(Project).where(Project.id == ids.project.id))
             await session.commit()
 
@@ -225,6 +228,36 @@ async def test_a_mapper_who_loses_the_series_meanwhile_maps_the_speaker_but_writ
     assert outcome == ["mapped"]
     assert await _speaker_user(db_engine, cast) == cast.author.id
     assert await _memory(db_engine, cast) == []
+
+
+async def test_a_series_deleted_meanwhile_leaves_the_mapping_without_memory(db_engine: AsyncEngine, cast: Cast) -> None:
+    """The series is deleted while the mapping waits on its lock: the mapping is saved, the meeting keeps no series."""
+    holding, go = asyncio.Event(), asyncio.Event()
+
+    async def drop() -> None:
+        async with AsyncSession(db_engine) as session:
+            await session.execute(delete(MeetingSeries).where(MeetingSeries.id == cast.series_id))
+            holding.set()
+            await go.wait()
+            await session.commit()
+
+    deleting = asyncio.create_task(drop())
+    author_pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    mapping: asyncio.Task[Any] | None = None
+    try:
+        await asyncio.wait_for(holding.wait(), TIMEOUT)
+        data = SpeakerMappingIn(user_id=cast.mapper.id)
+        mapping = asyncio.create_task(_map(db_engine, cast, cast.author, data, author_pid))
+        await _waits_on_a_lock(db_engine, await asyncio.wait_for(author_pid, TIMEOUT), mapping)
+    finally:
+        go.set()
+        _deleted, *outcome = await _settled(deleting, *([mapping] if mapping else []))
+
+    assert outcome == ["mapped"]
+    assert await _speaker_user(db_engine, cast) == cast.mapper.id
+    assert await _memory(db_engine, cast) == []
+    async with AsyncSession(db_engine) as session:
+        assert await session.scalar(select(Meeting.series_id).where(Meeting.id == cast.meeting_id)) is None
 
 
 async def test_a_series_restricted_meanwhile_prunes_the_guest_its_memory_stops_naming(
