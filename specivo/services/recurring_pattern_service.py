@@ -14,7 +14,11 @@ The "on behalf of" guard
     patterns only when that person holds ``manage_recurring_tasks`` there
     (403 ``on_behalf_of_not_permitted``, audited, nothing stored). The actor's
     own permission stays the entry point's check. A pattern has no template
-    parent issue, so there is no item to check beyond the project.
+    parent issue, so there is no item to check beyond the project. A privacy
+    other than the template tracker's default takes the person's
+    ``set_issues_private`` too (``issue_privacy.resolve``), and an
+    assignee (default, rotation, override) is judged for the person by the
+    assignee rule itself (``issue_assignees``).
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
 from specivo.schemas.issue import IssueUpdate
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
-from specivo.services import agent_write_guard
+from specivo.services import agent_write_guard, issue_privacy
 from specivo.services.issue_assignees import assignable_ids, check_assignee
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
@@ -85,9 +89,10 @@ class RecurringPatternService(RecurringGenerator):
           ``assignee_rotation.user_ids`` is filtered to such people.
         - ``is_private`` None takes the template tracker's
           ``private_by_default``; overriding it needs ``set_issues_private``
-          (``IssueService.resolve_is_private``). Generated issues then carry
-          the pattern's stored value, so every path that stores one checks it
-          here or in :meth:`update`.
+          (``issue_privacy.resolve``), for an agent's person too.
+          Generated issues then carry the pattern's stored value, so every
+          path that stores one checks it here or in :meth:`update` (and the
+          generator asks an agent's person again before each run).
         - An agent working for a person needs that person to hold
           ``manage_recurring_tasks`` in the project (see the module docstring).
         """
@@ -96,7 +101,7 @@ class RecurringPatternService(RecurringGenerator):
         await self._metadata_schema_service.validate_metadata(
             session, project.id, data.template_tracker_id, data.template_metadata
         )
-        is_private = await self._issue_service.resolve_is_private(
+        is_private = await issue_privacy.resolve(
             session, project, data.template_tracker_id, data.is_private, actor or author
         )
         dtstart = self._anchor_dtstart(data.dtstart, data.timezone)
@@ -197,7 +202,7 @@ class RecurringPatternService(RecurringGenerator):
 
         Privacy: when the update changes ``is_private`` or the template
         tracker, the resulting value is resolved against the new tracker's
-        ``private_by_default`` for *actor* (``IssueService.resolve_is_private``).
+        ``private_by_default`` for *actor* (``issue_privacy.resolve``).
         A value that differs from that default needs ``set_issues_private``,
         so switching tracker cannot dodge a private default either. Generated
         issues trust the stored value.
@@ -310,7 +315,7 @@ class RecurringPatternService(RecurringGenerator):
             return
         project = await self._resolve_project(session, pattern.project_id)
         # A tracker change keeps the current privacy unless a new one is given.
-        updates["is_private"] = await self._issue_service.resolve_is_private(
+        updates["is_private"] = await issue_privacy.resolve(
             session,
             project,
             tracker_id,

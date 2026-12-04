@@ -50,7 +50,11 @@ An agent's pattern acts for the agent's person
     the "on behalf of" guard of ``IssueService.create`` checks the person,
     and the history names them. Before creating anything the run asks whether
     the person may still add issues in the project and is active
-    (``acting_principal.person_refusal``). If not, no issue is created: each
+    (``acting_principal.person_refusal``), and, for a pattern whose privacy
+    differs from its tracker's default, still holds ``set_issues_private``
+    (the save checked it; the person may have lost it since). The assignee is
+    judged for the person too (``assignable_or_none`` under the principal).
+    If not, no issue is created: each
     occurrence whose time has come is recorded as skipped with the refusal
     code as its ``reason`` (so a later return of access does not create the
     missed ones in a burst), later ones in the window are left for a later
@@ -82,7 +86,7 @@ from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
-from specivo.services import acting_principal
+from specivo.services import acting_principal, issue_privacy
 from specivo.services.issue_assignees import assignable_or_none
 from specivo.services.issue_service import CreateChecks, IssueService
 from specivo.services.journal_service import JournalService
@@ -94,6 +98,9 @@ logger = logging.getLogger(__name__)
 
 #: A generated issue takes the privacy and metadata its pattern was saved with;
 #: its assignee was already filtered by ``assignable_or_none`` (one check, not two).
+#: For an agent's pattern the person's ``set_issues_private`` is asked before the
+#: run (``_check_person``), and the "on behalf of" guard, which has no switch,
+#: asks it again in ``issue_privacy.resolve``.
 _GENERATED_CHECKS = CreateChecks(privacy_permission=False, metadata=False, assignee=False)
 
 
@@ -109,8 +116,10 @@ class _Run:
     exdates: set[datetime]
     overrides: dict[datetime, RecurrenceException]
     locale: str
-    #: Why the author's person may not add issues now (a refusal code), or None.
+    #: Why the author's person may not create this series' issues now (a refusal code), or None.
     refusal: str | None = None
+    #: The permission the person lacks when :attr:`refusal` is set (named in the audit row).
+    refused_permission: Permission = Permission.ADD_ISSUES
     #: The occurrences this run recorded as skipped because of :attr:`refusal`.
     skipped: list[datetime] = field(default_factory=list)
 
@@ -169,7 +178,8 @@ class RecurringGenerator(RecurringOccurrenceReader):
         )
 
         with acting_principal.as_account(author) as principal:
-            run.refusal = await acting_principal.person_refusal(session, author, Permission.ADD_ISSUES, project.id)
+            if principal is not None and principal.acts_for_someone_else:
+                await self._check_person(session, run)
             if pattern.anchor_mode == "fixed":
                 created = await self._materialize_fixed(session, run)
             else:
@@ -179,6 +189,23 @@ class RecurringGenerator(RecurringOccurrenceReader):
 
         await self._record_run(session, pattern, now, created)
         return created
+
+    async def _check_person(self, session: AsyncSession, run: _Run) -> None:
+        """Set :attr:`_Run.refusal` when the author's person may not create the series' issues now.
+
+        The person must add issues in the project, and, when the pattern's
+        privacy differs from its tracker's default, hold ``set_issues_private``
+        there too (the check its save made, asked again: the person may have
+        lost it since). Called only for an agent working for a person.
+        """
+        pattern, author, project_id = run.pattern, run.author, run.project.id
+        run.refusal = await acting_principal.person_refusal(session, author, Permission.ADD_ISSUES, project_id)
+        if run.refusal is not None or pattern.is_private == await issue_privacy.private_by_default(
+            session, pattern.template_tracker_id
+        ):
+            return
+        run.refused_permission = Permission.SET_ISSUES_PRIVATE
+        run.refusal = await acting_principal.person_refusal(session, author, Permission.SET_ISSUES_PRIVATE, project_id)
 
     @staticmethod
     async def _record_run(
@@ -305,15 +332,16 @@ class RecurringGenerator(RecurringOccurrenceReader):
     ) -> None:
         """Log and audit (throttled) a run that skipped occurrences because the person was refused (*code*)."""
         logger.warning(
-            "Recurring pattern %d: the person its agent works for may not add issues in project %d (%s); "
+            "Recurring pattern %d: the person its agent works for lacks %s in project %d (%s); "
             "skipped %d occurrence(s)",
             run.pattern.id,
+            run.refused_permission.value,
             run.project.id,
             code,
             len(run.skipped),
         )
-        project_id = run.project.id
-        await acting_principal.audit_refusal(session, run.author, principal, Permission.ADD_ISSUES, project_id, code)
+        project_id, permission = run.project.id, run.refused_permission
+        await acting_principal.audit_refusal(session, run.author, principal, permission, project_id, code)
 
     # ------------------------------------------------------------------
     # Per-occurrence issue generation

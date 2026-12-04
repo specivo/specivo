@@ -231,12 +231,18 @@ To create, edit, delete or split a pattern, or to skip or override one of its oc
 needs **Manage recurring tasks** in the project as well as the agent. If the occurrence already has
 an issue, skipping it (which removes an untouched issue) also needs the person's **Delete issues**,
 and overriding it needs the person's **Edit issues** and their workflow rules; in both cases the
-person must be able to see the issue. Otherwise the request is refused with 403
-`on_behalf_of_not_permitted` and nothing is saved.
+person must be able to see the issue. Saving a privacy other than the tracker's default (making a
+pattern private, or public on a tracker whose issues are private by default) also needs the
+person's **Make issues private**. Otherwise the request is refused with 403
+`on_behalf_of_not_permitted` and nothing is saved. A default assignee, a rotation or an override
+may only name people the person could assign issues to.
 
 A pattern an agent created acts, at each generation run, for the person the agent works for at that
 time (for nobody, if the agent has since been made to work for nobody). Each run checks that this
-person can still add issues in the project and is still active. If not, no issue is created: each
+person can still add issues in the project and is still active, and, for a pattern whose privacy
+differs from its tracker's default, still holds **Make issues private** there. The default is read
+at each run, so changing a tracker's **Private by default** setting, or somebody else changing the
+pattern's privacy, can make such a series need that permission. If not, no issue is created: each
 occurrence whose date has passed is skipped (it no longer shows under **Upcoming occurrences**), and
 the [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused` for the
 agent. The pattern itself stays enabled and unchanged. Once the person gets access back, later

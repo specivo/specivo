@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue, IssueRefAlias
@@ -29,7 +29,7 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
-from specivo.services import agent_write_guard, domain_events
+from specivo.services import agent_write_guard, domain_events, issue_privacy
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
@@ -104,7 +104,9 @@ class CreateChecks:
 
     The "on behalf of" guard (``agent_write_guard``) has no switch: it acts
     only for an agent working for a person, which the import never is (it
-    runs autonomous).
+    runs autonomous). With ``privacy_permission`` off it still asks an
+    agent's person for ``set_issues_private``; the recurring generator asks
+    that before its run, so a refusal skips occurrences instead of raising.
     """
 
     privacy_permission: bool = True
@@ -285,47 +287,6 @@ class IssueService:
                 status_code=422,
             )
         return status.id
-
-    async def resolve_is_private(
-        self,
-        session: AsyncSession,
-        project: Project,
-        tracker_id: int | None,
-        requested: bool | None,
-        user: User,
-        *,
-        check_permission_for_override: bool = True,
-    ) -> bool:
-        """Return whether a new issue of *tracker_id* in *project* is private.
-
-        ``requested`` None takes the tracker's ``private_by_default``. An
-        explicit value that differs from it is an override, which needs
-        ``set_issues_private`` (admins hold every permission); without it
-        ``PermissionDeniedError`` is raised. Callers replaying a decision taken
-        earlier — the recurring-pattern generator, the importer — pass
-        ``check_permission_for_override=False``.
-
-        The one place every creation path (REST API and so the web form, MCP,
-        recurring patterns, the importer) resolves issue privacy.
-        """
-        default = False
-        if tracker_id is not None:
-            tracker = await session.get(Tracker, tracker_id)
-            if tracker is None:
-                raise NotFoundError(f"Tracker {tracker_id} not found")
-            default = tracker.private_by_default
-        if requested is None or requested == default:
-            return default
-        if check_permission_for_override:
-            from specivo.services.permission_service import Permission, check_permission
-
-            if not await check_permission(user, project.id, Permission.SET_ISSUES_PRIVATE, session):
-                raise PermissionDeniedError(
-                    _("You do not have permission to set issue privacy")
-                    if requested
-                    else _("Issues of this tracker are private by default; you do not have permission to change that")
-                )
-        return requested
 
     async def _resolve_default_priority(self, session: AsyncSession) -> int:
         """Return the is_default=True priority, or the first active one."""
@@ -782,7 +743,7 @@ class IssueService:
         """Create an issue with an atomic per-project sequence number.
 
         ``data.is_private`` None takes the tracker's ``private_by_default``;
-        see ``resolve_is_private``, which ``checks.privacy_permission`` is
+        see ``issue_privacy.resolve``, which ``checks.privacy_permission`` is
         passed on to.
 
         Sequence assignment uses UPDATE … RETURNING so the increment and
@@ -814,7 +775,7 @@ class IssueService:
         if priority_id is None:
             priority_id = await self._resolve_default_priority(session)
 
-        is_private = await self.resolve_is_private(
+        is_private = await issue_privacy.resolve(
             session,
             project,
             data.tracker_id,
@@ -1353,6 +1314,7 @@ class IssueService:
         target_status_id = data.status_id if data.status_id is not None else issue.status_id
         await self.workflow_service.validate_field_rules(session, issue, data, user, target_status_id)
         await agent_write_guard.issue_workflow(session, user, issue, data, target_status_id)
+        await issue_privacy.check_change(session, issue, data.is_private, user)
         # Only a change is checked: an assignee sent back unchanged stays, even
         # one who has since become inactive or left the project.
         if data.assigned_to_id is not None and data.assigned_to_id != issue.assigned_to_id:

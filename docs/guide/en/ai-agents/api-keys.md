@@ -143,6 +143,16 @@ person as well, and the person must always be able to see the issue:
 
 Tagging a wiki page takes *Create and edit wiki pages*, and the person must be able to see the page.
 
+Two fields of an issue are judged for the person as well:
+
+- the privacy flag: creating an issue, or saving a recurring pattern, whose privacy differs from its
+  tracker's default, and changing an issue's privacy (also in a bulk edit), need *Make issues
+  private* for the person as well as for the agent;
+- the assignee: on an issue, as a recurring pattern's default assignee or rotation, and in an
+  occurrence override, the agent may only name somebody its person could assign (an active member
+  of the project the person may see in the user lists). An assignee the person could not name gets
+  the usual `422 invalid_assignee`, and a rotation keeps only the people the person could assign.
+
 These changes to a project's setup need the same permission for the person as for the agent:
 
 - creating, editing or deleting a version: *Manage versions*;
@@ -157,7 +167,8 @@ Otherwise the request is refused with
 403 `on_behalf_of_not_permitted`, nothing is saved (a refused upload leaves no file), and the
 [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. The issues a
 recurring pattern generates later are checked for the person too: if they can no longer add issues
-in the project, the occurrence is skipped (see
+in the project, or no longer hold *Make issues private* there for a pattern whose privacy differs from
+its tracker's default, the occurrence is skipped (see
 [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent)). So are the commands in the
 agent's commits (`Fixes ACME-12`, `ACME-12 @2h`) when an administrator verified its committer address
 (see [Commit commands](../integrations/repositories.md#commit-commands)). An agent that works for

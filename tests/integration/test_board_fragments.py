@@ -385,10 +385,13 @@ async def test_no_chip_and_no_data_for_an_issue_that_became_private(
     w = world
     # Bob sees his own issues only; Alice's issue goes private and moves: nothing about it reaches Bob.
     await db_session.refresh(w.shared)
+    # Alice's role cannot set privacy: the flag is set directly, the move goes through the service.
+    w.shared.is_private = True
+    await db_session.flush()
     await _issue_svc.update_with_journal(
         db_session,
         w.shared,
-        IssueUpdate(is_private=True, status_id=w.doing.id, lock_version=w.shared.lock_version),
+        IssueUpdate(status_id=w.doing.id, lock_version=w.shared.lock_version),
         w.alice,
     )
     await db_session.commit()
