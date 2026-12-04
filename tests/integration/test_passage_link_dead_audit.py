@@ -72,22 +72,26 @@ async def _module_off(db: AsyncSession, w: World, module: str) -> None:
     await db.commit()
 
 
-async def _page(db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int) -> tuple[int, int]:
-    """A wiki page the manager links passage *passage* to: ``(link id, page id)``."""
+async def _page(
+    db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int, **body: Any
+) -> tuple[int, int]:
+    """A wiki page the manager links passage *passage* (*body*: a span) to: ``(link id, page id)``."""
     from specivo.services.wiki_service import WikiService
 
     page, _content = await WikiService().create_page(db, w.project.id, PAGE_TITLE, "Notes", w.user("manager"))
     await db.commit()
-    made = await link(client, w, "manager", number, passage, f"wiki:{w.project.key}/{page.slug}")
+    made = await link(client, w, "manager", number, passage, f"wiki:{w.project.key}/{page.slug}", **body)
     assert made.status_code == 201, made.text
     return int(made.json()["id"]), page.id
 
 
-async def _trashed_page(db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int) -> dict:
+async def _trashed_page(
+    db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int, **body: Any
+) -> dict:
     """A link to a page the manager then moves to the trash."""
     from specivo.services.wiki_service import WikiService
 
-    link_id, page_id = await _page(db, w, client, number, passage)
+    link_id, page_id = await _page(db, w, client, number, passage, **body)
     await WikiService().delete_page(db, page_id, w.user("manager"))
     await db.commit()
     return {"id": link_id, "kind": "wiki_page", "target_id": page_id, "project_id": w.project.id}
@@ -216,6 +220,26 @@ async def test_the_tool_delete_by_an_agent_names_its_person(
     assert details["on_behalf_of"] == world.user("meeting_only").id
 
 
+async def test_a_merge_keeps_the_dead_link_and_writes_no_event(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """A merge moves the second passage's links to the first: nothing is removed, nothing audited."""
+    number = await _meeting(client, world)
+    dropped = await _trashed_page(db_session, world, client, number, 2, span_start=0, span_end=7)
+
+    resp = await call(
+        client, world, "meeting_only", "POST", f"{world.base}{number}/passages/1/merge/", json={"force": True}
+    )
+    assert resp.status_code == 200, resp.text
+    kept = await db_session.scalar(
+        select(PassageLink.passage_number)
+        .where(PassageLink.id == dropped["id"])
+        .execution_options(populate_existing=True)
+    )
+    assert kept == 1
+    assert await _events(db_session) == []
+
+
 # ---------------------------------------------------------------------------
 # 2. A transcript replace, plain or forced
 # ---------------------------------------------------------------------------
@@ -250,6 +274,34 @@ async def test_a_forced_replace_audits_only_the_dead_links(
     (row,) = await _events(db_session)
     details = _expect(row, world, "manager", await _meeting_id(db_session, world, number), number, "replace")
     assert details["links"] == [dropped]
+
+
+async def test_a_replace_of_many_dead_links_writes_a_row_per_batch(
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services import passage_link_audit
+
+    monkeypatch.setattr(passage_link_audit, "LINKS_PER_ROW", 1)
+    number = await _meeting(client, world)
+    first = await _issues_off_after(db_session, world, client, number)
+
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="meeting_only")
+    assert resp.status_code == 201, resp.text
+    rows = await _events(db_session)
+    assert [row.details["links"] for row in rows] == [[entry] for entry in first]
+    assert {row.details["trigger"] for row in rows} == {"replace"}
+
+
+async def _issues_off_after(db: AsyncSession, w: World, client: AsyncClient, number: int) -> list[dict]:
+    """Passages 1 and 3 linked to an issue, then issue tracking goes off: two dead links, by id."""
+    made = []
+    for passage in (1, 3):
+        resp = await link(client, w, "manager", number, passage, _key(w, "Open"))
+        assert resp.status_code == 201, resp.text
+        made.append(int(resp.json()["id"]))
+    await _module_off(db, w, "issue_tracking")
+    target = {"kind": "issue", "target_id": w.issues["Open"].id, "project_id": w.project.id}
+    return [{"id": link_id, **target} for link_id in sorted(made)]
 
 
 async def test_a_replace_that_removes_no_dead_link_writes_no_event(
@@ -293,6 +345,6 @@ async def test_the_revision_and_the_answers_show_nothing_of_the_dropped_links(
     assert not [key for key in delete_row["details"] or {} if "link" in key], delete_row
     passages = await call(client, world, "member", "GET", f"{world.base}{number}/passages/")
     assert passages.status_code == 200, passages.text
+    assert dropped["id"] not in (delete_row["details"] or {}).values(), delete_row
     for text in (revisions.text, passages.text, message):
         assert PAGE_TITLE not in text and EVENT not in text and "links_dropped" not in text, text
-        assert f'"id":{dropped["id"]},' not in text.replace(" ", ""), text

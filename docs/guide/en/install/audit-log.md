@@ -367,15 +367,16 @@ for every request while Valkey is down.
 
 | Event | Who acted | Details |
 |---|---|---|
-| `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's), `trigger` (`delete` or `replace`), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
+| `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's) and `conversation_id` (its transcript's), `trigger` (`delete` or `replace`), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
 
-A passage linked to an issue or a wiki page cannot be deleted, and its transcript cannot be
-replaced without `force`, until the link is removed. A link whose target is out of reach, a wiki
+While a passage is linked to an issue or a wiki page, it cannot be deleted, and its transcript
+cannot be replaced without `force`. A link whose target is out of reach, a wiki
 page in the trash or an item of a project whose module is switched off, does not block either:
 nobody can remove it by hand, so the delete or the replace removes it with the passages. Because
 the page can be restored or the module switched back on, each such removal is recorded here, with
 the links it took. Links that blocked nothing anyway (rejected suggestions, unconfirmed issue-key
-links) are not listed, and a delete or replace that removes no such link writes nothing.
+links) are not listed, and a delete or replace that removes no such link writes nothing. A row
+lists at most 200 links; a replace that removes more writes several rows.
 
 The row is in the **Issues and wiki** category. It is not in the transcript's history, which
 meeting readers see.

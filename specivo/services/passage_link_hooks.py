@@ -72,7 +72,7 @@ import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 
-from sqlalchemy import Update, and_, case, delete, exists, func, not_, or_, select, update
+from sqlalchemy import Update, and_, case, exists, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -127,6 +127,11 @@ def _clamp_spans(passage_id: uuid.UUID, length: int) -> Update:
         )
         .execution_options(synchronize_session=False)
     )
+
+
+#: What removed held links to dead targets, as their audit row says (``passage_link_audit``).
+TRIGGER_DELETE = "delete"
+TRIGGER_REPLACE = "replace"
 
 
 class PassageLinkHooks:
@@ -322,19 +327,13 @@ class PassageLinkHooks:
         await _drop(session, actor, PassageLink.conversation_id == conversation_id, TRIGGER_REPLACE)
 
 
-#: What removed held links to dead targets, as their audit row says (``passage_link_audit``).
-TRIGGER_DELETE = "delete"
-TRIGGER_REPLACE = "replace"
-
-
 async def _drop(session: AsyncSession, actor: User, scope: ColumnElement[bool], trigger: str) -> None:
-    """Delete the links of *scope*; the held ones to dead targets are collected first and audited."""
+    """Delete the links of *scope*; the held ones to dead targets are audited (``passage_link_audit``)."""
     # Imported when first needed: passage_link_audit imports passage_link_guards, which imports this module.
     from specivo.services import passage_link_audit
 
-    dead = await passage_link_audit.dead_links(session, scope)
-    await session.execute(delete(PassageLink).where(scope).execution_options(synchronize_session=False))
-    await passage_link_audit.audit_dropped(session, actor, dead, trigger)
+    dropped = await passage_link_audit.delete_links(session, scope)
+    await passage_link_audit.audit_dropped(session, actor, dropped, trigger)
 
 
 async def _place(
