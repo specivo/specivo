@@ -46,8 +46,9 @@ from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.vector_storage]
 
 SEARCH_URL = "/api/v1/search/"
 
@@ -180,6 +181,7 @@ async def _create_mock_model(db: AsyncSession) -> EmbeddingModel:
     )
     db.add(model)
     await db.commit()
+    await ensure_storage(db, model)
     await db.refresh(model)
     return model
 

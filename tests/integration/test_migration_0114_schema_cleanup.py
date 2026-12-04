@@ -12,6 +12,7 @@ indexes the migration drops (each with the cover the migration names present).
 The downgrade refuses, naming the column or the sequence, when an id has gone
 past the INTEGER range, and changes nothing.
 
+The data tests start at 0114 (later revisions partition the embeddings).
 Runs Alembic in a subprocess against the test database, so it changes schema
 shared by every test and is marked ``serial``. The upgrade always ends at head
 and the seeded rows are always deleted, even when an assertion fails half-way.
@@ -231,6 +232,8 @@ async def _assert_at_0113() -> None:
 
 async def test_upgrade_downgrade_upgrade_keeps_the_data() -> None:
     try:
+        # The seed writes chunk_embeddings as 0114 has it (one table, no partition per model).
+        _alembic_ok("downgrade", "0114")
         await _run_script(_SEED)
         before = await _execute(_FINGERPRINT)
         assert before[0][0].startswith("100:")
@@ -255,6 +258,8 @@ async def test_upgrade_downgrade_upgrade_keeps_the_data() -> None:
 
 async def test_downgrade_refuses_an_id_past_integer() -> None:
     try:
+        # The seed writes chunk_embeddings as 0114 has it (one table, no partition per model).
+        _alembic_ok("downgrade", "0114")
         await _run_script(_SEED)
         await _execute(
             "INSERT INTO journals (id, issue_id, project_id, user_id, sequence) "
@@ -277,6 +282,7 @@ async def test_downgrade_refuses_an_id_past_integer() -> None:
 async def test_downgrade_refuses_a_sequence_past_integer() -> None:
     saved = (await _execute("SELECT last_value, is_called FROM search_chunks_id_seq"))[0]
     try:
+        _alembic_ok("downgrade", "0114")
         await _execute("SELECT setval('search_chunks_id_seq', :big)", big=_INT4_MAX + 7)
         result = _alembic("downgrade", "0113")
         assert result.returncode != 0

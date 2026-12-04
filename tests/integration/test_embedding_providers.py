@@ -31,8 +31,9 @@ from specivo.services.embedding_service import EmbeddingService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.vector_storage]
 
 ADMIN_MODELS_URL = "/api/v1/admin/embedding-models/"
 SEARCH_URL = "/api/v1/search/"
@@ -45,6 +46,7 @@ async def _only_default(db: AsyncSession, **fields: object) -> EmbeddingModel:
     model = EmbeddingModel(is_default=True, **fields)
     db.add(model)
     await db.commit()
+    await ensure_storage(db, model)
     await db.refresh(model)
     return model
 

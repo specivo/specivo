@@ -237,6 +237,13 @@ own. It rewrites `journals`, `journal_details`, `search_sources`, `search_chunks
 upgrade takes longer than usual; rebuilding the vector index of `chunk_embeddings` takes most of
 it. Its downgrade refuses once an id has gone past the `INTEGER` range.
 
+Migration `0115` stores embeddings as half-precision vectors (`halfvec`) in one partition per
+embedding model, each with its own vector index. It runs on its own: it copies the stored vectors
+(nothing is embedded again) and rebuilds the vector index, which takes most of its time; the
+embeddings then take about half the disk space. The old table is dropped only when the migration
+finishes, so it needs free disk for the old and the new copy at once. Its downgrade gives back the
+old tables, with the vectors rounded to half precision.
+
 ## Upgrading to 0.17.0
 
 ### The bundled database is now PostgreSQL 19

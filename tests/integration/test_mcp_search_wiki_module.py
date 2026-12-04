@@ -21,7 +21,7 @@ from tests.integration.wiki_module_off_helpers import (
     wiki_off,
 )
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
 
 
 @pytest.fixture

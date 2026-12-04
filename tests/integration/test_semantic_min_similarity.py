@@ -30,7 +30,6 @@ from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.constants import SEMANTIC_INDEX_DIMENSIONS
 from specivo.models.project import Project
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
@@ -41,10 +40,11 @@ from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFacto
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory
 from tests.integration.vector_index_helpers import private_index_scans
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-DIMS = SEMANTIC_INDEX_DIMENSIONS
+DIMS = 384
 E5_DEFAULT = 0.82
 RELATED = 0.88  # a paraphrase of the chunk, measured range 0.81-0.89
 NOISE = 0.76  # an unrelated chunk, measured median 0.74, ceiling 0.81
@@ -54,11 +54,15 @@ def _at_similarity(similarity: float, axis: int) -> list[float]:
     """A unit vector whose cosine similarity to the query (axis 0) is *similarity*.
 
     *axis* (1 or more) picks the orthogonal direction, so distinct chunks get
-    distinct vectors.
+    distinct vectors. The orthogonal part is spread over three axes: at 0.5 each
+    is exactly 0.5, which ``halfvec`` stores without rounding, so a chunk at the
+    cut-off scores the cut-off exactly.
     """
     vec = [0.0] * DIMS
     vec[0] = similarity
-    vec[axis] = math.sqrt(1.0 - similarity * similarity)
+    rest = math.sqrt((1.0 - similarity * similarity) / 3)
+    for offset in range(3):
+        vec[1 + (axis - 1 + offset) % (DIMS - 1)] = rest
     return vec
 
 
@@ -92,6 +96,7 @@ async def world(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> As
     )
     db_session.add(model)
     await db_session.commit()
+    await ensure_storage(db_session, model)
 
     query_vector = [0.0] * DIMS
     query_vector[0] = 1.0
@@ -153,7 +158,7 @@ async def _add_issues(db: AsyncSession, world: World, similarities: list[float],
             )
         ).scalar_one()
         await db.execute(
-            text("INSERT INTO chunk_embeddings (chunk_id, model_id, embedding) VALUES (:c, :m, CAST(:v AS vector))"),
+            text("INSERT INTO chunk_embeddings (chunk_id, model_id, embedding) VALUES (:c, :m, CAST(:v AS halfvec))"),
             {"c": chunk_id, "m": world.model.id, "v": _literal(_at_similarity(similarity, 1 + (n % (DIMS - 1))))},
         )
         ids.append(issue_id)
@@ -261,9 +266,8 @@ async def test_index_rounds_stop_at_the_cut_off(
     related = await _add_issues(db_session, world, [RELATED], subject="Related")
     await _add_issues(db_session, world, [NOISE - i * 0.001 for i in range(60)], subject="Noise")
 
-    # A freshly built index: on the shared one the scan may miss the related
-    # chunk among the dead entries other tests left behind (see the helper).
-    async with private_index_scans(db_session):
+    # A freshly built index with sequential scans off: on a few rows the planner skips it (see the helper).
+    async with private_index_scans(db_session, world.model):
         with caplog.at_level(logging.DEBUG, logger=search_module.__name__):
             ids, _ = await _semantic(db_session, world, limit=10, skip_count=True)
 

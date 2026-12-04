@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from specivo.core.config import get_settings
-from specivo.core.constants import SEMANTIC_INDEX_DIMENSIONS
 from specivo.models.base import Base
 
 config = context.config
@@ -26,14 +25,9 @@ _MIGRATION_ONLY: dict[str, frozenset[str]] = {
     # raw SQL in the search services: mapping them would load them with every issue
     # and wiki page.
     "column": frozenset({"issues.search_vector", "wiki_contents.search_vector"}),
-    "index": frozenset(
-        {
-            "ix_issues_search_gin",
-            "ix_wiki_contents_search_gin",
-            # Partial expression index over a cast of the embedding, per dimension.
-            f"ix_chunk_embeddings_hnsw_{SEMANTIC_INDEX_DIMENSIONS}",
-        }
-    ),
+    # The HNSW index of each embedding model is on its partition of the vector tables,
+    # which the partition filter below skips with its indexes.
+    "index": frozenset({"ix_issues_search_gin", "ix_wiki_contents_search_gin"}),
 }
 
 #: The schemas the models live in: the core and the conversations (``specivo.conversations``).

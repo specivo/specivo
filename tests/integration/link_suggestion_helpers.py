@@ -21,8 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import SIMILAR_LINKS_MIN_ITEMS
 from specivo.models.issue import Issue
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.vectors import ChunkEmbedding
 from specivo.models.wiki import WikiPage
+from tests.integration.vector_storage import ensure_storage
 
 #: Dimensions of every hand-made embedding: the test's four, then one per filler, then spare ones.
 DIM = 32
@@ -50,6 +52,7 @@ async def default_model(db: AsyncSession, name: str) -> EmbeddingModel:
     model = EmbeddingModel(name=name, provider="mock", model_name=f"{name}-{DIM}", dimensions=DIM, is_default=True)
     db.add(model)
     await db.commit()
+    await ensure_storage(db, model)
     return model
 
 

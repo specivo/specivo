@@ -33,14 +33,17 @@ from specivo.models.import_id_map import ImportIdMapping
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.notification import Notification
 from specivo.models.reaction import Mention, Reaction
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.vectors import ChunkEmbedding
 from specivo.services import attachment_service
 from specivo.services.search_service import SearchService
 from specivo.tasks.embeddings import embed_search_sources
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
+from tests.integration.vector_storage import ensure_storage
 
 pytestmark = [
+    pytest.mark.vector_storage,
     pytest.mark.asyncio(loop_scope="function"),
     pytest.mark.integration,
     pytest.mark.serial,
@@ -170,6 +173,7 @@ async def world(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_p
     model = EmbeddingModel(name="big-mock", provider="mock", model_name="mock-16", dimensions=16, is_default=True)
     db_session.add(model)
     await db_session.commit()
+    await ensure_storage(db_session, model)
 
     # Embedding runs in the test's session, not through the broker.
     monkeypatch.setattr(embed_search_sources, "apply_async", lambda *_a, **_kw: None)

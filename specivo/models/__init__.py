@@ -31,7 +31,7 @@ from specivo.models.issue import Issue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.kill_switch import KillEvent, KillTriggerConfig
-from specivo.models.link_suggestion import EntitySuggestion, EntityVector
+from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.member import Member, MemberRole
@@ -61,7 +61,7 @@ from specivo.models.repository import (
 from specivo.models.role import Role
 from specivo.models.saved_filter import SavedFilter
 from specivo.models.scim import ScimResource
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, ProjectEmbeddingConfig, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, ProjectEmbeddingConfig, SearchChunk, SearchSource
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.setting import Setting
 from specivo.models.sprint import Sprint
@@ -137,7 +137,6 @@ __all__ = [
     "NotificationPreference",
     "SavedFilter",
     "ScimResource",
-    "ChunkEmbedding",
     "EmbeddingModel",
     "ProjectEmbeddingConfig",
     "SearchChunk",
@@ -154,7 +153,6 @@ __all__ = [
     "ConceptMention",
     "ConceptExtractionSource",
     "ProjectAiProvider",
-    "EntityVector",
     "ExchangeRate",
     "ExternalParticipant",
     "ProjectKeyAlias",
@@ -198,6 +196,8 @@ __all__ = [
 # process that loads the models (api, worker, CLI, tests) indexes the same way.
 # The conversation models (schema ``conv``) join the metadata here, so Alembic and the
 # drift check see them; they are imported from their own package, never through this module.
+# The vector tables join it the same way: only specivo.search.vectors may use them.
 import specivo.conversations.models
+import specivo.models.vectors
 import specivo.services.entity_link_index
 import specivo.services.search_index_service  # noqa: F401

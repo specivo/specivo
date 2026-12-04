@@ -31,7 +31,7 @@ from tests.integration.link_suggestion_helpers import (
     fill,
 )
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 assert _no_queued_tasks  # the autouse fixture, imported to be active here
 

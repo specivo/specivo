@@ -39,8 +39,9 @@ from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 MODES = ("keyword", "semantic", "hybrid")
 
@@ -417,6 +418,7 @@ class TestHybridWithEmbeddings:
         )
         db_session.add(model)
         await db_session.flush()
+        await ensure_storage(db_session, model)
 
         target = await _issue(db_session, world, world.project, 42, "Password reset broken")
         decoy = await _issue(db_session, world, world.project, 43, "IDRA-42")

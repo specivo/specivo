@@ -1,8 +1,11 @@
-"""Search models — pgvector embeddings, chunking, and multi-model support."""
+"""Search models: embedding models, search sources and chunks.
+
+The vectors themselves are in :mod:`specivo.models.vectors`, reached through
+:mod:`specivo.search.vectors` only.
+"""
 
 from __future__ import annotations
 
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -123,35 +126,6 @@ class SearchChunk(Base, TimestampMixin):
     metadata_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
 
     source: Mapped[SearchSource] = relationship("SearchSource", back_populates="chunks", lazy="raise")
-    embeddings: Mapped[list[ChunkEmbedding]] = relationship(
-        "ChunkEmbedding",
-        back_populates="chunk",
-        lazy="raise",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
-    )
 
     def __repr__(self) -> str:
         return f"<SearchChunk id={self.id} source_id={self.source_id} index={self.chunk_index}>"
-
-
-class ChunkEmbedding(Base, TimestampMixin):
-    """Vector embedding for a chunk, from a specific model."""
-
-    __tablename__ = "chunk_embeddings"
-
-    __table_args__ = (UniqueConstraint("chunk_id", "model_id", name="uq_chunk_embedding"),)
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    # Led by uq_chunk_embedding (chunk_id, model_id).
-    chunk_id: Mapped[int] = mapped_column(ForeignKey("search_chunks.id", ondelete="CASCADE"), nullable=False)
-    model_id: Mapped[int] = mapped_column(
-        ForeignKey("embedding_models.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    embedding = mapped_column(Vector(), nullable=False)
-
-    chunk: Mapped[SearchChunk] = relationship("SearchChunk", back_populates="embeddings", lazy="raise")
-    model: Mapped[EmbeddingModel] = relationship("EmbeddingModel", lazy="raise")
-
-    def __repr__(self) -> str:
-        return f"<ChunkEmbedding id={self.id} chunk_id={self.chunk_id} model_id={self.model_id}>"

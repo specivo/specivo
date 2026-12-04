@@ -40,7 +40,7 @@ from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant, issue, page
 from tests.integration.link_suggestion_helpers import default_model
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
 
 _RELATING = ["view_issues", "view_wiki", "manage_issue_relations", "edit_issues", "manage_wiki"]
 _relations = RelationService()

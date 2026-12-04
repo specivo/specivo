@@ -1,0 +1,483 @@
+"""All SQL on the vector tables (``chunk_embeddings``, ``entity_vectors``), behind one module.
+
+Every embedding model has its own list partition of each table and its own
+HNSW index on the vector cast to the model's size (see
+:mod:`specivo.core.vector_partitions`). Vectors are ``halfvec``. No other
+module names these tables in SQL or imports their models
+(:mod:`specivo.models.vectors`): an import-linter contract and
+``tests/unit/test_vector_sql_boundary.py`` keep it that way, so the store can
+later move to another database or a dedicated vector store by changing this
+module alone.
+
+Storage:
+
+- :func:`ensure_model_storage` creates a model's partitions and indexes. The
+  seed, the backfill and the test fixtures call it: a fresh install has no
+  model row when the migrations run. Idempotent and safe when two calls run at
+  once.
+- :func:`retire_model_storage` detaches and drops them: one statement per
+  table, never a row-by-row delete.
+
+Chunks: :func:`nearest_sql` and :func:`scored_sql` build the statements search
+ranks with (search applies visibility to their rows in its own SQL);
+:func:`nearest` runs the first; :func:`upsert`, :func:`delete_for_chunks`,
+:func:`lacks_embedding`, :func:`source_has_embedding` and
+:func:`count_embeddings` cover writing and coverage.
+
+Document vectors: :func:`refresh_entity_vectors`, :func:`entity_neighbours`,
+:func:`rescope_entity_vectors`, and the two rankings of the suggestion
+evaluation.
+
+Model ids and sizes are put into SQL as integers (``int()``), never as text
+from input: the index is only used when the query repeats its cast with the
+size as a literal, and a literal model id prunes to the partition at plan time.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from pgvector.sqlalchemy import HALFVEC
+from sqlalchemy import ColumnElement, Integer, delete, exists, func, literal, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.config import get_settings
+from specivo.core.constants import SEMANTIC_MAX_INDEX_CANDIDATES
+from specivo.core.postgres_support import MIN_PGVECTOR_VERSION, parse_version
+from specivo.core.vector_partitions import (
+    ModelVectorTable,
+    VectorStorageBusyError,
+    VectorStorageError,
+    check_dimensions,
+    drop_partition,
+    ensure_partition,
+    vector_cast,
+)
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.vectors import ChunkEmbedding, EntityVector
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "CHUNKS",
+    "ENTITIES",
+    "VectorStorageBusyError",
+    "VectorStorageError",
+    "analyze",
+    "best_chunk_ranking",
+    "chunk_mean_ranking",
+    "count_embeddings",
+    "delete_for_chunks",
+    "ensure_model_storage",
+    "entity_neighbours",
+    "lacks_embedding",
+    "nearest",
+    "nearest_sql",
+    "prepare_index_scan",
+    "refresh_entity_vectors",
+    "rescope_entity_vectors",
+    "retire_model_storage",
+    "scored_sql",
+    "source_has_embedding",
+    "upsert",
+]
+
+# Content writers insert a search source, then its chunks; models are registered on their own.
+CHUNKS = ModelVectorTable(
+    "chunk_embeddings", "embedding", locks_first=("search_sources", "search_chunks", "embedding_models")
+)
+ENTITIES = ModelVectorTable("entity_vectors", "vector", locks_first=("search_sources", "embedding_models"))
+_TABLES = (CHUNKS, ENTITIES)
+
+#: The centred cosine similarity of vectors *a* and *b* around the mean vector *m* (SQL, pgvector).
+#: Callers pass ``vector`` (single precision) expressions: differences of ``halfvec`` lose digits.
+CENTRED_COSINE_SQL = "1 - (({a} - {m}) <=> ({b} - {m}))"
+
+#: Tuples an iterative index scan may visit (``hnsw.max_scan_tuples``, default 20,000): enough for the
+#: largest candidate round, so a scan that stops at the cap is not taken for an index that ran out.
+_MAX_SCAN_TUPLES = 4 * SEMANTIC_MAX_INDEX_CANDIDATES
+
+# Whether the database's pgvector supports iterative index scans, read once per
+# process by :func:`prepare_index_scan` (None until then).
+_iterative_scan: bool | None = None
+
+
+# ---------------------------------------------------------------------------
+# Storage per model
+# ---------------------------------------------------------------------------
+
+
+async def ensure_model_storage(session: AsyncSession, model: EmbeddingModel, *, build_index: bool = True) -> bool:
+    """Create *model*'s partition and HNSW index in both vector tables where missing; True when any was created.
+
+    Raises :class:`VectorStorageError` for a model pgvector cannot index
+    (more than 4,000 dimensions), before anything is created: such a model
+    would otherwise be searched by an exact scan of every vector. With
+    *build_index* False (the seed, at every start), an index missing over
+    existing rows is logged instead of built.
+    """
+    check_dimensions(model.dimensions)
+    created = False
+    for table in _TABLES:
+        created |= await ensure_partition(session, table, model.id, model.dimensions, build_index=build_index)
+    return created
+
+
+async def retire_model_storage(session: AsyncSession, model_id: int) -> bool:
+    """Detach and drop the partitions holding *model_id*'s vectors; True when any existed."""
+    dropped = False
+    for table in _TABLES:
+        dropped |= await drop_partition(session, table, model_id)
+    return dropped
+
+
+# ---------------------------------------------------------------------------
+# Chunk embeddings: ranking
+# ---------------------------------------------------------------------------
+
+
+async def prepare_index_scan(session: AsyncSession) -> bool:
+    """Set up this transaction for HNSW index scans; False when the database's pgvector cannot do them.
+
+    Needs pgvector 0.8 or later: its iterative scans let one index scan
+    return more rows than ``hnsw.ef_search``, which the candidate rounds of
+    semantic search rely on. The settings are transaction-local.
+    """
+    global _iterative_scan
+    if _iterative_scan is None:
+        version = await session.scalar(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))
+        _iterative_scan = version is not None and parse_version(version) >= MIN_PGVECTOR_VERSION
+        if not _iterative_scan:
+            logger.warning(
+                "pgvector %s does not support iterative index scans (0.8 or later needed); "
+                "semantic search ranks every embedding without the vector index",
+                version,
+            )
+    if not _iterative_scan:
+        return False
+    await session.execute(
+        text(
+            "SELECT set_config('hnsw.ef_search', :ef_search, true), "
+            "set_config('hnsw.iterative_scan', 'relaxed_order', true), "
+            "set_config('hnsw.max_scan_tuples', :max_scan, true)"
+        ),
+        {"ef_search": str(get_settings().search_hnsw_ef_search), "max_scan": str(_MAX_SCAN_TUPLES)},
+    )
+    return True
+
+
+def nearest_sql(model: EmbeddingModel) -> str:
+    """``SELECT chunk_id, score``: the ``:candidates`` chunks closest to ``:query_vector``, through the model's index.
+
+    The distance repeats the index's expression (the vector cast to the
+    model's size), so the planner scans the HNSW index of the model's
+    partition. With ``hnsw.iterative_scan = relaxed_order`` the rows may come
+    slightly out of order; callers sort by ``score``.
+    """
+    dims = check_dimensions(model.dimensions)
+    distance = f"{vector_cast('ce.embedding', dims)} <=> CAST(:query_vector AS halfvec({dims}))"
+    return f"""SELECT ce.chunk_id, (1 - ({distance})) AS score
+                FROM chunk_embeddings ce
+                WHERE ce.model_id = {int(model.id)}
+                ORDER BY {distance}
+                LIMIT :candidates"""  # noqa: S608 - integers only
+
+
+def scored_sql(model: EmbeddingModel) -> str:
+    """``SELECT chunk_id, score`` for every chunk the model embedded, scored against ``:query_vector`` exactly.
+
+    For a caller that narrows the chunks first (by project, by visibility),
+    where an index scan would read past too many it cannot show, and for counts.
+    """
+    return f"""SELECT ce.chunk_id, (1 - (ce.embedding <=> CAST(:query_vector AS halfvec))) AS score
+                FROM chunk_embeddings ce
+                WHERE ce.model_id = {int(model.id)}"""  # noqa: S608 - integers only
+
+
+async def nearest(
+    session: AsyncSession, model: EmbeddingModel, query_vector: Sequence[float], limit: int
+) -> list[tuple[int, float]]:
+    """The *limit* chunks closest to *query_vector* by the model's index, as ``(chunk_id, score)``, best first."""
+    await prepare_index_scan(session)
+    literal_vector = "[" + ",".join(str(float(v)) for v in query_vector) + "]"
+    rows = await session.execute(
+        text(f"SELECT chunk_id, score FROM ({nearest_sql(model)}) n ORDER BY score DESC, chunk_id"),  # noqa: S608
+        {"query_vector": literal_vector, "candidates": limit},
+    )
+    return [(int(chunk_id), float(score)) for chunk_id, score in rows]
+
+
+# ---------------------------------------------------------------------------
+# Chunk embeddings: writing and coverage
+# ---------------------------------------------------------------------------
+
+
+async def upsert(
+    session: AsyncSession, model_id: int, chunk_id: int, vector: Sequence[float], *, replace: bool = False
+) -> None:
+    """Store a chunk's embedding; an existing one is kept, or replaced with *replace*.
+
+    *vector* must have the model's size (the caller holds the model): the
+    index's cast would refuse any other, aborting the transaction.
+    """
+    stmt = pg_insert(ChunkEmbedding).values(chunk_id=chunk_id, model_id=model_id, embedding=list(vector))
+    if replace:
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["chunk_id", "model_id"],
+            set_={"embedding": stmt.excluded.embedding, "updated_at": func.now()},
+        )
+    else:
+        stmt = stmt.on_conflict_do_nothing(index_elements=["chunk_id", "model_id"])
+    await session.execute(stmt)
+
+
+async def delete_for_chunks(session: AsyncSession, chunk_ids: Iterable[int], model_id: int | None = None) -> int:
+    """Delete the embeddings of *chunk_ids* (of every model, or of *model_id*); the number deleted.
+
+    Deleting a chunk cascades to its embeddings already; this is for a store
+    without foreign keys, and for dropping one model's vectors of some chunks.
+    """
+    ids = sorted(set(chunk_ids))
+    if not ids:
+        return 0
+    stmt = delete(ChunkEmbedding).where(ChunkEmbedding.chunk_id.in_(ids))
+    if model_id is not None:
+        stmt = stmt.where(ChunkEmbedding.model_id == model_id)
+    result = await session.execute(stmt.execution_options(synchronize_session=False))
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+def lacks_embedding(model_id: int) -> ColumnElement[bool]:
+    """``WHERE`` clause on ``search_chunks``: the chunk has no embedding by *model_id*."""
+    return ~exists(
+        select(literal(1)).where(ChunkEmbedding.chunk_id == SearchChunk.id, ChunkEmbedding.model_id == model_id)
+    )
+
+
+def source_has_embedding(model_id: int) -> ColumnElement[bool]:
+    """``WHERE`` clause on ``search_sources``: a chunk of the source has an embedding by *model_id*."""
+    return exists(
+        select(literal(1))
+        .select_from(ChunkEmbedding)
+        .join(SearchChunk, SearchChunk.id == ChunkEmbedding.chunk_id)
+        .where(SearchChunk.source_id == SearchSource.id, ChunkEmbedding.model_id == model_id)
+    )
+
+
+async def analyze(session: AsyncSession) -> None:
+    """Refresh the planner statistics of both vector tables (autovacuum never analyzes a partitioned parent)."""
+    for table in _TABLES:
+        await session.execute(text(f"ANALYZE {table.parent}"))
+
+
+async def count_embeddings(session: AsyncSession, model_id: int) -> int:
+    """How many chunks *model_id* has embedded."""
+    stmt = select(func.count()).select_from(ChunkEmbedding).where(ChunkEmbedding.model_id == model_id)
+    return int((await session.execute(stmt)).scalar_one())
+
+
+# ---------------------------------------------------------------------------
+# Document vectors (suggested links)
+# ---------------------------------------------------------------------------
+
+
+async def refresh_entity_vectors(session: AsyncSession, model_id: int, scope: ColumnElement[bool]) -> set[int]:
+    """Bring the document vectors of the search sources in *scope* in line with their chunks.
+
+    A source with at least one chunk embedded by *model_id* gets the mean of
+    those embeddings, L2-normalised, with its project and type; one without
+    loses its vector. *scope* is a condition on ``search_sources``. Returns
+    the ids of the sources whose vector was written, changed or removed.
+    """
+    mean = func.l2_normalize(func.avg(ChunkEmbedding.embedding), type_=HALFVEC())
+    vectors = (
+        select(SearchSource.id, literal(model_id, Integer), SearchSource.project_id, SearchSource.source_type, mean)
+        .join(SearchChunk, SearchChunk.source_id == SearchSource.id)
+        .join(ChunkEmbedding, (ChunkEmbedding.chunk_id == SearchChunk.id) & (ChunkEmbedding.model_id == model_id))
+        .where(scope)
+        .group_by(SearchSource.id)
+    )
+    insert = pg_insert(EntityVector).from_select(
+        ["search_source_id", "model_id", "project_id", "source_type", "vector"], vectors
+    )
+    upserted = insert.on_conflict_do_update(
+        index_elements=["search_source_id", "model_id"],
+        set_={
+            "vector": insert.excluded.vector,
+            "project_id": insert.excluded.project_id,
+            "source_type": insert.excluded.source_type,
+            "updated_at": func.now(),
+        },
+        where=or_(
+            EntityVector.vector.is_distinct_from(insert.excluded.vector),
+            EntityVector.project_id.is_distinct_from(insert.excluded.project_id),
+            EntityVector.source_type.is_distinct_from(insert.excluded.source_type),
+        ),
+    ).returning(EntityVector.search_source_id)
+    changed = set((await session.execute(upserted)).scalars())
+
+    stale = select(SearchSource.id).where(scope, ~source_has_embedding(model_id))
+    removed = await session.execute(
+        delete(EntityVector)
+        .where(EntityVector.model_id == model_id, EntityVector.search_source_id.in_(stale))
+        .returning(EntityVector.search_source_id)
+        .execution_options(synchronize_session=False)
+    )
+    return changed | set(removed.scalars())
+
+
+def rescope_entity_vectors(conn: Connection, source_ids: Sequence[int], project_id: int) -> None:
+    """Move the document vectors of *source_ids* to *project_id*, with their search sources (sync, in a flush)."""
+    if source_ids:
+        conn.execute(
+            update(EntityVector)
+            .where(EntityVector.search_source_id.in_(list(source_ids)), EntityVector.project_id != project_id)
+            .values(project_id=project_id)
+        )
+
+
+# For each item of the scope, its nearest issues and, apart, its nearest pages
+# in its own project, with the same model, ranked by cosine; each with its
+# centred cosine around the project's mean vector (computed after the LIMIT, for
+# the candidates only). Projects with fewer than :min_items vectors are left out.
+# Exact: the rows of one project and kind come from ix_entity_vectors_project_type.
+_NEIGHBOURS_SQL = """
+WITH centre AS (
+    SELECT ev.project_id, avg(ev.vector::vector) AS m
+    FROM entity_vectors ev
+    WHERE ev.model_id = {model_id}
+      AND ev.source_type IN ('issue', 'wiki_page')
+      AND ev.project_id IN (SELECT ev1.project_id FROM entity_vectors ev1
+                            JOIN search_sources ss1 ON ss1.id = ev1.search_source_id
+                            WHERE ev1.model_id = {model_id} AND {scope})
+    GROUP BY ev.project_id
+    HAVING count(*) >= :min_items
+)
+SELECT ev1.source_type AS item_type, ss1.entity_id AS item_id, ev1.project_id AS project_id,
+       nb.source_type AS other_type, ss2.entity_id AS other_id, nb.score AS score, {centred} AS centred
+FROM entity_vectors ev1
+JOIN search_sources ss1 ON ss1.id = ev1.search_source_id
+JOIN centre c ON c.project_id = ev1.project_id
+CROSS JOIN (VALUES ('issue'), ('wiki_page')) AS kind(other_type)
+CROSS JOIN LATERAL (
+    SELECT ev2.search_source_id, ev2.source_type, 1 - (ev2.vector <=> ev1.vector) AS score, ev2.vector
+    FROM entity_vectors ev2
+    WHERE ev2.model_id = {model_id}
+      AND ev2.project_id = ev1.project_id
+      AND ev2.source_type = kind.other_type
+      AND ev2.search_source_id <> ev1.search_source_id
+    ORDER BY ev2.vector <=> ev1.vector
+    LIMIT :candidates
+) nb
+JOIN search_sources ss2 ON ss2.id = nb.search_source_id
+WHERE ev1.model_id = {model_id}
+  AND ev1.source_type IN ('issue', 'wiki_page')
+  AND {scope}
+ORDER BY ev1.project_id, ev1.source_type, ss1.entity_id, nb.score DESC
+"""
+
+
+async def entity_neighbours(
+    session: AsyncSession,
+    model_id: int,
+    *,
+    candidates: int,
+    min_items: int,
+    project_id: int | None = None,
+    issue_ids: Sequence[int] = (),
+    page_ids: Sequence[int] = (),
+) -> list[Any]:
+    """The nearest issues and pages of each item of a project (or of the issues and pages given).
+
+    Rows: ``item_type``, ``item_id``, ``project_id``, ``other_type``,
+    ``other_id``, ``score`` (cosine) and ``centred`` (cosine around the
+    project's mean vector), ordered by item and best score first, at most
+    *candidates* per item and kind.
+    """
+    params: dict[str, Any] = {"candidates": candidates, "min_items": min_items}
+    if project_id is not None:
+        scope = "ev1.project_id = :project_id"
+        params["project_id"] = project_id
+    else:
+        scope = (
+            "((ev1.source_type = 'issue' AND ss1.entity_id = ANY(:issue_ids))"
+            " OR (ev1.source_type = 'wiki_page' AND ss1.entity_id = ANY(:page_ids)))"
+        )
+        params["issue_ids"] = list(issue_ids)
+        params["page_ids"] = list(page_ids)
+    centred = CENTRED_COSINE_SQL.format(a="nb.vector::vector", b="ev1.vector::vector", m="c.m")
+    sql = _NEIGHBOURS_SQL.format(model_id=int(model_id), scope=scope, centred=centred)
+    return list(await session.execute(text(sql), params))
+
+
+# Rankings of the suggestion evaluation, computed from the chunk embeddings with no stored state.
+
+_CHUNK_MEAN_SQL = """
+WITH vec AS (
+    SELECT ss.source_type, ss.entity_id, l2_normalize(avg(ce.embedding::vector)) AS v
+    FROM search_sources ss
+    JOIN search_chunks sc ON sc.source_id = ss.id
+    JOIN chunk_embeddings ce ON ce.chunk_id = sc.id AND ce.model_id = {model_id}
+    WHERE ss.project_id = :project_id AND ss.source_type IN ('issue', 'wiki_page')
+    GROUP BY ss.source_type, ss.entity_id
+),
+centre AS (SELECT avg(v) AS m, count(*) AS n FROM vec)
+SELECT o.source_type, o.entity_id, 1 - (o.v <=> s.v) AS score, {centred} AS centred, centre.n AS n
+FROM vec s
+CROSS JOIN centre
+JOIN vec o ON NOT (o.source_type = s.source_type AND o.entity_id = s.entity_id)
+WHERE s.source_type = 'issue' AND s.entity_id = :issue_id AND o.source_type = ANY(:types)
+ORDER BY o.v <=> s.v
+LIMIT :n
+"""
+
+_BEST_CHUNK_SQL = """
+WITH q AS (
+    SELECT ce.embedding
+    FROM search_sources s
+    JOIN search_chunks c ON c.source_id = s.id
+    JOIN chunk_embeddings ce ON ce.chunk_id = c.id AND ce.model_id = {model_id}
+    WHERE s.source_type = 'issue' AND s.entity_id = :issue_id
+)
+SELECT ss.source_type, ss.entity_id, max(1 - (ce.embedding <=> q.embedding)) AS score
+FROM q
+CROSS JOIN search_sources ss
+JOIN search_chunks sc ON sc.source_id = ss.id
+JOIN chunk_embeddings ce ON ce.chunk_id = sc.id AND ce.model_id = {model_id}
+WHERE ss.project_id = :project_id
+  AND ss.source_type = ANY(:types)
+  AND NOT (ss.source_type = 'issue' AND ss.entity_id = :issue_id)
+GROUP BY ss.source_type, ss.entity_id
+ORDER BY score DESC
+LIMIT :n
+"""
+
+
+async def _ranking(session: AsyncSession, sql: str, params: dict[str, Any]) -> list[Any]:
+    return list(await session.execute(text(sql), params))
+
+
+async def chunk_mean_ranking(
+    session: AsyncSession, model_id: int, *, project_id: int, issue_id: int, types: Sequence[str], n: int
+) -> list[Any]:
+    """An issue's neighbours by the mean of each item's chunk embeddings: ``source_type``, ``entity_id``,
+    ``score``, ``centred`` (around the project's mean) and ``n`` (the project's item count)."""
+    centred = CENTRED_COSINE_SQL.format(a="o.v", b="s.v", m="centre.m")
+    sql = _CHUNK_MEAN_SQL.format(model_id=int(model_id), centred=centred)
+    return await _ranking(session, sql, _ranking_params(project_id, issue_id, types, n))
+
+
+async def best_chunk_ranking(
+    session: AsyncSession, model_id: int, *, project_id: int, issue_id: int, types: Sequence[str], n: int
+) -> list[Any]:
+    """An issue's neighbours by the best pair of chunks: ``source_type``, ``entity_id``, ``score``."""
+    sql = _BEST_CHUNK_SQL.format(model_id=int(model_id))
+    return await _ranking(session, sql, _ranking_params(project_id, issue_id, types, n))
+
+
+def _ranking_params(project_id: int, issue_id: int, types: Sequence[str], n: int) -> dict[str, Any]:
+    return {"project_id": project_id, "issue_id": issue_id, "types": list(types), "n": n}

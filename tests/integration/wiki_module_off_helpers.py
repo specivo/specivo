@@ -22,6 +22,7 @@ from specivo.models.search import EmbeddingModel
 from specivo.models.wiki import WikiPage
 from specivo.services.embedding_service import EmbeddingService
 from tests.integration.link_graph_helpers import World, build_world, grant, page, rebuild
+from tests.integration.vector_storage import ensure_storage
 
 #: The search term; both pages match it, nothing else in the database does.
 TERM = "quillwort"
@@ -66,6 +67,7 @@ async def use_mock_embeddings(db: AsyncSession) -> EmbeddingModel:
     )
     db.add(model)
     await db.commit()
+    await ensure_storage(db, model)
     return model
 
 

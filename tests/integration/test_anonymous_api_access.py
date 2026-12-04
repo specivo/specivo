@@ -55,8 +55,9 @@ from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 # A term that appears only in rows this module creates, so a search for it
 # cannot pick up another module's fixtures.
@@ -178,6 +179,7 @@ async def world(db_session: AsyncSession) -> World:
     )
     db_session.add(model)
     await db_session.commit()
+    await ensure_storage(db_session, model)
 
     journals = JournalService()
     public_comment = await journals.add_comment(

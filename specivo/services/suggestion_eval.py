@@ -16,7 +16,7 @@ search with the issue's subject as the query:
 
 Each runs twice: over issues and wiki pages (``all``, what the suggestions and
 a plain search show) and over wiki pages only (``wiki``). Vectors are
-computed on the fly from ``chunk_embeddings``, so the result does not depend
+computed on the fly from the chunk embeddings (:mod:`specivo.search.vectors`), so the result does not depend
 on the stored suggestions or on when the sweep last ran. Nothing is written:
 the caller runs it in a read-only transaction. Everything is filtered for the
 user it runs as, like the link graph.
@@ -29,10 +29,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.user import User
+from specivo.search import vectors
 
 Item = tuple[str, int]
 
@@ -181,68 +181,8 @@ class Report:
         return "\n".join(lines)
 
 
-# Rankings, computed from chunk_embeddings with no stored state.
-
-_CHUNK_MEAN_SQL = """
-WITH vec AS (
-    SELECT ss.source_type, ss.entity_id, l2_normalize(avg(ce.embedding)) AS v
-    FROM search_sources ss
-    JOIN search_chunks sc ON sc.source_id = ss.id
-    JOIN chunk_embeddings ce ON ce.chunk_id = sc.id AND ce.model_id = :model_id
-    WHERE ss.project_id = :project_id AND ss.source_type IN ('issue', 'wiki_page')
-    GROUP BY ss.source_type, ss.entity_id
-),
-centre AS (SELECT avg(v) AS m, count(*) AS n FROM vec)
-SELECT o.source_type, o.entity_id, 1 - (o.v <=> s.v) AS score, {centred} AS centred, centre.n AS n
-FROM vec s
-CROSS JOIN centre
-JOIN vec o ON NOT (o.source_type = s.source_type AND o.entity_id = s.entity_id)
-WHERE s.source_type = 'issue' AND s.entity_id = :issue_id AND o.source_type = ANY(:types)
-ORDER BY o.v <=> s.v
-LIMIT :n
-"""
-
-_BEST_CHUNK_SQL = """
-WITH q AS (
-    SELECT ce.embedding
-    FROM search_sources s
-    JOIN search_chunks c ON c.source_id = s.id
-    JOIN chunk_embeddings ce ON ce.chunk_id = c.id AND ce.model_id = :model_id
-    WHERE s.source_type = 'issue' AND s.entity_id = :issue_id
-)
-SELECT ss.source_type, ss.entity_id, max(1 - (ce.embedding <=> q.embedding)) AS score
-FROM q
-CROSS JOIN search_sources ss
-JOIN search_chunks sc ON sc.source_id = ss.id
-JOIN chunk_embeddings ce ON ce.chunk_id = sc.id AND ce.model_id = :model_id
-WHERE ss.project_id = :project_id
-  AND ss.source_type = ANY(:types)
-  AND NOT (ss.source_type = 'issue' AND ss.entity_id = :issue_id)
-GROUP BY ss.source_type, ss.entity_id
-ORDER BY score DESC
-LIMIT :n
-"""
-
-
-def _chunk_mean_sql() -> str:
-    from specivo.services.link_suggestion_service import CENTRED_COSINE_SQL
-
-    return _CHUNK_MEAN_SQL.format(centred=CENTRED_COSINE_SQL.format(a="o.v", b="s.v", m="centre.m"))
-
-
 def _types(scope: str) -> list[str]:
     return ["issue", "wiki_page"] if scope == "all" else ["wiki_page"]
-
-
-async def _ranked(
-    session: AsyncSession, sql: str, model_id: int, project_id: int, issue_id: int, scope: str, n: int
-) -> list[Any]:
-    """Rows of a ranking: ``source_type``, ``entity_id``, ``score`` (and ``centred``, ``n`` for the chunk mean)."""
-    rows = await session.execute(
-        text(sql),
-        {"model_id": model_id, "project_id": project_id, "issue_id": issue_id, "types": _types(scope), "n": n},
-    )
-    return list(rows)
 
 
 def _gated(rows: list[Any], threshold: float) -> list[Item]:
@@ -330,8 +270,13 @@ async def evaluate(
         )
 
         for scope in SCOPES:
-            mean = await _ranked(session, _chunk_mean_sql(), model_id, issue.project_id, issue.id, scope, n)
-            best = await _ranked(session, _BEST_CHUNK_SQL, model_id, issue.project_id, issue.id, scope, n)
+            types = _types(scope)
+            mean = await vectors.chunk_mean_ranking(
+                session, model_id, project_id=issue.project_id, issue_id=issue.id, types=types, n=n
+            )
+            best = await vectors.best_chunk_ranking(
+                session, model_id, project_id=issue.project_id, issue_id=issue.id, types=types, n=n
+            )
             search = await _search_ranked(session, user, issue.subject, issue.project_id, issue.id, scope, n)
             rankings: dict[str, list[Item]] = {
                 "chunk_mean": [(r.source_type, r.entity_id) for r in mean],

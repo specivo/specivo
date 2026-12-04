@@ -53,6 +53,7 @@ from specivo.models.role import NON_MEMBER_ROLE_NAME, Role, RoleBuiltin
 from specivo.models.search import EmbeddingModel
 from specivo.models.time_entry import TimeEntryActivity
 from specivo.models.workflow import WorkflowTransition
+from specivo.search import vectors
 
 logger = logging.getLogger(__name__)
 
@@ -444,8 +445,8 @@ async def seed_workflow_transitions(session: AsyncSession, *, fresh: bool) -> No
 async def seed_embedding_model(session: AsyncSession) -> None:
     """Insert the default local embedding model if it does not already exist.
 
-    Idempotent: does nothing when a model with the same name is already present,
-    and never overwrites admin-modified values. The local model becomes the
+    Idempotent: does nothing when a model with the same name is already present
+    (but create its vector storage if missing), and never overwrites admin-modified values. The local model becomes the
     default only when no model is: the database allows a single default, and a
     row left by an older release may hold it.
     """
@@ -463,6 +464,9 @@ async def seed_embedding_model(session: AsyncSession) -> None:
             logger.info("Made embedding model 'multilingual-e5-small' the default (no default was set)")
         else:
             logger.info("Embedding model 'multilingual-e5-small' already exists, skipping")
+        # Its vector partitions, should they be missing; a missing index is only logged (building
+        # it over the rows would hold up the start), and the backfill builds it.
+        await vectors.ensure_model_storage(session, existing, build_index=False)
         return
 
     model = EmbeddingModel(
@@ -474,6 +478,8 @@ async def seed_embedding_model(session: AsyncSession) -> None:
     )
     session.add(model)
     await session.flush()
+    # A fresh install has no model when the migrations run: its vector storage starts here.
+    await vectors.ensure_model_storage(session, model)
     logger.info("Seeded default embedding model: multilingual-e5-small")
 
 

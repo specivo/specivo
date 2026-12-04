@@ -45,7 +45,7 @@ from tests.integration.wiki_module_off_helpers import (
     wiki_on,
 )
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 SEARCH_URL = "/api/v1/search/"
 #: The project list's page count of a project with exactly one wiki page.

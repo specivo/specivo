@@ -1,17 +1,16 @@
-"""Helpers for tests that need the HNSW vector index to answer like an exact ranking.
+"""Helpers for tests that need a model's HNSW vector index to answer like an exact ranking.
 
-The index on ``chunk_embeddings`` is approximate and shared by every test
-database connection. Rows other tests inserted and rolled back stay in its
-graph as dead entries until a vacuum, and rows other xdist workers have not
-committed yet sit in it too. A scan has to walk past all of those, and on a
-graph so crowded it can return fewer or different neighbours than the exact
-ranking, which made tests asserting on the index path fail at random.
+Every embedding model has its own partition of ``chunk_embeddings`` and its own
+HNSW index on it (``specivo.search.vectors``). A model a test registers gets
+both inside the test's transaction (``tests/integration/vector_storage.py``), so
+the graph holds only the rows that test wrote, never another worker's or a
+rolled-back test's. The index is still approximate, and on a handful of rows
+the planner prefers a sequential scan.
 
-:func:`rebuild_hnsw_index` drops the index and creates it again inside the
-test's transaction, so the graph holds exactly the rows the test can see. That
-needs an exclusive lock on ``chunk_embeddings`` until the transaction rolls
-back, so a test using it must be marked ``serial``. The rollback restores the
-original index.
+:func:`private_index_scans` rebuilds the model's index over the rows the test
+sees (one bulk build is what the upgrade and a backfill produce too), refreshes
+the statistics and turns sequential scans, bitmap scans and sorts off, so the
+planner takes the index. Everything is transaction-local and rolled back with the test.
 """
 
 from __future__ import annotations
@@ -22,27 +21,35 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-INDEX_NAME = "ix_chunk_embeddings_hnsw_384"
+from specivo.models.search import EmbeddingModel
+from specivo.search import vectors
+
+#: Plans the planner takes over the HNSW index on a few rows: a scan of the table, or of its
+#: primary key (``model_id`` is its second column) followed by a sort.
+_OFF = ("enable_seqscan", "enable_bitmapscan", "enable_sort")
 
 
-async def rebuild_hnsw_index(db: AsyncSession) -> None:
-    """Recreate the HNSW index over the rows this transaction sees (and that only)."""
-    index_def = (
-        await db.execute(text("SELECT pg_get_indexdef(to_regclass(:name))"), {"name": INDEX_NAME})
-    ).scalar_one()
-    await db.execute(text(f"DROP INDEX {INDEX_NAME}"))
-    await db.execute(text(index_def))
-    await db.execute(text("ANALYZE chunk_embeddings"))
+def index_name(model: EmbeddingModel) -> str:
+    """The name of *model*'s HNSW index on its partition of ``chunk_embeddings``."""
+    return vectors.CHUNKS.index(model.id)
+
+
+async def rebuild_hnsw_index(db: AsyncSession, model: EmbeddingModel) -> None:
+    """Recreate *model*'s HNSW index over the rows this transaction sees (and that only)."""
+    name = index_name(model)
+    await db.execute(text(f"DROP INDEX {name}"))
+    await db.execute(text(vectors.CHUNKS.index_sql(model.id, model.dimensions)))
+    await db.execute(text(f"ANALYZE {vectors.CHUNKS.partition(model.id)}"))
 
 
 @asynccontextmanager
-async def private_index_scans(db: AsyncSession) -> AsyncIterator[None]:
-    """A clean index, which the planner takes even for the few rows a test holds."""
-    await rebuild_hnsw_index(db)
-    await db.execute(text("SET LOCAL enable_seqscan = off"))
-    await db.execute(text("SET LOCAL enable_bitmapscan = off"))
+async def private_index_scans(db: AsyncSession, model: EmbeddingModel) -> AsyncIterator[None]:
+    """A clean index of *model*, which the planner takes even for the few rows a test holds."""
+    await rebuild_hnsw_index(db, model)
+    for setting in _OFF:
+        await db.execute(text(f"SET LOCAL {setting} = off"))
     try:
         yield
     finally:
-        await db.execute(text("SET LOCAL enable_seqscan = on"))
-        await db.execute(text("SET LOCAL enable_bitmapscan = on"))
+        for setting in _OFF:
+            await db.execute(text(f"SET LOCAL {setting} = on"))

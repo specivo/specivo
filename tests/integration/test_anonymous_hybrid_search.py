@@ -21,7 +21,6 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.constants import SEMANTIC_INDEX_DIMENSIONS
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule, Project
 from specivo.models.search import EmbeddingModel
@@ -38,10 +37,11 @@ from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-DIMS = SEMANTIC_INDEX_DIMENSIONS
+DIMS = 384
 _VEHICLE_WORDS = ("vehicle", "automobile", "car", "truck")
 
 # The query shares no word with any indexed text, so every hit below is a
@@ -132,10 +132,12 @@ async def world(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> Wo
     priority = PriorityFactory.build(name="AnonHybNormal", is_default=True, position=1)
     db_session.add_all([tracker, priority])
     await db_session.execute(update(EmbeddingModel).where(EmbeddingModel.is_default.is_(True)).values(is_default=False))
-    db_session.add(
-        EmbeddingModel(name="anonhyb-mock", provider="mock", model_name="mock-384", dimensions=DIMS, is_default=True)
+    model = EmbeddingModel(
+        name="anonhyb-mock", provider="mock", model_name="mock-384", dimensions=DIMS, is_default=True
     )
+    db_session.add(model)
     await db_session.commit()
+    await ensure_storage(db_session, model)
     lookups = (tracker, status, priority)
 
     opted_in = await _project(db_session, "ANONHYB")

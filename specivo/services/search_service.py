@@ -28,13 +28,11 @@ from specivo.core.config import get_settings
 from specivo.core.constants import (
     MAX_PAGE_LIMIT,
     MAX_SEARCH_OFFSET,
-    PGVECTOR_ITERATIVE_SCAN_VERSION,
     RRF_K,
     SEARCH_FTS_HEADLINE_OPTIONS,
     SEARCH_HYBRID_PREFETCH_LIMIT,
     SEARCH_SNIPPET_MAX_CHARS,
     SEMANTIC_CANDIDATE_GROWTH,
-    SEMANTIC_INDEX_DIMENSIONS,
     SEMANTIC_MAX_INDEX_CANDIDATES,
 )
 from specivo.models.project import PROJECT_STATUS_ACTIVE
@@ -48,6 +46,7 @@ from specivo.schemas.search import (
     SearchResultType,
     SearchSourceType,
 )
+from specivo.search import vectors
 from specivo.services.api_key_scope import scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_module_gate import WIKI_GATE
@@ -77,16 +76,6 @@ _SEMANTIC_SCOPES: dict[str, frozenset[str]] = {
     "comments": frozenset({"comment"}),
     "attachments": frozenset({"att"}),
 }
-
-# Whether the database's pgvector supports iterative index scans, read once per
-# process by ``_prepare_index_scan`` (None until then).
-_pgvector_iterative_scan: bool | None = None
-
-
-def _parse_extversion(version: str) -> tuple[int, ...]:
-    """Turn an extension version such as ``0.8.2`` into ``(0, 8, 2)``; unknown parts become 0."""
-    return tuple(int(part) if part.isdigit() else 0 for part in version.split("."))
-
 
 # ---------------------------------------------------------------------------
 # Shared visibility SQL fragments
@@ -1516,37 +1505,6 @@ class SearchService:
         ]
         return results, total, type_counts
 
-    async def _prepare_index_scan(self, session: AsyncSession) -> bool:
-        """Set up this transaction for HNSW index scans; False when they cannot be used.
-
-        Needs pgvector 0.8 or later: its iterative scans let one index scan
-        return more rows than ``hnsw.ef_search``, which is what the candidate
-        rounds in :meth:`semantic_search` rely on. The settings are
-        transaction-local (``set_config(..., true)``).
-        """
-        global _pgvector_iterative_scan
-        if _pgvector_iterative_scan is None:
-            version = await session.scalar(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))
-            _pgvector_iterative_scan = (
-                version is not None and _parse_extversion(version) >= PGVECTOR_ITERATIVE_SCAN_VERSION
-            )
-            if not _pgvector_iterative_scan:
-                logger.warning(
-                    "pgvector %s does not support iterative index scans (0.8 or later needed); "
-                    "semantic search ranks every embedding without the vector index",
-                    version,
-                )
-        if not _pgvector_iterative_scan:
-            return False
-        await session.execute(
-            text(
-                "SELECT set_config('hnsw.ef_search', :ef_search, true), "
-                "set_config('hnsw.iterative_scan', 'relaxed_order', true)"
-            ),
-            {"ef_search": str(get_settings().search_hnsw_ef_search)},
-        )
-        return True
-
     async def semantic_search(  # noqa: PLR0913 - the same parameters as search()
         self,
         session: AsyncSession,
@@ -1599,7 +1557,7 @@ class SearchService:
         if model is None or vec_literal is None:
             return pinned[pinned_slice], len(pinned)
 
-        params: dict[str, Any] = {"model_id": model.id, "query_vector": vec_literal}
+        params: dict[str, Any] = {"query_vector": vec_literal}
         # Nearest neighbours exist for any query, related or not: only chunks at
         # least this similar count as hits (see similarity_threshold).
         min_similarity = min_similarity_for(model.model_name)
@@ -1608,7 +1566,7 @@ class SearchService:
         if min_similarity is not None:
             params["min_similarity"] = min_similarity
             score_filter = "AND n.score >= :min_similarity"
-            exact_score_filter = "AND (1 - (ce.embedding <=> CAST(:query_vector AS vector))) >= :min_similarity"
+            exact_score_filter = "AND ce.score >= :min_similarity"
         project_filter = _semantic_project_filter(project_id, project_ids, params)
 
         params.update(await self._visibility_params(session, user))
@@ -1638,7 +1596,7 @@ class SearchService:
         # read and the lowest score among them, even when none is visible.
         def semantic_sql(candidates: int | None) -> str:
             return f"""
-            {_nearest_cte(cte_prefix, exact_scope, exact_score_filter, candidates)}
+            {_nearest_cte(model, cte_prefix, exact_scope, exact_score_filter, candidates)}
             SELECT fetched.n AS candidate_count, fetched.lowest AS lowest_score, page.*
             FROM (SELECT count(*) AS n, min(score) AS lowest FROM nearest) fetched
             LEFT JOIN ({ranked_sql}) page ON true
@@ -1649,7 +1607,7 @@ class SearchService:
         params["needed"] = needed
         rows: list[Any] = []
         if needed > 0:
-            rows = await self._run_semantic_rounds(session, model, params, needed, min_similarity, semantic_sql)
+            rows = await self._run_semantic_rounds(session, params, needed, min_similarity, semantic_sql)
 
         results = [_semantic_result(row) for row in rows[ranked_offset:]]
         if pinned:
@@ -1661,14 +1619,14 @@ class SearchService:
             count_sql = f"""
                 {cte_prefix}
                 SELECT COUNT(DISTINCT (ss.source_type, ss.entity_id))
-                FROM chunk_embeddings ce
+                FROM ({vectors.scored_sql(model)}) ce
                 JOIN search_chunks sc ON sc.id = ce.chunk_id
                 JOIN search_sources ss ON ss.id = sc.source_id
                 LEFT JOIN attachments att_c ON ss.source_type = '{_SST_ATTACHMENT}' AND att_c.id = ss.entity_id
                 LEFT JOIN issues att_c_iss ON att_c.container_type = 'Issue' AND att_c_iss.id = att_c.container_id
                 LEFT JOIN wiki_pages att_c_wp ON att_c.container_type = 'WikiPage' AND att_c_wp.id = att_c.container_id
                 LEFT JOIN wikis att_c_w ON att_c_w.id = att_c_wp.wiki_id
-                WHERE ce.model_id = :model_id
+                WHERE true
                 {project_filter}
                 {exact_score_filter}
                 AND {count_where_or}
@@ -1792,7 +1750,6 @@ class SearchService:
     async def _run_semantic_rounds(
         self,
         session: AsyncSession,
-        model: EmbeddingModel,
         params: dict[str, Any],
         needed: int,
         min_similarity: float | None,
@@ -1808,7 +1765,7 @@ class SearchService:
         ranking is used straight away.
         """
         candidates: int | None = None
-        if model.dimensions == SEMANTIC_INDEX_DIMENSIONS and await self._prepare_index_scan(session):
+        if await vectors.prepare_index_scan(session):
             candidates = needed * get_settings().search_semantic_overfetch
         while True:
             if candidates is not None and candidates > SEMANTIC_MAX_INDEX_CANDIDATES:
@@ -2048,38 +2005,32 @@ def _semantic_project_filter(project_id: int | None, project_ids: list[int] | No
     return ""
 
 
-def _nearest_cte(cte_prefix: str, exact_scope: str, exact_score_filter: str, candidates: int | None) -> str:
+def _nearest_cte(
+    model: EmbeddingModel, cte_prefix: str, exact_scope: str, exact_score_filter: str, candidates: int | None
+) -> str:
     """The ``WITH`` clause whose ``nearest`` CTE picks the candidate chunks by cosine distance alone.
 
     Two phases: ``nearest`` picks candidates, then the outer query joins them
     to their entities, applies visibility, keeps the best chunk per entity and
     ranks. With *candidates*, ``nearest`` holds the closest ``candidates``
-    chunks through the HNSW index (a partial index on the cast expression, so
-    the query repeats that expression); with ``None`` it ranks every embedding
-    exactly, narrowed by *exact_scope*.
+    chunks through the model's HNSW index (:func:`vectors.nearest_sql`); with
+    ``None`` it ranks every embedding of the model exactly
+    (:func:`vectors.scored_sql`), narrowed by *exact_scope*.
     """
     if candidates is None:
         body = f"""nearest AS MATERIALIZED (
-                SELECT ce.chunk_id,
-                       (1 - (ce.embedding <=> CAST(:query_vector AS vector))) AS score
-                FROM chunk_embeddings ce
+                SELECT ce.chunk_id, ce.score
+                FROM ({vectors.scored_sql(model)}) ce
                 JOIN search_chunks sc0 ON sc0.id = ce.chunk_id
                 JOIN search_sources ss0 ON ss0.id = sc0.source_id
-                WHERE ce.model_id = :model_id
+                WHERE true
                 {exact_scope}
                 {exact_score_filter}
             )"""  # noqa: S608
     else:
-        dims = SEMANTIC_INDEX_DIMENSIONS
-        distance = f"ce.embedding::vector({dims}) <=> CAST(:query_vector AS vector({dims}))"
         body = f"""nearest AS MATERIALIZED (
-                SELECT ce.chunk_id, (1 - ({distance})) AS score
-                FROM chunk_embeddings ce
-                WHERE ce.model_id = :model_id
-                  AND vector_dims(ce.embedding) = {dims}
-                ORDER BY {distance}
-                LIMIT :candidates
-            )"""  # noqa: S608
+                {vectors.nearest_sql(model)}
+            )"""
     # cte_prefix is "WITH user_visibility AS (...)" or empty (admins).
     return f"{cte_prefix},\n            {body}" if cte_prefix else f"WITH {body}"
 

@@ -178,13 +178,27 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False) -> Non
 
 async def _backfill_async(model_id: int, reembed: bool = False) -> None:
     """Async implementation of model backfill."""
+    from specivo.models.search import EmbeddingModel
+    from specivo.search import vectors
     from specivo.services.embedding_service import EmbeddingService
 
     embedding = EmbeddingService()
 
+    # The model's partitions first, committed on their own: creating them stops
+    # content writes until the transaction ends, so not for the whole backfill.
+    async with task_session() as session:
+        model = await session.get(EmbeddingModel, model_id)
+        if model is not None and embedding.is_model_usable(model):
+            await vectors.ensure_model_storage(session, model)
+            await session.commit()
+
     async with task_session() as session:
         count = await embedding.backfill_model(session, model_id, reembed=reembed)
         await session.commit()
+        if count:
+            # The parents' statistics feed the join estimates; nothing else refreshes them.
+            await vectors.analyze(session)
+            await session.commit()
         logger.info("Backfill complete: %d embeddings for model %d", count, model_id)
         # Every vector may have moved: recompute the suggested links of each project now.
         from specivo.services.link_suggestion_service import dispatch_compute, projects_with_vectors_or_embeddings
