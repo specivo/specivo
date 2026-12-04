@@ -134,8 +134,15 @@ person in the list, cycling back to the beginning. Rotation overrides the defaul
 both are set.
 
 The default assignee and the people in the rotation must be active members of the project; anyone else
-is refused (default assignee) or left out (rotation) when you save. If someone has been deactivated or
-has left the project by the time an occurrence is created, that occurrence is created unassigned.
+is refused (default assignee) or left out (rotation) when you save. If the default assignee has been
+deactivated or has left the project by the time an occurrence is created, that occurrence is created
+unassigned.
+
+If the next person in the rotation can no longer be assigned when an occurrence is created (deactivated,
+removed from the project, or no longer visible to the pattern's author), Specivo gives the occurrence to
+the next person in the list who can be. The skipped person loses that turn: the rotation carries on from
+whoever got the occurrence, and the skipped person takes their usual place again once they can be
+assigned. If nobody in the rotation can be assigned, the occurrence is created unassigned.
 
 ## Date macros
 
