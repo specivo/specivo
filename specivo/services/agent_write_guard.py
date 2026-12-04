@@ -27,9 +27,12 @@ and so do the commit commands of a commit by an agent's address
 ``issue_workflow``, the time through ``time_entry_log``.
 
 A project's setup (versions, sprints, the tag vocabulary, metadata schemas,
-the project's settings, modules and members) is checked where the actor's
-own permission is, in the REST helpers and the MCP tools
-(:func:`project_setup_write`), since those service methods take no actor.
+the project's settings, modules and members, outgoing webhooks, repository
+integrations and the ``$git`` role choice, billing rates, metadata presets,
+the search language and reindex, a concept extraction run and a link graph
+rebuild) is checked where the actor's own permission is, in the REST helpers
+and the MCP tools (:func:`project_setup_write`, :func:`managed_project`),
+since those service methods take no actor.
 
 Only the person is checked here (``check_actor=False``): the actor's own
 permission stays the caller's check, as for relations, since callers apply
@@ -72,6 +75,7 @@ if TYPE_CHECKING:
     from specivo.models.attachment import Attachment
     from specivo.models.issue import Issue
     from specivo.models.journal import Journal
+    from specivo.models.project import Project
     from specivo.models.time_entry import TimeEntry
     from specivo.models.user import User
     from specivo.models.wiki import WikiPage
@@ -658,6 +662,19 @@ async def project_setup_write(session: AsyncSession, actor: User, permission: Pe
     check the actor first (REST helpers, MCP tools), then this.
     """
     await require_in_project(session, actor, permission, project_id)
+
+
+async def managed_project(session: AsyncSession, key: str, actor: User, permission: Permission) -> Project:
+    """Project *key* for a change of its setup by *actor*: 404 unless reachable, 403 without *permission*.
+
+    ``ProjectService.get_permitted_by_key`` for the actor, then
+    :func:`project_setup_write` for the person an agent works for.
+    """
+    from specivo.services.project_service import ProjectService
+
+    project = await ProjectService().get_permitted_by_key(session, key.upper(), actor, permission)
+    await project_setup_write(session, actor, permission, project.id)
+    return project
 
 
 def _acts_for_someone_else(actor: User) -> bool:

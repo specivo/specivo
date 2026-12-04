@@ -2,7 +2,10 @@
 
 Every route needs ``manage_project``. A private project the caller cannot
 reach answers 404, like every project route. The secret is returned only by
-create, rotate-secret and an update that changes the provider.
+create, rotate-secret and an update that changes the provider. A change
+(create, update, delete, rotate-secret) by an agent also needs its person's
+``manage_project``, and a role choice for ``$git`` its person's
+``manage_members`` (403 ``on_behalf_of_not_permitted``, audited).
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from specivo.schemas.repository import (
     RepositoryIntegrationUpdate,
     RepositoryIntegrationUpdateOut,
 )
+from specivo.services import agent_write_guard
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.repository_service import (
@@ -40,12 +44,17 @@ _project_service = ProjectService()
 _service = RepositoryIntegrationService()
 
 
-async def _managed_project(project_key: str, user: User, db: AsyncSession) -> Project:
-    """The project, if the caller may manage it: 404 when they cannot see it, 403 when they cannot manage it."""
+async def _managed_project(project_key: str, user: User, db: AsyncSession, *, write: bool = False) -> Project:
+    """The project, if the caller may manage it: 404 when they cannot see it, 403 when they cannot manage it.
+
+    For a *write*, an agent's person must manage it too (``agent_write_guard``).
+    """
     project = await _project_service.get_by_key(db, project_key)
     await _project_service.require_project_access(db, project, user)
     if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
         raise PermissionDeniedError("Permission required: manage_project")
+    if write:
+        await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
     return project
 
 
@@ -61,6 +70,7 @@ async def _check_role_choice(role_id: int | None, project: Project, user: User, 
         return
     if not await check_permission(user, project.id, Permission.MANAGE_MEMBERS, db):
         raise PermissionDeniedError("Permission required: manage_members")
+    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_MEMBERS, project.id)
 
 
 @router.get("/", response_model=list[RepositoryIntegrationOut])
@@ -90,7 +100,7 @@ async def create_repository(
     ``hook_url`` and the generated ``secret`` in clear; the secret is never
     shown again (use ``rotate-secret`` for a new one).
     """
-    project = await _managed_project(project_key, current_user, db)
+    project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)
     integration, secret = await _service.create(db, project.id, data, current_user, request)
     return integration_secret_out(integration, secret, await git_role_id(db, project.id))
@@ -128,7 +138,7 @@ async def update_repository(
     role: ``automation_role_id`` (needs ``manage_members`` unless it is the
     Automation role), else the role it holds, else the Automation role.
     """
-    project = await _managed_project(project_key, current_user, db)
+    project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)
     integration, secret = await _service.update(
         db, integration_id, project.id, data.model_dump(exclude_unset=True), actor=current_user, request=request
@@ -146,7 +156,7 @@ async def delete_repository(
     db: AsyncSession = DB_SESSION,
 ) -> None:
     """Disconnect a repository. Its deliveries and commit records go; issue journals stay."""
-    project = await _managed_project(project_key, current_user, db)
+    project = await _managed_project(project_key, current_user, db, write=True)
     await _service.delete(db, integration_id, project.id, actor=current_user, request=request)
 
 
@@ -158,7 +168,7 @@ async def rotate_repository_secret(
     db: AsyncSession = DB_SESSION,
 ) -> RepositoryIntegrationSecretOut:
     """Generate a new secret, returned once. The old secret stops working at once."""
-    project = await _managed_project(project_key, current_user, db)
+    project = await _managed_project(project_key, current_user, db, write=True)
     integration, secret = await _service.rotate_secret(db, integration_id, project.id, actor=current_user)
     return integration_secret_out(integration, secret, await git_role_id(db, project.id))
 

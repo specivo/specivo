@@ -314,6 +314,26 @@ async def account_holds_admin(session: AsyncSession, user: User) -> bool:
     return person is not None and person.is_admin and person.status == "active"
 
 
+async def account_holds(session: AsyncSession, user: User, permission: Permission | str, project_id: int) -> bool:
+    """Whether stored user *user* holds *permission* in *project_id* for work done with no request.
+
+    For code that acts later as a stored user (a scheduled run, a repository
+    delivery) the rule of an agent's request: a service account working for
+    a person holds the permission only while that person is active and holds
+    it too, and its administrator rights count only while the person is an
+    active administrator (:func:`account_holds_admin`). An autonomous
+    account and a person keep their own rights.
+    """
+    from specivo.services.permission_service import check_permission
+
+    if await account_holds_admin(session, user):
+        return True
+    with as_account(user):
+        if await person_refusal(session, user, permission, project_id) is not None:
+            return False
+        return await check_permission(user, project_id, permission, session)
+
+
 async def refuse_held_back_admin(session: AsyncSession, user: User) -> None:
     """Refuse an administrators-only call (403 ``on_behalf_of_not_permitted``, audited) when :func:`admin_held_back`.
 

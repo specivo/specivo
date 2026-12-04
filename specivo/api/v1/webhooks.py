@@ -1,7 +1,9 @@
 """Outgoing webhook endpoints: CRUD, the delivery log and a test event.
 
 Every route needs ``manage_project``. A private project the
-caller cannot reach answers 404, like every project route.
+caller cannot reach answers 404, like every project route. A change (create,
+update, delete, test event) by an agent also needs its person's
+``manage_project`` (403 ``on_behalf_of_not_permitted``, audited).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from specivo.schemas.webhook import (
     WebhookSecretOut,
     WebhookUpdate,
 )
+from specivo.services import agent_write_guard
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -50,10 +53,12 @@ def _require_admin_for_private(user: User, private: bool) -> None:
         raise PermissionDeniedError("Only an administrator can manage a webhook that includes private content")
 
 
-async def _require_manage_project(user: User, project_id: int, db: AsyncSession) -> None:
-    """Raise 403 if user lacks manage_project permission for the project."""
+async def _require_manage_project(user: User, project_id: int, db: AsyncSession, *, write: bool = False) -> None:
+    """Raise 403 if user lacks manage_project permission for the project; for a *write*, its person too (an agent)."""
     if not await check_permission(user, project_id, Permission.MANAGE_PROJECT, db):
         raise PermissionDeniedError("Permission required: manage_project")
+    if write:
+        await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project_id)
 
 
 @router.get("/", response_model=list[WebhookOut])
@@ -87,7 +92,7 @@ async def register_webhook(
     and ``rotate_secret``).
     """
     project = await _project_for(project_key, current_user, db)
-    await _require_manage_project(current_user, project.id, db)
+    await _require_manage_project(current_user, project.id, db, write=True)
     _require_admin_for_private(current_user, data.include_private)
     webhook, secret = await _webhook_service.register(
         db,
@@ -111,7 +116,7 @@ async def update_webhook(
 ) -> WebhookSecretOut:
     """Update an outgoing webhook. ``secret`` in the response is set only when the secret changed."""
     project = await _project_for(project_key, current_user, db)
-    await _require_manage_project(current_user, project.id, db)
+    await _require_manage_project(current_user, project.id, db, write=True)
     current = await _webhook_service.get(db, webhook_id, project.id)
     _require_admin_for_private(current_user, current.include_private or data.include_private is True)
     webhook, secret = await _webhook_service.update(db, webhook_id, project.id, data.model_dump(exclude_unset=True))
@@ -128,7 +133,7 @@ async def delete_webhook(
 ) -> None:
     """Delete an outgoing webhook and its delivery log."""
     project = await _project_for(project_key, current_user, db)
-    await _require_manage_project(current_user, project.id, db)
+    await _require_manage_project(current_user, project.id, db, write=True)
     await _webhook_service.delete(db, webhook_id, project.id)
 
 
@@ -166,7 +171,7 @@ async def send_test_event(
 ) -> WebhookDeliveryOut:
     """Send a ``ping`` event to the webhook, even when it is disabled; returns the queued delivery."""
     project = await _project_for(project_key, current_user, db)
-    await _require_manage_project(current_user, project.id, db)
+    await _require_manage_project(current_user, project.id, db, write=True)
     webhook = await _webhook_service.get(db, webhook_id, project.id)
     delivery = await _webhook_service.send_test(db, webhook, current_user)
     await db.refresh(delivery)

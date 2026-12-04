@@ -39,9 +39,7 @@ async def _require_project_manage(
 
 async def _require_project_write(project_key: str, user: User, db: AsyncSession) -> int:
     """:func:`_require_project_manage` for a change: an agent's person needs ``manage_project`` too."""
-    project_id = await _require_project_manage(project_key, user, db)
-    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project_id)
-    return project_id
+    return (await agent_write_guard.managed_project(db, project_key, user, Permission.MANAGE_PROJECT)).id
 
 
 # ---------------------------------------------------------------------------
