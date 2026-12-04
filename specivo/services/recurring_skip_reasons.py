@@ -2,8 +2,8 @@
 
 A skip a person or agent saved has no ``reason``. One the generator recorded
 carries the refusal code: the pattern's author is not active
-(``author_inactive``) or may not add issues (``author_not_permitted``, with
-``add_issues``), or the person a pattern's agent works for was refused
+(``author_inactive``) or lacks a permission (``author_not_permitted``, with
+``add_issues`` or ``set_issues_private``), or the person a pattern's agent works for was refused
 (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With
 ``on_behalf_of_not_permitted`` it names the permission the person lacks
 (``add_issues`` or ``set_issues_private``; NULL on rows older than that column
@@ -49,6 +49,7 @@ _LABELS: dict[tuple[str, str | None], LazyString] = {
     (CODE_NOT_PERMITTED, None): _l("The person the agent works for lacks a permission"),
     (REASON_AUTHOR_INACTIVE, None): _l("The pattern's author is not active"),
     (REASON_AUTHOR_NOT_PERMITTED, "add_issues"): _l("The pattern's author may not add issues"),
+    (REASON_AUTHOR_NOT_PERMITTED, "set_issues_private"): _l("The pattern's author may not make issues private"),
     (REASON_AUTHOR_NOT_PERMITTED, None): _l("The pattern's author lacks a permission"),
 }
 

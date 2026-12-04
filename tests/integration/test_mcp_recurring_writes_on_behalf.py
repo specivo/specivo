@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.auth import mcp_raw_key_var
@@ -24,6 +25,7 @@ from specivo.mcp.register.recurring import (
     specivo_take_over_recurring_pattern,
     specivo_update_recurring_pattern,
 )
+from specivo.models.security_audit import SecurityAuditLog
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.on_behalf_recurring_world import (
     DTSTART,
@@ -152,3 +154,8 @@ async def test_take_over_makes_the_caller_the_author(db_session: AsyncSession, w
     assert stored is not None and stored.author_id == w.user(who).id
     again = await _call(w, who, specivo_take_over_recurring_pattern, **args)
     assert again.startswith("You are already the author"), again
+    stmt = select(SecurityAuditLog).where(
+        SecurityAuditLog.user_id == w.user(who).id, SecurityAuditLog.event_type == "recurring_pattern_taken_over"
+    )
+    [row] = list(await db_session.scalars(stmt))
+    assert row.details == {"previous_author_id": w.user("alex").id}

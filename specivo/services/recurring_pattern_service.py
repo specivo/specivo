@@ -55,6 +55,7 @@ from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
 from specivo.services.recurring_generation import RecurringGenerator
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +104,12 @@ class RecurringPatternService(RecurringGenerator):
           generator asks an agent's person again before each run).
         - An agent working for a person needs that person to hold
           ``manage_recurring_tasks`` in the project (see the module docstring).
+        - The author needs ``add_issues`` there too (generation needs it), unless
+          *actor* splits someone else's series (:meth:`_require_author_rights`).
         """
         await agent_write_guard.recurring_pattern_write(session, actor or author, project.id)
+        if actor is None:
+            await self._require_author_rights(session, project, author)
         check_markdown_length(data.template_description, "template_description")
         await self._metadata_schema_service.validate_metadata(
             session, project.id, data.template_tracker_id, data.template_metadata
@@ -347,7 +352,9 @@ class RecurringPatternService(RecurringGenerator):
         roster need no check here: generation judges them for the author on
         every run. Skips the generator recorded stay skipped; the next due
         occurrence is generated. Optimistic locking as in :meth:`update`.
-        Taking over one's own pattern changes nothing.
+        Taking over one's own pattern changes nothing (but is refused like any
+        other when the caller lacks those rights). Audited as
+        ``recurring_pattern_taken_over`` with the previous author.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         if lock_version != pattern.lock_version:
@@ -355,19 +362,37 @@ class RecurringPatternService(RecurringGenerator):
                 message=_("This pattern was changed by someone else. Reload and try again."),
                 details={"current_lock_version": pattern.lock_version},
             )
+        project = await self._resolve_project(session, pattern.project_id)
+        await self._require_author_rights(session, project, actor)
+        await issue_privacy.resolve(session, project, pattern.template_tracker_id, pattern.is_private, actor)
         if pattern.author_id == actor.id:
             return pattern
-        project = await self._resolve_project(session, pattern.project_id)
-        if not await check_permission(actor, project.id, Permission.ADD_ISSUES, session):
-            raise PermissionDeniedError(_("You may not add issues in this project, so you cannot author its series"))
-        await agent_write_guard.require_in_project(session, actor, Permission.ADD_ISSUES, project.id)
-        await issue_privacy.resolve(session, project, pattern.template_tracker_id, pattern.is_private, actor)
         previous = pattern.author_id
         pattern.author_id = actor.id
         session.add(pattern)
         await session.flush()
+        await SecurityAuditService().log_event(
+            session,
+            AuditEvent.RECURRING_PATTERN_TAKEN_OVER,
+            user_id=actor.id,
+            resource_type="recurring_pattern",
+            resource_id=pattern.id,
+            project_id=project.id,
+            details={"previous_author_id": previous},
+        )
         logger.info("Recurring pattern %d: author %d handed over to %d", pattern.id, previous, actor.id)
         return pattern
+
+    @staticmethod
+    async def _require_author_rights(session: AsyncSession, project: Project, author: User) -> None:
+        """Refuse (403) a pattern author who may not add issues in *project*: generation would skip every run.
+
+        The author's own ``add_issues`` (an administrator passes), and for an
+        agent working for a person, the person's (``on_behalf_of_not_permitted``).
+        """
+        if not await check_permission(author, project.id, Permission.ADD_ISSUES, session):
+            raise PermissionDeniedError(_("You may not add issues in this project, so you cannot author its series"))
+        await agent_write_guard.require_in_project(session, author, Permission.ADD_ISSUES, project.id)
 
     async def delete(self, session: AsyncSession, pattern: RecurringPattern, actor: User) -> None:
         """Delete a pattern, as *actor* (the "on behalf of" guard, module docstring).

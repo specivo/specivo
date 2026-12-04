@@ -32,6 +32,7 @@ from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from specivo.services.recurring_skip_reasons import skip_reason_label, skip_reason_text, skip_views
+from specivo.tasks import recurring
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
 from tests.integration.on_behalf_recurring_world import (
     DTSTART,
@@ -417,3 +418,148 @@ async def test_the_rest_occurrence_list_shows_the_author_reason_to_managers(
         assert resp.status_code == 200, resp.text
         seen[who] = {(s["reason"], s["missing_permission"]) for s in resp.json()["skipped"]}
     assert seen == {"sam": {(REASON_AUTHOR_NOT_PERMITTED, "add_issues")}, "dana": {("generator", None)}}
+
+
+async def _taken_over(db: AsyncSession, user_id: int) -> list[SecurityAuditLog]:
+    stmt = select(SecurityAuditLog).where(
+        SecurityAuditLog.user_id == user_id, SecurityAuditLog.event_type == "recurring_pattern_taken_over"
+    )
+    return list(await db.scalars(stmt))
+
+
+async def _organizer(db: AsyncSession, w: World, who: str) -> None:
+    """Keep *who* in ``home`` with a role that manages recurring tasks but may not add issues."""
+    await leave(db, w.user(who), w.home)
+    await join(db, w.user(who), w.home, await _role(db, w, f"Organizer {who}", ["manage_recurring_tasks"]))
+    await db.commit()
+    clear_role_cache(db)
+
+
+async def test_an_author_who_lost_set_issues_private_skips_a_private_series(
+    db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    await leave(db_session, w.user("alex"), w.home)
+    await join(db_session, w.user("alex"), w.home, await _role(db_session, w, "Owner", ["*"]))
+    await db_session.commit()
+    clear_role_cache(db_session)
+    pattern = await new_pattern(db_session, w, "alex", "Private check", is_private=True)
+    await _promote(db_session, w, "alex")  # back to Planner: may add issues, may not make them private
+
+    assert await _materialize(db_session, pattern.id) == 0
+    assert {(e.reason, e.missing_permission) for e in await exceptions_of(db_session, pattern.id)} == {
+        (REASON_AUTHOR_NOT_PERMITTED, "set_issues_private")
+    }
+    [row] = await _author_refusals(db_session, w.user("alex").id)
+    assert row.permission == "set_issues_private"
+
+
+async def test_a_system_account_author_is_inactive(db_session: AsyncSession, world: World) -> None:
+    w = world
+    system = UserFactory.build(login="$rac_bot", status="active", password_hash=None)
+    db_session.add(system)
+    await db_session.flush()
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    pattern.author_id = system.id
+    await db_session.commit()
+
+    assert await _materialize(db_session, w.pattern_id) == 0
+    assert {e.reason for e in await exceptions_of(db_session, w.pattern_id)} == {REASON_AUTHOR_INACTIVE}
+
+
+async def test_a_due_override_becomes_an_author_skip(db_session: AsyncSession, world: World) -> None:
+    w = world
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    await _service.override_occurrence(db_session, pattern, DUE[0], {"subject": "Special"}, w.user("alex"))
+    await db_session.commit()
+    await _remove(db_session, w, "alex")
+
+    assert await _materialize(db_session, w.pattern_id) == 0
+    first = (await exceptions_of(db_session, w.pattern_id))[0]
+    assert (first.kind, first.reason, first.override_payload) == ("skip", REASON_AUTHOR_NOT_PERMITTED, None)
+
+
+async def test_the_poller_commits_the_skips_and_the_audit_row(db_session: AsyncSession, world: World) -> None:
+    w = world
+    refused = await new_pattern(db_session, w, "loner", "Refused")
+    await _deactivate(db_session, w, "loner")
+
+    processed, created, errors = await recurring._generate_for_session(db_session, NOW, batch_size=10)
+
+    assert (processed, errors) == (2, 0)
+    assert created == len(DUE) + 1  # the world's own pattern, by alex
+    assert {e.reason for e in await exceptions_of(db_session, refused.id)} == {REASON_AUTHOR_INACTIVE}
+    assert len(await _author_refusals(db_session, w.user("loner").id)) == 1
+
+
+async def test_creating_a_pattern_needs_add_issues_for_its_author(db_session: AsyncSession, world: World) -> None:
+    w = world
+    await _organizer(db_session, w, "sam")
+    with pytest.raises(PermissionDeniedError):
+        await new_pattern(db_session, w, "sam", "Never generated")
+
+
+async def test_a_take_over_is_audited_with_the_previous_author(db_session: AsyncSession, world: World) -> None:
+    w = world
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    await _service.take_over(db_session, pattern, w.user("sam"), lock_version=pattern.lock_version)
+    await db_session.commit()
+
+    [row] = await _taken_over(db_session, w.user("sam").id)
+    assert (row.resource_id, row.project_id, row.details) == (
+        w.pattern_id,
+        w.home.id,
+        {"previous_author_id": w.user("alex").id},
+    )
+    # Taking over one's own pattern again writes nothing.
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    await _service.take_over(db_session, pattern, w.user("sam"), lock_version=pattern.lock_version)
+    assert len(await _taken_over(db_session, w.user("sam").id)) == 1
+
+
+async def test_an_admin_outside_the_project_may_take_over(db_session: AsyncSession, world: World) -> None:
+    w = world
+    admin = AdminUserFactory.build(login="rac_taker", status="active")
+    db_session.add(admin)
+    await db_session.commit()
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+
+    result = await _service.take_over(db_session, pattern, admin, lock_version=pattern.lock_version)
+    assert result.author_id == admin.id
+
+
+async def test_an_agent_without_add_issues_may_not_take_over(db_session: AsyncSession, world: World) -> None:
+    w = world
+    await _organizer(db_session, w, "loner")
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    with pytest.raises(PermissionDeniedError):
+        await _service.take_over(db_session, pattern, w.user("loner"), lock_version=pattern.lock_version)
+
+
+async def test_an_agent_whose_person_may_not_add_issues_may_not_take_over(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    await _organizer(db_session, w, "alex")
+    stored = await stored_pattern(db_session, w.pattern_id)
+    assert stored is not None
+    resp = await _send(client, w, "for_alex", {"lock_version": stored.lock_version}, w.pattern_id)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == REFUSED
+    rows = await refusals(db_session, w.user("for_alex"))
+    assert {row.permission for row in rows} == {"add_issues"}
+
+
+async def test_a_refused_author_cannot_take_over_their_own_pattern(db_session: AsyncSession, world: World) -> None:
+    w = world
+    await _organizer(db_session, w, "alex")
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    with pytest.raises(PermissionDeniedError):
+        await _service.take_over(db_session, pattern, w.user("alex"), lock_version=pattern.lock_version)

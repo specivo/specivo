@@ -15,8 +15,8 @@ author is not active (``author_inactive``) or may no longer add issues in the
 project (``author_not_permitted``), or the person a pattern's agent works for
 was refused (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With
 a ``*_not_permitted`` reason, ``missing_permission`` names the permission that
-was lacking (``add_issues``, or ``set_issues_private`` for the person); a skip
-or override a person or agent saves has neither.
+was lacking (``add_issues`` or ``set_issues_private``); a skip or override a
+person or agent saves has neither.
 
 Once an (overridden) instance is materialised, ``materialized_issue_id`` records it, so
 the table doubles as the dedupe ledger for overrides.
@@ -51,13 +51,13 @@ REASON_CHECK_SQL = (
 )
 
 
-#: A missing permission goes only with a ``*_not_permitted`` reason: the person's ``add_issues`` or
-#: ``set_issues_private``, the author's ``add_issues`` (``IS NOT NULL``: a CHECK passes on NULL, so
+#: A missing permission goes only with a ``*_not_permitted`` reason: ``add_issues`` or
+#: ``set_issues_private``, of the person or of the author (``IS NOT NULL``: a CHECK passes on NULL, so
 #: ``reason = ...`` alone would let a permission through without a reason). Migration 0121 holds a copy.
 MISSING_PERMISSION_CHECK_SQL = (
     "missing_permission IS NULL OR (reason IS NOT NULL AND ("
     "(reason = 'on_behalf_of_not_permitted' AND missing_permission IN ('add_issues', 'set_issues_private'))"
-    " OR (reason = 'author_not_permitted' AND missing_permission = 'add_issues')))"
+    " OR (reason = 'author_not_permitted' AND missing_permission IN ('add_issues', 'set_issues_private'))))"
 )
 
 

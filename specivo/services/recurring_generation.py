@@ -45,7 +45,9 @@ Carry-over / reset
 
 The author must still be allowed
     Before creating anything each run asks whether the pattern's author is
-    active and holds ``add_issues`` in the project now, with the rules of
+    active and holds ``add_issues`` in the project now (and, for a pattern
+    whose privacy differs from its tracker's default, ``set_issues_private``),
+    with the rules of
     ``acting_principal.account_holds``: an administrator passes without a
     membership (``account_holds_admin``: for an agent working for a person,
     only while that person is an active administrator), everyone else needs
@@ -53,7 +55,7 @@ The author must still be allowed
     and autonomous agents alike. A deactivated or locked author, one removed
     from the project, and one whose roles lost ``add_issues`` are refused:
     nothing is created, and each due occurrence is recorded as skipped with
-    ``author_inactive`` or ``author_not_permitted`` (naming ``add_issues``),
+    ``author_inactive`` or ``author_not_permitted`` (naming the permission),
     audited once per run that skipped something
     (``recurring_author_refused``). The pattern stays as it is, so the series
     resumes when the author gets access back or a manager takes the series
@@ -239,8 +241,10 @@ class RecurringGenerator(RecurringOccurrenceReader):
 
         In this order, so the reason names the first cause: the author is not
         active; the person an agent works for is refused (:meth:`_check_person`);
-        the author does not hold ``add_issues`` (an administrator does, by the
-        rule of ``acting_principal.account_holds_admin``). Runs under the
+        the author does not hold ``add_issues``, or ``set_issues_private`` for a
+        pattern whose privacy differs from its tracker's default (an
+        administrator holds both, by the rule of
+        ``acting_principal.account_holds_admin``). Runs under the
         author's principal, so an administrator agent working for a person who
         is not an administrator is judged by its own roles.
         """
@@ -252,11 +256,26 @@ class RecurringGenerator(RecurringOccurrenceReader):
             await self._check_person(session, run)
             if run.refusal is not None:
                 return
+        # Asked separately from ``check_permission``: it reads an agent's person afresh, so an administrator
+        # agent counts as one only while its person is an active administrator, also for an autonomous run.
         if await acting_principal.account_holds_admin(session, author):
             return
-        if not await check_permission(author, project_id, Permission.ADD_ISSUES, session):
-            run.refused_permission = Permission.ADD_ISSUES
-            run.refusal = REASON_AUTHOR_NOT_PERMITTED
+        for permission in await self._author_permissions(session, run.pattern):
+            if not await check_permission(author, project_id, permission, session):
+                run.refused_permission = permission
+                run.refusal = REASON_AUTHOR_NOT_PERMITTED
+                return
+
+    @staticmethod
+    async def _author_permissions(session: AsyncSession, pattern: RecurringPattern) -> list[Permission]:
+        """What the author must hold for *pattern*'s issues: ``add_issues``, and ``set_issues_private`` when needed.
+
+        The privacy is needed when the pattern's differs from its tracker's
+        default, read now (the tracker's default may have changed since the save).
+        """
+        if pattern.is_private == await issue_privacy.private_by_default(session, pattern.template_tracker_id):
+            return [Permission.ADD_ISSUES]
+        return [Permission.ADD_ISSUES, Permission.SET_ISSUES_PRIVATE]
 
     async def _check_person(self, session: AsyncSession, run: _Run) -> None:
         """Set :attr:`_Run.refusal` when the author's person may not create the series' issues now.
@@ -411,9 +430,11 @@ class RecurringGenerator(RecurringOccurrenceReader):
         code = run.refusal
         if code is None:
             return
-        if code in _AUTHOR_REFUSALS or principal is None:
+        if code in _AUTHOR_REFUSALS:
             await RecurringGenerator._report_author_refusal(session, run, code)
             return
+        if principal is None:  # a person's refusal comes only from ``_check_person``, run under an agent's principal
+            raise RuntimeError(f"refusal {code} without an acting principal")
         logger.warning(
             "Recurring pattern %d: the person its agent works for lacks %s in project %d (%s); "
             "skipped %d occurrence(s)",

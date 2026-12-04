@@ -47,6 +47,12 @@ _CASES = [
         "The pattern's author may not add issues",
         "author_not_permitted, missing add_issues",
     ),
+    (
+        "author_not_permitted",
+        "set_issues_private",
+        "The pattern's author may not make issues private",
+        "author_not_permitted, missing set_issues_private",
+    ),
     ("author_not_permitted", None, "The pattern's author lacks a permission", "author_not_permitted"),
     # A pair the checks refuse (or a future code) falls back to a generic text.
     ("on_behalf_of_inactive", "add_issues", "Skipped by the generator", "on_behalf_of_inactive, missing add_issues"),

@@ -1,9 +1,9 @@
 """Migration 0121 lets generator skips record that the pattern's author was refused.
 
 Seeded at 0120: the new reasons are refused by the old constraints. After the
-upgrade an ``author_inactive`` skip and an ``author_not_permitted`` skip naming
-``add_issues`` are stored, while an author reason on an override, another
-permission with ``author_not_permitted`` and a permission with
+upgrade an ``author_inactive`` skip and an ``author_not_permitted`` skips naming
+``add_issues`` or ``set_issues_private`` are stored, while an author reason on
+an override, an unknown permission with ``author_not_permitted`` and a permission with
 ``author_inactive`` are refused; the 0120 rows still pass. The downgrade keeps
 the author skips as skips without their reason and permission, restores the
 old constraints, and a second upgrade works again.
@@ -139,8 +139,9 @@ async def test_upgrade_allows_the_author_reasons_and_downgrade_clears_them() -> 
         await _exception(3, _NOT_PERMITTED, "add_issues")
         await _exception(4, _NOT_PERMITTED)
         await _exception(5, _PERSON_REFUSED, "add_issues")
+        await _exception(7, _NOT_PERMITTED, "set_issues_private")
         await _refused(6, _INACTIVE, kind="override")
-        await _refused(6, _NOT_PERMITTED, "set_issues_private")
+        await _refused(6, _NOT_PERMITTED, "admin")
         await _refused(6, _INACTIVE, "add_issues")
         await _refused(6, None, "add_issues")
         assert await _rows() == {
@@ -149,6 +150,7 @@ async def test_upgrade_allows_the_author_reasons_and_downgrade_clears_them() -> 
             3: ("skip", _NOT_PERMITTED, "add_issues"),
             4: ("skip", _NOT_PERMITTED, None),
             5: ("skip", _PERSON_REFUSED, "add_issues"),
+            7: ("skip", _NOT_PERMITTED, "set_issues_private"),
         }
 
         _alembic("downgrade", down)
@@ -158,6 +160,7 @@ async def test_upgrade_allows_the_author_reasons_and_downgrade_clears_them() -> 
             3: ("skip", None, None),
             4: ("skip", None, None),
             5: ("skip", _PERSON_REFUSED, "add_issues"),
+            7: ("skip", None, None),
         }
         await _refused(6, _INACTIVE)
 
