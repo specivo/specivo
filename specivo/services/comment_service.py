@@ -20,6 +20,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.attachment import Attachment
 from specivo.models.journal import Journal
 from specivo.services import agent_write_guard
+from specivo.services.api_key_scope import acts_as_admin, admin_reaches
 from specivo.services.attachment_rights import require_can_change
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.journal_service import JournalService
@@ -95,7 +96,7 @@ class CommentService:
         """
         own = {user.id, *own_ids}
         return (
-            user.is_admin
+            admin_reaches(user, issue.project_id)
             or issue.author_id in own
             or issue.assigned_to_id in own
             or await check_permission(user, issue.project_id, Permission.EDIT_ISSUES, session)
@@ -130,7 +131,7 @@ class CommentService:
         A private note's files are shown to admins only (``can_view_container``),
         so anyone else would add files they could not see afterwards.
         """
-        return not journal.is_private or user.is_admin
+        return not journal.is_private or acts_as_admin(user)
 
     async def create(
         self,

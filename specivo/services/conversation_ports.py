@@ -42,7 +42,7 @@ from specivo.models.user_group import UserGroupMember
 from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
 from specivo.services import acting_principal, meeting_participants, nameable_users
 from specivo.services.anonymous_user_service import real_users_clause
-from specivo.services.api_key_scope import current_project_scope
+from specivo.services.api_key_scope import acts_as_admin, current_project_scope
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
     ExternalParticipantService,
@@ -108,7 +108,7 @@ class CoreProjectAccess:
         """The projects with *module* on where *user* may open its conversations, within the key's limit."""
         if module != MODULE_MEETINGS:  # pragma: no cover - meetings are the only kind with a module yet
             raise KeyError(module)
-        if user.is_admin:
+        if acts_as_admin(user):
             granted = set(await session.scalars(select(EnabledModule.project_id).where(EnabledModule.name == module)))
         else:
             granted = await meeting_project_ids(session, user)

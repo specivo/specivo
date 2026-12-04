@@ -292,7 +292,12 @@ class AgentWorksFor(BaseModel):
     summary="Set the person a service account works for (admin only)",
     responses={
         404: {"description": "No such user"},
-        422: {"description": "Not a service account, or the owner is not an active person"},
+        422: {
+            "description": (
+                "Not a service account, the owner is not an active person, "
+                "or an administrator agent for a non-admin (works_for_admin_agent)"
+            )
+        },
     },
 )
 async def set_works_for(

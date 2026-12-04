@@ -11,6 +11,8 @@ from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.models.saved_filter import SavedFilter
 from specivo.models.user import User
 from specivo.schemas.saved_filter import SavedFilterCreate, SavedFilterUpdate
+from specivo.services import acting_principal
+from specivo.services.api_key_scope import admin_reaches
 
 logger = logging.getLogger(__name__)
 
@@ -70,15 +72,28 @@ class SavedFilterService:
         Readable are the filters :meth:`list_for_project` lists: the user's
         own and the public ones (admins read every filter). A filter of
         another project, or someone else's private one, is not found, so ids
-        cannot be probed through a project the caller can reach.
+        cannot be probed through a project the caller can reach. An
+        administrator agent working for a non-admin person is no admin here;
+        its refusal is audited.
         """
         result = await session.execute(
             select(SavedFilter).where(SavedFilter.id == filter_id, SavedFilter.project_id == project_id)
         )
         saved_filter = result.scalar_one_or_none()
-        if saved_filter is None or not (saved_filter.user_id == user.id or saved_filter.is_public or user.is_admin):
+        if saved_filter is None:
+            raise NotFoundError(f"Saved filter {filter_id} not found")
+        if not (saved_filter.user_id == user.id or saved_filter.is_public or admin_reaches(user, project_id)):
+            await acting_principal.audit_held_back_admin(session, user)
             raise NotFoundError(f"Saved filter {filter_id} not found")
         return saved_filter
+
+    @staticmethod
+    async def _require_owner_or_admin(session: AsyncSession, saved_filter: SavedFilter, user: User, verb: str) -> None:
+        """Raise 403 unless *user* owns *saved_filter* or is an admin there (an admin agent's person must be one)."""
+        if saved_filter.user_id == user.id or admin_reaches(user, saved_filter.project_id):
+            return
+        await acting_principal.refuse_held_back_admin(session, user)
+        raise PermissionDeniedError(f"Only the filter owner or an admin can {verb} this filter")
 
     async def update(
         self,
@@ -88,8 +103,7 @@ class SavedFilterService:
         user: User,
     ) -> SavedFilter:
         """Update a saved filter. Only owner or admin may update."""
-        if saved_filter.user_id != user.id and not user.is_admin:
-            raise PermissionDeniedError("Only the filter owner or an admin can edit this filter")
+        await self._require_owner_or_admin(session, saved_filter, user, "edit")
 
         if data.name is not None:
             saved_filter.name = data.name
@@ -110,8 +124,7 @@ class SavedFilterService:
         user: User,
     ) -> None:
         """Delete a saved filter. Only owner or admin may delete."""
-        if saved_filter.user_id != user.id and not user.is_admin:
-            raise PermissionDeniedError("Only the filter owner or an admin can delete this filter")
+        await self._require_owner_or_admin(session, saved_filter, user, "delete")
 
         await session.delete(saved_filter)
         await session.flush()

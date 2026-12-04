@@ -34,6 +34,7 @@ from specivo.schemas.recurring_pattern import (
     SkipOccurrenceRequest,
     SplitFromRequest,
 )
+from specivo.services.api_key_scope import admin_reaches
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -57,7 +58,7 @@ async def _get_project(project_key: str, user: User, db: AsyncSession) -> Projec
 
 async def _require_view_issues(project: Project, user: User, db: AsyncSession) -> None:
     """Raise 403 if user lacks view_issues on *project*."""
-    if user.is_admin:
+    if admin_reaches(user, project.id):
         return
     allowed = await check_permission(user, project.id, Permission.VIEW_ISSUES, db)
     if not allowed:
@@ -70,7 +71,7 @@ async def _require_manage_recurring_tasks(
     db: AsyncSession,
 ) -> None:
     """Raise 403 if user lacks manage_recurring_tasks on *project*."""
-    if user.is_admin:
+    if admin_reaches(user, project.id):
         return
     allowed = await check_permission(user, project.id, Permission.MANAGE_RECURRING_TASKS, db)
     if not allowed:

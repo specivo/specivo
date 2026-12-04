@@ -23,6 +23,7 @@ from specivo.schemas.webhook import (
     WebhookSecretOut,
     WebhookUpdate,
 )
+from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.webhook_service import WebhookService
@@ -45,7 +46,7 @@ def _require_admin_for_private(user: User, private: bool) -> None:
     where such content is sent. Otherwise a manager could subscribe, or point
     an admin's webhook at their own server, and read issues hidden from them.
     """
-    if private and not user.is_admin:
+    if private and not acts_as_admin(user):
         raise PermissionDeniedError("Only an administrator can manage a webhook that includes private content")
 
 

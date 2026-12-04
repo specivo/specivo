@@ -63,6 +63,17 @@ path that stamps provenance calls :func:`require`: the actor **and** the
 person must hold the permission and see every item, and the person must be
 active; else 403 ``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``,
 audited without naming any item.
+
+Administrator rights
+--------------------
+An administrator service account keeps its admin rights only while the
+person it works for is an administrator too (:func:`admin_held_back`; the
+person's flag is read with the person by :func:`require_active_person`). For
+any other person every admin shortcut is off (``api_key_scope.acts_as_admin``,
+``is_global_admin``, ``admin_reaches``): the agent acts with its own roles,
+and the administrators-only API refuses it with 403
+``on_behalf_of_not_permitted``, audited (:func:`refuse_held_back_admin`). An
+autonomous administrator agent keeps its rights.
 """
 
 from __future__ import annotations
@@ -70,7 +81,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar, Token
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from sqlalchemy import event
@@ -90,6 +101,8 @@ Item = tuple[str, int]
 
 CODE_NOT_PERMITTED = "on_behalf_of_not_permitted"
 CODE_INACTIVE = "on_behalf_of_inactive"
+#: The permission an audited refusal names when an agent's administrator rights are held back.
+ADMIN_PERMISSION = "admin"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +112,10 @@ class ActingPrincipal:
     ``actor_id`` is the authenticated user (None for a task's model or rule
     run), ``api_key_id`` and ``agent_session_id`` the key and agent session it
     came through, ``on_behalf_of_id`` the person acted for, ``autonomous``
-    true when nobody is.
+    true when nobody is. ``person_is_admin`` says whether that person is an
+    administrator, as last read from the database (:func:`require_active_person`);
+    it starts False, so an agent whose person was never read holds no admin
+    rights (:func:`admin_held_back`).
     """
 
     actor_id: int | None
@@ -107,6 +123,7 @@ class ActingPrincipal:
     agent_session_id: int | None = None
     on_behalf_of_id: int | None = None
     autonomous: bool = False
+    person_is_admin: bool = False
 
     @property
     def acts_for_someone_else(self) -> bool:
@@ -215,7 +232,7 @@ async def activate_checked(
     """
     principal = activate(user, api_key, agent_session_id)
     await require_active_person(session, user, principal)
-    return principal
+    return _current.get() or principal
 
 
 async def require_active_person(session: AsyncSession, actor: User, principal: ActingPrincipal) -> None:
@@ -226,6 +243,10 @@ async def require_active_person(session: AsyncSession, actor: User, principal: A
     administrator reassigns it or makes it autonomous. The person is read
     afresh, so a deactivation takes effect on the next call. Audited like a
     refused write, without a permission or a project.
+
+    It also records on the current principal whether the person is an
+    administrator (:func:`admin_held_back`), so a demotion takes effect on
+    the next call too.
     """
     if not principal.acts_for_someone_else:
         return
@@ -233,8 +254,50 @@ async def require_active_person(session: AsyncSession, actor: User, principal: A
 
     person = await session.get(UserModel, principal.on_behalf_of_id, populate_existing=True)
     if person is not None and person.status == "active" and not person.is_system_principal:
+        _note_person(principal, person)
         return
     await refuse(session, actor, principal, None, None, CODE_INACTIVE)
+
+
+def _note_person(principal: ActingPrincipal, person: User) -> None:
+    """Record on the current principal, when it is *principal*, whether its person *person* is an administrator."""
+    if _current.get() is principal and principal.person_is_admin != person.is_admin:
+        _current.set(replace(principal, person_is_admin=person.is_admin))
+
+
+def admin_held_back(user: User) -> ActingPrincipal | None:
+    """The current principal when it denies *user* their administrator rights, else None.
+
+    An administrator service account working for a person who is not an
+    administrator acts with no admin rights at all: an agent never exceeds
+    its person. Every admin shortcut reads this through
+    ``api_key_scope.acts_as_admin`` (``is_global_admin``, ``admin_reaches``).
+    An administrator agent working for an administrator, an autonomous one,
+    a person's own key and a signed-in session keep their rights.
+    """
+    if not user.is_admin:
+        return None
+    principal = principal_for(user.id)
+    if principal is None or not principal.acts_for_someone_else or principal.person_is_admin:
+        return None
+    return principal
+
+
+async def refuse_held_back_admin(session: AsyncSession, user: User) -> None:
+    """Refuse an administrators-only call (403 ``on_behalf_of_not_permitted``, audited) when :func:`admin_held_back`.
+
+    A no-op otherwise: the caller then refuses a non-admin its own way.
+    """
+    principal = admin_held_back(user)
+    if principal is not None:
+        await refuse(session, user, principal, ADMIN_PERMISSION, None, CODE_NOT_PERMITTED)
+
+
+async def audit_held_back_admin(session: AsyncSession, user: User) -> None:
+    """Audit, without raising, an administrators-only read :func:`admin_held_back` denies (the caller answers 404)."""
+    principal = admin_held_back(user)
+    if principal is not None:
+        await audit_refusal(session, user, principal, ADMIN_PERMISSION, None, CODE_NOT_PERMITTED)
 
 
 def start_context() -> ContextTokens:
@@ -377,6 +440,7 @@ async def _refusal_code(
     person = await session.get(UserModel, principal.on_behalf_of_id, populate_existing=fresh)
     if person is None or person.status != "active" or person.is_system_principal:
         return CODE_INACTIVE
+    _note_person(principal, person)
     for user in (person,) if actor is None else (actor, person):
         if not await check_permission(user, project_id, permission, session) or not await sees_all(
             session, user, items

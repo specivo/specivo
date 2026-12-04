@@ -138,15 +138,18 @@ async def test_bulk_edit_works_for_an_agent_whose_person_may(
     assert (await stored_seed(db_session, w)).status_id == w.closed.id
 
 
-async def test_an_administrator_agent_is_still_bound_by_its_persons_workflow(
+async def test_an_administrator_agent_for_a_non_admin_holds_no_admin_rights(
     client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
 ) -> None:
-    """The administrator bypass is the person's, not the agent's: an admin account for Rita is refused."""
+    """The administrator bypass is the person's, not the agent's: an admin account for Rita has none.
+
+    With no membership of its own it cannot even see the issue (404), and its workflow is not bypassed.
+    """
     w = world
-    _refused(await _patch(client, db_session, w, "admin_for_rita", status_id=w.closed.id))
-    _refused(await _patch(client, db_session, w, "admin_for_rita", fixed_version_id=w.second.id))
+    for changes in ({"status_id": w.closed.id}, {"fixed_version_id": w.second.id}):
+        resp = await _patch(client, db_session, w, "admin_for_rita", **changes)
+        assert resp.status_code == 404, resp.text
     await _assert_unchanged(db_session, w)
-    assert len(await refusals(db_session, w.user("admin_for_rita").id)) >= 1
 
 
 @pytest.mark.parametrize("who", ["low_for_mona", "low_for_rita"])

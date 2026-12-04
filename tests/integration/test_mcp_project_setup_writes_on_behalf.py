@@ -244,12 +244,19 @@ async def test_reading_wiki_page_tags_is_not_a_write(setup: Setup) -> None:
 
 
 async def test_an_administrator_agent_is_held_to_its_person(db_session: AsyncSession, setup: Setup) -> None:
-    """Being an administrator lifts the agent's own limits, never its person's: ``dana`` only reads."""
+    """An administrator agent for ``dana`` (not an administrator) holds no admin rights; one for ``chief`` does."""
     s, key = setup, setup.w.home.key
     before = await counts(db_session, s)
-    await _refused(db_session, s, ADMIN_BARRED, specivo_create_version, project_key=key, name="v2")
-    await _refused(db_session, s, ADMIN_BARRED, specivo_create_sprint, project_key=key, name="Later")
-    await _refused(db_session, s, ADMIN_BARRED, specivo_create_tag, project_key=key, name="fresh")
+    for tool, extra in (
+        (specivo_create_version, {"name": "v2"}),
+        (specivo_create_sprint, {"name": "Later"}),
+        (specivo_create_tag, {"name": "fresh"}),
+    ):
+        with pytest.raises(ToolError) as exc:
+            await _call(s, ADMIN_BARRED, tool, project_key=key, **extra)
+        assert "not found" in str(exc.value).lower(), str(exc.value)  # no membership, no admin rights
+        for row in (s.w.tracker, s.w.status, s.w.priority, *s.w.projects.values(), *s.w.users.values()):
+            await db_session.refresh(row)
     assert await counts(db_session, s) == before
     await _call(s, ADMIN_ALLOWED, specivo_create_version, project_key=key, name="v2")
     assert (await counts(db_session, s))["versions"] == before["versions"] + 1

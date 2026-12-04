@@ -311,6 +311,7 @@ def _account_errors() -> dict[str, str]:
         "email_taken": _("A user with this email already exists"),
         "email_system": _("This system account is reserved and cannot be changed."),
         "works_for_invalid": _("Choose an active person (not a service account) for the agent to work for."),
+        "works_for_admin_agent": _("An administrator agent can work only for an administrator."),
     }
 
 
@@ -419,8 +420,9 @@ async def admin_set_works_for(
             return _user_page_redirect(user_id, "works_for_invalid")
     try:
         await AgentOwnerService().set_works_for(db, target, owner_id, actor=user, request=request)
-    except AppError:
-        return _user_page_redirect(user_id, "works_for_invalid")
+    except AppError as exc:
+        code = "works_for_admin_agent" if exc.code == "works_for_admin_agent" else "works_for_invalid"
+        return _user_page_redirect(user_id, code)
     await db.commit()
     return _user_page_redirect(user_id, "works_for_cleared" if owner_id is None else "works_for_set")
 

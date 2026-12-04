@@ -47,7 +47,7 @@ from specivo.schemas.search import (
     SearchSourceType,
 )
 from specivo.search import vectors
-from specivo.services.api_key_scope import scope_project_ids
+from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_module_gate import WIKI_GATE
 from specivo.services.similarity_threshold import min_similarity_for
@@ -449,7 +449,7 @@ class SearchService:
         module gates' parameters are there for everyone, admins included.
         """
         gates = await WIKI_GATE.params(session)
-        if user.is_admin:
+        if acts_as_admin(user):
             return {"current_user_id": user.id, **gates}
 
         from specivo.services.anonymous_access_service import is_anonymous_access_enabled
@@ -466,7 +466,7 @@ class SearchService:
 
         Needs the parameters from :meth:`_visibility_params`.
         """
-        if user.is_admin:
+        if acts_as_admin(user):
             return ""
 
         grants_issues = _role_grants(Permission.VIEW_ISSUES, "r")
@@ -542,7 +542,7 @@ class SearchService:
         too; a non-admin also needs ``view_wiki`` there (``user_visibility``).
         """
         gate = WIKI_GATE.sql(project_id_column)
-        if user.is_admin:
+        if acts_as_admin(user):
             return gate
         return (
             f"EXISTS (SELECT 1 FROM user_visibility uv WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki)"  # noqa: S608
@@ -551,7 +551,7 @@ class SearchService:
 
     def _issue_visibility_cte_clause(self, user: User, alias: str = "i") -> str:
         """SQL AND clause for issue visibility. Needs the ``_visibility_cte_sql()`` prefix."""
-        if user.is_admin:
+        if acts_as_admin(user):
             return ""
         return f"AND {self._issue_visible_sql(alias)}"
 
@@ -565,7 +565,7 @@ class SearchService:
         A comment is visible when its issue is, and private notes only to
         admins — the same rule the issue page and the issues API apply.
         """
-        if user.is_admin:
+        if acts_as_admin(user):
             return ""
         return f"AND {journal_alias}.is_private = false AND {self._issue_visible_sql(issue_alias)}"
 
@@ -582,7 +582,7 @@ class SearchService:
         whose wiki module is off, is hidden from everyone, administrators
         included, like the page itself.
         """
-        if user.is_admin:
+        if acts_as_admin(user):
             wiki_visible = self._wiki_visible_sql(user, f"{wiki}.project_id")
             live_wiki_page = f"({wiki_page}.deleted_at IS NULL AND {wiki_visible})"
             return f"AND ({attachment}.container_type <> 'WikiPage' OR {live_wiki_page})"
@@ -1585,7 +1585,7 @@ class SearchService:
         # That narrowing stays out of the index rounds: there it makes the
         # planner drop the index for a join plan (see _nearest_cte).
         exact_scope = project_filter.replace("ss.", "ss0.")
-        if not user.is_admin:
+        if not acts_as_admin(user):
             exact_scope += """
                   AND ss0.project_id IN (SELECT uv0.project_id FROM user_visibility uv0
                                          WHERE uv0.visibility_level > 0 OR uv0.can_view_wiki)"""

@@ -69,6 +69,7 @@ from specivo.services.agent_timeline_service import (
     BLOCKS_PER_PAGE,
     AgentTimelineService,
 )
+from specivo.services.api_key_scope import admin_reaches
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
 from specivo.services.comment_service import CommentService
@@ -986,7 +987,7 @@ async def get_allowed_statuses(
     """Return the list of status IDs the current user can transition this issue to."""
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
 
-    if current_user.is_admin:
+    if admin_reaches(current_user, issue.project_id):
         # Admin can transition to any status — return all status IDs
         from specivo.models.lookups import IssueStatus as IssueStatusModel
 

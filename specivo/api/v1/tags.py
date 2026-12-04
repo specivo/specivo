@@ -57,7 +57,7 @@ async def _get_project(project_key: str, user: User, db: AsyncSession) -> Projec
 
 async def _require_manage(project: Project, user: User, db: AsyncSession) -> None:
     """Raise 403 if *user* lacks manage_project on *project*, or its person does (an agent)."""
-    if not user.is_admin and not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
+    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
         raise PermissionDeniedError("manage_project permission required")
     await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
 
