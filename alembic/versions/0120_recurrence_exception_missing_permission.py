@@ -37,7 +37,7 @@ _CHECK = "ck_recurrence_exceptions_missing_permission"
 # The same as specivo.models.recurrence_exception.MISSING_PERMISSION_CHECK_SQL, copied so a later change of the
 # model leaves this as it ran.
 _SQL = (
-    "missing_permission IS NULL OR (reason = 'on_behalf_of_not_permitted'"
+    "missing_permission IS NULL OR (reason IS NOT NULL AND reason = 'on_behalf_of_not_permitted'"
     " AND missing_permission IN ('add_issues', 'set_issues_private'))"
 )
 _BACKFILL = """

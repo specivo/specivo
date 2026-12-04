@@ -44,9 +44,10 @@ REASON_CHECK_SQL = (
 )
 
 
-#: A missing permission goes only with the ``on_behalf_of_not_permitted`` reason.
+#: A missing permission goes only with the ``on_behalf_of_not_permitted`` reason (``IS NOT NULL``: a CHECK
+#: passes on NULL, so ``reason = ...`` alone would let a permission through without a reason).
 MISSING_PERMISSION_CHECK_SQL = (
-    "missing_permission IS NULL OR (reason = 'on_behalf_of_not_permitted'"
+    "missing_permission IS NULL OR (reason IS NOT NULL AND reason = 'on_behalf_of_not_permitted'"
     " AND missing_permission IN ('add_issues', 'set_issues_private'))"
 )
 
