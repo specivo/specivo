@@ -66,6 +66,7 @@ _READ_ONLY = (
     "specivo_issue_development",
     "specivo_search",
     "specivo_get_links",
+    "specivo_resolve_refs",
     "specivo_read_wiki",
     "specivo_read_wiki_section",
     "specivo_ai_usage_report",

@@ -27,7 +27,6 @@ from specivo.schemas.meeting import MeetingCreate, MeetingUpdate, ParticipantIn
 from specivo.services.meeting_service import MeetingService
 from specivo.services.meeting_visibility import (
     is_visible,
-    parse_meeting_ref,
     reader_ids,
     visible_ids,
 )
@@ -159,13 +158,6 @@ async def test_deleting_the_project_deletes_its_meetings(db_session: AsyncSessio
         )
         == 0
     )
-
-
-async def test_parse_meeting_ref() -> None:
-    assert parse_meeting_ref("meeting:ACME/12") == ("ACME", 12)
-    assert parse_meeting_ref(" Meeting:acme/3 ") == ("ACME", 3)
-    for ref in ("meeting:ACME/0", "meeting:ACME", "ACME-12", "wiki:ACME/x", "meeting:/1"):
-        assert parse_meeting_ref(ref) is None
 
 
 # ---------------------------------------------------------------------------

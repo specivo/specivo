@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.user import User
 from specivo.search import vectors
+from specivo.services.entity_link_types import WIKI_PAGE, parse_item_ref, wiki_ref
 
 Item = tuple[str, int]
 
@@ -250,7 +251,7 @@ async def evaluate(
         threshold = similarity_threshold(project.settings if project else None)
         refs: dict[Item, str] = {}
         for page_ref in case.expected:
-            full = page_ref if page_ref.lower().startswith("wiki:") else f"wiki:{issue.project_key}/{page_ref}"
+            full = page_ref if _is_wiki_ref(page_ref) else wiki_ref(issue.project_key, page_ref)
             try:
                 page = await resolve_root(session, user, full)
             except AppError, ValueError:
@@ -323,5 +324,15 @@ async def _refs(session: AsyncSession, items: list[Item], known: dict[Item, str]
                     .where(WikiPage.id == item[1])
                 )
             ).one_or_none()
-            out.append(f"wiki:{row.key}/{row.slug}" if row else f"wiki_page:{item[1]}")
+            out.append(wiki_ref(row.key, row.slug) if row else f"wiki_page:{item[1]}")
     return out
+
+
+def _is_wiki_ref(text: str) -> bool:
+    """Whether *text* is a wiki page ref (``wiki:ACME/slug``) rather than a slug of the issue's wiki.
+
+    A malformed ``wiki:`` text is refused rather than read as a slug.
+    """
+    if not text.strip().lower().startswith("wiki:"):
+        return False
+    return parse_item_ref(text).type == WIKI_PAGE

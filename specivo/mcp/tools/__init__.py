@@ -59,6 +59,7 @@ from specivo.mcp.tools.links import (
     _link_item,
     _link_lines,
     _link_suggestion,
+    _resolve_refs,
 )
 from specivo.mcp.tools.lookups import (
     _list_lookups,
@@ -192,6 +193,7 @@ __all__ = [
     "_link_item",
     "_link_lines",
     "_link_suggestion",
+    "_resolve_refs",
     "_add_comment",
     "_change_line",
     "_list_comments",

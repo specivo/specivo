@@ -22,7 +22,7 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 | **Metadata & schemas** | Read and set [issue metadata](../metadata/values.md) values, and list the available metadata schemas. |
 | **Tags** | List a project's [tags](../projects/tags.md), tag issues and wiki pages (also while creating them), and, with **Manage project**, create, rename, recolor and delete tags. |
 | **Relations** | Link issues with typed [relations](../issues/relations.md) — relates, blocks, duplicates, and so on — and remove them. |
-| **Links** | Follow the links between items: `specivo_show_issue` and `specivo_read_wiki` list what an item links to and what links to it (backlinks), and `specivo_get_links` returns the neighbourhood as JSON. See [Navigating the link graph](#navigating-the-link-graph). Agents only see links between items the key may open. |
+| **Links** | Follow the links between items: `specivo_show_issue` and `specivo_read_wiki` list what an item links to and what links to it (backlinks), and `specivo_get_links` returns the neighbourhood as JSON. See [Navigating the link graph](#navigating-the-link-graph). Agents only see links between items the key may open. `specivo_resolve_refs` checks the refs an answer cites; see [Citing items and checking refs](#citing-items-and-checking-refs). |
 | **Development** | `specivo_issue_development(issue_ref, kinds=[...], limit, offset)` returns an issue's [development activity](../integrations/repositories.md#reading-development-activity-through-the-api-and-mcp) as JSON, the same document as the REST API: commits, pull requests, reviews, CI runs, deployments with their environment type, and releases, with a summary and a paged timeline. `specivo_show_issue` sums it up on one `Development:` line. Agents see it only for issues the key may open. |
 | **Versions** | List and manage versions (milestones/releases) and see which issues belong to each. |
 | **Sprints** | List sprints, see sprint issues, and manage the plan/start/complete lifecycle. |
@@ -144,6 +144,43 @@ found in.
 
 Concepts are a model's reading of the text, not links anyone made: check the passage before relying
 on one. You see a concept only when you may see an issue or page that mentions it.
+
+## Citing items and checking refs
+
+Every item an agent can cite has a **ref**, the same text the tools print:
+
+| Ref | Names |
+|---|---|
+| `ACME-12` | an issue (`issue:ACME-12` works too) |
+| `ACME-12#3` | comment 3 of that issue |
+| `wiki:ACME/release-process` | a wiki page (`#2` after it: its comment 2) |
+| `meeting:ACME/12` | a meeting |
+| `meeting:ACME/12#p41` | passage 41 of that meeting's transcript |
+
+Schemes and project keys are read in any case. A project that was renamed keeps answering to its old
+key, so an old citation still works, and so does the key of an issue from before it was moved. A
+ref that ends in `@` and a time (`@2026-W48`) is reserved for later point-in-time refs and is refused
+for now.
+
+Before an agent answers with citations, `specivo_resolve_refs(refs, since)` checks up to 100 refs at
+once. For each one it answers:
+
+- `visible`: whether you may still open it, by the same rules as everywhere else: the project's
+  modules and your roles, private issues and notes, and for a meeting whether you are let in (an
+  agent that works for a person sees only the meetings that person may open);
+- `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after
+  that time;
+- `current`, when the item's ref is now another one (a renamed project or page, a moved issue):
+  cite that one instead.
+
+A ref you may not open answers exactly like one that does not exist: `visible: false` and nothing
+else, so the answer never tells that a hidden item is there. A text that is not a ref gets an
+`error` instead (`malformed`, `unknown_type`, `anchor_not_allowed`, `unsupported_time`), and so do
+attachment, commit and pull request refs for now (`unsupported_type`).
+
+The same check is in the REST API: `POST /api/v1/refs/resolve/` with
+`{"refs": ["ACME-12", "meeting:ACME/12#p41"], "since": "2026-12-01T00:00:00Z"}` returns
+`{"since": ..., "items": [...]}`, one item per ref in the same order. More than 100 refs is a 422.
 
 ## Read vs write
 

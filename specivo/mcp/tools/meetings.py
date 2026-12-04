@@ -48,6 +48,7 @@ from specivo.schemas.meeting import (
     ParticipantsReplace,
 )
 from specivo.services import meeting_participants
+from specivo.services.entity_link_types import meeting_ref
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_series_agenda import MeetingAgendaService
 from specivo.services.meeting_series_service import MeetingSeriesService
@@ -347,7 +348,7 @@ async def _create_meeting(
     data = validated(MeetingCreate, {**fields, "participants": entries})
     meeting = await _meetings.create(session, project, data, user)
     await session.refresh(meeting)
-    ref = f"meeting:{project.key}/{meeting.number}"
+    ref = meeting_ref(project.key, meeting.number)
     await _log_tool(
         session,
         user,

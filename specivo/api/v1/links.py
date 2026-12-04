@@ -20,6 +20,7 @@ from specivo.services.entity_link_service import (
     NodeKey,
     resolve_root,
 )
+from specivo.services.entity_link_types import wiki_ref
 from specivo.services.project_service import ProjectService
 
 router = APIRouter(tags=["links"])
@@ -123,7 +124,7 @@ async def get_wiki_page_links(
     db: AsyncSession = DB_SESSION,
 ) -> LinkGraphOut:
     """Links of a wiki page: what it links to and what links to it (backlinks), filtered for the caller."""
-    root = await resolve_root(db, current_user, f"wiki:{project_key}/{slug}")
+    root = await resolve_root(db, current_user, wiki_ref(project_key, slug))
     return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions)
 
 

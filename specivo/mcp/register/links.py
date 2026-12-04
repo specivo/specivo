@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
+from specivo.core.constants import RESOLVE_REFS_MAX
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
-from specivo.mcp.tools.links import _get_links, _link_suggestion
+from specivo.mcp.tools.links import _get_links, _link_suggestion, _resolve_refs
+from specivo.services.entity_link_refs import MAX_REF_CHARS
 
 
 @mcp.tool(
@@ -232,3 +234,57 @@ async def specivo_link_suggestion(
     """
     async with _get_session_and_user() as (session, user):
         return await _link_suggestion(session, user, op, ref, other_ref, link_type)
+
+
+@mcp.tool(
+    annotations=TOOL_ANNOTATIONS["specivo_resolve_refs"],
+    summary=(
+        "Check cited refs (ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41): visible, url, updated_at, "
+        "changed since. Hidden = missing."
+    ),
+    params={
+        "refs": f"Up to {RESOLVE_REFS_MAX} refs.",
+        "since": "ISO date/time for changed.",
+    },
+)
+async def specivo_resolve_refs(
+    refs: Annotated[
+        list[Annotated[str, StringConstraints(max_length=MAX_REF_CHARS)]],
+        Field(
+            description=(
+                f"Up to {RESOLVE_REFS_MAX} refs: issues (ACME-12), comments (ACME-12#3, wiki:ACME/slug#2), wiki pages "
+                "(wiki:ACME/<slug>), meetings (meeting:ACME/12) and their passages (meeting:ACME/12#p41). "
+                "A renamed project's old key works too."
+            ),
+            min_length=1,
+            max_length=RESOLVE_REFS_MAX,
+        ),
+    ],
+    since: Annotated[
+        str | None,
+        Field(
+            description=(
+                "An ISO date (2026-12-01, the start of the day) or date-time (2026-12-01T09:00:00Z; UTC when "
+                "no offset): each visible ref gets changed = updated after it."
+            )
+        ),
+    ] = None,
+) -> str:
+    """Check the refs you are about to cite: may you still open each one, and did it change since a time?
+
+    Returns JSON ``{"refs": [...], "since": ...}`` with one entry per ref, in
+    order: ``ref`` (as sent), ``visible``, and for a visible ref ``url``,
+    ``updated_at``, ``changed`` (with ``since``) and ``current`` when its ref
+    is now another one (a renamed project or page, a moved issue: cite that
+    one instead). A ref you may not open answers exactly like one that does not
+    exist: ``visible: false`` and nothing else. ``error`` marks a text that is
+    no ref this tool reads: ``malformed``, ``unknown_type``,
+    ``anchor_not_allowed``, ``unsupported_time`` (an ``@<time>`` ending,
+    reserved for later) or ``unsupported_type`` (attachment, commit, pr).
+
+    Refs are those the other tools print: ``ACME-12`` (``ACME-12#3`` is its
+    comment 3), ``wiki:ACME/<slug>`` (``#2`` a comment), ``meeting:ACME/12``
+    (``#p41`` its passage 41). Read-only; at most 100 refs per call.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await _resolve_refs(session, user, refs, since)

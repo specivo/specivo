@@ -152,6 +152,8 @@ ENTITY_LINKS_MAX_LIMIT = 200
 # Edges a link graph read returns at most (more are cut, and the read says it was truncated),
 # so a densely linked project cannot send the browser thousands of edges to lay out.
 ENTITY_LINKS_MAX_EDGES = 1000
+# Refs one ``resolve_refs`` call (REST, MCP specivo_resolve_refs) checks at most.
+RESOLVE_REFS_MAX = 100
 # Neighbours of the first hop expanded when depth=2.
 ENTITY_LINKS_MAX_EXPANDED = 50
 # Linked items listed inline by specivo_show_issue / specivo_read_wiki per direction.

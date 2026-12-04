@@ -23,6 +23,8 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.tag import MAX_TAG_NAMES, TAG_NAME_MAX, TagCreate, TagUpdate, normalize_tag_names
 from specivo.services import agent_write_guard
+from specivo.services.entity_link_refs import ItemRef, RefError
+from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, parse_item_ref
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 
@@ -171,29 +173,27 @@ async def _add_tags(
     return added
 
 
+def _plain_ref(target_ref: str) -> ItemRef | None:
+    """*target_ref* read by the ref grammar when it names an item with no anchor, else None."""
+    try:
+        parsed = parse_item_ref(target_ref)
+    except RefError:
+        return None
+    return parsed if parsed.anchor is None else None
+
+
 async def _resolve_tag_target(session: AsyncSession, user: User, target_ref: str, *, write: bool):
     """Resolve a tag target_ref to (kind, project, entity_id, display).
 
     Accepts an issue ref ('ACME-12' or 'issue:ACME-12') or a wiki ref
-    ('wiki:ACME/some-slug'). Raises ``PermissionDeniedError`` unless *user*
-    may read the target's tags, or change them when *write* is set.
+    ('wiki:ACME/some-slug'); any other text is looked up as an issue, as the
+    issue tools do. Raises ``PermissionDeniedError`` unless *user* may read
+    the target's tags, or change them when *write* is set.
     """
-    check = _tag_svc.require_write if write else _tag_svc.require_read
-    if target_ref.startswith("wiki:"):
-        ref = target_ref[len("wiki:") :]
-        if "/" not in ref:
-            raise ValueError("wiki target must be 'wiki:PROJECT_KEY/slug'")
-        pkey, slug = ref.split("/", 1)
-        project = await _get_project(session, user, pkey.upper())
-        await _project_svc.require_project_access(session, project, user)
-        # Before the page lookup, so a refusal does not reveal which slugs exist.
-        await check(session, user, "wiki", project)
-        page, _ = await _wiki_svc.get_page(session, project.id, slug)
-        if write:
-            await agent_write_guard.wiki_page_tags(session, user, project.id, [page.id])
-        return "wiki", project, page.id, f"wiki {project.key}/{page.slug}"
-
-    ref = target_ref[len("issue:") :] if target_ref.startswith("issue:") else target_ref
+    parsed = _plain_ref(target_ref)
+    if parsed is not None and parsed.type == WIKI_PAGE:
+        return await _resolve_wiki_target(session, user, parsed, write=write)
+    ref = parsed.text if parsed is not None and parsed.type == ISSUE else target_ref
     issue = await _issue_svc.get_by_display_key(session, ref, user=user)
     issue_project = await session.get(Project, issue.project_id)
     if issue_project is None:  # pragma: no cover - defensive
@@ -203,6 +203,18 @@ async def _resolve_tag_target(session: AsyncSession, user: User, target_ref: str
     else:
         await _tag_svc.require_read(session, user, "issue", issue_project)
     return "issue", issue_project, issue.id, issue.display_key
+
+
+async def _resolve_wiki_target(session: AsyncSession, user: User, parsed: ItemRef, *, write: bool):
+    check = _tag_svc.require_write if write else _tag_svc.require_read
+    project = await _get_project(session, user, parsed.project_key or "")
+    await _project_svc.require_project_access(session, project, user)
+    # Before the page lookup, so a refusal does not reveal which slugs exist.
+    await check(session, user, "wiki", project)
+    page, _ = await _wiki_svc.get_page(session, project.id, str(parsed.key))
+    if write:
+        await agent_write_guard.wiki_page_tags(session, user, project.id, [page.id])
+    return "wiki", project, page.id, f"wiki {project.key}/{page.slug}"
 
 
 async def _tag(

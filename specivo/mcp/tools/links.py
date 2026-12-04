@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -199,3 +200,42 @@ async def _link_suggestion(
         details["link_type"] = decision.link_type
     await _log_tool(session, user, event, "link_suggestion", details, project_id=decision.project_id)
     return decision.describe()
+
+
+def _since(text: str | None) -> datetime | None:
+    """An ISO date (the start of that day) or date-time; naive times are UTC. ``ValidationError`` otherwise."""
+    from specivo.core.exceptions import ValidationError
+
+    if text is None or not text.strip():
+        return None
+    try:
+        when = datetime.fromisoformat(text.strip())
+    except ValueError:
+        raise ValidationError(
+            "since is an ISO date or date-time, e.g. 2026-12-01 or 2026-12-01T09:00:00Z", field="since"
+        ) from None
+    return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+
+
+async def _resolve_refs(session: AsyncSession, user: User, refs: list[str], since: str | None = None) -> str:
+    """JSON: per ref, whether *user* may open it now, its page, when it changed and whether after *since*."""
+    import json
+
+    from specivo.services.ref_resolution import resolve_refs
+
+    when = _since(since)
+    answers = await resolve_refs(session, user, refs, when)
+    await _log_tool(session, user, AuditEvent.REFS_RESOLVED, "resolve_refs", {"count": len(refs)})
+    items = []
+    for answer in answers:
+        item: dict[str, Any] = {"ref": answer.ref, "visible": answer.visible}
+        for name in ("current", "url", "changed", "error"):
+            if getattr(answer, name) is not None:
+                item[name] = getattr(answer, name)
+        if answer.updated_at is not None:
+            item["updated_at"] = answer.updated_at.isoformat()
+        items.append(item)
+    out: dict[str, Any] = {"refs": items}
+    if when is not None:
+        out["since"] = when.isoformat()
+    return json.dumps(out, ensure_ascii=False, indent=1)

@@ -19,6 +19,7 @@ from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.services.entity_link_service import STORED_LINK_KINDS, EntityLinkService, LinkGraph, resolve_root
+from specivo.services.entity_link_types import wiki_ref
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
 
 if TYPE_CHECKING:
@@ -97,7 +98,7 @@ async def wiki_backlinks_partial(
     """The "Linked from" block of a wiki page: texts that link to the page."""
     from specivo.core.i18n import gettext as _
 
-    return await _render(request, db, f"wiki:{project_key}/{slug}", _("No wiki page, issue or comment links here yet."))
+    return await _render(request, db, wiki_ref(project_key, slug), _("No wiki page, issue or comment links here yet."))
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +202,7 @@ async def wiki_suggestions_partial(
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:
         return login_redirect(request)
-    return await _render_suggestions(request, db, cast("User", user_obj), f"wiki:{project_key}/{slug}")
+    return await _render_suggestions(request, db, cast("User", user_obj), wiki_ref(project_key, slug))
 
 
 @router.post("/link-suggestions/", response_class=HTMLResponse)
