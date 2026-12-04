@@ -19,12 +19,14 @@ from specivo.core.exceptions import NotFoundError, PermissionDeniedError, Valida
 from specivo.core.i18n import gettext as _
 from specivo.models.attachment import Attachment
 from specivo.models.journal import Journal
+from specivo.services import agent_write_guard
+from specivo.services.attachment_rights import require_can_change
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.journal_service import JournalService
 from specivo.services.permission_service import Permission, check_permission
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from fastapi import Request, UploadFile
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -84,6 +86,44 @@ class CommentService:
         return set()
 
     @staticmethod
+    async def can_resolve(session: AsyncSession, user: User, issue: Issue, *, own_ids: Collection[int] = ()) -> bool:
+        """Whether *user* may resolve or reopen a comment thread of *issue*.
+
+        An administrator, the issue's author or assignee, or a holder of
+        ``edit_issues``. *own_ids* are more users who count as *user* (an
+        agent, for the person it works for).
+        """
+        own = {user.id, *own_ids}
+        return (
+            user.is_admin
+            or issue.author_id in own
+            or issue.assigned_to_id in own
+            or await check_permission(user, issue.project_id, Permission.EDIT_ISSUES, session)
+        )
+
+    async def resolve_thread(
+        self, session: AsyncSession, issue: Issue, journal_id: int, user: User, summary: str
+    ) -> Journal:
+        """Resolve the thread of comment *journal_id* on *issue* as *user*, with *summary*.
+
+        403 unless :meth:`can_resolve`; 404 for a comment *user* may not read
+        (its notes are returned); an agent's person is held to the same rules.
+        """
+        await self._require_resolve(session, issue, journal_id, user)
+        return await self._journals.resolve_thread(session, journal_id, issue.id, user, summary)
+
+    async def unresolve_thread(self, session: AsyncSession, issue: Issue, journal_id: int, user: User) -> Journal:
+        """Reopen the thread of comment *journal_id* on *issue*; the rules of :meth:`resolve_thread`."""
+        await self._require_resolve(session, issue, journal_id, user)
+        return await self._journals.unresolve_thread(session, journal_id, issue.id, user)
+
+    async def _require_resolve(self, session: AsyncSession, issue: Issue, journal_id: int, user: User) -> None:
+        if not await self.can_resolve(session, user, issue):
+            raise PermissionDeniedError("Only the author, assignee, or a user with edit permission can resolve")
+        journal = await self._journals.get_readable(session, journal_id, issue.id, user)
+        await agent_write_guard.comment_resolve(session, user, issue, journal)
+
+    @staticmethod
     def can_add_files(user: User, journal: Journal) -> bool:
         """Whether files may be added to *journal* by *user*, who may edit it.
 
@@ -139,16 +179,19 @@ class CommentService:
     ) -> CommentSave:
         """Change comment *journal*: its text (when *notes* is not None), add *files*, remove files.
 
-        The caller checks :meth:`can_edit`. Removing a file someone else
-        attached takes the right to change it (``AttachmentService.can_change_attachment``),
-        ``PermissionDeniedError`` otherwise; an id that is not a file of this
-        comment is ``NotFoundError``. The file changes are recorded in the
-        issue's history in one new entry. The comment must keep text or a
-        file (``ValidationError``).
+        The caller checks :meth:`can_edit`; an agent's person is checked here
+        (``agent_write_guard.comment_edit``), before anything is written.
+        Removing a file someone else attached takes the right to change it
+        (``attachment_rights.require_can_change``), ``PermissionDeniedError``
+        otherwise; an id that is not a file of this comment is
+        ``NotFoundError``. The file changes are recorded in the issue's
+        history in one new entry. The comment must keep text or a file
+        (``ValidationError``).
         """
         if journal.issue_id != issue.id:
             raise NotFoundError(f"Journal {journal.id} not found on this issue")
         files = [f for f in files if f.filename]
+        await agent_write_guard.comment_edit(session, user, issue, journal, adds_files=bool(files))
         if files and not self.can_add_files(user, journal):
             raise ValidationError(_("Files cannot be added to a private note."), field="files")
 
@@ -165,8 +208,7 @@ class CommentService:
             attachment = by_id.get(attachment_id)
             if attachment is None:
                 raise NotFoundError(f"Attachment {attachment_id} not found on this comment")
-            if not await self._attachments.can_change_attachment(session, user, attachment):
-                raise PermissionDeniedError(_("You do not have permission to change this file."))
+            await require_can_change(session, user, attachment)
             to_remove.append(attachment)
 
         self._check_count(len(current) - len(to_remove) + len(files))

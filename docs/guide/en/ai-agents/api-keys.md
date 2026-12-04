@@ -112,8 +112,27 @@ agent's account and the person need the permission in the project and must be ab
 or page. A move needs it in both projects. To edit or delete a time entry, the person must be able to
 make that change too: the person's own entries and the ones the agent logged need *Log time*, anybody
 else's (another agent's included) need *Edit any time entry*. The person must also be able to open the
-entry (for an entry the agent logged: see its issue). Otherwise the request is refused with
-403 `on_behalf_of_not_permitted`, nothing is saved, and the
+entry (for an entry the agent logged: see its issue).
+
+The other changes around an issue follow the rule the agent itself is held to, checked for the
+person as well, and the person must always be able to see the issue:
+
+- editing a comment, or adding and removing its files: *Edit any comment*, or *Edit own comments*
+  on the person's own comment or one the agent wrote; a private comment must be one the person may
+  read;
+- resolving or reopening a thread: *Edit issues*, unless the person or the agent is the issue's
+  author or assignee;
+- adding a file to an issue: *Edit issues* or *Add comments*; changing or deleting a file: the same
+  for the person's own files and the agent's, and for anybody else's the right to manage the files
+  there (*Edit issues* on an issue, *Edit any comment* on a comment); a wiki page's files take
+  *Create and edit wiki pages*;
+- tagging an issue, and detaching or moving a linked commit or pull request: *Edit issues* (a move,
+  on both issues; a bulk tag change, on every issue in it);
+- reacting to a comment, and watching or unwatching an issue: only seeing the issue (and reading the
+  comment).
+
+Otherwise the request is refused with
+403 `on_behalf_of_not_permitted`, nothing is saved (a refused upload leaves no file), and the
 [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. The issues a
 recurring pattern generates later are checked for the person too: if they can no longer add issues
 in the project, the occurrence is skipped (see

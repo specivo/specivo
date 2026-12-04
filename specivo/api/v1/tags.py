@@ -252,7 +252,7 @@ async def set_issue_tags(
     db: AsyncSession = DB_SESSION,
 ) -> list[TagOut]:
     issue, project = await _resolve_issue(issue_ref, current_user, db)
-    await _tag_service.require_write(db, current_user, "issue", project)
+    await _tag_service.require_write(db, current_user, "issue", project, issue_ids=[issue.id])
     diff = await _tag_service.set_issue_tags(db, project, issue.id, data.names, current_user)
     for name in diff["added"]:
         await _log_tag(
@@ -291,7 +291,7 @@ async def add_issue_tag(
     db: AsyncSession = DB_SESSION,
 ) -> TagOut:
     issue, project = await _resolve_issue(issue_ref, current_user, db)
-    await _tag_service.require_write(db, current_user, "issue", project)
+    await _tag_service.require_write(db, current_user, "issue", project, issue_ids=[issue.id])
     tag, created = await _tag_service.add_to_issue(db, project, issue.id, data.name, current_user)
     if created:
         await _log_tag(
@@ -318,7 +318,7 @@ async def remove_issue_tag(
     db: AsyncSession = DB_SESSION,
 ) -> None:
     issue, project = await _resolve_issue(issue_ref, current_user, db)
-    await _tag_service.require_write(db, current_user, "issue", project)
+    await _tag_service.require_write(db, current_user, "issue", project, issue_ids=[issue.id])
     removed = await _tag_service.remove_from_issue(db, issue.id, tag_id)
     if removed:
         await _log_tag(
@@ -472,6 +472,8 @@ async def bulk_tag_issues(
             continue
         if issue.project_id == project.id:
             valid_ids.append(issue.id)
+    # An agent's person must edit and see each of them (the whole batch is refused otherwise).
+    await _tag_service.require_write(db, current_user, "issue", project, issue_ids=valid_ids)
 
     added = 0
     for name in data.add:

@@ -3,9 +3,13 @@
 An agent never exceeds the person it acts for (``acting_principal.require``).
 The services that write issues (create, update, move, delete), comments,
 wiki pages (create, edit, rename, move, protect, delete, restore), recurring
-patterns (create, update, delete, skip, override, split) and time entries (a new
+patterns (create, update, delete, skip, override, split), time entries (a new
 entry or timer, ``TimeEntryService.require_can_log``; an edit or a deletion,
-``TimeEntryService.update`` and ``delete``) call these helpers, so every entry point
+``TimeEntryService.update`` and ``delete``) and the writes around an issue
+(comment edits and thread resolution, ``CommentService``; reactions,
+``ReactionService``; watching, ``WatcherService``; files,
+``attachment_rights``; tags, ``TagService.require_write``; development
+links, ``repository_activity.detach_item``) call these helpers, so every entry point
 gets the check: REST, MCP, bulk edit, the web pages and the tools built on
 the services (a passage's ``create_issue``, the scheduling cascade). Recurring
 generation runs a pattern by an agent under the agent's principal
@@ -30,11 +34,17 @@ the request is rolled back with the refusal).
 The workflow binds the person too (:func:`issue_workflow`): a status change
 or a field write the person's roles forbid is refused the same way, after
 the actor's own workflow check, without the person's allowed statuses.
+
+A write whose actor rule is more than one permission (edit a comment:
+``edit_notes``, or ``edit_own_notes`` on one's own) runs that same rule for
+the person (:func:`require_person_rule`). What the agent wrote counts as the
+person's own there (``own_ids``), as for time entries: an agent's comment or
+file is its person's to edit while the person may edit their own.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING
 
 from specivo.core.exceptions import AppError, NotFoundError
@@ -44,7 +54,9 @@ from specivo.services.permission_service import Permission
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.models.attachment import Attachment
     from specivo.models.issue import Issue
+    from specivo.models.journal import Journal
     from specivo.models.time_entry import TimeEntry
     from specivo.models.user import User
     from specivo.models.wiki import WikiPage
@@ -52,6 +64,9 @@ if TYPE_CHECKING:
 
 #: The codes of a workflow refusal (``WorkflowService``): for the person they become ``on_behalf_of_not_permitted``.
 _WORKFLOW_CODES = frozenset({"workflow_transition_denied", "workflow_field_required", "workflow_field_readonly"})
+
+#: A rule a write holds its actor to, asked for the person an agent works for (see :func:`require_person_rule`).
+PersonRule = Callable[["User"], Awaitable[bool]]
 
 
 async def require_in_project(
@@ -73,6 +88,49 @@ async def require_in_project(
     items: list[acting_principal.Item] = [("issue", i) for i in issue_ids if i is not None]
     items += [("wiki_page", p) for p in wiki_page_ids if p is not None]
     await acting_principal.require(session, actor, permission, project_id, items, check_actor=False)
+
+
+async def require_person_rule(
+    session: AsyncSession,
+    actor: User,
+    permission: Permission,
+    project_id: int,
+    rule: PersonRule,
+    *,
+    issue_ids: Iterable[int | None] = (),
+) -> None:
+    """Refuse *actor*'s write when its person fails *rule*, or cannot see an issue of *issue_ids*.
+
+    For writes whose actor rule is more than one permission: *rule* is that
+    rule, asked for the person. *permission* names the write in the audit
+    row. The person must be active (else ``on_behalf_of_inactive``); seeing
+    an issue takes ``view_issues`` and the issue visibility. No query unless
+    *actor* acts for somebody else.
+    """
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
+    from specivo.models.user import User as UserModel
+
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    code = None
+    if person is None or person.status != "active" or person.is_system_principal:
+        code = acting_principal.CODE_INACTIVE
+    elif not await _sees_issues(session, person, project_id, issue_ids) or not await rule(person):
+        code = acting_principal.CODE_NOT_PERMITTED
+    if code is not None:
+        await acting_principal.refuse(session, actor, principal, permission, project_id, code)
+
+
+async def _sees_issues(session: AsyncSession, person: User, project_id: int, issue_ids: Iterable[int | None]) -> bool:
+    from specivo.services.permission_service import check_permission
+
+    items: list[acting_principal.Item] = [("issue", i) for i in issue_ids if i is not None]
+    if not items:
+        return True
+    return await check_permission(
+        person, project_id, Permission.VIEW_ISSUES, session
+    ) and await acting_principal.sees_all(session, person, items)
 
 
 async def issue_create(session: AsyncSession, author: User, project_id: int, parent_id: int | None) -> None:
@@ -100,19 +158,11 @@ async def issue_workflow(
     the other refusals, and never carries the person's allowed statuses.
     No query unless *actor* acts for somebody else.
     """
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or not principal.acts_for_someone_else:
-        return
-    from specivo.models.user import User as UserModel
 
-    person = await session.get(UserModel, principal.on_behalf_of_id)
-    code = None
-    if person is None or person.status != "active" or person.is_system_principal:
-        code = acting_principal.CODE_INACTIVE
-    elif not await workflow_allows(session, person, issue, data, target_status_id):
-        code = acting_principal.CODE_NOT_PERMITTED
-    if code is not None:
-        await acting_principal.refuse(session, actor, principal, Permission.EDIT_ISSUES, issue.project_id, code)
+    async def allows(person: User) -> bool:
+        return await workflow_allows(session, person, issue, data, target_status_id)
+
+    await require_person_rule(session, actor, Permission.EDIT_ISSUES, issue.project_id, allows)
 
 
 async def workflow_allows(
@@ -147,6 +197,178 @@ async def issue_delete(session: AsyncSession, actor: User, issue: Issue) -> None
 async def comment_add(session: AsyncSession, user: User, issue: Issue) -> None:
     """A new comment on *issue*."""
     await require_in_project(session, user, Permission.ADD_ISSUE_NOTES, issue.project_id, issue_ids=[issue.id])
+
+
+async def comment_edit(
+    session: AsyncSession, actor: User, issue: Issue, journal: Journal, *, adds_files: bool = False
+) -> None:
+    """An edit of comment *journal* on *issue* (its text, its files): ``CommentService.can_edit``, for the person.
+
+    ``edit_notes``, or ``edit_own_notes`` on the person's or the agent's own
+    comment; the person must see the issue and be able to read the comment.
+    Files added (*adds_files*) to a private note take an administrator
+    person, as for the actor (``CommentService.can_add_files``).
+    """
+
+    async def may_edit(person: User) -> bool:
+        from specivo.services.attachment_service import AttachmentService
+        from specivo.services.comment_service import CommentService
+
+        if adds_files and not CommentService.can_add_files(person, journal):
+            return False
+        files = AttachmentService()
+        return await _reads_comment(session, actor, person, journal) and await files.can_attach_to_container(
+            session, person, "Journal", journal.id, own_ids=(actor.id,)
+        )
+
+    await require_person_rule(session, actor, Permission.EDIT_NOTES, issue.project_id, may_edit, issue_ids=[issue.id])
+
+
+async def comment_resolve(session: AsyncSession, actor: User, issue: Issue, journal: Journal) -> None:
+    """A resolve or unresolve of the thread of *journal* on *issue*: ``CommentService.can_resolve``, for the person.
+
+    The person (or the agent) is the issue's author or assignee, or the
+    person holds ``edit_issues``; the person must see the issue and be able
+    to read the comment.
+    """
+
+    async def may_resolve(person: User) -> bool:
+        from specivo.services.comment_service import CommentService
+
+        return await _reads_comment(session, actor, person, journal) and await CommentService.can_resolve(
+            session, person, issue, own_ids=(actor.id,)
+        )
+
+    await require_person_rule(
+        session, actor, Permission.EDIT_ISSUES, issue.project_id, may_resolve, issue_ids=[issue.id]
+    )
+
+
+async def reaction(session: AsyncSession, actor_id: int, journal_id: int) -> None:
+    """A reaction added, removed or toggled by *actor_id* on comment *journal_id*.
+
+    The actor's rule: it sees the issue and may read the comment. The same
+    for the person.
+    """
+    principal = acting_principal.principal_for(actor_id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
+    from specivo.models.journal import Journal as JournalModel
+    from specivo.models.user import User as UserModel
+
+    actor = await session.get(UserModel, actor_id)
+    journal = await session.get(JournalModel, journal_id)
+    if actor is None or journal is None or journal.issue_id is None:
+        raise NotFoundError(f"Journal {journal_id} not found")
+
+    async def reads(person: User) -> bool:
+        return await _reads_comment(session, actor, person, journal)
+
+    await require_person_rule(
+        session, actor, Permission.VIEW_ISSUES, journal.project_id, reads, issue_ids=[journal.issue_id]
+    )
+
+
+async def _reads_comment(session: AsyncSession, actor: User, person: User, journal: Journal) -> bool:
+    """Whether *person* may read *journal* (``JournalService.get_readable``); the agent's own comment counts as theirs.
+
+    A private note takes ``view_private_notes`` unless it is the person's own;
+    one the agent wrote counts as the person's too (the issue itself is
+    checked by the caller).
+    """
+    if journal.issue_id is None:
+        return False
+    if journal.user_id == actor.id:
+        return True
+    from specivo.services.journal_service import JournalService
+
+    try:
+        await JournalService().get_readable(session, journal.id, journal.issue_id, person)
+    except NotFoundError:
+        return False
+    return True
+
+
+async def issue_watch(session: AsyncSession, actor: User, issue: Issue) -> None:
+    """*actor* starts or stops watching *issue*: the person must see it.
+
+    Only the caller subscribes itself (the REST route takes no other user),
+    so the watched user is the agent, which the actor rule does not check
+    either; an endpoint that adds somebody else would have to check that the
+    person may list them (``visible_users_clause``).
+    """
+    await require_in_project(session, actor, Permission.VIEW_ISSUES, issue.project_id, issue_ids=[issue.id])
+
+
+#: The permission an audit row names for a file write, by the container's type.
+_FILE_PERMISSIONS = {
+    "Issue": Permission.EDIT_ISSUES,
+    "Journal": Permission.EDIT_NOTES,
+    "WikiPage": Permission.MANAGE_WIKI,
+}
+
+
+async def attachment_add(session: AsyncSession, actor: User, container_type: str, container_id: int) -> None:
+    """A new file on a container: the person may open it and add files to it.
+
+    ``AttachmentService.can_view_container`` and ``can_attach_to_container``,
+    for the person, with the agent's issues and comments counted as theirs.
+    """
+
+    async def may_attach(person: User) -> bool:
+        from specivo.services.attachment_service import AttachmentService
+
+        files = AttachmentService()
+        return await files.can_view_container(
+            session, person, container_type, container_id
+        ) and await files.can_attach_to_container(session, person, container_type, container_id, own_ids=(actor.id,))
+
+    await _file_write(session, actor, container_type, container_id, may_attach)
+
+
+async def attachment_change(session: AsyncSession, actor: User, attachment: Attachment) -> None:
+    """A deletion of *attachment*, or a change of its description: the person may open and change it.
+
+    ``AttachmentService.can_change_attachment`` for the person: their own
+    file and the agent's need the right to add files to the container,
+    anybody else's the right to manage them.
+    """
+
+    async def may_change(person: User) -> bool:
+        from specivo.services.attachment_service import AttachmentService
+
+        files = AttachmentService()
+        return await files.can_view_container(
+            session, person, attachment.container_type, attachment.container_id
+        ) and await files.can_change_attachment(session, person, attachment, own_ids=(actor.id,))
+
+    await _file_write(session, actor, attachment.container_type, attachment.container_id, may_change)
+
+
+async def _file_write(
+    session: AsyncSession, actor: User, container_type: str, container_id: int, rule: PersonRule
+) -> None:
+    if not _acts_for_someone_else(actor):
+        return
+    from specivo.services.embedding_service import resolve_attachment_project_id
+
+    project_id = await resolve_attachment_project_id(session, container_type, container_id)
+    if project_id is None:
+        raise NotFoundError(f"{container_type} {container_id} not found")
+    permission = _FILE_PERMISSIONS.get(container_type, Permission.EDIT_ISSUES)
+    await require_person_rule(session, actor, permission, project_id, rule)
+
+
+async def issue_tags(session: AsyncSession, actor: User, project_id: int, issue_ids: Iterable[int]) -> None:
+    """A change of the tags of *issue_ids* in *project_id*: the person edits them (``edit_issues``) and sees each."""
+    await require_in_project(session, actor, Permission.EDIT_ISSUES, project_id, issue_ids=issue_ids)
+
+
+async def development_link_detach(session: AsyncSession, actor: User, issue: Issue, target: Issue | None) -> None:
+    """A commit or pull request detached from *issue*, and moved to *target* when given: the person edits both."""
+    await require_in_project(session, actor, Permission.EDIT_ISSUES, issue.project_id, issue_ids=[issue.id])
+    if target is not None:
+        await require_in_project(session, actor, Permission.EDIT_ISSUES, target.project_id, issue_ids=[target.id])
 
 
 async def recurring_pattern_write(session: AsyncSession, actor: User, project_id: int) -> None:

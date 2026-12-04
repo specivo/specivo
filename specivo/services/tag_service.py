@@ -9,6 +9,7 @@ recolor, delete) is gated at the API/MCP layer.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from sqlalchemy import and_, func, literal, select
@@ -21,6 +22,7 @@ from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.wiki import WikiPage
 from specivo.schemas.tag import TagCreate, TagUpdate
+from specivo.services import agent_write_guard
 from specivo.services.permission_service import (
     ModuleAccess,
     Permission,
@@ -51,17 +53,29 @@ class TagService:
         if kind == "wiki":
             await self._require_wiki(session, user, project, Permission.VIEW_WIKI, "view wiki pages")
 
-    async def require_write(self, session: AsyncSession, user: User, kind: TagTarget, project: Project) -> None:
+    async def require_write(
+        self,
+        session: AsyncSession,
+        user: User,
+        kind: TagTarget,
+        project: Project,
+        *,
+        issue_ids: Sequence[int] = (),
+    ) -> None:
         """Raise unless *user* may change the tags of a *kind* target in *project*.
 
         Tagging is editing: issues need ``edit_issues``, wiki pages the wiki
         module and ``manage_wiki``. Whoever may tag may also create a new tag
-        name on the fly, as the tag field and the MCP ``add`` op do.
+        name on the fly, as the tag field and the MCP ``add`` op do. For
+        issues, *issue_ids* are the issues tagged: an agent's person must hold
+        ``edit_issues`` and see each (``agent_write_guard.issue_tags``).
         """
         if kind == "wiki":
             await self._require_wiki(session, user, project, Permission.MANAGE_WIKI, "edit wiki pages")
-        elif not await check_permission(user, project.id, Permission.EDIT_ISSUES, session):
+            return
+        if not await check_permission(user, project.id, Permission.EDIT_ISSUES, session):
             raise PermissionDeniedError("You do not have permission to edit issues in this project")
+        await agent_write_guard.issue_tags(session, user, project.id, issue_ids)
 
     async def _require_wiki(
         self, session: AsyncSession, user: User, project: Project, permission: Permission, action: str

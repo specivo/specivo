@@ -224,3 +224,21 @@ async def refusals(db: AsyncSession, actor: User) -> list[SecurityAuditLog]:
         SecurityAuditLog.user_id == actor.id, SecurityAuditLog.event_type == "on_behalf_of_refused"
     )
     return list(await db.scalars(stmt))
+
+
+async def grant(db: AsyncSession, w: World, who: str, project: str, permissions: list[str]) -> None:
+    """Give *who* one more role in *project* holding *permissions* (a test's own addition to the world)."""
+    name = f"{w.projects[project].key} {who} + {' '.join(sorted(permissions))}"
+    role = Role(name=name, permissions=permissions, builtin=0, issues_visibility="default")
+    db.add(role)
+    await db.flush()
+    member = await db.scalar(
+        select(Member).where(Member.user_id == w.user(who).id, Member.project_id == w.projects[project].id)
+    )
+    if member is None:
+        member = Member(user_id=w.user(who).id, project_id=w.projects[project].id)
+        db.add(member)
+        await db.flush()
+    db.add(MemberRole(member_id=member.id, role_id=role.id))
+    await db.commit()
+    clear_role_cache(db)

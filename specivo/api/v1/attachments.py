@@ -8,12 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.file_responses import FILE_HEADERS, HardenedFileResponse
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
-from specivo.core.i18n import gettext as _
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.attachment import AttachmentOut, AttachmentUpdateSchema
 from specivo.schemas.common import IdName
+from specivo.services.attachment_rights import require_can_attach, require_can_change
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_media_types import served_as
 
@@ -21,16 +21,6 @@ router = APIRouter(tags=["attachments"])
 _service = AttachmentService()
 
 _ALLOWED_CONTAINER_TYPES: frozenset[str] = frozenset({"Issue", "WikiPage", "Journal"})
-
-
-async def _check_container_access(db: AsyncSession, user: User, container_type: str, container_id: int) -> None:
-    """Verify that the user may open attachments of the container entity. Raises 404 otherwise.
-
-    A hidden container answers exactly like a missing one, so private issues
-    and wikis the user cannot read are not disclosed.
-    """
-    if not await _service.can_view_container(db, user, container_type, container_id):
-        raise NotFoundError(f"{container_type} {container_id} not found")
 
 
 def _attachment_out(attachment, author_name: str | None = None) -> AttachmentOut:
@@ -75,7 +65,10 @@ async def upload_attachment(
     The container must be one you may open (404 otherwise) and change
     (403 otherwise): ``edit_issues`` or ``add_issue_notes`` on an issue, or
     ``add_issues`` on one you created; ``manage_wiki`` on a wiki page;
-    ``edit_notes``, or ``edit_own_notes`` on your own comment.
+    ``edit_notes``, or ``edit_own_notes`` on your own comment. An agent
+    working for a person is held to the same rule for that person (403
+    ``on_behalf_of_not_permitted``; its own issues and comments count as the
+    person's), and a refused upload stores nothing.
 
     A file attached to an issue is recorded in the issue's history. Pass
     ``journal_id`` to record it with your own edit or comment it came with
@@ -91,9 +84,7 @@ async def upload_attachment(
             status_code=422,
         )
 
-    await _check_container_access(db, current_user, container_type, container_id)
-    if not await _service.can_attach_to_container(db, current_user, container_type, container_id):
-        raise PermissionDeniedError(_("You do not have permission to add files here."))
+    await require_can_attach(db, current_user, container_type, container_id)
 
     try:
         uploaded = await _service.upload(
@@ -198,12 +189,12 @@ async def delete_attachment(
     The file must be one you may open (404 otherwise) and change (403
     otherwise): your own file while you may still add files to its container,
     or anyone's with ``edit_issues`` on an issue, ``manage_wiki`` on a wiki
-    page, or ``edit_notes`` on a comment. Removing a file from an issue is
-    recorded in the issue's history.
+    page, or ``edit_notes`` on a comment. An agent working for a person is
+    held to the same rule for that person (403 ``on_behalf_of_not_permitted``).
+    Removing a file from an issue is recorded in the issue's history.
     """
     attachment = await _service.get_visible(db, attachment_id, current_user)
-    if not await _service.can_change_attachment(db, current_user, attachment):
-        raise PermissionDeniedError(_("You do not have permission to change this file."))
+    await require_can_change(db, current_user, attachment)
 
     await _service.delete(db, attachment, user=current_user, request=request)
 
@@ -225,8 +216,7 @@ async def update_attachment(
     Pydantic model and stored as JSONB.
     """
     attachment = await _service.get_visible(db, attachment_id, current_user)
-    if not await _service.can_change_attachment(db, current_user, attachment):
-        raise PermissionDeniedError(_("You do not have permission to change this file."))
+    await require_can_change(db, current_user, attachment)
 
     # Capture author name before flush expires the eagerly-loaded relationship
     author_name = attachment.author.display_name

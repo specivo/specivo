@@ -378,14 +378,15 @@ async def _refusal_code(
     if person is None or person.status != "active" or person.is_system_principal:
         return CODE_INACTIVE
     for user in (person,) if actor is None else (actor, person):
-        if not await check_permission(user, project_id, permission, session) or not await _sees_all(
+        if not await check_permission(user, project_id, permission, session) or not await sees_all(
             session, user, items
         ):
             return CODE_NOT_PERMITTED
     return None
 
 
-async def _sees_all(session: AsyncSession, user: User, items: list[Item]) -> bool:
+async def sees_all(session: AsyncSession, user: User, items: list[Item]) -> bool:
+    """Whether *user* may see every item of *items* (issue and wiki page visibility)."""
     from specivo.services.entity_link_service import _Reader
 
     reader = _Reader(session, user)

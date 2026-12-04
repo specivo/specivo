@@ -27,7 +27,7 @@ from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable
+    from collections.abc import Awaitable, Callable, Collection, Iterable
 
     from specivo.models.issue import Issue
 
@@ -816,6 +816,8 @@ class AttachmentService:
         user: User,
         container_type: str,
         container_id: int,
+        *,
+        own_ids: Collection[int] = (),
     ) -> bool:
         """Return whether *user* may add files to a container they can already open.
 
@@ -835,8 +837,11 @@ class AttachmentService:
         Callers check :meth:`can_view_container` first and answer 404 when it
         fails, so a hidden container is not disclosed. Admins pass (within an
         API key's project limit); the anonymous user never does, since none of
-        these permissions is under its ceiling.
+        these permissions is under its ceiling. *own_ids* are more users whose
+        issues and comments count as *user*'s own (an agent's, for the person
+        it works for: ``agent_write_guard``).
         """
+        own = {user.id, *own_ids}
         from specivo.models.issue import Issue
         from specivo.models.journal import Journal
         from specivo.services.permission_service import Permission, check_permission
@@ -863,7 +868,7 @@ class AttachmentService:
                 return False
             if await holds(journal.project_id, Permission.EDIT_NOTES):
                 return True
-            return journal.user_id == user.id and await holds(journal.project_id, Permission.EDIT_OWN_NOTES)
+            return journal.user_id in own and await holds(journal.project_id, Permission.EDIT_OWN_NOTES)
 
         if container_type == "Issue":
             issue = (
@@ -874,11 +879,13 @@ class AttachmentService:
             for permission in (Permission.EDIT_ISSUES, Permission.ADD_ISSUE_NOTES):
                 if await holds(issue.project_id, permission):
                     return True
-            return issue.author_id == user.id and await holds(issue.project_id, Permission.ADD_ISSUES)
+            return issue.author_id in own and await holds(issue.project_id, Permission.ADD_ISSUES)
 
         return False
 
-    async def can_change_attachment(self, session: AsyncSession, user: User, attachment: Attachment) -> bool:
+    async def can_change_attachment(
+        self, session: AsyncSession, user: User, attachment: Attachment, *, own_ids: Collection[int] = ()
+    ) -> bool:
         """Return whether *user* may delete *attachment* or edit its description and metadata.
 
         The upload rules (:meth:`can_attach_to_container`) apply: the file's
@@ -893,12 +900,14 @@ class AttachmentService:
         meeting and keeps its transcript: refused here for everyone.
 
         Callers check :meth:`get_visible` first, which answers 404 for a file
-        *user* may not open.
+        *user* may not open. *own_ids*: see :meth:`can_attach_to_container`.
         """
         if user.is_anonymous or attachment.container_type == MEETING_CONTAINER:
             return False
-        if attachment.author_id == user.id:
-            return await self.can_attach_to_container(session, user, attachment.container_type, attachment.container_id)
+        if attachment.author_id in {user.id, *own_ids}:
+            return await self.can_attach_to_container(
+                session, user, attachment.container_type, attachment.container_id, own_ids=own_ids
+            )
 
         from specivo.services.permission_service import Permission, check_permission
 
