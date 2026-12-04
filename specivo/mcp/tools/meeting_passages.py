@@ -276,9 +276,9 @@ async def _blocked_by_hidden(session: AsyncSession, user: User, target: _Target)
     found = await conversations.passage_by_number(
         session, target.meeting.conversation_id, conversations.KIND_MEETING, target.number
     )
-    return found is not None and await passage_link_guards.links_hidden_from(
-        session, user, target.meeting.conversation_id, found.id
-    )
+    if found is None:
+        return False
+    return (await passage_link_guards.blockers_for(session, user, target.meeting.conversation_id, found.id)).hidden
 
 
 async def _blocking_links(session: AsyncSession, user: User, target: _Target) -> str:
@@ -321,7 +321,8 @@ async def _edit_passage(
         named = f" Linked to: {blocking}." if blocking else ""
         if await _blocked_by_hidden(session, user, target):
             # Never which, nor how many: only that someone who sees them must remove those links.
-            named += " Also linked to items you may not see: someone who can see them must remove those links."
+            also = "Also linked" if blocking else "Linked"
+            named += f" {also} to items you may not see: someone who can see them must remove those links."
         raise AppError(
             code=conversations.PASSAGE_HAS_LINKS,
             message=(

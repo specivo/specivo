@@ -83,6 +83,19 @@ async def _state(db: AsyncSession, conversation_id: int) -> tuple[list[str], int
     return texts, int(count or 0)
 
 
+async def _trashed_page(db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int) -> int:
+    """A wiki page the manager links passage *passage* to, then moves to the trash: a dead target."""
+    from specivo.services.wiki_service import WikiService
+
+    page, _content = await WikiService().create_page(db, w.project.id, "Old notes", "Notes", w.user("manager"))
+    await db.commit()
+    made = await link(client, w, "manager", number, passage, f"wiki:{w.project.key}/{page.slug}")
+    assert made.status_code == 201, made.text
+    await WikiService().delete_page(db, page.id, w.user("manager"))
+    await db.commit()
+    return int(made.json()["id"])
+
+
 def _private_not_named(w: World, text: str) -> None:
     assert _key(w, PRIVATE) not in text and f"{PRIVATE} subject" not in text, text
 
@@ -149,7 +162,8 @@ async def test_a_forced_replace_is_refused_when_a_link_it_would_remove_is_not_th
     before = await _state(db_session, conversation_id)
 
     resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who=who, force="true")
-    assert resp.status_code == 403, resp.text
+    # One code whoever is refused: the actor, or an agent's person (audited as an on-behalf-of refusal).
+    assert resp.status_code == 403 and code(resp) == "transcript_links_not_removable", resp.text
     _private_not_named(world, resp.text)
     assert await _state(db_session, conversation_id) == before
 
@@ -161,6 +175,19 @@ async def test_a_forced_replace_goes_ahead_when_the_importer_could_remove_every_
     conversation_id = await _conversation_id(db_session, world, number)
     assert (await link(client, world, "manager", number, 1, _key(world, "Open"))).status_code == 201
     resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="author", force="true")
+    assert resp.status_code == 201, resp.text
+    assert await _state(db_session, conversation_id) == (["Replaced."], 0)
+
+
+async def test_a_link_to_a_page_in_the_trash_blocks_no_forced_replace(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """Nobody can see or remove a link to a trashed page; it must not block the replace for everyone."""
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    await _trashed_page(db_session, world, client, number, 1)
+    # meeting_only may not even change pages: the dead target is left out of the check.
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="meeting_only", force="true")
     assert resp.status_code == 201, resp.text
     assert await _state(db_session, conversation_id) == (["Replaced."], 0)
 
@@ -238,16 +265,18 @@ async def test_a_links_404_runs_the_same_statements_for_another_meeting_a_hidden
 ) -> None:
     first, second = await _meeting(client, world), await _meeting(client, world)
     hidden = (await link(client, world, "manager", second, 1, _key(world, PRIVATE))).json()["id"]
+    hidden_page = await _trashed_page(db_session, world, client, second, 2)
     elsewhere = (await link(client, world, "author", first, 1, _key(world, "Open"))).json()["id"]
-    missing = max(hidden, elsewhere) + 1000
+    missing = max(hidden, hidden_page, elsewhere) + 1000
 
     shapes = []
-    for link_id in (hidden, elsewhere, missing):
+    for link_id in (hidden, hidden_page, elsewhere, missing):
         with recorded_statements(db_session) as statements:
             resp = await call(client, world, "author", "DELETE", f"{world.base}{second}/passage-links/{link_id}/")
         assert resp.status_code == 404, resp.text
         shapes.append(statements)
-    assert len(shapes[0]) == len(shapes[1]) == len(shapes[2]), [len(s) for s in shapes]
-    assert shapes[0] == shapes[1] == shapes[2]
-    # Nothing was removed.
+    assert [len(s) for s in shapes] == [len(shapes[0])] * 4
+    assert all(shape == shapes[0] for shape in shapes)
+    # Nothing was removed (the trashed page's link is hidden from everyone, so count it in the table).
     assert len(await links(client, world, "manager", second)) == 1
+    assert (await _state(db_session, await _conversation_id(db_session, world, second)))[1] == 2
