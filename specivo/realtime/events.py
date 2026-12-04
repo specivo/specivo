@@ -60,16 +60,31 @@ def _ids(values: Iterable[int | None] | None) -> tuple[int, ...] | None:
     return tuple(sorted({int(v) for v in values if v is not None}))
 
 
+def _authorship(value: Iterable[int | None] | None) -> tuple[int, int | None] | None:
+    """``(author id, on_behalf_of_id)`` from a pair; None for no author."""
+    if value is None:
+        return None
+    author_id, on_behalf_of_id = value
+    if author_id is None:
+        return None
+    return int(author_id), None if on_behalf_of_id is None else int(on_behalf_of_id)
+
+
 @dataclass(frozen=True, slots=True)
 class Audience:
     """Who may receive an issue event: the issue's visibility before and after the change.
 
     * ``project_id``: must equal the grant's project.
-    * ``is_private`` / ``user_ids``: privacy and the author, the assignee and
-      the person an agent created the issue for, after the change.
-    * ``was_private`` / ``was_user_ids``: the same before the change; None
-      when there is no "before" (a created issue), and then only the state
-      after counts.
+    * ``is_private`` / ``user_ids`` / ``authored_by``: privacy, the people
+      whose own the issue is whoever reads (the assignee and the person an
+      agent created it for), and ``(author id, on_behalf_of_id)``, after the
+      change. The author's own depends on the reader (an agent's authorship
+      counts only for the person it works for now:
+      ``specivo.services.issue_ownership``), so the hub decides it with the
+      grant.
+    * ``was_private`` / ``was_user_ids`` / ``was_authored_by``: the same
+      before the change; None when there is no "before" (a created issue),
+      and then only the state after counts.
     * ``private_note`` / ``note_author_id``: set for a comment that is a
       private note; it additionally needs ``private_notes`` in the grant or
       to be the note's author.
@@ -85,10 +100,14 @@ class Audience:
     was_user_ids: tuple[int, ...] | None = None
     private_note: bool = False
     note_author_id: int | None = None
+    authored_by: tuple[int, int | None] | None = None
+    was_authored_by: tuple[int, int | None] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "user_ids", _ids(self.user_ids) or ())
         object.__setattr__(self, "was_user_ids", _ids(self.was_user_ids))
+        object.__setattr__(self, "authored_by", _authorship(self.authored_by))
+        object.__setattr__(self, "was_authored_by", _authorship(self.was_authored_by))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -99,6 +118,8 @@ class Audience:
             "was_user_ids": None if self.was_user_ids is None else list(self.was_user_ids),
             "private_note": self.private_note,
             "note_author_id": self.note_author_id,
+            "authored_by": None if self.authored_by is None else list(self.authored_by),
+            "was_authored_by": None if self.was_authored_by is None else list(self.was_authored_by),
         }
 
     @classmethod
@@ -112,6 +133,8 @@ class Audience:
                 was_user_ids=None if data.get("was_user_ids") is None else tuple(int(v) for v in data["was_user_ids"]),
                 private_note=bool(data.get("private_note", False)),
                 note_author_id=None if data.get("note_author_id") is None else int(data["note_author_id"]),
+                authored_by=data.get("authored_by"),
+                was_authored_by=data.get("was_authored_by"),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise EnvelopeError(f"invalid audience: {exc}") from exc

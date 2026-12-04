@@ -22,8 +22,10 @@ applied to an event's :class:`~specivo.realtime.events.Audience`:
 * the audience's project must be the grant's project;
 * admin: always;
 * ``all`` (which covers the role setting ``default``): the issue is not
-  private, or the user is its author or assignee or the person an agent
-  created it for (the audience's ``user_ids``);
+  private, or it is the user's own (``specivo.services.issue_ownership``):
+  its assignee or the person an agent created it for (the audience's
+  ``user_ids``), or its author (``authored_by``), an agent's authorship only
+  for the person it works for now (the grant's ``is_agent`` / ``works_for_id``);
 * ``own``: only those people;
 * a private note additionally needs ``private_notes`` or authorship of the note.
 
@@ -103,6 +105,8 @@ class Grant:
     design: ``project_id`` (of the topic, or of the issue), ``is_admin``,
     ``visibility`` (``all`` or ``own``), ``private_notes``
     (``JournalService.can_view_private_notes``) and ``resolved_at``.
+    ``is_agent`` / ``works_for_id`` describe the user for the authorship part
+    of the own-issue rule, as of the resolution.
     """
 
     topic: str
@@ -111,6 +115,8 @@ class Grant:
     visibility: Visibility
     private_notes: bool
     resolved_at: datetime
+    is_agent: bool = False
+    works_for_id: int | None = None
 
     def is_stale(self, now: datetime, max_age_seconds: float) -> bool:
         return (now - self.resolved_at).total_seconds() > max_age_seconds
@@ -127,9 +133,21 @@ class Refusal:
     reason: str
 
 
-def _visible(user_id: int, visibility: Visibility, is_private: bool, user_ids: tuple[int, ...]) -> bool:
-    own = user_id in user_ids
-    if visibility == "all":
+def _visible(
+    grant: Grant,
+    user_id: int,
+    is_private: bool,
+    user_ids: tuple[int, ...],
+    authored_by: tuple[int, int | None] | None,
+) -> bool:
+    from specivo.services.issue_ownership import authorship_counts
+
+    own = user_id in user_ids or (
+        authored_by is not None
+        and authored_by[0] == user_id
+        and authorship_counts(is_agent=grant.is_agent, works_for_id=grant.works_for_id, on_behalf_of_id=authored_by[1])
+    )
+    if grant.visibility == "all":
         return not is_private or own
     return own
 
@@ -144,13 +162,16 @@ def audience_allows(grant: Grant, user_id: int, audience: Audience | None) -> bo
         return True
     if audience.private_note and not (grant.private_notes or audience.note_author_id == user_id):
         return False
-    if _visible(user_id, grant.visibility, audience.is_private, audience.user_ids):
+    if _visible(grant, user_id, audience.is_private, audience.user_ids, audience.authored_by):
         return True
     if audience.was_private is None and audience.was_user_ids is None:
         return False
     was_private = audience.is_private if audience.was_private is None else audience.was_private
-    was_user_ids = audience.user_ids if audience.was_user_ids is None else audience.was_user_ids
-    return _visible(user_id, grant.visibility, was_private, was_user_ids)
+    if audience.was_user_ids is None:
+        was_user_ids, was_authored_by = audience.user_ids, audience.authored_by
+    else:
+        was_user_ids, was_authored_by = audience.was_user_ids, audience.was_authored_by
+    return _visible(grant, user_id, was_private, was_user_ids, was_authored_by)
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +206,8 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
         visibility=visibility,
         private_notes=private_notes,
         resolved_at=utcnow(),
+        is_agent=user.is_service_account,
+        works_for_id=user.works_for_id,
     )
 
 

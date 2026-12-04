@@ -47,6 +47,7 @@ from specivo.schemas.search import (
     SearchSourceType,
 )
 from specivo.search import vectors
+from specivo.services import issue_ownership
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_module_gate import WIKI_GATE
@@ -446,9 +447,11 @@ class SearchService:
 
         ``current_user_id`` is NULL for the anonymous user: it holds no
         membership, and must never match an issue's author or assignee. The
-        module gates' parameters are there for everyone, admins included.
+        module gates' parameters and those of the own-issue rule
+        (``issue_ownership.own_sql_params``) are there for everyone, admins
+        included.
         """
-        gates = await WIKI_GATE.params(session)
+        gates = {**await WIKI_GATE.params(session), **issue_ownership.own_sql_params(user)}
         if acts_as_admin(user):
             return {"current_user_id": user.id, **gates}
 
@@ -525,14 +528,12 @@ class SearchService:
         """Return a predicate, without a leading AND, admitting issue row *alias* through ``user_visibility``.
 
         Level 2 admits non-private issues and private ones that are the
-        user's own (authored, assigned to them, or created for them by an
-        agent: ``IssueService._own_clause``); level 1 admits only the latter;
+        user's own (``issue_ownership``: assigned to them, created for them by
+        an agent, or authored by them, an agent's authorship only for the
+        person it works for now); level 1 admits only the latter;
         level 0 or no row admits nothing.
         """
-        own = (
-            f"({alias}.author_id = :current_user_id OR {alias}.assigned_to_id = :current_user_id"
-            f" OR {alias}.on_behalf_of_id = :current_user_id)"
-        )
+        own = issue_ownership.own_sql(alias)
         return f"""EXISTS (SELECT 1 FROM user_visibility uv
                     WHERE uv.project_id = {alias}.project_id
                     AND ((uv.visibility_level >= 2 AND ({alias}.is_private = false OR {own}))

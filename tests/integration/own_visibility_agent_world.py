@@ -48,12 +48,13 @@ class World:
     done: IssueStatus
     users: dict[str, User] = field(default_factory=dict)
     keys: dict[str, str] = field(default_factory=dict)
+    roles: dict[str, Role] = field(default_factory=dict)
 
     def user(self, name: str) -> User:
         return self.users[name]
 
 
-async def _join(db: AsyncSession, user: User, project: Project, role: Role) -> None:
+async def join(db: AsyncSession, user: User, project: Project, role: Role) -> None:
     member = Member(user_id=user.id, project_id=project.id)
     db.add(member)
     await db.flush()
@@ -61,7 +62,7 @@ async def _join(db: AsyncSession, user: User, project: Project, role: Role) -> N
     await db.flush()
 
 
-async def _key(db: AsyncSession, w: World, name: str) -> None:
+async def add_key(db: AsyncSession, w: World, name: str) -> None:
     _row, raw = await ApiKeyService().create_key(
         db, w.user(name).id, f"{w.project.key.lower()}-{name}", check_scope_access=False
     )
@@ -82,7 +83,7 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
     db.add(EnabledModule(project_id=project.id, name="issue_tracking"))
     w = World(project=project, tracker=tracker, open=open_status, done=done_status)
 
-    roles: dict[str, Role] = {}
+    roles = w.roles
     for name, visibility in _ROLES.items():
         roles[name] = Role(name=f"{prefix} {name}", permissions=_PERMISSIONS, builtin=0, issues_visibility=visibility)
         db.add(roles[name])
@@ -98,7 +99,7 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
         person = UserFactory.build(login=f"{prefix.lower()}_{name}", status="active")
         db.add(person)
         await db.flush()
-        await _join(db, person, project, roles[role_name])
+        await join(db, person, project, roles[role_name])
         w.users[name] = person
     for name, works_for in _AGENTS.items():
         account = ServiceAccountFactory.build(
@@ -108,10 +109,10 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
         )
         db.add(account)
         await db.flush()
-        await _join(db, account, project, roles["Writer"])
+        await join(db, account, project, roles["Writer"])
         w.users[name] = account
     for name in w.users:
-        await _key(db, w, name)
+        await add_key(db, w, name)
     await db.commit()
     clear_role_cache(db)
     return w

@@ -143,11 +143,20 @@ class TestLiveEvent:
             MessageType.ISSUE_UPDATED,
             (project_topic(1), issue_topic(2)),
             {"issue_id": 2, "changed": ["status_id"]},
-            Audience(project_id=1, is_private=True, was_private=False, user_ids=[5, None, 4], was_user_ids=[4]),
+            Audience(
+                project_id=1,
+                is_private=True,
+                was_private=False,
+                user_ids=[5, None, 4],
+                was_user_ids=[4],
+                authored_by=(6, 5),
+                was_authored_by=(6, None),
+            ),
         )
         message = event.to_channel_message()
         assert message["topics"] == ["project:1", "issue:2"]
         assert message["audience"]["user_ids"] == [4, 5]
+        assert message["audience"]["authored_by"] == [6, 5]
         assert "topic" not in message
         assert LiveEvent.from_channel_message(message) == event
 

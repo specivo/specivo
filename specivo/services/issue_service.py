@@ -29,7 +29,7 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
-from specivo.services import acting_principal, agent_write_guard, domain_events, issue_privacy
+from specivo.services import acting_principal, agent_write_guard, domain_events, issue_ownership, issue_privacy
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
@@ -441,9 +441,8 @@ class IssueService:
     def _visibility_clause(user: User, visibility: str | None) -> ColumnElement[bool]:
         """Return the predicate selecting the issues *user* may see in a project at *visibility*.
 
-        "all" / "default": non-private issues, plus private ones the user
-        authored or is assigned to (:meth:`_own_clause`). "own": only the
-        latter. None: nothing. The anonymous user never authors or is
+        "all" / "default": non-private issues, plus private ones that are the
+        user's own (:meth:`_own_clause`). "own": only the latter. None: nothing. The anonymous user never authors or is
         assigned anything, so its "own" part is always false.
 
         Admins see everything; callers skip the filter for them.
@@ -457,18 +456,16 @@ class IssueService:
 
     @staticmethod
     def _own_clause(user: User) -> ColumnElement[bool]:
-        """The issues that are *user*'s own: authored by them, assigned to them, or created for them by an agent.
+        """The issues that are *user*'s own (``issue_ownership.own_clause``).
 
-        An issue an agent created while working for *user* records them in
-        ``on_behalf_of_id`` and counts as theirs, so a person whose role
-        shows only their own issues sees what their agent made for them, and
-        the agent can keep working on it (``agent_write_guard``). Nobody else
-        gains anything. :meth:`_visible_at` is the same rule in Python and
+        Authored by them (an agent's authorship only for the person it works
+        for now), assigned to them, or created for them by an agent. A person
+        whose role shows only their own issues sees what their agent made for
+        them, and the agent can keep working on it while it works for them.
+        :meth:`_visible_at` is the same rule in Python and
         ``SearchService._issue_visible_sql`` in SQL.
         """
-        if user.is_anonymous:
-            return false()
-        return or_(Issue.author_id == user.id, Issue.assigned_to_id == user.id, Issue.on_behalf_of_id == user.id)
+        return issue_ownership.own_clause(user)
 
     async def project_visible_issues_clause(
         self, session: AsyncSession, user: User, project: Project
@@ -609,7 +606,7 @@ class IssueService:
     @staticmethod
     def _visible_at(issue: Issue, user: User, visibility: str | None) -> bool:
         """Return whether *user* sees the loaded *issue* at *visibility*: ``_visibility_clause`` in Python."""
-        own = not user.is_anonymous and user.id in (issue.author_id, issue.assigned_to_id, issue.on_behalf_of_id)
+        own = issue_ownership.owns_issue(user, issue)
         if visibility in ("all", "default"):
             return not issue.is_private or own
         if visibility == "own":

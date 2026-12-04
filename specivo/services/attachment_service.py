@@ -24,6 +24,7 @@ from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import issue_ownership
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -827,7 +828,8 @@ class AttachmentService:
 
         - ``Issue``: ``edit_issues`` or ``add_issue_notes`` (a file is sent
           with an edit or a comment), or ``add_issues`` on an issue *user*
-          created, so a new issue's files can follow it in.
+          created or an agent created for them (``issue_ownership.created``),
+          so a new issue's files can follow it in.
         - ``WikiPage``: ``manage_wiki``, the permission that edits pages.
         - ``Journal``: ``edit_notes``, or ``edit_own_notes`` on *user*'s own
           comment.
@@ -839,8 +841,9 @@ class AttachmentService:
         fails, so a hidden container is not disclosed. Admins pass (within an
         API key's project limit); the anonymous user never does, since none of
         these permissions is under its ceiling. *own_ids* are more users whose
-        issues and comments count as *user*'s own (an agent's, for the person
-        it works for: ``agent_write_guard``).
+        comments count as *user*'s own (an agent's, for the person it works
+        for: ``agent_write_guard``). They do not reach issues: an agent's issue
+        is its person's only through the person it records.
         """
         from specivo.models.issue import Issue
         from specivo.models.journal import Journal
@@ -874,14 +877,17 @@ class AttachmentService:
 
         if container_type == "Issue":
             issue = (
-                await session.execute(select(Issue.project_id, Issue.author_id).where(Issue.id == container_id))
+                await session.execute(
+                    select(Issue.project_id, Issue.author_id, Issue.on_behalf_of_id).where(Issue.id == container_id)
+                )
             ).one_or_none()
             if issue is None:
                 return False
             for permission in (Permission.EDIT_ISSUES, Permission.ADD_ISSUE_NOTES):
                 if await holds(issue.project_id, permission):
                     return True
-            return issue.author_id in own and await holds(issue.project_id, Permission.ADD_ISSUES)
+            created = issue_ownership.created(user, author_id=issue.author_id, on_behalf_of_id=issue.on_behalf_of_id)
+            return created and await holds(issue.project_id, Permission.ADD_ISSUES)
 
         return False
 
