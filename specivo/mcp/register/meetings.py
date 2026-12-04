@@ -45,13 +45,15 @@ Status = Literal["scheduled", "held", "cancelled"]
 _PARTICIPANTS = Field(
     description=(
         "User logins of the participants. On update the list replaces the participants (with guests); "
-        "omit both to keep them. A login you may not see is refused like an unknown one."
+        "omit both to keep them. A login you may not see is refused like an unknown one; on update, an "
+        "inactive user may be named only to keep someone already on the meeting."
     )
 )
 _GUESTS = Field(
     description=(
         "Names of external participants (people without an account): an existing guest of the project with "
-        "that name (ignoring case) is reused, otherwise one is created."
+        "that name (ignoring case) is reused (on update, a guest already on the meeting first), otherwise one is "
+        "created."
     )
 )
 
@@ -354,11 +356,12 @@ async def specivo_update_meeting(  # noqa: PLR0913
     fixed_version_id and sprint_id; title, starts_at, timezone, visibility and
     status cannot be cleared. participants and guests, when either is given,
     replace the whole participant list (everyone named becomes an attendee);
-    users shown to you as "Someone" stay as they are. Repeating the same call
-    changes nothing more. An agent acting for a person cannot leave the meeting
-    so that the person may no longer open it (refused, nothing changed). A
-    meeting you may not open is "not found"; one you may open without
-    manage_meetings is refused. Audited.
+    users shown to you as "Someone" stay as they are. Inactive users and guests
+    already on the meeting stay when named and go when left out. Repeating the
+    same call changes nothing more. An agent acting for a person cannot leave
+    the meeting so that the person may no longer open it (refused, nothing
+    changed). A meeting you may not open is "not found"; one you may open
+    without manage_meetings is refused. Audited.
     """
     given = {
         "title": title,

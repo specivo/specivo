@@ -15,7 +15,7 @@ one line each; agenda, notes and summary go into the content block
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -321,11 +321,16 @@ async def _show_meeting(session: AsyncSession, user: User, ref: str, include: Se
 # ---------------------------------------------------------------------------
 
 
-async def _participant_entries(session: AsyncSession, user: User, people: People) -> list[dict[str, Any]]:
-    """The REST participant entries for *people*: users by login (422 for one that cannot be named), then guests."""
+async def _participant_entries(
+    session: AsyncSession, user: User, people: People, known: Collection[int] = ()
+) -> list[dict[str, Any]]:
+    """The REST participant entries for *people*: users by login (422 for one that cannot be named), then guests.
+
+    *known* are the user ids of the meeting's current participants: an inactive one may be named to keep them.
+    """
     if len(people.participants) + len(people.guests) > MAX_PARTICIPANTS:
         raise ValidationError(message=f"Name at most {MAX_PARTICIPANTS} participants and guests", field="participants")
-    user_ids = await meeting_participants.user_ids_by_login(session, user, people.participants)
+    user_ids = await meeting_participants.user_ids_by_login(session, user, people.participants, known)
     return [*({"user_id": uid} for uid in user_ids), *({"external_name": name} for name in people.guests)]
 
 
@@ -373,7 +378,9 @@ async def _update_meeting(
         raise ConflictError("The meeting was changed by someone else; read it again (specivo_show_meeting) and retry")
     wanted = None
     if people is not None:
-        entries = await _participant_entries(session, user, people)
+        # Only widens the login lookup; the ids are checked again under the meeting's row lock.
+        known = await meeting_participants.user_ids_of(session, meeting.id)
+        entries = await _participant_entries(session, user, people, known)
         wanted = validated(ParticipantsReplace, {"participants": entries}).participants
     if changes:
         data = validated(MeetingUpdate, {"lock_version": before, **changes})

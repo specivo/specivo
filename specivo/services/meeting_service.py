@@ -420,7 +420,8 @@ class MeetingService:
         """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
         await lock_meeting(session, meeting)
-        wanted = await meeting_participants.resolve(session, meeting.project_id, entries, actor)
+        current = await meeting_participants.keys_of_meeting(session, meeting.id)
+        wanted = await meeting_participants.resolve(session, meeting.project_id, entries, actor, current)
         readers_before = await reader_ids(session, meeting)
         result = await meeting_participants.replace(session, meeting, wanted, actor)
         if not result.changed:

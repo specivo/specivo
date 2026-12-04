@@ -3,9 +3,14 @@
 A request names a participant as a user (by id), an external participant of
 the project (by id) or a person by name (an external participant, found
 ignoring case or created). A user must be active and one the actor may list
-(``visible_users_clause``); any other id is refused with the same 422, so
-the list cannot be used to probe for accounts. Naming one person twice keeps
-the first entry.
+(``visible_users_clause``); a guest must be one the actor (and an agent's
+person) may see. A replace may also name a current participant of the
+meeting or series who could not be added: an inactive user every viewer may
+list (a read names them) or a guest they cannot see (a read shows its id).
+Naming them keeps their row, with the role sent; leaving them out removes
+them. Any other id is refused with the same 422, so the list cannot be used
+to probe for accounts and never adds such a person. Naming one person twice
+keeps the first entry.
 
 Replacing keeps the rows of people who stay (their role may change), deletes
 the others and inserts the new ones with the actor's provenance. A user the
@@ -22,11 +27,11 @@ anyone else is "Someone".
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, cast
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -101,10 +106,13 @@ async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set
     return set((await session.execute(stmt)).scalars())
 
 
-async def _logins_listable(session: AsyncSession, viewer: User, logins: list[str]) -> dict[str, int]:
-    """Lower-cased login to id, for the active real users among *logins* that *viewer* may list."""
+async def _logins_listable(
+    session: AsyncSession, viewer: User, logins: list[str], known: Collection[int]
+) -> dict[str, int]:
+    """Lower-cased login to id, for the real users among *logins* that *viewer* may list: active, or in *known*."""
+    active = User.status == "active"
     stmt = select(func.lower(User.login), User.id).where(
-        func.lower(User.login).in_(logins), User.status == "active", real_users_clause()
+        func.lower(User.login).in_(logins), or_(active, User.id.in_(known)) if known else active, real_users_clause()
     )
     clause = await visible_users_clause(session, viewer)
     if clause is not None:
@@ -117,19 +125,22 @@ def _normalised_logins(logins: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(login.strip().lower() for login in logins if login.strip()))
 
 
-async def user_ids_by_login(session: AsyncSession, actor: User, logins: Sequence[str]) -> list[int]:
+async def user_ids_by_login(
+    session: AsyncSession, actor: User, logins: Sequence[str], known: Collection[int] = ()
+) -> list[int]:
     """The ids of the users *logins* name (ignoring case), in order; 422 unless each is usable.
 
     Usable as for an id (:func:`usable_users`): an active real user whom the
-    actor, and an agent's person, may list. One statement per viewer, the same
-    whether a login does not exist or may not be named.
+    actor, and an agent's person, may list; an inactive one too when *known*
+    (the current participants' user ids) holds them. One statement per
+    viewer, the same whether a login does not exist or may not be named.
     """
     wanted = _normalised_logins(logins)
     if not wanted:
         return []
     found = dict.fromkeys(wanted, 0)
     for viewer in await viewers(session, actor):
-        listable = await _logins_listable(session, viewer, wanted)
+        listable = await _logins_listable(session, viewer, wanted, known)
         found = {login: uid for login, uid in listable.items() if login in found}
     missing = [login for login in wanted if login not in found]
     if missing:
@@ -180,38 +191,82 @@ async def viewers(session: AsyncSession, actor: User) -> list[User]:
     return [actor, person]
 
 
-async def _check_ids(session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User) -> None:
-    """422 unless every user id is a usable user and every external id one of the project's."""
-    user_ids = {e.user_id for e in entries if e.user_id is not None}
+def _ids_of(kind: str, keys: Iterable[PersonKey]) -> set[int]:
+    return {pid for k, pid in keys if k == kind}
+
+
+async def _nameable_user_ids(session: AsyncSession, actor: User, user_ids: set[int], known: set[int]) -> set[int]:
+    """The ids among *user_ids* a request may name.
+
+    Usable by every viewer (:func:`usable_users`), or a current participant
+    (in *known*) every viewer may list: an inactive user a read names.
+    """
+    allowed = set(user_ids)
     for viewer in await viewers(session, actor):
-        if user_ids - await usable_users(session, viewer, user_ids):
-            raise _unknown("user")
-    external_ids = [e.external_participant_id for e in entries if e.external_participant_id is not None]
+        allowed &= await usable_users(session, viewer, user_ids)
+    kept = (user_ids & known) - allowed
+    if kept:
+        allowed |= (await listable_by_viewers(session, actor, kept)).keys()
+    return allowed
+
+
+async def _check_ids(
+    session: AsyncSession,
+    project_id: int,
+    entries: Sequence[ParticipantIn],
+    actor: User,
+    current: Collection[PersonKey],
+) -> None:
+    """422 unless every user id may be named and every external id is a guest of the project the viewers see.
+
+    *current* are the participants already there: an inactive user among them
+    whom every viewer may list, and any guest among them, may be named too
+    (see the module docstring). Same code and message whatever the reason.
+    """
+    user_ids = {e.user_id for e in entries if e.user_id is not None}
+    if user_ids - await _nameable_user_ids(session, actor, user_ids, _ids_of("user", current)):
+        raise _unknown("user")
+    known_guests = _ids_of("external", current)
+    external_ids = [eid for e in entries if (eid := e.external_participant_id) is not None and eid not in known_guests]
     for viewer in await viewers(session, actor):
         if set(external_ids) - set(await _externals.by_ids(session, project_id, external_ids, viewer)):
             raise _unknown("external")
 
 
-async def _key_for(session: AsyncSession, project_id: int, entry: ParticipantIn, actor: User) -> PersonKey:
+async def _key_for(
+    session: AsyncSession, project_id: int, entry: ParticipantIn, actor: User, known_guests: Collection[int]
+) -> PersonKey:
     if entry.user_id is not None:
         return ("user", entry.user_id)
     if entry.external_participant_id is not None:
         return ("external", entry.external_participant_id)
     seen_by = await viewers(session, actor)
-    row = await _externals.find_or_create(session, project_id, entry.external_name or "", actor, seen_by)
+    row = await _externals.find_or_create(
+        session, project_id, entry.external_name or "", actor, seen_by, known=known_guests
+    )
     return ("external", row.id)
 
 
 async def resolve(
-    session: AsyncSession, project_id: int, entries: Sequence[ParticipantIn], actor: User
+    session: AsyncSession,
+    project_id: int,
+    entries: Sequence[ParticipantIn],
+    actor: User,
+    current: Collection[PersonKey] = (),
 ) -> list[Wanted]:
-    """The people *entries* name, in order, the first entry of each person kept; 422 for an unknown id."""
+    """The people *entries* name, in order, the first entry of each person kept; 422 for an unknown id.
+
+    *current* are the meeting's or series' participants, read under its row
+    lock (none for a new one): the request may name them as a read showed
+    them (:func:`_check_ids`), a guest by name too.
+    """
     if any(e.user_id is None for e in entries):
         await lock_guest_changes(session, project_id)
-    await _check_ids(session, project_id, entries, actor)
+    await _check_ids(session, project_id, entries, actor, current)
+    known_guests = _ids_of("external", current)
     wanted: dict[PersonKey, Wanted] = {}
     for entry in entries:
-        key = await _key_for(session, project_id, entry, actor)
+        key = await _key_for(session, project_id, entry, actor, known_guests)
         wanted.setdefault(key, Wanted(key, entry.role))
     return list(wanted.values())
 
@@ -308,6 +363,12 @@ async def external_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:
     if conversation_id is not None:
         ids |= await conversations.mapped_external_ids(session, conversation_id)
     return sorted(ids)
+
+
+async def keys_of_meeting(session: AsyncSession, meeting_id: int) -> set[PersonKey]:
+    """The people of the meeting's participant rows."""
+    rows = await session.scalars(select(MeetingParticipant).where(MeetingParticipant.meeting_id == meeting_id))
+    return {key_of(row) for row in rows}
 
 
 async def user_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:

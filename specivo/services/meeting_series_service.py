@@ -36,7 +36,7 @@ writer's provenance.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -386,7 +386,7 @@ class MeetingSeriesService:
             raise _stale()
         sent = self._requested(series, data)
         changed = [name for name in UPDATABLE if name in sent and getattr(series, name) != sent[name]]
-        wanted, topic_ids = await self._resolve_lists(session, project, data, actor)
+        wanted, topic_ids = await self._resolve_lists(session, project, series, data, actor)
         for name in changed:
             setattr(series, name, sent[name])
         if RULE_FIELDS & set(changed):
@@ -400,16 +400,20 @@ class MeetingSeriesService:
         return series
 
     async def _resolve_lists(
-        self, session: AsyncSession, project: Project, data: MeetingSeriesUpdate, actor: User
+        self, session: AsyncSession, project: Project, series: MeetingSeries, data: MeetingSeriesUpdate, actor: User
     ) -> tuple[list[meeting_participants.Wanted] | None, list[int] | None]:
-        """The participants and topics *data* replaces (None: left alone), checked and guarded."""
+        """The participants and topics *data* replaces (None: left alone), checked and guarded.
+
+        Under the series' row lock: the request may name its current participants as a read showed them.
+        """
         topic_ids = None
         if data.topics is not None:
             topic_ids = await self._resolve_topics(session, project, data.topics, actor)
             await guard(session, actor, Permission.MANAGE_MEETINGS, project.id, items=[(ISSUE, i) for i in topic_ids])
         wanted = None
         if data.participants is not None:
-            wanted = await self._resolve_people(session, project.id, data.participants, actor)
+            current = await self._people_keys(session, series)
+            wanted = await self._resolve_people(session, project.id, data.participants, actor, current)
         return wanted, topic_ids
 
     async def _replace_lists(
@@ -530,14 +534,29 @@ class MeetingSeriesService:
     # ------------------------------------------------------------------
 
     async def _resolve_people(
-        self, session: AsyncSession, project_id: int, entries: Sequence[SeriesParticipantIn], actor: User
+        self,
+        session: AsyncSession,
+        project_id: int,
+        entries: Sequence[SeriesParticipantIn],
+        actor: User,
+        current: Collection[meeting_participants.PersonKey] = (),
     ) -> list[meeting_participants.Wanted]:
-        """The people *entries* name, checked as a meeting's participants are (422 for an unknown id)."""
+        """The people *entries* name, checked as a meeting's participants are (422 for an unknown id).
+
+        *current* are the series' participants (none for a new series).
+        """
         as_meeting = [
             ParticipantIn(user_id=e.user_id, external_participant_id=e.external_participant_id, role=e.role)
             for e in entries
         ]
-        return await meeting_participants.resolve(session, project_id, as_meeting, actor)
+        return await meeting_participants.resolve(session, project_id, as_meeting, actor, current)
+
+    async def _people_keys(self, session: AsyncSession, series: MeetingSeries) -> set[meeting_participants.PersonKey]:
+        """The people of the series' participant rows."""
+        rows = await session.scalars(
+            select(MeetingSeriesParticipant).where(MeetingSeriesParticipant.series_id == series.id)
+        )
+        return {meeting_participants.key_of(row) for row in rows}
 
     async def _series_people(
         self, session: AsyncSession, series: MeetingSeries, actor: User
