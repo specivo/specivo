@@ -199,5 +199,6 @@ async def test_a_reader_who_may_not_manage_the_series_sees_no_refusal(
     assert "may not make issues private" not in page.text
 
     out = await _list_recurrence_occurrences(db_session, w.user("reader"), w.home.key, pattern_id)
-    assert REFUSED not in out and "set_issues_private" not in out
-    assert out.count("  generator") == 3
+    _upcoming, skipped = out.split("Skipped occurrences")
+    assert REFUSED not in skipped and "missing" not in skipped
+    assert [ln.split()[-1] for ln in skipped.splitlines()[1:]] == ["generator"] * 3
