@@ -129,10 +129,10 @@ async def test_weekly_pattern_in_window(db_session: AsyncSession, make_weekly, t
     assert all(occ.tzinfo is not None for occ in result)
 
 
-async def test_skipped_occurrence_is_left_out(db_session: AsyncSession, make_weekly) -> None:
+async def test_skipped_occurrence_is_left_out(db_session: AsyncSession, make_weekly, author: User) -> None:
     pattern = await make_weekly()
     skipped = datetime(2026, 3, 16, 9, 0, tzinfo=UTC)
-    await _service.skip_occurrence(db_session, pattern, skipped)
+    await _service.skip_occurrence(db_session, pattern, skipped, author)
     await db_session.commit()
 
     result = await _service.upcoming_occurrences(db_session, pattern, _START, _START + timedelta(days=21))

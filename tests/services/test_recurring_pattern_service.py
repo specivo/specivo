@@ -666,7 +666,7 @@ async def test_skip_occurrence_excludes_and_deletes_untouched(
     target_issue = next(i for i in created if i.original_occurrence_at == target)
     target_id = target_issue.id
 
-    await service.skip_occurrence(db_session, pattern, target)
+    await service.skip_occurrence(db_session, pattern, target, author)
     await db_session.commit()
 
     # The untouched issue was deleted.
@@ -711,7 +711,7 @@ async def test_skip_keeps_touched_issue(
     await db_session.commit()
     issue_id = created[0].id
 
-    await service.skip_occurrence(db_session, pattern, target)
+    await service.skip_occurrence(db_session, pattern, target, author)
     await db_session.commit()
 
     # The touched issue survives.
@@ -736,7 +736,7 @@ async def test_override_occurrence_applies_payload(
     await db_session.commit()
 
     await service.override_occurrence(
-        db_session, pattern, dtstart, {"subject": "Special edition", "description": "override body"}
+        db_session, pattern, dtstart, {"subject": "Special edition", "description": "override body"}, author
     )
     await db_session.commit()
 
@@ -778,7 +778,7 @@ async def test_override_after_materialization_updates_issue(
     await db_session.commit()
     issue_id = created[0].id
 
-    await service.override_occurrence(db_session, pattern, dtstart, {"subject": "Patched subject"})
+    await service.override_occurrence(db_session, pattern, dtstart, {"subject": "Patched subject"}, author)
     await db_session.commit()
 
     refreshed = await db_session.get(Issue, issue_id)

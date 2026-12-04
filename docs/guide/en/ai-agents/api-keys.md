@@ -106,11 +106,15 @@ a person's accounts and plans, an administrator sets who the account **works for
 
 An agent that works for a person never does more than that person could. To create, edit, move or
 delete an issue, comment on it, create, edit, rename, move, protect, delete or restore a wiki page,
-relate issues or work with meetings, both the agent's account and the person need the permission in the project and must be able
-to see the issue or page. A move needs it in both projects. Otherwise the request is refused with
+relate issues, work with meetings, or change a recurring pattern or one of its occurrences, both the
+agent's account and the person need the permission in the project and must be able to see the issue
+or page. A move needs it in both projects. Otherwise the request is refused with
 403 `on_behalf_of_not_permitted`, nothing is saved, and the
-[audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. An agent that
-works for nobody keeps the rights of its own roles.
+[audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. The issues a
+recurring pattern generates later are checked for the person too: if they can no longer add issues
+in the project, the occurrence is skipped (see
+[Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent)). An agent that works for
+nobody keeps the rights of its own roles.
 
 Workflow rules (which status changes are allowed, read-only and required fields) bind both as well:
 a status change or a field edit must be allowed by the agent's roles and by the person's. If the
