@@ -28,6 +28,7 @@ from specivo.core.exceptions import ConflictError, PermissionDeniedError
 from specivo.models.recurrence_exception import REASON_AUTHOR_INACTIVE, REASON_AUTHOR_NOT_PERMITTED
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.schemas.recurring_pattern import OccurrenceOverride
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -472,7 +473,9 @@ async def test_a_due_override_becomes_an_author_skip(db_session: AsyncSession, w
     w = world
     pattern = await stored_pattern(db_session, w.pattern_id)
     assert pattern is not None
-    await _service.override_occurrence(db_session, pattern, DUE[0], {"subject": "Special"}, w.user("alex"))
+    await _service.override_occurrence(
+        db_session, pattern, DUE[0], OccurrenceOverride(subject="Special"), w.user("alex")
+    )
     await db_session.commit()
     await _remove(db_session, w, "alex")
 

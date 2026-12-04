@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import available_timezones
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 _FREQ = Literal["daily", "weekly", "monthly", "yearly"]
 _ANCHOR = Literal["fixed", "flexible"]
@@ -229,7 +229,11 @@ class RecurringPatternOut(BaseModel):
 
 
 class RecurrenceExceptionOut(BaseModel):
-    """A skip / override exception attached to a recurring pattern."""
+    """A skip / override exception attached to a recurring pattern.
+
+    ``materialized_issue_id`` is None when the caller may not see the
+    occurrence's generated issue.
+    """
 
     model_config = {"from_attributes": True}
 
@@ -240,6 +244,11 @@ class RecurrenceExceptionOut(BaseModel):
     reason: str | None = None
     missing_permission: str | None = None
     materialized_issue_id: int | None
+
+    @classmethod
+    def of(cls, exception: object, issue_id: int | None) -> RecurrenceExceptionOut:
+        """The exception row as returned to a caller, with the issue id they may see (or None)."""
+        return cls.model_validate(exception).model_copy(update={"materialized_issue_id": issue_id})
 
 
 class SkippedOccurrenceOut(BaseModel):
@@ -279,11 +288,53 @@ class SkipOccurrenceRequest(BaseModel):
     occurrence_at: datetime
 
 
+#: The largest estimate the issues table stores (``Numeric(10, 2)``).
+_MAX_ESTIMATED_HOURS = Decimal("99999999.99")
+
+
+class OccurrenceOverride(BaseModel):
+    """The fields one occurrence may change; anything else is refused (422).
+
+    Each field follows the issue rules: ``subject`` as on an issue (1-1024
+    characters, not blank, never null), ``estimated_hours`` not negative (and
+    no larger than an issue stores). The service checks the rest when the
+    override is saved: ``description`` length, ``priority_id`` (an active
+    priority), ``assigned_to_id`` (someone the caller may assign) and
+    ``metadata`` (the project's metadata schemas). Only the fields sent are
+    stored; a null ``description`` or ``assigned_to_id`` clears it on the
+    generated issue.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str | None = Field(None, min_length=1, max_length=1024)
+    description: str | None = None
+    assigned_to_id: int | None = None
+    priority_id: int | None = None
+    estimated_hours: Decimal | None = Field(None, ge=0, le=_MAX_ESTIMATED_HOURS)
+    metadata: dict[str, Any] | None = None
+
+    @field_validator("subject")
+    @classmethod
+    def _strip_subject(cls, v: str | None) -> str | None:
+        """Trim the subject and refuse a blank one, as on an issue."""
+        if v is None:
+            raise ValueError("subject must not be null")
+        v = v.strip()
+        if not v:
+            raise ValueError("subject must not be empty or whitespace only")
+        return v
+
+    def stored(self) -> dict[str, Any]:
+        """The payload as stored on the exception row: the fields sent, JSON-ready."""
+        return self.model_dump(mode="json", exclude_unset=True)
+
+
 class OverrideOccurrenceRequest(BaseModel):
     """Body for the override endpoint — per-occurrence field overrides."""
 
     occurrence_at: datetime
-    payload: dict = Field(default_factory=dict)
+    payload: OccurrenceOverride = Field(default_factory=OccurrenceOverride)
 
 
 class TakeOverRequest(BaseModel):

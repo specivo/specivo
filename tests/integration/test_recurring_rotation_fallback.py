@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.member import Member
 from specivo.models.recurring_pattern import RecurringPattern
+from specivo.schemas.recurring_pattern import OccurrenceOverride
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from tests.factories.recurring_pattern import RecurringPatternFactory
@@ -135,7 +136,11 @@ async def test_an_override_assignee_still_uses_up_a_rotation_turn(db_session: As
     mate, bot = w.user("mate").id, w.user("bot").id
     pattern = await _rotating_pattern(db_session, w, ["mate", "bot"])
     await RecurringPatternService().override_occurrence(
-        db_session, pattern, datetime(2026, 1, 1, 9, 0, tzinfo=UTC), {"assigned_to_id": bot}, w.user("creator")
+        db_session,
+        pattern,
+        datetime(2026, 1, 1, 9, 0, tzinfo=UTC),
+        OccurrenceOverride(assigned_to_id=bot),
+        w.user("creator"),
     )
     await db_session.commit()
 
@@ -150,7 +155,11 @@ async def test_an_override_assignee_with_nobody_assignable_in_the_rotation_logs_
     mate = w.user("mate").id
     pattern = await _rotating_pattern(db_session, w, ["idle", "stranger"])
     await RecurringPatternService().override_occurrence(
-        db_session, pattern, datetime(2026, 1, 1, 9, 0, tzinfo=UTC), {"assigned_to_id": mate}, w.user("creator")
+        db_session,
+        pattern,
+        datetime(2026, 1, 1, 9, 0, tzinfo=UTC),
+        OccurrenceOverride(assigned_to_id=mate),
+        w.user("creator"),
     )
     await db_session.commit()
 

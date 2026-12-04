@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.journal import Journal
+from specivo.schemas.recurring_pattern import OccurrenceOverride
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from specivo.tasks import recurring
@@ -176,7 +177,9 @@ async def test_a_refused_override_becomes_a_skip_and_a_new_override_clears_the_r
     w = world
     pattern = await new_pattern(db_session, w, "for_alex", "Agent check")
     service = RecurringPatternService()
-    await service.override_occurrence(db_session, pattern, DUE[0], {"subject": "Special"}, w.user("alex"))
+    await service.override_occurrence(
+        db_session, pattern, DUE[0], OccurrenceOverride(subject="Special"), w.user("alex")
+    )
     await db_session.commit()
     await leave(db_session, w.user("alex"), w.home)
 
@@ -186,7 +189,7 @@ async def test_a_refused_override_becomes_a_skip_and_a_new_override_clears_the_r
 
     stored = await stored_pattern(db_session, pattern.id)
     assert stored is not None
-    await service.override_occurrence(db_session, stored, DUE[0], {"subject": "Again"}, w.user("alex"))
+    await service.override_occurrence(db_session, stored, DUE[0], OccurrenceOverride(subject="Again"), w.user("alex"))
     await db_session.commit()
     first = (await exceptions_of(db_session, pattern.id))[0]
     assert (first.kind, first.reason, first.missing_permission, first.override_payload) == (

@@ -25,7 +25,7 @@ from specivo.models.project import Project
 from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.role import Role
 from specivo.models.user import User
-from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
+from specivo.schemas.recurring_pattern import OccurrenceOverride, RecurringPatternCreate, RecurringPatternUpdate
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -744,7 +744,7 @@ async def test_override_occurrence_applies_payload(
     await db_session.commit()
 
     await service.override_occurrence(
-        db_session, pattern, dtstart, {"subject": "Special edition", "description": "override body"}, author
+        db_session, pattern, dtstart, OccurrenceOverride(subject="Special edition", description="override body"), author
     )
     await db_session.commit()
 
@@ -786,7 +786,9 @@ async def test_override_after_materialization_updates_issue(
     await db_session.commit()
     issue_id = created[0].id
 
-    await service.override_occurrence(db_session, pattern, dtstart, {"subject": "Patched subject"}, author)
+    await service.override_occurrence(
+        db_session, pattern, dtstart, OccurrenceOverride(subject="Patched subject"), author
+    )
     await db_session.commit()
 
     refreshed = await db_session.get(Issue, issue_id)
