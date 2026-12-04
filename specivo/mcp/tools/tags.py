@@ -191,7 +191,10 @@ async def _resolve_tag_target(session: AsyncSession, user: User, target_ref: str
     issue_project = await session.get(Project, issue.project_id)
     if issue_project is None:  # pragma: no cover - defensive
         raise NotFoundError(f"Project for issue '{ref}' not found")
-    await check(session, user, "issue", issue_project)
+    if write:
+        await _tag_svc.require_write(session, user, "issue", issue_project, issue_ids=[issue.id])
+    else:
+        await _tag_svc.require_read(session, user, "issue", issue_project)
     return "issue", issue_project, issue.id, issue.display_key
 
 

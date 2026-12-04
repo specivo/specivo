@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.issue import Issue
 from specivo.models.user import User
 from specivo.models.watcher import Watcher
+from specivo.services import agent_write_guard
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +20,16 @@ class WatcherService:
     """Service layer for watching/unwatching issues."""
 
     async def watch(self, session: AsyncSession, issue: Issue, user: User) -> Watcher:
-        """Subscribe a user to an issue.
+        """Subscribe *user*, who may see *issue*, to it.
 
-        If the user is already watching, returns the existing watcher (idempotent).
+        If the user is already watching, returns the existing watcher
+        (idempotent). An agent's person must see the issue too
+        (``agent_write_guard.issue_watch``).
         """
+        await agent_write_guard.issue_watch(session, user, issue)
+        return await self._subscribe(session, issue, user)
+
+    async def _subscribe(self, session: AsyncSession, issue: Issue, user: User) -> Watcher:
         existing = await session.execute(
             select(Watcher).where(
                 Watcher.issue_id == issue.id,
@@ -50,8 +57,10 @@ class WatcherService:
     async def unwatch(self, session: AsyncSession, issue: Issue, user: User) -> None:
         """Unsubscribe a user from an issue.
 
-        No-op if the user is not watching.
+        No-op if the user is not watching. An agent's person must see the
+        issue (``agent_write_guard.issue_watch``).
         """
+        await agent_write_guard.issue_watch(session, user, issue)
         result = await session.execute(
             select(Watcher).where(
                 Watcher.issue_id == issue.id,
@@ -100,5 +109,6 @@ class WatcherService:
         """Auto-subscribe a user to an issue (called on create and assignment).
 
         Idempotent — safe to call multiple times for the same user/issue pair.
+        Part of the create or the edit that calls it, which ran its own guard.
         """
-        await self.watch(session, issue, user)
+        await self._subscribe(session, issue, user)

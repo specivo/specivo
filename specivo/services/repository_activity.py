@@ -110,6 +110,7 @@ from specivo.models.repository import (
 )
 from specivo.models.user import User
 from specivo.models.version import Version
+from specivo.services import agent_write_guard
 
 if TYPE_CHECKING:
     from specivo.services.repository_hooks import ProcessResult
@@ -723,9 +724,10 @@ async def detach_item(
 ) -> None:
     """Detach a commit or pull request from *issue*, and link it to *target* when given (a move).
 
-    The caller has checked that *actor* may edit both issues. The detachment
-    is kept, so a later delivery of the same push or pull request never links
-    the pair again. A move is refused (422) when *target* is outside the
+    The caller has checked that *actor* may edit both issues; an agent's
+    person must be able to as well (``agent_write_guard.development_link_detach``).
+    The detachment is kept, so a later delivery of the same push or pull
+    request never links the pair again. A move is refused (422) when *target* is outside the
     repository's scope. The item's SHA or URL leaves the issue's ``commits`` or
     ``pull_requests`` metadata and is added to the target's. A security audit
     row records it.
@@ -741,6 +743,7 @@ async def detach_item(
             raise ValidationError(
                 "The target issue is not in a project this repository may link to", field="target_issue_ref"
             )
+    await agent_write_guard.development_link_detach(session, actor, issue, target)
     link_model = IssueCommitLink if item_type == ITEM_COMMIT else IssuePullRequestLink
     item_column = IssueCommitLink.commit_id if item_type == ITEM_COMMIT else IssuePullRequestLink.pull_request_id
     await session.execute(delete(link_model).where(item_column == item_id, link_model.issue_id == issue.id))

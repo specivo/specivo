@@ -1330,26 +1330,14 @@ async def resolve_thread(
     db: AsyncSession = DB_SESSION,
     _rl: None = Depends(rate_limit("resolve_toggle", max_requests=30, window_seconds=60)),
 ) -> JournalOut:
-    """Mark a journal thread as resolved."""
-    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
-    can_resolve = (
-        current_user.is_admin
-        or issue.author_id == current_user.id
-        or issue.assigned_to_id == current_user.id
-        or await check_permission(current_user, issue.project_id, "edit_issues", db)
-    )
-    if not can_resolve:
-        raise PermissionDeniedError("Only the author, assignee, or a user with edit permission can resolve")
-    # Its notes are returned below, so a private journal must be readable.
-    await _journal_service.get_readable(db, journal_id, issue.id, current_user)
+    """Mark a journal thread as resolved.
 
-    journal = await _journal_service.resolve_thread(
-        session=db,
-        journal_id=journal_id,
-        issue_id=issue.id,
-        user=current_user,
-        summary=data.summary,
-    )
+    Takes being the issue's author or assignee, or ``edit_issues``; a comment
+    you may not read is 404. An agent working for a person is held to the
+    same rule for that person (403 ``on_behalf_of_not_permitted``).
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    journal = await _comment_service.resolve_thread(db, issue, journal_id, current_user, data.summary)
     # Reload with details
     result = await db.execute(
         select(Journal)
@@ -1374,24 +1362,9 @@ async def unresolve_thread(
     db: AsyncSession = DB_SESSION,
     _rl: None = Depends(rate_limit("resolve_toggle", max_requests=30, window_seconds=60)),
 ) -> None:
-    """Clear resolution on a journal thread."""
+    """Clear resolution on a journal thread; the rules of resolving it."""
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
-    can_resolve = (
-        current_user.is_admin
-        or issue.author_id == current_user.id
-        or issue.assigned_to_id == current_user.id
-        or await check_permission(current_user, issue.project_id, "edit_issues", db)
-    )
-    if not can_resolve:
-        raise PermissionDeniedError("Only the author, assignee, or a user with edit permission can resolve")
-    await _journal_service.get_readable(db, journal_id, issue.id, current_user)
-
-    await _journal_service.unresolve_thread(
-        session=db,
-        journal_id=journal_id,
-        issue_id=issue.id,
-        user=current_user,
-    )
+    await _comment_service.unresolve_thread(db, issue, journal_id, current_user)
 
 
 # ---------------------------------------------------------------------------
