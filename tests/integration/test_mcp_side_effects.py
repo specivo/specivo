@@ -87,6 +87,7 @@ async def test_relations_added_and_removed_over_mcp_are_in_both_histories(db_ses
 
 
 async def test_an_mcp_update_notifies_like_a_rest_one(db_session: AsyncSession, w: World) -> None:
+    from specivo.models.member import Member
     from specivo.models.notification import Notification
     from specivo.models.watcher import Watcher
 
@@ -98,6 +99,8 @@ async def test_an_mcp_update_notifies_like_a_rest_one(db_session: AsyncSession, 
         await db_session.execute(select(Issue).where(Issue.project_key == "MSE", Issue.sequence_number == 1))
     ).scalar_one()
     db_session.add(Watcher(issue_id=issue.id, user_id=watcher.id))
+    # Issues are assigned only to members of their project.
+    db_session.add(Member(user_id=assignee.id, project_id=issue.project_id))
     await db_session.flush()
 
     await tools._update_issue(db_session, w.admin, "MSE-1", assigned_to_id=assignee.id, subject="MSE 1 renamed")

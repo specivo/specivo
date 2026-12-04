@@ -54,7 +54,7 @@ from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.watcher import Watcher
 from specivo.schemas.issue import IssueCreate
-from specivo.services.issue_service import IssueService
+from specivo.services.issue_service import CreateChecks, IssueService
 from specivo.services.issue_source_ref_service import record_source_refs
 from specivo.services.metadata_schema_service import MetadataSchemaService, invalid_keys
 from specivo.services.tag_service import TagService
@@ -74,6 +74,8 @@ _MAX_EXAMPLES = 10
 _CF_REFERENCE_PROPERTIES = {EntityType.USER: CF_USER, EntityType.VERSION: CF_VERSION}
 
 _issue_service = IssueService()
+#: An imported issue is history: nothing the service would refuse in a new one is checked.
+_IMPORT_CHECKS = CreateChecks(privacy_permission=False, text_length=False, metadata=False, assignee=False)
 _metadata_schema_service = MetadataSchemaService()
 _tag_service = TagService()
 
@@ -204,13 +206,11 @@ async def _create_issue(ctx: PhaseContext, project: Project, ir: IRIssue) -> Iss
                 metadata=metadata,
             ),
             author,
-            # The source's own privacy flag is history, not a new choice: it
-            # is kept as it was, whatever the tracker's default says.
-            check_privacy_permission=False,
-            limit_text_length=False,
-            # Values are history: one that breaks its schema today (or a field
-            # the source made required later) is kept, and reported above.
-            validate_metadata=False,
+            # History, not new choices: the source's privacy flag (whatever the
+            # tracker's default says), a description of any length, metadata
+            # that breaks its schema today (reported above), and the assignee,
+            # a user this import created, who may be inactive or no member now.
+            checks=_IMPORT_CHECKS,
         )
     except (AppError, PydanticValidationError) as exc:
         ctx.warn("Issue could not be created; skipped", issue=ir.source_ref, reason=str(exc))

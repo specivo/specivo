@@ -38,8 +38,8 @@ from specivo.models.user import User
 from specivo.schemas.meeting_series import AgendaActionItemOut, AgendaIssueOut, AgendaOut
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.meeting_link_service import describe_items, visible_items
-from specivo.services.meeting_participants import viewers
 from specivo.services.meeting_visibility import meeting_ref, visible_meetings_clause
+from specivo.services.nameable_users import viewers
 
 #: A source of open action items: (session, ids of earlier meetings the reader may open, reader) -> items.
 ActionItemSource = Callable[[AsyncSession, Sequence[int], User], Awaitable[list[AgendaActionItemOut]]]

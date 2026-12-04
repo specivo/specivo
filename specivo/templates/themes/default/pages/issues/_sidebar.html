@@ -96,7 +96,7 @@
       {% endif %}
       <select style="{{ sel }}" @change="onSelectInt('assigned_to_id', $event)">
         <option value="">{% trans %}-- Unassigned --{% endtrans %}</option>
-        {% for m in members %}
+        {% for m in members if m.is_active is not false or issue.assigned_to_id == m.user_id %}
         <option value="{{ m.user_id if m.user_id is defined else m.id }}" {{ 'selected' if issue.assigned_to_id == (m.user_id if m.user_id is defined else m.id) }}>{{ m.user.login if m.user is defined else m.login }}{% if m.is_service_account %} · {{ _('agent') }}{% endif %}</option>
         {% endfor %}
       </select>

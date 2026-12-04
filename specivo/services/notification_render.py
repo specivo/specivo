@@ -418,7 +418,7 @@ async def _meeting_viewers(session: AsyncSession, reader: User) -> list[User]:
     Every meeting read of an agent is bound by the person it acts for, names
     included (``meeting_visibility``, rule 5; ``meeting_participants.people_out``).
     """
-    from specivo.services.meeting_participants import viewers
+    from specivo.services.nameable_users import viewers
 
     return await viewers(session, reader)
 

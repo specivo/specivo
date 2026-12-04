@@ -110,7 +110,7 @@ The lower half of the form defines what each generated issue looks like.
 | **Tracker** | The issue type (Bug, Feature, Task, etc.) |
 | **Status** | The starting status; leave as "Tracker default" to use the tracker's configured default |
 | **Priority** | The starting priority |
-| **Default assignee** | Who the issue is assigned to when created |
+| **Default assignee** | Who the issue is assigned to when created. If that person has been deactivated or has left the project since, the issue is created unassigned |
 | **Description template** | The issue body — also supports date macros |
 
 ### Carry over and reset
@@ -132,6 +132,10 @@ Instead of assigning every instance to the same person, you can **rotate** acros
 members. Select the members to rotate through; Specivo assigns each new occurrence to the next
 person in the list, cycling back to the beginning. Rotation overrides the default assignee when
 both are set.
+
+The default assignee and the people in the rotation must be active members of the project; anyone else
+is refused (default assignee) or left out (rotation) when you save. If someone has been deactivated or
+has left the project by the time an occurrence is created, that occurrence is created unassigned.
 
 ## Date macros
 

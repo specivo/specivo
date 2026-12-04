@@ -22,9 +22,12 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
+from specivo.models.member import Member, MemberRole
 from specivo.models.notification import NotificationPreference
 from specivo.models.project import Project
+from specivo.models.role import Role
 from specivo.models.user import User
+from specivo.services.permission_service import clear_role_cache
 from specivo.testing.notification_email import deliver_handed_over, sweep_mail, wait_for_hand_offs
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -104,10 +107,18 @@ async def project(db_session: AsyncSession) -> Project:
 
 
 @pytest_asyncio.fixture
-async def recipient(db_session: AsyncSession) -> User:
+async def recipient(db_session: AsyncSession, project: Project) -> User:
+    """A member who sees the project's issues: issues are assigned only to members."""
     user: User = UserFactory.build(login="thread_recipient", status="active")
-    db_session.add(user)
+    role = Role(name="THR Member", permissions=["view_issues"], builtin=0, issues_visibility="all")
+    db_session.add_all([user, role])
+    await db_session.flush()
+    member = Member(user_id=user.id, project_id=project.id)
+    db_session.add(member)
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=member.id, role_id=role.id))
     await db_session.commit()
+    clear_role_cache(db_session)
     await db_session.refresh(user)
     return user
 

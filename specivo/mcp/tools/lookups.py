@@ -87,7 +87,9 @@ async def _list_members(session: AsyncSession, user: User, project_key: str) -> 
     lines = [f"Members of {project.key} ({len(members)} total):", ""]
     for m in members:
         roles = ", ".join(m["roles"]) if m["roles"] else "(no roles)"
-        lines.append(f"  {m['user_id']}  {m['login']}  —  {m['display_name']}  [{roles}]")
+        # An inactive member cannot be made an assignee: say so, as the pickers hide them.
+        inactive = "" if m.get("is_active", True) else "  (inactive: cannot be assigned)"
+        lines.append(f"  {m['user_id']}  {m['login']}  —  {m['display_name']}  [{roles}]{inactive}")
     if not members:
         lines.append("  (none)")
     await _log_tool(

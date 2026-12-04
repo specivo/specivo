@@ -446,10 +446,12 @@ async def search_assignees(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> list[AssigneeSuggestionOut]:
-    """Search the people issues of the project can be assigned to.
+    """Search the people of the project, for filtering issues by assignee.
 
-    The same people the issue form's assignee field offers: users holding a
-    membership on the project themselves, never a system account. Ordered by
+    Users holding a membership on the project themselves, never a system
+    account; deactivated members are included, so their issues can still be
+    found. Assigning checks more (``issue_assignees``): do not use this list
+    as an assignment picker. Ordered by
     display name and paged with ``offset``/``limit``; a page shorter than
     ``limit`` is the last. Needs an account and access to the project (404
     otherwise, for a private project).
