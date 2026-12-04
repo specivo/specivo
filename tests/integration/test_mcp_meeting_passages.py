@@ -393,6 +393,21 @@ async def test_a_link_takes_offsets_of_a_span_or_of_a_range(world: World, db_ses
             **extra,
         )
         assert "span" in message, message
+    for op in ("unlink", "create_issue"):
+        message = await refused_fresh(
+            db_session,
+            world,
+            "author",
+            specivo_link_passage,
+            ref=REF,
+            number=3,
+            op=op,
+            target_ref="MMP-1",
+            subject="Plan",
+            tracker="MMP Task",
+            span_start=2,
+        )
+        assert "span_start applies only to op='link'" in message, message
     assert len(await _links(db_session, world)) == 2
 
 

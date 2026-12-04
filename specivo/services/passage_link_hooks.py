@@ -64,10 +64,9 @@ one passage, each end on its own.
   old and new text, then the quote looked for near where the diff puts it,
   whole characters only, the redaction placeholder covered whole); a span
   whose words changed is dropped and the link covers the whole passage,
-  ``span_dropped_at`` saying when. A range's offset follows the words it
-  takes in of the passage (from its start offset to the passage's end, or
-  from the passage's start to its end offset) the same way, and is dropped
-  (the whole passage at that end) when they changed. The same goes for links of every origin
+  ``span_dropped_at`` saying when. A range's offset follows the word at it
+  (the word its words begin with, or the word they stop after) the same way,
+  and is dropped (the whole passage at that end) when that word changed. The same goes for links of every origin
   and state; rule links carry no span, and the issue-key rule runs again
   over the passage after the commit. A quote is read from the new text,
   which holds only the placeholder where something was redacted.
@@ -90,6 +89,7 @@ import logging
 import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 
 from sqlalchemy import Update, and_, case, exists, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -153,6 +153,15 @@ def _clamp_spans(passage_id: uuid.UUID, length: int) -> Update:
     )
 
 
+@dataclass(frozen=True)
+class _Cut:
+    """A split: the first part's length, where the second part began in the old text, and its length."""
+
+    first_length: int
+    second_offset: int
+    second_length: int
+
+
 #: What removed held links to dead targets, as their audit row says (``passage_link_audit``).
 TRIGGER_DELETE = "delete"
 TRIGGER_REPLACE = "replace"
@@ -172,8 +181,9 @@ class PassageLinkHooks:
     ) -> None:
         del cut  # the first part's own length decides: the whitespace at the cut is trimmed from both parts
         new_number = (await _numbers(session, new_passage_id))[new_passage_id]
-        first_length = await _length(session, passage_id)
-        await self._split_ranges(session, passage_id, (new_passage_id, new_number), first_length, second_offset)
+        first_length, second_length = await _length(session, passage_id), await _length(session, new_passage_id)
+        cut_at = _Cut(first_length, second_offset, second_length)
+        await self._split_ranges(session, passage_id, (new_passage_id, new_number), cut_at)
         moves = update(PassageLink).execution_options(synchronize_session=False)
         mine = and_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id.is_(None), not_(_is_rule()))
         # A link to the whole passage now covers both parts: a range.
@@ -197,7 +207,7 @@ class PassageLinkHooks:
                 end_passage_id=new_passage_id,
                 end_passage_number=new_number,
                 span_start=func.nullif(PassageLink.span_start, 0),
-                span_end=PassageLink.span_end - second_offset,
+                span_end=func.nullif(PassageLink.span_end - second_offset, second_length),
             )
         )
         await session.execute(_clamp_spans(passage_id, first_length))
@@ -208,28 +218,30 @@ class PassageLinkHooks:
         session: AsyncSession,
         passage_id: uuid.UUID,
         second: tuple[uuid.UUID, int],
-        first_length: int,
-        second_offset: int,
+        cut: _Cut,
     ) -> None:
         """Ranges starting or ending on the split passage: each end goes to the part that holds its offset.
 
         An end without an offset (the passage's end) goes to the second part; a start without one (its start)
-        stays on the first. An offset in the whitespace at the cut keeps to the words next to it.
+        stays on the first. An offset in the whitespace at the cut keeps to the words next to it; an end at its
+        part's own end is stored as none.
         """
         moves = update(PassageLink).execution_options(synchronize_session=False)
         ending = PassageLink.end_passage_id == passage_id
         await session.execute(
-            moves.where(ending, or_(PassageLink.span_end.is_(None), PassageLink.span_end > second_offset)).values(
-                end_passage_id=second[0], end_passage_number=second[1], span_end=PassageLink.span_end - second_offset
+            moves.where(ending, or_(PassageLink.span_end.is_(None), PassageLink.span_end > cut.second_offset)).values(
+                end_passage_id=second[0],
+                end_passage_number=second[1],
+                span_end=func.nullif(PassageLink.span_end - cut.second_offset, cut.second_length),
             )
         )
-        await session.execute(moves.where(ending, PassageLink.span_end > first_length).values(span_end=first_length))
+        await session.execute(moves.where(ending, PassageLink.span_end >= cut.first_length).values(span_end=None))
         starting = and_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id.is_not(None))
         await session.execute(
-            moves.where(starting, PassageLink.span_start >= first_length).values(
+            moves.where(starting, PassageLink.span_start >= cut.first_length).values(
                 passage_id=second[0],
                 passage_number=second[1],
-                span_start=func.nullif(func.greatest(PassageLink.span_start - second_offset, 0), 0),
+                span_start=func.nullif(func.greatest(PassageLink.span_start - cut.second_offset, 0), 0),
             )
         )
 
@@ -337,16 +349,17 @@ class PassageLinkHooks:
         )
         # The ends of ranges on the passage: an offset in the hidden range moves to the placeholder's edge
         # (so the range covers all of it), one after it moves by the change in length.
+        # A start at the passage's start, or an end at its end, is stored as none (the whole passage there).
         offset = PassageLink.span_start
         await session.execute(
             spans.where(
                 PassageLink.passage_id == passage_id, PassageLink.end_passage_id.is_not(None), offset > start
-            ).values(span_start=case((offset >= end, offset + delta), else_=start))
+            ).values(span_start=func.nullif(case((offset >= end, offset + delta), else_=start), 0))
         )
-        offset = PassageLink.span_end
+        offset, new_length = PassageLink.span_end, await _length(session, passage_id)
         await session.execute(
             spans.where(PassageLink.end_passage_id == passage_id, offset > start).values(
-                span_end=case((offset >= end, offset + delta), else_=start + length)
+                span_end=func.nullif(case((offset >= end, offset + delta), else_=start + length), new_length)
             )
         )
 
@@ -369,10 +382,10 @@ class PassageLinkHooks:
         if not links:
             return
         # The words each link quotes from this passage: its span, or the part of it a range takes in.
-        quoted = [_words_on(link, passage_id, len(old_text)) for link in links]
+        quoted = [_words_on(link, passage_id, old_text) for link in links]
         spans = conversations.remap_spans(old_text, new_text, quoted, (conversations.REDACTED_PLACEHOLDER,))
         for link, span in zip(links, spans, strict=True):
-            _follow_edit(link, passage_id, span)
+            _follow_edit(link, passage_id, span, len(new_text))
         await session.flush()
 
     async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID], actor: User) -> None:
@@ -394,24 +407,51 @@ async def _drop(session: AsyncSession, actor: User, scope: ColumnElement[bool], 
     await passage_link_audit.audit_dropped(session, actor, dropped, trigger)
 
 
-def _words_on(link: PassageLink, passage_id: uuid.UUID, length: int) -> tuple[int, int]:
-    """The span of the old text *link* quotes: its own span, the tail a range starts in, the head it ends in."""
+def _words_on(link: PassageLink, passage_id: uuid.UUID, text: str) -> tuple[int, int]:
+    """The words of the old *text* that hold *link* in place: its span, or the word at a range's offset.
+
+    A range's start is held by the word it begins with, its end by the word it stops after, so an edit
+    elsewhere in the passage leaves the offset where its words are.
+    """
     if link.end_passage_id is None:
         # The query keeps links with a span; the check constraint sets both ends of one passage's span together.
         return (link.span_start or 0, link.span_end or 0)
     if link.passage_id == passage_id:
-        return (link.span_start or 0, length)
-    return (0, link.span_end or 0)
+        start = link.span_start or 0
+        return (start, _word_end(text, start))
+    end = link.span_end or 0
+    return (_word_start(text, end), end)
 
 
-def _follow_edit(link: PassageLink, passage_id: uuid.UUID, span: tuple[int, int] | None) -> None:
-    """Set *link*'s offsets in the edited passage to *span*, where its words are now; None gives them up."""
+def _word_end(text: str, at: int) -> int:
+    """Where the first word from *at* ends (whitespace before it skipped)."""
+    while at < len(text) and text[at].isspace():
+        at += 1
+    while at < len(text) and not text[at].isspace():
+        at += 1
+    return at
+
+
+def _word_start(text: str, at: int) -> int:
+    """Where the last word before *at* begins (whitespace after it skipped)."""
+    while at > 0 and text[at - 1].isspace():
+        at -= 1
+    while at > 0 and not text[at - 1].isspace():
+        at -= 1
+    return at
+
+
+def _follow_edit(link: PassageLink, passage_id: uuid.UUID, span: tuple[int, int] | None, length: int) -> None:
+    """Set *link*'s offsets in the edited passage (now *length* long) to *span*; None gives them up.
+
+    A range's start at the passage's start, or end at its end, is stored as none.
+    """
     if link.end_passage_id is None:
         link.span_start, link.span_end = span if span is not None else (None, None)
     elif link.passage_id == passage_id:
         link.span_start = (span[0] or None) if span is not None else None
     else:
-        link.span_end = span[1] if span is not None else None
+        link.span_end = span[1] if span is not None and span[1] < length else None
     if span is None:
         # The transaction's time, as in _clamp_spans.
         link.span_dropped_at = func.now()
@@ -435,7 +475,7 @@ def _write(link: PassageLink, extent: Extent, numbers: dict[uuid.UUID, int]) -> 
 
 
 def _spanned() -> ColumnElement[bool]:
-    """Links with a span of one passage, or a range with an offset in its first passage (with ``end_passage_id``)."""
+    """Links with a start offset; callers add ``end_passage_id IS NULL`` for spans of one passage."""
     return PassageLink.span_start.is_not(None)
 
 

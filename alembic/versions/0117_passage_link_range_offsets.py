@@ -16,7 +16,8 @@ changes and nothing needs to be run after the upgrade.
 Core tables only (no ``conv`` table is touched).
 
 Downgrade: clears the offsets of every range (they quote whole passages
-again) and puts the old constraint back.
+again; ``span_dropped_at`` says when, as for an edit) and puts the old
+constraint back.
 """
 
 from __future__ import annotations
@@ -50,7 +51,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_constraint(_NAME, "passage_links", type_="check")
     op.execute(
-        "UPDATE passage_links SET span_start = NULL, span_end = NULL"
+        "UPDATE passage_links SET span_start = NULL, span_end = NULL,"
+        " span_dropped_at = COALESCE(span_dropped_at, now())"
         " WHERE end_passage_id IS NOT NULL AND (span_start IS NOT NULL OR span_end IS NOT NULL)"
     )
     op.create_check_constraint(_NAME, "passage_links", _OLD)

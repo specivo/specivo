@@ -10,6 +10,11 @@ its last (the same passage for a link to one passage), in code points:
   (NULL: at its end). Each end is set or NULL on its own, so a range that
   never had offsets quotes whole passages, as before offsets existed.
 
+The database refuses a range start of 0; it cannot know a passage's length,
+so every write path (create, split, merge, edit, redact) stores a range end
+at its last passage's own end as none itself, and a merge stores a span
+covering all of the merged passage as none (``MergeLayout.part``).
+
 :class:`Extent` is that shape as the columns hold it. :func:`merged_extent`
 moves one link through a merge of two passages (``first`` and ``second``)
 so it keeps quoting exactly the words it quoted; :func:`union` covers two
@@ -174,14 +179,14 @@ def union(kept: Extent, other: Extent, merge: Merge, further_end: uuid.UUID | No
     *further_end* is the later of their two last passages when they differ and
     neither is the merged one (the caller reads the reading order).
     """
-    start = min(kept.start or 0, other.start or 0)
+    start, dropped = min(kept.start or 0, other.start or 0), any(e.dropped for e in (kept, other))
     ends = [(e.end_passage_id or merge.first, e.end) for e in (kept, other)]
     beyond = [(pid, end) for pid, end in ends if pid != merge.first]
     if not beyond:
         end = max(merge.layout.length if e is None else e for _pid, e in ends)
-        return _on_merged(start, end, merge, dropped=kept.dropped)
+        return _on_merged(start, end, merge, dropped=dropped)
     last, end_offset = _later_end(beyond, further_end)
-    return _range(merge.first, start, last, end_offset, merge, dropped=kept.dropped)
+    return _range(merge.first, start, last, end_offset, merge, dropped=dropped)
 
 
 def _later_end(ends: list[tuple[uuid.UUID, int | None]], further_end: uuid.UUID | None) -> tuple[uuid.UUID, int | None]:

@@ -328,3 +328,92 @@ async def test_redaction_moves_range_offsets_to_cover_the_placeholder(
         assert _shape(await _stored(db_session, ids[name])) == shape, name
         assert await _quote(client, world, name) == quote, name
         assert "4417" not in await _quote(client, world, name)
+
+
+async def test_redaction_from_the_passage_start_leaves_a_range_start_as_none(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    for name in ("Partly", "Whole"):
+        await add_issue(db_session, world, name)
+    number = await _meeting(client, world, "Open line. The code is 4417 9902.", CLOSING, "Second secret 7781 here.")
+    partly = await _link(client, world, number, 1, "Partly", end_number=2, span_start=5)
+    # A redaction from 0 that covers the start offset: the range takes in the placeholder, from the start.
+    one = (await passages(client, world, number))[1]
+    resp = await client.post(
+        f"{world.base}{number}/passages/1/redact/",
+        json={"start": 0, "end": 9, "lock_version": one["lock_version"]},
+        headers=await session_headers(client, world, "author"),
+    )
+    assert resp.status_code == 200, resp.text
+    stored = await _stored(db_session, partly)
+    assert _shape(stored) == (1, 2, None, None)
+    assert (await _quote(client, world, "Partly")).startswith(REDACTED_PLACEHOLDER)
+
+    # A whole-passage redaction of a range's first passage.
+    await _link(client, world, number, 2, "Whole", end_number=3, span_start=8)
+    two = (await passages(client, world, number))[2]
+    resp = await client.post(
+        f"{world.base}{number}/passages/2/redact/",
+        json={"lock_version": two["lock_version"]},
+        headers=await session_headers(client, world, "author"),
+    )
+    assert resp.status_code == 200, resp.text
+    assert await _quote(client, world, "Whole") == f"{REDACTED_PLACEHOLDER} Second secret 7781 here."
+
+
+async def test_an_edit_away_from_a_range_offset_keeps_it(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await add_issue(db_session, world, "Kept")
+    number = await _meeting(client, world, FIRST, SECOND)
+    rollout, review = FIRST.index("rollout"), SECOND.index("review") + len("review")
+    kept = await _link(client, world, number, 1, "Kept", end_number=2, span_start=rollout, span_end=review)
+
+    # Words after the start offset and before the end offset change; the words at the offsets stay.
+    await _edit(client, world, number, 1, "We ship the rollout on Monday.")
+    await _edit(client, world, number, 2, "Than we review the dashboards.")
+
+    stored = await _stored(db_session, kept)
+    assert _shape(stored) == (1, 2, rollout, review)
+    assert stored.span_dropped_at is None
+    assert await _quote(client, world, "Kept") == "rollout on Monday. Than we review"
+
+
+async def test_split_keeps_a_range_end_in_the_whitespace_at_the_cut_on_the_first_part(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await add_issue(db_session, world, "Cut")
+    head = "First half of it. Second half of it."
+    number = await _meeting(client, world, OPENING, head)
+    link_id = await _link(client, world, number, 1, "Cut", end_number=2, span_end=18)  # after the space at the cut
+
+    await _review(client, world, number, 2, "split", at=18)
+
+    # The end stops after the first part's words: all of that part, stored as none.
+    assert _shape(await _stored(db_session, link_id)) == (1, 2, None, None)
+    assert await _quote(client, world, "Cut") == f"{OPENING} First half of it."
+
+
+async def test_a_range_over_thai_text_quotes_by_code_points(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await add_issue(db_session, world, "Thai")
+    greeting, plan = "สวัสดีครับ ทุกคน", "แผนงาน พร้อมแล้ว"
+    number = await _meeting(client, world, greeting, plan)
+    start, stop = greeting.index("ทุกคน"), len("แผนงาน")
+    await _link(client, world, number, 1, "Thai", end_number=2, span_start=start, span_end=stop)
+    assert await _quote(client, world, "Thai") == "ทุกคน แผนงาน"
+
+
+async def test_merge_folds_two_ranges_to_the_further_end(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await add_issue(db_session, world, "Far")
+    number = await _meeting(client, world, FIRST, SECOND, OPENING, CLOSING)
+    kept = await _link(client, world, number, 1, "Far", end_number=3, span_start=3, span_end=4)
+    await _link(client, world, number, 2, "Far", end_number=4, span_start=5, span_end=6)
+
+    await _review(client, world, number, 1, "merge", force=True)
+
+    assert _shape(await _stored(db_session, kept)) == (1, 4, 3, 6)
+    assert await _quote(client, world, "Far") == f"{MERGED[3:]} {OPENING} Agreed"
