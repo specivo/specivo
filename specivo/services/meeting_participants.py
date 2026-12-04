@@ -261,7 +261,8 @@ async def plan[R: PersonRow](
     The rows of users the actor may not name (:func:`unnameable`) are kept
     as they are: the request could not list them.
     """
-    keep = {w.key for w in wanted} | await unnameable(session, actor, current.keys())
+    named = {w.key for w in wanted}
+    keep = named | await unnameable(session, actor, current.keys() - named)
     gone = [row for key, row in current.items() if key not in keep]
     new = [w for w in wanted if w.key not in current]
     recast = [(current[w.key], w.role) for w in wanted if w.key in current and current[w.key].role != w.role]

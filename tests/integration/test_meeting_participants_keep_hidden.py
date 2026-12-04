@@ -144,8 +144,9 @@ async def test_rest_replace_keeps_a_user_the_actor_may_not_list(
     assert not _named(str(body)), body
 
 
+@pytest.mark.parametrize("who", ["agent_for_meeting_only", "meeting_only"])
 async def test_rest_replace_that_only_leaves_out_hidden_users_changes_nothing(
-    client: AsyncClient, world: World, db_session: AsyncSession
+    client: AsyncClient, world: World, db_session: AsyncSession, who: str
 ) -> None:
     number = await _meeting(client, world, db_session)
     # Everyone the agent's person can name, as they are: only F is left out.
@@ -153,7 +154,7 @@ async def test_rest_replace_that_only_leaves_out_hidden_users_changes_nothing(
     before = await _stored(db_session, world, number)
     version = (await _row(db_session, world, number)).lock_version
 
-    await _replace(client, world, "agent_for_meeting_only", number, [*sent, {"external_name": GUEST}])
+    await _replace(client, world, who, number, [*sent, {"external_name": GUEST}])
 
     assert await _stored(db_session, world, number) == before
     assert (await _row(db_session, world, number)).lock_version == version
@@ -200,6 +201,12 @@ async def test_a_kept_user_is_neither_added_nor_removed(
     """Keeping F's row is not an add (no "added you" notification) and not a remove."""
     number = await _meeting(client, world, db_session)
     meeting = await _row(db_session, world, number)
+    before = await _stored(db_session, world, number)
+    guest_id = await db_session.scalar(
+        select(MeetingParticipant.external_participant_id).where(
+            MeetingParticipant.meeting_id == meeting.id, MeetingParticipant.external_participant_id.is_not(None)
+        )
+    )
     wanted = [
         meeting_participants.Wanted(("user", world.user("meeting_only").id), "attendee"),
         meeting_participants.Wanted(("user", world.user("author").id), "attendee"),
@@ -209,12 +216,23 @@ async def test_a_kept_user_is_neither_added_nor_removed(
 
     assert result.added_user_ids == (world.user("author").id,)
     assert result.removed_user_ids == (world.user("participant").id,)
-    stored = await _stored(db_session, world, number)
-    assert world.user("former").id in stored
+    assert result.removed_external_ids == (guest_id,)
+    former_id = world.user("former").id
+    assert (await _stored(db_session, world, number))[former_id] == before[former_id]
 
 
-async def test_series_replace_keeps_a_user_the_agents_person_may_not_list(
-    client: AsyncClient, world: World, db_session: AsyncSession
+async def _series_rows(db: AsyncSession, series_id: int) -> dict[int | None, str]:
+    rows = await db.execute(
+        select(MeetingSeriesParticipant.user_id, MeetingSeriesParticipant.role).where(
+            MeetingSeriesParticipant.series_id == series_id
+        )
+    )
+    return {uid: role for uid, role in rows.all()}
+
+
+@pytest.mark.parametrize("who", ["agent_for_meeting_only", "meeting_only"])
+async def test_series_replace_keeps_a_user_the_actor_may_not_list(
+    client: AsyncClient, world: World, db_session: AsyncSession, who: str
 ) -> None:
     base = f"/api/v1/projects/{world.project.key}/meeting-series/"
     body = {
@@ -223,27 +241,39 @@ async def test_series_replace_keeps_a_user_the_agents_person_may_not_list(
         "timezone": "Asia/Bangkok",
         "duration_minutes": 30,
         "recurrence": {"freq": "weekly", "byday": ["MO"]},
-        "participants": [{"user_id": world.user(n).id} for n in ("former", "meeting_only", "participant")],
+        "participants": [
+            {"user_id": world.user("former").id, "role": "organizer"},
+            *({"user_id": world.user(n).id} for n in ("meeting_only", "participant")),
+        ],
     }
     resp = await call(client, world, "author", "POST", base, json=body)
     assert resp.status_code == 201, resp.text
     series = resp.json()
     await _leave(db_session, world)
 
+    url = f"{base}{series['id']}/"
+    former_id = world.user("former").id
+
+    # Leaving out only F changes nothing: the series' lock_version stays.
+    same = [{"user_id": world.user(n).id} for n in ("meeting_only", "participant")]
+    resp = await call(
+        client, world, who, "PATCH", url, json={"lock_version": series["lock_version"], "participants": same}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["lock_version"] == series["lock_version"]
+
     resp = await call(
         client,
         world,
-        "agent_for_meeting_only",
+        who,
         "PATCH",
-        f"{base}{series['id']}/",
+        url,
         json={"lock_version": series["lock_version"], "participants": [{"user_id": world.user("meeting_only").id}]},
     )
 
     assert resp.status_code == 200, resp.text
     assert not _named(resp.text), resp.text
-    stored = set(
-        await db_session.scalars(
-            select(MeetingSeriesParticipant.user_id).where(MeetingSeriesParticipant.series_id == series["id"])
-        )
-    )
-    assert stored == {world.user("former").id, world.user("meeting_only").id}
+    assert await _series_rows(db_session, series["id"]) == {
+        former_id: "organizer",
+        world.user("meeting_only").id: "attendee",
+    }
