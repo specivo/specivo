@@ -12,15 +12,16 @@ import asyncio
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.models.meeting import Meeting
-from specivo.models.meeting_series import MeetingSeries
+from specivo.models.meeting_series import MeetingSeries, MeetingSeriesSpeaker
 from specivo.models.project import EnabledModule, Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.schemas.meeting_series import MeetingSeriesCreate, SeriesRecurrence
+from specivo.services.meeting_series_access import lock_series
 from specivo.services.meeting_series_service import MeetingSeriesService
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
@@ -64,6 +65,46 @@ async def test_concurrent_materialise_returns_one_meeting(db_engine: AsyncEngine
         async with AsyncSession(db_engine) as check:
             count = await check.scalar(select(func.count(Meeting.id)).where(Meeting.series_id == series.id))
             assert count == 1
+    finally:
+        async with AsyncSession(db_engine) as cleanup:
+            await cleanup.execute(delete(Project).where(Project.id == project.id))
+            await cleanup.execute(delete(SecurityAuditLog).where(SecurityAuditLog.user_id == admin.id))
+            await cleanup.execute(delete(User).where(User.id == admin.id))
+            await cleanup.commit()
+
+
+async def test_the_series_lock_does_not_block_rows_that_point_at_it(db_engine: AsyncEngine, realtime_recorder) -> None:
+    """A writer holding the series' lock does not stop a speaker mapping from remembering a label meanwhile.
+
+    The mapping holds its meeting's lock while it inserts the memory row, whose
+    foreign key check share-locks the series; a full row lock there would let
+    the two wait on each other (a deadlock with materialise or update).
+    """
+    async with AsyncSession(db_engine, expire_on_commit=False) as setup:
+        project = ProjectFactory.build(key="MSL", identifier="msl")
+        admin = AdminUserFactory.build(login="msl_admin", status="active")
+        setup.add_all([project, admin])
+        await setup.flush()
+        setup.add(EnabledModule(project_id=project.id, name="meetings"))
+        data = MeetingSeriesCreate(
+            name="Weekly planning",
+            dtstart=datetime(2026, 12, 7, 10, 0),
+            timezone="Asia/Bangkok",
+            recurrence=SeriesRecurrence(freq="weekly", byday=["MO"]),
+        )
+        series = await MeetingSeriesService().create(setup, project, data, admin)
+        await setup.commit()
+
+    try:
+        async with AsyncSession(db_engine, expire_on_commit=False) as holder:
+            held = await holder.get(MeetingSeries, series.id)
+            assert held is not None
+            await lock_series(holder, held)
+            async with AsyncSession(db_engine) as writer:
+                await writer.execute(text("SET LOCAL lock_timeout = '2s'"))
+                writer.add(MeetingSeriesSpeaker(series_id=series.id, label_normalized="team lead", user_id=admin.id))
+                await writer.commit()  # would time out under a full row lock
+            await holder.rollback()
     finally:
         async with AsyncSession(db_engine) as cleanup:
             await cleanup.execute(delete(Project).where(Project.id == project.id))

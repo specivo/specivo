@@ -148,3 +148,47 @@ async def test_a_remembered_user_who_left_is_not_mapped(
     await db_session.commit()
     second = await _occurrence(client, world, series_id, WEEKS[1])
     assert _who((await _import(client, world, second, "Team lead"))["Team lead"]) == (None, None)
+
+
+async def test_a_mapper_who_cannot_open_the_series_writes_no_memory(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    body = {
+        "name": "Board",
+        "dtstart": "2026-11-30T10:00:00",
+        "timezone": "Asia/Bangkok",
+        "recurrence": {"freq": "weekly", "byday": ["MO"]},
+        "visibility": "participants",
+        "participants": [{"user_id": world.user("participant").id}],
+    }
+    resp = await call(
+        client, world, "author", "POST", f"/api/v1/projects/{world.project.key}/meeting-series/", json=body
+    )
+    series_id = int(resp.json()["id"])
+    meeting = await call(
+        client,
+        world,
+        "author",
+        "POST",
+        f"/api/v1/projects/{world.project.key}/meeting-series/{series_id}/occurrences/",
+        json={"occurrence_at": WEEKS[0]},
+    )
+    number, lock = meeting.json()["number"], meeting.json()["lock_version"]
+    opened = await call(
+        client, world, "author", "PATCH", f"{world.base}{number}/", json={"lock_version": lock, "visibility": "project"}
+    )
+    assert opened.status_code == 200
+    speakers = await _import(client, world, number, "Team lead")
+    resp = await call(
+        client,
+        world,
+        "deleter",
+        "PATCH",
+        f"{world.base}{number}/speakers/{speakers['Team lead']['id']}/",
+        json={"user_id": world.user("member").id},
+    )
+    assert resp.status_code == 200, resp.text
+    remembered = await db_session.scalar(
+        select(MeetingSeriesSpeaker).where(MeetingSeriesSpeaker.series_id == series_id)
+    )
+    assert remembered is None

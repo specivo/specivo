@@ -47,8 +47,19 @@ from sqlalchemy.orm.exc import StaleDataError
 from specivo.core.exceptions import AppError, ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
-from specivo.models.meeting import STATUS_CANCELLED, STATUS_SCHEDULED, ExternalParticipant, Meeting
-from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant, MeetingSeriesTopic
+from specivo.models.meeting import (
+    STATUS_CANCELLED,
+    STATUS_SCHEDULED,
+    VISIBILITY_PARTICIPANTS,
+    ExternalParticipant,
+    Meeting,
+)
+from specivo.models.meeting_series import (
+    MeetingSeries,
+    MeetingSeriesParticipant,
+    MeetingSeriesSpeaker,
+    MeetingSeriesTopic,
+)
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.meeting import (
@@ -74,12 +85,13 @@ from specivo.schemas.meeting_series import (
 )
 from specivo.services import meeting_participants, meeting_series_rule
 from specivo.services.entity_link_types import ISSUE
-from specivo.services.meeting_access import meeting_not_found
+from specivo.services.external_participant_service import ExternalParticipantService
+from specivo.services.meeting_access import lock_meeting, meeting_not_found
 from specivo.services.meeting_link_service import resolve_target
 from specivo.services.meeting_series_access import guard, lock_series, person_sees, visible_series_clause
 from specivo.services.meeting_series_agenda import AgendaFor, issue_cards
 from specivo.services.meeting_service import MeetingService, Occurrence, principal_details
-from specivo.services.meeting_visibility import meeting_ref, visible_ids
+from specivo.services.meeting_visibility import meeting_ref, visible_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.provenance import stamp
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -103,6 +115,7 @@ NEXT_WITHIN = timedelta(days=MAX_WINDOW_DAYS)
 
 _audit = SecurityAuditService()
 _meetings = MeetingService()
+_externals = ExternalParticipantService()
 
 
 def _unknown_topic() -> ValidationError:
@@ -165,7 +178,7 @@ class MeetingSeriesService:
         ids = [s.id for s in series]
         participants, people = await self._participants_out(session, reader, ids, {s.author_id for s in series})
         topics = await self._topics_out(session, reader, ids)
-        cancelled = await self._cancelled(session, ids)
+        cancelled = await self._cancelled(session, ids, reader)
         return [
             MeetingSeriesOut(
                 id=s.id,
@@ -196,9 +209,12 @@ class MeetingSeriesService:
         found = meeting_series_rule.expand(series, now, now + NEXT_WITHIN)
         return next((at for at in found if at not in cancelled), None)
 
-    async def next_occurrence(self, session: AsyncSession, series: MeetingSeries, now: datetime) -> datetime | None:
-        """The first occurrence from *now* on, within a year, whose meeting is not cancelled."""
-        return self._next(series, now, (await self._cancelled(session, [series.id])).get(series.id, set()))
+    async def next_occurrence(
+        self, session: AsyncSession, series: MeetingSeries, now: datetime, reader: User
+    ) -> datetime | None:
+        """The first occurrence from *now* on, within a year, not cancelled as far as *reader* can tell."""
+        cancelled = await self._cancelled(session, [series.id], reader)
+        return self._next(series, now, cancelled.get(series.id, set()))
 
     async def agenda_for_occurrence(
         self, session: AsyncSession, series: MeetingSeries, occurrence_at: datetime | None, reader: User, now: datetime
@@ -207,12 +223,17 @@ class MeetingSeriesService:
 
         The occurrence's meeting counts only when *reader* may open it.
         """
-        at = _utc(occurrence_at) if occurrence_at is not None else await self.next_occurrence(session, series, now)
+        if occurrence_at is not None:
+            at: datetime | None = _utc(meeting_series_rule.anchor(occurrence_at, series.timezone))
+        else:
+            at = await self.next_occurrence(session, series, now, reader)
         meeting = None
         if at is not None:
             meeting = await session.scalar(
                 select(Meeting).where(Meeting.series_id == series.id, Meeting.occurrence_at == at)
             )
+            if meeting is None and not meeting_series_rule.is_occurrence(series, at):
+                raise _not_an_occurrence()
             if meeting is not None and not await visible_ids(session, reader, [meeting.id]):
                 meeting = None
         return AgendaFor(series, at, meeting)
@@ -228,12 +249,17 @@ class MeetingSeriesService:
             )
         return AgendaFor(series, meeting.occurrence_at if series is not None else None, meeting)
 
-    async def _cancelled(self, session: AsyncSession, series_ids: Sequence[int]) -> dict[int, set[datetime]]:
+    async def _cancelled(
+        self, session: AsyncSession, series_ids: Sequence[int], reader: User
+    ) -> dict[int, set[datetime]]:
+        """The cancelled occurrences of each series, among the meetings *reader* may open."""
         if not series_ids:
             return {}
         rows = await session.execute(
             select(Meeting.series_id, Meeting.occurrence_at).where(
-                Meeting.series_id.in_(series_ids), Meeting.status == STATUS_CANCELLED
+                Meeting.series_id.in_(series_ids),
+                Meeting.status == STATUS_CANCELLED,
+                await visible_meetings_clause(session, reader),
             )
         )
         out: dict[int, set[datetime]] = {}
@@ -412,10 +438,11 @@ class MeetingSeriesService:
         """The row fields *data* sets, in the shape the row keeps them."""
         sent = data.model_dump(exclude_unset=True, exclude={"lock_version", "participants", "topics", "recurrence"})
         zone = sent.get("timezone") or series.timezone
-        if "dtstart" in sent:
-            sent["dtstart"] = meeting_series_rule.anchor(sent["dtstart"], zone)
-        if data.recurrence is not None:
-            sent["recurrence"] = meeting_series_rule.stored(data.recurrence, zone)
+        # A new zone alone keeps the wall-clock time of the anchor and of ``until`` (10:00 stays 10:00).
+        dtstart = sent.get("dtstart", meeting_series_rule.wall_clock(series.dtstart, series.timezone))
+        sent["dtstart"] = meeting_series_rule.anchor(dtstart, zone)
+        rule = data.recurrence or meeting_series_rule.in_wall_clock(series.recurrence, series.timezone)
+        sent["recurrence"] = meeting_series_rule.stored(rule, zone)
         if "title" in sent and not sent["title"]:
             sent["title"] = sent.get("name") or series.name
         if "location" in sent:
@@ -423,12 +450,22 @@ class MeetingSeriesService:
         return sent
 
     async def delete(self, session: AsyncSession, series: MeetingSeries, actor: User) -> None:
-        """Delete the series; its meetings stay (``series_id`` becomes NULL), its memory and topics go."""
+        """Delete the series; its meetings stay (``series_id`` becomes NULL), its memory and topics go.
+
+        External people only this restricted series named go with it (``ExternalParticipantService.prune_orphans``).
+        """
         await guard(session, actor, Permission.DELETE_MEETINGS, series.project_id, series=series)
         await lock_series(session, series)
+        # Series, then its meetings (the order materialising takes), then the full row lock of the delete.
+        await session.execute(
+            select(Meeting.id).where(Meeting.series_id == series.id).order_by(Meeting.id).with_for_update()
+        )
+        await session.refresh(series, with_for_update=True)
+        guests = await _guests_of(session, series)
         await self._log(session, AuditEvent.MEETING_SERIES_DELETED, series, actor)
         await session.delete(series)
         await session.flush()
+        await _prune(session, series, guests)
 
     async def materialise(
         self,
@@ -448,7 +485,7 @@ class MeetingSeriesService:
         """
         await guard(session, actor, Permission.MANAGE_MEETINGS, project.id, series=series)
         await lock_series(session, series)
-        at = _utc(occurrence_at)
+        at = _utc(meeting_series_rule.anchor(occurrence_at, series.timezone))
         existing = await session.scalar(
             select(Meeting).where(Meeting.series_id == series.id, Meeting.occurrence_at == at)
         )
@@ -456,6 +493,7 @@ class MeetingSeriesService:
             if not await visible_ids(session, actor, [existing.id]):
                 raise meeting_not_found()
             if cancel and existing.status != STATUS_CANCELLED:
+                await lock_meeting(session, existing)
                 update = MeetingUpdate(lock_version=existing.lock_version, status=STATUS_CANCELLED)
                 existing = await _meetings.update(session, existing, update, actor)
             return existing, False
@@ -480,7 +518,7 @@ class MeetingSeriesService:
                 status=STATUS_CANCELLED if cancel else STATUS_SCHEDULED,
             ),
             actor,
-            occurrence=Occurrence(series.id, at, tuple(await self._series_people(session, series))),
+            occurrence=Occurrence(series.id, at, tuple(await self._series_people(session, series, actor))),
         )
         return meeting, True
 
@@ -498,13 +536,26 @@ class MeetingSeriesService:
         ]
         return await meeting_participants.resolve(session, project_id, as_meeting, actor)
 
-    async def _series_people(self, session: AsyncSession, series: MeetingSeries) -> list[meeting_participants.Wanted]:
-        rows = await session.scalars(
-            select(MeetingSeriesParticipant)
-            .where(MeetingSeriesParticipant.series_id == series.id)
-            .order_by(MeetingSeriesParticipant.id)
+    async def _series_people(
+        self, session: AsyncSession, series: MeetingSeries, actor: User
+    ) -> list[meeting_participants.Wanted]:
+        """The series' participants a new meeting gets: those the actor (and an agent's person) may still name.
+
+        Users must be active and listable, guests of the project visible to
+        them (checked under the project's guest lock, so a prune cannot take
+        one away before the insert). Anyone else is left out, not refused:
+        the actor did not name them.
+        """
+        rows = list(
+            await session.scalars(
+                select(MeetingSeriesParticipant)
+                .where(MeetingSeriesParticipant.series_id == series.id)
+                .order_by(MeetingSeriesParticipant.id)
+            )
         )
-        return [meeting_participants.Wanted(meeting_participants.key_of(row), row.role) for row in rows]
+        wanted = [meeting_participants.Wanted(meeting_participants.key_of(row), row.role) for row in rows]
+        allowed = await meeting_participants.still_nameable(session, series.project_id, [w.key for w in wanted], actor)
+        return [w for w in wanted if w.key in allowed]
 
     async def _replace_people(
         self, session: AsyncSession, series: MeetingSeries, wanted: Sequence[meeting_participants.Wanted], actor: User
@@ -522,6 +573,7 @@ class MeetingSeriesService:
         for row, role in recast:
             row.role = role
         await session.flush()
+        await _prune(session, series, [row.external_participant_id for row in gone])
         return bool(gone or new or recast)
 
     async def _resolve_topics(
@@ -618,6 +670,25 @@ def _materialised(meeting: Meeting, project_key: str) -> OccurrenceOut:
         meeting_ref=meeting_ref(project_key, meeting.number),
         meeting_number=meeting.number,
     )
+
+
+async def _prune(session: AsyncSession, series: MeetingSeries, guest_ids: Sequence[int | None]) -> None:
+    """Delete the guests a restricted series stopped naming that nothing else names (as a restricted meeting does)."""
+    if series.visibility == VISIBILITY_PARTICIPANTS:
+        await _externals.prune_orphans(session, series.project_id, [g for g in guest_ids if g is not None])
+
+
+async def _guests_of(session: AsyncSession, series: MeetingSeries) -> list[int]:
+    """The external people *series* names: default participants and its speaker memory."""
+    ids: set[int] = set()
+    for model in (MeetingSeriesParticipant, MeetingSeriesSpeaker):
+        rows = await session.scalars(
+            select(model.external_participant_id).where(
+                model.series_id == series.id, model.external_participant_id.is_not(None)
+            )
+        )
+        ids |= {eid for eid in rows if eid is not None}
+    return sorted(ids)
 
 
 def _participant_row(series: MeetingSeries, item: meeting_participants.Wanted, actor: User) -> MeetingSeriesParticipant:

@@ -94,6 +94,27 @@ async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set
     return set((await session.execute(stmt)).scalars())
 
 
+async def still_nameable(
+    session: AsyncSession, project_id: int, keys: Sequence[PersonKey], actor: User
+) -> set[PersonKey]:
+    """The people among *keys* the actor (and an agent's person) may still name as participants.
+
+    Users active and listable by every viewer, guests of the project every
+    viewer sees. Takes the project's guest lock first when there are guests,
+    so a prune cannot take one away before the caller inserts its rows.
+    """
+    user_ids = {pid for kind, pid in keys if kind == "user"}
+    guest_ids = [pid for kind, pid in keys if kind == "external"]
+    if guest_ids:
+        await lock_guest_changes(session, project_id)
+    allowed = set(keys)
+    for viewer in await viewers(session, actor):
+        users = await usable_users(session, viewer, user_ids)
+        guests = await _externals.by_ids(session, project_id, guest_ids, viewer) if guest_ids else []
+        allowed &= {("user", uid) for uid in users} | {("external", gid) for gid in guests}
+    return allowed
+
+
 async def viewers(session: AsyncSession, actor: User) -> list[User]:
     """The actor, and the person an agent acts for: both must be able to see what a write names.
 

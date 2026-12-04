@@ -81,24 +81,34 @@ async def issue_cards(session: AsyncSession, reader: User, issue_ids: Sequence[i
     visible = await _seen_by_all(session, reader, items) if items else set()
     if not visible:
         return []
+    closed = await _closed_flags(session, [item[1] for item in visible])
+    nodes = await describe_items(session, visible)
+    return [
+        IssueCard(item[1], AgendaIssueOut(issue_ref=node.ref, subject=node.title, url=node.url or ""), closed[item[1]])
+        for item in items
+        if item in visible and item[1] in closed and (node := nodes.get(item)) is not None
+    ]
+
+
+async def _closed_flags(session: AsyncSession, issue_ids: list[int]) -> dict[int, bool]:
+    """Whether each of *issue_ids* has a status of the ``closed`` category."""
     rows = await session.execute(
         select(Issue.id, IssueStatus.category == "closed")
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
-        .where(Issue.id.in_([item[1] for item in visible]))
+        .where(Issue.id.in_(issue_ids))
     )
-    closed = {issue_id: bool(is_closed) for issue_id, is_closed in rows.all()}
-    nodes = await describe_items(session, visible)
-    cards = []
-    for item in items:
-        node = nodes.get(item)
-        if item in visible and node is not None and item[1] in closed:
-            out = AgendaIssueOut(issue_ref=node.ref, subject=node.title, url=node.url or "")
-            cards.append(IssueCard(item[1], out, bool(closed[item[1]])))
-    return cards
+    return {issue_id: bool(is_closed) for issue_id, is_closed in rows.all()}
 
 
 async def _open_issues(session: AsyncSession, reader: User, issue_ids: Sequence[int]) -> list[AgendaIssueOut]:
     return [card.out for card in await issue_cards(session, reader, issue_ids) if not card.closed]
+
+
+@dataclass(frozen=True, slots=True)
+class _Earlier:
+    id: int
+    number: int
+    status: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,11 +179,14 @@ class MeetingAgendaService:
         reader: User,
         before: datetime | None,
         meeting: Meeting | None,
-    ) -> list[Meeting]:
-        """The meetings of *series* before *before* that *reader* may open, latest first."""
-        stmt = select(Meeting).where(Meeting.series_id == series.id, await visible_meetings_clause(session, reader))
+    ) -> list[_Earlier]:
+        """Id, number and status of the meetings of *series* before *before* that *reader* may open, latest first."""
+        stmt = select(Meeting.id, Meeting.number, Meeting.status).where(
+            Meeting.series_id == series.id, await visible_meetings_clause(session, reader)
+        )
         if before is not None:
             stmt = stmt.where(Meeting.starts_at < before)
         if meeting is not None:
             stmt = stmt.where(Meeting.id != meeting.id)
-        return list((await session.scalars(stmt.order_by(Meeting.starts_at.desc(), Meeting.number.desc()))).all())
+        rows = await session.execute(stmt.order_by(Meeting.starts_at.desc(), Meeting.number.desc()))
+        return [_Earlier(mid, number, status) for mid, number, status in rows.all()]

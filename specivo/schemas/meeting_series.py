@@ -150,6 +150,13 @@ class MeetingSeriesUpdate(_SeriesFields):
     participants: list[SeriesParticipantIn] | None = Field(default=None, max_length=MAX_PARTICIPANTS)
     topics: list[str] | None = Field(default=None, max_length=MAX_TOPICS)
 
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value:
+            raise ValueError("The name must not be empty")
+        return value
+
     @model_validator(mode="after")
     def _required_stay_set(self) -> Self:
         for name in (

@@ -92,9 +92,15 @@ async def get_for_reader(
 
 
 async def lock_series(session: AsyncSession, series: MeetingSeries) -> None:
-    """Take the series' row lock (writes and materialising queue on it); a series deleted meanwhile is 404."""
+    """Take the series' row lock (writes and materialising queue on it); a series deleted meanwhile is 404.
+
+    ``FOR NO KEY UPDATE``: it does not block the foreign key checks of rows
+    that point at the series (a speaker mapping remembering a label while
+    holding its meeting's lock), so no lock cycle forms with them. A delete
+    takes the full lock itself.
+    """
     try:
-        await session.refresh(series, with_for_update=True)
+        await session.refresh(series, with_for_update={"key_share": True})
     except InvalidRequestError as exc:
         raise series_not_found() from exc
 

@@ -440,3 +440,110 @@ async def test_an_agent_is_bound_by_its_person(client: AsyncClient, world: World
     assert str(series["id"]) not in str(refusal.details)
     meetings = await db_session.scalar(select(Meeting.id).where(Meeting.series_id == series["id"]))
     assert meetings is None
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups: zone changes, local occurrence times, blank names, stale people
+# ---------------------------------------------------------------------------
+
+
+async def test_changing_only_the_zone_keeps_the_wall_clock_time(client: AsyncClient, world: World) -> None:
+    series = await _create(
+        client, world, recurrence={"freq": "weekly", "byday": ["MO"], "until": "2027-06-28T10:00:00"}
+    )
+    resp = await call(
+        client,
+        world,
+        "author",
+        "PATCH",
+        f"{_base(world)}{series['id']}/",
+        json={"lock_version": series["lock_version"], "timezone": "Europe/Berlin"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["dtstart"] == "2026-12-07T09:00:00Z"  # 10:00 in Berlin (winter), as it was 10:00 in Bangkok
+    until = datetime.fromisoformat(body["recurrence"]["until"])
+    assert until == datetime(2027, 6, 28, 8, 0, tzinfo=UTC)  # 10:00 in Berlin (summer)
+    listed = (await _occurrences(client, world, series["id"], "2027-06-20T00:00:00Z", "2027-07-10T00:00:00Z")).json()
+    assert [o["starts_at"] for o in listed["items"]] == ["2027-06-21T08:00:00Z", "2027-06-28T08:00:00Z"]
+
+
+async def test_an_occurrence_without_an_offset_is_local_time(client: AsyncClient, world: World) -> None:
+    series = await _create(client, world)
+    created = await _materialise(client, world, series["id"], "2026-12-07T10:00:00")
+    assert created.status_code == 201, created.text
+    assert created.json()["occurrence_at"] == MONDAY
+    url = f"{_base(world)}{series['id']}/agenda/"
+    local = await call(client, world, "author", "GET", url, params={"occurrence_at": "2026-12-14T10:00:00"})
+    assert local.status_code == 200 and local.json()["occurrence_at"] == "2026-12-14T03:00:00Z"
+    wrong = await call(client, world, "author", "GET", url, params={"occurrence_at": "2026-12-15T10:00:00"})
+    assert wrong.status_code == 422 and wrong.json()["errors"][0]["code"] == "not_an_occurrence"
+
+
+async def test_a_blank_name_on_update_is_422(client: AsyncClient, world: World) -> None:
+    series = await _create(client, world)
+    resp = await call(
+        client,
+        world,
+        "author",
+        "PATCH",
+        f"{_base(world)}{series['id']}/",
+        json={"lock_version": series["lock_version"], "name": "   "},
+    )
+    assert resp.status_code == 422
+
+
+async def test_materialising_leaves_out_people_who_can_no_longer_be_named(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    series = await _create(client, world, participants=_users(world, "participant", "issues_only"))
+    world.user("issues_only").status = "locked"
+    await db_session.commit()
+    meeting = (await _materialise(client, world, series["id"], MONDAY)).json()
+    assert [p["user"]["login"] for p in meeting["participants"]] == [world.user("participant").login]
+
+
+# ---------------------------------------------------------------------------
+# External participants named by a series
+# ---------------------------------------------------------------------------
+
+
+async def _guest(client: AsyncClient, world: World, name: str) -> int:
+    url = f"/api/v1/projects/{world.project.key}/external-participants/"
+    resp = await call(client, world, "author", "POST", url, json={"name": name})
+    assert resp.status_code == 201, resp.text
+    return int(resp.json()["id"])
+
+
+async def test_a_guest_of_a_restricted_series_is_hidden_and_protected(client: AsyncClient, world: World) -> None:
+    guest = await _guest(client, world, "Kanya Srisuk")
+    series = await _create(
+        client,
+        world,
+        visibility="participants",
+        participants=[*_users(world, "participant", "deleter"), {"external_participant_id": guest}],
+    )
+    directory = f"/api/v1/projects/{world.project.key}/external-participants/"
+    hidden = await call(client, world, "manager", "GET", directory)
+    assert "Kanya Srisuk" not in hidden.text
+    assert (await call(client, world, "manager", "DELETE", f"{directory}{guest}/")).status_code == 404
+    assert (
+        await call(client, world, "manager", "PATCH", f"{directory}{guest}/", json={"name": "X"})
+    ).status_code == 404
+    seen = await call(client, world, "participant", "GET", directory)
+    assert "Kanya Srisuk" in seen.text
+    in_use = await call(client, world, "author", "DELETE", f"{directory}{guest}/")
+    assert in_use.status_code == 409
+
+    # A restricted meeting of the series that drops the guest does not prune them: the series still names them.
+    meeting = (await _materialise(client, world, series["id"], MONDAY)).json()
+    resp = await call(
+        client, world, "author", "PUT", f"{world.base}{meeting['number']}/participants/", json={"participants": []}
+    )
+    assert resp.status_code == 200, resp.text
+    again = (await call(client, world, "author", "GET", f"{_base(world)}{series['id']}/")).json()
+    assert [p["external"]["id"] for p in again["participants"] if p["external"]] == [guest]
+
+    # Deleting the restricted series prunes a guest nothing else names.
+    assert (await call(client, world, "deleter", "DELETE", f"{_base(world)}{series['id']}/")).status_code == 204
+    assert (await call(client, world, "author", "GET", f"{directory}{guest}/")).status_code == 404

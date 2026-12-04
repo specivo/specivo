@@ -40,6 +40,19 @@ def anchor(value: datetime, zone: str) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=ZoneInfo(zone))
 
 
+def wall_clock(value: datetime, zone: str) -> datetime:
+    """*value* as the wall-clock time it shows in *zone*, without an offset."""
+    return value.astimezone(ZoneInfo(zone)).replace(tzinfo=None)
+
+
+def in_wall_clock(recurrence: dict[str, Any], zone: str) -> SeriesRecurrence:
+    """A stored rule with ``until`` as wall-clock time in *zone* (to re-anchor it in another zone)."""
+    rule = SeriesRecurrence.model_validate(recurrence)
+    if rule.until is not None and rule.until.tzinfo is not None:
+        rule = rule.model_copy(update={"until": wall_clock(rule.until, zone)})
+    return rule
+
+
 def stored(rule: SeriesRecurrence, zone: str) -> dict[str, Any]:
     """The JSON the series keeps for *rule*: no empty parts, ``until`` as an instant (local without an offset)."""
     data = rule.model_dump(exclude_none=True)

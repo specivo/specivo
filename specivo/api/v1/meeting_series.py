@@ -80,9 +80,7 @@ async def _find(
     permission: Permission = Permission.VIEW_MEETINGS,
 ) -> tuple[Project, MeetingSeries]:
     """The series the caller may open (404, audited for an agent stopped by its person on a write), then 403."""
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, user)
-    await require_access(db, user, project, request=request)
+    project = await _project(db, project_key, user, request)
     reading = permission is Permission.VIEW_MEETINGS
     series = await get_for_reader(db, project, series_id, user, audit_as=None if reading else permission)
     if not reading:
