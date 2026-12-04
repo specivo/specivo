@@ -15,16 +15,18 @@ links are still there), and never names the private issue.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.passage import Passage
 from specivo.mcp.register.meeting_passages import specivo_edit_passage
 from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
+from specivo.models.project import EnabledModule
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import conversation_orphans
 from specivo.testing.sql_recorder import recorded_statements
@@ -280,3 +282,86 @@ async def test_a_links_404_runs_the_same_statements_for_another_meeting_a_hidden
     # Nothing was removed (the trashed page's link is hidden from everyone, so count it in the table).
     assert len(await links(client, world, "manager", second)) == 1
     assert (await _state(db_session, await _conversation_id(db_session, world, second)))[1] == 2
+
+
+# ---------------------------------------------------------------------------
+# 5. A link to a dead target blocks no passage delete; a live hidden one still does
+# ---------------------------------------------------------------------------
+
+
+async def _link_ids(db: AsyncSession, conversation_id: int) -> set[int]:
+    return set(await db.scalars(select(PassageLink.id).where(PassageLink.conversation_id == conversation_id)))
+
+
+async def _wiki_off(db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int) -> int:
+    """A live wiki page the manager links passage *passage* to, then the project's wiki module goes off."""
+    from specivo.services.wiki_service import WikiService
+
+    page, _content = await WikiService().create_page(db, w.project.id, "Plan notes", "Notes", w.user("manager"))
+    await db.commit()
+    made = await link(client, w, "manager", number, passage, f"wiki:{w.project.key}/{page.slug}")
+    assert made.status_code == 201, made.text
+    await db.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == w.project.id, EnabledModule.name == "wiki")
+    )
+    await db.commit()
+    return int(made.json()["id"])
+
+
+@pytest.mark.parametrize("dead", [_trashed_page, _wiki_off], ids=["page-in-the-trash", "module-off"])
+async def test_a_passage_linked_only_to_a_dead_target_is_deleted_with_its_link(
+    client: AsyncClient, world: World, db_session: AsyncSession, dead: Callable[..., Awaitable[int]]
+) -> None:
+    """Nobody can see or unlink a dead target's link; a meeting manager deletes the passage, the link goes too."""
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    link_id = await dead(db_session, world, client, number, 2)
+    assert await _link_ids(db_session, conversation_id) == {link_id}
+
+    # meeting_only manages meetings but may not even change pages.
+    resp = await call(client, world, "meeting_only", "DELETE", f"{world.base}{number}/passages/2/")
+    assert resp.status_code == 204, resp.text
+    texts, count = await _state(db_session, conversation_id)
+    assert texts == [CUES[0][1], CUES[2][1]] and count == 0
+
+
+@pytest.mark.usefixtures("tool_engine", "use_test_session")
+async def test_the_tool_deletes_a_passage_linked_only_to_a_trashed_page(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    await _trashed_page(db_session, world, client, number, 2)
+
+    await mcp_meeting_world.call(
+        world, "meeting_only", specivo_edit_passage, ref=f"meeting:PLH/{number}", number=2, op="delete"
+    )
+    texts, count = await _state(db_session, conversation_id)
+    assert texts == [CUES[0][1], CUES[2][1]] and count == 0
+
+
+@pytest.mark.usefixtures("tool_engine", "use_test_session")
+async def test_a_live_hidden_target_still_blocks_the_delete_next_to_a_dead_one(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    await _trashed_page(db_session, world, client, number, 2)
+    assert (await link(client, world, "manager", number, 2, _key(world, PRIVATE))).status_code == 201
+    url = f"{world.base}{number}/passages/2/"
+    before = await _state(db_session, conversation_id)
+
+    # The author may not see the private issue: refused, told only that hidden items hold it.
+    resp = await call(client, world, "author", "DELETE", url)
+    assert resp.status_code == 409 and code(resp) == "passage_has_links", resp.text
+    assert HIDDEN_PHRASE in resp.text
+    _private_not_named(world, resp.text)
+    # The manager sees every live target: the dead page is no item "you may not see".
+    resp = await call(client, world, "manager", "DELETE", url)
+    assert resp.status_code == 409 and HIDDEN_PHRASE not in resp.text, resp.text
+    assert await _state(db_session, conversation_id) == before
+
+    message = await mcp_meeting_world.refused_fresh(
+        db_session, world, "manager", specivo_edit_passage, ref=f"meeting:PLH/{number}", number=2, op="delete"
+    )
+    assert _key(world, PRIVATE) in message and HIDDEN_PHRASE not in message, message
