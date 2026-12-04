@@ -227,6 +227,24 @@ Migration `0119` adds `issues.on_behalf_of_id` and fills it from each issue's cr
 It runs on its own; you don't need to do anything. Issues an agent created without a description
 before this release have no such history entry and stay unmarked.
 
+An agent's own issues now follow the person it works for (see
+[Issues an agent creates for a person](../ai-agents/api-keys.md#issues-an-agent-creates-for-a-person)).
+An agent that works for a person no longer counts an unmarked issue it created as its own: where
+its role shows only its own issues it stops seeing such issues, it stops seeing the private ones
+under any role, and it loses the rights it held only as their author (resolving threads, adding
+files with *Create issues* alone). To count them, run as the database owner:
+
+```sql
+SELECT i.id, i.subject, u.login
+  FROM issues i JOIN users u ON u.id = i.author_id
+ WHERE u.is_service_account AND u.works_for_id IS NOT NULL AND i.on_behalf_of_id IS NULL;
+```
+
+If an agent still needs some of them, assign them to it or give it a role that shows all issues.
+Only for an agent that has always worked for the same person, you may mark its issues for that
+person yourself:
+`UPDATE issues SET on_behalf_of_id = <person id> WHERE author_id = <agent id> AND on_behalf_of_id IS NULL;`
+
 ### Schema clean-up
 
 Migration `0108` brings the database in line with the models: two API key columns become `BIGINT`,

@@ -55,6 +55,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.realtime.envelope import REASON_FORBIDDEN, REASON_NOT_FOUND
 from specivo.realtime.events import TOPIC_ISSUE, TOPIC_PROJECT, Audience, issue_topic, project_topic, split_topic
+from specivo.services.issue_ownership import authorship_counts
 
 Visibility = Literal["all", "own"]
 TopicKind = Literal["project", "issue"]
@@ -106,7 +107,8 @@ class Grant:
     ``visibility`` (``all`` or ``own``), ``private_notes``
     (``JournalService.can_view_private_notes``) and ``resolved_at``.
     ``is_agent`` / ``works_for_id`` describe the user for the authorship part
-    of the own-issue rule, as of the resolution.
+    of the own-issue rule, as of the resolution. They have no defaults, so a
+    grant never treats an agent's authorship as a person's by omission.
     """
 
     topic: str
@@ -115,8 +117,8 @@ class Grant:
     visibility: Visibility
     private_notes: bool
     resolved_at: datetime
-    is_agent: bool = False
-    works_for_id: int | None = None
+    is_agent: bool
+    works_for_id: int | None
 
     def is_stale(self, now: datetime, max_age_seconds: float) -> bool:
         return (now - self.resolved_at).total_seconds() > max_age_seconds
@@ -140,8 +142,6 @@ def _visible(
     user_ids: tuple[int, ...],
     authored_by: tuple[int, int | None] | None,
 ) -> bool:
-    from specivo.services.issue_ownership import authorship_counts
-
     own = user_id in user_ids or (
         authored_by is not None
         and authored_by[0] == user_id

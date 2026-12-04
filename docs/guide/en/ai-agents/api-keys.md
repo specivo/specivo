@@ -222,10 +222,12 @@ For the agent, an issue it created is its own only while it works for the person
 created for:
 
 - when an administrator makes the agent work for somebody else, the issues it created for the
-  previous person stop being its own. Where its role shows only its own issues, it no longer sees
-  them, and its new person gets no authorship rights on them (resolving threads, adding files) through
-  it. It still sees and works on them in every other way its roles allow, for example when they are
-  assigned to it or its role shows all issues;
+  previous person stop being its own. Where its role shows only its own issues it no longer sees
+  them, and whatever its role it no longer sees the private ones. Its new person gets no authorship
+  rights on them (resolving threads, adding files) through it. It still sees and works on them in
+  every other way its roles allow, for example when they are assigned to it or, for issues that are
+  not private, when its role shows all issues. So when you move an agent, unassign it from the
+  previous person's private issues, or its new person can read them through it;
 - an agent that works for nobody keeps the issues it created while it worked for nobody;
 - an issue that records no person (created by an agent that worked for nobody, or older than this
   record and not filled in by the upgrade) is nobody's own through the agent: an agent that works

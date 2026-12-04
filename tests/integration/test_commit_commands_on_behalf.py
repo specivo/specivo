@@ -233,10 +233,10 @@ class TestFixes:
     async def test_a_private_issue_the_person_cannot_see_is_refused_before_its_state(
         self, client, db_session, world, queued
     ):
-        """The agent wrote the private issue and sees it; ``pat`` cannot, so the issue's state is not reported."""
+        """The private issue is assigned to the agent, which sees it; ``pat`` cannot, so its state is not reported."""
         w = world
         issue = await _stored(db_session, w)
-        issue.is_private, issue.author_id, issue.status_id = True, w.user("for_pat").id, w.fixed.id
+        issue.is_private, issue.assigned_to_id, issue.status_id = True, w.user("for_pat").id, w.fixed.id
         await db_session.commit()
 
         detail = await _push(client, db_session, w, "for_pat", "Fixes OBO-1", queued)

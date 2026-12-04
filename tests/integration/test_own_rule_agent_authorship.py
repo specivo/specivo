@@ -365,3 +365,19 @@ async def test_a_persons_own_issues_are_unchanged(client: AsyncClient, db_sessio
     w = world
     issue = await _create(client, w, "omar", is_private=True)
     assert await _sees(client, db_session, w, "omar", issue) == [True] * 4
+
+
+async def test_moving_an_agent_re_resolves_its_live_update_grants(
+    db_session: AsyncSession, world: World, realtime_recorder: Any
+) -> None:
+    """Its own issues follow its person, so its subscriptions are checked again once the move commits."""
+    from specivo.realtime.envelope import MessageType
+    from specivo.services.agent_owner_service import AgentOwnerService
+
+    w = world
+    realtime_recorder.flush()
+    agent = w.user("own_agent")
+    assert await AgentOwnerService().set_works_for(db_session, agent, w.user("nina").id, actor=w.user("alex"))
+    await db_session.commit()
+    control = [e for e in realtime_recorder.flush() if e.type == MessageType.CONTROL_ACCESS_CHANGED]
+    assert [e.payload for e in control] == [{"user_id": agent.id}]

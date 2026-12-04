@@ -138,7 +138,7 @@ class TestCreated:
             "actor_id": w.author.id,
         }
         assert event.audience == Audience(
-            project_id=w.project.id, is_private=False, user_ids=(w.author.id, w.assignee.id)
+            project_id=w.project.id, is_private=False, user_ids=(w.assignee.id,), authored_by=(w.author.id, None)
         )
         assert event.audience.was_user_ids is None and event.audience.was_private is None
         assert [c.kind for c in hook_calls] == ["created"]

@@ -84,30 +84,37 @@ async def _move(db: AsyncSession, w: World, to: str) -> None:
     clear_role_cache(db)
 
 
-async def _sees(w: World, who: str, key: str, word: str) -> list[bool]:
+async def _reload(db: AsyncSession, w: World) -> None:
+    """A failed call rolled the shared session back: load the world's rows again."""
+    for row in (w.project, w.tracker, w.open, w.done, *w.users.values()):
+        await db.refresh(row)
+
+
+async def _sees(db: AsyncSession, w: World, who: str, key: str, word: str) -> list[bool]:
     """Whether *who* finds *key* in the issue list, on its page and in search for *word*."""
     listed = await _call(w, who, specivo_list_issues, project_key=w.project.key, status="all")
+    found = await _call(w, who, specivo_search, query=word, project_key=w.project.key, scope="issues", mode="keyword")
     try:
         await _call(w, who, specivo_show_issue, issue_ref=key)
         shown = True
     except ToolError:
+        await _reload(db, w)
         shown = False
-    found = await _call(w, who, specivo_search, query=word, project_key=w.project.key, scope="issues", mode="keyword")
     return [key in listed, shown, key in found]
 
 
 async def test_a_moved_agent_stops_seeing_the_previous_persons_issue(db_session: AsyncSession, world: World) -> None:
     w = world
     key = await _create(db_session, w, "Warehouse lease renewal", is_private=True)
-    assert await _sees(w, "own_agent", key, "warehouse") == [True, True, True]
+    assert await _sees(db_session, w, "own_agent", key, "warehouse") == [True, True, True]
 
     await _move(db_session, w, "nina")
-    assert await _sees(w, "own_agent", key, "warehouse") == [False, False, False]
-    assert await _sees(w, "omar", key, "warehouse") == [True, True, True]
+    assert await _sees(db_session, w, "own_agent", key, "warehouse") == [False, False, False]
+    assert await _sees(db_session, w, "omar", key, "warehouse") == [True, True, True]
 
 
 async def test_a_moved_agent_still_sees_an_issue_assigned_to_it(db_session: AsyncSession, world: World) -> None:
     w = world
     key = await _create(db_session, w, "Freight invoice audit", assigned_to_id=w.user("own_agent").id)
     await _move(db_session, w, "nina")
-    assert await _sees(w, "own_agent", key, "freight") == [True, True, True]
+    assert await _sees(db_session, w, "own_agent", key, "freight") == [True, True, True]

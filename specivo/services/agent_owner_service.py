@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.models.user import User
+from specivo.realtime.control import access_changed
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -54,6 +55,8 @@ class AgentOwnerService:
         previous = agent.works_for_id
         agent.works_for_id = owner_id
         await session.flush()
+        # The agent's own issues follow its person (issue_ownership): re-resolve its live-update grants.
+        access_changed(session, user_id=agent.id)
         await AiUsageService().rebill_for_agent(session, agent.id, actor_id=actor.id, request=request)
         await _audit.log_event(
             session=session,

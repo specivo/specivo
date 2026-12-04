@@ -442,8 +442,9 @@ class IssueService:
         """Return the predicate selecting the issues *user* may see in a project at *visibility*.
 
         "all" / "default": non-private issues, plus private ones that are the
-        user's own (:meth:`_own_clause`). "own": only the latter. None: nothing. The anonymous user never authors or is
-        assigned anything, so its "own" part is always false.
+        user's own (:meth:`_own_clause`). "own": only the latter. None:
+        nothing. The anonymous user owns nothing, so its "own" part is always
+        false.
 
         Admins see everything; callers skip the filter for them.
         """
@@ -524,7 +525,8 @@ class IssueService:
         from specivo.services.permission_service import role_cache
 
         cache = role_cache(session)
-        key = ("visible_issues", user.id, user.is_anonymous)
+        # works_for_id: an agent's own issues depend on the person it works for (issue_ownership).
+        key = ("visible_issues", user.id, user.is_anonymous, user.works_for_id)
         if key not in cache:
             cache[key] = await self._build_visible_issues_clause(session, user)
         clause: ColumnElement[bool] = cache[key]

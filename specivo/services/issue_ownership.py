@@ -94,7 +94,8 @@ def own_sql(alias: str) -> str:
     return (
         f"({alias}.assigned_to_id = :current_user_id OR {alias}.on_behalf_of_id = :current_user_id"
         f" OR ({alias}.author_id = :current_user_id"
-        f" AND (:own_any_authorship OR {alias}.on_behalf_of_id IS NOT DISTINCT FROM :own_authored_for)))"
+        f" AND (CAST(:own_any_authorship AS boolean)"
+        f" OR {alias}.on_behalf_of_id IS NOT DISTINCT FROM :own_authored_for)))"
     )
 
 
