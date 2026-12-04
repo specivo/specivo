@@ -13,7 +13,8 @@ Passage links (:class:`PassageLinkHooks`)
     - **merge**: the links of the second passage move to the first, their
       spans shifted by the length of the first part and the joining space
       (:meth:`PassageLinkHooks.on_merge`), before the second passage is
-      deleted;
+      deleted; the hook reads both texts (still the old ones) to keep each
+      link quoting its own words;
     - **delete**: refused with 409 ``passage_has_links`` while the passage
       carries a link that blocks it, as the hook decides
       (:meth:`PassageLinkHooks.has_links`); the links it still has go with it
