@@ -17,7 +17,8 @@ What counts as "linked" for the refusals (:func:`held_clause`): a link that
 is not rejected and is not an unconfirmed link of the issue-key rule. Rule
 links follow the text (they are made again from it after every change), so
 they never block deleting a passage or replacing a transcript; a rule link
-someone confirmed does.
+someone confirmed does. A link of origin ``rule`` without the issue-key
+detail is not made again from the text, so it is held like any other.
 
 - **split** (:meth:`PassageLinkHooks.on_split`): a span with words only in
   the second part moves there, rebased; a span with words in both parts,
@@ -33,12 +34,12 @@ someone confirmed does.
   a link to the whole of either passage becomes the span of that
   passage's words in the merged text (no span when they are all of it); a
   range from the first to the second becomes the first passage alone; a
-  range ending on the second ends on the first. Ranges and rule links stay
-  span-less (a range is whole passages; a rule link follows the text). A
-  link the first passage already has (same type and target) is kept once: a
-  link made on purpose or confirmed over a suggestion over a rejected one,
-  covering both (the union of their words, the further end when either was
-  a range).
+  range ending on the second ends on the first. Ranges and issue-key rule
+  links stay span-less (a range is whole passages; such a rule link follows
+  the text). A link the first passage already has (same type and target) is
+  kept once: a link made on purpose or confirmed over a suggestion over a
+  rejected one, covering both (the union of their words, the further end
+  when either was a range).
 - **delete** (:meth:`PassageLinkHooks.has_links`): refused while the
   passage starts or ends a held link to a live target
   (``passage_link_guards.passage_has_live_links``); the links it still has
@@ -96,7 +97,11 @@ PENDING_ORIGINS = frozenset({ORIGIN_RULE, ORIGIN_LLM, ORIGIN_SIMILARITY})
 
 
 def held_clause() -> ColumnElement[bool]:
-    """Links that block a delete or a replace: not rejected, and not an unconfirmed rule link."""
+    """Links that block a delete or a replace: not rejected, and not an unconfirmed issue-key rule link.
+
+    True or false for every link, never NULL: ``origin`` is not nullable and
+    :func:`_is_rule` is NULL-safe.
+    """
     return and_(PassageLink.rejected_at.is_(None), not_(and_(_is_rule(), PassageLink.confirmed_at.is_(None))))
 
 
@@ -402,7 +407,14 @@ async def _place(
 
 
 def _is_rule() -> ColumnElement[bool]:
-    return and_(PassageLink.origin == ORIGIN_RULE, PassageLink.origin_detail == RULE_ISSUE_KEY)
+    """Links of the issue-key rule, as :func:`_is_rule_link`; never NULL (``origin_detail`` is nullable).
+
+    A plain ``=`` would make it NULL for a rule link without a detail, and
+    :func:`held_clause` with it: the link would be neither held nor not held.
+    Such a link is not the issue-key rule's, so nothing makes it again from
+    the text: it is held unless rejected, like a link made on purpose.
+    """
+    return and_(PassageLink.origin == ORIGIN_RULE, PassageLink.origin_detail.is_not_distinct_from(RULE_ISSUE_KEY))
 
 
 def _rank(link: PassageLink) -> int:
@@ -429,7 +441,7 @@ def _key(link: PassageLink) -> tuple[str, int | None, int | None]:
 
 
 def _whole_passage() -> ColumnElement[bool]:
-    """Links to a whole passage that take a span on a merge: no span, no range, not a rule link."""
+    """Links to a whole passage that take a span on a merge: no span, no range, not an issue-key rule link."""
     return and_(PassageLink.span_end.is_(None), PassageLink.end_passage_id.is_(None), not_(_is_rule()))
 
 

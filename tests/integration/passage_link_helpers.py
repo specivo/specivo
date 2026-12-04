@@ -12,8 +12,12 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import Passage
+from specivo.models.passage_link import LINK_DISCUSSED, PassageLink
+from specivo.models.provenance import ORIGIN_RULE
 from specivo.services import acting_principal, passage_link_hooks
 from specivo.services.passage_link_rules import link_conversation
 from tests.factories.user import TEST_PASSWORD
@@ -59,6 +63,30 @@ async def passages(client: AsyncClient, world: World, number: int) -> dict[int, 
     resp = await call(client, world, "author", "GET", f"{world.base}{number}/passages/")
     assert resp.status_code == 200, resp.text
     return {p["number"]: p for p in resp.json()["items"]}
+
+
+async def rule_link_without_detail(db: AsyncSession, conversation_id: int, passage: int, issue_id: int) -> int:
+    """A link of origin ``rule`` with no ``origin_detail``, unconfirmed, inserted directly.
+
+    No code path writes one (the issue-key rule always names itself), but
+    restored or hand-edited data, or a later rule, may hold such a row.
+    """
+    passage_id = await db.scalar(
+        select(Passage.id).where(Passage.conversation_id == conversation_id, Passage.number == passage)
+    )
+    assert passage_id is not None
+    row = PassageLink(
+        conversation_id=conversation_id,
+        passage_id=passage_id,
+        passage_number=passage,
+        link_type=LINK_DISCUSSED,
+        target_issue_id=issue_id,
+        origin=ORIGIN_RULE,
+        origin_detail=None,
+    )
+    db.add(row)
+    await db.commit()
+    return row.id
 
 
 def issue_quotes_path(ref: str) -> str:

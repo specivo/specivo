@@ -29,7 +29,7 @@ from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration import mcp_meeting_world
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
-from tests.integration.passage_link_helpers import import_transcript, link
+from tests.integration.passage_link_helpers import import_transcript, link, rule_link_without_detail
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -315,6 +315,30 @@ async def test_a_replace_that_removes_no_dead_link_writes_no_event(
     resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced again."), who="manager")
     assert resp.status_code == 201, resp.text
     assert await _events(db_session) == []
+
+
+@pytest.mark.parametrize("trigger", ["delete", "replace"])
+async def test_a_rule_link_without_detail_to_a_dead_target_is_audited(
+    client: AsyncClient, world: World, db_session: AsyncSession, trigger: str
+) -> None:
+    """Not the issue-key rule's, so held: removed with its dead target, it gets its row like any held link."""
+    number = await _meeting(client, world)
+    meeting_id = await _meeting_id(db_session, world, number)
+    conversation_id = await db_session.scalar(select(Meeting.conversation_id).where(Meeting.id == meeting_id))
+    link_id = await rule_link_without_detail(db_session, int(conversation_id or 0), 2, world.issues["Open"].id)
+    await _module_off(db_session, world, "issue_tracking")
+
+    if trigger == "delete":
+        resp = await call(client, world, "meeting_only", "DELETE", f"{world.base}{number}/passages/2/")
+        assert resp.status_code == 204, resp.text
+    else:
+        resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="meeting_only")
+        assert resp.status_code == 201, resp.text
+
+    (row,) = await _events(db_session)
+    details = _expect(row, world, "meeting_only", meeting_id, number, trigger)
+    target = {"kind": "issue", "target_id": world.issues["Open"].id, "project_id": world.project.id}
+    assert details["links"] == [{"id": link_id, **target}]
 
 
 # ---------------------------------------------------------------------------

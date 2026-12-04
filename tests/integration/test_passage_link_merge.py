@@ -4,7 +4,9 @@ A link to a whole passage becomes the span of that passage's words in the
 merged text (or stays span-less when those words are the whole merged text);
 ranges that touch the merged passages stay valid. Driven over REST as
 non-admin users with API keys (``meeting_world``), as the other passage link
-tests; the merges of spanned links are in ``test_passage_links_api``.
+tests; the merges of spanned links are in ``test_passage_links_api``. A rule
+link without the issue-key detail moves like a link made on purpose, on a
+merge and on a split.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from tests.integration.passage_link_helpers import (
     issue_quotes_path,
     link,
     links,
+    rule_link_without_detail,
 )
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -247,3 +250,43 @@ async def test_spans_on_the_whitespace_the_merge_trims_keep_to_words(
         assert (stored.passage_number, stored.span_start, stored.span_end) == (1, *span), name
         assert (stored.span_dropped_at is not None) is dropped, name
         assert await _quote(client, world, issue_quotes_path(_key(world, name))) == quote, name
+
+
+async def _conversation_id(db: AsyncSession, w: World, number: int) -> int:
+    found = await db.scalar(
+        select(Meeting.conversation_id).where(Meeting.project_id == w.project.id, Meeting.number == number)
+    )
+    return int(found or 0)
+
+
+async def test_a_rule_link_without_detail_on_the_second_passage_takes_the_span_of_its_words(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """Not the issue-key rule's, so nothing makes it again from the text: it keeps quoting its words."""
+    await add_issue(db_session, world, "Kept")
+    number = await _meeting(client, world, ("Alex Kim", FIRST), ("Nok Sriwan", SECOND))
+    conversation_id = await _conversation_id(db_session, world, number)
+    link_id = await rule_link_without_detail(db_session, conversation_id, 2, world.issues["Kept"].id)
+
+    await _merge(client, world, number)
+
+    stored = await _stored(db_session, link_id)
+    assert (stored.passage_number, stored.span_start, stored.span_end) == (1, len(FIRST) + 1, len(MERGED))
+
+
+async def test_a_split_makes_a_rule_link_without_detail_a_range_of_both_parts(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await add_issue(db_session, world, "Kept")
+    number = await _meeting(client, world, ("Alex Kim", MERGED))
+    conversation_id = await _conversation_id(db_session, world, number)
+    link_id = await rule_link_without_detail(db_session, conversation_id, 1, world.issues["Kept"].id)
+
+    resp = await call(
+        client, world, "author", "POST", f"{world.base}{number}/passages/1/split/", json={"at": len(FIRST)}
+    )
+    assert resp.status_code == 200, resp.text
+    second = resp.json()["passages"][1]["number"]
+
+    stored = await _stored(db_session, link_id)
+    assert (stored.passage_number, stored.end_passage_number, stored.span_start) == (1, second, None)

@@ -106,12 +106,19 @@ async def live_held_targets(
 
 
 def _live_held() -> ColumnElement[bool]:
-    """Held links whose target is live (:func:`_live_issues`, :func:`_live_pages`): they block a delete, a replace."""
+    """Held links whose target is live (:func:`_live_issues`, :func:`_live_pages`): they block a delete, a replace.
+
+    Each ``IN`` only over a target column that is set: over the empty one it
+    is NULL, and the clause would be NULL instead of false for a dead target.
+    """
     return and_(
         held_clause(),
         or_(
-            PassageLink.target_issue_id.in_(_live_issues(Issue.id)),
-            PassageLink.target_wiki_page_id.in_(_live_pages(WikiPage.id)),
+            and_(PassageLink.target_issue_id.is_not(None), PassageLink.target_issue_id.in_(_live_issues(Issue.id))),
+            and_(
+                PassageLink.target_wiki_page_id.is_not(None),
+                PassageLink.target_wiki_page_id.in_(_live_pages(WikiPage.id)),
+            ),
         ),
     )
 
@@ -119,8 +126,8 @@ def _live_held() -> ColumnElement[bool]:
 def dead_held() -> ColumnElement[bool]:
     """Held links whose target is dead: the ones a delete or a replace removes that nobody could unlink.
 
-    Not ``not_(_live_held())``: ``IN`` over a link's empty target column is
-    NULL, so a link to a dead page would be neither live nor dead.
+    Not ``not_(_live_held())``, so neither clause leans on the other; both
+    are true or false for every link, never NULL (``held_clause`` included).
     """
     return and_(
         held_clause(),
