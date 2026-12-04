@@ -134,7 +134,12 @@ async def project_for_meetings(
 
 
 async def open_meeting(
-    session: AsyncSession, user: User, ref: str, permission: Permission = Permission.VIEW_MEETINGS
+    session: AsyncSession,
+    user: User,
+    ref: str,
+    permission: Permission = Permission.VIEW_MEETINGS,
+    *,
+    anchor_allowed: bool = False,
 ) -> tuple[MeetingRef, Project, Meeting]:
     """The meeting *ref* names, if *user* may open it (else "not found"), then holding *permission* (else 403).
 
@@ -142,7 +147,7 @@ async def open_meeting(
     (``meeting_access.audit_hidden_write``); the tool call holds that row
     back until it has answered (``specivo.mcp.audit_hold``).
     """
-    parsed = _parse_meeting_ref(ref)
+    parsed = _parse_meeting_ref(ref, anchor_allowed=anchor_allowed)
     try:
         project, meeting = await find_meeting(session, parsed.project_key, parsed.number, user, permission)
     except NotFoundError:

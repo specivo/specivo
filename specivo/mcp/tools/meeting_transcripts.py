@@ -133,7 +133,7 @@ def _check_page(page: TranscriptPage) -> None:
 async def _read_transcript(session: AsyncSession, user: User, ref: str, page: TranscriptPage) -> str:
     """A page of the transcript in reading order, inside the content block; see ``specivo_read_transcript``."""
     _check_page(page)
-    parsed, project, meeting = await open_meeting(session, user, ref)
+    parsed, project, meeting = await open_meeting(session, user, ref, anchor_allowed=True)
     start = page.from_number if page.from_number is not None else parsed.passage
     speaker = page.speaker.strip() if page.speaker and page.speaker.strip() else None
     conversation = await conversations.get(session, meeting.conversation_id)
@@ -178,12 +178,14 @@ def _issue_lines(kind: str, issues: Sequence[ParseIssueOut], counts: dict[str, i
     lines: list[str] = []
     if counts:
         lines.append(f"{kind} by code: " + ", ".join(f"{code} {n}" for code, n in sorted(counts.items())))
+    # A parser message may quote the file, so the issues are content too.
+    listed = []
     for issue in issues[:ISSUES_SHOWN]:
         where = f"line {issue.line}" if issue.line is not None else (_one_line(issue.path or "") or "-")
-        lines.append(f"- {where}: {_one_line(issue.code)}: {_one_line(issue.message)}")
+        listed.append(f"| {where}: {_one_line(issue.code)}: {_one_line(issue.message)}")
     if len(issues) > ISSUES_SHOWN:
-        lines.append(f"- ... and {len(issues) - ISSUES_SHOWN} more")
-    return lines
+        listed.append(f"| ... and {len(issues) - ISSUES_SHOWN} more")
+    return [*lines, *content_block(listed)]
 
 
 def _speaker_counts(speakers: Sequence[SpeakerCountOut]) -> str:
@@ -229,7 +231,10 @@ def _invalid_text(exc: AppError) -> list[str]:
 
 
 def _upload(data: TranscriptIn) -> conversations.TranscriptUpload:
-    raw = data.content.encode("utf-8")
+    try:
+        raw = data.content.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValidationError(message="content is not valid Unicode text", field="content") from None
     if not raw.strip():
         raise ValidationError(message="content is empty", field="content")
     limit = _limit()
@@ -255,11 +260,11 @@ def _upload(data: TranscriptIn) -> conversations.TranscriptUpload:
 async def _import_transcript(session: AsyncSession, user: User, ref: str, data: TranscriptIn) -> str:
     """Preview (``dry_run``) or import a transcript; a fatal parse error is the result, not a tool error."""
     parsed = _parse_meeting_ref(ref)
-    upload = _upload(data)
     try:
         project, meeting = await transcript_access.authorize(session, parsed.project_key, parsed.number, user)
     except NotFoundError:
         raise _meeting_not_found(ref) from None
+    upload = _upload(data)
     outcome = "preview" if data.dry_run else "imported"
     try:
         if data.dry_run:
@@ -318,7 +323,7 @@ def _target(mapping: SpeakerMapping) -> dict[str, Any]:
     if bool(user) + bool(guest) + int(mapping.nobody) != 1:
         raise ValidationError(message="op='map' needs exactly one of user, external_name and nobody=true", field="user")
     if user:
-        return {"user_id": int(user)} if user.isdigit() else {"user_login": user}
+        return {"user_id": int(user)} if user.isascii() and user.isdecimal() else {"user_login": user}
     return {"external_name": guest} if guest else {}
 
 

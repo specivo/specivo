@@ -39,7 +39,14 @@ from specivo.mcp.tools.meeting_common import (
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.schemas.meeting import MeetingCreate, MeetingMediaOut, MeetingOut, MeetingUpdate, ParticipantsReplace
+from specivo.schemas.meeting import (
+    MAX_PARTICIPANTS,
+    MeetingCreate,
+    MeetingMediaOut,
+    MeetingOut,
+    MeetingUpdate,
+    ParticipantsReplace,
+)
 from specivo.services import meeting_participants
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_series_agenda import MeetingAgendaService
@@ -180,7 +187,6 @@ def _optional_lines(out: MeetingOut, zone: str) -> list[str]:
     """The lines of the fields a meeting may leave empty."""
     optional = [
         f"Verified by {person(out.verified_by)}" if out.verified_by is not None else None,
-        f"Location: {_one_line(out.location)}" if out.location else None,
     ]
     if out.fixed_version_id is not None or out.sprint_id is not None:
         optional.append(f"Version id: {out.fixed_version_id or '-'}. Sprint id: {out.sprint_id or '-'}.")
@@ -236,18 +242,21 @@ async def _agenda_part(shown: Shown) -> list[str]:
     agenda = await _agenda.build(shown.session, shown.project, target, shown.reader)
     lines = [f"Agenda (series id {agenda.series_id})" if agenda.series_id is not None else "Agenda (no series)"]
     lines.extend(f'- standing topic {_one_line(i.issue_ref)} "{_one_line(i.subject)}"' for i in agenda.standing_topics)
-    for item in agenda.action_items:
-        issue = f" ({_one_line(item.issue_ref)})" if item.issue_ref else ""
-        lines.append(f"- open action item from {item.meeting_ref}: {_one_line(item.text)}{issue}")
+    items = [
+        f"| open action item from {item.meeting_ref}"
+        + (f" ({_one_line(item.issue_ref)})" if item.issue_ref else "")
+        + f": {_one_line(item.text)}"
+        for item in agenda.action_items
+    ]
     if agenda.previous_meeting_ref is not None:
         lines.append(f"- previous meeting: {agenda.previous_meeting_ref}")
         lines.extend(
             f'- open issue of the previous meeting {_one_line(i.issue_ref)} "{_one_line(i.subject)}"'
             for i in agenda.previous_meeting_issues
         )
-    if len(lines) == 1:
+    if len(lines) == 1 and not items:
         lines.append("- nothing from the series; the meeting's own agenda text is in the content block")
-    return lines
+    return [*lines, *content_block(items)]
 
 
 #: The renderer of each ``include`` part.
@@ -288,7 +297,12 @@ async def _show_meeting(session: AsyncSession, user: User, ref: str, include: Se
         lines.extend(await _INCLUDES[part](shown))
     lines.extend(
         content_block(
-            [*text_lines("Agenda", out.agenda), *text_lines("Notes", out.notes), *text_lines("Summary", out.summary)]
+            [
+                *text_lines("Location", out.location),
+                *text_lines("Agenda", out.agenda),
+                *text_lines("Notes", out.notes),
+                *text_lines("Summary", out.summary),
+            ]
         )
     )
     await _log_tool(
@@ -309,6 +323,8 @@ async def _show_meeting(session: AsyncSession, user: User, ref: str, include: Se
 
 async def _participant_entries(session: AsyncSession, user: User, people: People) -> list[dict[str, Any]]:
     """The REST participant entries for *people*: users by login (422 for one that cannot be named), then guests."""
+    if len(people.participants) + len(people.guests) > MAX_PARTICIPANTS:
+        raise ValidationError(message=f"Name at most {MAX_PARTICIPANTS} participants and guests", field="participants")
     user_ids = await meeting_participants.user_ids_by_login(session, user, people.participants)
     return [*({"user_id": uid} for uid in user_ids), *({"external_name": name} for name in people.guests)]
 
@@ -355,12 +371,14 @@ async def _update_meeting(
     before = meeting.lock_version
     if lock_version is not None and lock_version != before:
         raise ConflictError("The meeting was changed by someone else; read it again (specivo_show_meeting) and retry")
-    if changes:
-        data = validated(MeetingUpdate, {"lock_version": before, **changes})
-        meeting = await _meetings.update(session, meeting, data, user)
+    wanted = None
     if people is not None:
         entries = await _participant_entries(session, user, people)
         wanted = validated(ParticipantsReplace, {"participants": entries}).participants
+    if changes:
+        data = validated(MeetingUpdate, {"lock_version": before, **changes})
+        meeting = await _meetings.update(session, meeting, data, user)
+    if wanted is not None:
         meeting = await _meetings.replace_participants(session, meeting, wanted, user)
     await session.refresh(meeting)
     changed = meeting.lock_version != before

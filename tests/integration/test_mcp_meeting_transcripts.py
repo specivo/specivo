@@ -102,7 +102,7 @@ async def test_a_fatal_parse_error_is_the_result_with_line_numbers(world: World,
             world, "author", specivo_import_transcript, ref=ref, content=broken, format="specivo_json", dry_run=dry_run
         )
         assert answer.startswith("The transcript cannot be imported (format specivo_json):")
-        assert re.search(r"^- line \d+: invalid_json: ", answer, re.MULTILINE), answer
+        assert re.search(r"^\| line \d+: invalid_json: ", answer, re.MULTILINE), answer
     assert await passage_count(db_session, world, 1) == 0
 
 
@@ -262,6 +262,15 @@ async def test_speakers_list_and_map(world: World, db_session: AsyncSession) -> 
         world, "author", specivo_meeting_speakers, ref=ref, op="map", label="Nobody here", nobody=True
     )
     assert "No single speaker label" in unknown
+    anchored = await refused(
+        world, "author", specivo_meeting_speakers, ref=f"{ref}#p1", op="map", label="SPEAKER_01", nobody=True
+    )
+    assert "A passage anchor has no meaning here" in anchored
+    # A login made of other digits is a login, not an id.
+    digits = await refused(
+        world, "author", specivo_meeting_speakers, ref=ref, op="map", label="SPEAKER_01", user="\u00b2"
+    )
+    assert "Unknown user" in digits or "unknown" in digits.lower()
     viewer = await refused(
         world, "participant", specivo_meeting_speakers, ref=ref, op="map", label="SPEAKER_01", nobody=True
     )

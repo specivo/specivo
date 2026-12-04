@@ -23,13 +23,15 @@ lower count than the participant's.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.mcp import audit_hold
 from specivo.mcp.audit_hold import drain
 from specivo.mcp.register.meetings import (
     specivo_create_meeting,
@@ -42,6 +44,7 @@ from specivo.mcp.register.meetings import (
 )
 from specivo.models.meeting import Meeting
 from specivo.models.role import Role
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.user import ServiceAccountFactory
@@ -226,3 +229,31 @@ async def test_an_autonomous_agent_follows_its_own_rights(world: World, db_sessi
         if r.details.get("op") == "update"
     ]
     assert len(rows) == 1 and rows[0].details.get("autonomous") is True
+
+
+async def test_the_refusal_row_is_written_only_after_the_call_answered(world: World, db_session: AsyncSession) -> None:
+    """The row is held while the call runs (no timing oracle) and written by the task that follows it."""
+    agent_id = world.user("agent").id
+    await drain()
+    await forget_audit_throttle()
+    pause = asyncio.Event()
+    real = audit_hold._decide_and_write
+
+    async def after_the_answer(*args: Any) -> None:
+        await pause.wait()
+        await real(*args)
+
+    audit_hold._decide_and_write = after_the_answer  # type: ignore[assignment]
+    try:
+        _hidden(await refused(world, "agent", specivo_update_meeting, ref=REF, notes="Held"))
+        held = await db_session.scalar(
+            select(func.count())
+            .select_from(SecurityAuditLog)
+            .where(SecurityAuditLog.user_id == agent_id, SecurityAuditLog.event_type == "on_behalf_of_refused")
+        )
+        assert held == 0
+        pause.set()
+        await drain()
+    finally:
+        audit_hold._decide_and_write = real  # type: ignore[assignment]
+    assert len(await audit_rows(db_session, agent_id, "on_behalf_of_refused")) == 1

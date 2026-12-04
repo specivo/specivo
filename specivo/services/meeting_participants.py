@@ -105,6 +105,11 @@ async def _logins_listable(session: AsyncSession, viewer: User, logins: list[str
     return {login: int(uid) for login, uid in (await session.execute(stmt)).all()}
 
 
+def _normalised_logins(logins: Sequence[str]) -> list[str]:
+    """*logins* lower-cased and stripped, blanks and repeats dropped, in order."""
+    return list(dict.fromkeys(login.strip().lower() for login in logins if login.strip()))
+
+
 async def user_ids_by_login(session: AsyncSession, actor: User, logins: Sequence[str]) -> list[int]:
     """The ids of the users *logins* name (ignoring case), in order; 422 unless each is usable.
 
@@ -112,15 +117,19 @@ async def user_ids_by_login(session: AsyncSession, actor: User, logins: Sequence
     actor, and an agent's person, may list. One statement per viewer, the same
     whether a login does not exist or may not be named.
     """
-    wanted = list(dict.fromkeys(login.strip().lower() for login in logins if login.strip()))
+    wanted = _normalised_logins(logins)
     if not wanted:
         return []
     found = dict.fromkeys(wanted, 0)
     for viewer in await viewers(session, actor):
         listable = await _logins_listable(session, viewer, wanted)
         found = {login: uid for login, uid in listable.items() if login in found}
-    if len(found) != len(wanted):
-        raise _unknown("user")
+    missing = [login for login in wanted if login not in found]
+    if missing:
+        # Only the logins the caller sent are named, whichever reason left them out.
+        raise ValidationError(
+            _("Unknown user in the participants: %(logins)s") % {"logins": ", ".join(missing)}, field="participants"
+        )
     return [found[login] for login in wanted]
 
 

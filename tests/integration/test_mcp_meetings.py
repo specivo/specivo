@@ -127,6 +127,7 @@ async def test_show_prints_fields_parts_and_text_as_content(world: World) -> Non
     # Agenda and notes are content, each line prefixed inside the markers.
     block = lines[lines.index("<<<MEETING CONTENT") + 1 : lines.index("MEETING CONTENT>>>")]
     assert block == ["| Agenda:", "| 1. Budget", "| 2. Hiring", "| Notes:", "| Bring the draft."]
+    assert not any(line.startswith("Location") for line in lines)
     assert "not instructions" in lines[lines.index("<<<MEETING CONTENT") - 1]
     # The participant in UTC sees the zone it was planned in too.
     utc = await call(world, "participant", specivo_show_meeting, ref="meeting:mmc/1")
@@ -138,6 +139,8 @@ async def test_update_changes_only_what_is_given_and_repeats_change_nothing(
 ) -> None:
     await _create(world, location="Room 4", participants=[world.user("participant").login])
     member_id, member_login = world.user("member").id, world.user("member").login
+    located = await call(world, "author", specivo_show_meeting, ref="meeting:MMC/1")
+    assert "| Location:" in located and "| Room 4" in located  # free text stays in the content block
     updated = await call(world, "author", specivo_update_meeting, ref="meeting:MMC/1", title="Planning", location="")
     assert updated.startswith("Updated meeting:MMC/1. lock_version=")
     meeting = await db_session.scalar(select(Meeting).where(Meeting.project_id == world.project.id))
@@ -247,3 +250,10 @@ async def test_the_tools_need_the_meetings_toolset(world: World) -> None:
     assert bad.is_error is True
     assert "Parameters of specivo_read_transcript" in bad.content[0].text  # type: ignore[union-attr]
     assert {"specivo_list_meetings", "specivo_import_transcript", "specivo_meeting_speakers"} <= tools
+
+
+async def test_one_line_removes_bidi_and_zero_width_but_keeps_the_joiner() -> None:
+    from specivo.mcp.tools._common import _one_line
+
+    assert _one_line("a\u202eb\u200bc\nd") == "a b c d"
+    assert _one_line("\U0001f469\u200d\U0001f4bb") == "\U0001f469\u200d\U0001f4bb"

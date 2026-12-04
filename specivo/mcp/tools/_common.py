@@ -98,13 +98,23 @@ async def _log_tool(
 
 
 def _one_line(text: str) -> str:
-    """*text* with control characters and line breaks replaced by spaces.
+    """*text* with control characters, line breaks and format characters replaced by spaces.
 
     Names and titles are stored as people typed them (file names, display
     names, status names); one holding a line break could otherwise forge
     further lines of a tool's listing.
     """
-    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
+    return "".join(" " if _hidden_char(ch) else ch for ch in text)
+
+
+#: Format characters kept: the zero-width joiner, which emoji sequences need.
+_KEPT_FORMAT = frozenset({"\u200d"})
+
+
+def _hidden_char(ch: str) -> bool:
+    """Control characters, line and paragraph separators, and format characters (bidi overrides, zero-width)."""
+    category = unicodedata.category(ch)
+    return category in ("Cc", "Zl", "Zp") or (category == "Cf" and ch not in _KEPT_FORMAT)
 
 
 #: A passage anchor after a meeting ref: ``#p34``.
@@ -133,18 +143,36 @@ def _echo(ref: str) -> str:
     return text if len(text) <= _REF_ECHO_MAX else text[: _REF_ECHO_MAX - 3] + "..."
 
 
-def _parse_meeting_ref(ref: str) -> MeetingRef:
-    """``meeting:ACME/12`` or ``meeting:ACME/12#p34`` (scheme and key in any case), else ``ValidationError``."""
-    base, sep, anchor = (ref or "").partition("#")
-    parsed = parse_meeting_ref(base)
-    match = _PASSAGE_ANCHOR.match(anchor.strip()) if sep else None
-    if parsed is None or (sep and (match is None or int(match.group(1)) < 1)):
+def _invalid_ref(ref: str) -> ValidationError:
+    return ValidationError(
+        message=f"Invalid meeting ref '{_echo(ref or '')}'. Use meeting:KEY/<number>, e.g. meeting:ACME/12 "
+        "(a passage: meeting:ACME/12#p34)",
+        field="ref",
+    )
+
+
+def _passage_anchor(ref: str, anchor: str, *, allowed: bool) -> int:
+    """The passage number of an anchor (``p34``); refused where an anchor means nothing, or when malformed."""
+    if not allowed:
         raise ValidationError(
-            message=f"Invalid meeting ref '{_echo(ref or '')}'. Use meeting:KEY/<number>, e.g. meeting:ACME/12 "
-            "(a passage: meeting:ACME/12#p34)",
+            message=f"A passage anchor has no meaning here: give the meeting alone, meeting:KEY/<number> "
+            f"(not '{_echo(ref)}')",
             field="ref",
         )
-    return MeetingRef(parsed[0], parsed[1], int(match.group(1)) if match is not None else None)
+    match = _PASSAGE_ANCHOR.match(anchor.strip())
+    if match is None or int(match.group(1)) < 1:
+        raise _invalid_ref(ref)
+    return int(match.group(1))
+
+
+def _parse_meeting_ref(ref: str, *, anchor_allowed: bool = False) -> MeetingRef:
+    """``meeting:ACME/12``, or with *anchor_allowed* ``meeting:ACME/12#p34`` (any case); else ``ValidationError``."""
+    base, sep, anchor = (ref or "").partition("#")
+    passage = _passage_anchor(ref, anchor, allowed=anchor_allowed) if sep else None
+    parsed = parse_meeting_ref(base)
+    if parsed is None:
+        raise _invalid_ref(ref)
+    return MeetingRef(parsed[0], parsed[1], passage)
 
 
 def _meeting_not_found(ref: str) -> NotFoundError:
