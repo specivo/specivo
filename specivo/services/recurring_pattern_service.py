@@ -70,7 +70,8 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.schemas.issue import IssueCreate, IssueUpdate
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
-from specivo.services.issue_service import IssueService
+from specivo.services.issue_assignees import assignable_or_none
+from specivo.services.issue_service import CreateChecks, IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
@@ -83,6 +84,9 @@ from specivo.services.recurrence import (
 from specivo.services.recurring_occurrences import RecurringOccurrenceReader
 
 logger = logging.getLogger(__name__)
+
+#: A generated issue takes the privacy and metadata its pattern was saved with.
+_GENERATED_CHECKS = CreateChecks(privacy_permission=False, metadata=False)
 
 # A short validation window used purely to surface incoherent recurrence rules
 # at create/update time (the engine raises ValueError on a bad spec).
@@ -582,6 +586,8 @@ class RecurringPatternService(RecurringOccurrenceReader):
         description = expand_macros(description, local_date, locale)
 
         start_date, due_date = self._compute_dates(pattern, occurrence)
+        # A template or rotation assignee who has left the project since leaves the occurrence unassigned.
+        assigned_to_id = await assignable_or_none(session, project, assigned_to_id, author)
 
         issue_create = IssueCreate(
             project_key=project.key,
@@ -614,11 +620,10 @@ class RecurringPatternService(RecurringOccurrenceReader):
             author,
             recurring_pattern_id=pattern.id,
             original_occurrence_at=occurrence,
-            # The pattern's privacy was resolved, and authorised, when it was saved.
-            check_privacy_permission=False,
-            # So was its template metadata: a schema tightened since then must
-            # not stop the series. Later edits of the issue are judged as usual.
-            validate_metadata=False,
+            # The pattern's privacy was resolved, and authorised, when it was
+            # saved, and so was its template metadata: a schema tightened since
+            # then must not stop the series. Later edits are judged as usual.
+            checks=_GENERATED_CHECKS,
         )
 
         # Record provenance in the activity log: "Created from recurring pattern".

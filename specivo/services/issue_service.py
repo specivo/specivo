@@ -33,6 +33,7 @@ from specivo.services import domain_events
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
+from specivo.services.issue_assignees import check_assignee
 from specivo.services.issue_list_filters import NO_VALUE
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
@@ -83,6 +84,32 @@ _UPDATE_TRAILING_FIELDS: tuple[str, ...] = (
     "done_ratio",
     "is_private",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class CreateChecks:
+    """The checks :meth:`IssueService.create` runs; all on unless a caller turns one off.
+
+    - ``privacy_permission``: a privacy flag other than the tracker's default
+      needs ``set_issues_private`` (off: the import keeps the source's flag,
+      a recurring pattern's flag was authorised when it was saved);
+    - ``text_length``: the description fits ``MAX_MARKDOWN_CHARS`` (off: the
+      import keeps a longer one, then shown as plain text);
+    - ``metadata``: metadata matches the project's schemas (off: the import
+      keeps history and reports mismatches; a recurring template was
+      validated when the pattern was saved);
+    - ``assignee``: ``issue_assignees.check_assignee`` (off: the import keeps
+      the source's historical assignee, a user it imported who may have left
+      since).
+    """
+
+    privacy_permission: bool = True
+    text_length: bool = True
+    metadata: bool = True
+    assignee: bool = True
+
+
+ALL_CHECKS = CreateChecks()
 
 
 def _set_present_fields(issue: Issue, data: IssueUpdate, names: tuple[str, ...]) -> None:
@@ -746,15 +773,13 @@ class IssueService:
         *,
         recurring_pattern_id: int | None = None,
         original_occurrence_at: datetime | None = None,
-        check_privacy_permission: bool = True,
-        limit_text_length: bool = True,
-        validate_metadata: bool = True,
+        checks: CreateChecks = ALL_CHECKS,
     ) -> Issue:
         """Create an issue with an atomic per-project sequence number.
 
         ``data.is_private`` None takes the tracker's ``private_by_default``;
-        see ``resolve_is_private``, which ``check_privacy_permission`` is passed
-        on to.
+        see ``resolve_is_private``, which ``checks.privacy_permission`` is
+        passed on to.
 
         Sequence assignment uses UPDATE … RETURNING so the increment and
         read are a single atomic database operation — no race condition
@@ -768,15 +793,11 @@ class IssueService:
         (a partial unique index on the issues table enforces one issue per
         ``(recurring_pattern_id, original_occurrence_at)``).
 
-        ``limit_text_length=False`` lets the import pipeline keep a description
-        longer than ``MAX_MARKDOWN_CHARS``; it is then shown as plain text.
-
-        ``validate_metadata=False`` stores metadata without checking it against
-        the project's schemas. The import pipeline keeps history that way (and
-        reports values that do not match); recurring generation uses it because
-        the pattern's template was validated when the pattern was saved.
+        *checks* (:class:`CreateChecks`) turns single checks off for callers
+        that keep history or a template saved earlier; every other caller
+        keeps the default, all on.
         """
-        if limit_text_length:
+        if checks.text_length:
             check_markdown_length(data.description, "description")
 
         # Resolve optional fields to defaults before writing anything
@@ -794,19 +815,10 @@ class IssueService:
             data.tracker_id,
             data.is_private,
             author,
-            check_permission_for_override=check_privacy_permission,
+            check_permission_for_override=checks.privacy_permission,
         )
 
-        # Validate fixed_version_id if provided
-        if data.fixed_version_id is not None:
-            await self._validate_fixed_version(session, data.fixed_version_id, project.id)
-
-        # Validate sprint_id if provided
-        if data.sprint_id is not None:
-            await self.validate_sprint(session, data.sprint_id, project.id)
-
-        if data.category_id is not None:
-            await self._validate_category(session, data.category_id, project.id)
+        await self._validate_create_refs(session, project, data, author, checks)
 
         # Strip project-derived (computed) metadata so it is never stored on the
         # issue — it is overlaid on read instead. This makes the field
@@ -814,7 +826,7 @@ class IssueService:
         stored_metadata = strip_computed(data.metadata, project.settings)
 
         # Validate metadata against schemas (if any exist for this project/tracker)
-        if validate_metadata:
+        if checks.metadata:
             await self._metadata_schema_service.validate_metadata(session, project.id, data.tracker_id, stored_metadata)
 
         # Atomic sequence increment — guarantees no duplicate sequence_numbers
@@ -878,10 +890,7 @@ class IssueService:
 
         # Auto-watch: assigned user watches the issue (if assigned at creation)
         if data.assigned_to_id is not None and data.assigned_to_id != author.id:
-            assignee_result = await session.execute(select(User).where(User.id == data.assigned_to_id))
-            assignee = assignee_result.scalar_one_or_none()
-            if assignee is not None:
-                await self._watcher_service.auto_watch(session, issue, assignee)
+            await self._watch_assignee(session, issue, data.assigned_to_id)
 
         # Store initial description as version 0 so the first edit has a diff baseline
         if issue.description:
@@ -908,6 +917,25 @@ class IssueService:
 
         await domain_events.issue_created(session, issue, author)
         return issue
+
+    async def _validate_create_refs(
+        self, session: AsyncSession, project: Project, data: IssueCreate, author: User, checks: CreateChecks
+    ) -> None:
+        """The version, sprint and category belong to *project*; the assignee is one *author* may assign."""
+        if data.fixed_version_id is not None:
+            await self._validate_fixed_version(session, data.fixed_version_id, project.id)
+        if data.sprint_id is not None:
+            await self.validate_sprint(session, data.sprint_id, project.id)
+        if data.category_id is not None:
+            await self._validate_category(session, data.category_id, project.id)
+        if data.assigned_to_id is not None and checks.assignee:
+            await check_assignee(session, project, data.assigned_to_id, author)
+
+    async def _watch_assignee(self, session: AsyncSession, issue: Issue, user_id: int) -> None:
+        """Make the assignee *user_id* a watcher of *issue*."""
+        assignee = await session.get(User, user_id)
+        if assignee is not None:
+            await self._watcher_service.auto_watch(session, issue, assignee)
 
     async def check_parent(self, session: AsyncSession, issue: Issue | None, parent: Issue) -> None:
         """Raise ``ValidationError`` (field ``parent_id``) when *parent* may not become *issue*'s parent.
@@ -1291,11 +1319,8 @@ class IssueService:
         )
 
         # Auto-watch: if assignee changed, add the new assignee as watcher
-        if data.assigned_to_id is not None:
-            assignee_result = await session.execute(select(User).where(User.id == data.assigned_to_id))
-            assignee = assignee_result.scalar_one_or_none()
-            if assignee is not None:
-                await self._watcher_service.auto_watch(session, issue, assignee)
+        if data.assigned_to_id is not None and data.assigned_to_id != before.assigned_to_id:
+            await self._watch_assignee(session, issue, data.assigned_to_id)
 
         if journal is not None:
             await domain_events.issue_updated(session, issue, journal, user, before, changes)
@@ -1321,6 +1346,13 @@ class IssueService:
         # Field rules apply on every update, for the status the issue ends up in.
         target_status_id = data.status_id if data.status_id is not None else issue.status_id
         await self.workflow_service.validate_field_rules(session, issue, data, user, target_status_id)
+        # Only a change is checked: an assignee sent back unchanged stays, even
+        # one who has since become inactive or left the project.
+        if data.assigned_to_id is not None and data.assigned_to_id != issue.assigned_to_id:
+            project = await session.get(Project, issue.project_id)
+            if project is None:
+                raise NotFoundError(_("Project not found"))
+            await check_assignee(session, project, data.assigned_to_id, user)
 
     async def _apply_category_and_version(self, session: AsyncSession, issue: Issue, data: IssueUpdate) -> None:
         """Set the category and the target version, each checked to belong to the issue's project."""

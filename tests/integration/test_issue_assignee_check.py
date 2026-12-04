@@ -11,6 +11,7 @@ assignee who has since become inactive is not a change and is not checked.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -26,6 +27,8 @@ from specivo.services import acting_principal
 from specivo.services.acting_principal import ActingPrincipal
 from specivo.services.auth_service import _make_access_token
 from specivo.services.issue_service import IssueService
+from specivo.services.recurring_pattern_service import RecurringPatternService
+from tests.factories.recurring_pattern import RecurringPatternFactory
 from tests.integration.issue_assignee_world import (
     MISSING_USER_ID,
     REFUSED,
@@ -299,3 +302,34 @@ async def test_the_service_refusal_does_not_depend_on_the_entry_point(db_session
     assert exc.value.code == REFUSED
     await db_session.rollback()
     assert await issue_count(db_session, w.main) == 0
+
+
+# ---------------------------------------------------------------------------
+# Recurring tasks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("assignee", "kept"), [("mate", True), ("idle", False), ("stranger", False)])
+async def test_a_series_keeps_running_unassigned_when_its_assignee_may_not_be_assigned(
+    db_session: AsyncSession, world: World, assignee: str, kept: bool
+) -> None:
+    w = world
+    pattern = RecurringPatternFactory.build(
+        project_id=w.main.id,
+        author_id=w.user("creator").id,
+        template_tracker_id=w.tracker.id,
+        template_status_id=w.status.id,
+        template_assigned_to_id=w.user(assignee).id,
+        freq="daily",
+        dtstart=datetime(2026, 1, 1, 9, 0, tzinfo=UTC),
+    )
+    db_session.add(pattern)
+    await db_session.commit()
+
+    created = await RecurringPatternService().materialize(db_session, pattern, datetime(2026, 1, 1, 12, 0, tzinfo=UTC))
+    await db_session.commit()
+
+    assert created
+    for issue in created:
+        row = await stored(db_session, issue.id)
+        assert row.assigned_to_id == (w.user(assignee).id if kept else None)

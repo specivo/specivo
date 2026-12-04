@@ -364,14 +364,14 @@ async def _post_issue(client: AsyncClient, project: Project, tracker, metadata: 
 async def _stored_issue(db_session: AsyncSession, project: Project, tracker, author, metadata: dict):
     """An issue whose metadata is written past validation, as old data was."""
     from specivo.schemas.issue import IssueCreate
-    from specivo.services.issue_service import IssueService
+    from specivo.services.issue_service import CreateChecks, IssueService
 
     issue = await IssueService().create(
         db_session,
         project,
         IssueCreate(project_key=project.key, tracker_id=tracker.id, subject="Old issue", metadata=metadata),
         author,
-        validate_metadata=False,
+        checks=CreateChecks(metadata=False),
     )
     await db_session.commit()
     await db_session.refresh(issue)
