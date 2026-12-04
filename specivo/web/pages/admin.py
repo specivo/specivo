@@ -23,6 +23,7 @@ from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
 from specivo.services import conversation_partitions
+from specivo.services.acting_principal import account_holds_admin
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
@@ -260,6 +261,7 @@ async def admin_user_detail(
 
     identities = [] if target_user.is_service_account else await IdentityService().list_for_user(db, target_user.id)
     works_for = await db.get(UserModel, target_user.works_for_id) if target_user.works_for_id is not None else None
+    admin_held_back = await _admin_held_back(db, target_user)
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -273,11 +275,17 @@ async def admin_user_detail(
             "identities": identities,
             "is_self": target_user.id == user.id,
             "works_for": works_for,
+            "admin_held_back": admin_held_back,
             "account_code": account or "",
             "account_message": _account_messages().get(account),
             "account_error": _account_errors().get(account),
         },
     )
+
+
+async def _admin_held_back(db: AsyncSession, target: User) -> bool:
+    """Whether administrator agent *target* acts with its own roles only: its person is not an active administrator."""
+    return target.is_admin and target.works_for_id is not None and not await account_holds_admin(db, target)
 
 
 def _account_messages() -> dict[str, str]:

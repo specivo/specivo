@@ -73,23 +73,28 @@ any other person every admin shortcut is off (``api_key_scope.acts_as_admin``,
 ``is_global_admin``, ``admin_reaches``): the agent acts with its own roles,
 and the administrators-only API refuses it with 403
 ``on_behalf_of_not_permitted``, audited (:func:`refuse_held_back_admin`). An
-autonomous administrator agent keeps its rights.
+autonomous administrator agent keeps its rights. Code that judges stored
+accounts rather than the caller (notification recipients) uses the same rule:
+:func:`account_holds_admin` for one account, :func:`account_holds_admin_clause`
+in SQL for a set.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from sqlalchemy import event
+from sqlalchemy import and_, event, exists, or_, select
+from sqlalchemy.orm import aliased
 
 from specivo.core.exceptions import AppError
 from specivo.models.journal import Journal
 
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.auth import ApiKey
@@ -312,6 +317,33 @@ async def account_holds_admin(session: AsyncSession, user: User) -> bool:
 
     person = await session.get(UserModel, user.works_for_id, populate_existing=True)
     return person is not None and person.is_admin and person.status == "active"
+
+
+def account_holds_admin_clause() -> ColumnElement[bool]:
+    """SQL form of :func:`account_holds_admin` over the ``users`` rows of the enclosing query.
+
+    For set queries over stored accounts (notification recipients): true for
+    an administrator unless it works for a person who is not an active
+    administrator. Only a service account can have ``works_for_id`` (check
+    ``ck_users_works_for_agent``), so a person keeps their flag as it is.
+    """
+    from specivo.models.user import User as UserModel
+
+    person = aliased(UserModel, name="admin_person")
+    person_is_admin = exists(
+        select(person.id).where(person.id == UserModel.works_for_id, person.is_admin, person.status == "active")
+    )
+    return and_(UserModel.is_admin, or_(UserModel.works_for_id.is_(None), person_is_admin))
+
+
+async def admin_account_ids(session: AsyncSession, user_ids: Collection[int]) -> set[int]:
+    """The ids among *user_ids* of stored accounts that hold admin rights (:func:`account_holds_admin_clause`)."""
+    if not user_ids:
+        return set()
+    from specivo.models.user import User as UserModel
+
+    stmt = select(UserModel.id).where(UserModel.id.in_(list(user_ids)), account_holds_admin_clause())
+    return set((await session.execute(stmt)).scalars())
 
 
 async def account_holds(session: AsyncSession, user: User, permission: Permission | str, project_id: int) -> bool:

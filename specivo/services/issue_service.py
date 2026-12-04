@@ -622,10 +622,13 @@ class IssueService:
         The batch form of ``is_visible`` for notification delivery, with the
         rules of ``visible_issues_clause``: the roles of the user's
         memberships, direct or through a group, and without one, on a public
-        project, the Non member role and anonymous access. Admins see
-        everything. Only active, real accounts qualify, so locked and
-        deactivated users get nothing. Every candidate is resolved at once, in
-        a constant number of queries.
+        project, the Non member role and anonymous access. Administrators see
+        everything, by the rule for stored accounts
+        (``acting_principal.account_holds_admin_clause``): an administrator
+        agent working for a person who is not an active administrator counts
+        with its own roles only, whoever triggered the change. Only active,
+        real accounts qualify, so locked and deactivated users get nothing.
+        Every candidate is resolved at once, in a constant number of queries.
 
         The authenticating API key's project limit does not apply: it narrows
         what the caller reads, not who hears about the caller's changes.
@@ -646,6 +649,23 @@ class IssueService:
         _users, visible = await self._resolve_viewers(session, list(pairs))
         return visible
 
+    @staticmethod
+    async def _load_viewers(session: AsyncSession, user_ids: set[int]) -> tuple[dict[int, User], set[int]]:
+        """The active, real users among *user_ids* by id, and the ids of those holding admin rights.
+
+        Admin rights by the rule for stored accounts
+        (``acting_principal.account_holds_admin_clause``), in the same query.
+        """
+        from specivo.services.anonymous_user_service import real_users_clause
+
+        result = await session.execute(
+            select(User, acting_principal.account_holds_admin_clause()).where(
+                User.id.in_(user_ids), User.status == "active", real_users_clause()
+            )
+        )
+        rows = result.all()
+        return {user.id: user for user, _admin in rows}, {user.id for user, admin in rows if admin}
+
     async def _resolve_viewers(
         self, session: AsyncSession, pairs: list[tuple[Issue, int]]
     ) -> tuple[dict[int, User], set[tuple[int, int]]]:
@@ -654,7 +674,6 @@ class IssueService:
             return {}, set()
 
         from specivo.models.user_group import UserGroupMember
-        from specivo.services.anonymous_user_service import real_users_clause
         from specivo.services.permission_service import (
             Permission,
             anonymous_role,
@@ -664,10 +683,7 @@ class IssueService:
 
         user_ids = {uid for _, uid in pairs}
         project_ids = {issue.project_id for issue, _ in pairs}
-        result = await session.execute(
-            select(User).where(User.id.in_(user_ids), User.status == "active", real_users_clause())
-        )
-        users = {user.id: user for user in result.scalars().all()}
+        users, admins = await self._load_viewers(session, user_ids)
         if not users:
             return {}, set()
 
@@ -715,7 +731,7 @@ class IssueService:
             visibilities = member_visibilities.get(
                 (user_id, issue.project_id), non_member_visibilities.get(issue.project_id, set())
             )
-            if acts_as_admin(user) or self._visible_at(issue, user, self._best_visibility(visibilities)):
+            if user_id in admins or self._visible_at(issue, user, self._best_visibility(visibilities)):
                 visible.add((issue.id, user_id))
         return users, visible
 

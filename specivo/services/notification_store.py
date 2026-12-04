@@ -7,7 +7,9 @@ Writing rows from events is not here (that is the notification writer, behind
 Every read and write is limited to the user's own rows and, for a
 project-limited API key, to the rows of its projects (:func:`inbox_clause`);
 rows without a project are outside such a key. For an agent acting for a
-person, the rows about a meeting that person may not open are left out too
+person, the rows about a meeting that person may not open are left out too,
+and for an administrator agent whose admin rights are held back (its person is
+not an administrator) the rows about issues it cannot see
 (:func:`reader_inbox_clause`), from pages, counts and state changes alike.
 
 **Paging** is by cursor over ``(last_event_at, id)``, newest first, never by
@@ -54,6 +56,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    true,
     tuple_,
     update,
 )
@@ -121,8 +124,10 @@ async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElem
     counts and state changes, so it learns neither that it takes part nor how
     active the meeting is. The rule is the meetings read rule
     (``meeting_visibility.visible_meetings_clause``, rule 5), applied in SQL.
-    Anyone else (a browser session, a person's own key, an autonomous agent)
-    gets :func:`inbox_clause` unchanged, without a query.
+    An administrator agent whose rights are held back also loses the rows
+    about issues it cannot see (:func:`_agent_rows`). Anyone else (a browser
+    session, a person's own key, an autonomous agent) gets
+    :func:`inbox_clause` unchanged, without a query.
 
     The agent's clause is built once per session and principal (kept in
     ``session.info``), so a list with its counts, or a change with the new
@@ -134,22 +139,49 @@ async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElem
         return clause
     cache: dict[tuple[int, acting_principal.ActingPrincipal], ColumnElement[bool]]
     cache = session.info.setdefault("notification_meetings_clause", {})
-    meetings = cache.get((user_id, principal))
-    if meetings is None:
-        meetings = await _visible_meeting_rows(session, user_id)
-        cache[(user_id, principal)] = meetings
-    return and_(clause, meetings)
+    narrowed = cache.get((user_id, principal))
+    if narrowed is None:
+        narrowed = await _agent_rows(session, user_id)
+        cache[(user_id, principal)] = narrowed
+    return and_(clause, narrowed)
 
 
-async def _visible_meeting_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
-    """Rows about no meeting, or about one *user_id* may open by the meetings read rule."""
-    from specivo.services.meeting_visibility import visible_meetings_clause
+async def _agent_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
+    """The rows an agent acting for a person may read: meetings both may open, and for a held-back admin, issues.
 
+    An administrator agent whose person is not an administrator
+    (``acting_principal.admin_held_back``) sees issues by its own roles. The
+    writer gives it no rows about other issues (the stored-account rule), but
+    rows written earlier, or before its person was demoted, stay; they are
+    left out here as well, so its pages and its unread and per-kind and
+    per-project counts never show activity on issues it cannot open.
+    """
     reader = await session.get(User, user_id)
     if reader is None:
         return false()
+    meetings = await _visible_meeting_rows(session, reader)
+    if acting_principal.admin_held_back(reader) is None:
+        return meetings
+    return and_(meetings, await _visible_issue_rows(session, reader))
+
+
+async def _visible_meeting_rows(session: AsyncSession, reader: User) -> ColumnElement[bool]:
+    """Rows about no meeting, or about one *reader* may open by the meetings read rule."""
+    from specivo.services.meeting_visibility import visible_meetings_clause
+
     visible = select(Meeting.id).where(await visible_meetings_clause(session, reader))
     return or_(Notification.meeting_id.is_(None), Notification.meeting_id.in_(visible))
+
+
+async def _visible_issue_rows(session: AsyncSession, reader: User) -> ColumnElement[bool]:
+    """Rows about no issue, or about one *reader* may see now (``IssueService.visible_issues_clause``)."""
+    from specivo.services.issue_service import IssueService
+
+    clause = await IssueService().visible_issues_clause(session, reader)
+    if clause is None:
+        return true()
+    visible = select(Issue.id).where(clause)
+    return or_(Notification.issue_id.is_(None), Notification.issue_id.in_(visible))
 
 
 #: ``ON CONFLICT DO UPDATE`` value of ``data`` when an event merges into the unread row of its group:
