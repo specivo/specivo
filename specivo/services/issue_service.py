@@ -1580,7 +1580,8 @@ class IssueService:
         When the deleted issue has a parent, recalculate the parent's derived
         attributes after deletion since one child has been removed.
 
-        ``actor`` is who deleted it, for the ``issue.deleted`` webhook event.
+        ``actor`` is who deleted it, for the ``issue.deleted`` webhook event
+        and the "on behalf of" guard; every caller an agent can reach passes it.
         """
         if actor is not None:
             await agent_write_guard.issue_delete(session, actor, issue)

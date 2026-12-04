@@ -237,8 +237,15 @@ async def test_bulk_edit_assigns_an_active_member(client: AsyncClient, db_sessio
 # ---------------------------------------------------------------------------
 
 
-async def test_an_agent_may_not_assign_someone_its_person_cannot_list(db_session: AsyncSession, world: World) -> None:
-    """A person who cannot list ``main``'s members cannot reach ``main``: the "on behalf of" guard refuses first."""
+async def test_an_agent_whose_person_cannot_reach_the_project_may_not_create_an_assigned_issue(
+    db_session: AsyncSession, world: World
+) -> None:
+    """Refused by the "on behalf of" guard before the assignee check.
+
+    A person who may write in ``main`` can list its members, so the person's
+    side of the assignee check (``nameable_users``) stays as a second line
+    only; the guard is what refuses here.
+    """
     w = world
     agent, person = w.user("agent"), w.user("person")
     with acting_principal.bound(ActingPrincipal(actor_id=agent.id, on_behalf_of_id=person.id)):
@@ -271,7 +278,7 @@ async def test_an_agent_may_assign_someone_its_person_can_list(db_session: Async
     assert (await stored(db_session, issue.id)).assigned_to_id == w.user("mate").id
 
 
-async def test_an_agent_may_not_change_the_assignee_to_someone_its_person_cannot_list(
+async def test_an_agent_whose_person_cannot_reach_the_project_may_not_change_the_assignee(
     db_session: AsyncSession, world: World
 ) -> None:
     """Refused by the "on behalf of" guard, before the assignee check: the person cannot reach ``main``."""

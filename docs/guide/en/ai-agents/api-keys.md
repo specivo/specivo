@@ -110,7 +110,8 @@ relate issues or work with meetings, both the agent's account and the person nee
 to see the issue or page. A move needs it in both projects. Otherwise the request is refused with
 403 `on_behalf_of_not_permitted`, nothing is saved, and the
 [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. An agent that
-works for nobody keeps the rights of its own roles.
+works for nobody keeps the rights of its own roles. Workflow rules (which status changes are allowed,
+read-only and required fields) are still checked against the agent's own roles only.
 
 !!! tip "Match the role to the job"
     The agent can only do what its account's role allows. Give the service account a read-only role

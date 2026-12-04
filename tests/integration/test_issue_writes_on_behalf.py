@@ -137,6 +137,23 @@ async def test_update_is_refused_when_the_person_may_not_edit_or_see_the_issue(
     assert rows and rows[0].permission == "edit_issues"
 
 
+async def test_moving_an_issue_under_a_parent_the_person_cannot_see_is_refused(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Omar may edit an issue assigned to him, but not put it under ``seed``, which he cannot see."""
+    w = world
+    body = {**_create_body(w, "home", "Own task"), "assigned_to_id": w.user("omar").id}
+    resp = await _send(client, w, "for_omar", "POST", f"/projects/{w.home.key}/issues/", body)
+    assert resp.status_code == 201, resp.text
+    own_id, own_key = resp.json()["id"], resp.json()["display_key"]
+    own = await stored_issue(db_session, own_id)
+    assert own is not None
+    body = {"parent_id": w.seed_id, "lock_version": own.lock_version}
+    _refused(await _send(client, w, "for_omar", "PATCH", f"/issues/{own_key}/", body), w.seed_key, "Seed")
+    own = await stored_issue(db_session, own_id)
+    assert own is not None and own.parent_id is None
+
+
 @pytest.mark.parametrize("who", ALLOWED)
 async def test_update_works_for_an_agent_of_a_member_and_an_autonomous_one(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str

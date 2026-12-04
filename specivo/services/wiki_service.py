@@ -20,6 +20,7 @@ from specivo.schemas.search import SearchSourceType
 from specivo.services import agent_write_guard
 from specivo.services.entity_link_index import queue_entity_links
 from specivo.services.markdown_budget import check_markdown_length
+from specivo.services.permission_service import Permission
 from specivo.services.search_index_service import sync_sources
 from specivo.services.webhook_events import emit_wiki_page_updated
 from specivo.services.wiki_utils import slugify as _slugify
@@ -97,6 +98,7 @@ class WikiService:
         """
         if limit_text_length:
             check_markdown_length(text, "text")
+        await agent_write_guard.wiki_page_create(session, author, project_id, None)
         wiki = await self.get_or_create_wiki(session, project_id)
         slug = _slugify(title)
 
@@ -106,7 +108,7 @@ class WikiService:
             if parent_page is None:
                 raise NotFoundError(f"Parent page '{parent_slug}' not found")
             parent_id = parent_page.id
-        await agent_write_guard.wiki_page_create(session, author, project_id, parent_id)
+            await agent_write_guard.wiki_page_create(session, author, project_id, parent_id)
 
         # Titles with no Latin/digit characters (e.g. Thai-only) slugify to
         # an empty string, which is neither addressable nor unique. Insert with a
@@ -200,7 +202,7 @@ class WikiService:
         page = await self._get_page_by_id(session, page_id)
         if page is None:
             raise NotFoundError("Wiki page not found")
-        await agent_write_guard.wiki_page_write(session, author, agent_write_guard.MANAGE_WIKI, page)
+        await agent_write_guard.wiki_page_write(session, author, Permission.MANAGE_WIKI, page)
 
         if page.lock_version != lock_version:
             raise ConflictError("Page has been modified by another user. Please refresh and try again.")
@@ -272,7 +274,7 @@ class WikiService:
             raise NotFoundError("Wiki page not found")
         if page.slug == "home":
             raise ValidationError("The Home page cannot be deleted")
-        await agent_write_guard.wiki_page_write(session, deleted_by, agent_write_guard.DELETE_WIKI_PAGES, page)
+        await agent_write_guard.wiki_page_write(session, deleted_by, Permission.DELETE_WIKI_PAGES, page)
 
         now = datetime.now(UTC)
         deleted_ids: list[int] = [page.id]
@@ -366,7 +368,7 @@ class WikiService:
         of its descendants: the page would leave the tree.
         """
         await agent_write_guard.wiki_page_write(
-            session, actor, agent_write_guard.MANAGE_WIKI, page, new_parent_id=parent.id if parent else None
+            session, actor, Permission.MANAGE_WIKI, page, new_parent_id=parent.id if parent else None
         )
         if parent is not None:
             ancestor: WikiPage | None = parent
@@ -379,7 +381,7 @@ class WikiService:
 
     async def set_protected(self, session: AsyncSession, page: WikiPage, protected: bool, actor: User) -> None:
         """Mark *page* protected or not, as *actor*."""
-        await agent_write_guard.wiki_page_write(session, actor, agent_write_guard.MANAGE_WIKI, page)
+        await agent_write_guard.wiki_page_write(session, actor, Permission.MANAGE_WIKI, page)
         page.protected = protected
         await session.flush()
 
@@ -594,7 +596,7 @@ class WikiService:
         page = await self._get_page_by_id(session, page_id)
         if page is None:
             raise NotFoundError("Wiki page not found")
-        await agent_write_guard.wiki_page_write(session, actor, agent_write_guard.MANAGE_WIKI, page)
+        await agent_write_guard.wiki_page_write(session, actor, Permission.MANAGE_WIKI, page)
 
         if page.lock_version != lock_version:
             raise ConflictError("Page has been modified by another user. Please refresh and try again.")

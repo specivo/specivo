@@ -102,7 +102,9 @@ async def test_create_assigns_a_member_and_a_service_account(db_session: AsyncSe
     assert sorted(rows) == sorted([w.user("mate").id, w.user("bot").id])
 
 
-async def test_an_agent_may_not_assign_someone_its_person_cannot_list(db_session: AsyncSession, world: World) -> None:
+async def test_an_agent_whose_person_cannot_reach_the_project_may_not_create_an_assigned_issue(
+    db_session: AsyncSession, world: World
+) -> None:
     w = world
     message = await _refused(db_session, w, "agent", specivo_create_issue, **_create(w, "agent", w.user("mate").id))
     # The person cannot reach ``main`` at all: the "on behalf of" guard refuses before the assignee check.
@@ -118,7 +120,7 @@ async def test_an_agent_for_a_member_assigns_a_member(db_session: AsyncSession, 
     assert rows == [w.user("mate").id]
 
 
-async def test_an_agent_may_not_change_the_assignee_to_someone_its_person_cannot_list(
+async def test_an_agent_whose_person_cannot_reach_the_project_may_not_change_the_assignee(
     db_session: AsyncSession, world: World
 ) -> None:
     w = world
