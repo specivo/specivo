@@ -563,11 +563,15 @@ class MeetingSeriesService:
     async def _replace_people(
         self, session: AsyncSession, series: MeetingSeries, wanted: Sequence[meeting_participants.Wanted], actor: User
     ) -> bool:
-        """Make *wanted* the series' participants; whether anything changed."""
+        """Make *wanted* the series' participants; whether anything changed.
+
+        Users the actor may not list stay, as on a meeting (``meeting_participants.plan``).
+        """
         rows = await session.scalars(
             select(MeetingSeriesParticipant).where(MeetingSeriesParticipant.series_id == series.id)
         )
-        gone, new, recast = meeting_participants.plan({meeting_participants.key_of(row): row for row in rows}, wanted)
+        current = {meeting_participants.key_of(row): row for row in rows}
+        gone, new, recast = await meeting_participants.plan(session, actor, current, wanted)
         if gone:
             await session.execute(
                 delete(MeetingSeriesParticipant).where(MeetingSeriesParticipant.id.in_([row.id for row in gone]))

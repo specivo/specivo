@@ -8,9 +8,12 @@ the list cannot be used to probe for accounts. Naming one person twice keeps
 the first entry.
 
 Replacing keeps the rows of people who stay (their role may change), deletes
-the others and inserts the new ones with the actor's provenance. Rows outlive
-the user's membership: being a participant grants nothing without
-``view_meetings`` in the project (``meeting_visibility``).
+the others and inserts the new ones with the actor's provenance. A user the
+actor, or an agent's person, may not list stays too: a read shows them as
+"Someone" without an id, so no request can name them, and leaving them out
+does not mean "remove" (:func:`plan`). Rows outlive the user's membership:
+being a participant grants nothing without ``view_meetings`` in the project
+(``meeting_visibility``).
 
 Reading names users the same way: a user is named only when the reader, and
 the person an agent acts for, may both list them (:func:`people_out`);
@@ -19,7 +22,7 @@ anyone else is "Someone".
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, cast
 
@@ -239,11 +242,26 @@ def _new_row(meeting: Meeting, item: Wanted, actor: User) -> MeetingParticipant:
     )
 
 
-def plan[R: PersonRow](
-    current: dict[PersonKey, R], wanted: Sequence[Wanted]
+async def unnameable(session: AsyncSession, actor: User, keys: Iterable[PersonKey]) -> set[PersonKey]:
+    """The users among *keys* that the actor, or the person an agent acts for, may not list.
+
+    The same rule as a read (:func:`listable_by_viewers`): a read shows them
+    as "Someone" without an id, so a request cannot name them.
+    """
+    user_ids = {pid for kind, pid in keys if kind == "user"}
+    listed = await listable_by_viewers(session, actor, user_ids)
+    return {("user", uid) for uid in user_ids - listed.keys()}
+
+
+async def plan[R: PersonRow](
+    session: AsyncSession, actor: User, current: dict[PersonKey, R], wanted: Sequence[Wanted]
 ) -> tuple[list[R], list[Wanted], list[tuple[R, str]]]:
-    """The rows to delete, the people to add and the rows whose role changes."""
-    keep = {w.key for w in wanted}
+    """The rows to delete, the people to add and the rows whose role changes, for *wanted* replacing *current*.
+
+    The rows of users the actor may not name (:func:`unnameable`) are kept
+    as they are: the request could not list them.
+    """
+    keep = {w.key for w in wanted} | await unnameable(session, actor, current.keys())
     gone = [row for key, row in current.items() if key not in keep]
     new = [w for w in wanted if w.key not in current]
     recast = [(current[w.key], w.role) for w in wanted if w.key in current and current[w.key].role != w.role]
@@ -253,7 +271,7 @@ def plan[R: PersonRow](
 async def replace(session: AsyncSession, meeting: Meeting, wanted: Sequence[Wanted], actor: User) -> Replaced:
     """Make *wanted* the meeting's participants; see the module docstring."""
     rows = await session.execute(select(MeetingParticipant).where(MeetingParticipant.meeting_id == meeting.id))
-    gone, new, recast = plan({key_of(row): row for row in rows.scalars()}, wanted)
+    gone, new, recast = await plan(session, actor, {key_of(row): row for row in rows.scalars()}, wanted)
     if gone:
         await session.execute(delete(MeetingParticipant).where(MeetingParticipant.id.in_([row.id for row in gone])))
     session.add_all(_new_row(meeting, item, actor) for item in new)
