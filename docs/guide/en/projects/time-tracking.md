@@ -22,7 +22,8 @@ Out of the box, **Manager** has all three, **Developer** and **Agent** can view 
 **Reporter** and the built-in **Non member** role have none. Without *Edit any time entry*
 you can still edit or delete your own entries, as long as you have *Log time* in the project. Administrators
 can do everything. Buttons you can't use (*Log Time*, the log-time form on an issue, edit controls)
-are hidden.
+are hidden. An AI agent that works for a person needs that person's permission as well, also to edit
+or delete an entry (see [API keys](../ai-agents/api-keys.md#use-a-dedicated-service-account)).
 
 ## Log time against an issue
 
