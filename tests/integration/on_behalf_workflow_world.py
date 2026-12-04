@@ -13,7 +13,10 @@ administrator with no membership).
 
 Service accounts, each ``Manager`` (so the agent itself may do everything):
 ``for_rita``, ``for_mona`` and ``for_ada`` work for that person, ``loner``
-for nobody.
+for nobody. ``admin_for_rita`` is an administrator account with no
+membership working for ``rita`` (its own workflow is bypassed), and
+``low_for_mona`` and ``low_for_rita`` are ``Reporter`` agents (their own
+workflow refuses first).
 
 ``seed`` is an ``Open`` issue in the first version with 3 hours estimated.
 """
@@ -47,7 +50,16 @@ REFUSED = "on_behalf_of_not_permitted"
 
 _PERMISSIONS = ["view_issues", "add_issues", "edit_issues"]
 _PEOPLE = {"rita": "Reporter", "mona": "Manager", "ada": None}
-_AGENTS = {"for_rita": "rita", "for_mona": "mona", "for_ada": "ada", "loner": None}
+#: Agent: (the person it works for, its role; None for an administrator account without membership).
+_AGENTS: dict[str, tuple[str | None, str | None]] = {
+    "for_rita": ("rita", "Manager"),
+    "for_mona": ("mona", "Manager"),
+    "for_ada": ("ada", "Manager"),
+    "loner": (None, "Manager"),
+    "admin_for_rita": ("rita", None),
+    "low_for_mona": ("mona", "Reporter"),
+    "low_for_rita": ("rita", "Reporter"),
+}
 
 
 @dataclass
@@ -130,15 +142,17 @@ async def build_workflow_world(db: AsyncSession, prefix: str) -> WorkflowWorld:
         if role_name is not None:
             await _join(db, person, w.project, roles[role_name])
         w.users[name] = person
-    for name, works_for in _AGENTS.items():
+    for name, (works_for, role_name) in _AGENTS.items():
         account = ServiceAccountFactory.build(
             login=f"{prefix.lower()}_{name}",
             status="active",
+            is_admin=role_name is None,
             works_for_id=w.user(works_for).id if works_for else None,
         )
         db.add(account)
         await db.flush()
-        await _join(db, account, w.project, roles["Manager"])
+        if role_name is not None:
+            await _join(db, account, w.project, roles[role_name])
         w.users[name] = account
         _key, raw = await ApiKeyService().create_key(
             db, account.id, f"{prefix.lower()}-{name}", check_scope_access=False

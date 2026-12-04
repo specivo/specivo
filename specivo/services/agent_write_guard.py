@@ -97,10 +97,13 @@ async def issue_workflow(
     from specivo.models.user import User as UserModel
 
     person = await session.get(UserModel, principal.on_behalf_of_id)
-    if person is None or not await workflow_allows(session, person, issue, data, target_status_id):
-        await acting_principal.refuse(
-            session, actor, principal, Permission.EDIT_ISSUES, issue.project_id, acting_principal.CODE_NOT_PERMITTED
-        )
+    code = None
+    if person is None or person.status != "active" or person.is_system_principal:
+        code = acting_principal.CODE_INACTIVE
+    elif not await workflow_allows(session, person, issue, data, target_status_id):
+        code = acting_principal.CODE_NOT_PERMITTED
+    if code is not None:
+        await acting_principal.refuse(session, actor, principal, Permission.EDIT_ISSUES, issue.project_id, code)
 
 
 async def workflow_allows(

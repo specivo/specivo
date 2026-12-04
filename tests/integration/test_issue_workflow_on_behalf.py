@@ -136,3 +136,29 @@ async def test_bulk_edit_works_for_an_agent_whose_person_may(
     resp = await _send(client, w, "for_mona", "POST", "/issues/bulk-update/", body)
     assert resp.status_code == 200 and resp.json()["failed"] == [], resp.text
     assert (await stored_seed(db_session, w)).status_id == w.closed.id
+
+
+async def test_an_administrator_agent_is_still_bound_by_its_persons_workflow(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    """The administrator bypass is the person's, not the agent's: an admin account for Rita is refused."""
+    w = world
+    _refused(await _patch(client, db_session, w, "admin_for_rita", status_id=w.closed.id))
+    _refused(await _patch(client, db_session, w, "admin_for_rita", fixed_version_id=w.second.id))
+    await _assert_unchanged(db_session, w)
+    assert len(await refusals(db_session, w.user("admin_for_rita").id)) >= 1
+
+
+@pytest.mark.parametrize("who", ["low_for_mona", "low_for_rita"])
+async def test_the_agents_own_workflow_refuses_first_with_its_own_error(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld, who: str
+) -> None:
+    """A Reporter agent gets its own 422 whatever its person may do, and nothing is audited for the person."""
+    w = world
+    resp = await _patch(client, db_session, w, who, status_id=w.closed.id)
+    assert resp.status_code == 422, resp.text
+    error = resp.json()["errors"][0]
+    assert error["code"] == "workflow_transition_denied"
+    assert error["details"]["allowed_status_ids"] == []
+    await _assert_unchanged(db_session, w)
+    assert await refusals(db_session, w.user(who).id) == []

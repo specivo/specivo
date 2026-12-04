@@ -162,6 +162,23 @@ def through(user: User, key: ApiKey, agent_session_id: int) -> Iterator[None]:
         yield
 
 
+async def alex_start_date_readonly(db: AsyncSession, cast: Cast, status_id: int) -> None:
+    """A workflow rule making the start date read-only in *status_id* for Alex's role (the agents' roles have none)."""
+    role_id = (
+        await db.execute(select(Role.id).where(Role.name == f"role-{cast.world.home.key}-sch_alex"))
+    ).scalar_one()
+    db.add(
+        WorkflowFieldRule(
+            tracker_id=cast.world.tracker_id,
+            role_id=role_id,
+            status_id=status_id,
+            field_name="start_date",
+            rule="readonly",
+        )
+    )
+    await db.commit()
+
+
 async def chain(db: AsyncSession, cast: Cast) -> tuple[Issue, Issue, Issue]:
     a = await dated(db, cast, "Lay the foundation", dec(1), dec(5))
     b = await dated(db, cast, "Raise the walls", dec(6), dec(10))
@@ -549,19 +566,7 @@ class TestOnBehalfOf:
     async def test_a_date_rule_of_the_person_blocks_the_cascade(self, db_session, cast):
         """Start dates are read-only for Alex's role in the status; the bot's own role has no rule."""
         a, b, c = await chain(db_session, cast)
-        role_id = (
-            await db_session.execute(select(Role.id).where(Role.name == f"role-{cast.world.home.key}-sch_alex"))
-        ).scalar_one()
-        db_session.add(
-            WorkflowFieldRule(
-                tracker_id=cast.world.tracker_id,
-                role_id=role_id,
-                status_id=c.status_id,
-                field_name="start_date",
-                rule="readonly",
-            )
-        )
-        await db_session.commit()
+        await alex_start_date_readonly(db_session, cast, c.status_id)
         key, agent_session_id = await _key(db_session, cast.bot)
         bot_id = cast.bot.id
         changes = [Change(a.id, due=dec(8))]
@@ -589,19 +594,7 @@ class TestOnBehalfOf:
     async def test_a_date_rule_of_the_person_does_not_bind_an_autonomous_agent(self, db_session, cast):
         """The rule binds Alex only: the autonomous agent's cascade goes through."""
         a, b, c = await chain(db_session, cast)
-        role_id = (
-            await db_session.execute(select(Role.id).where(Role.name == f"role-{cast.world.home.key}-sch_alex"))
-        ).scalar_one()
-        db_session.add(
-            WorkflowFieldRule(
-                tracker_id=cast.world.tracker_id,
-                role_id=role_id,
-                status_id=c.status_id,
-                field_name="start_date",
-                rule="readonly",
-            )
-        )
-        await db_session.commit()
+        await alex_start_date_readonly(db_session, cast, c.status_id)
         key, agent_session_id = await _key(db_session, cast.loner)
         changes = [Change(a.id, due=dec(8))]
         with through(cast.loner, key, agent_session_id):
