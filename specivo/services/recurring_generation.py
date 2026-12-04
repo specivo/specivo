@@ -53,7 +53,8 @@ An agent's pattern acts for the agent's person
     (``acting_principal.person_refusal``), and, for a pattern whose privacy
     differs from its tracker's default, still holds ``set_issues_private``
     (the save checked it; the person may have lost it since). The assignee is
-    judged for the person too (``assignable_or_none`` under the principal).
+    judged for the person too (``assignable_or_none``, and ``assignable_ids``
+    for a rotation's roster, both under the principal).
     If not, no issue is created: each
     occurrence whose time has come is recorded as skipped with the refusal
     code as its ``reason`` and the permission the person lacks as its
@@ -63,6 +64,18 @@ An agent's pattern acts for the agent's person
     (``on_behalf_of_refused``, throttled). The pattern stays as it is, so the
     series resumes when the person gets access back. Patterns of people and of
     autonomous agents are generated as before.
+
+Assignee rotation at generation
+    A rotation roster is vetted when the pattern is saved, but a member can stop
+    being assignable afterwards (deactivated, removed from the project, or no
+    longer listable for the author or the author's person). Each occurrence goes
+    to the next roster entry that is assignable *now*, by the same rule as every
+    other assignee (``issue_assignees.assignable_ids`` for the author, under the
+    acting principal). A skipped member loses that turn: the cursor moves past
+    whoever got the occurrence (see ``recurrence.rotation.next_assignable``).
+    When no roster entry is assignable the occurrence is created unassigned, the
+    cursor stays put, and the generator logs a ``recurring_rotation_unassigned``
+    warning with the pattern, project and occurrence as structured fields.
 """
 
 from __future__ import annotations
@@ -88,17 +101,18 @@ from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.services import acting_principal, issue_privacy
-from specivo.services.issue_assignees import assignable_or_none
+from specivo.services.issue_assignees import assignable_ids, assignable_or_none
 from specivo.services.issue_service import CreateChecks, IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.permission_service import Permission
-from specivo.services.recurrence import expand_macros, expand_occurrences, next_assignee
+from specivo.services.recurrence import expand_macros, expand_occurrences, next_assignable, rotation_user_ids
 from specivo.services.recurring_occurrences import RecurringOccurrenceReader
 
 logger = logging.getLogger(__name__)
 
 #: A generated issue takes the privacy and metadata its pattern was saved with;
-#: its assignee was already filtered by ``assignable_or_none`` (one check, not two).
+#: its assignee was already filtered by ``assignable_or_none`` or, for a rotation, by
+#: ``assignable_ids`` in ``_rotation_assignee`` (one check, not two).
 #: For an agent's pattern the person's ``set_issues_private`` is asked before the
 #: run (``_check_person``), and the "on behalf of" guard, which has no switch,
 #: asks it again in ``issue_privacy.resolve``.
@@ -123,6 +137,8 @@ class _Run:
     refused_permission: Permission = Permission.ADD_ISSUES
     #: The occurrences this run recorded as skipped because of :attr:`refusal`.
     skipped: list[datetime] = field(default_factory=list)
+    #: The rotation members who may be assigned, asked once per run (it cannot change within one).
+    roster_assignable: set[int] | None = None
 
 
 class RecurringGenerator(RecurringOccurrenceReader):
@@ -378,15 +394,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
         if pattern.reset_checklist and metadata:
             metadata = {k: (False if isinstance(v, bool) else v) for k, v in metadata.items()}
 
-        # Assignee: rotation takes precedence over the template assignee.
-        assigned_to_id = pattern.template_assigned_to_id if carried("assignee") else None
-        if pattern.assignee_rotation:
-            chosen, new_index = next_assignee(pattern.assignee_rotation, pattern.rotation_index)
-            if chosen is not None:
-                assigned_to_id = chosen
-                # Persist the advanced rotation index back onto the pattern so
-                # the next generation picks the following roster entry.
-                pattern.rotation_index = new_index
+        assigned_to_id = await self._resolve_assignee(session, run, occurrence, carry_assignee=carried("assignee"))
 
         subject = pattern.template_subject
 
@@ -401,8 +409,6 @@ class RecurringGenerator(RecurringOccurrenceReader):
                 subject = payload["subject"]
             if "description" in payload:
                 description = payload["description"]
-            if "assigned_to_id" in payload:
-                assigned_to_id = payload["assigned_to_id"]
             if "estimated_hours" in payload and payload["estimated_hours"] is not None:
                 estimated_hours = Decimal(str(payload["estimated_hours"]))
             if "metadata" in payload and isinstance(payload["metadata"], dict):
@@ -417,8 +423,6 @@ class RecurringGenerator(RecurringOccurrenceReader):
         description = expand_macros(description, local_date, run.locale)
 
         start_date, due_date = self._compute_dates(pattern, occurrence)
-        # A template or rotation assignee who has left the project since leaves the occurrence unassigned.
-        assigned_to_id = await assignable_or_none(session, project, assigned_to_id, author)
 
         issue_create = IssueCreate(
             project_key=project.key,
@@ -466,6 +470,74 @@ class RecurringGenerator(RecurringOccurrenceReader):
             session.add(override)
 
         return issue
+
+    async def _resolve_assignee(
+        self, session: AsyncSession, run: _Run, occurrence: datetime, *, carry_assignee: bool
+    ) -> int | None:
+        """The assignee of *occurrence*: its override, else the rotation, else the template's default.
+
+        The rotation advances on every generated occurrence, an overridden one
+        included (the override replaces only that occurrence's assignee). A
+        template or override assignee who may no longer be assigned leaves the
+        occurrence unassigned; a rotation takes the next assignable member.
+        """
+        pattern = run.pattern
+        override = run.overrides.get(occurrence)
+        payload = override.override_payload if override is not None else None
+        rotating = bool(rotation_user_ids(pattern.assignee_rotation))
+        override_assignee = payload is not None and "assigned_to_id" in payload
+        rotated = (
+            await self._rotation_assignee(session, run, occurrence, used=not override_assignee) if rotating else None
+        )
+        if payload is not None and override_assignee:
+            candidate = payload["assigned_to_id"]
+        elif rotating:
+            return rotated  # already checked by _rotation_assignee
+        else:
+            candidate = pattern.template_assigned_to_id if carry_assignee else None
+        return await assignable_or_none(session, run.project, candidate, run.author)
+
+    @staticmethod
+    async def _rotation_assignee(session: AsyncSession, run: _Run, occurrence: datetime, *, used: bool) -> int | None:
+        """The next assignable rotation member for *occurrence*, advancing the pattern's cursor.
+
+        Who is assignable is asked once per run for the whole roster, for the
+        author (under the acting principal, so for an agent its person counts
+        too). When the pick is *used* (no override assignee replaces it),
+        members passed over are logged, and an occurrence nobody can take is
+        logged as a ``recurring_rotation_unassigned`` warning.
+        """
+        pattern, project = run.pattern, run.project
+        if run.roster_assignable is None:
+            roster = rotation_user_ids(pattern.assignee_rotation)
+            run.roster_assignable = await assignable_ids(session, project, roster, run.author)
+        pick = next_assignable(pattern.assignee_rotation, pattern.rotation_index, run.roster_assignable)
+        pattern.rotation_index = pick.next_index
+        if not used:
+            return pick.user_id
+        details = {
+            "pattern_id": pattern.id,
+            "project_id": project.id,
+            "occurrence_at": occurrence.isoformat(),
+            "passed_over_user_ids": list(pick.passed_over),
+        }
+        if pick.user_id is None:
+            logger.warning(
+                "Recurring pattern %d: no rotation member can be assigned issues in %s; occurrence %s left unassigned",
+                pattern.id,
+                project.key,
+                details["occurrence_at"],
+                extra={"event": "recurring_rotation_unassigned", **details},
+            )
+        elif pick.passed_over:
+            logger.info(
+                "Recurring pattern %d: passed over %d rotation member(s) who cannot be assigned issues in %s",
+                pattern.id,
+                len(pick.passed_over),
+                project.key,
+                extra={"event": "recurring_rotation_passed_over", "assigned_to_id": pick.user_id, **details},
+            )
+        return pick.user_id
 
     @staticmethod
     def _occurrence_local_date(pattern: RecurringPattern, occurrence: datetime) -> date:
