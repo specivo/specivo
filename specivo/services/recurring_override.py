@@ -20,9 +20,11 @@ recorded and the issue, and its id, are left alone (:class:`OccurrenceChange`).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +40,8 @@ from specivo.services.computed_metadata_service import strip_computed
 from specivo.services.issue_assignees import check_assignee
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,23 @@ async def checked_override_payload(
     return stored
 
 
+def usable_override(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """The fields of a stored *payload* that pass the override schema; the others are dropped and logged.
+
+    Overrides saved before their fields were checked may hold anything; the
+    generator reads them through this, so a bad field cannot stop a series.
+    """
+    usable: dict[str, Any] = {}
+    for key, value in (payload or {}).items():
+        try:
+            OccurrenceOverride.model_validate({key: value})
+        except PydanticValidationError:
+            logger.warning("Recurring override: dropped the stored field %r, which no longer passes the checks", key)
+            continue
+        usable[key] = value
+    return usable
+
+
 async def _require_active_priority(session: AsyncSession, priority_id: int) -> None:
     """Refuse (422) a priority that does not exist or is not active."""
     active = await session.scalar(
@@ -79,7 +100,12 @@ async def _require_active_priority(session: AsyncSession, priority_id: int) -> N
 async def _checked_metadata(
     session: AsyncSession, project: Project, pattern: RecurringPattern, metadata: dict[str, Any]
 ) -> dict[str, Any]:
-    """Drop computed keys and check what *metadata* changes over the template, as an issue update would."""
+    """Drop computed keys and check what *metadata* changes over the template's metadata.
+
+    As an issue update judges only the keys it changes, an override is judged
+    for its own keys; with metadata carry-over off, the template's keys are
+    not on the generated issue, but they were checked when the template was saved.
+    """
     metadata = strip_computed(metadata, project.settings)
     template = pattern.template_metadata or {}
     await MetadataSchemaService().validate_metadata(

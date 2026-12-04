@@ -24,6 +24,7 @@ from specivo.core.config import get_settings
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
 from specivo.models.metadata_schema import MetadataSchema
+from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.role import Role
 from specivo.services.auth_service import _make_access_token
 from specivo.services.markdown_budget import MAX_MARKDOWN_CHARS
@@ -237,6 +238,11 @@ _INVALID: dict[str, dict[str, Any]] = {
     "metadata_not_an_object": {"metadata": ["a"]},
     "unknown_field": {"status_id": 1},
     "assignee_not_a_number": {"assigned_to_id": "alex"},
+    "null_description": {"description": None},
+    "null_assignee": {"assigned_to_id": None},
+    "null_priority": {"priority_id": None},
+    "null_estimate": {"estimated_hours": None},
+    "null_metadata": {"metadata": None},
 }
 
 
@@ -316,3 +322,67 @@ async def test_a_valid_payload_is_stored_as_sent_and_used_at_generation(
     assert issue is not None
     assert (issue.subject, issue.priority_id, issue.estimated_hours) == ("Quarterly close", priority.id, Decimal("2.5"))
     assert issue.issue_metadata == {"team": "finance"}
+
+
+async def test_an_override_of_a_generated_issue_applies_the_estimate(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    issue = await _generated(db_session, w, private=False)
+    resp = await _send(client, w, "alex", "override", _override(estimated_hours=3.25, description="Now"))
+    assert resp.status_code == 200, resp.text
+    changed = await _issue(db_session, w)
+    assert changed is not None and changed.id == issue.id
+    assert (changed.estimated_hours, changed.description) == (Decimal("3.25"), "Now")
+
+
+async def test_a_skip_that_keeps_a_seen_issue_returns_its_id(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """A touched issue stays; the caller who sees it gets its id, and the skip is linked to it."""
+    w = world
+    issue = await _generated(db_session, w, private=False)
+    issue.done_ratio = 50
+    await db_session.commit()
+    resp = await _send(client, w, "sam", "skip", _skip())
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["materialized_issue_id"] == issue.id
+    [exc] = await exceptions_of(db_session, w.pattern_id)
+    assert (exc.kind, exc.materialized_issue_id) == ("skip", issue.id)
+
+
+async def test_an_agent_that_sees_an_issue_its_person_cannot_is_refused(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The agent's own roles see the issue (assigned to it); its person's do not: 403, nothing stored."""
+    w = world
+    issue = await _generated(db_session, w, private=True)
+    issue.assigned_to_id = w.user("for_sam").id
+    await db_session.commit()
+    resp = await _send(client, w, "for_sam", "override", _override(subject="Changed"))
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    kept = await _issue(db_session, w)
+    assert kept is not None and kept.subject == issue.subject
+    assert await exceptions_of(db_session, w.pattern_id) == []
+
+
+async def test_generation_drops_stored_fields_that_fail_the_checks(db_session: AsyncSession, world: World) -> None:
+    """An override saved before its fields were checked cannot stop the series; its valid fields still apply."""
+    w = world
+    db_session.add(
+        RecurrenceException(
+            recurring_pattern_id=w.pattern_id,
+            occurrence_at=DTSTART,
+            kind="override",
+            override_payload={"subject": 123, "estimated_hours": "soon", "status_id": 1, "description": "Kept"},
+        )
+    )
+    await db_session.commit()
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    await RecurringPatternService().materialize(db_session, pattern, DTSTART)
+    await db_session.commit()
+    issue = await _issue(db_session, w)
+    assert issue is not None
+    assert (issue.subject, issue.description, issue.estimated_hours) == ("Daily check", "Kept", None)

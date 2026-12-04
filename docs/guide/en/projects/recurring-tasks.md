@@ -280,7 +280,9 @@ recorded), it is removed. Skipped occurrences do not count as completions in fle
 The REST API can also override one occurrence's subject, description, assignee, priority, estimated
 hours or metadata. Each field is checked when the override is saved, as on an issue: a blank
 subject, an unknown or inactive priority, a negative estimate, metadata that breaks the project's
-metadata schemas or any other field is refused with 422 and nothing is saved.
+metadata schemas, a field sent as null (leave it out instead) or any other field is refused with 422
+and nothing is saved. If the occurrence's issue was already generated, the override is applied to it
+at once.
 
 A skip or override only acts on an issue already generated for the occurrence if you can see that
 issue (for an agent, the agent's own roles count, as well as its person's). If you cannot, for

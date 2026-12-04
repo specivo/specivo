@@ -231,8 +231,9 @@ class RecurringPatternOut(BaseModel):
 class RecurrenceExceptionOut(BaseModel):
     """A skip / override exception attached to a recurring pattern.
 
-    ``materialized_issue_id`` is None when the caller may not see the
-    occurrence's generated issue.
+    ``materialized_issue_id`` is the occurrence's generated issue, kept and
+    seen by the caller; None when there is none, it was removed, or the
+    caller may not see it.
     """
 
     model_config = {"from_attributes": True}
@@ -246,7 +247,7 @@ class RecurrenceExceptionOut(BaseModel):
     materialized_issue_id: int | None
 
     @classmethod
-    def of(cls, exception: object, issue_id: int | None) -> RecurrenceExceptionOut:
+    def of(cls, exception: Any, issue_id: int | None) -> RecurrenceExceptionOut:
         """The exception row as returned to a caller, with the issue id they may see (or None)."""
         return cls.model_validate(exception).model_copy(update={"materialized_issue_id": issue_id})
 
@@ -301,8 +302,9 @@ class OccurrenceOverride(BaseModel):
     override is saved: ``description`` length, ``priority_id`` (an active
     priority), ``assigned_to_id`` (someone the caller may assign) and
     ``metadata`` (the project's metadata schemas). Only the fields sent are
-    stored; a null ``description`` or ``assigned_to_id`` clears it on the
-    generated issue.
+    stored; a field is sent with a value or left out (null is refused), so an
+    override means the same for an occurrence already generated (applied at
+    once through the issue update) and for one generated later.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -314,12 +316,18 @@ class OccurrenceOverride(BaseModel):
     estimated_hours: Decimal | None = Field(None, ge=0, le=_MAX_ESTIMATED_HOURS)
     metadata: dict[str, Any] | None = None
 
+    @field_validator("subject", "description", "assigned_to_id", "priority_id", "estimated_hours", "metadata")
+    @classmethod
+    def _not_null(cls, v: Any) -> Any:
+        """Refuse an explicit null: leave the field out to keep the template's value."""
+        if v is None:
+            raise ValueError("must not be null; leave the field out instead")
+        return v
+
     @field_validator("subject")
     @classmethod
-    def _strip_subject(cls, v: str | None) -> str | None:
+    def _strip_subject(cls, v: str) -> str:
         """Trim the subject and refuse a blank one, as on an issue."""
-        if v is None:
-            raise ValueError("subject must not be null")
         v = v.strip()
         if not v:
             raise ValueError("subject must not be empty or whitespace only")

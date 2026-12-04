@@ -40,15 +40,17 @@ Skips and overrides of generated occurrences
     A skip or override of an occurrence already generated acts on its issue
     only when the caller may see it (an agent by its own roles; its person
     is checked by the issue write guards). Otherwise the skip or override is
-    recorded, the issue is left alone and its id is not returned. Every field of an override is checked when it is saved
-    (``recurring_override``, 422, nothing stored).
+    recorded, the issue is left alone and its id is not returned. Every
+    field of an override is checked when it is saved (``recurring_override``,
+    422, nothing stored).
 """
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from decimal import Decimal
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -443,7 +445,8 @@ class RecurringPatternService(RecurringGenerator):
 
         An issue *actor* may not see (the issue visibility rule, an agent by its
         own roles) is left alone too, and its id is not returned
-        (:class:`OccurrenceChange`): the skip is still recorded.
+        (:class:`OccurrenceChange`): the skip is still recorded. A kept issue
+        *actor* may see is linked to the skip and its id returned.
 
         The deletion is *actor*'s (``IssueService.delete`` with the actor): the
         ``issue.deleted`` event names them, and for an agent working for a
@@ -456,13 +459,15 @@ class RecurringPatternService(RecurringGenerator):
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="skip", payload=None)
 
         existing = await self._visible_issue_for_occurrence(session, pattern.id, occurrence_at, actor)
-        if existing is None or existing is False:
+        if existing is None:
             return OccurrenceChange(exc, None)
         if await self._is_untouched(session, existing):
             await self._issue_service.delete(session, existing, actor)
             exc.materialized_issue_id = None
-            session.add(exc)
-            await session.flush()
+        else:
+            exc.materialized_issue_id = existing.id
+        session.add(exc)
+        await session.flush()
         return OccurrenceChange(exc, exc.materialized_issue_id)
 
     async def override_occurrence(
@@ -495,7 +500,7 @@ class RecurringPatternService(RecurringGenerator):
         session.add(pattern)
 
         existing = await self._visible_issue_for_occurrence(session, pattern.id, occurrence_at, actor)
-        if existing is None or existing is False:
+        if existing is None:
             await session.flush()
             return OccurrenceChange(exc, None)
         await self._apply_override(session, existing, stored, actor)
@@ -506,17 +511,14 @@ class RecurringPatternService(RecurringGenerator):
 
     async def _apply_override(self, session: AsyncSession, issue: Issue, stored: dict[str, Any], actor: User) -> None:
         """Apply a checked override to its generated *issue*, as *actor*; metadata merges over the issue's."""
-        metadata = stored.get("metadata")
-        update = IssueUpdate(
-            subject=stored.get("subject"),
-            description=stored.get("description"),
-            assigned_to_id=stored.get("assigned_to_id"),
-            priority_id=stored.get("priority_id"),
-            metadata=None if metadata is None else {**(issue.issue_metadata or {}), **metadata},
-            # estimated_hours / done_ratio are outside the override scope and
-            # left out: an explicit null estimate would clear it.
-            lock_version=issue.lock_version,
-        )
+        fields: dict[str, Any] = {
+            key: stored[key] for key in ("subject", "description", "assigned_to_id", "priority_id") if key in stored
+        }
+        if "estimated_hours" in stored:
+            fields["estimated_hours"] = Decimal(stored["estimated_hours"])
+        if "metadata" in stored:
+            fields["metadata"] = {**(issue.issue_metadata or {}), **stored["metadata"]}
+        update = IssueUpdate(**fields, lock_version=issue.lock_version)
         await self._issue_service.update(session, issue, update, actor)
 
     async def split_from(
@@ -625,8 +627,8 @@ class RecurringPatternService(RecurringGenerator):
 
     async def _visible_issue_for_occurrence(
         self, session: AsyncSession, pattern_id: int, occurrence_at: datetime, actor: User
-    ) -> Issue | Literal[False] | None:
-        """The occurrence's issue; None when there is none, False when *actor* may not see it.
+    ) -> Issue | None:
+        """The occurrence's issue *actor* may act on: None when there is none or *actor* may not see it.
 
         Seeing it follows the issue visibility rule for *actor* itself (an
         agent by its own roles; under ``own`` visibility an issue made for a
@@ -636,7 +638,7 @@ class RecurringPatternService(RecurringGenerator):
         if issue is None:
             return None
         if not await self._issue_service.is_visible(session, issue, actor):
-            return False
+            return None
         return issue
 
     async def _is_untouched(self, session: AsyncSession, issue: Issue) -> bool:
