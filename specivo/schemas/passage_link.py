@@ -18,8 +18,11 @@ class PassageLinkCreate(BaseModel):
 
     ``target`` is an issue key (``ACME-12``) or a page (``wiki:ACME/slug``).
     ``end_number`` makes a range from this passage to that later one of the
-    same meeting; ``span_start`` and ``span_end`` (code points, as a split's
-    ``at``) a span inside this passage. Not both.
+    same meeting. ``span_start`` and ``span_end`` are code points, as a
+    split's ``at``: without a range, both or neither, a span inside this
+    passage; with a range, each on its own, where the words begin in this
+    passage and where they stop in the last one (omitted: the whole passage
+    at that end).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -32,13 +35,12 @@ class PassageLinkCreate(BaseModel):
 
     @model_validator(mode="after")
     def _shape(self) -> PassageLinkCreate:
+        if self.end_number is not None:
+            return self  # a range: each offset is in its own passage (checked against the texts)
         if (self.span_start is None) != (self.span_end is None):
             raise ValueError("Give both span_start and span_end, or neither")
-        if self.span_start is not None and self.span_end is not None:
-            if self.span_end <= self.span_start:
-                raise ValueError("span_end must be after span_start")
-            if self.end_number is not None:
-                raise ValueError("A span lies inside one passage; it cannot have an end_number")
+        if self.span_start is not None and self.span_end is not None and self.span_end <= self.span_start:
+            raise ValueError("span_end must be after span_start")
         return self
 
 
@@ -90,6 +92,8 @@ class PassageLinkOut(BaseModel):
     id: int
     passage_number: int
     end_number: int | None
+    #: Code points: of one passage, its span (both or neither); of a range, where the words begin in the first
+    #: passage and stop in the last (each None for the whole passage at that end).
     span_start: int | None
     span_end: int | None
     #: When a transcript edit, split or merge gave up the span: the link fell back to the whole passage (or, after
@@ -116,7 +120,8 @@ class PassageIssueOut(BaseModel):
 class MeetingQuoteOut(BaseModel):
     """One quote of a meeting on a linked issue or page; only for a reader who may open the meeting.
 
-    ``text`` is the span, the passage or the range joined, cut to 600
+    ``text`` is the span, the passage or the range joined (from its start
+    offset in the first passage to its end offset in the last), cut to 600
     characters (``truncated``); redacted words show as the placeholder.
     ``start_ms`` is the time of the first passage. ``verified`` is whether
     the meeting's transcript is marked verified.

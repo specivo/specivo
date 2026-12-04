@@ -20,6 +20,10 @@ Link, remove, confirm, reject
       same meeting (422 ``bad_passage_range`` otherwise); a span
       (``span_start``, ``span_end``) lies inside this passage's text (422
       ``bad_link_span``) and is widened to whole characters, as a redaction is.
+      A range takes either offset on its own: ``span_start`` inside its first
+      passage's text, ``span_end`` inside its last's (422 ``bad_link_span``),
+      widened the same way; an offset at that passage's own start or end is
+      stored as none (the whole passage at that end).
     - One link per passage, type and target: 422 ``link_exists``. A rejected
       rule link to the same target gives way to the new one (so if that link
       is removed later, the rule may make its suggestion again).
@@ -152,18 +156,17 @@ class PassageLinkService:
         return end
 
     @staticmethod
-    def _span(passage: PassageRef, start: int | None, end: int | None) -> tuple[int | None, int | None]:
-        if start is None or end is None:
+    def _span(
+        passage: PassageRef, end: PassageRef | None, start: int | None, stop: int | None
+    ) -> tuple[int | None, int | None]:
+        """The offsets to store: a span of *passage*, or a range's start in it and stop in *end* (whole characters)."""
+        if end is not None:
+            return _range_offsets(passage.text, end.text, start, stop)
+        if start is None and stop is None:
             return None, None
-        try:
-            return conversations.redaction_span(passage.text, start, end)
-        except conversations.BadSpanError as exc:
-            raise AppError(
-                code=CODE_BAD_SPAN,
-                message=_("The span must lie inside the passage's text."),
-                status_code=422,
-                field="span_start",
-            ) from exc
+        if start is None or stop is None:
+            raise _bad_span("span_end" if stop is None else "span_start")
+        return _widened(passage.text, start, stop, "span_start")
 
     # ------------------------------------------------------------------
     # Link, remove, confirm, reject
@@ -178,7 +181,7 @@ class PassageLinkService:
         await _lock_transcript(session, meeting)
         passage = await self._passage(session, meeting, number)
         end = await self._range_end(session, meeting, passage, data.end_number)
-        span = self._span(passage, data.span_start, data.span_end)
+        span = self._span(passage, end, data.span_start, data.span_end)
         return await self._insert(session, meeting, passage, end, span, data.link_type, item, actor)
 
     async def _insert(
@@ -396,6 +399,30 @@ def _copies_by_default(meeting: Meeting, project: Project) -> bool:
     ever an explicit choice.
     """
     return meeting.visibility != VISIBILITY_PARTICIPANTS and project.id == meeting.project_id and not project.is_public
+
+
+def _bad_span(field: str) -> AppError:
+    return AppError(
+        code=CODE_BAD_SPAN,
+        message=_("The span must lie inside the passage's text."),
+        status_code=422,
+        field=field,
+    )
+
+
+def _widened(text: str, start: int, stop: int, field: str) -> tuple[int, int]:
+    """``redaction_span``: *start* to *stop* of *text* on whole characters; 422 ``bad_link_span`` outside it."""
+    try:
+        return conversations.redaction_span(text, start, stop)
+    except conversations.BadSpanError as exc:
+        raise _bad_span(field) from exc
+
+
+def _range_offsets(first: str, last: str, start: int | None, stop: int | None) -> tuple[int | None, int | None]:
+    """A range's start in *first* and stop in *last*; one at that passage's own start or end is stored as none."""
+    begin = None if start is None else _widened(first, start, len(first), "span_start")[0]
+    end = None if stop is None else _widened(last, 0, stop, "span_end")[1]
+    return (begin or None), (None if end == len(last) else end)
 
 
 def _link_exists() -> AppError:

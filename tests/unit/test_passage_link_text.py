@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from specivo.conversations.services.transcript_review import _merge_shift
 from specivo.conversations.services.transcript_text import join_texts
-from specivo.services.passage_link_hooks import _MergeLayout
+from specivo.services.passage_link_extents import Extent, Merge, MergeLayout, union
 from specivo.services.passage_link_reads import QUOTE_MAX_CHARS, cut_quote, span_text
 from specivo.services.passage_link_rules import MAX_KEYS_PER_PASSAGE, keys_in
 from specivo.services.passage_link_service import escape_markdown
@@ -68,7 +70,7 @@ def test_span_text_reads_the_span_or_the_whole() -> None:
 def test_a_merge_layout_places_each_passage_s_words(
     first: str, second: str, shift: int, layout: tuple[int, tuple[int, int] | None, tuple[int, int] | None]
 ) -> None:
-    found = _MergeLayout.of(first, second, shift)
+    found = MergeLayout.of(first, second, shift)
     assert (found.length, found.first, found.second) == layout
 
 
@@ -76,7 +78,7 @@ def test_a_merge_layout_places_each_passage_s_words(
 @pytest.mark.parametrize("second", ["Three four.", "   Three four. ", "x", "  ", ""])
 def test_a_merge_layout_matches_the_merged_text(first: str, second: str) -> None:
     merged = join_texts(first, second)
-    layout = _MergeLayout.of(first, second, _merge_shift(first, second))
+    layout = MergeLayout.of(first, second, _merge_shift(first, second))
     assert layout.length == len(merged)
     for span, words in ((layout.first, first.rstrip()), (layout.second, second.lstrip())):
         if span is None:
@@ -90,7 +92,7 @@ def test_a_merge_layout_matches_the_merged_text(first: str, second: str) -> None
 
 
 @pytest.mark.parametrize(
-    ("spans", "union"),
+    ("spans", "covered"),
     [
         ([(0, 3), (9, 14)], (0, 14)),
         ([(12, 14), (1, 2)], (1, 14)),
@@ -101,9 +103,13 @@ def test_a_merge_layout_matches_the_merged_text(first: str, second: str) -> None
     ],
 )
 def test_folded_links_cover_both_spans(
-    spans: list[tuple[int, int] | None], union: tuple[int | None, int | None]
+    spans: list[tuple[int, int] | None], covered: tuple[int | None, int | None]
 ) -> None:
-    assert _MergeLayout.of("One two.", "Three four.", 9).union(*spans) == union
+    first = uuid.uuid4()
+    merge = Merge(first, uuid.uuid4(), MergeLayout.of("One two.", "Three four.", 9))
+    kept, other = (Extent(first, span[0], None, span[1]) if span else Extent(first, None, None, None) for span in spans)
+    found = union(kept, other, merge, None)
+    assert (found.start, found.end, found.end_passage_id) == (*covered, None)
 
 
 def test_markdown_in_a_quote_is_escaped() -> None:

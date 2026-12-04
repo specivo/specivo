@@ -108,6 +108,8 @@ class PassageLinkIn:
     due_date: str | None = None
     title: str | None = None
     statement: str | None = None
+    span_start: int | None = None
+    span_end: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,7 +408,13 @@ async def _link(session: AsyncSession, user: User, target: _Target, data: Passag
     to = _target_ref(data, "link")
     body = validated(
         PassageLinkCreate,
-        {"target": to, "link_type": data.link_type or "discussed", "end_number": data.end_number},
+        {
+            "target": to,
+            "link_type": data.link_type or "discussed",
+            "end_number": data.end_number,
+            "span_start": data.span_start,
+            "span_end": data.span_end,
+        },
     )
     try:
         link = await _links.link(session, target.meeting, target.number, body, user)

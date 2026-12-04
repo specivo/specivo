@@ -2,7 +2,8 @@
 
 A link to a whole passage becomes the span of that passage's words in the
 merged text (or stays span-less when those words are the whole merged text);
-ranges that touch the merged passages stay valid. Driven over REST as
+ranges that touch the merged passages stay valid and keep to their words
+(more in ``test_passage_link_range_offsets``). Driven over REST as
 non-admin users with API keys (``meeting_world``), as the other passage link
 tests; the merges of spanned links are in ``test_passage_links_api``. A rule
 link without the issue-key detail moves like a link made on purpose, on a
@@ -170,19 +171,22 @@ async def test_ranges_that_touch_the_merged_passages_stay_valid(
     )
     ids_by_number = {row.number: row.id for row in rows}
     assert sorted(ids_by_number) == [1, 2, 4]
+    # A range starting on the second passage starts at its words, one ending on the first stops at its words.
     expected = {
-        "EndsOnSecond": (1, 2),
-        "StartsOnSecond": (2, 4),
-        "Across": (2, None),  # both passages of the range are the merged one: the whole of it
-        "EndsOnFirst": (1, 2),
+        "EndsOnSecond": (1, 2, None, None),
+        "StartsOnSecond": (2, 4, len(FIRST) + 1, None),
+        "Across": (2, None, None, None),  # both passages of the range are the merged one: the whole of it
+        "EndsOnFirst": (1, 2, None, len(FIRST)),
     }
-    for name, (start, end) in expected.items():
+    for name, (start, end, span_start, span_end) in expected.items():
         stored = await _stored(db_session, ids[name])
         assert (stored.passage_number, stored.end_passage_number) == (start, end), name
         assert stored.passage_id == ids_by_number[start], name
         assert stored.end_passage_id == (ids_by_number[end] if end is not None else None), name
-        assert (stored.span_start, stored.span_end) == (None, None), name
+        assert (stored.span_start, stored.span_end) == (span_start, span_end), name
     assert await _quote(client, world, issue_quotes_path(_key(world, "Across"))) == MERGED
+    assert await _quote(client, world, issue_quotes_path(_key(world, "StartsOnSecond"))) == f"{SECOND} Agreed."
+    assert await _quote(client, world, issue_quotes_path(_key(world, "EndsOnFirst"))) == f"Good morning. {FIRST}"
 
 
 async def test_a_rule_link_on_the_second_passage_moves_without_a_span(

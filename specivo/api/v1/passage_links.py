@@ -7,7 +7,9 @@ may not open, for an agent also one its person may not open):
 - ``GET passage-links/`` (``?passage=``): the meeting's links whose targets
   the caller may see; needs only to open the meeting.
 - ``POST passages/{number}/links/``: link (``target``, ``link_type``,
-  ``end_number`` or ``span_start`` and ``span_end``); ``manage_meetings``,
+  ``end_number``, ``span_start`` and ``span_end``: a span of the passage,
+  or with ``end_number`` a range's start offset in this passage and end
+  offset in the last, each optional); ``manage_meetings``,
   and ``edit_issues`` / ``manage_wiki`` on the target (403); a target the
   caller may not see is 404; 422 ``link_exists``, ``bad_passage_range``,
   ``bad_link_span``.

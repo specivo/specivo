@@ -359,6 +359,43 @@ async def test_a_range_link_and_an_unlink_of_one_type(world: World, db_session: 
     assert [k.link_type for k in await _links(db_session, world, 1)] == ["discussed"]
 
 
+async def test_a_link_takes_offsets_of_a_span_or_of_a_range(world: World, db_session: AsyncSession) -> None:
+    await add_issue(db_session, world, "Rollout")
+    words = TEXTS[4].index("vault")
+    answer = await _link(world, number=4, op="link", target_ref="MMP-1", span_start=words, span_end=words + 5)
+    assert "p4 -> MMP-1" in answer
+    # A range from the second Thai word of p3 to "The vault code" in p4 (an action of the same target).
+    start, stop = THAI.index("ทุกคน"), len("The vault code")
+    answer = await _link(
+        world,
+        number=3,
+        op="link",
+        target_ref="MMP-1",
+        link_type="action_for",
+        end_number=4,
+        span_start=start,
+        span_end=stop,
+    )
+    assert "p3-p4 -> MMP-1" in answer
+    found = {(k.passage_number, k.end_number, k.span_start, k.span_end) for k in await _links(db_session, world)}
+    assert found == {(4, None, words, words + 5), (3, 4, start, stop)}
+    # An offset outside its passage, or half a span of one passage, is refused and nothing is written.
+    for extra in ({"end_number": 4, "span_end": len(TEXTS[4]) + 1}, {"span_start": 2}):
+        message = await refused_fresh(
+            db_session,
+            world,
+            "author",
+            specivo_link_passage,
+            ref=REF,
+            number=3,
+            op="link",
+            target_ref="MMP-1",
+            **extra,
+        )
+        assert "span" in message, message
+    assert len(await _links(db_session, world)) == 2
+
+
 async def test_a_target_the_caller_may_not_see_is_not_found(world: World, db_session: AsyncSession) -> None:
     hidden = await add_issue(db_session, world, "Private plan", private_by="manager")
     for op in ("link", "unlink"):

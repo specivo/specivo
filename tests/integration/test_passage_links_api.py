@@ -197,10 +197,10 @@ async def test_links_are_unique_and_ranges_and_spans_are_checked(
     assert elsewhere.status_code == 422 and code(elsewhere) == "bad_passage_range"
     outside = await link(client, world, "author", number, 2, target, span_start=10, span_end=500)
     assert outside.status_code == 422 and code(outside) == "bad_link_span"
+    # A range may carry offsets (``test_passage_link_range_offsets``); one passage needs both or neither.
     for body in (
         {"span_start": 2},
         {"span_start": 5, "span_end": 3},
-        {"span_start": 1, "span_end": 3, "end_number": 3},
         {"link_type": "created_from"},
     ):
         resp = await link(client, world, "author", number, 2, target, **body)
@@ -432,8 +432,14 @@ async def test_split_keeps_each_link_on_the_part_that_holds_it(
     assert (by_target[_key(world, "Head")]["passage_number"], by_target[_key(world, "Head")]["span_end"]) == (2, 10)
     moved = by_target[_key(world, "Tail")]
     assert (moved["passage_number"], moved["span_start"], moved["span_end"]) == (second, 0, 11)
+    # Words in both parts: a range of both, from the span's start in the first to its end in the second.
     spread = by_target[_key(world, "Across")]
-    assert (spread["passage_number"], spread["end_number"], spread["span_start"]) == (2, second, None)
+    assert (spread["passage_number"], spread["end_number"], spread["span_start"], spread["span_end"]) == (
+        2,
+        second,
+        6,
+        6,
+    )
     assert by_target[_key(world, "Range")]["end_number"] == second
 
     quotes = (await call(client, world, "author", "GET", issue_quotes_path(_key(world, "Tail")))).json()["items"]

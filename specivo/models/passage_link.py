@@ -4,12 +4,15 @@
     ``passage_id`` is the passage (the first of a range) and
     ``passage_number`` its number; ``end_passage_id`` / ``end_passage_number``
     the last passage of a range in the same conversation (NULL for one
-    passage); ``span_start`` / ``span_end`` the code points of a span inside
-    one passage (NULL for the whole passage; never with a range).
-    ``span_dropped_at`` is when a transcript edit, split or merge gave up the
-    link's span because its words changed or were cut away (the link then
-    covers the whole passage, or after a merge that passage's words in the
-    merged one).
+    passage). ``span_start`` / ``span_end`` are code points: for one passage
+    a span of it (both set) or the whole passage (both NULL); for a range,
+    each on its own, where the words begin in the first passage (NULL: at its
+    start, never 0) and where they stop in the last (NULL: at its end), so a
+    range without offsets is whole passages
+    (``specivo.services.passage_link_extents``). ``span_dropped_at`` is when
+    a transcript edit, split or merge gave up an offset because its words
+    changed or were cut away (the link then covers the whole passage at that
+    end, or after a merge that passage's words in the merged one).
     ``conversation_id`` is the passage's conversation, so the readers of a
     meeting and of a quote filter by it in one statement. The passages live
     in schema ``conv``: there is **no foreign key** to them, so the link hooks
@@ -54,9 +57,9 @@ RULE_ISSUE_KEY = "issue_key"
 LINK_TYPE_CHECK_SQL = "link_type IN (" + ", ".join(f"'{t}'" for t in LINK_TYPES) + ")"
 ONE_TARGET_CHECK_SQL = "num_nonnulls(target_issue_id, target_wiki_page_id) = 1"
 SPAN_CHECK_SQL = (
-    "(span_start IS NULL AND span_end IS NULL) OR "
-    "(span_start IS NOT NULL AND span_end IS NOT NULL AND span_start >= 0 AND span_end > span_start"
-    " AND end_passage_id IS NULL)"
+    "(end_passage_id IS NULL AND ((span_start IS NULL AND span_end IS NULL) OR "
+    "(span_start IS NOT NULL AND span_end IS NOT NULL AND span_start >= 0 AND span_end > span_start))) OR "
+    "(end_passage_id IS NOT NULL AND (span_start IS NULL OR span_start > 0) AND (span_end IS NULL OR span_end > 0))"
 )
 RANGE_CHECK_SQL = (
     "(end_passage_id IS NULL AND end_passage_number IS NULL) OR "
