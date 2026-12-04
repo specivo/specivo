@@ -8,7 +8,8 @@ within a project, and :func:`ai_usage_log` at the end of ``require_can_log``
 for new usage, a reporter's replay and re-attribution, and a move to another
 project. :func:`ai_usage_person_target`, :func:`ai_usage_person_logs_for_others`
 and :func:`ai_usage_log_for_others` keep the "log for others" gate against
-login enumeration in step with the person's rights.
+login enumeration in step with the person's rights. :func:`ai_usage_sees_account`
+is the view of billing accounts a billing override checks.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from specivo.services.permission_service import Permission
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.models.ai_billing_account import AiBillingAccount
     from specivo.models.ai_usage_entry import AiUsageEntry
     from specivo.models.user import User
 
@@ -62,6 +64,25 @@ async def ai_usage_edit(session: AsyncSession, actor: User, entry: AiUsageEntry)
         await acting_principal.refuse(
             session, actor, principal, permission, entry.project_id, acting_principal.CODE_NOT_PERMITTED
         )
+
+
+def ai_usage_sees_account(actor: User, account: AiBillingAccount) -> bool:
+    """Whether *actor* may pick *account* for a billing override (``AiUsageService.update``).
+
+    The person's view for an agent working for a person, the actor's
+    otherwise (``AiBillingAccountService.can_view``). Instance accounts are
+    everyone's; a personal account is its owner's and the administrators'.
+    Service accounts own none, and an administrator agent holds admin rights
+    only while its person is an administrator (``is_global_admin``), so the
+    one account the agent adds to its own view is the person's own: the
+    agent sets it on the person's entries as the person could.
+    """
+    from specivo.services.ai_billing_account_service import AiBillingAccountService
+
+    if AiBillingAccountService.can_view(actor, account):
+        return True
+    person_id = acting_principal.person_acted_for(actor.id)
+    return person_id is not None and account.owner_user_id == person_id
 
 
 async def ai_usage_log(

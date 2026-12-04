@@ -418,17 +418,27 @@ class AiBillingAccountService:
         self, session: AsyncSession, slug: str, *, user_id: int, active_only: bool = True
     ) -> AiBillingAccount | None:
         """The account *slug* names for *user_id*: their own first, else an instance account."""
+        matches = await self.slug_matches(session, slug, user_id=user_id)
+        return next((a for a in matches if a.is_active or not active_only), None)
+
+    async def slug_matches(self, session: AsyncSession, slug: str, *, user_id: int) -> list[AiBillingAccount]:
+        """Every account *slug* names for *user_id*, active or not: their own first, then the instance's.
+
+        For a caller that must skip a match it may not use (a billing override
+        by somebody else than the account's owner) and fall back to the next.
+        """
         normalized = normalize_account_slug(slug)
         if normalized is None:
-            return None
-        stmt = select(AiBillingAccount).where(
-            AiBillingAccount.slug == normalized,
-            or_(AiBillingAccount.owner_user_id == user_id, AiBillingAccount.owner_user_id.is_(None)),
+            return []
+        stmt = (
+            select(AiBillingAccount)
+            .where(
+                AiBillingAccount.slug == normalized,
+                or_(AiBillingAccount.owner_user_id == user_id, AiBillingAccount.owner_user_id.is_(None)),
+            )
+            .order_by(AiBillingAccount.owner_user_id.is_(None))
         )
-        if active_only:
-            stmt = stmt.where(AiBillingAccount.is_active.is_(True))
-        stmt = stmt.order_by(AiBillingAccount.owner_user_id.is_(None)).limit(1)
-        return (await session.execute(stmt)).scalar_one_or_none()
+        return list((await session.execute(stmt)).scalars().all())
 
     # -- writes ----------------------------------------------------------------
 

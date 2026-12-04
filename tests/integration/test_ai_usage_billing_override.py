@@ -289,6 +289,31 @@ async def test_who_may_not_override(client: AsyncClient, db_session: AsyncSessio
     assert await _events(db_session, AuditEvent.AI_USAGE_BILLING_OVERRIDDEN) == []
 
 
+async def test_a_reader_who_may_not_edit_learns_nothing_about_accounts(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    """carol reads alice's entry but may not edit it: a known and an unknown account get the same 403."""
+    entry = await _reported(client, db_session, w)
+    own = await _account(db_session, "alice-key", w.users["alice"])
+    known = await _patch(client, w, "carol", entry.id, {"billing_account_id": own.id})
+    unknown = await _patch(client, w, "carol", entry.id, {"billing_account_id": 999_999})
+    assert known.status_code == unknown.status_code == 403
+    assert known.json() == unknown.json()
+
+
+async def test_an_editor_gets_422_for_an_unknown_account_and_sets_a_known_one(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    entry = await _reported(client, db_session, w)
+    own = await _account(db_session, "alice-key", w.users["alice"])
+    unknown = await _patch(client, w, "alice", entry.id, {"billing_account_id": 999_999})
+    assert unknown.status_code == 422
+    assert unknown.json()["errors"][0]["code"] == "ai_usage_billing_account_unknown"
+    known = await _patch(client, w, "alice", entry.id, {"billing_account_id": own.id})
+    assert known.status_code == 200, known.text
+    assert _billing(await _entry(db_session, entry.id))[:2] == ("manual", own.id)
+
+
 async def test_a_manager_overrides_with_company_accounts_only(
     client: AsyncClient, db_session: AsyncSession, w: World
 ) -> None:

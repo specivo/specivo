@@ -67,7 +67,7 @@ in its new project.
 Whoever may edit an entry may also override its billing
 (:class:`BillingOverride`, the change key :data:`BILLING_OVERRIDE`): a billing
 account the entry's user may use (their own or an instance account, and one
-the editor may see), whose payer becomes the entry's, or a payer without an
+the editor may see; named by id or by slug), whose payer becomes the entry's, or a payer without an
 account. The entry's ``billing_method`` becomes ``manual``, which replays and
 re-resolution keep (only the cost type follows the account's default);
 clearing the override resolves the entry again by the other rules. Every
@@ -339,17 +339,21 @@ class AiUsageInput:
 class BillingOverride:
     """The billing a person sets on an entry: an account (whose payer becomes the entry's) or a payer alone.
 
-    Both ``None`` is no override: it clears one, like passing ``None`` for
-    :data:`BILLING_OVERRIDE`. A payer sent with an account must be the
-    account's.
+    The account is named by id, or by slug (``account_slug``, looked up
+    among the entry user's own accounts first, then the instance's, only
+    after the edit check, so a caller who may not edit learns nothing about
+    which slugs exist). All ``None`` is no override: it clears one, like
+    passing ``None`` for :data:`BILLING_OVERRIDE`. A payer sent with an
+    account must be the account's.
     """
 
     account_id: int | None = None
     payer: str | None = None
+    account_slug: str | None = None
 
     @property
     def is_clear(self) -> bool:
-        return self.account_id is None and self.payer is None
+        return self.account_id is None and self.account_slug is None and self.payer is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1884,30 +1888,50 @@ class AiUsageService:
         The account must be one the entry's user may use (their own or an
         instance account), active (the entry's current account may stay), and
         one *actor* may see (a manager cannot pick a person's private account).
-        One answer for unknown, foreign, invisible and inactive accounts.
+        One answer for unknown, foreign, invisible and inactive accounts. An
+        agent working for a person sees what that person sees as well
+        (``ai_usage_write_guard.ai_usage_sees_account``).
         """
         if override is None or override.is_clear:
             return None
         if override.payer is not None and override.payer not in ACCOUNT_PAYERS:
             raise _invalid(f"payer must be one of {', '.join(ACCOUNT_PAYERS)}", "payer")
-        if override.account_id is None:
+        if override.account_id is None and override.account_slug is None:
             return None, override.payer or PAYER_UNKNOWN
-        account = await session.get(AiBillingAccount, override.account_id)
-        usable = (
-            account is not None
-            and account.owner_user_id in (None, entry.user_id)
-            and (account.is_active or account.id == entry.billing_account_id)
-            and AiBillingAccountService.can_view(actor, account)
-        )
-        if not usable or account is None:
-            raise _invalid(
-                "Choose an active billing account of the entry's user or of the instance",
-                "billing_account",
-                "ai_usage_billing_account_unknown",
-            )
+        account = await self._override_account(session, actor, entry, override)
         if override.payer is not None and override.payer != account.payer:
             raise _invalid("The payer of an entry with a billing account is the account's payer", "payer")
         return account, account.payer
+
+    @staticmethod
+    async def _override_account(
+        session: AsyncSession, actor: User, entry: AiUsageEntry, override: BillingOverride
+    ) -> AiBillingAccount:
+        """The account *override* names (by id, else by slug), checked as ``_checked_override`` says; else a 422.
+
+        A slug names the entry user's own account first, then an instance
+        account; a match the actor may not use is skipped, so a personal
+        account never hides an instance account of the same slug.
+        """
+        if override.account_id is not None:
+            account = await session.get(AiBillingAccount, override.account_id)
+            candidates = [account] if account is not None else []
+        else:
+            candidates = await AiBillingAccountService().slug_matches(
+                session, override.account_slug or "", user_id=entry.user_id
+            )
+        for account in candidates:
+            if (
+                account.owner_user_id in (None, entry.user_id)
+                and (account.is_active or account.id == entry.billing_account_id)
+                and ai_usage_write_guard.ai_usage_sees_account(actor, account)
+            ):
+                return account
+        raise _invalid(
+            "Choose an active billing account of the entry's user or of the instance",
+            "billing_account",
+            "ai_usage_billing_account_unknown",
+        )
 
     @staticmethod
     def _apply_override(entry: AiUsageEntry, override: tuple[AiBillingAccount | None, str] | None) -> None:

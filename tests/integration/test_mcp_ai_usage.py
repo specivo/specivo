@@ -562,6 +562,50 @@ async def test_update_sets_and_clears_a_billing_override(db_session: AsyncSessio
     assert [e.details["override"] for e in overridden] == ["set", "set", "set", "cleared"]
 
 
+async def test_a_reader_who_may_not_edit_learns_nothing_about_account_slugs(db_session: AsyncSession, w: World) -> None:
+    """carol reads bob's entry but may not edit it: a slug of bob's and an unknown one get the same refusal.
+
+    The slug is looked up among the entry user's own accounts, so before the edit check it would tell
+    carol which personal accounts bob holds.
+    """
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+
+    await AiBillingAccountService().create(
+        db_session,
+        BillingAccountInput(slug="mau-bob-key", name="Bob key", kind="api_key", payer="employee"),
+        owner=w.users["bob"],
+        actor=w.users["admin"],
+    )
+    await db_session.commit()
+    entry_id = _entry_id(await _log(w, "bob", project_key="MAUA"))
+    _as(w, "carol")
+    known = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-bob-key"))
+    unknown = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-nope"))
+    assert known == unknown
+    assert "permission" in known.lower()
+    assert (await _entry(db_session, entry_id)).billing_method != "manual"
+
+
+async def test_an_editor_gets_422_for_an_unknown_slug_and_sets_a_known_one(db_session: AsyncSession, w: World) -> None:
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+
+    own = await AiBillingAccountService().create(
+        db_session,
+        BillingAccountInput(slug="mau-bob-key", name="Bob key", kind="api_key", payer="employee"),
+        owner=w.users["bob"],
+        actor=w.users["admin"],
+    )
+    await db_session.commit()
+    entry_id = _entry_id(await _log(w, "bob", project_key="MAUA"))
+    _as(w, "bob")
+    refused = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-nope"))
+    assert "Choose an active billing account" in refused
+    text = await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="MAU-BOB-KEY")
+    assert "Billing account: mau-bob-key" in text
+    entry = await _entry(db_session, entry_id)
+    assert (entry.billing_method, entry.billing_account_id) == ("manual", own.id)
+
+
 async def test_a_manager_cannot_name_a_persons_private_account(db_session: AsyncSession, w: World) -> None:
     from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
 
@@ -578,3 +622,32 @@ async def test_a_manager_cannot_name_a_persons_private_account(db_session: Async
     assert "Choose an active billing account" in refused
     text = await specivo_ai_usage(op="update", entry_id=entry_id, payer="employee")
     assert "Payer: employee" in text
+
+
+async def test_a_personal_account_does_not_hide_an_instance_account_of_the_same_slug(
+    db_session: AsyncSession, w: World
+) -> None:
+    """The manager cannot see alice's own ``mau-shared`` and gets the instance one; alice gets her own."""
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+
+    accounts = AiBillingAccountService()
+    shared = await accounts.create(
+        db_session,
+        BillingAccountInput(slug="mau-shared", name="Corp gateway", kind="gateway", payer="employer"),
+        owner=None,
+        actor=w.users["admin"],
+    )
+    own = await accounts.create(
+        db_session,
+        BillingAccountInput(slug="mau-shared", name="Own key", kind="api_key", payer="employee"),
+        owner=w.users["alice"],
+        actor=w.users["admin"],
+    )
+    await db_session.commit()
+    entry_id = _entry_id(await _log(w, "alice", issue_ref="MAUA-1"))
+    _as(w, "mgr")
+    await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-shared")
+    assert (await _entry(db_session, entry_id)).billing_account_id == shared.id
+    _as(w, "alice")
+    await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-shared")
+    assert (await _entry(db_session, entry_id)).billing_account_id == own.id

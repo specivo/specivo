@@ -26,7 +26,6 @@ from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.ai_billing_account_service import AiBillingAccountService
 from specivo.services.ai_usage_service import (
     BILLING_OVERRIDE,
     AiUsageInput,
@@ -43,7 +42,6 @@ if TYPE_CHECKING:
     from specivo.services.ai_spend_report_service import SpendReport
 
 _usage = AiUsageService()
-_accounts = AiBillingAccountService()
 _issues = IssueService()
 _projects = ProjectService()
 
@@ -525,7 +523,7 @@ async def _ai_usage(  # noqa: C901, PLR0912, PLR0913
         cleared = (cost_amount is None or str(cost_amount).strip() == "") and not (cost_currency or "").strip()
         changes["reported_cost"] = None if cleared else _cost(cost_amount, cost_currency)
     if billing_account is not None or payer is not None:
-        changes[BILLING_OVERRIDE] = await _override(session, entry, billing_account, payer)
+        changes[BILLING_OVERRIDE] = _override(billing_account, payer)
     if not changes:
         raise ValidationError(message="op='update' needs at least one field to change", field="op")
     entry = await _usage.update(session, user, entry, changes)
@@ -540,24 +538,18 @@ async def _ai_usage(  # noqa: C901, PLR0912, PLR0913
     return await _show(session, user, entry)
 
 
-async def _override(
-    session: AsyncSession, entry: AiUsageEntry, billing_account: str | None, payer: str | None
-) -> BillingOverride | None:
-    """The billing override of an update: an account by slug (the entry user's own first, then an instance
-    account), a payer alone, or ``None`` to clear it (both empty)."""
+def _override(billing_account: str | None, payer: str | None) -> BillingOverride | None:
+    """The billing override of an update: an account by slug, a payer alone, or ``None`` to clear it (both empty).
+
+    The service looks the slug up (the entry user's own account first, then
+    an instance account) after its edit check, so a caller who may not edit
+    the entry gets the same answer for every slug.
+    """
     slug = (billing_account or "").strip()
     who = (payer or "").strip().lower() or None
     if not slug:
         return BillingOverride(payer=who) if who else None
-    account = await _accounts.find_by_slug(session, slug, user_id=entry.user_id, active_only=False)
-    if account is None:
-        raise AppError(
-            code="ai_usage_billing_account_unknown",
-            message="Choose an active billing account of the entry's user or of the instance",
-            status_code=422,
-            field="billing_account",
-        )
-    return BillingOverride(account_id=account.id, payer=who)
+    return BillingOverride(account_slug=slug, payer=who)
 
 
 async def _list(  # noqa: PLR0913
