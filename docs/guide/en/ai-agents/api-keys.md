@@ -105,8 +105,8 @@ a person's accounts and plans, an administrator sets who the account **works for
 [Agents billed through the person they work for](../install/ai-billing-accounts.md#agents-billed-through-the-person-they-work-for)).
 
 An agent that works for a person never does more than that person could. To create, edit, move or
-delete an issue, comment on it, create, edit or delete a wiki page, relate issues or work with
-meetings, both the agent's account and the person need the permission in the project and must be able
+delete an issue, comment on it, create, edit, rename, move, protect, delete or restore a wiki page,
+relate issues or work with meetings, both the agent's account and the person need the permission in the project and must be able
 to see the issue or page. A move needs it in both projects. Otherwise the request is refused with
 403 `on_behalf_of_not_permitted`, nothing is saved, and the
 [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. An agent that
