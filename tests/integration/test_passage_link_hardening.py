@@ -485,7 +485,7 @@ async def _restored(db: AsyncSession, w: World, client: AsyncClient, number: int
 
     link_id = await _trashed_page(db, w, client, number, passage)
     page_id = await db.scalar(select(PassageLink.target_wiki_page_id).where(PassageLink.id == link_id))
-    await WikiService().restore_page(db, int(page_id or 0), project_id=w.project.id)
+    await WikiService().restore_page(db, int(page_id or 0), project_id=w.project.id, actor=w.user("manager"))
     await db.commit()
 
 

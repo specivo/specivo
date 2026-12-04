@@ -262,7 +262,7 @@ async def wiki_restore(
         raise HTTPException(status_code=403, detail="Permission denied")
 
     try:
-        await _wiki_svc.restore_page(db, page_id, project_id=project.id)
+        await _wiki_svc.restore_page(db, page_id, project_id=project.id, actor=user)
     except NotFoundError:
         raise HTTPException(status_code=404, detail="Deleted wiki page not found") from None
     except ConflictError:

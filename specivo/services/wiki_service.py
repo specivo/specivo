@@ -359,12 +359,15 @@ class WikiService:
             raise NotFoundError(f"Deleted wiki page '{slug}' not found")
         return page
 
-    async def set_parent(self, session: AsyncSession, page: WikiPage, parent: WikiPage | None) -> None:
-        """Move *page* under *parent* (``None``: to the top level).
+    async def set_parent(self, session: AsyncSession, page: WikiPage, parent: WikiPage | None, actor: User) -> None:
+        """Move *page* under *parent* (``None``: to the top level), as *actor*.
 
         Refused (``ValidationError``) when *parent* is the page itself or one
         of its descendants: the page would leave the tree.
         """
+        await agent_write_guard.wiki_page_write(
+            session, actor, agent_write_guard.MANAGE_WIKI, page, new_parent_id=parent.id if parent else None
+        )
         if parent is not None:
             ancestor: WikiPage | None = parent
             while ancestor is not None:
@@ -374,12 +377,19 @@ class WikiService:
         page.parent_id = parent.id if parent is not None else None
         await session.flush()
 
+    async def set_protected(self, session: AsyncSession, page: WikiPage, protected: bool, actor: User) -> None:
+        """Mark *page* protected or not, as *actor*."""
+        await agent_write_guard.wiki_page_write(session, actor, agent_write_guard.MANAGE_WIKI, page)
+        page.protected = protected
+        await session.flush()
+
     async def restore_page(
         self,
         session: AsyncSession,
         page_id: int,
         *,
         project_id: int,
+        actor: User,
         cascade: bool = True,
     ) -> list[int]:
         """Restore a soft-deleted wiki page of project *project_id*'s wiki.
@@ -393,6 +403,7 @@ class WikiService:
 
         Returns list of restored page IDs.
         """
+        await agent_write_guard.wiki_page_restore(session, actor, project_id)
         page = await self._get_page_by_id_include_deleted(session, page_id)
         page_project_id = (
             await session.scalar(select(Wiki.project_id).where(Wiki.id == page.wiki_id)) if page is not None else None
@@ -577,11 +588,13 @@ class WikiService:
         page_id: int,
         new_title: str,
         lock_version: int,
+        actor: User,
     ) -> WikiPage:
-        """Rename a page, creating a redirect from the old slug."""
+        """Rename a page as *actor*, creating a redirect from the old slug."""
         page = await self._get_page_by_id(session, page_id)
         if page is None:
             raise NotFoundError("Wiki page not found")
+        await agent_write_guard.wiki_page_write(session, actor, agent_write_guard.MANAGE_WIKI, page)
 
         if page.lock_version != lock_version:
             raise ConflictError("Page has been modified by another user. Please refresh and try again.")

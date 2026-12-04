@@ -1,8 +1,8 @@
 """Issue, comment and wiki writes over REST by an agent acting for a person (world: ``on_behalf_writes_world``).
 
 An agent never exceeds the person it acts for: the services that create,
-edit, move and delete issues, add comments and create, edit and delete wiki
-pages refuse a service account whose person lacks the permission or cannot
+edit, move and delete issues, add comments and create, edit, rename, move,
+delete and restore wiki pages refuse a service account whose person lacks the permission or cannot
 see the item, with 403 ``on_behalf_of_not_permitted``, an audit row, and
 nothing stored. An agent for a member works as before, an autonomous agent
 keeps its own rights, and people signed in are not affected.
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.services.auth_service import _make_access_token
+from specivo.services.wiki_service import WikiService
 from tests.integration.on_behalf_writes_world import (
     REFUSED,
     World,
@@ -323,3 +324,53 @@ async def test_people_signed_in_keep_their_own_rules(
     resp = await _create(client, w, "priya")
     assert resp.status_code in (403, 404) and resp.json()["errors"][0]["code"] != REFUSED
     assert await refusals(db_session, w.user("alex")) == []
+
+
+async def _second_page(db: AsyncSession, w: World, title: str) -> tuple[int, str]:
+    page, _content = await WikiService().create_page(db, w.home.id, title, "Other text", w.user("alex"))
+    await db.commit()
+    return page.id, page.slug
+
+
+@pytest.mark.parametrize("who", ["for_priya", "for_dana"])
+async def test_wiki_rename_move_and_restore_are_refused_when_the_person_may_not_make_them(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str
+) -> None:
+    w = world
+    base = f"/projects/{w.home.key}/wiki/"
+    _other_id, other_slug = await _second_page(db_session, w, "Shelf")
+    page = await stored_page(db_session, w.page_id)
+    title, lock = page.title, page.lock_version
+    body = {"title": "Renamed by agent", "lock_version": lock}
+    _refused(await _send(client, w, who, "POST", f"{base}{w.page_slug}/rename/", body))
+    body = {"text": "First text", "lock_version": lock, "parent_slug": other_slug}
+    _refused(await _send(client, w, who, "PATCH", f"{base}{w.page_slug}/", body))
+    page = await stored_page(db_session, w.page_id)
+    assert (page.title, page.parent_id, page.lock_version) == (title, None, lock)
+
+    trashed_id, trashed_slug = await _second_page(db_session, w, "Bin")
+    await WikiService().delete_page(db_session, trashed_id, w.user("alex"))
+    await db_session.commit()
+    _refused(await _send(client, w, who, "POST", f"{base}{trashed_slug}/restore/"))
+    assert (await stored_page(db_session, trashed_id)).deleted_at is not None
+
+
+@pytest.mark.parametrize("who", ALLOWED)
+async def test_wiki_rename_move_and_restore_work_for_an_agent_of_a_member_and_an_autonomous_one(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str
+) -> None:
+    w = world
+    base = f"/projects/{w.home.key}/wiki/"
+    other_id, other_slug = await _second_page(db_session, w, "Shelf")
+    page = await stored_page(db_session, w.page_id)
+    body = {"text": "First text", "lock_version": page.lock_version, "parent_slug": other_slug}
+    assert (await _send(client, w, who, "PATCH", f"{base}{w.page_slug}/", body)).status_code == 200
+    page = await stored_page(db_session, w.page_id)
+    assert page.parent_id == other_id
+    body = {"title": f"Renamed by {who}", "lock_version": page.lock_version}
+    assert (await _send(client, w, who, "POST", f"{base}{w.page_slug}/rename/", body)).status_code == 200
+    trashed_id, trashed_slug = await _second_page(db_session, w, "Bin")
+    await WikiService().delete_page(db_session, trashed_id, w.user("alex"))
+    await db_session.commit()
+    assert (await _send(client, w, who, "POST", f"{base}{trashed_slug}/restore/")).status_code == 200
+    assert (await stored_page(db_session, trashed_id)).deleted_at is None

@@ -18,7 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.register.comments import specivo_add_comment
 from specivo.mcp.register.issues import specivo_create_issue, specivo_move_issue, specivo_update_issue
-from specivo.mcp.register.wiki import specivo_create_wiki, specivo_delete_wiki, specivo_edit_wiki
+from specivo.mcp.register.wiki import (
+    specivo_create_wiki,
+    specivo_delete_wiki,
+    specivo_edit_wiki,
+    specivo_restore_wiki,
+    specivo_update_wiki_metadata,
+)
+from specivo.services.wiki_service import WikiService
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.on_behalf_writes_world import (
     World,
@@ -132,3 +139,49 @@ async def test_wiki_writes_work_for_an_agent_of_a_member_and_an_autonomous_one(
     )
     await _call(w, who, specivo_delete_wiki, project_key=w.home.key, slug=w.page_slug)
     assert (await stored_page(db_session, w.page_id)).deleted_at is not None
+
+
+async def _trashed_and_shelf(db: AsyncSession, w: World) -> tuple[int, str, int, str]:
+    """A page in the trash and a live one to move under: their ids and slugs."""
+    wiki = WikiService()
+    trashed, _content = await wiki.create_page(db, w.home.id, "Bin", "Old", w.user("alex"))
+    shelf, _content = await wiki.create_page(db, w.home.id, "Shelf", "Other", w.user("alex"))
+    await wiki.delete_page(db, trashed.id, w.user("alex"))
+    await db.commit()
+    return trashed.id, trashed.slug, shelf.id, shelf.slug
+
+
+async def test_wiki_metadata_and_restore_are_refused_for_a_person_outside_the_project(
+    db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    trashed_id, trashed_slug, _shelf_id, shelf_slug = await _trashed_and_shelf(db_session, w)
+    before = await stored_page(db_session, w.page_id)
+    state = (before.title, before.parent_id, before.protected, before.lock_version)
+    for change in ({"title": "Renamed"}, {"parent_slug": shelf_slug}, {"protected": not before.protected}):
+        await _refused(w, "for_priya", specivo_update_wiki_metadata, project_key=w.home.key, slug=w.page_slug, **change)
+    page = await stored_page(db_session, w.page_id)
+    assert (page.title, page.parent_id, page.protected, page.lock_version) == state
+    await _refused(w, "for_priya", specivo_restore_wiki, project_key=w.home.key, slug=trashed_slug)
+    assert (await stored_page(db_session, trashed_id)).deleted_at is not None
+
+
+@pytest.mark.parametrize("who", ALLOWED)
+async def test_wiki_metadata_and_restore_work_for_an_agent_of_a_member_and_an_autonomous_one(
+    db_session: AsyncSession, world: World, who: str
+) -> None:
+    w = world
+    trashed_id, trashed_slug, shelf_id, shelf_slug = await _trashed_and_shelf(db_session, w)
+    await _call(
+        w,
+        who,
+        specivo_update_wiki_metadata,
+        project_key=w.home.key,
+        slug=w.page_slug,
+        parent_slug=shelf_slug,
+        protected=True,
+    )
+    page = await stored_page(db_session, w.page_id)
+    assert (page.parent_id, page.protected) == (shelf_id, True)
+    await _call(w, who, specivo_restore_wiki, project_key=w.home.key, slug=trashed_slug)
+    assert (await stored_page(db_session, trashed_id)).deleted_at is None

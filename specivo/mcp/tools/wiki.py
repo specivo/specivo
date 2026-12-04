@@ -196,7 +196,7 @@ async def _restore_wiki(
 
     page = await _wiki_svc.find_deleted_page(session, project.id, slug)
 
-    restored_ids = await _wiki_svc.restore_page(session, page.id, project_id=project.id, cascade=cascade)
+    restored_ids = await _wiki_svc.restore_page(session, page.id, project_id=project.id, actor=user, cascade=cascade)
     await session.flush()
     await _log_tool(
         session,
@@ -241,7 +241,7 @@ async def _update_wiki_metadata(
     if title is not None:
         old_title = page.title
         old_slug = page.slug
-        page = await _wiki_svc.rename_page(session, page.id, title, page.lock_version)
+        page = await _wiki_svc.rename_page(session, page.id, title, page.lock_version, user)
         changes.append(f"title -> '{page.title}' (new slug: {page.slug})")
         audit_changes["title"] = {"old": old_title, "new": page.title}
         audit_changes["slug"] = {"old": old_slug, "new": page.slug}
@@ -250,19 +250,18 @@ async def _update_wiki_metadata(
     if parent_slug is not None:
         old_parent_id = page.parent_id
         if parent_slug == "":
-            await _wiki_svc.set_parent(session, page, None)
+            await _wiki_svc.set_parent(session, page, None, user)
             changes.append("parent -> (root)")
         else:
             parent_page, _parent_content = await _wiki_svc.get_page(session, project.id, parent_slug)
-            await _wiki_svc.set_parent(session, page, parent_page)
+            await _wiki_svc.set_parent(session, page, parent_page, user)
             changes.append(f"parent -> '{parent_slug}'")
         audit_changes["parent_id"] = {"old": old_parent_id, "new": page.parent_id}
 
     # --- protected ---
     if protected is not None:
         old_protected = page.protected
-        page.protected = protected
-        await session.flush()
+        await _wiki_svc.set_protected(session, page, protected, user)
         changes.append(f"protected -> {protected}")
         audit_changes["protected"] = {"old": old_protected, "new": protected}
 

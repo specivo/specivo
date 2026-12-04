@@ -177,7 +177,7 @@ class TestResolution:
         target = await page(db_session, world, world.home, "Draft Name")
         to_new = await page(db_session, world, world.home, "Links New", "[[Final Name]]")
         await rebuild(db_session, to_new)
-        await WikiService().rename_page(db_session, target.id, "Final Name", target.lock_version)
+        await WikiService().rename_page(db_session, target.id, "Final Name", target.lock_version, world.admin)
         await db_session.commit()
         await rebuild(db_session, target)
         (row,) = await _rows(db_session, source_wiki_page_id=to_new.id)

@@ -2,7 +2,7 @@
 
 An agent never exceeds the person it acts for (``acting_principal.require``).
 The services that write issues (create, update, move, delete), comments and
-wiki pages (create, edit, delete) call these helpers, so every entry point
+wiki pages (create, edit, rename, move, protect, delete, restore) call these helpers, so every entry point
 gets the check: REST, MCP, bulk edit, the web pages and the tools built on
 the services (a passage's ``create_issue``, recurring generation).
 
@@ -93,8 +93,15 @@ async def wiki_page_create(session: AsyncSession, author: User, project_id: int,
     await require_in_project(session, author, MANAGE_WIKI, project_id, wiki_page_ids=[parent_id])
 
 
-async def wiki_page_write(session: AsyncSession, user: User, permission: str, page: WikiPage) -> None:
-    """A write on *page* needing *permission* (``MANAGE_WIKI`` to edit, ``DELETE_WIKI_PAGES`` to delete)."""
+async def wiki_page_write(
+    session: AsyncSession, user: User, permission: str, page: WikiPage, *, new_parent_id: int | None = None
+) -> None:
+    """A write on *page* needing *permission*.
+
+    ``MANAGE_WIKI`` to edit, rename, move or protect it, ``DELETE_WIKI_PAGES``
+    to delete it. A move under *new_parent_id* needs the person to see that
+    page too.
+    """
     if not _acts_for_someone_else(user):
         return
     from specivo.models.wiki import Wiki
@@ -102,7 +109,12 @@ async def wiki_page_write(session: AsyncSession, user: User, permission: str, pa
     wiki = await session.get(Wiki, page.wiki_id)
     if wiki is None:  # pragma: no cover - a page always has its wiki
         return
-    await require_in_project(session, user, permission, wiki.project_id, wiki_page_ids=[page.id])
+    await require_in_project(session, user, permission, wiki.project_id, wiki_page_ids=[page.id, new_parent_id])
+
+
+async def wiki_page_restore(session: AsyncSession, user: User, project_id: int) -> None:
+    """A restore of a deleted page of *project_id*'s wiki (the page itself is in the trash: only the permission)."""
+    await require_in_project(session, user, DELETE_WIKI_PAGES, project_id)
 
 
 def _acts_for_someone_else(actor: User) -> bool:
