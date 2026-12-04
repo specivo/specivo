@@ -396,6 +396,12 @@ class AuditEvent(StrEnum):
     # ``on_behalf_of_inactive``; ``on_behalf_of``: that person's id;
     # ``api_key_id``). The permission is in ``permission``; the items are never named.
     ON_BEHALF_OF_REFUSED = "on_behalf_of_refused"
+    # A run of the recurring generator created nothing for a pattern because its author is not
+    # active or may not add issues in the project; written once per run that skipped occurrences.
+    # ``user_id`` is the author, ``resource_id`` the pattern, ``permission`` ``add_issues`` for
+    # ``author_not_permitted``; ``details``: ``reason`` (``author_inactive``, ``author_not_permitted``)
+    # and ``skipped`` (how many occurrences this run recorded as skipped).
+    RECURRING_AUTHOR_REFUSED = "recurring_author_refused"
     # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
     # bearer token, refused ones included: ``method``, the route template (never the raw
     # path or query), ``status``, the key's id and name. Written by
@@ -602,6 +608,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AGENT_SESSION_ENDED,
             AuditEvent.HERMES_EVENT_REJECTED,
             AuditEvent.ON_BEHALF_OF_REFUSED,
+            AuditEvent.RECURRING_AUTHOR_REFUSED,
         ],
         AuditCategory.AGENTS,
     ),

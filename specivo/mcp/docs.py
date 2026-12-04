@@ -130,6 +130,7 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_create_recurring_pattern": "Create a recurring task pattern that generates issues on a schedule",
     "specivo_update_recurring_pattern": "Update a recurring task pattern",
     "specivo_delete_recurring_pattern": "Delete a recurring task pattern",
+    "specivo_take_over_recurring_pattern": "Become the author of a recurring pattern (hand a series over)",
     "specivo_skip_recurrence_occurrence": "Skip one scheduled occurrence of a recurring pattern",
     "specivo_list_recurrence_occurrences": "Preview upcoming occurrences of a recurring pattern",
     **MEETING_TOOL_SUMMARIES,

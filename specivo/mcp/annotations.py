@@ -100,6 +100,7 @@ _IDEMPOTENT = (
     "specivo_update_sprint",
     "specivo_start_sprint",
     "specivo_update_recurring_pattern",
+    "specivo_take_over_recurring_pattern",
     "specivo_update_metadata_schema",
     "specivo_add_relation",
     # Ops accept, dismiss: a decided suggestion is refused when decided again.

@@ -19,6 +19,13 @@ The "on behalf of" guard
     ``set_issues_private`` too (``issue_privacy.resolve``), and an
     assignee (default, rotation, override) is judged for the person by the
     assignee rule itself (``issue_assignees``).
+
+Handing a series over
+    Generated issues are written as the pattern's author, and generation
+    stops while the author is not active or may not add issues in the
+    project (``recurring_generation``). :meth:`RecurringPatternService.take_over`
+    lets someone who manages the project's recurring tasks make themselves
+    the author, held to their own rights (and an agent's to its person's).
 """
 
 from __future__ import annotations
@@ -31,7 +38,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import ConflictError, NotFoundError, ValidationError
+from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
@@ -45,6 +52,7 @@ from specivo.services import agent_write_guard, issue_privacy
 from specivo.services.issue_assignees import assignable_ids, check_assignee
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
+from specivo.services.permission_service import Permission, check_permission
 from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
 from specivo.services.recurring_generation import RecurringGenerator
 
@@ -322,6 +330,44 @@ class RecurringPatternService(RecurringGenerator):
             pattern.is_private if requested is None else requested,
             actor,
         )
+
+    async def take_over(
+        self, session: AsyncSession, pattern: RecurringPattern, actor: User, *, lock_version: int
+    ) -> RecurringPattern:
+        """Make *actor* the author of *pattern*: its later issues are written as them.
+
+        For a series whose author left, lost access or should hand it on. The
+        entry point checks *actor*'s ``manage_recurring_tasks``; here *actor*
+        must also hold what an author needs at generation: ``add_issues`` in
+        the project (403) and, when the pattern's privacy differs from its
+        tracker's default, ``set_issues_private`` (``issue_privacy.resolve``,
+        403). For an agent working for a person, that person must hold
+        ``manage_recurring_tasks`` and ``add_issues`` too (403
+        ``on_behalf_of_not_permitted``, audited). The assignee and the rotation
+        roster need no check here: generation judges them for the author on
+        every run. Skips the generator recorded stay skipped; the next due
+        occurrence is generated. Optimistic locking as in :meth:`update`.
+        Taking over one's own pattern changes nothing.
+        """
+        await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
+        if lock_version != pattern.lock_version:
+            raise ConflictError(
+                message=_("This pattern was changed by someone else. Reload and try again."),
+                details={"current_lock_version": pattern.lock_version},
+            )
+        if pattern.author_id == actor.id:
+            return pattern
+        project = await self._resolve_project(session, pattern.project_id)
+        if not await check_permission(actor, project.id, Permission.ADD_ISSUES, session):
+            raise PermissionDeniedError(_("You may not add issues in this project, so you cannot author its series"))
+        await agent_write_guard.require_in_project(session, actor, Permission.ADD_ISSUES, project.id)
+        await issue_privacy.resolve(session, project, pattern.template_tracker_id, pattern.is_private, actor)
+        previous = pattern.author_id
+        pattern.author_id = actor.id
+        session.add(pattern)
+        await session.flush()
+        logger.info("Recurring pattern %d: author %d handed over to %d", pattern.id, previous, actor.id)
+        return pattern
 
     async def delete(self, session: AsyncSession, pattern: RecurringPattern, actor: User) -> None:
         """Delete a pattern, as *actor* (the "on behalf of" guard, module docstring).

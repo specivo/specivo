@@ -40,6 +40,14 @@ _CASES = [
         "The person the agent works for lacks a permission",
         "on_behalf_of_not_permitted",
     ),
+    ("author_inactive", None, "The pattern's author is not active", "author_inactive"),
+    (
+        "author_not_permitted",
+        "add_issues",
+        "The pattern's author may not add issues",
+        "author_not_permitted, missing add_issues",
+    ),
+    ("author_not_permitted", None, "The pattern's author lacks a permission", "author_not_permitted"),
     # A pair the checks refuse (or a future code) falls back to a generic text.
     ("on_behalf_of_inactive", "add_issues", "Skipped by the generator", "on_behalf_of_inactive, missing add_issues"),
 ]

@@ -1,9 +1,11 @@
 """Why an occurrence of a recurring pattern was skipped, as text for people and for agents.
 
 A skip a person or agent saved has no ``reason``. One the generator recorded
-because the person a pattern's agent works for was refused carries the refusal
-code (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``) and, for
-``on_behalf_of_not_permitted``, the permission the person lacks
+carries the refusal code: the pattern's author is not active
+(``author_inactive``) or may not add issues (``author_not_permitted``, with
+``add_issues``), or the person a pattern's agent works for was refused
+(``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With
+``on_behalf_of_not_permitted`` it names the permission the person lacks
 (``add_issues`` or ``set_issues_private``; NULL on rows older than that column
 whose cause is unknown). See :mod:`specivo.services.recurring_generation`.
 
@@ -22,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from specivo.core.i18n import LazyString
 from specivo.core.i18n import gettext_lazy as _l
+from specivo.models.recurrence_exception import REASON_AUTHOR_INACTIVE, REASON_AUTHOR_NOT_PERMITTED
 from specivo.services.acting_principal import CODE_INACTIVE, CODE_NOT_PERMITTED
 from specivo.services.api_key_scope import admin_reaches
 from specivo.services.permission_service import Permission, check_permission
@@ -44,6 +47,9 @@ _LABELS: dict[tuple[str, str | None], LazyString] = {
     (CODE_NOT_PERMITTED, "add_issues"): _l("The person the agent works for may not add issues"),
     (CODE_NOT_PERMITTED, "set_issues_private"): _l("The person the agent works for may not make issues private"),
     (CODE_NOT_PERMITTED, None): _l("The person the agent works for lacks a permission"),
+    (REASON_AUTHOR_INACTIVE, None): _l("The pattern's author is not active"),
+    (REASON_AUTHOR_NOT_PERMITTED, "add_issues"): _l("The pattern's author may not add issues"),
+    (REASON_AUTHOR_NOT_PERMITTED, None): _l("The pattern's author lacks a permission"),
 }
 
 

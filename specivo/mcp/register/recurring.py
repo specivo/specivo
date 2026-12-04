@@ -14,6 +14,7 @@ from specivo.mcp.tools.recurring import (
     _list_recurrence_occurrences,
     _list_recurring_patterns,
     _skip_recurrence_occurrence,
+    _take_over_recurring_pattern,
     _update_recurring_pattern,
 )
 
@@ -261,6 +262,29 @@ async def specivo_update_recurring_pattern(  # noqa: PLR0913
 
 
 @mcp.tool(
+    annotations=TOOL_ANNOTATIONS["specivo_take_over_recurring_pattern"],
+    summary="Become a recurring pattern's author (its author left); its next issues are yours. Needs add_issues.",
+)
+async def specivo_take_over_recurring_pattern(
+    project_key: Annotated[str, Field(description="Uppercase project identifier, e.g. ACME.")],
+    pattern_id: Annotated[int, Field(description="Pattern ID from specivo_list_recurring_patterns.")],
+) -> str:
+    """Make yourself the author of a recurring pattern (hand a series over).
+
+    Generated issues are written as the pattern's author, and generation stops
+    while the author is not active or may not add issues in the project (the
+    skipped occurrences show ``author_inactive`` / ``author_not_permitted`` in
+    specivo_list_recurrence_occurrences). Requires 'manage_recurring_tasks'
+    and 'add_issues' in the project, and 'set_issues_private' when the
+    pattern's privacy differs from its tracker's default; an agent's person
+    needs them too. Skipped occurrences stay skipped; the next due one is
+    generated as you.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await _take_over_recurring_pattern(session, user, project_key, pattern_id)
+
+
+@mcp.tool(
     annotations=TOOL_ANNOTATIONS["specivo_delete_recurring_pattern"],
     summary="Destructive: delete a recurring pattern; issues it generated stay. Needs manage_recurring_tasks.",
 )
@@ -335,8 +359,10 @@ async def specivo_list_recurrence_occurrences(
     Requires the 'view_issues' permission. Skipped occurrences (EXDATEs) are
     excluded so the preview matches what generation would produce; the newest
     skips (at most 20) follow, each with its reason: ``saved`` for a skip a
-    person or agent saved, else the generator's refusal code for the person
-    the pattern's agent works for (``on_behalf_of_inactive``, or
+    person or agent saved, else the generator's refusal code: for the
+    pattern's author (``author_inactive``, or
+    ``author_not_permitted, missing add_issues``), or for the person the
+    pattern's agent works for (``on_behalf_of_inactive``, or
     ``on_behalf_of_not_permitted, missing <permission>`` with ``add_issues``
     or ``set_issues_private``; the bare code when the permission is unknown).
     The refusal is shown only to a caller who may manage recurring tasks;

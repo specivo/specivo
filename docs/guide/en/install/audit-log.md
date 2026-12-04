@@ -395,6 +395,13 @@ meeting readers see.
 
 See [Hermes events](../ai-agents/hermes-events.md) and [Agent sessions](../ai-agents/capabilities.md#agent-sessions).
 
+### Recurring patterns
+
+| Event | Who acted | Details |
+|---|---|---|
+| `recurring_author_refused` | the pattern's author (the generator ran, nobody signed in) | the pattern, its project, `reason` (`author_inactive`, or `author_not_permitted` with permission `add_issues`) and `skipped`, how many occurrences this run skipped. One row per generation run that skipped something; see [Recurring tasks](../projects/recurring-tasks.md#when-the-author-leaves) |
+| `recurring_pattern_updated` with `tool: "take_over_recurring_pattern"` | whoever took the series over, over MCP | the pattern and `previous_author_id` |
+
 ## Personal data
 
 The audit log holds personal data, readable by every instance administrator:

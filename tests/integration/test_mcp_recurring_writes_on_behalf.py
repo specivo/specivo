@@ -4,7 +4,7 @@ The tools reach the pattern service's "on behalf of" guard, authenticated by
 API key as a real client is. ``for_priya`` (person outside ``home``) and
 ``for_dana`` (person without ``manage_recurring_tasks``) get a tool error for
 every write and nothing is stored. ``for_alex`` (for a member) and ``loner``
-(autonomous) work as before.
+(autonomous) work as before. Taking a series over follows the same rule.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from specivo.mcp.register.recurring import (
     specivo_create_recurring_pattern,
     specivo_delete_recurring_pattern,
     specivo_skip_recurrence_occurrence,
+    specivo_take_over_recurring_pattern,
     specivo_update_recurring_pattern,
 )
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
@@ -127,3 +128,27 @@ async def test_pattern_writes_work_for_an_agent_of_a_member_and_an_autonomous_on
     assert stored is not None and stored.name == "Renamed"
     await _call(w, who, specivo_delete_recurring_pattern, project_key=home, pattern_id=pid)
     assert await stored_pattern(db_session, pid) is None
+
+
+@pytest.mark.parametrize("who", ["for_priya", "for_dana"])
+async def test_take_over_is_refused_when_the_person_may_not_manage_recurring_tasks(
+    db_session: AsyncSession, world: World, who: str
+) -> None:
+    w = world
+    await _refused(
+        db_session, w, who, specivo_take_over_recurring_pattern, project_key=w.home.key, pattern_id=w.pattern_id
+    )
+    stored = await stored_pattern(db_session, w.pattern_id)
+    assert stored is not None and stored.author_id == w.user("alex").id
+
+
+@pytest.mark.parametrize("who", ["for_alex", "loner"])
+async def test_take_over_makes_the_caller_the_author(db_session: AsyncSession, world: World, who: str) -> None:
+    w = world
+    args = {"project_key": w.home.key, "pattern_id": w.pattern_id}
+    out = await _call(w, who, specivo_take_over_recurring_pattern, **args)
+    assert out.startswith("You are now the author"), out
+    stored = await stored_pattern(db_session, w.pattern_id)
+    assert stored is not None and stored.author_id == w.user(who).id
+    again = await _call(w, who, specivo_take_over_recurring_pattern, **args)
+    assert again.startswith("You are already the author"), again

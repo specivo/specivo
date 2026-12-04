@@ -250,6 +250,26 @@ async def _delete_recurring_pattern(
     return f"Deleted recurring pattern '{name}' (ID: {pattern_id}) from {project_key}."
 
 
+async def _take_over_recurring_pattern(session: AsyncSession, user: User, project_key: str, pattern_id: int) -> str:
+    project = await _get_project(session, user, project_key)
+    await _require_permission(session, user, project.id, "manage_recurring_tasks")
+    pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
+    previous = pattern.author_id
+    pattern = await _recurring_pattern_svc.take_over(session, pattern, user, lock_version=pattern.lock_version)
+    await session.flush()
+    await _log_tool(
+        session,
+        user,
+        AuditEvent.RECURRING_PATTERN_UPDATED,
+        "take_over_recurring_pattern",
+        {"project_key": project_key, "pattern_id": pattern_id, "previous_author_id": previous},
+        project_id=project.id,
+    )
+    if previous == user.id:
+        return f"You are already the author of recurring pattern '{pattern.name}' (ID: {pattern.id})."
+    return f"You are now the author of recurring pattern '{pattern.name}' (ID: {pattern.id})."
+
+
 async def _skip_recurrence_occurrence(
     session: AsyncSession,
     user: User,
