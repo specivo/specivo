@@ -30,6 +30,17 @@ the issue's project, exactly as for anyone else with those roles
 (:func:`without_admin_rights`), and are skipped (``no_membership``) when they
 have none.
 
+A service account matched this way (an agent's committer address an
+administrator verified) acts under its own principal
+(``acting_principal.as_account``), as when it calls with its API key: an
+agent working for a person needs that person to be able to make the change
+too (``agent_write_guard``: ``edit_issues``, the person's workflow and
+``log_time``), and the history names the person. A refused command changes
+nothing and reports ``refused:on_behalf_of_not_permitted``; while the person
+is missing or not active, every command of the commit is refused
+(``refused:on_behalf_of_inactive``). An autonomous service account (one that
+works for nobody) acts with its own roles, like a person.
+
 Merge automation (``merge_automation_enabled``): when a pull request whose
 link is *closing* merges into the default branch, the issue moves to
 ``merge_status_id``. It runs as ``$git`` with the project role a manager gave
@@ -63,6 +74,7 @@ from specivo.models.repository import PullRequest, RepositoryCommit, RepositoryI
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.repository import RepositorySettings
+from specivo.services import acting_principal
 
 logger = logging.getLogger(__name__)
 
@@ -275,13 +287,8 @@ async def run_commit_commands(
         return [("commands", "commands_disabled")]
     outcomes: list[tuple[str, str]] = []
     user = await _matched_user(session, commit)
-    # An administrator acts only through their membership, never with admin rights.
-    skip = (
-        "no_membership"
-        if user is not None and user.is_admin and not await _has_membership(session, user, issue.project_id)
-        else None
-    )
-    with without_admin_rights(user):
+    skip = await _skip_reason(session, user, issue.project_id)
+    with _acting_as(user):
         if wants_fix:
             fixed = (
                 "not_default_branch"
@@ -296,6 +303,36 @@ async def run_commit_commands(
             else:
                 outcomes.append(("time", skip or await _log_time(session, commit, issue, user, ref)))
     return outcomes
+
+
+async def _skip_reason(session: AsyncSession, user: User | None, project_id: int) -> str | None:
+    """Why no command of the commit may run for *user*, or None (each command then checks its own rules).
+
+    An agent whose person is missing or not active runs nothing (the refusal
+    is audited); an administrator acts only through their membership, never
+    with admin rights.
+    """
+    if user is None:
+        return None
+    principal = acting_principal.account_principal(user)
+    if principal is not None:
+        try:
+            await acting_principal.require_active_person(session, user, principal)
+        except acting_principal.OnBehalfOfError as exc:
+            return f"refused:{exc.code}"
+    if user.is_admin and not await _has_membership(session, user, project_id):
+        return "no_membership"
+    return None
+
+
+@contextmanager
+def _acting_as(user: User | None) -> Iterator[None]:
+    """Run the commands as *user*: a service account under its own principal, and never with admin rights."""
+    if user is None:
+        yield
+        return
+    with acting_principal.as_account(user), without_admin_rights(user):
+        yield
 
 
 async def _fix(
