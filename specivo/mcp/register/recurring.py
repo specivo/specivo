@@ -339,6 +339,8 @@ async def specivo_list_recurrence_occurrences(
     the pattern's agent works for (``on_behalf_of_inactive``, or
     ``on_behalf_of_not_permitted, missing <permission>`` with ``add_issues``
     or ``set_issues_private``; the bare code when the permission is unknown).
+    The refusal is shown only to a caller who may manage recurring tasks;
+    others see ``generator`` for a skip the generator recorded.
     """
     async with _get_session_and_user() as (session, user):
         return await _list_recurrence_occurrences(session, user, project_key, pattern_id, days)

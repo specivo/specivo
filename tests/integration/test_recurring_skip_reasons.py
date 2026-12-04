@@ -9,7 +9,8 @@ refusal code (``on_behalf_of_not_permitted``):
 
 Each run skips the three due occurrences; the rows record the permission, and
 the REST occurrences endpoint, the web pattern page and the MCP occurrence
-listing show it to ``alex`` (a member who may view issues). A skip a person
+listing show it to ``alex`` (who manages recurring tasks). ``reader``, who may
+only view issues, sees only that the generator skipped them. A skip a person
 saved is listed with no generator reason.
 """
 
@@ -22,8 +23,12 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.models.member import Member, MemberRole
+from specivo.models.role import Role
 from specivo.services.auth_service import _make_access_token
+from specivo.services.permission_service import clear_role_cache
 from specivo.services.recurring_pattern_service import RecurringPatternService
+from tests.factories.user import UserFactory
 from tests.integration.on_behalf_fields_world import (
     DTSTART,
     REFUSED,
@@ -49,7 +54,19 @@ CAUSES = {
 
 @pytest.fixture
 async def world(db_session: AsyncSession) -> World:
-    return await build_world(db_session, "SKR")
+    w = await build_world(db_session, "SKR")
+    role = Role(name="SKR Reader", permissions=["view_issues"], builtin=0)
+    reader = UserFactory.build(login="skr_reader", status="active")
+    db_session.add_all([role, reader])
+    await db_session.flush()
+    member = Member(user_id=reader.id, project_id=w.home.id)
+    db_session.add(member)
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=member.id, role_id=role.id))
+    await db_session.commit()
+    clear_role_cache(db_session)
+    w.users["reader"] = reader
+    return w
 
 
 async def _refused_series(db: AsyncSession, w: World, cause: str) -> int:
@@ -158,3 +175,29 @@ async def test_a_saved_skip_over_a_refused_one_clears_the_permission(db_session:
 
     first = (await exceptions_of(db_session, pattern_id))[0]
     assert (first.kind, first.reason, first.missing_permission) == ("skip", None, None)
+
+
+@pytest.mark.serial
+async def test_a_reader_who_may_not_manage_the_series_sees_no_refusal(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from specivo.mcp.tools import _list_recurrence_occurrences
+
+    w = world
+    pattern_id = await _refused_series(db_session, w, "set_issues_private")
+
+    resp = await client.get(
+        f"/api/v1/projects/{w.home.key}/recurring-patterns/{pattern_id}/occurrences/", headers=_bearer(w, "reader")
+    )
+    assert resp.status_code == 200, resp.text
+    assert [(s["reason"], s["missing_permission"]) for s in resp.json()["skipped"]] == [("generator", None)] * 3
+
+    client.cookies.set("access_token", _make_access_token(w.user("reader"), get_settings()))
+    page = await client.get(f"/projects/{w.home.key}/recurring-patterns/{pattern_id}/")
+    assert page.status_code == 200, page.text
+    assert page.text.count("Skipped by the generator") == 3
+    assert "may not make issues private" not in page.text
+
+    out = await _list_recurrence_occurrences(db_session, w.user("reader"), w.home.key, pattern_id)
+    assert REFUSED not in out and "set_issues_private" not in out
+    assert out.count("  generator") == 3

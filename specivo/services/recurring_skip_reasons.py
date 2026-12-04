@@ -6,21 +6,37 @@ code (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``) and, for
 ``on_behalf_of_not_permitted``, the permission the person lacks
 (``add_issues`` or ``set_issues_private``; NULL on rows older than that column
 whose cause is unknown). See :mod:`specivo.services.recurring_generation`.
+
+The refusal says something about one member's permissions or account state,
+which only administrators saw before (in the audit log). So only a caller who
+may act on it, by managing the project's recurring tasks, sees it
+(:func:`may_see_skip_detail`); everybody else who may view issues sees that the
+generator skipped the occurrence, as :data:`GENERIC_REASON`.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from specivo.core.i18n import LazyString
 from specivo.core.i18n import gettext_lazy as _l
 from specivo.services.acting_principal import CODE_INACTIVE, CODE_NOT_PERMITTED
+from specivo.services.api_key_scope import admin_reaches
+from specivo.services.permission_service import Permission, check_permission
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from specivo.models.recurrence_exception import RecurrenceException
+    from specivo.models.user import User
+
+#: The reason a caller without :func:`may_see_skip_detail` sees for a skip the generator recorded.
+GENERIC_REASON = "generator"
 
 _SAVED = _l("Skipped by a person or agent")
-_UNKNOWN = _l("Skipped by the generator")
+_GENERIC = _l("Skipped by the generator")
 
 #: (reason, missing permission) -> the text the web occurrence list shows.
 _LABELS: dict[tuple[str, str | None], LazyString] = {
@@ -31,14 +47,41 @@ _LABELS: dict[tuple[str, str | None], LazyString] = {
 }
 
 
-def skip_reason_label(skip: RecurrenceException) -> LazyString:
+@dataclass(frozen=True)
+class SkipView:
+    """A skipped occurrence as one caller may see it."""
+
+    occurrence_at: datetime
+    reason: str | None
+    missing_permission: str | None
+
+
+async def may_see_skip_detail(session: AsyncSession, user: User, project_id: int) -> bool:
+    """Whether *user* may see why the generator skipped an occurrence (``manage_recurring_tasks``, or admin)."""
+    if admin_reaches(user, project_id):
+        return True
+    return await check_permission(user, project_id, Permission.MANAGE_RECURRING_TASKS, session)
+
+
+def skip_views(skips: list[RecurrenceException], *, detailed: bool) -> list[SkipView]:
+    """*skips* as a caller sees them: with the refusal when *detailed*, else a generator skip says only that."""
+    views = []
+    for skip in skips:
+        if detailed or skip.reason is None:
+            views.append(SkipView(skip.occurrence_at, skip.reason, skip.missing_permission))
+        else:
+            views.append(SkipView(skip.occurrence_at, GENERIC_REASON, None))
+    return views
+
+
+def skip_reason_label(skip: SkipView) -> LazyString:
     """The translatable text saying why *skip* was skipped (rendered in the active locale)."""
     if skip.reason is None:
         return _SAVED
-    return _LABELS.get((skip.reason, skip.missing_permission), _UNKNOWN)
+    return _LABELS.get((skip.reason, skip.missing_permission), _GENERIC)
 
 
-def skip_reason_text(skip: RecurrenceException) -> str:
+def skip_reason_text(skip: SkipView) -> str:
     """The reason of *skip* for an agent: the refusal code and the missing permission, or ``saved``."""
     if skip.reason is None:
         return "saved"

@@ -246,6 +246,7 @@ class SkippedOccurrenceOut(BaseModel):
     the refusal code (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``);
     with ``on_behalf_of_not_permitted``, ``missing_permission`` names what the
     person lacks (``add_issues`` or ``set_issues_private``; None when unknown).
+    A caller who may not manage recurring tasks sees ``generator`` and None instead.
     """
 
     model_config = {"from_attributes": True}

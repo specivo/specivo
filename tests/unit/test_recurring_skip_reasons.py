@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from specivo.models.recurrence_exception import RecurrenceException
-from specivo.services.recurring_skip_reasons import skip_reason_label, skip_reason_text
+from specivo.services.recurring_skip_reasons import (
+    GENERIC_REASON,
+    SkipView,
+    skip_reason_label,
+    skip_reason_text,
+    skip_views,
+)
+
+_AT = datetime(2026, 1, 1, 9, 0, tzinfo=UTC)
 
 pytestmark = pytest.mark.unit
 
@@ -37,7 +47,20 @@ _CASES = [
 
 @pytest.mark.parametrize(("reason", "permission", "label", "text"), _CASES)
 def test_reason_texts(reason: str | None, permission: str | None, label: str, text: str) -> None:
-    skip = RecurrenceException(kind="skip", reason=reason, missing_permission=permission)
+    skip = SkipView(_AT, reason, permission)
 
     assert str(skip_reason_label(skip)) == label
     assert skip_reason_text(skip) == text
+
+
+def test_a_caller_without_the_detail_sees_only_that_the_generator_skipped() -> None:
+    saved = RecurrenceException(occurrence_at=_AT, kind="skip", reason=None, missing_permission=None)
+    refused = RecurrenceException(
+        occurrence_at=_AT, kind="skip", reason="on_behalf_of_not_permitted", missing_permission="add_issues"
+    )
+
+    plain = skip_views([saved, refused], detailed=False)
+    assert plain == [SkipView(_AT, None, None), SkipView(_AT, GENERIC_REASON, None)]
+    assert [str(skip_reason_label(v)) for v in plain] == ["Skipped by a person or agent", "Skipped by the generator"]
+    assert [skip_reason_text(v) for v in plain] == ["saved", "generator"]
+    assert skip_views([refused], detailed=True) == [SkipView(_AT, "on_behalf_of_not_permitted", "add_issues")]

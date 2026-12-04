@@ -254,4 +254,6 @@ reason: skipped by a person or agent, the person the agent works for is not acti
 may not add issues or may not make issues private. The MCP tool `specivo_list_recurrence_occurrences`
 and the `skipped` list of the REST occurrences endpoint give the same reason as a code
 (`on_behalf_of_inactive`, or `on_behalf_of_not_permitted` with `missing_permission` set to
-`add_issues` or `set_issues_private`).
+`add_issues` or `set_issues_private`). Only people and agents who may manage the project's recurring
+tasks see why the generator skipped an occurrence; others see that the generator skipped it (code
+`generator`).
