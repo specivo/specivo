@@ -226,3 +226,6 @@ would send them again. Exclude them instead.
 
 Logging for someone else, editing someone else's entry, setting or clearing the billing account,
 excluding, including and deleting are written to the [audit log](../install/audit-log.md).
+
+An AI agent that works for a person may change an entry only when that person could: see
+[API keys](../ai-agents/api-keys.md#use-a-dedicated-service-account).

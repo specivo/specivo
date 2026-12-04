@@ -31,10 +31,11 @@ Writing
   another user are for administrators only.
 
 ``can_edit``: the entry's user, ``manage_ai_usage`` in its project, or an
-administrator. Reporter and import entries keep their token, model and tool
-columns: only the project, the issue, the comments and the billing override
-change. People exclude
-them (``excluded_at``) rather than delete them, and a later upsert keeps the
+administrator; an agent working for a person also needs what that person
+would need (``agent_write_guard.ai_usage_edit``, ``ai_usage_move``). Reporter
+and import entries keep their token, model and tool columns: only the
+project, the issue, the comments and the billing override change. People
+exclude them (``excluded_at``) rather than delete them, and a later upsert keeps the
 exclusion; administrators may hard-delete. Moving an entry to another project
 is checked like logging it there in its user's name (``require_can_log``),
 and a move (a changed project or issue) sets ``attribution_method`` to
@@ -147,6 +148,7 @@ from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.role import AI_USAGE_VISIBILITY_ALL
 from specivo.models.user import User
+from specivo.services import agent_write_guard
 from specivo.services.agent_work_session_rebuilds import queue_rebuild
 from specivo.services.ai_billing_account_service import AiBillingAccountService
 from specivo.services.ai_billing_resolution import (
@@ -1739,10 +1741,12 @@ class AiUsageService:
         or clears (``None``) the billing override, on every entry. A locked
         field on a reporter or import entry is a 422 ``ai_usage_field_locked``.
         Audited when the actor is not the entry's user; a changed billing
-        override always (``ai_usage_billing_overridden``).
+        override always (``ai_usage_billing_overridden``). An agent working for
+        a person also needs that person's right (``agent_write_guard.ai_usage_edit``).
         """
         if not await self.can_edit(session, actor, entry):
             raise PermissionDeniedError("You do not have permission to edit this AI usage entry")
+        await agent_write_guard.ai_usage_edit(session, actor, entry)
         unknown = set(changes) - ATTRIBUTION_FIELDS - USAGE_FIELDS - {BILLING_OVERRIDE}
         if unknown:
             raise _invalid(f"Unknown fields: {', '.join(sorted(unknown))}", sorted(unknown)[0])
@@ -1934,7 +1938,23 @@ class AiUsageService:
         ``log_ai_usage_for_others`` plus an active membership of the entry's
         user for someone else's, administrators only for someone else's
         unassigned usage. Within the same project only the issue is checked.
+        An agent working for a person also needs that person's right to log
+        it there (``agent_write_guard.ai_usage_move``).
         """
+        await self._require_actor_can_move(session, actor, entry, project_id, issue_id, request=request)
+        await agent_write_guard.ai_usage_move(session, actor, entry, project_id, issue_id)
+
+    async def _require_actor_can_move(
+        self,
+        session: AsyncSession,
+        actor: User,
+        entry: AiUsageEntry,
+        project_id: int | None,
+        issue_id: int | None,
+        *,
+        request: Request | None = None,
+    ) -> None:
+        """The actor's own rule of :meth:`_require_can_move`."""
         from specivo.services.issue_service import IssueService
         from specivo.services.project_service import ProjectService
 
@@ -2031,9 +2051,14 @@ class AiUsageService:
         *,
         request: Request | None = None,
     ) -> AiUsageEntry:
-        """Exclude *entry* from reports (or include it again); audited. Later upserts keep the exclusion."""
+        """Exclude *entry* from reports (or include it again); audited. Later upserts keep the exclusion.
+
+        Whoever may edit it (``can_edit``); an agent working for a person also
+        needs that person's right (``agent_write_guard.ai_usage_edit``).
+        """
         if not await self.can_edit(session, actor, entry):
             raise PermissionDeniedError("You do not have permission to change this AI usage entry")
+        await agent_write_guard.ai_usage_edit(session, actor, entry)
         if excluded == entry.is_excluded:
             return entry
         entry.excluded_at = utcnow() if excluded else None
@@ -2051,13 +2076,16 @@ class AiUsageService:
         """Delete *entry*; audited.
 
         Manual, API and MCP entries: whoever may edit them. Reporter and import
-        entries: administrators only (everyone else excludes them).
+        entries: administrators only (everyone else excludes them). An agent
+        working for a person also needs that person's right
+        (``agent_write_guard.ai_usage_edit``).
         """
         if entry.is_locked:
             if not self.can_delete_locked(actor, entry):
                 raise PermissionDeniedError("Reported AI usage cannot be deleted; exclude it instead")
         elif not await self.can_edit(session, actor, entry):
             raise PermissionDeniedError("You do not have permission to delete this AI usage entry")
+        await agent_write_guard.ai_usage_edit(session, actor, entry)
         target = await session.get(User, entry.user_id)
         details = await self._details(session, entry, target)
         details["tokens"] = entry.tokens()
