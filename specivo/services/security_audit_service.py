@@ -408,6 +408,7 @@ class AuditEvent(StrEnum):
     RECURRING_AUTHOR_REFUSED = "recurring_author_refused"
     # Someone made themselves a recurring pattern's author (REST or MCP take-over): ``user_id`` the new
     # author, ``resource_id`` the pattern; ``details``: ``previous_author_id``, ``previous_author_person_id``.
+    # Also written when an agent author updates its series for another person than the recorded one.
     RECURRING_PATTERN_TAKEN_OVER = "recurring_pattern_taken_over"
     # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
     # bearer token, refused ones included: ``method``, the route template (never the raw

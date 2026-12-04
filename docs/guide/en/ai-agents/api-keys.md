@@ -209,7 +209,7 @@ person too, when the agent saves it: its occurrences are always created for that
 the one the agent works for later. While the agent works for somebody else (or for nobody), the
 pattern's due occurrences are skipped with the reason `on_behalf_of_reassigned`, so the new person
 never gets issues written for the old one. The series resumes when the agent works for that person
-again, when the agent saves the pattern again (for its new person), or when someone takes the series
+again, when the agent edits the pattern again (for its new person), or when someone takes the series
 over (see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent)).
 
 Workflow rules (which status changes are allowed, read-only and required fields) bind both as well:

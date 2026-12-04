@@ -624,7 +624,8 @@ async def audit_refusal(
     bound audit context.
 
     An agent that keeps retrying would write a row per call, so the rows are
-    throttled per actor, API key, reason, project and permission: one a
+    throttled per actor, API key, reason, project, permission and *extra*
+    (so a second reassignment is never folded into the first): one a
     minute, the next one carrying how many were left out and their
     distinct addresses (``details["suppressed"]``, ``details["ips"]``;
     ``specivo.services.audit_throttle``), or, when the agent stops, a
@@ -646,7 +647,8 @@ async def audit_refusal(
     await audit_throttle.write(
         session,
         f"{AuditEvent.ON_BEHALF_OF_REFUSED}:{actor.id}:{principal.api_key_id or '-'}:{code}"
-        f":{project_id or '-'}:{permission or '-'}",
+        f":{project_id or '-'}:{permission or '-'}"
+        + "".join(f":{key}={value}" for key, value in sorted((extra or {}).items())),
         AuditEvent.ON_BEHALF_OF_REFUSED,
         user_id=actor.id,
         project_id=project_id,

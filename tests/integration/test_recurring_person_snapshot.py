@@ -196,17 +196,75 @@ async def test_moving_the_agent_back_resumes_the_series_for_the_first_person(
     assert _reassigned_skips([e for e in await exceptions_of(db_session, pattern_id) if e.kind == "skip"])
 
 
-@pytest.mark.parametrize("how", ["update", "override"])
-async def test_the_agent_saving_again_resumes_the_series_for_its_new_person(
-    client: AsyncClient, db_session: AsyncSession, world: World, how: str
+async def _taken_over(db: AsyncSession, user_id: int) -> list[SecurityAuditLog]:
+    stmt = select(SecurityAuditLog).where(
+        SecurityAuditLog.user_id == user_id, SecurityAuditLog.event_type == "recurring_pattern_taken_over"
+    )
+    return list(await db.scalars(stmt))
+
+
+async def test_the_agent_editing_again_resumes_the_series_for_its_new_person_as_a_take_over(
+    client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     w = world
     pattern_id = await _agent_series_moved_to_sam(db_session, w)
 
-    await _resave(client, db_session, w, "for_alex", pattern_id, how)
+    await _resave(client, db_session, w, "for_alex", pattern_id, "update")
     stored = await _stored(db_session, pattern_id)
     assert (stored.author_person_id, stored.last_writer_person_id) == (w.user("sam").id,) * 2
+    [row] = await _taken_over(db_session, w.user("for_alex").id)
+    assert row.details == {"previous_author_id": w.user("for_alex").id, "previous_author_person_id": w.user("alex").id}
     await _assert_resumed(db_session, pattern_id, w.user("for_alex").id, w.user("sam").id)
+
+
+async def test_an_override_by_the_moved_agent_author_does_not_change_its_person(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    pattern_id = await _agent_series_moved_to_sam(db_session, w)
+
+    await _resave(client, db_session, w, "for_alex", pattern_id, "override")
+    stored = await _stored(db_session, pattern_id)
+    assert (stored.author_person_id, stored.last_writer_person_id) == (w.user("alex").id, w.user("sam").id)
+    assert await _taken_over(db_session, w.user("for_alex").id) == []
+    assert await _materialize(db_session, pattern_id, NOW + timedelta(days=1)) == 0
+    assert {e.reason for e in await exceptions_of(db_session, pattern_id) if e.kind == "skip"} == {REASSIGNED}
+
+
+async def test_the_reassignment_is_named_before_the_new_persons_refusal(db_session: AsyncSession, world: World) -> None:
+    """Moved to priya, who cannot reach ``home``: the reason is the move, not priya's permissions."""
+    w = world
+    pattern = await new_pattern(db_session, w, "for_alex", "By for_alex")
+    await _work_for(db_session, w, "for_alex", "priya")
+
+    assert await _materialize(db_session, pattern.id) == 0
+    assert _reassigned_skips(await exceptions_of(db_session, pattern.id))
+
+
+async def test_an_agents_split_records_its_current_person_on_the_new_series_only(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    pattern_id = await _agent_series_moved_to_sam(db_session, w)
+    body = {
+        "occurrence_at": AHEAD.isoformat(),
+        "new_pattern": {
+            "name": "Split",
+            "template_tracker_id": w.tracker.id,
+            "template_subject": "Split",
+            "freq": "daily",
+            "dtstart": DTSTART.isoformat(),
+            "timezone": "UTC",
+            "creation_lead_time_days": 1,
+        },
+    }
+    resp = await _send(client, w, "for_alex", "POST", f"{pattern_id}/split/", body)
+    assert resp.status_code in (200, 201), resp.text
+    new = await _stored(db_session, resp.json()["id"])
+    old = await _stored(db_session, pattern_id)
+    sam, alex = w.user("sam").id, w.user("alex").id
+    assert (new.author_person_id, new.last_writer_person_id) == (sam, sam)
+    assert (old.author_person_id, old.last_writer_person_id) == (alex, alex)
 
 
 async def test_a_take_over_by_a_person_resumes_the_series_as_them(db_session: AsyncSession, world: World) -> None:
@@ -334,19 +392,19 @@ async def test_the_last_writer_saving_again_resumes_the_series(
     await _assert_resumed(db_session, pattern_id, w.user("sam").id, None)
 
 
-@pytest.mark.parametrize("who", ["sam", "alex"])
+@pytest.mark.parametrize(("who", "how"), [("sam", "update"), ("sam", "take_over"), ("alex", "take_over")])
 async def test_the_author_saving_again_or_a_take_over_resumes_the_series(
-    client: AsyncClient, db_session: AsyncSession, world: World, who: str
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, how: str
 ) -> None:
-    """Sam (the author) saves again, or alex takes the series over: the agent is no longer the last writer."""
+    """Sam (the author) saves again or takes it over, or alex takes it over: the agent is no longer the last writer."""
     w = world
     pattern_id = await _edited_series_moved_to(db_session, client, w, "dana")
 
-    if who == "sam":
+    if how == "update":
         await _patch(client, db_session, w, "sam", pattern_id, name="Checked by sam")
     else:
         stored = await _stored(db_session, pattern_id)
-        await _service.take_over(db_session, stored, w.user("alex"), lock_version=stored.lock_version)
+        await _service.take_over(db_session, stored, w.user(who), lock_version=stored.lock_version)
         await db_session.commit()
 
     await _assert_resumed(db_session, pattern_id, w.user(who).id, None)

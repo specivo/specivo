@@ -7,7 +7,7 @@ one. The generator (``recurring_generation``) records the skips.
 The person a save was made for
     A pattern records, when it is saved, the person each agent worked for
     at that moment: ``author_person_id`` for the author (set on create,
-    split and take-over, and on every save by the author itself) and
+    split and take-over, and on an update by the author itself) and
     ``last_writer_person_id`` for the last writer (set wherever
     ``last_written_by_id`` is). NULL for a person or an autonomous agent.
     Generation acts for the recorded person, never for the one an agent
@@ -19,9 +19,11 @@ The person a save was made for
     ``on_behalf_of_refused`` with its current person as ``works_for``, so
     the issues meant for one person are never created for another. The
     series resumes when the agent works for the recorded person again, when
-    the agent saves the pattern again (a fresh save for its current person),
-    or when someone takes the series over; for a last writer, also when a
-    person or the author saves the pattern again.
+    the agent updates the pattern again (for an author, a fresh save for its
+    current person, checked and audited like a take-over; an occurrence
+    override does not count), or when someone takes the series over (the
+    author included, which clears a stopped last writer); for a last writer,
+    also when a person or the author saves the pattern again.
 
 The author
     Active, and holding ``add_issues`` in the project (and, for a pattern
@@ -89,7 +91,7 @@ class Refusal:
     code: str
     #: The permission lacking, for a ``*_not_permitted`` code.
     permission: Permission = Permission.ADD_ISSUES
-    #: For a person's refusal: the agent working for them (the author or the last writer) and its principal
+    #: For a person's refusal or a reassignment: the agent (the author or the last writer) and its principal
     #: (for the person recorded at the save).
     agent: tuple[User, acting_principal.ActingPrincipal] | None = None
 
@@ -210,6 +212,18 @@ async def _check_last_writer(
         if principal is None:
             return None
         return await _check_agent(session, pattern, project_id, writer, principal, pattern.last_writer_person_id)
+
+
+async def last_writer_reassigned(session: AsyncSession, pattern: RecurringPattern) -> bool:
+    """Whether *pattern*'s last writer is an agent other than the author that now works for another person.
+
+    The case :func:`_check_last_writer` refuses with ``on_behalf_of_reassigned``.
+    """
+    writer_id = pattern.last_written_by_id
+    if writer_id is None or writer_id == pattern.author_id:
+        return False
+    writer = await session.get(User, writer_id, populate_existing=True)
+    return writer is not None and writer.is_service_account and writer.works_for_id != pattern.last_writer_person_id
 
 
 async def _check_agent(
