@@ -131,6 +131,8 @@ async def test_an_agent_for_a_member_and_an_autonomous_agent_generate_as_before(
     journal = await db_session.scalar(select(Journal).where(Journal.issue_id == issues[0].id))
     assert journal is not None and journal.user_id == w.user(author).id
     assert journal.on_behalf_of_id == (w.user("alex").id if author == "for_alex" else None)
+    # So does every generated issue: it counts as the person's own under the "own" issue visibility.
+    assert {i.on_behalf_of_id for i in issues} == {w.user("alex").id if author == "for_alex" else None}
 
 
 async def test_a_persons_pattern_is_unchanged(db_session: AsyncSession, world: World) -> None:
@@ -141,6 +143,7 @@ async def test_a_persons_pattern_is_unchanged(db_session: AsyncSession, world: W
 
     assert await _materialize(db_session, pattern.id) == len(DUE) + 1
     assert await exceptions_of(db_session, pattern.id) == []
+    assert {i.on_behalf_of_id for i in await issues_of(db_session, pattern.id)} == {None}
 
 
 async def test_flexible_pattern_skips_its_due_occurrences_at_once_and_resumes(

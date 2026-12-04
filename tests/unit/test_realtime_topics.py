@@ -83,7 +83,9 @@ def _oracle(kind, private_after, in_after, private_before, in_before, note, priv
     visibility = "default" if kind == "all" else "own"
 
     def issue(private, mine):
-        return SimpleNamespace(is_private=private, author_id=ME if mine else OTHER, assigned_to_id=None)
+        return SimpleNamespace(
+            is_private=private, author_id=ME if mine else OTHER, assigned_to_id=None, on_behalf_of_id=None
+        )
 
     states = [issue(private_after, in_after)]
     if private_before is not None:

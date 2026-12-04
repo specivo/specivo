@@ -178,6 +178,20 @@ def principal_for(user_id: int) -> ActingPrincipal | None:
     return principal
 
 
+def person_acted_for(actor_id: int) -> int | None:
+    """The person *actor_id* works for in the current principal, when it acts for somebody else; else None.
+
+    What an issue records as ``on_behalf_of_id`` when it is created: set only
+    for a service account working for a person (through its key, or as a
+    recurring pattern's author under :func:`as_account`), never for a person's
+    own key, an autonomous agent or a signed-in session.
+    """
+    principal = principal_for(actor_id)
+    if principal is None or not principal.acts_for_someone_else:
+        return None
+    return principal.on_behalf_of_id
+
+
 @event.listens_for(Journal, "before_insert")
 def _attribute_journal(_mapper: Any, _connection: Any, journal: Journal) -> None:
     """Record the API key and the person acted for on every history entry the principal's actor writes.

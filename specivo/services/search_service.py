@@ -524,11 +524,15 @@ class SearchService:
     def _issue_visible_sql(alias: str) -> str:
         """Return a predicate, without a leading AND, admitting issue row *alias* through ``user_visibility``.
 
-        Level 2 admits non-private issues and private ones the user authored
-        or is assigned to; level 1 admits only the latter; level 0 or no row
-        admits nothing.
+        Level 2 admits non-private issues and private ones that are the
+        user's own (authored, assigned to them, or created for them by an
+        agent: ``IssueService._own_clause``); level 1 admits only the latter;
+        level 0 or no row admits nothing.
         """
-        own = f"({alias}.author_id = :current_user_id OR {alias}.assigned_to_id = :current_user_id)"
+        own = (
+            f"({alias}.author_id = :current_user_id OR {alias}.assigned_to_id = :current_user_id"
+            f" OR {alias}.on_behalf_of_id = :current_user_id)"
+        )
         return f"""EXISTS (SELECT 1 FROM user_visibility uv
                     WHERE uv.project_id = {alias}.project_id
                     AND ((uv.visibility_level >= 2 AND ({alias}.is_private = false OR {own}))
