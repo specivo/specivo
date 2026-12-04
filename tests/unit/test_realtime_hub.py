@@ -68,6 +68,8 @@ class FakeAuthoriser:
             visibility=self.visibility.get(user_id, "all"),  # type: ignore[arg-type]
             private_notes=False,
             resolved_at=self.clock(),
+            is_agent=False,
+            works_for_id=None,
         )
 
     async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:

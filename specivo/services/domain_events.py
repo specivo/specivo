@@ -309,7 +309,8 @@ async def issue_moved(
         audience=Audience(
             project_id=before.project_id,
             is_private=before.is_private,
-            user_ids=_people(before.author_id, before.assigned_to_id, before.on_behalf_of_id),
+            user_ids=_people(before.assigned_to_id, before.on_behalf_of_id),
+            authored_by=_authored_by(before),
         ),
     )
     arriving = LiveEvent(
@@ -518,6 +519,11 @@ def _people(*user_ids: int | None) -> tuple[int, ...]:
     return tuple(uid for uid in user_ids if uid is not None)
 
 
+def _authored_by(issue: Issue | IssueSnapshot) -> tuple[int, int | None] | None:
+    """``(author id, on_behalf_of_id)`` for an audience; the hub decides per reader whether the author's own counts."""
+    return None if issue.author_id is None else (issue.author_id, issue.on_behalf_of_id)
+
+
 def _audience(
     issue: Issue,
     before: IssueSnapshot | None = None,
@@ -529,10 +535,10 @@ def _audience(
         project_id=issue.project_id,
         is_private=bool(issue.is_private),
         was_private=None if before is None else before.is_private,
-        user_ids=_people(issue.author_id, issue.assigned_to_id, issue.on_behalf_of_id),
-        was_user_ids=None
-        if before is None
-        else _people(before.author_id, before.assigned_to_id, before.on_behalf_of_id),
+        user_ids=_people(issue.assigned_to_id, issue.on_behalf_of_id),
+        was_user_ids=None if before is None else _people(before.assigned_to_id, before.on_behalf_of_id),
+        authored_by=_authored_by(issue),
+        was_authored_by=None if before is None else _authored_by(before),
         private_note=private_note,
         note_author_id=note_author_id if private_note else None,
     )

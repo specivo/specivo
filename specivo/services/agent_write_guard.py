@@ -54,9 +54,14 @@ the actor's own workflow check, without the person's allowed statuses.
 A write whose actor rule is more than one permission (edit a comment:
 ``edit_notes``, or ``edit_own_notes`` on one's own) runs that same rule for
 the person (:func:`require_person_rule`). What the agent wrote counts as the
-person's own there (``own_ids``): a comment only when it was written for
-that person (it records them), an issue or a file whoever the agent worked
-for (they do not record the person), as for time entries.
+person's own there only when it records that person: a comment written for
+them (``journals.on_behalf_of_id``), an issue created for them
+(``issues.on_behalf_of_id``, read by ``issue_ownership`` for the person
+directly). An issue the agent created for somebody else, or for nobody
+(NULL: autonomous, or not filled by the backfill), is not the person's own.
+A file records no person, so the agent's files count whoever it worked for
+(``own_ids``), as for time entries, and an issue assigned to the agent counts
+as assigned to the person.
 """
 
 from __future__ import annotations
@@ -263,18 +268,18 @@ async def comment_edit(
 async def comment_resolve(session: AsyncSession, actor: User, issue: Issue, journal: Journal) -> None:
     """A resolve or unresolve of the thread of *journal* on *issue*: ``CommentService.can_resolve``, for the person.
 
-    The person (or the agent, whoever it worked for: the authorship rights
-    here do not read ``Issue.on_behalf_of_id``, which only decides who sees
-    the issue) is the issue's author or assignee, or the person holds
-    ``edit_issues``; the person must see the issue and be able to read the
-    comment.
+    The issue is the person's own (``issue_ownership``: they authored it, it
+    is assigned to them or to the agent, or an agent created it for them; the
+    agent's authorship counts only through ``Issue.on_behalf_of_id``), or the
+    person holds ``edit_issues``; the person must see the issue and be able to
+    read the comment.
     """
 
     async def may_resolve(person: User) -> bool:
         from specivo.services.comment_service import CommentService
 
         return await _reads_comment(session, actor, person, journal) and await CommentService.can_resolve(
-            session, person, issue, own_ids=(actor.id,)
+            session, person, issue, assignee_ids=(actor.id,)
         )
 
     await require_person_rule(
@@ -360,7 +365,8 @@ async def attachment_add(session: AsyncSession, actor: User, container_type: str
     """A new file on a container: the person may open it and add files to it.
 
     ``AttachmentService.can_view_container`` and ``can_attach_to_container``,
-    for the person, with the agent's issues and comments counted as theirs.
+    for the person, with the agent's comments written for them counted as
+    theirs; an issue counts when it was created for them.
     """
 
     async def may_attach(person: User) -> bool:
@@ -402,12 +408,13 @@ async def attachment_change(
 async def _file_owners(
     session: AsyncSession, actor: User, person: User, container_type: str, container_id: int
 ) -> tuple[int, ...]:
-    """Whose issues, comments and files count as *person*'s own for a file write: the agent's, as a rule.
+    """Whose comments and files count as *person*'s own for a file write: the agent's, as a rule.
 
     On a comment, only when the agent wrote it for *person* (:func:`_comment_owners`).
-    Files do not record the person, and the authorship rights here do not read
-    ``Issue.on_behalf_of_id`` (it only decides who sees the issue), so there
-    the agent's own count whoever it worked for, as time entries do.
+    Files do not record the person, so the agent's own count whoever it worked
+    for, as time entries do. The issue itself is never extended this way: an
+    agent's issue is *person*'s only when it records them
+    (``issue_ownership.created``), which ``can_attach_to_container`` reads.
     """
     if container_type != "Journal":
         return (actor.id,)

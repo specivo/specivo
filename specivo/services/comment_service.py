@@ -19,7 +19,7 @@ from specivo.core.exceptions import NotFoundError, PermissionDeniedError, Valida
 from specivo.core.i18n import gettext as _
 from specivo.models.attachment import Attachment
 from specivo.models.journal import Journal
-from specivo.services import agent_write_guard
+from specivo.services import agent_write_guard, issue_ownership
 from specivo.services.api_key_scope import acts_as_admin, admin_reaches
 from specivo.services.attachment_rights import require_can_change
 from specivo.services.attachment_service import AttachmentService
@@ -87,18 +87,23 @@ class CommentService:
         return set()
 
     @staticmethod
-    async def can_resolve(session: AsyncSession, user: User, issue: Issue, *, own_ids: Collection[int] = ()) -> bool:
+    async def can_resolve(
+        session: AsyncSession, user: User, issue: Issue, *, assignee_ids: Collection[int] = ()
+    ) -> bool:
         """Whether *user* may resolve or reopen a comment thread of *issue*.
 
-        An administrator, the issue's author or assignee, or a holder of
-        ``edit_issues``. *own_ids* are more users who count as *user* (an
-        agent, for the person it works for).
+        An administrator, a holder of ``edit_issues``, or a user whose own the
+        issue is (``issue_ownership``: its assignee, the person an agent
+        created it for, or its author, an agent's authorship only for the
+        person it works for now). *assignee_ids* are more users whose
+        assignment counts as *user*'s (an agent, for the person it works
+        for); an agent's authorship counts for its person only through the
+        person the issue records (``on_behalf_of_id``).
         """
-        own = {user.id, *own_ids}
         return (
             admin_reaches(user, issue.project_id)
-            or issue.author_id in own
-            or issue.assigned_to_id in own
+            or issue_ownership.owns_issue(user, issue)
+            or issue.assigned_to_id in assignee_ids
             or await check_permission(user, issue.project_id, Permission.EDIT_ISSUES, session)
         )
 

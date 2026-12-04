@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -72,6 +73,8 @@ def _grant(kind: str, private_notes: bool, project_id: int = PROJECT) -> Grant:
         visibility="own" if kind == "own" else "all",
         private_notes=private_notes,
         resolved_at=NOW,
+        is_agent=False,
+        works_for_id=None,
     )
 
 
@@ -79,12 +82,12 @@ def _oracle(kind, private_after, in_after, private_before, in_before, note, priv
     """Expected answer from ``IssueService._visible_at``, the Python form of ``_visibility_clause``."""
     if kind == "admin":
         return True
-    user = SimpleNamespace(id=ME, is_anonymous=False)
+    user = SimpleNamespace(id=ME, is_anonymous=False, is_service_account=False, works_for_id=None)
     visibility = "default" if kind == "all" else "own"
 
     def issue(private, mine):
         return SimpleNamespace(
-            is_private=private, author_id=ME if mine else OTHER, assigned_to_id=None, on_behalf_of_id=None
+            is_private=private, author_id=OTHER, assigned_to_id=ME if mine else None, on_behalf_of_id=None
         )
 
     states = [issue(private_after, in_after)]
@@ -98,9 +101,9 @@ _COMBINATIONS = list(
     itertools.product(
         ["admin", "all", "own"],  # grant
         [False, True],  # private after
-        [False, True],  # user is author or assignee after
+        [False, True],  # user is the assignee after
         [None, False, True],  # private before (None: no before state)
-        [False, True],  # user is author or assignee before
+        [False, True],  # user is the assignee before
         [False, True],  # private note
         [False, True],  # grant may read private notes
         [False, True],  # user wrote the note
@@ -182,3 +185,97 @@ def test_the_person_an_agent_created_a_private_issue_for_receives_its_events(kin
     assert ME in audience.user_ids and ME in (audience.was_user_ids or ())
     assert audience_allows(_grant(kind, False), ME, audience) is True
     assert audience_allows(_grant(kind, False), OTHER + 1, audience) is False
+
+
+# ---------------------------------------------------------------------------
+# Authorship: a person's always counts, an agent's only for its current person
+# ---------------------------------------------------------------------------
+
+PERSON = 20
+NEXT_PERSON = 21
+
+
+def _agent_grant(visibility: str, works_for_id: int | None) -> Grant:
+    return replace(_grant(visibility, False), is_agent=True, works_for_id=works_for_id)
+
+
+@pytest.mark.parametrize("kind", ["all", "own"])
+def test_a_persons_authorship_counts_whoever_the_issue_was_created_for(kind):
+    audience = Audience(project_id=PROJECT, is_private=True, authored_by=(ME, None))
+    assert audience_allows(_grant(kind, False), ME, audience) is True
+
+
+@pytest.mark.parametrize("kind", ["all", "own"])
+@pytest.mark.parametrize(
+    ("works_for_id", "created_for", "expected"),
+    [
+        (PERSON, PERSON, True),  # created for the person it works for now
+        (NEXT_PERSON, PERSON, False),  # moved to another person
+        (PERSON, None, False),  # created for nobody: does not count for a person's agent
+        (None, None, True),  # autonomous, created autonomously
+        (None, PERSON, False),  # made autonomous after working for a person
+    ],
+)
+def test_an_agents_authorship_counts_only_for_the_person_it_works_for_now(kind, works_for_id, created_for, expected):
+    audience = Audience(project_id=PROJECT, is_private=True, authored_by=(ME, created_for))
+    assert audience_allows(_agent_grant(kind, works_for_id), ME, audience) is expected
+
+
+def test_a_moved_agent_still_gets_the_events_of_an_issue_assigned_to_it():
+    audience = Audience(project_id=PROJECT, is_private=True, user_ids=[ME], authored_by=(ME, PERSON))
+    assert audience_allows(_agent_grant("own", NEXT_PERSON), ME, audience) is True
+
+
+def test_a_moved_agent_gets_the_last_event_of_an_issue_it_authored_before_a_change():
+    """The state before the change counts with its own authorship, as the state after does."""
+    audience = Audience(
+        project_id=PROJECT,
+        is_private=True,
+        was_private=True,
+        user_ids=[],
+        was_user_ids=[],
+        authored_by=(OTHER, PERSON),
+        was_authored_by=(ME, NEXT_PERSON),
+    )
+    assert audience_allows(_agent_grant("own", NEXT_PERSON), ME, audience) is True
+    assert audience_allows(_agent_grant("own", PERSON), ME, audience) is False
+
+
+async def test_the_grant_records_whether_the_user_is_an_agent_and_whom_it_works_for(monkeypatch):
+    from specivo.realtime import topics
+    from specivo.services.issue_service import IssueService
+    from specivo.services.journal_service import JournalService
+
+    async def best(*_args):
+        return "own"
+
+    async def notes(*_args):
+        return False
+
+    monkeypatch.setattr(IssueService, "_get_best_visibility", best)
+    monkeypatch.setattr(JournalService, "can_view_private_notes", notes)
+    agent = SimpleNamespace(id=ME, is_admin=False, is_service_account=True, works_for_id=PERSON)
+    project = SimpleNamespace(id=PROJECT)
+    grant = await topics._grant_for(None, agent, project, "project:3")  # type: ignore[arg-type]
+    assert grant is not None and (grant.is_agent, grant.works_for_id) == (True, PERSON)
+
+
+@pytest.mark.parametrize("kind", ["all", "own"])
+@pytest.mark.parametrize("private", [False, True])
+@pytest.mark.parametrize("author", [ME, OTHER])
+@pytest.mark.parametrize("created_for", [None, PERSON, NEXT_PERSON, ME])
+@pytest.mark.parametrize(
+    ("is_agent", "works_for_id"), [(False, None), (True, PERSON), (True, NEXT_PERSON), (True, None)]
+)
+def test_authorship_in_the_audience_matches_issue_visibility(
+    kind, private, author, created_for, is_agent, works_for_id
+):
+    """``audience_allows`` and ``IssueService._visible_at`` agree for every author, person and reader."""
+    issue = SimpleNamespace(is_private=private, author_id=author, assigned_to_id=None, on_behalf_of_id=created_for)
+    user = SimpleNamespace(id=ME, is_anonymous=False, is_service_account=is_agent, works_for_id=works_for_id)
+    expected = IssueService._visible_at(issue, user, "default" if kind == "all" else "own")  # type: ignore[arg-type]
+    audience = Audience(
+        project_id=PROJECT, is_private=private, user_ids=[created_for], authored_by=(author, created_for)
+    )
+    grant = replace(_grant(kind, False), is_agent=is_agent, works_for_id=works_for_id)
+    assert audience_allows(grant, ME, audience) is expected

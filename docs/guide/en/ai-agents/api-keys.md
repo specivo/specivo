@@ -141,10 +141,11 @@ person as well, and the person must always be able to see the issue:
   on the person's own comment or one the agent wrote for that person (a comment the agent wrote
   while it worked for somebody else is not theirs); a private comment must be one the person may
   read;
-- resolving or reopening a thread: *Edit issues*, unless the person or the agent is the issue's
-  author or assignee;
+- resolving or reopening a thread: *Edit issues*, unless the issue is the person's own (see
+  [Issues an agent creates for a person](#issues-an-agent-creates-for-a-person)) or is assigned to
+  the agent;
 - adding a file to an issue: *Edit issues* or *Add comments*, or *Create issues* on an issue the
-  person or the agent created; changing or deleting a file: the same
+  person created or the agent created for them; changing or deleting a file: the same
   for the person's own files and the agent's, and for anybody else's the right to manage the files
   there (*Edit issues* on an issue, *Edit any comment* on a comment); a wiki page's files take
   *Create and edit wiki pages*;
@@ -197,21 +198,6 @@ an agent runs, and is paid for, only while the person the agent works for may st
 project. A repository an agent connected with the scope "this project and its subprojects" reaches
 a subproject only while that person may manage the subproject too.
 
-An issue the agent creates while it works for a person (through the REST API, over MCP or from one of
-its recurring patterns) is recorded as created for that person. Where the person's role shows them
-only their own issues (the ones they created or are assigned to), such an issue counts as theirs
-too: the person sees it in the issue list, in search and on its page, and the agent can keep
-editing, commenting on, tagging and resolving it. Whatever their role's visibility, the person also
-sees such an issue when it is private, as they see private issues they created. Nobody else sees
-more because of it. The person is recorded when the issue is created, so making the agent work for
-somebody else later changes nothing for the issues it already made. A recurring pattern records the
-person too, when the agent saves it: its occurrences are always created for that person, never for
-the one the agent works for later. While the agent works for somebody else (or for nobody), the
-pattern's due occurrences are skipped with the reason `on_behalf_of_reassigned`, so the new person
-never gets issues written for the old one. The series resumes when the agent works for that person
-again, when the agent edits the pattern again (for its new person), or when someone takes the series
-over (see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent)).
-
 Workflow rules (which status changes are allowed, read-only and required fields) bind both as well:
 a status change or a field edit must be allowed by the agent's roles and by the person's. If the
 agent's own roles forbid it, the agent gets the usual workflow error. If only the person's roles
@@ -219,6 +205,41 @@ forbid it, the request is refused with 403 `on_behalf_of_not_permitted` and audi
 listing the person's allowed statuses. In a bulk edit such an issue is listed under failed with that
 code, and a date cascade marks it as blocked. The administrator bypass of workflow rules applies only
 when the person is an administrator.
+
+### Issues an agent creates for a person
+
+An issue the agent creates while it works for a person (through the REST API, over MCP or from one of
+its recurring patterns) is recorded as created for that person, and the person is never changed
+afterwards. Such an issue is the person's own, exactly like one they created themselves:
+
+- where the person's role shows them only their own issues, they see it in the issue list, in
+  search, on its page and in live updates; whatever their role's visibility, they also see it when
+  it is private;
+- they may resolve and reopen its threads without *Edit issues*, and add files to it with *Create
+  issues* alone, in their own browser session as well as through the agent.
+
+For the agent, an issue it created is its own only while it works for the person the issue was
+created for:
+
+- when an administrator makes the agent work for somebody else, the issues it created for the
+  previous person stop being its own. Where its role shows only its own issues it no longer sees
+  them, and whatever its role it no longer sees the private ones. Its new person gets no authorship
+  rights on them (resolving threads, adding files) through it. It still sees and works on them in
+  every other way its roles allow, for example when they are assigned to it or, for issues that are
+  not private, when its role shows all issues. So when you move an agent, unassign it from the
+  previous person's private issues, or its new person can read them through it;
+- an agent that works for nobody keeps the issues it created while it worked for nobody;
+- an issue that records no person (created by an agent that worked for nobody, or older than this
+  record and not filled in by the upgrade) is nobody's own through the agent: an agent that works
+  for a person does not count it as its own.
+
+Nobody else sees more because of it. A recurring pattern records the
+person too, when the agent saves it: its occurrences are always created for that person, never for
+the one the agent works for later. While the agent works for somebody else (or for nobody), the
+pattern's due occurrences are skipped with the reason `on_behalf_of_reassigned`, so the new person
+never gets issues written for the old one. The series resumes when the agent works for that person
+again, when the agent edits the pattern again (for its new person), or when someone takes the series
+over (see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent)).
 
 ### Administrator agents follow their person
 
