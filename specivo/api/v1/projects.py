@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.v1.admin import require_admin_api
+from specivo.api.v1.admin import require_admin_api, require_global_admin
 from specivo.core.ai_billing import project_payer_default
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
@@ -30,7 +30,6 @@ from specivo.schemas.project import (
     ProjectUpdate,
 )
 from specivo.services import agent_write_guard
-from specivo.services.api_key_scope import is_global_admin
 from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
@@ -60,7 +59,7 @@ async def _require_manage(
     request: Request | None = None,
 ) -> None:
     """Raise 403 if user cannot manage the project, or its person cannot (an agent). Logs failed attempts."""
-    if not user.is_admin and not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
+    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
         try:
             await _audit.log_member_change(
                 session=db,
@@ -93,8 +92,6 @@ async def _reachable(key: str, user: User, db: AsyncSession) -> Project:
 
 async def _can_manage(project, user: User, db: AsyncSession) -> bool:
     """Non-raising variant of :func:`_require_manage`, for response shaping."""
-    if user.is_admin:
-        return True
     return await check_permission(user, project.id, Permission.MANAGE_PROJECT, db)
 
 
@@ -249,8 +246,7 @@ async def create_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> ProjectOut:
-    if not is_global_admin(current_user):
-        raise PermissionDeniedError("Only admins can create projects")
+    await require_global_admin(db, current_user, "Only admins can create projects")
 
     project = await _service.create(db, data)
     await db.commit()  # commit before response to avoid reload race condition

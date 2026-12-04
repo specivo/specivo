@@ -28,6 +28,7 @@ from specivo.models.journal import (
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.services import agent_write_guard, domain_events
+from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission, check_permission
 
@@ -552,7 +553,7 @@ class JournalService:
             # Flatten reply-to-reply: redirect to the root parent (2-level max)
             if parent_journal.reply_to_id is not None:
                 reply_to_id = parent_journal.reply_to_id
-            if parent_journal.is_private and not user.is_admin:
+            if parent_journal.is_private and not acts_as_admin(user):
                 raise ValidationError("Cannot reply to a private note")
 
         sequence = await self._next_sequence(session, issue.id)

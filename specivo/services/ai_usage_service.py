@@ -163,6 +163,7 @@ from specivo.services.ai_model_price_service import (
 )
 from specivo.services.ai_spend_planning import PlanningFilter, planning_conditions, planning_visibility
 from specivo.services.api_key_scope import (
+    acts_as_admin,
     admin_reaches,
     is_global_admin,
     is_limited_key,
@@ -544,7 +545,7 @@ class AiUsageService:
         if user.is_anonymous:
             return false()
         clause: ColumnElement[bool] | None
-        if user.is_admin:
+        if acts_as_admin(user):
             clause = None
         else:
             projects = await entry_visibility_projects(session, user, Permission.VIEW_AI_USAGE, "ai_usage_visibility")
@@ -960,7 +961,7 @@ class AiUsageService:
         if is_global_admin(actor):
             return True
         stmt = select(Project)
-        if not actor.is_admin:
+        if not acts_as_admin(actor):
             stmt = stmt.where(Project.id.in_(select(Member.project_id).where(member_principal_clause(actor.id))))
         projects = (await session.execute(stmt)).scalars().all()
         return bool(await projects_granting(session, actor, projects, Permission.LOG_AI_USAGE_FOR_OTHERS))

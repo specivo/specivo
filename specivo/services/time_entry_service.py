@@ -55,7 +55,7 @@ from specivo.models.time_entry import (
 from specivo.models.user import User
 from specivo.schemas.time_entry import TimeEntryCreate, TimeEntryUpdate
 from specivo.services import agent_write_guard
-from specivo.services.api_key_scope import admin_reaches, project_in_scope, scope_clause
+from specivo.services.api_key_scope import acts_as_admin, admin_reaches, project_in_scope, scope_clause
 
 logger = logging.getLogger(__name__)
 
@@ -288,7 +288,7 @@ class TimeEntryService:
 
     async def _visible_entries_clause_any(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
         """``visible_entries_clause_any`` before the API key project limit is applied."""
-        if user.is_admin:
+        if acts_as_admin(user):
             return None
         if user.is_anonymous:
             return false()
@@ -602,7 +602,7 @@ class TimeEntryService:
             pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             stmt = stmt.where(or_(Project.name.ilike(pattern, escape="\\"), Project.key.ilike(pattern, escape="\\")))
         projects = list((await session.execute(stmt)).scalars().all())
-        if viewer.is_admin or not projects:
+        if acts_as_admin(viewer) or not projects:
             return projects
         granted = await projects_granting(session, viewer, projects, Permission.VIEW_TIME_ENTRIES)
         return [p for p in projects if p.id in granted]

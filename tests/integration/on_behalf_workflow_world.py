@@ -14,7 +14,8 @@ administrator with no membership).
 Service accounts, each ``Manager`` (so the agent itself may do everything):
 ``for_rita``, ``for_mona`` and ``for_ada`` work for that person, ``loner``
 for nobody. ``admin_for_rita`` is an administrator account with no
-membership working for ``rita`` (its own workflow is bypassed), and
+membership working for ``rita``, who is no administrator: so it holds no
+admin rights at all (no workflow bypass, no sight of the project), and
 ``low_for_mona`` and ``low_for_rita`` are ``Reporter`` agents (their own
 workflow refuses first).
 

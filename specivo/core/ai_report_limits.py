@@ -32,7 +32,9 @@ AI_REPORT_WINDOW_SECONDS = 60
 def ai_report_limit(user: User | None) -> int:
     """Requests per minute *user* may make (the administrators' budget is higher)."""
     settings = get_settings()
-    if user is not None and user.is_admin and not user.is_anonymous:
+    from specivo.services.api_key_scope import acts_as_admin
+
+    if user is not None and acts_as_admin(user) and not user.is_anonymous:
         return settings.ai_report_rate_limit_admin_per_minute
     return settings.ai_report_rate_limit_per_minute
 

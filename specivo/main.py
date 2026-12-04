@@ -496,7 +496,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             user = await _get_user(request, db_dep)
         except Exception:  # noqa: BLE001
             return False
-        return bool(user.is_admin)
+        from specivo.services.api_key_scope import is_global_admin
+
+        return is_global_admin(user)
 
     @application.get(_openapi_url, include_in_schema=False)
     async def openapi_schema(request: Request, db: AsyncSession = DB_SESSION):

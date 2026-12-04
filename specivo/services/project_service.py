@@ -35,7 +35,7 @@ from specivo.realtime.control import access_changed
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
 from specivo.services import agent_write_guard
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
-from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
+from specivo.services.api_key_scope import acts_as_admin, is_global_admin, project_in_scope, scope_clause
 from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
 from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
@@ -367,7 +367,7 @@ class ProjectService:
         """
         if not project_in_scope(project.id):
             raise NotFoundError(f"Project '{project.key}' not found")
-        if user.is_admin:
+        if acts_as_admin(user):
             return
         if user.is_anonymous:
             if await anonymous_role(session, project) is None:
@@ -482,7 +482,7 @@ class ProjectService:
 
     async def _accessible_projects_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
         """``accessible_projects_clause`` before the API key project limit is applied."""
-        if user.is_admin:
+        if acts_as_admin(user):
             return None
         if user.is_anonymous:
             from specivo.services.anonymous_access_service import is_anonymous_access_enabled

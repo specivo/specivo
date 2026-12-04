@@ -12,6 +12,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.version import RoadmapEntry, VersionCreate, VersionOut, VersionSort, VersionUpdate
 from specivo.services import agent_write_guard
+from specivo.services.api_key_scope import admin_reaches
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.version_service import VersionService
@@ -45,7 +46,7 @@ async def _require_manage_versions(
     db: AsyncSession,
 ) -> None:
     """Raise 403 if user lacks manage_versions on *project*, or its person does (an agent)."""
-    if not user.is_admin and not await check_permission(user, project.id, Permission.MANAGE_VERSIONS, db):
+    if not await check_permission(user, project.id, Permission.MANAGE_VERSIONS, db):
         raise PermissionDeniedError("You do not have permission to manage versions")
     await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_VERSIONS, project.id)
 
@@ -131,7 +132,7 @@ async def search_versions(
     Requires ``view_issues`` on the project.
     """
     project = await _get_project(project_key, current_user, db)
-    if not current_user.is_admin:
+    if not admin_reaches(current_user, project.id):
         allowed = await check_permission(current_user, project.id, Permission.VIEW_ISSUES, db)
         if not allowed:
             raise PermissionDeniedError("You do not have permission to view issues")

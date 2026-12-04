@@ -103,7 +103,7 @@ from specivo.models.role import (
 )
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
-from specivo.services.api_key_scope import admin_reaches, is_limited_key, project_in_scope
+from specivo.services.api_key_scope import acts_as_admin, admin_reaches, is_limited_key, project_in_scope
 
 logger = logging.getLogger(__name__)
 
@@ -435,7 +435,7 @@ async def time_entries_visibility(session: AsyncSession, user: User, project: Pr
     """
     if not project_in_scope(project.id):
         return None
-    if user.is_admin:
+    if acts_as_admin(user):
         return TIME_ENTRIES_VISIBILITY_ALL
     if user.is_anonymous:
         return None
@@ -454,7 +454,7 @@ async def ai_usage_visibility(session: AsyncSession, user: User, project: Projec
     """
     if not project_in_scope(project.id):
         return None
-    if user.is_admin:
+    if acts_as_admin(user):
         return AI_USAGE_VISIBILITY_ALL
     if user.is_anonymous:
         return None
@@ -553,7 +553,7 @@ async def sees_all_users(session: AsyncSession, user: User) -> bool:
     """
     if is_limited_key():
         return False
-    if user.is_admin:
+    if acts_as_admin(user):
         return True
     if user.is_anonymous:
         return False
@@ -705,7 +705,7 @@ async def _projects_granting(
     if user.is_anonymous and permission not in ANONYMOUS_PERMISSION_CEILING:
         return set()
     reachable = [p for p in projects if project_in_scope(p.id)]
-    if user.is_admin:
+    if acts_as_admin(user):
         return {p.id for p in reachable if admin_reaches(user, p.id)}
     if not reachable:
         return set()

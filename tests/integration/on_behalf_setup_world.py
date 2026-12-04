@@ -7,8 +7,10 @@ agent may make the writes by its own rights, and only its person decides:
 ``priya`` cannot reach ``home``, ``dana`` reads only; ``alex`` may.
 
 Two more service accounts are administrators with no role anywhere:
-``admin_for_dana`` (works for ``dana``) and ``admin_for_alex`` (for ``alex``).
-Being an administrator does not lift the person's limits.
+``admin_for_dana`` (works for ``dana``) and ``admin_for_chief`` (for
+``chief``, an administrator person with no role). An administrator agent
+holds admin rights only while its person is an administrator: for ``dana``
+it holds none, so it cannot even reach the private ``home``.
 
 ``home`` holds a version ``v1``, a tag ``kept`` (on the issue ``seed`` and
 on the wiki page ``notes``), an issue metadata schema ``Fields``, an active
@@ -39,7 +41,7 @@ from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.sprint_service import SprintService
 from specivo.services.tag_service import TagService
 from specivo.services.version_service import VersionService
-from tests.factories.user import ServiceAccountFactory
+from tests.factories.user import AdminUserFactory, ServiceAccountFactory
 from tests.integration.on_behalf_writes_world import World, build_world, grant
 
 #: The setup permissions every agent (and ``alex``) holds in ``home``.
@@ -48,9 +50,9 @@ SETUP = ["manage_versions", "manage_sprints", "manage_project"]
 BARRED = ("for_priya", "for_dana")
 #: Agents that keep working: one for a member, one for nobody.
 ALLOWED = ("for_alex", "loner")
-#: Administrator agents: one for a person who may not, one for a person who may.
+#: Administrator agents: one for a reader (no admin rights then), one for an administrator.
 ADMIN_BARRED = "admin_for_dana"
-ADMIN_ALLOWED = "admin_for_alex"
+ADMIN_ALLOWED = "admin_for_chief"
 
 SCHEMA = {"type": "object", "properties": {"size": {"type": "string"}}}
 
@@ -95,7 +97,11 @@ async def build_setup_world(db: AsyncSession, prefix: str) -> Setup:
         db.add(MetadataPreset(slug=slug, name=slug, description="", icon="code", schema_definition=SCHEMA))
     await db.flush()
     await MetadataPresetService().enable(db, w.home.id, on, None)
-    for name, person in ((ADMIN_BARRED, "dana"), (ADMIN_ALLOWED, "alex")):
+    chief = AdminUserFactory.build(login=f"{prefix.lower()}_chief", status="active")
+    db.add(chief)
+    await db.flush()
+    w.users["chief"] = chief
+    for name, person in ((ADMIN_BARRED, "dana"), (ADMIN_ALLOWED, "chief")):
         await _admin_agent(db, w, prefix, name, person)
     await db.commit()
     return Setup(w, version.id, tag.id, schema.id, active.id, planned.id, on, off)

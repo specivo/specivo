@@ -31,7 +31,7 @@ from specivo.models.version import Version
 from specivo.schemas.issue import ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
 from specivo.services import agent_write_guard, domain_events
 from specivo.services.agent_work_session_service import AgentWorkSessionService
-from specivo.services.api_key_scope import project_in_scope, scope_clause
+from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
 from specivo.services.issue_assignees import assignable_or_none, check_assignee
 from specivo.services.issue_list_filters import NO_VALUE
@@ -508,7 +508,7 @@ class IssueService:
         """
         if not project_in_scope(project.id):
             return false()
-        if user.is_admin:
+        if acts_as_admin(user):
             return None
         visibility = await self._get_best_visibility(session, user, project)
         return self._visibility_clause(user, visibility)
@@ -546,7 +546,7 @@ class IssueService:
         issue references and agent sessions by it reads the memberships and
         the instance switch once.
         """
-        if user.is_admin:
+        if acts_as_admin(user):
             return None
         from specivo.services.permission_service import role_cache
 
@@ -620,7 +620,7 @@ class IssueService:
         """Return whether *user* may see *issue*. Callers raise ``NotFoundError`` when not."""
         if not project_in_scope(issue.project_id):
             return False
-        if user.is_admin:
+        if acts_as_admin(user):
             return True
 
         project = await session.get(Project, issue.project_id)
@@ -739,7 +739,7 @@ class IssueService:
             visibilities = member_visibilities.get(
                 (user_id, issue.project_id), non_member_visibilities.get(issue.project_id, set())
             )
-            if user.is_admin or self._visible_at(issue, user, self._best_visibility(visibilities)):
+            if acts_as_admin(user) or self._visible_at(issue, user, self._best_visibility(visibilities)):
                 visible.add((issue.id, user_id))
         return users, visible
 
@@ -1780,7 +1780,7 @@ class IssueService:
         key_limit = scope_clause(Issue.project_id)
         if key_limit is not None:
             stmt = stmt.where(key_limit)
-        if user.is_admin:
+        if acts_as_admin(user):
             return stmt
         if project_id is None:
             across_projects = await self.visible_issues_clause(session, user)

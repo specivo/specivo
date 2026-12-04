@@ -49,7 +49,7 @@ from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.services import acting_principal
-from specivo.services.api_key_scope import scope_clause
+from specivo.services.api_key_scope import acts_as_admin, scope_clause
 from specivo.services.permission_service import Permission, projects_granting, role_grants, user_memberships
 
 REF_SCHEME = "meeting"
@@ -147,7 +147,7 @@ async def visible_clause_for(session: AsyncSession, user: User, shape: ReadShape
 
 async def _reader_clause(session: AsyncSession, user: User, shape: ReadShape = MEETINGS) -> ColumnElement[bool]:
     """Rules 1 to 4 for *user* alone."""
-    if user.is_admin:
+    if acts_as_admin(user):
         enabled = select(EnabledModule.project_id).where(EnabledModule.name == MODULE_MEETINGS)
         clause: ColumnElement[bool] = shape.project_id.in_(enabled)
         limit = scope_clause(shape.project_id)

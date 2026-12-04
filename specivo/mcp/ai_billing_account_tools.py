@@ -25,6 +25,7 @@ from specivo.mcp.tools._common import _log_tool
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.user import User
 from specivo.schemas.ai_billing_account import share_text
+from specivo.services import acting_principal
 from specivo.services.ai_billing_account_service import (
     INSTANCE_OWNER,
     AiBillingAccountService,
@@ -73,6 +74,7 @@ async def _owner(session: AsyncSession, caller: User, owner: str | None) -> User
     if not text or text.lower() == caller.login.lower():
         return caller
     if not is_global_admin(caller):
+        await acting_principal.refuse_held_back_admin(session, caller)
         raise PermissionDeniedError(_("Only administrators manage other people's AI billing accounts."))
     user = await AiUsageService.user_by_login(session, text)
     if user is None:

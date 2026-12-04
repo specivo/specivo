@@ -48,6 +48,7 @@ from specivo.core.money import Money, format_decimal_plain
 from specivo.mcp.tools._common import _log_tool
 from specivo.models.ai_subscription import AiSubscription, AiSubscriptionMember, AiTool
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.ai_subscription_service import AiSubscriptionService, SubscriptionInput
 from specivo.services.ai_usage_service import AiUsageService
 from specivo.services.api_key_scope import is_global_admin, is_limited_key
@@ -186,6 +187,7 @@ async def _owner(session: AsyncSession, caller: User, login: str | None) -> User
     if login is None or not login.strip() or login.strip().lower() == caller.login.lower():
         return caller
     if not is_global_admin(caller):
+        await acting_principal.refuse_held_back_admin(session, caller)
         raise PermissionDeniedError(_("Only administrators manage other people's AI subscriptions."))
     owner = await AiUsageService.user_by_login(session, login)
     if owner is None:
@@ -370,7 +372,7 @@ async def _ai_subscriptions(  # noqa: PLR0913
     if op == "presets":
         return await _presets(session, caller)
     if company or op in MEMBER_OPS:
-        _require_company_admin(caller)
+        await _require_company_admin(session, caller)
     else:
         _require_person_key(caller)
     if op == "list":
@@ -390,7 +392,7 @@ async def _ai_subscriptions(  # noqa: PLR0913
             session, caller, op, sub, user_login=user_login, member_id=member_id, starts_on=starts_on, ends_on=ends_on
         )
     if sub.user_id is None:
-        _require_company_admin(caller)
+        await _require_company_admin(session, caller)
     owner = sub.user_id
     family = family_key(sub)
     if op == "delete":
@@ -553,13 +555,14 @@ async def _add(session: AsyncSession, caller: User, user_login: str | None, peri
 # ---------------------------------------------------------------------------
 
 
-def _require_company_admin(user: User) -> None:
+async def _require_company_admin(session: AsyncSession, user: User) -> None:
     """Company plans: an unlimited key of an administrator."""
     if is_limited_key():
         raise PermissionDeniedError(
             _("Company AI plans belong to the instance, not to a project: connect with an unlimited API key.")
         )
     if not is_global_admin(user):
+        await acting_principal.refuse_held_back_admin(session, user)
         raise PermissionDeniedError(_("Only administrators manage company AI plans."))
 
 

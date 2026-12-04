@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.mcp.tools._common import _get_project, _log_tool, _project_svc, _require_permission, _time_entry_svc
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.user import User
+from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -18,7 +19,7 @@ async def _whoami(session: AsyncSession, user: User) -> str:
         f"login: {user.login}",
         f"display_name: {user.display_name}",
         f"email: {user.email}",
-        f"is_admin: {user.is_admin}",
+        f"is_admin: {acts_as_admin(user)}",
         f"status: {user.status}",
     ]
     await _log_tool(session, user, AuditEvent.RESOURCE_ACCESS, "whoami")

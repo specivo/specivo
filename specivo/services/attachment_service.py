@@ -24,6 +24,7 @@ from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -725,7 +726,7 @@ class AttachmentService:
             return {}
 
         journal_ids = select(Journal.id).where(Journal.issue_id == issue_id)
-        if not reader.is_admin:
+        if not acts_as_admin(reader):
             journal_ids = journal_ids.where(Journal.is_private.is_(False))
 
         rows = await session.execute(
@@ -790,7 +791,7 @@ class AttachmentService:
             row = (
                 await session.execute(select(Journal.issue_id, Journal.is_private).where(Journal.id == container_id))
             ).one_or_none()
-            if row is None or row.issue_id is None or (row.is_private and not user.is_admin):
+            if row is None or row.issue_id is None or (row.is_private and not acts_as_admin(user)):
                 return False
             issue_id = row.issue_id
         elif container_type == "Issue":
@@ -1067,7 +1068,7 @@ class AttachmentService:
         """
         if reader.is_anonymous:
             return {}
-        ids = [j.id for j in journals if reader.is_admin or not j.is_private]
+        ids = [j.id for j in journals if acts_as_admin(reader) or not j.is_private]
         if not ids:
             return {}
         rows = await session.execute(

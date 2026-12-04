@@ -18,6 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.ai_spend import specivo_ai_subscriptions
 from specivo.mcp.register.metadata import (
     specivo_create_metadata_schema,
     specivo_delete_metadata_schema,
@@ -244,12 +245,31 @@ async def test_reading_wiki_page_tags_is_not_a_write(setup: Setup) -> None:
 
 
 async def test_an_administrator_agent_is_held_to_its_person(db_session: AsyncSession, setup: Setup) -> None:
-    """Being an administrator lifts the agent's own limits, never its person's: ``dana`` only reads."""
+    """An administrator agent for ``dana`` (not an administrator) holds no admin rights; one for ``chief`` does."""
     s, key = setup, setup.w.home.key
     before = await counts(db_session, s)
-    await _refused(db_session, s, ADMIN_BARRED, specivo_create_version, project_key=key, name="v2")
-    await _refused(db_session, s, ADMIN_BARRED, specivo_create_sprint, project_key=key, name="Later")
-    await _refused(db_session, s, ADMIN_BARRED, specivo_create_tag, project_key=key, name="fresh")
+    # A failed tool call rolls the shared session back: each refusal reloads the world, as ``_refused`` does.
+    for tool, extra in (
+        (specivo_create_version, {"name": "v2"}),
+        (specivo_create_sprint, {"name": "Later"}),
+        (specivo_create_tag, {"name": "fresh"}),
+    ):
+        with pytest.raises(ToolError) as exc:
+            await _call(s, ADMIN_BARRED, tool, project_key=key, **extra)
+        assert "not found" in str(exc.value).lower(), str(exc.value)  # no membership, no admin rights
+        for row in (s.w.tracker, s.w.status, s.w.priority, *s.w.projects.values(), *s.w.users.values()):
+            await db_session.refresh(row)
     assert await counts(db_session, s) == before
     await _call(s, ADMIN_ALLOWED, specivo_create_version, project_key=key, name="v2")
     assert (await counts(db_session, s))["versions"] == before["versions"] + 1
+
+
+async def test_an_administrator_agent_for_a_non_admin_is_refused_admin_tools(
+    db_session: AsyncSession, setup: Setup
+) -> None:
+    """Company AI plans are administrators' business: an admin agent for ``dana`` is refused, audited."""
+    s = setup
+    await _refused(db_session, s, ADMIN_BARRED, specivo_ai_subscriptions, op="list", company=True)
+    rows = await refusals(db_session, s.w.user(ADMIN_BARRED))
+    assert rows and {r.permission for r in rows} == {"admin"}
+    await _call(s, ADMIN_ALLOWED, specivo_ai_subscriptions, op="list", company=True)

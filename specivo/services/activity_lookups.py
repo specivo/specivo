@@ -57,7 +57,7 @@ from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.models.version import Version
-from specivo.services.api_key_scope import is_global_admin
+from specivo.services.api_key_scope import acts_as_admin, is_global_admin
 from specivo.services.metadata_fields import field_labels, field_refs, humanise, issue_schemas
 from specivo.services.metadata_fields import referenced_ids as metadata_ids
 from specivo.services.permission_service import visible_users_clause
@@ -472,7 +472,7 @@ async def _attachments(db: AsyncSession, user: User, journals: Iterable[Journal]
     if clause is not None:
         issue_ids = issue_ids.where(clause)
     journal_ids = select(Journal.id).where(Journal.issue_id.in_(issue_ids))
-    if not user.is_admin:
+    if not acts_as_admin(user):
         journal_ids = journal_ids.where(Journal.is_private.is_(False))
     stmt = select(Attachment.id, Attachment.filename).where(
         Attachment.id.in_(ids),

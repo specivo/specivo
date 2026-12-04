@@ -73,6 +73,7 @@ from specivo.models.repository import (
     RepositoryIntegration,
 )
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.anonymous_user_service import real_users_clause
 
 if TYPE_CHECKING:
@@ -384,7 +385,7 @@ async def _scope_projects(session: AsyncSession, integration: RepositoryIntegrat
     # may manage it, so a subproject created later, or one they never managed,
     # never receives journals from a repository they chose.
     creator = await session.get(User, integration.created_by_id) if integration.created_by_id else None
-    if creator is not None and creator.is_admin:
+    if creator is not None and await acting_principal.account_holds_admin(session, creator):
         return scope
     from specivo.services.permission_service import Permission, check_permission
 

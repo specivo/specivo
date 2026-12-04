@@ -28,6 +28,7 @@ from tests.integration.on_behalf_setup_world import (
     ALLOWED,
     BARRED,
     SCHEMA,
+    SETUP,
     Setup,
     build_setup_world,
     counts,
@@ -309,20 +310,29 @@ async def test_a_new_parent_project_needs_the_person_to_manage_it(
 async def test_an_administrator_agent_is_held_to_its_person(
     client: AsyncClient, db_session: AsyncSession, setup: Setup
 ) -> None:
-    """Being an administrator lifts the agent's own limits, never its person's: ``dana`` only reads."""
+    """An administrator agent for ``dana`` (not an administrator) holds no admin rights; one for ``chief`` does."""
     s, w, home = setup, setup.w, setup.w.home.key
     before = await counts(db_session, s)
     who = ADMIN_BARRED
-    refused(await send(client, w, who, "POST", f"/projects/{home}/versions/", json={"name": "v2"}))
-    refused(await send(client, w, who, "POST", f"/projects/{home}/sprints/", json={"name": "Later"}))
-    refused(await send(client, w, who, "POST", f"/projects/{home}/tags/", json={"name": "fresh"}))
-    schema = {"name": "More", "schema_definition": SCHEMA}
-    refused(await send(client, w, who, "POST", f"/admin/projects/{home}/metadata-schemas/", json=schema))
-    refused(await send(client, w, who, "PATCH", f"/projects/{home}/", json={"name": "Renamed"}))
-    refused(await send(client, w, who, "PATCH", f"/projects/{home}/modules/", json={"modules": {"wiki": False}}))
+    for method, url, body in (
+        ("POST", f"/projects/{home}/versions/", {"name": "v2"}),
+        ("POST", f"/projects/{home}/sprints/", {"name": "Later"}),
+        ("POST", f"/projects/{home}/tags/", {"name": "fresh"}),
+        ("PATCH", f"/projects/{home}/", {"name": "Renamed"}),
+        ("PATCH", f"/projects/{home}/modules/", {"modules": {"wiki": False}}),
+        ("POST", f"/admin/projects/{home}/metadata-schemas/", {"name": "More", "schema_definition": SCHEMA}),
+    ):
+        resp = await send(client, w, who, method, url, json=body)
+        assert resp.status_code == 404, (url, resp.text)  # no membership, no admin rights: home is private
     assert await counts(db_session, s) == before
     assert await _modules(db_session, w.home.id) == ["issue_tracking", "wiki"]
-    assert await refusals(db_session, w.user(who))
+    # With roles of its own it reaches home, and its person still decides: refused, audited.
+    await grant(db_session, w, who, "home", ["view_issues", *SETUP])
+    refused(await send(client, w, who, "POST", f"/projects/{home}/versions/", json={"name": "v2"}))
+    refused(await send(client, w, who, "PATCH", f"/projects/{home}/", json={"name": "Renamed"}))
+    assert await counts(db_session, s) == before
+    rows = await refusals(db_session, w.user(who))
+    assert {r.permission for r in rows} == {"manage_versions", "manage_project"}
     resp = await send(client, w, ADMIN_ALLOWED, "POST", f"/projects/{home}/versions/", json={"name": "v2"})
     assert resp.status_code == 201, resp.text
     resp = await send(client, w, ADMIN_ALLOWED, "PATCH", f"/projects/{home}/", json={"name": "Renamed"})

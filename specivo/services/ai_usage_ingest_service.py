@@ -120,7 +120,7 @@ from specivo.models.project import Project
 from specivo.models.repository import IssueCommitLink, RepositoryCommit, RepositoryIntegration
 from specivo.models.user import User
 from specivo.services.ai_usage_service import ON_BEHALF_REFUSED, AiUsageInput, AiUsageService
-from specivo.services.api_key_scope import is_global_admin
+from specivo.services.api_key_scope import acts_as_admin, is_global_admin
 from specivo.services.unattended_attribution import METHOD as CREATED_METHOD
 from specivo.services.unattended_attribution import unattended_created_issue
 
@@ -461,7 +461,7 @@ class AiUsageIngestService:
         )
         # A reporter logging for someone else learns nothing about that person's own accounts:
         # neither the name of the one used nor whether a slug it sent exists among them.
-        sees_personal = actor.id == target.id or actor.is_admin
+        sees_personal = actor.id == target.id or acts_as_admin(actor)
         if account is not None and (account.owner_user_id is None or sees_personal):
             result.billing_account = account.slug
         else:

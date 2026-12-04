@@ -211,7 +211,7 @@ class WorkflowService:
         Admin users bypass. If no workflow rules exist at all (empty table),
         allow any transition (backward compat).
         """
-        if user.is_admin:
+        if admin_reaches(user, issue.project_id):
             return
 
         if not await self._has_any_transitions(session):

@@ -20,9 +20,10 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.api.v1.admin import require_global_admin
 from specivo.core.config import _ALLOWED_FTS_LANGUAGES
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import AppError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.locks import (
     FINISHED_TASK_STATES,
     LockUnavailableError,
@@ -34,7 +35,6 @@ from specivo.core.redis import get_redis
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.api_key_scope import is_global_admin
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
 from specivo.services.settings_service import SettingsService
@@ -69,11 +69,6 @@ class ProjectLanguageIn(BaseModel):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _require_admin(user: User) -> None:
-    if not is_global_admin(user):
-        raise PermissionDeniedError("Administrator access required")
 
 
 async def _require_project_manage(project_key: str, user: User, db: AsyncSession) -> Project:
@@ -236,7 +231,7 @@ async def get_instance_fts(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
-    _require_admin(current_user)
+    await require_global_admin(db, current_user, "Administrator access required")
     language = await _settings.get(db, _INSTANCE_DEFAULT_KEY, "english")
     return {
         "language": language,
@@ -251,7 +246,7 @@ async def set_instance_fts(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
-    _require_admin(current_user)
+    await require_global_admin(db, current_user, "Administrator access required")
     lang = _validate_language(data.language)
     await _settings.set_many(db, {_INSTANCE_DEFAULT_KEY: lang, reindex_needed_key(None): "1"})
     await db.commit()
@@ -263,7 +258,7 @@ async def reindex_instance(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
-    _require_admin(current_user)
+    await require_global_admin(db, current_user, "Administrator access required")
     return await _dispatch_reindex(db, None)
 
 
@@ -272,7 +267,7 @@ async def reindex_instance_status(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
-    _require_admin(current_user)
+    await require_global_admin(db, current_user, "Administrator access required")
     return await _status_payload(db, None)
 
 
