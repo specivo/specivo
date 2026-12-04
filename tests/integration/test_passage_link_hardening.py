@@ -33,7 +33,14 @@ from specivo.testing.sql_recorder import recorded_statements
 from tests.integration import mcp_meeting_world
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
-from tests.integration.passage_link_helpers import code, import_transcript, issue_quotes_path, link, links
+from tests.integration.passage_link_helpers import (
+    code,
+    import_transcript,
+    issue_quotes_path,
+    link,
+    links,
+    rule_link_without_detail,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -524,3 +531,58 @@ async def test_the_replace_check_runs_one_statement_whatever_the_links_point_at(
         shapes.append(statements)
     assert answers == [False, False, True]
     assert len(shapes[0]) == 1 and shapes[1] == shapes[0] and shapes[2] == shapes[0]
+
+
+# ---------------------------------------------------------------------------
+# 7. A rule link without origin_detail is held: never neither held nor not held
+# ---------------------------------------------------------------------------
+
+
+async def test_a_rule_link_without_detail_blocks_the_delete(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """Not the issue-key rule's (it always names itself), so the text does not make it again: it is held."""
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    await rule_link_without_detail(db_session, conversation_id, 2, world.issues["Open"].id)
+    before = await _state(db_session, conversation_id)
+
+    resp = await call(client, world, "manager", "DELETE", f"{world.base}{number}/passages/2/")
+    assert resp.status_code == 409 and code(resp) == "passage_has_links", resp.text
+    assert await _state(db_session, conversation_id) == before
+
+
+async def test_a_rule_link_without_detail_refuses_a_plain_replace(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    await rule_link_without_detail(db_session, conversation_id, 2, world.issues["Open"].id)
+    before = await _state(db_session, conversation_id)
+
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="manager")
+    assert resp.status_code == 409 and code(resp) == "transcript_has_links", resp.text
+    assert await _state(db_session, conversation_id) == before
+
+
+async def test_the_held_live_and_dead_clauses_are_true_or_false_for_every_link(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """Never NULL: a rule link without detail, and a link to a page in the trash (its issue column is empty)."""
+    from specivo.services.passage_link_guards import _live_held, dead_held
+    from specivo.services.passage_link_hooks import held_clause
+
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    rule = await rule_link_without_detail(db_session, conversation_id, 2, world.issues["Open"].id)
+    trashed = await _trashed_page(db_session, world, client, number, 3)
+
+    async def clauses() -> dict[int, tuple[bool | None, ...]]:
+        stmt = select(PassageLink.id, held_clause(), _live_held(), dead_held()).where(
+            PassageLink.conversation_id == conversation_id
+        )
+        return {row[0]: tuple(row[1:]) for row in (await db_session.execute(stmt)).all()}
+
+    assert await clauses() == {rule: (True, True, False), trashed: (True, False, True)}
+    await _module_off(db_session, world, "issue_tracking")
+    assert await clauses() == {rule: (True, False, True), trashed: (True, False, True)}
