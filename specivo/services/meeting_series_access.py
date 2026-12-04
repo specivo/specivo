@@ -1,0 +1,162 @@
+"""Who may open a meeting series, and the access checks of its writes.
+
+A series is read by the meetings rule (``meeting_visibility``, rules 1 to 5)
+over its own columns: the ``meetings`` module on, ``view_meetings`` in the
+project, within an API key's project limit; a series with ``visibility``
+``participants`` only for its user participants and its author
+(administrators always); an agent acting for a person only when that
+person may open it too. Anyone else gets 404 for the series, its
+occurrences and its agenda, and lists leave it out.
+
+Writes need ``manage_meetings`` (deleting a series: ``delete_meetings``),
+403 without it once the series is visible. An agent acting for a person is
+bound by that person (:func:`guard`: ``acting_principal.require`` for the
+project and the issues the write names, then the person must open the series
+before and after the write); a series the person may not open is 404 for
+the agent, and a write it tried is audited (``on_behalf_of_refused``,
+:func:`get_for_reader` with ``audit_as``), as for meetings.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+from sqlalchemy import exists, select
+from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.elements import ColumnElement
+
+from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
+from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
+from specivo.services import acting_principal
+from specivo.services.meeting_visibility import ReadShape, own_rights_clause, visible_clause_for
+from specivo.services.permission_service import Permission, check_permission
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.project import Project
+    from specivo.models.user import User
+
+
+def _participant_clause(user_id: int) -> ColumnElement[bool]:
+    # An alias, so the clause stays correlated to ``meeting_series`` inside queries over participants.
+    mine = aliased(MeetingSeriesParticipant)
+    return exists(select(mine.id).where(mine.series_id == MeetingSeries.id, mine.user_id == user_id))
+
+
+SERIES = ReadShape(MeetingSeries.project_id, MeetingSeries.visibility, MeetingSeries.author_id, _participant_clause)
+
+
+def series_not_found() -> NotFoundError:
+    """The one 404 of a series the reader may not open (or that does not exist)."""
+    return NotFoundError(_("Meeting series not found"))
+
+
+async def visible_series_clause(session: AsyncSession, user: User) -> ColumnElement[bool]:
+    """A predicate over ``meeting_series`` selecting every series *user* may open; see the module docstring."""
+    return await visible_clause_for(session, user, SERIES)
+
+
+async def is_visible(session: AsyncSession, series: MeetingSeries, user: User) -> bool:
+    """Whether *user* (and, for an agent acting for a person, that person) may open *series*."""
+    clause = await visible_series_clause(session, user)
+    return await session.scalar(select(MeetingSeries.id).where(MeetingSeries.id == series.id, clause)) is not None
+
+
+async def get_for_reader(
+    session: AsyncSession,
+    project: Project,
+    series_id: int,
+    reader: User,
+    *,
+    audit_as: Permission | None = None,
+) -> MeetingSeries:
+    """Series *series_id* of *project* if *reader* may open it; else 404, the same for a missing one.
+
+    *audit_as* is the permission of a write: a 404 that only the person an
+    agent acts for caused is then audited (:func:`audit_hidden_write`); the
+    answer stays 404.
+    """
+    clause = await visible_series_clause(session, reader)
+    series = await session.scalar(
+        select(MeetingSeries).where(MeetingSeries.id == series_id, MeetingSeries.project_id == project.id, clause)
+    )
+    if series is None:
+        if audit_as is not None:
+            await audit_hidden_write(session, reader, audit_as, project.id, series_id)
+        raise series_not_found()
+    return series
+
+
+async def lock_series(session: AsyncSession, series: MeetingSeries) -> None:
+    """Take the series' row lock (writes and materialising queue on it); a series deleted meanwhile is 404.
+
+    ``FOR NO KEY UPDATE``: it does not block the foreign key checks of rows
+    that point at the series (a speaker mapping remembering a label while
+    holding its meeting's lock), so no lock cycle forms with them. A delete
+    takes the full lock itself.
+    """
+    try:
+        await session.refresh(series, with_for_update={"key_share": True})
+    except InvalidRequestError as exc:
+        raise series_not_found() from exc
+
+
+async def guard(
+    session: AsyncSession,
+    actor: User,
+    permission: Permission,
+    project_id: int,
+    *,
+    series: MeetingSeries | None = None,
+    items: Iterable[acting_principal.Item] = (),
+) -> None:
+    """The "on behalf of" guard of a series write; a no-op unless *actor* is an agent acting for someone else."""
+    await acting_principal.require(session, actor, permission, project_id, list(items))
+    if series is not None:
+        await person_sees(session, actor, permission, series)
+
+
+async def person_sees(session: AsyncSession, actor: User, permission: Permission, series: MeetingSeries) -> None:
+    """Refuse (403 ``on_behalf_of_not_permitted``, audited) unless the person an agent acts for opens *series*."""
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
+    from specivo.models.user import User as UserModel
+
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    if person is not None and await is_visible(session, series, person):
+        return
+    await acting_principal.audit_refusal(
+        session, actor, principal, permission, series.project_id, acting_principal.CODE_NOT_PERMITTED
+    )
+    raise acting_principal.OnBehalfOfError(
+        acting_principal.CODE_NOT_PERMITTED, _("The person this agent works for may not make this change.")
+    )
+
+
+async def audit_hidden_write(
+    session: AsyncSession, actor: User, permission: Permission, project_id: int, series_id: int
+) -> None:
+    """Audit a write an agent tried on a series hidden from it only by the person it acts for.
+
+    The same row and the same rules as ``meeting_access.audit_hidden_write``:
+    both checks run for every agent acting for a person, and nothing is
+    written when the agent could not make the write by its own rights.
+    """
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
+    clause = await own_rights_clause(session, actor, SERIES)
+    found = await session.scalar(
+        select(MeetingSeries.id).where(MeetingSeries.id == series_id, MeetingSeries.project_id == project_id, clause)
+    )
+    permitted = await check_permission(actor, project_id, permission, session)
+    if found is None or not permitted:
+        return
+    await acting_principal.audit_refusal(
+        session, actor, principal, permission, project_id, acting_principal.CODE_NOT_PERMITTED
+    )

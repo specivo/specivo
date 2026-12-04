@@ -37,6 +37,9 @@ Automatic matching (:meth:`SpeakerService.auto_match`)
     through the ``People`` port (:mod:`specivo.conversations.ports`).
 
 Mapping by hand (:meth:`SpeakerService.map`)
+    Every mapping saved by hand is passed on to the listeners registered with
+    :func:`register_mapping_listener` (the meeting series remembers it there).
+
     Needs ``manage_meetings`` (the router checks the module, the meeting's
     visibility, 404, and the permission, 403). An agent acting for a person is
     bound by that person (``meeting_access.guard``: 403
@@ -113,6 +116,10 @@ _DIARISATION = re.compile(r"^(?:(?:speaker|spk)[\s_-]*\d+|unknown(?:[\s_-]*speak
 #: The series memory: the person each of *speakers* (unmapped, not diarisation labels) was in the series.
 SeriesMemory = Callable[[AsyncSession, Conversation, Sequence[Speaker]], Awaitable[dict[int, PersonKey]]]
 _series_memory: list[SeriesMemory] = []
+#: Told of every hand mapping saved (the speaker, its label and its person, or None for "nobody"):
+#: the meeting series writes its memory here.
+MappingListener = Callable[[AsyncSession, Conversation, str, PersonKey | None, "User"], Awaitable[None]]
+_mapping_listeners: list[MappingListener] = []
 
 
 def is_diarisation_label(label: str) -> bool:
@@ -130,6 +137,18 @@ def unregister_series_memory(hook: SeriesMemory) -> None:
     """Remove a hook added with :func:`register_series_memory` (tests)."""
     if hook in _series_memory:
         _series_memory.remove(hook)
+
+
+def register_mapping_listener(listener: MappingListener) -> None:
+    """Call *listener* after every hand mapping (``SpeakerService.map``), in its transaction."""
+    if listener not in _mapping_listeners:
+        _mapping_listeners.append(listener)
+
+
+def unregister_mapping_listener(listener: MappingListener) -> None:
+    """Remove a listener added with :func:`register_mapping_listener` (tests)."""
+    if listener in _mapping_listeners:
+        _mapping_listeners.remove(listener)
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,6 +397,8 @@ class SpeakerService:
             await self._change(session, scope, speaker, target, how, actor)
         if data.add_participant and target.key is not None:
             await policy.add_to_roster(session, owner, target.key, actor)
+        for listener in _mapping_listeners:
+            await listener(session, conversation, speaker.label_normalized, target.key, actor)
         return speaker
 
     async def _change(

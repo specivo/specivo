@@ -78,10 +78,13 @@ from specivo.schemas.meeting import (
     MeetingUpdate,
     ParticipantsReplace,
 )
+from specivo.schemas.meeting_series import AgendaOut
 from specivo.services import transcript_access
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
+from specivo.services.meeting_series_agenda import MeetingAgendaService
+from specivo.services.meeting_series_service import MeetingSeriesService
 from specivo.services.meeting_service import MeetingFilters, MeetingService
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
@@ -90,6 +93,8 @@ router = APIRouter(tags=["meetings"])
 _projects = ProjectService()
 _meetings = MeetingService()
 _links = MeetingLinkService()
+_series = MeetingSeriesService()
+_agenda = MeetingAgendaService()
 _transcripts = conversations.TranscriptService()
 _speakers = conversations.SpeakerService()
 _review = conversations.TranscriptReviewService()
@@ -139,6 +144,7 @@ def _list_filters(
     date_to: str | None = Query(None, alias="to", max_length=40, description="A day (inclusive) or an instant"),
     meeting_status: MeetingStatus | None = Query(None, alias="status"),
     participant: int | None = Query(None, gt=0, description="A user id: meetings they take part in"),
+    series_id: int | None = Query(None, gt=0, description="A meeting series: its meetings"),
     order: str = Query("desc", pattern="^(asc|desc)$"),
 ) -> MeetingFilters:
     """The list filters; a day counts in the caller's time zone, ``to`` as a day includes that day."""
@@ -147,6 +153,7 @@ def _list_filters(
         date_to=_when(date_to, "to"),
         status=meeting_status,
         participant_id=participant,
+        series_id=series_id,
         ascending=order == "asc",
     )
 
@@ -199,6 +206,20 @@ async def get_meeting(
 ) -> MeetingOut:
     project, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
     return await _one_out(db, project, meeting, current_user)
+
+
+@router.get(f"{_BASE}/{{number}}/agenda/", response_model=AgendaOut)
+async def get_agenda(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> AgendaOut:
+    """The meeting's agenda: its own text and, for a meeting of a series you may open, the series' parts."""
+    project, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
+    target = await _series.agenda_for_meeting(db, meeting, current_user)
+    return await _agenda.build(db, project, target, current_user)
 
 
 @router.patch(f"{_BASE}/{{number}}/", response_model=MeetingOut)

@@ -13,7 +13,10 @@ whose behalf). The callers check permissions (``meeting_access``).
 Who sees whom: a person in no meeting, or in at least one meeting the
 reader may open (:func:`visible_clause`; lists, search, reads, and the ids a
 participant list may name). A person is "in" a meeting as its participant or
-as the person a speaker of its transcript is mapped to. Changing or deleting
+as the person a speaker of its transcript is mapped to; a meeting series
+counts like a meeting for its default participants, under the series' own
+visibility; a person only its speaker memory names is in use (kept, not
+editable by someone who may not open the series) but shown by no series. Changing or deleting
 a person also needs every meeting they are in to be one the actor may open
 (:func:`editable_clause`); anything else is 404, like the meetings themselves.
 
@@ -28,7 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -36,8 +39,10 @@ from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
+from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant, MeetingSeriesSpeaker
 from specivo.models.user import User
 from specivo.schemas.meeting import ExternalParticipantCreate, ExternalParticipantUpdate
+from specivo.services.meeting_series_access import visible_series_clause
 from specivo.services.meeting_visibility import visible_meetings_clause
 from specivo.services.provenance import stamp
 
@@ -93,18 +98,56 @@ def _uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
     )
 
 
-async def visible_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """The people *reader* may see: in no meeting, or in at least one meeting they may open.
+def _series_participant(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether the person is a default participant of a meeting series matching *conditions*."""
+    return exists(
+        select(MeetingSeriesParticipant.id)
+        .join(MeetingSeries, MeetingSeries.id == MeetingSeriesParticipant.series_id)
+        .where(MeetingSeriesParticipant.external_participant_id == ExternalParticipant.id, *conditions)
+    )
 
-    Someone listed only in meetings the reader may not open would tell them
-    who attends those meetings, so they are left out like the meetings.
+
+def _series_memory(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether the speaker memory of a meeting series matching *conditions* names the person."""
+    return exists(
+        select(MeetingSeriesSpeaker.id)
+        .join(MeetingSeries, MeetingSeries.id == MeetingSeriesSpeaker.series_id)
+        .where(MeetingSeriesSpeaker.external_participant_id == ExternalParticipant.id, *conditions)
+    )
+
+
+def _series_uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether a meeting series matching *conditions* names the person: a participant, or its speaker memory."""
+    return or_(_series_participant(*conditions), _series_memory(*conditions))
+
+
+def _in_use() -> ColumnElement[bool]:
+    """Whether any meeting or meeting series names the person."""
+    return or_(_uses(), _series_uses())
+
+
+async def visible_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
+    """The people *reader* may see: in no meeting or series, or in a meeting or as a series participant they may open.
+
+    Someone listed only in meetings (or series) the reader may not open would
+    tell them who attends those, so they are left out like the meetings. A
+    series' speaker memory hides a person but never shows one: the label was
+    mapped in a meeting that may be more restricted than the series, and the
+    meeting's own rule decides who sees that mapping.
     """
-    return or_(~_uses(), _uses(await visible_meetings_clause(session, reader)))
+    return or_(
+        ~_in_use(),
+        _uses(await visible_meetings_clause(session, reader)),
+        _series_participant(await visible_series_clause(session, reader)),
+    )
 
 
 async def editable_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """The people *reader* may change: in no meeting they may not open (so in no meeting, or only in theirs)."""
-    return ~_uses(~await visible_meetings_clause(session, reader))
+    """The people *reader* may change: in no meeting or series (participant or memory) they may not open."""
+    return and_(
+        ~_uses(~await visible_meetings_clause(session, reader)),
+        ~_series_uses(~await visible_series_clause(session, reader)),
+    )
 
 
 class ExternalParticipantService:
@@ -259,7 +302,7 @@ class ExternalParticipantService:
         actor may not open; the refusal names no meeting.
         """
         # In a meeting as its participant or as the person a speaker of its transcript is mapped to.
-        used = await session.scalar(select(_uses()).where(ExternalParticipant.id == row.id))
+        used = await session.scalar(select(_in_use()).where(ExternalParticipant.id == row.id))
         if used:
             raise AppError(
                 code="external_participant_in_use",
@@ -276,8 +319,10 @@ class ExternalParticipantService:
         participants (``MeetingService``), after that change is flushed: a
         person who appeared only in restricted meetings would otherwise be
         "in no meeting" and so shown to every meetings reader of the project.
-        A person another meeting still names (participant or mapped speaker)
-        stays. Also called when a transcript replace drops mapped speakers.
+        A person another meeting still names (participant or mapped speaker),
+        or a meeting series (participant or speaker memory), stays. Also called
+        when a transcript replace drops mapped speakers, and when a restricted
+        series drops or forgets people or is deleted.
         The project's guest lock (:func:`lock_guest_changes`) comes first,
         then the rows are locked, so two such changes at once cannot
         both see the other's meeting and both keep the person, and a request
@@ -298,7 +343,7 @@ class ExternalParticipantService:
         orphans = list(
             (
                 await session.execute(
-                    select(ExternalParticipant.id).where(ExternalParticipant.id.in_(candidates), ~_uses())
+                    select(ExternalParticipant.id).where(ExternalParticipant.id.in_(candidates), ~_in_use())
                 )
             ).scalars()
         )

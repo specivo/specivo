@@ -3,9 +3,10 @@
 A meeting has a number within its project (``meeting:ACME/12``), a start and
 an optional end with the time zone it was planned in, a visibility, and the
 people who take part. Transcripts, speakers, media, series and proposals build
-on this table in later revisions; the columns they need that belong to the
-meeting itself (``series_id``, ``occurrence_at``, the media columns,
-``transcript_status``, ``verified_*``) exist already and stay empty here.
+on this table; the columns they need that belong to the meeting itself
+(``series_id`` and ``occurrence_at`` for an occurrence of a meeting series,
+``specivo.models.meeting_series``; the media columns, ``transcript_status``,
+``verified_*``) live here.
 The transcript itself is in ``specivo.conversations.models.passage``; the meeting keeps
 ``passage_sequence`` (the last passage number handed out) and
 ``transcript_warning_counts`` (the parser's warnings by code).
@@ -150,8 +151,8 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
     number: Mapped[int] = mapped_column(Integer, nullable=False)
-    # A plain column until meeting series exist; the series revision adds its foreign key.
-    series_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The series the meeting is an occurrence of (``models.meeting_series``); kept when the series is deleted.
+    series_id: Mapped[int | None] = mapped_column(ForeignKey("meeting_series.id", ondelete="SET NULL"), nullable=True)
     occurrence_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     title: Mapped[str] = mapped_column(String(TITLE_MAX), nullable=False)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

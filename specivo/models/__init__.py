@@ -34,6 +34,12 @@ from specivo.models.kill_switch import KillEvent, KillTriggerConfig
 from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
+from specivo.models.meeting_series import (
+    MeetingSeries,
+    MeetingSeriesParticipant,
+    MeetingSeriesSpeaker,
+    MeetingSeriesTopic,
+)
 from specivo.models.member import Member, MemberRole
 from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
@@ -159,6 +165,10 @@ __all__ = [
     "Meeting",
     "MeetingLink",
     "MeetingParticipant",
+    "MeetingSeries",
+    "MeetingSeriesParticipant",
+    "MeetingSeriesSpeaker",
+    "MeetingSeriesTopic",
     "PassageLink",
     "Member",
     "MemberRole",
