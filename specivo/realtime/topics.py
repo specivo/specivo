@@ -22,8 +22,9 @@ applied to an event's :class:`~specivo.realtime.events.Audience`:
 * the audience's project must be the grant's project;
 * admin: always;
 * ``all`` (which covers the role setting ``default``): the issue is not
-  private, or the user is its author or assignee;
-* ``own``: only the issue's author or assignee;
+  private, or the user is its author or assignee or the person an agent
+  created it for (the audience's ``user_ids``);
+* ``own``: only those people;
 * a private note additionally needs ``private_notes`` or authorship of the note.
 
 The rule is evaluated for the state after the change and, when there is one,

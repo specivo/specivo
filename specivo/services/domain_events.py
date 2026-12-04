@@ -100,6 +100,7 @@ class IssueSnapshot:
     assigned_to_id: int | None
     status_id: int | None
     sprint_id: int | None
+    on_behalf_of_id: int | None = None
     description: str | None = field(default=None, repr=False, compare=False)
 
     @classmethod
@@ -109,6 +110,7 @@ class IssueSnapshot:
             is_private=bool(issue.is_private),
             author_id=issue.author_id,
             assigned_to_id=issue.assigned_to_id,
+            on_behalf_of_id=issue.on_behalf_of_id,
             status_id=issue.status_id,
             sprint_id=issue.sprint_id,
             description=issue.description,
@@ -307,7 +309,7 @@ async def issue_moved(
         audience=Audience(
             project_id=before.project_id,
             is_private=before.is_private,
-            user_ids=_people(before.author_id, before.assigned_to_id),
+            user_ids=_people(before.author_id, before.assigned_to_id, before.on_behalf_of_id),
         ),
     )
     arriving = LiveEvent(
@@ -527,8 +529,10 @@ def _audience(
         project_id=issue.project_id,
         is_private=bool(issue.is_private),
         was_private=None if before is None else before.is_private,
-        user_ids=_people(issue.author_id, issue.assigned_to_id),
-        was_user_ids=None if before is None else _people(before.author_id, before.assigned_to_id),
+        user_ids=_people(issue.author_id, issue.assigned_to_id, issue.on_behalf_of_id),
+        was_user_ids=None
+        if before is None
+        else _people(before.author_id, before.assigned_to_id, before.on_behalf_of_id),
         private_note=private_note,
         note_author_id=note_author_id if private_note else None,
     )

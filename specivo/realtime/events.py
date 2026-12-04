@@ -65,8 +65,8 @@ class Audience:
     """Who may receive an issue event: the issue's visibility before and after the change.
 
     * ``project_id``: must equal the grant's project.
-    * ``is_private`` / ``user_ids``: privacy and the author and assignee
-      after the change.
+    * ``is_private`` / ``user_ids``: privacy and the author, the assignee and
+      the person an agent created the issue for, after the change.
     * ``was_private`` / ``was_user_ids``: the same before the change; None
       when there is no "before" (a created issue), and then only the state
       after counts.

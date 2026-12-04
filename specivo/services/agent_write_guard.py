@@ -260,8 +260,9 @@ async def comment_edit(
 async def comment_resolve(session: AsyncSession, actor: User, issue: Issue, journal: Journal) -> None:
     """A resolve or unresolve of the thread of *journal* on *issue*: ``CommentService.can_resolve``, for the person.
 
-    The person (or the agent: issues do not record the person, so whoever it
-    worked for) is the issue's author or assignee, or the person holds
+    The person (or the agent, whoever it worked for: the authorship rights
+    here do not read ``Issue.on_behalf_of_id``, which only decides who sees
+    the issue) is the issue's author or assignee, or the person holds
     ``edit_issues``; the person must see the issue and be able to read the
     comment.
     """
@@ -401,8 +402,9 @@ async def _file_owners(
     """Whose issues, comments and files count as *person*'s own for a file write: the agent's, as a rule.
 
     On a comment, only when the agent wrote it for *person* (:func:`_comment_owners`).
-    Issues and files do not record the person, so there the agent's own
-    count whoever it worked for, as time entries do.
+    Files do not record the person, and the authorship rights here do not read
+    ``Issue.on_behalf_of_id`` (it only decides who sees the issue), so there
+    the agent's own count whoever it worked for, as time entries do.
     """
     if container_type != "Journal":
         return (actor.id,)

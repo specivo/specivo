@@ -74,6 +74,8 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         Index("ix_issues_tracker_id", "tracker_id"),
         Index("ix_issues_priority_id", "priority_id"),
         Index("ix_issues_author_id", "author_id"),
+        # Partial: only issues an agent created for a person hold one.
+        Index("ix_issues_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")),
         Index("ix_issues_category_id", "category_id"),
         Index("ix_issues_sprint_id", "sprint_id"),
         Index("ix_issues_updated_at", "updated_at"),
@@ -147,6 +149,15 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
     )
 
     assigned_to_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    # The person an agent created the issue for, copied from the acting
+    # principal when the issue is created (``IssueService.create``) and never
+    # changed afterwards. Under the ``own`` issue visibility the issue counts as
+    # that person's own, like one they authored (``IssueService._own_clause``).
+    on_behalf_of_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
