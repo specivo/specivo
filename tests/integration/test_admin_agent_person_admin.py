@@ -318,3 +318,17 @@ async def test_promoting_an_agent_of_an_admin_or_of_nobody_works(db_session: Asy
         await _create_admin(db_session, name, "unused@example.com", "password-long-enough")
     assert await _is_admin(db_session, for_boss.id)
     assert await _is_admin(db_session, w.user("loner").id)
+
+
+async def test_stored_accounts_follow_the_same_rule_outside_a_request(
+    db_session: AsyncSession, world: AdminWorld
+) -> None:
+    """Work done as a stored user with no principal (a repository push, a queued run) reads the person's flag."""
+    from specivo.services.acting_principal import account_holds_admin
+
+    w = world.w
+    assert not await account_holds_admin(db_session, w.user(HELD))
+    assert await account_holds_admin(db_session, w.user("admin_for_boss"))
+    assert await account_holds_admin(db_session, w.user("admin_loner"))
+    assert await account_holds_admin(db_session, w.user("boss"))
+    assert not await account_holds_admin(db_session, w.user("alex"))

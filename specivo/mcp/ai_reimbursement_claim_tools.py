@@ -24,6 +24,7 @@ from specivo.mcp.tools._common import _log_tool
 from specivo.models.ai_reimbursement_claim import CLAIM_STATUSES, AiReimbursementClaim
 from specivo.models.user import User
 from specivo.schemas.ai_billing_account import share_text
+from specivo.services import acting_principal
 from specivo.services.ai_reimbursement_claim_service import (
     AiReimbursementClaimService,
     ClaimChange,
@@ -206,6 +207,7 @@ async def _list(session: AsyncSession, caller: User, user: str | None, status: s
         target = caller.login
     else:
         if not is_global_admin(caller):
+            await acting_principal.refuse_held_back_admin(session, caller)
             raise PermissionDeniedError(_("Only administrators see other people's AI reimbursement claims."))
         user_id: int | None = None
         if text.lower() != EVERYONE:

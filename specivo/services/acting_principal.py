@@ -283,6 +283,23 @@ def admin_held_back(user: User) -> ActingPrincipal | None:
     return principal
 
 
+async def account_holds_admin(session: AsyncSession, user: User) -> bool:
+    """Whether stored user *user* holds admin rights for work done with no principal (a task, a webhook).
+
+    The rule of :func:`admin_held_back` for code that acts as a stored user
+    outside its request: an administrator service account counts as one only
+    while the person it works for is an active administrator.
+    """
+    if not user.is_admin:
+        return False
+    if not user.is_service_account or user.works_for_id is None:
+        return True
+    from specivo.models.user import User as UserModel
+
+    person = await session.get(UserModel, user.works_for_id)
+    return person is not None and person.is_admin and person.status == "active"
+
+
 async def refuse_held_back_admin(session: AsyncSession, user: User) -> None:
     """Refuse an administrators-only call (403 ``on_behalf_of_not_permitted``, audited) when :func:`admin_held_back`.
 

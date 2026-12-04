@@ -18,6 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.ai_spend import specivo_ai_subscriptions
 from specivo.mcp.register.metadata import (
     specivo_create_metadata_schema,
     specivo_delete_metadata_schema,
@@ -247,6 +248,7 @@ async def test_an_administrator_agent_is_held_to_its_person(db_session: AsyncSes
     """An administrator agent for ``dana`` (not an administrator) holds no admin rights; one for ``chief`` does."""
     s, key = setup, setup.w.home.key
     before = await counts(db_session, s)
+    # A failed tool call rolls the shared session back: each refusal reloads the world, as ``_refused`` does.
     for tool, extra in (
         (specivo_create_version, {"name": "v2"}),
         (specivo_create_sprint, {"name": "Later"}),
@@ -260,3 +262,14 @@ async def test_an_administrator_agent_is_held_to_its_person(db_session: AsyncSes
     assert await counts(db_session, s) == before
     await _call(s, ADMIN_ALLOWED, specivo_create_version, project_key=key, name="v2")
     assert (await counts(db_session, s))["versions"] == before["versions"] + 1
+
+
+async def test_an_administrator_agent_for_a_non_admin_is_refused_admin_tools(
+    db_session: AsyncSession, setup: Setup
+) -> None:
+    """Company AI plans are administrators' business: an admin agent for ``dana`` is refused, audited."""
+    s = setup
+    await _refused(db_session, s, ADMIN_BARRED, specivo_ai_subscriptions, op="list", company=True)
+    rows = await refusals(db_session, s.w.user(ADMIN_BARRED))
+    assert rows and {r.permission for r in rows} == {"admin"}
+    await _call(s, ADMIN_ALLOWED, specivo_ai_subscriptions, op="list", company=True)

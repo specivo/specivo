@@ -683,7 +683,10 @@ async def _owner(session: AsyncSession, project: Project, owner_id: int | None) 
     user = await session.get(User, raw)
     if user is None or user.status != "active" or user.is_anonymous:
         return None
-    if not (user.is_admin or await check_permission(user, project.id, Permission.MANAGE_PROJECT, session)):
+    if not (
+        await acting_principal.account_holds_admin(session, user)
+        or await check_permission(user, project.id, Permission.MANAGE_PROJECT, session)
+    ):
         return None
     return user
 

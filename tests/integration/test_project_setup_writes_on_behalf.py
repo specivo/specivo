@@ -28,6 +28,7 @@ from tests.integration.on_behalf_setup_world import (
     ALLOWED,
     BARRED,
     SCHEMA,
+    SETUP,
     Setup,
     build_setup_world,
     counts,
@@ -325,6 +326,13 @@ async def test_an_administrator_agent_is_held_to_its_person(
         assert resp.status_code == 404, (url, resp.text)  # no membership, no admin rights: home is private
     assert await counts(db_session, s) == before
     assert await _modules(db_session, w.home.id) == ["issue_tracking", "wiki"]
+    # With roles of its own it reaches home, and its person still decides: refused, audited.
+    await grant(db_session, w, who, "home", ["view_issues", *SETUP])
+    refused(await send(client, w, who, "POST", f"/projects/{home}/versions/", json={"name": "v2"}))
+    refused(await send(client, w, who, "PATCH", f"/projects/{home}/", json={"name": "Renamed"}))
+    assert await counts(db_session, s) == before
+    rows = await refusals(db_session, w.user(who))
+    assert {r.permission for r in rows} == {"manage_versions", "manage_project"}
     resp = await send(client, w, ADMIN_ALLOWED, "POST", f"/projects/{home}/versions/", json={"name": "v2"})
     assert resp.status_code == 201, resp.text
     resp = await send(client, w, ADMIN_ALLOWED, "PATCH", f"/projects/{home}/", json={"name": "Renamed"})
