@@ -35,12 +35,21 @@ Who a write makes the author, and the last writer
     a person other than the author, generation checks that person too
     (``recurring_generation``), so an agent's edit of someone else's series
     stops counting once its person loses access.
+
+Skips and overrides of generated occurrences
+    A skip or override of an occurrence already generated acts on its issue
+    only when the caller may see it (an agent by its own roles; its person
+    is checked by the issue write guards). Otherwise the skip or override is
+    recorded, the issue is left alone and its id is not returned. Every
+    field of an override is checked when it is saved (``recurring_override``,
+    422, nothing stored).
 """
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -56,7 +65,7 @@ from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
 from specivo.schemas.issue import IssueUpdate
-from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
+from specivo.schemas.recurring_pattern import OccurrenceOverride, RecurringPatternCreate, RecurringPatternUpdate
 from specivo.services import agent_write_guard, issue_privacy
 from specivo.services.issue_assignees import assignable_ids, check_assignee
 from specivo.services.markdown_budget import check_markdown_length
@@ -64,6 +73,7 @@ from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
 from specivo.services.recurring_generation import RecurringGenerator
+from specivo.services.recurring_override import OccurrenceChange, checked_override_payload
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 logger = logging.getLogger(__name__)
@@ -425,13 +435,18 @@ class RecurringPatternService(RecurringGenerator):
         pattern: RecurringPattern,
         occurrence_at: datetime,
         actor: User,
-    ) -> RecurrenceException:
+    ) -> OccurrenceChange:
         """Mark a single occurrence as skipped (EXDATE), as *actor*.
 
         A skip is never generated and never counts as a completion. If an issue
         was already materialised for the occurrence and is *untouched* (still in
         its default/open status with done_ratio 0), it is deleted; otherwise the
         existing issue is left alone and only the skip is recorded.
+
+        An issue *actor* may not see (the issue visibility rule, an agent by its
+        own roles) is left alone too, and its id is not returned
+        (:class:`OccurrenceChange`): the skip is still recorded. A kept issue
+        *actor* may see is linked to the skip and its id returned.
 
         The deletion is *actor*'s (``IssueService.delete`` with the actor): the
         ``issue.deleted`` event names them, and for an agent working for a
@@ -443,58 +458,68 @@ class RecurringPatternService(RecurringGenerator):
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="skip", payload=None)
 
-        existing = await self._issue_for_occurrence(session, pattern.id, occurrence_at)
-        if existing is not None and await self._is_untouched(session, existing):
+        existing = await self._visible_issue_for_occurrence(session, pattern.id, occurrence_at, actor)
+        if existing is None:
+            return OccurrenceChange(exc, None)
+        if await self._is_untouched(session, existing):
             await self._issue_service.delete(session, existing, actor)
             exc.materialized_issue_id = None
-            session.add(exc)
-            await session.flush()
-        return exc
+        else:
+            exc.materialized_issue_id = existing.id
+        session.add(exc)
+        await session.flush()
+        return OccurrenceChange(exc, exc.materialized_issue_id)
 
     async def override_occurrence(
         self,
         session: AsyncSession,
         pattern: RecurringPattern,
         occurrence_at: datetime,
-        payload: dict,
+        payload: OccurrenceOverride,
         actor: User,
-    ) -> RecurrenceException:
+    ) -> OccurrenceChange:
         """Override a single occurrence's field values (RECURRENCE-ID), as *actor*.
 
-        The payload is shallow-merged over the template at generation time. An
-        assignee in it must be someone *actor* may assign the project's issues
-        to (``issue_assignees.check_assignee``, 422, nothing stored). If the
-        occurrence was already materialised, the payload is applied to that
-        issue immediately via :meth:`IssueService.update`, as *actor*, so the
-        issue rules (and for an agent, its person's) are judged for the caller,
-        and the history names them.
+        The payload is shallow-merged over the template at generation time.
+        Every field is checked for *actor* first (``recurring_override``: 422,
+        nothing stored), the assignee by the assignee rule
+        (``issue_assignees.check_assignee``). If the occurrence was already
+        materialised and *actor* may see the issue, the payload is applied to
+        it at once via :meth:`IssueService.update`, as *actor*, so the issue
+        rules (and for an agent, its person's) are judged for the caller, and
+        the history names them; its metadata is merged over the issue's. An
+        issue *actor* may not see is left alone and its id is not returned
+        (:class:`OccurrenceChange`); the override is still recorded.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
-        if payload.get("assigned_to_id") is not None:
-            project = await self._resolve_project(session, pattern.project_id)
-            await check_assignee(session, project, payload["assigned_to_id"], actor, field="assigned_to_id")
-        exc = await self._upsert_exception(session, pattern, occurrence_at, kind="override", payload=payload)
+        project = await self._resolve_project(session, pattern.project_id)
+        stored = await checked_override_payload(session, project, pattern, payload, actor)
+        exc = await self._upsert_exception(session, pattern, occurrence_at, kind="override", payload=stored)
         # An override adds content the generator writes as the author: *actor* is the last writer, as for an update.
         pattern.last_written_by_id = actor.id
         session.add(pattern)
 
-        existing = await self._issue_for_occurrence(session, pattern.id, occurrence_at)
-        if existing is not None:
-            update = IssueUpdate(
-                subject=payload.get("subject"),
-                description=payload.get("description"),
-                assigned_to_id=payload.get("assigned_to_id"),
-                priority_id=payload.get("priority_id"),
-                metadata=payload.get("metadata"),
-                # estimated_hours / done_ratio are outside the override scope and
-                # left out: an explicit null estimate would clear it.
-                lock_version=existing.lock_version,
-            )
-            await self._issue_service.update(session, existing, update, actor)
-            exc.materialized_issue_id = existing.id
-            session.add(exc)
+        existing = await self._visible_issue_for_occurrence(session, pattern.id, occurrence_at, actor)
+        if existing is None:
             await session.flush()
-        return exc
+            return OccurrenceChange(exc, None)
+        await self._apply_override(session, existing, stored, actor)
+        exc.materialized_issue_id = existing.id
+        session.add(exc)
+        await session.flush()
+        return OccurrenceChange(exc, existing.id)
+
+    async def _apply_override(self, session: AsyncSession, issue: Issue, stored: dict[str, Any], actor: User) -> None:
+        """Apply a checked override to its generated *issue*, as *actor*; metadata merges over the issue's."""
+        fields: dict[str, Any] = {
+            key: stored[key] for key in ("subject", "description", "assigned_to_id", "priority_id") if key in stored
+        }
+        if "estimated_hours" in stored:
+            fields["estimated_hours"] = Decimal(stored["estimated_hours"])
+        if "metadata" in stored:
+            fields["metadata"] = {**(issue.issue_metadata or {}), **stored["metadata"]}
+        update = IssueUpdate(**fields, lock_version=issue.lock_version)
+        await self._issue_service.update(session, issue, update, actor)
 
     async def split_from(
         self,
@@ -599,6 +624,22 @@ class RecurringPatternService(RecurringGenerator):
             )
         )
         return result.scalar_one_or_none()
+
+    async def _visible_issue_for_occurrence(
+        self, session: AsyncSession, pattern_id: int, occurrence_at: datetime, actor: User
+    ) -> Issue | None:
+        """The occurrence's issue *actor* may act on: None when there is none or *actor* may not see it.
+
+        Seeing it follows the issue visibility rule for *actor* itself (an
+        agent by its own roles; under ``own`` visibility an issue made for a
+        person counts as theirs).
+        """
+        issue = await self._issue_for_occurrence(session, pattern_id, occurrence_at)
+        if issue is None:
+            return None
+        if not await self._issue_service.is_visible(session, issue, actor):
+            return None
+        return issue
 
     async def _is_untouched(self, session: AsyncSession, issue: Issue) -> bool:
         """Simple heuristic: the issue is still in a default/open state.

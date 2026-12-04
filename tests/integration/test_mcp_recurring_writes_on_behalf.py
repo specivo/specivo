@@ -6,7 +6,8 @@ API key as a real client is. ``for_priya`` (person outside ``home``) and
 every write and nothing is stored. ``for_alex`` (for a member) and ``loner``
 (autonomous) work as before. Taking a series over follows the same rule. An
 agent's update of someone else's pattern makes it the last writer, checked for
-its person at generation.
+its person at generation. A skip leaves a generated issue the agent itself
+cannot see (even when its person can) and removes one it can see.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from tests.integration.on_behalf_recurring_world import (
     World,
     build_world,
     exceptions_of,
+    issues_of,
     leave,
     pattern_count,
     refusals,
@@ -184,3 +186,48 @@ async def test_an_agents_update_of_someone_elses_pattern_is_checked_for_its_pers
     assert [(e.reason, e.missing_permission) for e in await exceptions_of(db_session, w.pattern_id)] == [
         ("on_behalf_of_not_permitted", "add_issues")
     ]
+
+
+@pytest.mark.parametrize("who", ["for_alex", "loner"])
+async def test_skip_leaves_a_generated_issue_the_agent_cannot_see(
+    db_session: AsyncSession, world: World, who: str
+) -> None:
+    """The issue is private to ``alex``: an agent's own roles do not see it, even when its person does."""
+    w = world
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    await RecurringPatternService().materialize(db_session, pattern, DTSTART)
+    issue = (await issues_of(db_session, w.pattern_id))[0]
+    issue.is_private = True
+    await db_session.commit()
+
+    out = await _call(
+        w,
+        who,
+        specivo_skip_recurrence_occurrence,
+        project_key=w.home.key,
+        pattern_id=w.pattern_id,
+        occurrence_at=DTSTART.isoformat(),
+    )
+    assert out.startswith("Skipped occurrence"), out
+    assert issue.id in [i.id for i in await issues_of(db_session, w.pattern_id)]
+    assert [e.kind for e in await exceptions_of(db_session, w.pattern_id)] == ["skip"]
+
+
+async def test_skip_removes_a_generated_issue_the_agent_can_see(db_session: AsyncSession, world: World) -> None:
+    w = world
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    await RecurringPatternService().materialize(db_session, pattern, DTSTART)
+    await db_session.commit()
+    issue = (await issues_of(db_session, w.pattern_id))[0]
+
+    await _call(
+        w,
+        "for_alex",
+        specivo_skip_recurrence_occurrence,
+        project_key=w.home.key,
+        pattern_id=w.pattern_id,
+        occurrence_at=DTSTART.isoformat(),
+    )
+    assert issue.id not in [i.id for i in await issues_of(db_session, w.pattern_id)]

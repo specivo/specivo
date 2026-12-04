@@ -277,6 +277,18 @@ From the pattern detail page, the **Upcoming occurrences** list shows each sched
 untouched issue was already generated for that occurrence (still in an open status with no progress
 recorded), it is removed. Skipped occurrences do not count as completions in flexible mode.
 
+The REST API can also override one occurrence's subject, description, assignee, priority, estimated
+hours or metadata. Each field is checked when the override is saved, as on an issue: a blank
+subject, an unknown or inactive priority, a negative estimate, metadata that breaks the project's
+metadata schemas, a field sent as null (leave it out instead) or any other field is refused with 422
+and nothing is saved. If the occurrence's issue was already generated, the override is applied to it
+at once.
+
+A skip or override only acts on an issue already generated for the occurrence if you can see that
+issue (for an agent, the agent's own roles count, as well as its person's). If you cannot, for
+example because the issue is private, the skip or override is still recorded for the series, but the
+issue is left as it is and its id is not returned.
+
 ## Disabling and deleting a pattern
 
 - **Disable** — uncheck **Enabled** and save. No new issues are generated, but existing ones

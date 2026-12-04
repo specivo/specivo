@@ -126,6 +126,7 @@ from specivo.services.issue_service import CreateChecks, IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.recurrence import expand_macros, expand_occurrences, next_assignable, rotation_user_ids
 from specivo.services.recurring_occurrences import RecurringOccurrenceReader
+from specivo.services.recurring_override import usable_override
 
 logger = logging.getLogger(__name__)
 
@@ -388,7 +389,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
         # TODO(0.3.0): clone relations / copy attachment files when those
         # carry_over groups are enabled.
         if override is not None and override.override_payload:
-            payload = override.override_payload
+            payload = usable_override(override.override_payload)
             if "subject" in payload:
                 subject = payload["subject"]
             if "description" in payload:
@@ -467,7 +468,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
         """
         pattern = run.pattern
         override = run.overrides.get(occurrence)
-        payload = override.override_payload if override is not None else None
+        payload = usable_override(override.override_payload) if override is not None else None
         rotating = bool(rotation_user_ids(pattern.assignee_rotation))
         override_assignee = payload is not None and "assigned_to_id" in payload
         rotated = (
