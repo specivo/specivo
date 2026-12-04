@@ -13,6 +13,7 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
 from specivo.models.role import Role
 from specivo.models.user import User
+from specivo.services.permission_service import clear_role_cache
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -150,8 +151,22 @@ async def issue_key_assigned(
     open_status: IssueStatus,
     priority: IssuePriority,
     regular_user: User,
+    db_session: AsyncSession,
 ) -> str:
-    """Create an issue authored by admin, assigned to regular_user."""
+    """Create an issue authored by admin, assigned to regular_user.
+
+    Issues are assigned only to members: regular_user joins with a role that
+    only views issues, so resolving still rests on being the assignee.
+    """
+    role = Role(name="RES Viewer", permissions=["view_issues"], builtin=0, issues_visibility="all")
+    db_session.add(role)
+    await db_session.flush()
+    member = Member(user_id=regular_user.id, project_id=project.id)
+    db_session.add(member)
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=member.id, role_id=role.id))
+    await db_session.commit()
+    clear_role_cache(db_session)
     data = await _create_issue_via_api(
         client,
         admin_token,

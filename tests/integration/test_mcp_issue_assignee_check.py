@@ -58,7 +58,7 @@ async def _refused(db: AsyncSession, w: World, who: str, tool: Tool, **kwargs: A
     with pytest.raises(ToolError) as exc:
         await _call(w, who, tool, **kwargs)
     # The failed call rolled the shared session back.
-    for row in (*w.projects.values(), *w.users.values()):
+    for row in (w.tracker, w.status, w.priority, *w.projects.values(), *w.users.values()):
         await db.refresh(row)
     return str(exc.value)
 
@@ -67,7 +67,8 @@ def _create(w: World, who: str, assignee: int) -> dict[str, Any]:
     return {"project_key": w.main.key, "tracker_id": w.tracker.id, "subject": f"By {who}", "assigned_to_id": assignee}
 
 
-async def _issue(db: AsyncSession, w: World, assignee: str | None) -> Issue:
+async def _issue(db: AsyncSession, w: World, assignee: str | None) -> tuple[int, str]:
+    """A new issue's id and display key (plain values: a refused call expires the loaded rows)."""
     issue = await IssueService().create(
         db,
         w.main,
@@ -80,7 +81,7 @@ async def _issue(db: AsyncSession, w: World, assignee: str | None) -> Issue:
         w.user("creator"),
     )
     await db.commit()
-    return issue
+    return issue.id, issue.display_key
 
 
 async def test_create_refuses_every_unassignable_user_with_one_message(db_session: AsyncSession, world: World) -> None:
@@ -120,38 +121,36 @@ async def test_an_agent_may_not_change_the_assignee_to_someone_its_person_cannot
     db_session: AsyncSession, world: World
 ) -> None:
     w = world
-    issue = await _issue(db_session, w, None)
-    await _refused(
-        db_session, w, "agent", specivo_update_issue, issue_ref=issue.display_key, assigned_to_id=w.user("mate").id
-    )
-    assert (await stored(db_session, issue.id)).assigned_to_id is None
+    issue_id, ref = await _issue(db_session, w, None)
+    await _refused(db_session, w, "agent", specivo_update_issue, issue_ref=ref, assigned_to_id=w.user("mate").id)
+    assert (await stored(db_session, issue_id)).assigned_to_id is None
 
 
 async def test_update_refuses_an_unlistable_user_and_keeps_an_inactive_one(
     db_session: AsyncSession, world: World
 ) -> None:
     w = world
-    issue = await _issue(db_session, w, "mate")
+    issue_id, ref = await _issue(db_session, w, "mate")
     await _refused(
         db_session,
         w,
         "creator",
         specivo_update_issue,
-        issue_ref=issue.display_key,
+        issue_ref=ref,
         assigned_to_id=w.user("stranger").id,
     )
-    assert (await stored(db_session, issue.id)).assigned_to_id == w.user("mate").id
+    assert (await stored(db_session, issue_id)).assigned_to_id == w.user("mate").id
 
     await deactivate(db_session, w.user("mate"))
     out = await _call(
         w,
         "creator",
         specivo_update_issue,
-        issue_ref=issue.display_key,
+        issue_ref=ref,
         subject="Renamed",
         assigned_to_id=w.user("mate").id,
     )
     assert "Updated" in out
-    row = await stored(db_session, issue.id)
+    row = await stored(db_session, issue_id)
     assert row.subject == "Renamed"
     assert row.assigned_to_id == w.user("mate").id

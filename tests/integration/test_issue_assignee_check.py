@@ -251,7 +251,6 @@ async def test_an_agent_may_not_assign_someone_its_person_cannot_list(db_session
                 agent,
             )
     assert exc.value.code == REFUSED and exc.value.status_code == 422
-    await db_session.rollback()
     assert await issue_count(db_session, w.main) == 0
 
 
@@ -287,7 +286,6 @@ async def test_an_agent_may_not_change_the_assignee_to_someone_its_person_cannot
                 agent,
             )
     assert exc.value.code == REFUSED
-    await db_session.rollback()
     assert (await stored(db_session, issue_id)).assigned_to_id is None
 
 
@@ -304,7 +302,6 @@ async def test_the_service_itself_refuses_a_non_member(db_session: AsyncSession,
             w.user("creator"),
         )
     assert exc.value.code == REFUSED
-    await db_session.rollback()
     assert await issue_count(db_session, w.main) == 0
 
 
@@ -418,7 +415,6 @@ async def test_a_pattern_refuses_a_default_assignee_who_may_not_be_assigned(
             db_session, w.main, _pattern(w, template_assigned_to_id=w.user(target).id), w.user("creator")
         )
     assert exc.value.code == REFUSED and exc.value.field == "template_assigned_to_id"
-    await db_session.rollback()
     assert await db_session.scalar(select(RecurringPattern.id).where(RecurringPattern.project_id == w.main.id)) is None
 
 

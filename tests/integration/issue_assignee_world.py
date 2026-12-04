@@ -2,7 +2,8 @@
 
 Three private projects. ``main`` is where issues are created; ``side`` is
 shared by the creator and a colleague; ``far`` the creator cannot reach.
-Every person is a non-admin with the ``Dev`` role (view, add and edit issues):
+Every person is a non-admin with the ``Dev`` role (view, add and edit issues; lists only the
+members of the projects they reach):
 
 - ``creator``: member of ``main`` and ``side``;
 - ``mate``: member of ``main``, active: may be assigned;
@@ -28,7 +29,7 @@ from specivo.models.issue import Issue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
-from specivo.models.role import Role
+from specivo.models.role import USERS_VISIBILITY_MEMBERS, Role
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.watcher import Watcher
@@ -93,6 +94,8 @@ async def build_world(db: AsyncSession, prefix: str, *, keys: bool = False) -> W
         permissions=["view_issues", "add_issues", "edit_issues"],
         builtin=0,
         issues_visibility="default",
+        # People see the members of the projects they reach, not every user.
+        users_visibility=USERS_VISIBILITY_MEMBERS,
     )
     db.add(role)
     await db.flush()

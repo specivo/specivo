@@ -18,9 +18,12 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
+from specivo.models.member import Member, MemberRole
 from specivo.models.notification import NotificationPreference
 from specivo.models.project import Project
+from specivo.models.role import Role
 from specivo.models.user import User
+from specivo.services.permission_service import clear_role_cache
 from specivo.testing.notification_email import sweep_mail
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -130,6 +133,21 @@ async def second_user(db_session: AsyncSession) -> User:
 
 
 @pytest_asyncio.fixture
+async def assignable_members(db_session: AsyncSession, project: Project, admin_user: User, second_user: User) -> None:
+    """Both users as members who see the project's issues: issues are assigned only to members."""
+    role = Role(name="NTF Member", permissions=["view_issues"], builtin=0, issues_visibility="all")
+    db_session.add(role)
+    await db_session.flush()
+    for user in (admin_user, second_user):
+        member = Member(user_id=user.id, project_id=project.id)
+        db_session.add(member)
+        await db_session.flush()
+        db_session.add(MemberRole(member_id=member.id, role_id=role.id))
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+
+@pytest_asyncio.fixture
 async def second_token(second_user: User, client: AsyncClient) -> str:
     return await _login(client, second_user.login)
 
@@ -140,6 +158,7 @@ async def second_token(second_user: User, client: AsyncClient) -> str:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("assignable_members")
 async def test_email_queued_on_assignment(
     client: AsyncClient,
     db_session: AsyncSession,
@@ -229,6 +248,7 @@ async def test_email_queued_on_comment(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("assignable_members")
 async def test_no_email_when_preference_disabled(
     client: AsyncClient,
     db_session: AsyncSession,
@@ -273,6 +293,7 @@ async def test_no_email_when_preference_disabled(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("assignable_members")
 async def test_assignment_no_self_notify(
     client: AsyncClient,
     db_session: AsyncSession,

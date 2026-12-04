@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
+from specivo.models.member import Member
 from specivo.models.project import EnabledModule, Project
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
@@ -75,6 +76,14 @@ async def w(db_session: AsyncSession) -> World:
     db.add_all([tracker, priority, project, other, actor, author, assignee])
     await db.flush()
     db.add_all([EnabledModule(project_id=p.id, name="issue_tracking") for p in (project, other)])
+    # Issues are assigned only to members: the assignee in both projects, the actor where it reassigns.
+    db.add_all(
+        [
+            Member(user_id=assignee.id, project_id=project.id),
+            Member(user_id=assignee.id, project_id=other.id),
+            Member(user_id=actor.id, project_id=project.id),
+        ]
+    )
     await db.commit()
     return World(project, other, tracker.id, new, doing, done, actor, author, assignee)
 
