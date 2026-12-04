@@ -1,0 +1,50 @@
+"""Vector storage for the embedding models tests register.
+
+A model's partitions are created in the test's own transaction (rolled back
+with it), as the seed and the backfill create them. Attaching a partition
+locks ``search_chunks``, ``search_sources`` and ``embedding_models`` against
+writes until the transaction ends, so two tests doing it at once, each having
+written content first, would deadlock. A module that registers models is
+marked ``vector_storage``: its tests take one advisory lock before anything
+else (``tests/conftest.py``) and queue behind each other; :func:`ensure_storage`
+refuses to run without it.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.search import EmbeddingModel
+from specivo.search import vectors
+
+#: The key of the advisory lock the ``vector_storage`` tests take first; the same in every worker.
+VECTOR_TESTS_LOCK = 0x5EC7_0823
+
+
+async def _holds_lock(session: AsyncSession) -> bool:
+    return bool(
+        await session.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+                " AND granted AND ((classid::bigint << 32) | objid::bigint) = :key)"
+            ),
+            {"key": VECTOR_TESTS_LOCK},
+        )
+    )
+
+
+async def ensure_storage(session: AsyncSession, *models: EmbeddingModel) -> None:
+    """Create the vector partitions of *models* in the test's transaction."""
+    assert await _holds_lock(session), "mark the test module pytest.mark.vector_storage (see tests/conftest.py)"
+    for model in models:
+        await vectors.ensure_model_storage(session, model)
+
+
+async def add_model(session: AsyncSession, **fields: object) -> EmbeddingModel:
+    """Register a model with *fields* and create its vector storage."""
+    model = EmbeddingModel(**fields)
+    session.add(model)
+    await session.flush()
+    await ensure_storage(session, model)
+    return model

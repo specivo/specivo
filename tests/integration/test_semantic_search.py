@@ -21,14 +21,16 @@ from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
+from specivo.models.vectors import ChunkEmbedding
 from specivo.services.embedding_service import EmbeddingService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.vector_storage]
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -119,6 +121,7 @@ async def _create_mock_model(db: AsyncSession) -> EmbeddingModel:
     )
     db.add(model)
     await db.commit()
+    await ensure_storage(db, model)
     await db.refresh(model)
     return model
 
@@ -216,8 +219,14 @@ async def test_list_embedding_models(admin_client: AsyncClient, db_session: Asyn
 
 @pytest.mark.asyncio
 async def test_delete_embedding_model(admin_client: AsyncClient, db_session: AsyncSession):
-    """Admin can delete an embedding model."""
+    """Admin can delete an embedding model, but not the default one."""
     model = await _create_mock_model(db_session)
+    resp = await admin_client.delete(f"{ADMIN_MODELS_URL}{model.id}/")
+    assert resp.status_code == 409, resp.text
+    assert "embedding_model_is_default" in resp.text
+
+    model.is_default = False
+    await db_session.commit()
     resp = await admin_client.delete(f"{ADMIN_MODELS_URL}{model.id}/")
     assert resp.status_code == 204, resp.text
 
@@ -400,6 +409,7 @@ async def test_backfill_new_model(
     )
     db_session.add(model2)
     await db_session.commit()
+    await ensure_storage(db_session, model2)
     await db_session.refresh(model2)
 
     # Run backfill via embedding service

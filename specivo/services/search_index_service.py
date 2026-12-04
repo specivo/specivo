@@ -47,6 +47,7 @@ from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.schemas.search import SearchSourceType
+from specivo.search import vectors
 from specivo.services.chunking_service import ChunkingService
 
 logger = logging.getLogger(__name__)
@@ -243,10 +244,11 @@ def remove_source(conn: Connection, source_type: str, entity_id: int) -> None:
 
 
 def _rescope_sources(conn: Connection, source_ids: list[int], project_id: int) -> None:
-    """Move sources to *project_id*, re-running the chunk FTS trigger for its language."""
+    """Move sources to *project_id* with their document vectors, re-running the chunk FTS trigger for its language."""
     if not source_ids:
         return
     conn.execute(update(_sources).where(_sources.c.id.in_(source_ids)).values(project_id=project_id))
+    vectors.rescope_entity_vectors(conn, source_ids, project_id)
     conn.execute(
         update(_chunks)
         .where(_chunks.c.source_id.in_(source_ids))

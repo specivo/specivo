@@ -70,9 +70,12 @@ Related settings, all in `.env`:
 
 ### Vector index
 
-Embeddings are stored in PostgreSQL with pgvector, and an **HNSW index** on them (created by
-migration 0038) lets semantic and hybrid search find the nearest chunks without comparing the query
-with every stored embedding. It covers 384-number vectors, the size `multilingual-e5-small` produces.
+Embeddings are stored in PostgreSQL with pgvector, as half-precision vectors (`halfvec`, half the
+size of full precision, with no noticeable effect on ranking). Each embedding model has its own
+partition of the embeddings table and its own **HNSW index**, so semantic and hybrid search find the
+nearest chunks without comparing the query with every stored embedding. A model of any size up to
+4,000 numbers is indexed, and two models never share an index. Deleting a model drops its
+partition, and with it all of its vectors, at once.
 
 Search reads the nearest chunks from the index first and only then removes what the reader may not
 see: other projects, private issues, the trash. When too few of those chunks are visible, it reads a
@@ -362,11 +365,15 @@ supported either. There is no setting for it and no screen for it.
   extra defaults if an older release left more than one, keeping the local model.
 - If the default row names any other provider, for example one registered by an older release,
   Specivo treats it like a model whose files are missing: it logs one warning, embeds nothing, and
-  hybrid search returns keyword results. Delete that row and restart the `api` container so the seed
-  registers the local model again, then run the backfill.
-- Vectors from different models cannot be compared, and the [vector index](#vector-index) only
-  covers the 384 numbers of `multilingual-e5-small`. Moving to another model will need a full
-  rebuild of the index, and this page will describe it if that becomes supported.
+  hybrid search returns keyword results. The default model cannot be deleted (the API answers
+  `409`): clear its flag first (`UPDATE embedding_models SET is_default = false WHERE id = <id>;` in
+  `psql`), delete the row through the API, and restart the `api` container so the seed makes the local
+  model the default again, then run the backfill.
+- Deleting a model through the API drops its vectors at once, with its own partition and index; the
+  vectors of the other models are not touched.
+- Vectors from different models cannot be compared. Each model has its own
+  [vector index](#vector-index), whatever its size; moving to another model means embedding all
+  content again with it, and this page will describe it if that becomes supported.
 
 ## Troubleshooting
 
@@ -409,14 +416,16 @@ a little later.
 
 **Searching is slow on a large instance.**
 Semantic search reads the nearest chunks from the [vector index](#vector-index), so its cost grows
-slowly with the number of chunks. Check that the index exists and is valid:
+slowly with the number of chunks. Check that each model's index exists and is valid:
 
     docker compose exec db psql -U specivo -d specivo -c \
-      "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('ix_chunk_embeddings_hnsw_384')"
+      "SELECT m.name, x.indisvalid FROM embedding_models m
+         LEFT JOIN pg_index x ON x.indexrelid = to_regclass('ix_chunk_embeddings_m' || m.id || '_hnsw')"
 
-`t` is what you want. No row means it was not built, because the pgvector extension is older than
-0.5 (the upgrade log says so). `f` means it is broken; rebuild it without blocking search with
-`REINDEX INDEX CONCURRENTLY ix_chunk_embeddings_hnsw_384` in the same `psql`. Check the pgvector
+`t` is what you want. An empty `indisvalid` means the index is missing: restart the `api` container
+(the seed creates the local model's storage) or start a [backfill](#index-existing-content), which
+both create it. `f` means it is broken; rebuild it without blocking search with
+`REINDEX INDEX CONCURRENTLY ix_chunk_embeddings_m<id>_hnsw` in the same `psql`. Check the pgvector
 version too (`SELECT extversion FROM pg_extension WHERE extname = 'vector'`): before 0.8 the index
 is not used. With the index in place, a reader who can see only a few projects of a large instance is the
 slow case, because search widens its candidate set until it has enough results they may see; a

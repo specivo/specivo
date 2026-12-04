@@ -14,14 +14,15 @@ import hashlib
 import logging
 import math
 
-from sqlalchemy import ColumnElement, exists, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.exceptions import AppError
 from specivo.models.attachment import MEETING_CONTAINER
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.schemas.search import SearchSourceType
+from specivo.search import vectors
 from specivo.services.local_embedder import get_local_embedder
 from specivo.services.prefix_registry import get_effective_prefix
 
@@ -199,6 +200,21 @@ class EmbeddingService:
         result = await session.execute(select(EmbeddingModel).where(EmbeddingModel.is_default.is_(True)).limit(1))
         return result.scalar_one_or_none()
 
+    async def delete_model(self, session: AsyncSession, model: EmbeddingModel) -> None:
+        """Delete *model* with its vectors: its partitions are dropped, not deleted row by row.
+
+        The default model is refused: search and suggested links read it.
+        """
+        if model.is_default:
+            raise AppError(
+                code="embedding_model_is_default",
+                message=f"Embedding model {model.name} is the default; make another model the default first",
+                status_code=409,
+            )
+        await vectors.retire_model_storage(session, model.id)
+        await session.delete(model)
+        await session.flush()
+
     async def _should_skip_comment(
         self,
         session: AsyncSession,
@@ -331,7 +347,7 @@ class EmbeddingService:
                 .order_by(SearchChunk.chunk_index)
             )
             if not reembed:
-                stmt = stmt.where(_lacks_embedding(model.id))
+                stmt = stmt.where(vectors.lacks_embedding(model.id))
             for chunk_id, content in (await session.execute(stmt)).all():
                 if await self._store_embedding(session, model, chunk_id, content, replace=reembed):
                     count += 1
@@ -344,14 +360,7 @@ class EmbeddingService:
         vector = await self.generate_embedding(content, model)
         if vector is None:
             return False
-        stmt = pg_insert(ChunkEmbedding).values(chunk_id=chunk_id, model_id=model.id, embedding=vector)
-        if replace:
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["chunk_id", "model_id"], set_={"embedding": stmt.excluded.embedding}
-            )
-        else:
-            stmt = stmt.on_conflict_do_nothing(index_elements=["chunk_id", "model_id"])
-        await session.execute(stmt)
+        await vectors.upsert(session, model.id, chunk_id, vector, replace=replace)
         return True
 
     async def backfill_model(
@@ -360,7 +369,9 @@ class EmbeddingService:
         """Embed every chunk that has no embedding for *model_id*, or all of them with *reembed*.
 
         Re-embedding replaces each stored vector in place, so semantic search
-        keeps working while it runs. Processes chunks in id order and in batches
+        keeps working while it runs. The model's vector storage must exist
+        (:func:`specivo.search.vectors.ensure_model_storage`, in a transaction of
+        its own: it holds locks that stop content writes until it commits). Processes chunks in id order and in batches
         to keep memory flat. Does nothing when the model cannot run here.
 
         Args:
@@ -389,7 +400,7 @@ class EmbeddingService:
         while True:
             stmt = select(SearchChunk.id, SearchChunk.content).where(SearchChunk.id > last_id)
             if not reembed:
-                stmt = stmt.where(_lacks_embedding(model.id))
+                stmt = stmt.where(vectors.lacks_embedding(model.id))
             batch = (await session.execute(stmt.order_by(SearchChunk.id).limit(batch_size))).all()
             if not batch:
                 break
@@ -407,10 +418,3 @@ class EmbeddingService:
             model.id,
         )
         return count
-
-
-def _lacks_embedding(model_id: int) -> ColumnElement[bool]:
-    """WHERE clause: the chunk has no embedding for *model_id*."""
-    return ~exists(
-        select(ChunkEmbedding.id).where(ChunkEmbedding.chunk_id == SearchChunk.id, ChunkEmbedding.model_id == model_id)
-    )

@@ -21,14 +21,16 @@ from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
+from specivo.models.vectors import ChunkEmbedding
 from specivo.services.embedding_service import EmbeddingService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.vector_storage]
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -116,6 +118,7 @@ async def _create_mock_model(
     )
     db.add(model)
     await db.commit()
+    await ensure_storage(db, model)
     await db.refresh(model)
     return model
 
@@ -444,6 +447,7 @@ async def test_backfill_handles_large_batch(
     )
     db_session.add(model_b)
     await db_session.commit()
+    await ensure_storage(db_session, model_b)
     await db_session.refresh(model_b)
 
     # Backfill should handle 120 chunks without error

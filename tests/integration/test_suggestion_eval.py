@@ -13,13 +13,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.cli import eval_suggestions
-from specivo.models.link_suggestion import EntitySuggestion, EntityVector
+from specivo.models.link_suggestion import EntitySuggestion
+from specivo.models.vectors import EntityVector
 from specivo.services import suggestion_eval
 from specivo.services.suggestion_eval import Case, evaluate
 from tests.integration.link_graph_helpers import World, build_world, issue, page, rebuild, wiki_ref
 from tests.integration.link_suggestion_helpers import _no_queued_tasks, default_model, embed, fill, unit
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 assert _no_queued_tasks  # the autouse fixture, imported to be active here
 

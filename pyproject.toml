@@ -82,6 +82,7 @@ markers = [
     "serial: Tests that cannot run under xdist (shared state like Redis rate limits)",
     "e2e: End-to-end browser tests (requires running server)",
     "sso_idp: Tests against the disposable IdP (make sso-idp-up)",
+    "vector_storage: Tests that create embedding model partitions (queued behind each other, see tests/conftest.py)",
 ]
 # loadfile, not worksteal: test modules define fixtures that insert rows with
 # fixed unique keys (logins, project keys). Spreading one module's tests across
@@ -220,6 +221,16 @@ source_modules = [
 ]
 # Producers use specivo.realtime.publisher (publish, publish_now) only.
 forbidden_modules = ["specivo.realtime.hub", "specivo.realtime.broker", "specivo.realtime.topics"]
+
+# The vector store (wiki database-design, "Vectors"): only specivo.search.vectors touches the vector tables;
+# tests/unit/test_vector_sql_boundary.py also keeps raw SQL naming them out of other modules.
+[[tool.importlinter.contracts]]
+name = "Only the vector module uses the vector tables"
+type = "protected"
+protected_modules = ["specivo.models.vectors"]
+allowed_importers = ["specivo.search.vectors"]
+# models/__init__ imports the module to register the tables with the metadata; do not add to this list.
+ignore_imports = ["specivo.models -> specivo.models.vectors"]
 
 [[tool.importlinter.contracts]]
 name = "Transcript parsers stay pure (no ORM, no database)"

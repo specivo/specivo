@@ -13,11 +13,8 @@ only the conversations models live in schema ``conv``.
 from __future__ import annotations
 
 import ast
-import os
 import pkgutil
 import subprocess
-import sys
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +22,10 @@ import pytest
 
 import specivo.conversations
 from specivo.models.base import Base
+from tests.unit.import_contract_helpers import contracts, lint
 
 pytestmark = pytest.mark.unit
 
-ROOT = Path(__file__).resolve().parents[2]
 FACADE = {"specivo.conversations.api", "specivo.conversations.schemas"}
 _NAMES = (
     "Core reaches conversations only through its facade and schemas",
@@ -37,67 +34,12 @@ _NAMES = (
 
 
 def _contracts() -> list[dict[str, Any]]:
-    config = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["importlinter"]
-    found = [c for c in config["contracts"] if c["name"] in _NAMES]
-    assert [c["name"] for c in found] == list(_NAMES)
-    return found
-
-
-def _modules(contract: dict[str, Any]) -> set[str]:
-    names: set[str] = set()
-    for key in ("protected_modules", "allowed_importers", "source_modules", "forbidden_modules"):
-        names.update(contract.get(key, []))
-    return {n for n in names if "*" not in n}
-
-
-def _write(tree: Path, module: str, body: str = "") -> None:
-    parts = module.split(".")
-    for i in range(1, len(parts) + 1):
-        package = tree.joinpath(*parts[:i])
-        package.mkdir(exist_ok=True)
-        init = package / "__init__.py"
-        if not init.exists():
-            init.write_text("")
-    if body:
-        (tree.joinpath(*parts) / "__init__.py").write_text(body)
+    return contracts(_NAMES)
 
 
 def _lint(tmp_path: Path, modules: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Run the two contracts on a tree with the contracts' modules and *modules* (name to source)."""
-    tree = tmp_path / "src"
-    tree.mkdir()
-    contracts = _contracts()
-    for module in set().union(*(_modules(c) for c in contracts)) | {"specivo.models.base", "specivo.models.user"}:
-        _write(tree, module)
-    for module, body in modules.items():
-        _write(tree, module, body)
-    lines = ['[tool.importlinter]\nroot_package = "specivo"\n']
-    for contract in contracts:
-        lines.append("[[tool.importlinter.contracts]]")
-        for key, value in {**contract, "unmatched_ignore_imports_alerting": "none"}.items():
-            lines.append(f"{key} = {_toml(value)}")
-        lines.append("")
-    config = tmp_path / "contracts.toml"
-    config.write_text("\n".join(lines))
-    linter = Path(sys.executable).with_name("lint-imports")
-    env = {**os.environ, "PYTHONPATH": str(tree)}
-    return subprocess.run(
-        [str(linter), "--config", str(config), "--no-cache"],
-        cwd=tree,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-
-
-def _toml(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, list):
-        return "[" + ", ".join(_toml(v) for v in value) + "]"
-    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return lint(tmp_path, _NAMES, modules, extra={"specivo.models.base", "specivo.models.user"})
 
 
 def test_the_facade_and_the_schemas_are_allowed(tmp_path: Path) -> None:

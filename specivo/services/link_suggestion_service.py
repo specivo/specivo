@@ -23,7 +23,8 @@ vectors gets none: its mean is mostly its own items. Pairs already linked by any
 or structured edge (a text link, a typed link, a relation, parent and child)
 and pairs someone accepted or dismissed are skipped, so a dismissed pair never
 comes back for that model. The neighbour search is exact (no vector index):
-one project's items at a time.
+one project's items at a time. All SQL on the vectors is in
+:mod:`specivo.search.vectors`.
 
 Reading
 -------
@@ -46,8 +47,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from pgvector.sqlalchemy import Vector
-from sqlalchemy import Integer, and_, delete, exists, false, func, literal, or_, select, text, tuple_
+from sqlalchemy import and_, delete, false, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,13 +69,13 @@ from specivo.models.link_suggestion import (
     ITEM_WIKI_PAGE,
     STATUS_SUGGESTED,
     EntitySuggestion,
-    EntityVector,
     pair_key,
 )
 from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchSource
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.search import vectors
 from specivo.services.wiki_utils import WIKI_LINK_RE
 
 logger = logging.getLogger(__name__)
@@ -136,41 +136,7 @@ async def refresh_vectors(
     """
     item_list = None if items is None else list(items)
     scope = _source_scope(project_id, item_list)
-    mean = func.l2_normalize(func.avg(ChunkEmbedding.embedding), type_=Vector())
-    vectors = (
-        select(SearchSource.id, literal(model_id, Integer), mean)
-        .join(SearchChunk, SearchChunk.source_id == SearchSource.id)
-        .join(ChunkEmbedding, and_(ChunkEmbedding.chunk_id == SearchChunk.id, ChunkEmbedding.model_id == model_id))
-        .where(scope)
-        .group_by(SearchSource.id)
-    )
-    insert = pg_insert(EntityVector).from_select(["search_source_id", "model_id", "vector"], vectors)
-    upsert = insert.on_conflict_do_update(
-        index_elements=["search_source_id", "model_id"],
-        set_={"vector": insert.excluded.vector, "updated_at": func.now()},
-        where=EntityVector.vector.is_distinct_from(insert.excluded.vector),
-    ).returning(EntityVector.search_source_id)
-    changed_ids = set((await session.execute(upsert)).scalars())
-
-    has_embedding = exists(
-        select(ChunkEmbedding.id)
-        .join(SearchChunk, SearchChunk.id == ChunkEmbedding.chunk_id)
-        .where(SearchChunk.source_id == SearchSource.id, ChunkEmbedding.model_id == model_id)
-    )
-    stale = (
-        select(EntityVector.id)
-        .join(SearchSource, SearchSource.id == EntityVector.search_source_id)
-        .where(EntityVector.model_id == model_id, scope, ~has_embedding)
-    )
-    removed = (
-        await session.execute(
-            delete(EntityVector)
-            .where(EntityVector.id.in_(stale))
-            .returning(EntityVector.search_source_id)
-            .execution_options(synchronize_session=False)
-        )
-    ).scalars()
-    changed_ids |= set(removed)
+    changed_ids = await vectors.refresh_entity_vectors(session, model_id, scope)
     if not changed_ids:
         return set()
     rows = await session.execute(
@@ -344,54 +310,10 @@ async def _decided_pairs(
 # Computing suggestions
 # ---------------------------------------------------------------------------
 
-#: The centred cosine similarity of vectors *a* and *b* around the mean vector *m* (SQL, pgvector).
-CENTRED_COSINE_SQL = "1 - (({a} - {m}) <=> ({b} - {m}))"
-
 
 def passes_threshold(centred: float, threshold: float) -> bool:
     """Whether a pair with this centred cosine may be suggested (``NaN``, from a vector equal to the mean, may not)."""
     return centred >= threshold
-
-
-# For each item of the scope, its nearest issues and, apart, its nearest pages
-# in its own (current) project, with the same model, ranked by raw cosine;
-# each with its centred cosine around the project's mean vector, which the
-# threshold is checked on (computed after the LIMIT, for the candidates only).
-# Projects with too few vectors are left out. Exact: no vector index.
-_NEIGHBOURS_SQL = """
-WITH centre AS (
-    SELECT ss.project_id, avg(ev.vector) AS m
-    FROM entity_vectors ev
-    JOIN search_sources ss ON ss.id = ev.search_source_id
-    WHERE ev.model_id = :model_id
-      AND ss.source_type IN ('issue', 'wiki_page')
-      AND ss.project_id IN (SELECT ss1.project_id FROM search_sources ss1 WHERE {scope})
-    GROUP BY ss.project_id
-    HAVING count(*) >= :min_items
-)
-SELECT ss1.source_type AS item_type, ss1.entity_id AS item_id, ss1.project_id AS project_id,
-       nb.source_type AS other_type, nb.entity_id AS other_id, nb.score AS score, {centred} AS centred
-FROM entity_vectors ev1
-JOIN search_sources ss1 ON ss1.id = ev1.search_source_id
-JOIN centre c ON c.project_id = ss1.project_id
-CROSS JOIN (VALUES ('issue'), ('wiki_page')) AS kind(other_type)
-CROSS JOIN LATERAL (
-    SELECT ss2.source_type, ss2.entity_id, 1 - (ev2.vector <=> ev1.vector) AS score,
-           ev2.vector AS vector
-    FROM entity_vectors ev2
-    JOIN search_sources ss2 ON ss2.id = ev2.search_source_id
-    WHERE ev2.model_id = ev1.model_id
-      AND ev2.id <> ev1.id
-      AND ss2.project_id = ss1.project_id
-      AND ss2.source_type = kind.other_type
-    ORDER BY ev2.vector <=> ev1.vector
-    LIMIT :candidates
-) nb
-WHERE ev1.model_id = :model_id
-  AND ss1.source_type IN ('issue', 'wiki_page')
-  AND {scope}
-ORDER BY ss1.project_id, ss1.source_type, ss1.entity_id, nb.score DESC
-"""
 
 
 @dataclass(slots=True)
@@ -406,27 +328,22 @@ class _Neighbour:
 async def _neighbours(
     session: AsyncSession, model_id: int, *, project_id: int | None = None, items: Iterable[Item] | None = None
 ) -> list[_Neighbour]:
-    params: dict[str, Any] = {
-        "model_id": model_id,
-        "candidates": SIMILAR_LINKS_TOP_K + SIMILAR_LINKS_CANDIDATE_MARGIN,
-        "min_items": SIMILAR_LINKS_MIN_ITEMS,
-    }
-    if project_id is not None:
-        scope = "ss1.project_id = :project_id"
-        params["project_id"] = project_id
-    else:
+    issue_ids: list[int] = []
+    page_ids: list[int] = []
+    if project_id is None:
         item_list = sorted(set(items or []))
         issue_ids, page_ids = _ids(item_list, ITEM_ISSUE), _ids(item_list, ITEM_WIKI_PAGE)
         if not issue_ids and not page_ids:
             return []
-        scope = (
-            "((ss1.source_type = 'issue' AND ss1.entity_id = ANY(:issue_ids))"
-            " OR (ss1.source_type = 'wiki_page' AND ss1.entity_id = ANY(:page_ids)))"
-        )
-        params["issue_ids"] = issue_ids
-        params["page_ids"] = page_ids
-    centred = CENTRED_COSINE_SQL.format(a="nb.vector", b="ev1.vector", m="c.m")
-    rows = await session.execute(text(_NEIGHBOURS_SQL.format(scope=scope, centred=centred)), params)
+    rows = await vectors.entity_neighbours(
+        session,
+        model_id,
+        candidates=SIMILAR_LINKS_TOP_K + SIMILAR_LINKS_CANDIDATE_MARGIN,
+        min_items=SIMILAR_LINKS_MIN_ITEMS,
+        project_id=project_id,
+        issue_ids=issue_ids,
+        page_ids=page_ids,
+    )
     return [
         _Neighbour((r.item_type, r.item_id), r.project_id, (r.other_type, r.other_id), float(r.score), float(r.centred))
         for r in rows
@@ -557,11 +474,7 @@ async def projects_with_vectors_or_embeddings(session: AsyncSession, model_id: i
         select(SearchSource.project_id)
         .where(
             SearchSource.source_type.in_(ITEM_TYPES),
-            exists(
-                select(ChunkEmbedding.id)
-                .join(SearchChunk, SearchChunk.id == ChunkEmbedding.chunk_id)
-                .where(SearchChunk.source_id == SearchSource.id, ChunkEmbedding.model_id == model_id)
-            ),
+            vectors.source_has_embedding(model_id),
         )
         .distinct()
         .order_by(SearchSource.project_id)

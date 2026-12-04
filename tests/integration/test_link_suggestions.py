@@ -21,9 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
-from specivo.models.link_suggestion import EntitySuggestion, EntityVector
+from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.relation import IssueRelation
 from specivo.models.search import SearchSource
+from specivo.models.vectors import EntityVector
 from specivo.services import link_suggestion_service as svc
 from specivo.services.entity_link_service import KIND_SIMILAR, EntityLinkService
 from specivo.services.link_suggestion_decisions import decide
@@ -39,7 +40,7 @@ from tests.integration.link_suggestion_helpers import (
     unit,
 )
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 assert _no_queued_tasks  # the autouse fixture, imported to be active here
 
@@ -92,14 +93,15 @@ async def test_vector_is_the_normalised_mean_of_the_chunks(db_session, world, ba
         .join(SearchSource, SearchSource.id == EntityVector.search_source_id)
         .where(SearchSource.source_type == "issue", SearchSource.entity_id == item.id)
     )
-    assert [round(float(v), 4) for v in vector][:4] == [0.7071, 0.7071, 0.0, 0.0]
+    # halfvec: about three significant digits.
+    assert [round(float(v), 3) for v in vector][:4] == [0.707, 0.707, 0.0, 0.0]
 
     # Nothing changed: nothing is reported, so no computation is queued.
     assert await svc.refresh_vectors(db_session, model.id, items=[key(item)]) == set()
 
 
 async def test_vector_goes_when_the_embeddings_go(db_session, world, bare_model):
-    from specivo.models.search import ChunkEmbedding
+    from specivo.models.vectors import ChunkEmbedding
 
     model = bare_model
     item = await issue(db_session, world, world.home, "Emptied")
@@ -226,7 +228,8 @@ async def test_items_recomputation_replaces_only_their_suggestions(db_session, w
     assert await _suggested(db_session) == {_pair(root, near), _pair(other, other_near)}
 
     # The root is emptied: its vector goes, and with it its suggestions; the others stay.
-    from specivo.models.search import ChunkEmbedding, SearchChunk
+    from specivo.models.search import SearchChunk
+    from specivo.models.vectors import ChunkEmbedding
 
     root_chunks = (
         select(SearchChunk.id)

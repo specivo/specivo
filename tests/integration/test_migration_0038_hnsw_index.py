@@ -70,7 +70,8 @@ async def test_downgrade_drops_and_upgrade_rebuilds_the_index() -> None:
         assert await _index_state() is None
         assert not await _statistics_exist()
 
-        _alembic("upgrade", "head")
+        # Up to 0038 only: from 0115 on every model has an index of its own on its partition.
+        _alembic("upgrade", "0038")
         assert await _index_state() is True
         assert await _statistics_exist()
         definition = str(await _scalar("SELECT pg_get_indexdef(to_regclass(:name))", {"name": _INDEX}))
@@ -91,7 +92,8 @@ async def test_upgrade_replaces_an_invalid_index_left_by_an_interrupted_build() 
         await _execute("UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass(:name)", {"name": _INDEX})
         assert await _index_state() is False
 
-        _alembic("upgrade", "head")
+        # Up to 0038 only: from 0115 on every model has an index of its own on its partition.
+        _alembic("upgrade", "0038")
         assert await _index_state() is True
     finally:
         _alembic("upgrade", "head")

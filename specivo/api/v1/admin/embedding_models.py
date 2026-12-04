@@ -59,13 +59,14 @@ async def delete_embedding_model(
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """Delete an embedding model (admin only)."""
+    """Delete an embedding model and its vectors (admin only); the default model is refused (409)."""
+    from specivo.services.embedding_service import EmbeddingService
+
     result = await db.execute(select(EmbeddingModel).where(EmbeddingModel.id == model_id))
     model = result.scalar_one_or_none()
     if model is None:
         raise NotFoundError(f"Embedding model {model_id} not found")
-    await db.delete(model)
-    await db.flush()
+    await EmbeddingService().delete_model(db, model)
     return Response(status_code=204)
 
 
