@@ -127,6 +127,9 @@ _ADDITIVE = (
     "specivo_create_metadata_schema",
     "specivo_create_recurring_pattern",
     "specivo_create_meeting",
+    # Ops link, unlink, create_issue, decision, action_item: a repeated link answers "already
+    # linked", but create_issue adds an issue every time. An unlinked link can be made again.
+    "specivo_link_passage",
     "specivo_add_comment",
     "specivo_append_wiki",
     # Search-and-replace of the first occurrence: a repeat can hit the next one.
@@ -153,8 +156,11 @@ _ADDITIVE = (
 # Ops list, create, update, delete: create sets a budget, and delete removes it with its
 # alert history for good.
 # A transcript import (dry_run=false) adds passages; mode='replace' deletes the transcript it replaces.
+# Ops edit, split, merge, delete: a split adds a passage each time, and delete and merge
+# remove one (its text stays only in the transcript's history).
 _ADDITIVE_AND_DESTRUCTIVE = (
     "specivo_import_transcript",
+    "specivo_edit_passage",
     "specivo_ai_subscriptions",
     "specivo_ai_reimbursement_claims",
     "specivo_ai_spend_budgets",

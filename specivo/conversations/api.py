@@ -116,6 +116,7 @@ from specivo.conversations.services.speaker_service import (
 )
 from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions
 from specivo.conversations.services.transcript_redaction import list_for_reader as redactions_for_reader
+from specivo.conversations.services.transcript_review import CODE_HAS_LINKS as PASSAGE_HAS_LINKS
 from specivo.conversations.services.transcript_review import TranscriptReviewService
 from specivo.conversations.services.transcript_service import (
     PassageFilters,
@@ -146,6 +147,7 @@ __all__ = [
     "KIND_MEETING",
     "ORIGIN_MEETING_ROSTER",
     "PARTITION_MONTHS_AHEAD",
+    "PASSAGE_HAS_LINKS",
     "REDACTED_PLACEHOLDER",
     "ROLE_MEMBER",
     "ROLE_OWNER",

@@ -603,13 +603,15 @@ on them for approvals and retries:
   `specivo_complete_sprint`, `specivo_skip_recurrence_occurrence`,
   `specivo_ai_subscriptions` (its `delete` and `remove_member` ops),
   `specivo_ai_reimbursement_claims` and `specivo_ai_spend_budgets` (their `delete` ops),
-  `specivo_import_transcript` (a replace import deletes the transcript it replaces).
+  `specivo_import_transcript` (a replace import deletes the transcript it replaces),
+  `specivo_edit_passage` (merge and delete remove a passage).
 - **idempotentHint: true** -- updates by key, deletes, `specivo_add_relation`,
   `specivo_tag`, `specivo_ai_usage` and `specivo_notifications`: a repeat with
   the same arguments changes nothing more.
 - Creates, comments, appends, `specivo_edit_description`, `specivo_edit_wiki`,
   `specivo_log_time`, `specivo_log_ai_usage`, `specivo_timer`,
-  `specivo_metadata` and `specivo_ai_billing_accounts` are not idempotent: do not blindly retry them after a
+  `specivo_metadata`, `specivo_ai_billing_accounts`, `specivo_edit_passage` and
+  `specivo_link_passage` are not idempotent: do not blindly retry them after a
   timeout; check first whether the first call went through.
 - **openWorldHint** is false everywhere: every tool acts on this instance only.
   Tools with an `op` argument carry the hints of their most far-reaching op.

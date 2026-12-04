@@ -31,7 +31,14 @@ from specivo.conversations.schemas.transcript import (
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.mcp.tools._common import _log_tool, _meeting_not_found, _one_line, _parse_meeting_ref
-from specivo.mcp.tools.meeting_common import clock, content_block, open_meeting, speaker_line, validated
+from specivo.mcp.tools.meeting_common import (
+    clock,
+    content_block,
+    open_meeting,
+    passage_line,
+    speaker_line,
+    validated,
+)
 from specivo.models.user import User
 from specivo.services import transcript_access
 from specivo.services.meeting_service import principal_details
@@ -100,19 +107,12 @@ def _tokens(line: str) -> int:
     return len(line) // 4 + 1
 
 
-def _passage_line(passage: PassageOut) -> str:
-    """``p34 [00:12:05 Alex Kim] text``, the text on one line."""
-    who = passage.speaker_name or passage.speaker
-    head = " ".join(part for part in (clock(passage.start_ms), _one_line(who) if who else None) if part)
-    return f"p{passage.number} [{head or '-'}] {_one_line(passage.text)}"
-
-
 def _page_lines(rows: list[PassageOut], page: TranscriptPage) -> tuple[list[str], int | None, int]:
     """The lines within the limit and the budget, the number to read from next, and the tokens used."""
     lines: list[str] = []
     used = 0
     for passage in rows[: page.limit]:
-        line = _passage_line(passage)
+        line = passage_line(passage)
         cost = _tokens(line)
         if page.budget_tokens is not None and lines and used + cost > page.budget_tokens:
             return lines, passage.number, used

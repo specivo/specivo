@@ -61,6 +61,14 @@ async def refused(world: World, who: str, tool: ToolFn, **kwargs: Any) -> str:
     return str(exc.value)
 
 
+async def refused_fresh(db: AsyncSession, world: World, who: str, tool: ToolFn, **kwargs: Any) -> str:
+    """:func:`refused`, then the world's rows read again: the failed call rolled the shared session back."""
+    message = await refused(world, who, tool, **kwargs)
+    for row in (world.project, world.other, *world.users.values(), *world.issues.values()):
+        await db.refresh(row)
+    return message
+
+
 def plain_transcript(count: int, *, extra: dict[int, str] | None = None) -> str:
     """``Alex Kim: Line 1`` / ``Nok Sriwan: Line 2`` ... ; *extra* replaces the text of given positions."""
     lines = []
