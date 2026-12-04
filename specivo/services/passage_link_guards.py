@@ -33,7 +33,9 @@ anyone:
   forced, go ahead and remove such links with the passages (the
   ``on_delete`` and ``on_clear`` hooks); the delete refusal does not count
   them among the items the reader may not see. A link to a live target the
-  actor may not see still blocks all three.
+  actor may not see still blocks all three. Each removal of such links
+  (:func:`dead_held`) is audited, for administrators only
+  (``passage_link_audit``).
 
 Out of scope, on purpose: deleting a meeting or a project removes its links
 whatever their targets (it needs ``delete_meetings`` or the project's
@@ -110,6 +112,24 @@ def _live_held() -> ColumnElement[bool]:
         or_(
             PassageLink.target_issue_id.in_(_live_issues(Issue.id)),
             PassageLink.target_wiki_page_id.in_(_live_pages(WikiPage.id)),
+        ),
+    )
+
+
+def dead_held() -> ColumnElement[bool]:
+    """Held links whose target is dead: the ones a delete or a replace removes that nobody could unlink.
+
+    Not ``not_(_live_held())``: ``IN`` over a link's empty target column is
+    NULL, so a link to a dead page would be neither live nor dead.
+    """
+    return and_(
+        held_clause(),
+        or_(
+            and_(PassageLink.target_issue_id.is_not(None), PassageLink.target_issue_id.not_in(_live_issues(Issue.id))),
+            and_(
+                PassageLink.target_wiki_page_id.is_not(None),
+                PassageLink.target_wiki_page_id.not_in(_live_pages(WikiPage.id)),
+            ),
         ),
     )
 

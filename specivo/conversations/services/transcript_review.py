@@ -461,7 +461,7 @@ class TranscriptReviewService:
         first.start_ms, first.end_ms = merged_times((first.start_ms, first.end_ms), (second.start_ms, second.end_ms))
         first.text = merged
         removed, removed_id, removed_position = second.number, second.id, cast("int", second.position)
-        await passage_hooks.on_delete(session, [removed_id])
+        await passage_hooks.on_delete(session, [removed_id], actor)
         await session.delete(second)
         await self._flush(session)
         await self._shift_positions(session, conversation, removed_position, -1)
@@ -506,7 +506,7 @@ class TranscriptReviewService:
             },
         )
         position, passage_id = cast("int", passage.position), passage.id
-        await passage_hooks.on_delete(session, [passage_id])
+        await passage_hooks.on_delete(session, [passage_id], actor)
         await session.delete(passage)
         await self._flush(session)
         await self._shift_positions(session, conversation, position, -1)

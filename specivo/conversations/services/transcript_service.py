@@ -394,7 +394,7 @@ class TranscriptService:
                 )
             for check in _forced_clear_checks:
                 await check(session, conversation.id, actor)
-        await passage_hooks.on_clear(session, conversation.id)
+        await passage_hooks.on_clear(session, conversation.id, actor)
         await session.execute(
             delete(Passage).where(Passage.kind == conversation.kind, Passage.conversation_id == conversation.id)
         )

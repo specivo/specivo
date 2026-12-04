@@ -21,6 +21,9 @@ Passage links (:class:`PassageLinkHooks`)
       passages, which live in another schema, so nothing cascades.
     - **replace import**: every passage of the conversation goes, and its
       links with it (:meth:`PassageLinkHooks.on_clear`).
+
+      Both are given the user who deletes, so the hook can record what it
+      removed that nobody could have unlinked by hand.
     - **redact**: code points ``start..end`` of the text were replaced by
       the placeholder (:meth:`PassageLinkHooks.on_redact`). A span wholly
       before stays; one wholly after moves by the change in length; one that
@@ -54,11 +57,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
 
 
 class PassageLinkHooks(Protocol):
@@ -91,12 +97,12 @@ class PassageLinkHooks(Protocol):
         """The passage's text changed from *old_text* to *new_text* (already stored): carry or drop its spans."""
         ...
 
-    async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID]) -> None:
-        """Passages *passage_ids* are deleted (a delete, a merge): remove what still points at them."""
+    async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID], actor: User) -> None:
+        """Passages *passage_ids* are deleted by *actor* (a delete, a merge): remove what still points at them."""
         ...
 
-    async def on_clear(self, session: AsyncSession, conversation_id: int) -> None:
-        """Every passage of the conversation is deleted (a replace import)."""
+    async def on_clear(self, session: AsyncSession, conversation_id: int, actor: User) -> None:
+        """Every passage of the conversation is deleted by *actor* (a replace import)."""
         ...
 
 
@@ -183,14 +189,14 @@ async def on_edit(session: AsyncSession, passage_id: uuid.UUID, old_text: str, n
         await hooks.on_edit(session, passage_id, old_text, new_text)
 
 
-async def on_delete(session: AsyncSession, passage_ids: Sequence[uuid.UUID]) -> None:
+async def on_delete(session: AsyncSession, passage_ids: Sequence[uuid.UUID], actor: User) -> None:
     for hooks in _registered(_link_hooks):
-        await hooks.on_delete(session, passage_ids)
+        await hooks.on_delete(session, passage_ids, actor)
 
 
-async def on_clear(session: AsyncSession, conversation_id: int) -> None:
+async def on_clear(session: AsyncSession, conversation_id: int, actor: User) -> None:
     for hooks in _registered(_link_hooks):
-        await hooks.on_clear(session, conversation_id)
+        await hooks.on_clear(session, conversation_id, actor)
 
 
 async def reindex(
