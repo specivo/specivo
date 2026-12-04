@@ -11,7 +11,8 @@ links give no quote. The caller has checked that the reader may see the
 issue or page.
 
 The text is read from ``passages.text`` (a span of it, the passage, or the
-passages of a range joined with a space), which holds the placeholder where
+passages of a range joined with a space, from the range's start offset in
+its first passage to its end offset in its last), which holds the placeholder where
 a redaction hid words (``transcript_redaction``): a quote never shows
 redacted text, to administrators neither. It is cut to
 :data:`QUOTE_MAX_CHARS` code points at a character boundary.
@@ -238,6 +239,8 @@ def _visible_links(item: tuple[str, int], visible: ColumnElement[bool]) -> Selec
             PassageLink.passage_id,
             PassageLink.end_passage_id,
             PassageLink.end_passage_number,
+            PassageLink.span_start,
+            PassageLink.span_end,
             Meeting.id.label("meeting_id"),
             Meeting.number.label("meeting_number"),
             Meeting.title.label("meeting_title"),

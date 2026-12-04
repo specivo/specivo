@@ -16,7 +16,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, exists, func, literal, select
+from sqlalchemy import ColumnElement, Select, and_, case, exists, func, literal, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -161,21 +161,35 @@ def speakers_naming(external_participant_id: Any, conversation_ids: Select[Any])
 
 
 def quote_columns(links: Subquery, kind: str, max_chars: int) -> Select[Any]:
-    """*links* (columns ``conversation_id``, ``passage_id``, ``end_passage_id``) with their passages' quote parts.
+    """*links* with their passages' quote parts.
 
-    Adds the start passage's ``number``, ``text``, ``start_ms``,
-    ``speaker_id`` and ``position``, and ``range_text``: the passages of a
-    range in reading order, each cut to *max_chars* + 1 code points, joined
-    with a space and cut again (enough for any quote; at most *max_chars*
-    passages). A link whose start passage is gone is left out. The allowed
-    join ``passage_link_quotes``; the caller orders, pages and counts.
+    *links* has the columns ``conversation_id``, ``passage_id``,
+    ``end_passage_id``, ``span_start`` and ``span_end`` (of a range: where
+    its words begin in the first passage and stop in the last, in code
+    points; NULL for the whole passage at that end). Adds the start
+    passage's ``number``, ``text``, ``start_ms``, ``speaker_id`` and
+    ``position``, and ``range_text``: the passages of a range in reading
+    order, the first from its start offset and the last up to its end offset,
+    each cut to *max_chars* + 1 code points, joined with a space and cut again
+    (enough for any quote; at most *max_chars* passages). A link whose start
+    passage is gone is left out. The allowed join ``passage_link_quotes``; the
+    caller orders, pages and counts.
     """
     start, end, rng = aliased(Passage), aliased(Passage), aliased(Passage)
+    # PostgreSQL's substr and left count characters, which are code points in UTF-8, as the offsets are.
+    piece = case(
+        (
+            and_(rng.id == links.c.passage_id, links.c.span_start.is_not(None)),
+            func.substr(rng.text, links.c.span_start + 1),
+        ),
+        (and_(rng.id == links.c.end_passage_id, links.c.span_end.is_not(None)), func.left(rng.text, links.c.span_end)),
+        else_=rng.text,
+    )
     # Positions run 1..n without gaps, so the first passages of a range are a range of positions.
     range_text = (
         select(
             func.left(
-                func.string_agg(func.left(rng.text, max_chars + 1), aggregate_order_by(literal(" "), rng.position)),
+                func.string_agg(func.left(piece, max_chars + 1), aggregate_order_by(literal(" "), rng.position)),
                 max_chars + 1,
             )
         )

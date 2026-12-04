@@ -108,6 +108,8 @@ class PassageLinkIn:
     due_date: str | None = None
     title: str | None = None
     statement: str | None = None
+    span_start: int | None = None
+    span_end: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,7 +408,13 @@ async def _link(session: AsyncSession, user: User, target: _Target, data: Passag
     to = _target_ref(data, "link")
     body = validated(
         PassageLinkCreate,
-        {"target": to, "link_type": data.link_type or "discussed", "end_number": data.end_number},
+        {
+            "target": to,
+            "link_type": data.link_type or "discussed",
+            "end_number": data.end_number,
+            "span_start": data.span_start,
+            "span_end": data.span_end,
+        },
     )
     try:
         link = await _links.link(session, target.meeting, target.number, body, user)
@@ -475,12 +483,20 @@ async def _outcome(session: AsyncSession, user: User, target: _Target, op: str, 
     )
 
 
+def _refuse_offsets_outside_link(op: str, data: PassageLinkIn) -> None:
+    """span_start and span_end place a link's words: refused for the other ops rather than ignored."""
+    for field in ("span_start", "span_end"):
+        if op != "link" and getattr(data, field) is not None:
+            raise ValidationError(message=f"{field} applies only to op='link'", field=field)
+
+
 async def _link_passage(
     session: AsyncSession, user: User, ref: str, number: int, op: str, data: PassageLinkIn | None = None
 ) -> str:
     """Link, unlink, create an issue, or record an outcome from passage *number*; see ``specivo_link_passage``."""
     _check_op(op, LINK_OPS)
     data = data or PassageLinkIn()
+    _refuse_offsets_outside_link(op, data)
     if op == "create_issue":
         # Creating an issue needs only to open the meeting (and add_issues where the issue goes), as on REST.
         parsed, project, meeting = await open_meeting(session, user, ref, audit_reads=True)
