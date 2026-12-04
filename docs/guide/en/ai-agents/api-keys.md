@@ -118,11 +118,13 @@ The other changes around an issue follow the rule the agent itself is held to, c
 person as well, and the person must always be able to see the issue:
 
 - editing a comment, or adding and removing its files: *Edit any comment*, or *Edit own comments*
-  on the person's own comment or one the agent wrote; a private comment must be one the person may
+  on the person's own comment or one the agent wrote for that person (a comment the agent wrote
+  while it worked for somebody else is not theirs); a private comment must be one the person may
   read;
 - resolving or reopening a thread: *Edit issues*, unless the person or the agent is the issue's
   author or assignee;
-- adding a file to an issue: *Edit issues* or *Add comments*; changing or deleting a file: the same
+- adding a file to an issue: *Edit issues* or *Add comments*, or *Create issues* on an issue the
+  person or the agent created; changing or deleting a file: the same
   for the person's own files and the agent's, and for anybody else's the right to manage the files
   there (*Edit issues* on an issue, *Edit any comment* on a comment); a wiki page's files take
   *Create and edit wiki pages*;

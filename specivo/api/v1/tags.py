@@ -26,6 +26,7 @@ from specivo.schemas.tag import (
     TagUpdate,
     TagWithUsageOut,
 )
+from specivo.services import agent_write_guard
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import check_permission
 from specivo.services.project_service import ProjectService
@@ -473,7 +474,7 @@ async def bulk_tag_issues(
         if issue.project_id == project.id:
             valid_ids.append(issue.id)
     # An agent's person must edit and see each of them (the whole batch is refused otherwise).
-    await _tag_service.require_write(db, current_user, "issue", project, issue_ids=valid_ids)
+    await agent_write_guard.issue_tags(db, current_user, project.id, valid_ids)
 
     added = 0
     for name in data.add:

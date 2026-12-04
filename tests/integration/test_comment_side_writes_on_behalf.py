@@ -39,12 +39,19 @@ async def world(db_session: AsyncSession) -> World:
     return await build_world(db_session, "OBC")
 
 
-async def _comment(db: AsyncSession, w: World, who: str, notes: str, *, private: bool = False) -> int:
-    """A comment by *who* on ``seed``, written directly (no principal): its id."""
+async def _comment(
+    db: AsyncSession, w: World, who: str, notes: str, *, private: bool = False, written_for: str | None = None
+) -> int:
+    """A comment by *who* on ``seed``, written directly (no principal): its id.
+
+    An agent's comment records the person it worked for (*written_for*, by
+    default its current one), as one written through its key would.
+    """
     seed = await stored_issue(db, w.seed_id)
     assert seed is not None
     journal = await JournalService().add_comment(db, seed, w.user(who), notes)
     journal.is_private = private
+    journal.on_behalf_of_id = w.user(written_for).id if written_for else w.user(who).works_for_id
     await db.commit()
     return journal.id
 
@@ -119,6 +126,25 @@ async def test_somebody_elses_comment_needs_edit_notes_for_the_person_too(
     journal_id = await _comment(db_session, w, "loner", "Loner text")
     refused(await _edit(client, w, "for_alex", journal_id, "Changed"))
     assert (await _stored_journal(db_session, journal_id)).notes == "Loner text"
+
+
+async def test_a_comment_the_agent_wrote_for_somebody_else_is_not_its_new_persons_own(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """``for_alex`` once worked for ``dana``: what it wrote then is not alex's to edit, read or react to."""
+    w = world
+    await grant(db_session, w, "for_alex", "home", ["edit_own_notes"])
+    await grant(db_session, w, "alex", "home", ["edit_own_notes"])
+    journal_id = await _comment(db_session, w, "for_alex", "Written for dana", written_for="dana")
+    refused(await _edit(client, w, "for_alex", journal_id, "Changed"))
+    assert (await _stored_journal(db_session, journal_id)).notes == "Written for dana"
+
+    private_id = await _comment(db_session, w, "for_alex", "Private for dana", private=True, written_for="dana")
+    refused(await send(client, w, "for_alex", "POST", _journal_url(w, private_id, "reactions/heart/")))
+    assert await _reactions(db_session, private_id) == []
+    own_private = await _comment(db_session, w, "for_alex", "Private for alex", private=True)
+    resp = await send(client, w, "for_alex", "POST", _journal_url(w, own_private, "reactions/heart/"))
+    assert resp.status_code == 200, resp.text
 
 
 async def test_people_editing_comments_keep_their_own_rules(

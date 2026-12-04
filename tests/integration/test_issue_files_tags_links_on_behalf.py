@@ -236,6 +236,7 @@ async def _agent_comment(db: AsyncSession, w: World, who: str) -> int:
     seed = await stored_issue(db, w.seed_id)
     assert seed is not None
     journal = await JournalService().add_comment(db, seed, w.user(who), "With files")
+    journal.on_behalf_of_id = w.user(who).works_for_id  # as written through the agent's key
     await db.commit()
     return journal.id
 
@@ -274,6 +275,23 @@ async def test_removing_somebody_elses_file_from_a_comment_needs_edit_notes_for_
     resp = await send(client, w, "for_alex", "PATCH", url, data={"remove_attachment_ids": str(own)})
     assert resp.status_code == 200, resp.text
     assert await _attachment_ids(db_session, "Journal", journal_id) == [others]
+
+
+async def test_uploading_to_a_comment_follows_whose_comment_it_is(
+    client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path
+) -> None:
+    """``alex`` edits own comments only: his agent adds files to its comment written for him, not to loner's."""
+    w = world
+    await grant(db_session, w, "for_alex", "home", ["edit_notes"])
+    await grant(db_session, w, "alex", "home", ["edit_own_notes"])
+    own = await _agent_comment(db_session, w, "for_alex")
+    others = await _agent_comment(db_session, w, "loner")
+    refused(await _upload(client, w, "for_alex", "Journal", others))
+    resp = await _upload(client, w, "for_alex", "Journal", own)
+    assert resp.status_code == 201, resp.text
+    assert await _attachment_ids(db_session, "Journal", others) == []
+    assert await _attachment_ids(db_session, "Journal", own) == [resp.json()["id"]]
+    assert len(_stored_files(upload_dir)) == 1
 
 
 # ---------------------------------------------------------------------------

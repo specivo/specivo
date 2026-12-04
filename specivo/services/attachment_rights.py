@@ -43,12 +43,15 @@ async def require_can_attach(session: AsyncSession, user: User, container_type: 
     await agent_write_guard.attachment_add(session, user, container_type, container_id)
 
 
-async def require_can_change(session: AsyncSession, user: User, attachment: Attachment) -> None:
+async def require_can_change(
+    session: AsyncSession, user: User, attachment: Attachment, *, container_seen: bool = False
+) -> None:
     """Raise unless *user* may delete *attachment* or change its description (the caller found it visible).
 
     403 when they may not, 403 ``on_behalf_of_not_permitted`` when the
-    person an agent works for may not.
+    person an agent works for may not. *container_seen*: the caller already
+    checked that the person may read the container (the comment editor).
     """
     if not await _files.can_change_attachment(session, user, attachment):
         raise PermissionDeniedError(_("You do not have permission to change this file."))
-    await agent_write_guard.attachment_change(session, user, attachment)
+    await agent_write_guard.attachment_change(session, user, attachment, container_seen=container_seen)

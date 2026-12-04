@@ -734,7 +734,6 @@ async def detach_item(
     """
     from specivo.services.repository_hooks import append_metadata, scope_project_keys
 
-    await agent_write_guard.development_link_detach(session, actor, issue, target)
     item = await _linked_item(session, item_type, item_id, issue)
     if target is not None:
         if target.id == issue.id:
@@ -744,6 +743,7 @@ async def detach_item(
             raise ValidationError(
                 "The target issue is not in a project this repository may link to", field="target_issue_ref"
             )
+    await agent_write_guard.development_link_detach(session, actor, issue, target)
     link_model = IssueCommitLink if item_type == ITEM_COMMIT else IssuePullRequestLink
     item_column = IssueCommitLink.commit_id if item_type == ITEM_COMMIT else IssuePullRequestLink.pull_request_id
     await session.execute(delete(link_model).where(item_column == item_id, link_model.issue_id == issue.id))

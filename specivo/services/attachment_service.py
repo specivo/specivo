@@ -841,10 +841,11 @@ class AttachmentService:
         issues and comments count as *user*'s own (an agent's, for the person
         it works for: ``agent_write_guard``).
         """
-        own = {user.id, *own_ids}
         from specivo.models.issue import Issue
         from specivo.models.journal import Journal
         from specivo.services.permission_service import Permission, check_permission
+
+        own = {user.id, *own_ids}
 
         async def holds(project_id: int, permission: Permission) -> bool:
             return await check_permission(user, project_id, permission, session)

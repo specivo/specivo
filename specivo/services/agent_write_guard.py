@@ -38,8 +38,9 @@ the actor's own workflow check, without the person's allowed statuses.
 A write whose actor rule is more than one permission (edit a comment:
 ``edit_notes``, or ``edit_own_notes`` on one's own) runs that same rule for
 the person (:func:`require_person_rule`). What the agent wrote counts as the
-person's own there (``own_ids``), as for time entries: an agent's comment or
-file is its person's to edit while the person may edit their own.
+person's own there (``own_ids``): a comment only when it was written for
+that person (it records them), an issue or a file whoever the agent worked
+for (they do not record the person), as for time entries.
 """
 
 from __future__ import annotations
@@ -204,9 +205,9 @@ async def comment_edit(
 ) -> None:
     """An edit of comment *journal* on *issue* (its text, its files): ``CommentService.can_edit``, for the person.
 
-    ``edit_notes``, or ``edit_own_notes`` on the person's or the agent's own
-    comment; the person must see the issue and be able to read the comment.
-    Files added (*adds_files*) to a private note take an administrator
+    ``edit_notes``, or ``edit_own_notes`` on the person's own comment or one
+    the agent wrote for them (:func:`_comment_owners`); the person must see
+    the issue and be able to read the comment. Files added (*adds_files*) to a private note take an administrator
     person, as for the actor (``CommentService.can_add_files``).
     """
 
@@ -218,7 +219,7 @@ async def comment_edit(
             return False
         files = AttachmentService()
         return await _reads_comment(session, actor, person, journal) and await files.can_attach_to_container(
-            session, person, "Journal", journal.id, own_ids=(actor.id,)
+            session, person, "Journal", journal.id, own_ids=_comment_owners(actor, person, journal)
         )
 
     await require_person_rule(session, actor, Permission.EDIT_NOTES, issue.project_id, may_edit, issue_ids=[issue.id])
@@ -227,9 +228,10 @@ async def comment_edit(
 async def comment_resolve(session: AsyncSession, actor: User, issue: Issue, journal: Journal) -> None:
     """A resolve or unresolve of the thread of *journal* on *issue*: ``CommentService.can_resolve``, for the person.
 
-    The person (or the agent) is the issue's author or assignee, or the
-    person holds ``edit_issues``; the person must see the issue and be able
-    to read the comment.
+    The person (or the agent: issues do not record the person, so whoever it
+    worked for) is the issue's author or assignee, or the person holds
+    ``edit_issues``; the person must see the issue and be able to read the
+    comment.
     """
 
     async def may_resolve(person: User) -> bool:
@@ -273,12 +275,12 @@ async def _reads_comment(session: AsyncSession, actor: User, person: User, journ
     """Whether *person* may read *journal* (``JournalService.get_readable``); the agent's own comment counts as theirs.
 
     A private note takes ``view_private_notes`` unless it is the person's own;
-    one the agent wrote counts as the person's too (the issue itself is
+    one the agent wrote for them counts as theirs too (the issue itself is
     checked by the caller).
     """
     if journal.issue_id is None:
         return False
-    if journal.user_id == actor.id:
+    if _comment_owners(actor, person, journal):
         return True
     from specivo.services.journal_service import JournalService
 
@@ -287,6 +289,16 @@ async def _reads_comment(session: AsyncSession, actor: User, person: User, journ
     except NotFoundError:
         return False
     return True
+
+
+def _comment_owners(actor: User, person: User, journal: Journal) -> tuple[int, ...]:
+    """``(actor.id,)`` when the agent wrote *journal* for *person*, else nothing.
+
+    A comment records whom it was written for (``on_behalf_of_id``), so a
+    comment the agent wrote while it worked for somebody else, or for
+    nobody, never becomes its current person's own after a reassignment.
+    """
+    return (actor.id,) if journal.user_id == actor.id and journal.on_behalf_of_id == person.id else ()
 
 
 async def issue_watch(session: AsyncSession, actor: User, issue: Issue) -> None:
@@ -319,30 +331,53 @@ async def attachment_add(session: AsyncSession, actor: User, container_type: str
         from specivo.services.attachment_service import AttachmentService
 
         files = AttachmentService()
+        own_ids = await _file_owners(session, actor, person, container_type, container_id)
         return await files.can_view_container(
             session, person, container_type, container_id
-        ) and await files.can_attach_to_container(session, person, container_type, container_id, own_ids=(actor.id,))
+        ) and await files.can_attach_to_container(session, person, container_type, container_id, own_ids=own_ids)
 
     await _file_write(session, actor, container_type, container_id, may_attach)
 
 
-async def attachment_change(session: AsyncSession, actor: User, attachment: Attachment) -> None:
+async def attachment_change(
+    session: AsyncSession, actor: User, attachment: Attachment, *, container_seen: bool = False
+) -> None:
     """A deletion of *attachment*, or a change of its description: the person may open and change it.
 
     ``AttachmentService.can_change_attachment`` for the person: their own
     file and the agent's need the right to add files to the container,
-    anybody else's the right to manage them.
+    anybody else's the right to manage them. *container_seen*: the caller
+    checked that the person reads the container (a comment being edited).
     """
 
     async def may_change(person: User) -> bool:
         from specivo.services.attachment_service import AttachmentService
 
         files = AttachmentService()
-        return await files.can_view_container(
-            session, person, attachment.container_type, attachment.container_id
-        ) and await files.can_change_attachment(session, person, attachment, own_ids=(actor.id,))
+        ctype, cid = attachment.container_type, attachment.container_id
+        if not container_seen and not await files.can_view_container(session, person, ctype, cid):
+            return False
+        own_ids = await _file_owners(session, actor, person, ctype, cid)
+        return await files.can_change_attachment(session, person, attachment, own_ids=own_ids)
 
     await _file_write(session, actor, attachment.container_type, attachment.container_id, may_change)
+
+
+async def _file_owners(
+    session: AsyncSession, actor: User, person: User, container_type: str, container_id: int
+) -> tuple[int, ...]:
+    """Whose issues, comments and files count as *person*'s own for a file write: the agent's, as a rule.
+
+    On a comment, only when the agent wrote it for *person* (:func:`_comment_owners`).
+    Issues and files do not record the person, so there the agent's own
+    count whoever it worked for, as time entries do.
+    """
+    if container_type != "Journal":
+        return (actor.id,)
+    from specivo.models.journal import Journal as JournalModel
+
+    journal = await session.get(JournalModel, container_id)
+    return () if journal is None else _comment_owners(actor, person, journal)
 
 
 async def _file_write(

@@ -180,7 +180,8 @@ class CommentService:
         """Change comment *journal*: its text (when *notes* is not None), add *files*, remove files.
 
         The caller checks :meth:`can_edit`; an agent's person is checked here
-        (``agent_write_guard.comment_edit``), before anything is written.
+        (``agent_write_guard.comment_edit``), under the journal lock and
+        before anything is written.
         Removing a file someone else attached takes the right to change it
         (``attachment_rights.require_can_change``), ``PermissionDeniedError``
         otherwise; an id that is not a file of this comment is
@@ -191,7 +192,6 @@ class CommentService:
         if journal.issue_id != issue.id:
             raise NotFoundError(f"Journal {journal.id} not found on this issue")
         files = [f for f in files if f.filename]
-        await agent_write_guard.comment_edit(session, user, issue, journal, adds_files=bool(files))
         if files and not self.can_add_files(user, journal):
             raise ValidationError(_("Files cannot be added to a private note."), field="files")
 
@@ -201,6 +201,7 @@ class CommentService:
         # is gone when the second looks, and is not removed (and recorded) twice.
         await self._journals.lock_issue(session, issue.id)
         await session.refresh(journal)
+        await agent_write_guard.comment_edit(session, user, issue, journal, adds_files=bool(files))
         current = await self._attachments.list_for_container(session, "Journal", journal.id)
         by_id = {a.id: a for a in current}
         to_remove: list[Attachment] = []
@@ -208,7 +209,8 @@ class CommentService:
             attachment = by_id.get(attachment_id)
             if attachment is None:
                 raise NotFoundError(f"Attachment {attachment_id} not found on this comment")
-            await require_can_change(session, user, attachment)
+            # The person's right to read this comment was checked by comment_edit above.
+            await require_can_change(session, user, attachment, container_seen=True)
             to_remove.append(attachment)
 
         self._check_count(len(current) - len(to_remove) + len(files))
