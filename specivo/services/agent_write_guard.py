@@ -4,7 +4,8 @@ An agent never exceeds the person it acts for (``acting_principal.require``).
 The services that write issues (create, update, move, delete), comments,
 wiki pages (create, edit, rename, move, protect, delete, restore), recurring
 patterns (create, update, delete, skip, override, split) and time entries (a new
-entry or timer, ``TimeEntryService.require_can_log``) call these helpers, so every entry point
+entry or timer, ``TimeEntryService.require_can_log``; an edit or a deletion,
+``TimeEntryService.update`` and ``delete``) call these helpers, so every entry point
 gets the check: REST, MCP, bulk edit, the web pages and the tools built on
 the services (a passage's ``create_issue``, the scheduling cascade). Recurring
 generation runs a pattern by an agent under the agent's principal
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.issue import Issue
+    from specivo.models.time_entry import TimeEntry
     from specivo.models.user import User
     from specivo.models.wiki import WikiPage
     from specivo.schemas.issue import IssueUpdate
@@ -159,6 +161,53 @@ async def recurring_pattern_write(session: AsyncSession, actor: User, project_id
 async def time_entry_log(session: AsyncSession, user: User, project_id: int, issue_id: int | None) -> None:
     """A new time entry (or a timer) in *project_id*, on *issue_id* when given: the person needs ``log_time``."""
     await require_in_project(session, user, Permission.LOG_TIME, project_id, issue_ids=[issue_id])
+
+
+async def time_entry_edit(session: AsyncSession, actor: User, entry: TimeEntry) -> None:
+    """An edit or a deletion of *entry*: the person must be able to make it themselves.
+
+    The same rule as ``TimeEntryService.can_edit``, for the person: the
+    person's own entries and the agent's own need ``log_time`` (or
+    ``manage_time_entries``), anybody else's (the person's other agents'
+    included) ``manage_time_entries``; an administrator person passes. The
+    person must also be able to read the entry as the REST route lets them
+    (``TimeEntryService.get_visible``: time entry visibility, and the issue
+    unless it is their own entry), except the agent's own entries, which the
+    person reads through the issue only (an ``own`` visibility never shows
+    another account's entries). Any entry of the agent's account counts as
+    its own, also one logged while it worked for somebody else: entries do
+    not record the person.
+    """
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
+    agents_own = entry.user_id == actor.id
+    permission = Permission.MANAGE_TIME_ENTRIES
+    if (agents_own or entry.user_id == principal.on_behalf_of_id) and await acting_principal.person_refusal(
+        session, actor, permission, entry.project_id
+    ) is not None:
+        permission = Permission.LOG_TIME
+    issue_ids = [entry.issue_id] if agents_own else []
+    await require_in_project(session, actor, permission, entry.project_id, issue_ids=issue_ids)
+    if not agents_own and not await _person_reads_time_entry(session, principal.on_behalf_of_id, entry.id):
+        await acting_principal.refuse(
+            session, actor, principal, permission, entry.project_id, acting_principal.CODE_NOT_PERMITTED
+        )
+
+
+async def _person_reads_time_entry(session: AsyncSession, person_id: int | None, entry_id: int) -> bool:
+    """Whether the person *person_id* may open time entry *entry_id* (``TimeEntryService.get_visible``)."""
+    from specivo.models.user import User as UserModel
+    from specivo.services.time_entry_service import TimeEntryService
+
+    person = await session.get(UserModel, person_id) if person_id is not None else None
+    if person is None:  # pragma: no cover - require_in_project refused a missing person already
+        return False
+    try:
+        await TimeEntryService().get_visible(session, entry_id, person)
+    except NotFoundError:
+        return False
+    return True
 
 
 async def wiki_page_create(session: AsyncSession, author: User, project_id: int, parent_id: int | None) -> None:

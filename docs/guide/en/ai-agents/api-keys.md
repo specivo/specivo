@@ -109,7 +109,10 @@ delete an issue, comment on it, create, edit, rename, move, protect, delete or r
 relate issues, work with meetings, change a recurring pattern or one of its occurrences, or log time
 (by hand or with a timer; *Log time*), both the
 agent's account and the person need the permission in the project and must be able to see the issue
-or page. A move needs it in both projects. Otherwise the request is refused with
+or page. A move needs it in both projects. To edit or delete a time entry, the person must be able to
+make that change too: the person's own entries and the ones the agent logged need *Log time*, anybody
+else's (another agent's included) need *Edit any time entry*. The person must also be able to open the
+entry (for an entry the agent logged: see its issue). Otherwise the request is refused with
 403 `on_behalf_of_not_permitted`, nothing is saved, and the
 [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`. The issues a
 recurring pattern generates later are checked for the person too: if they can no longer add issues
