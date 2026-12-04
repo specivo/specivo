@@ -395,6 +395,9 @@ class AuditEvent(StrEnum):
     # not make it, or is not active (``reason``: ``on_behalf_of_not_permitted``,
     # ``on_behalf_of_inactive``; ``on_behalf_of``: that person's id;
     # ``api_key_id``). The permission is in ``permission``; the items are never named.
+    # The recurring generator also writes it with ``on_behalf_of_reassigned`` (no permission) when
+    # the agent that authored or last saved a pattern now works for another person than the one it
+    # saved it for (``on_behalf_of``); ``works_for`` is the person it works for now.
     ON_BEHALF_OF_REFUSED = "on_behalf_of_refused"
     # A run of the recurring generator created nothing for a pattern because its author is not
     # active or lacks a permission in the project; written once per run that skipped occurrences.
@@ -404,7 +407,7 @@ class AuditEvent(StrEnum):
     # recorded as skipped).
     RECURRING_AUTHOR_REFUSED = "recurring_author_refused"
     # Someone made themselves a recurring pattern's author (REST or MCP take-over): ``user_id`` the new
-    # author, ``resource_id`` the pattern; ``details``: ``previous_author_id``.
+    # author, ``resource_id`` the pattern; ``details``: ``previous_author_id``, ``previous_author_person_id``.
     RECURRING_PATTERN_TAKEN_OVER = "recurring_pattern_taken_over"
     # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
     # bearer token, refused ones included: ``method``, the route template (never the raw

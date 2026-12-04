@@ -63,12 +63,17 @@ The author must still be allowed
     in :mod:`specivo.services.recurring_refusal`, together with the check of
     the last writer's person (an agent that edited someone else's pattern).
 
-An agent's pattern acts for the agent's person
+An agent's pattern acts for the person it was saved for
     Generation writes as the pattern's author. When the author is a service
-    account, it runs under that account's principal
-    (``acting_principal.as_account``), so for an agent working for a person
-    the "on behalf of" guard of ``IssueService.create`` checks the person,
-    and the history names them. Before creating anything the run asks whether
+    account, it runs under that account's principal for the person it
+    worked for when it saved the pattern (``author_person_id``,
+    ``acting_principal.as_saved_account``), so for an agent working for a
+    person the "on behalf of" guard of ``IssueService.create`` checks that
+    person, the history names them and the issue records them
+    (``issues.on_behalf_of_id``). While the agent now works for somebody
+    else (or for nobody), each due occurrence is skipped with
+    ``on_behalf_of_reassigned`` (see ``recurring_refusal``): the content was
+    written for the recorded person. Before creating anything the run asks whether
     the person may still add issues in the project and is active
     (``acting_principal.person_refusal``), and, for a pattern whose privacy
     differs from its tracker's default, still holds ``set_issues_private``
@@ -212,7 +217,8 @@ class RecurringGenerator(RecurringOccurrenceReader):
             locale=locale,
         )
 
-        with acting_principal.as_account(author) as principal:
+        # The person recorded at the save, not the one the agent works for now (``recurring_refusal``).
+        with acting_principal.as_saved_account(author, pattern.author_person_id) as principal:
             run.refusal = await recurring_refusal.check(session, pattern, project, author, principal)
             if pattern.anchor_mode == "fixed":
                 created = await self._materialize_fixed(session, run)

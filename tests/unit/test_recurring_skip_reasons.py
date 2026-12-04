@@ -40,6 +40,12 @@ _CASES = [
         "The person the agent works for lacks a permission",
         "on_behalf_of_not_permitted",
     ),
+    (
+        "on_behalf_of_reassigned",
+        None,
+        "The agent now works for another person than the one it saved the pattern for",
+        "on_behalf_of_reassigned",
+    ),
     ("author_inactive", None, "The pattern's author is not active", "author_inactive"),
     (
         "author_not_permitted",

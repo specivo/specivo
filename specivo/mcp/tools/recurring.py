@@ -254,11 +254,12 @@ async def _take_over_recurring_pattern(session: AsyncSession, user: User, projec
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "manage_recurring_tasks")
     pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
-    previous = pattern.author_id
-    # The service audits the change (``recurring_pattern_taken_over``); taking over one's own pattern changes nothing.
+    previous = (pattern.author_id, pattern.author_person_id)
+    # The service audits the change (``recurring_pattern_taken_over``); taking over one's own pattern changes
+    # nothing, unless an agent now works for another person than the one recorded for it.
     pattern = await _recurring_pattern_svc.take_over(session, pattern, user, lock_version=pattern.lock_version)
     await session.flush()
-    if previous == user.id:
+    if previous == (pattern.author_id, pattern.author_person_id):
         return f"You are already the author of recurring pattern '{pattern.name}' (ID: {pattern.id})."
     return f"You are now the author of recurring pattern '{pattern.name}' (ID: {pattern.id})."
 

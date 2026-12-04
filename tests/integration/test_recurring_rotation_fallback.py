@@ -178,7 +178,11 @@ async def test_an_agents_pattern_passes_over_members_by_the_same_rule(db_session
     agent path of generation to the same rule.
     """
     w = world
-    pattern = await _rotating_pattern(db_session, w, ["idle", "mate"], author_id=w.user("helper").id)
+    helper = w.user("helper")
+    # Saved by ``helper`` for its person, as the pattern service records it.
+    pattern = await _rotating_pattern(
+        db_session, w, ["idle", "mate"], author_id=helper.id, author_person_id=helper.works_for_id
+    )
 
     assert await _generate(db_session, pattern, 2) == [w.user("mate").id, w.user("mate").id]
 
