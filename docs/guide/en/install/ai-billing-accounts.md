@@ -249,7 +249,8 @@ The entries stay listed under the agent.
 - The agent's employee-paid usage does not appear in the person's monthly
   [reimbursement claim](#reimbursement-claims).
 - The change is recorded in the [audit log](audit-log.md#agent-sessions-and-hermes-receivers). Over the
-  API: `PUT /api/v1/admin/users/{id}/works-for/` with `{"works_for_id": 12}`, or `null` to clear it.
+  API: `PUT /api/v1/admin/users/{id}/works-for/` with `{"works_for_id": 12}`, or `null` to clear it,
+  as an administrator signed in: an API key gets `403 api_key_not_allowed`.
 
 ## With your AI agent
 

@@ -263,6 +263,15 @@ and a message on the account's page), and `python -m specivo.cli.admin create` r
 service account an administrator while it works for such a person. Make the agent work for an
 administrator, or for nobody, first.
 
+Only an administrator signed in to Specivo can change who an agent works for. An API key gets `403`
+with the code `api_key_not_allowed`, whoever the key belongs to, so an agent cannot clear its own
+**Works for**, or another agent's, to keep its administrator rights after its person loses theirs.
+For the same reason a key cannot grant rights to its own account: it cannot put its account into a
+group, give its account a project membership or change the roles of one, directly or through a
+group it is in, or change the permissions or visibility of a role its account holds (the
+**Non member** role included). To give up roles, remove the membership instead. Each refusal is recorded in the [audit log](../install/audit-log.md#what-is-recorded) as
+an API request with status `403`.
+
 !!! tip "Match the role to the job"
     The agent can only do what its account's role allows. Give the service account a read-only role
     on projects where the agent should look but not touch, and a write-capable role only where you
@@ -289,7 +298,8 @@ Signing in again does not switch them back on: do that on your API keys page, or
 
 A key belonging to an administrator can run most administration through the API: reading users,
 locking or deactivating an account, revoking keys, project and workflow settings. It cannot do
-anything that hands out a way to sign in or to act as somebody else. These need an administrator
+anything that hands out a way to sign in or to act as somebody else, or that widens what the key's
+own account or an agent may do. These need an administrator
 signed in to Specivo, and a key gets `403` with the code `api_key_not_allowed`:
 
 - resetting a user's password (`POST /api/v1/admin/users/{id}/reset-password/`);
@@ -299,6 +309,13 @@ signed in to Specivo, and a key gets `403` with the code `api_key_not_allowed`:
 - unlocking or reactivating an account (`POST /api/v1/admin/users/{id}/unlock/`,
   `.../reactivate/`, and the **Reactivate** button when called with a key);
 - creating an API key for a user (`POST /api/v1/admin/users/{id}/api-keys/`);
+- changing who a service account works for (`PUT /api/v1/admin/users/{id}/works-for/`);
+- granting rights to the key's own account: adding it to a group
+  (`POST /api/v1/admin/groups/{id}/users/`), or adding or changing a project membership held by
+  the account or by a group it is in (`POST /api/v1/projects/{key}/members/`,
+  `PATCH /api/v1/projects/{key}/members/{type}/{id}/`), or changing the permissions or visibility
+  of a role the account holds (`PATCH /api/v1/admin/roles/{id}/`). The same changes for other
+  accounts and roles, renaming a role, and leaving a group or a project, still work with a key;
 - changing single sign-on: creating, editing or deleting identity providers and their group
   mappings, and saving the authentication settings (see
   [Single sign-on](../install/single-sign-on/index.md#offboarding-people)).

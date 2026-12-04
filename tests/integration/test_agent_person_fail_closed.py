@@ -219,14 +219,14 @@ async def test_an_agent_whose_person_is_deactivated_opens_and_writes_nothing(
     # Another agent, whose person is active, is untouched.
     assert (await call(client, world, "agent_for_deleter", "GET", meeting_url)).status_code == 200
 
-    # An administrator reassigns the agent: it acts for the new person, never autonomously.
-    resp = await call(
-        client,
-        world,
-        "admin",
-        "PUT",
+    # An administrator signed in reassigns the agent: it acts for the new person, never autonomously.
+    from specivo.core.config import get_settings
+    from specivo.services.auth_service import _make_access_token
+
+    resp = await client.put(
         f"/api/v1/admin/users/{world.user('agent_for_author').id}/works-for/",
         json={"works_for_id": world.user("deleter").id},
+        headers={"Authorization": f"Bearer {_make_access_token(world.user('admin'), get_settings())}"},
     )
     assert resp.status_code == 200, resp.text
     resp = await call(client, world, "agent_for_author", "POST", f"{meeting_url}links/", json={"target": target})

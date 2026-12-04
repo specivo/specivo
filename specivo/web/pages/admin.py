@@ -405,7 +405,7 @@ async def admin_change_user_email(
 async def admin_set_works_for(
     user_id: int,
     request: Request,
-    user: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin_session)],
     db: AsyncSession = DB_SESSION,
     works_for_id: Annotated[str, Form(max_length=20)] = "",
     works_for_login: Annotated[str, Form(max_length=100)] = "",
