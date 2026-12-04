@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import and_, delete, exists, func, or_, select
+from sqlalchemy import ARRAY, Text, and_, delete, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -54,11 +54,28 @@ def _normal(name: str) -> str:
     return " ".join(name.split())
 
 
+def _name_key(project_id: int, name: ColumnElement[str] | str) -> ColumnElement[int]:
+    """The advisory lock key of *name* in the project, folded with SQL lower(), the function the name match uses."""
+    return func.hashtextextended(func.concat(f"external_participant:{project_id}:", func.lower(name)), 0)
+
+
 async def _lock_name(session: AsyncSession, project_id: int, name: str) -> None:
     """Serialise writes of one name in one project until the transaction ends (names are not unique in SQL)."""
-    # Folded with SQL lower(), the function the name match uses, so both agree on every name.
-    key = func.concat(f"external_participant:{project_id}:", func.lower(name))
-    await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+    await session.execute(select(func.pg_advisory_xact_lock(_name_key(project_id, name))))
+
+
+async def _lock_names(session: AsyncSession, project_id: int, names: Sequence[str]) -> None:
+    """:func:`_lock_name` for each of *names*, in the order of their keys, in one statement.
+
+    Two transactions locking overlapping sets of names take them in the same
+    order, so they queue instead of deadlocking. PostgreSQL evaluates a
+    volatile function of the select list after the ORDER BY, so the locks are
+    taken in key order. Re-entrant: a name locked again later in the
+    transaction (``update``) does not wait.
+    """
+    given = func.unnest(literal(list(names), ARRAY(Text))).table_valued("name").alias("given")
+    keys = select(_name_key(project_id, given.c.name).label("key")).distinct().subquery()
+    await session.execute(select(func.pg_advisory_xact_lock(keys.c.key)).select_from(keys).order_by(keys.c.key))
 
 
 async def lock_guest_changes(session: AsyncSession, project_id: int) -> None:
@@ -170,12 +187,20 @@ class ExternalParticipantService:
         return list(rows.scalars()), int(total)
 
     async def get(
-        self, session: AsyncSession, project_id: int, participant_id: int, reader: User, *, to_change: bool = False
+        self,
+        session: AsyncSession,
+        project_id: int,
+        participant_id: int,
+        reader: User,
+        *,
+        to_change: bool = False,
     ) -> ExternalParticipant:
         """The person if *reader* may see them (with *to_change*: may open every meeting they are in); else 404.
 
         With *to_change* the row is locked before the check, so a person added
         to a meeting the reader may not open meanwhile is refused, not changed.
+        A change goes through :meth:`change`, which takes the locks that must
+        come before the row lock.
         """
         if to_change:
             # Lock first, then check in a new statement: a meeting that named the person meanwhile is seen.
@@ -278,10 +303,41 @@ class ExternalParticipantService:
         await session.flush()
         return row
 
+    async def change(
+        self, session: AsyncSession, project_id: int, participant_id: int, data: ExternalParticipantUpdate, actor: User
+    ) -> ExternalParticipant:
+        """Lock and change the person (404 as :meth:`get` with *to_change*, 409 as :meth:`update`).
+
+        A rename takes its locks in the order every other writer of names
+        does: the project's guest lock (:func:`lock_guest_changes`, as meeting
+        writes take it first), then the advisory locks of the current and the
+        new name in key order (:func:`_lock_names`), and only then the row
+        lock. Naming a person by name takes the name lock before it
+        share-locks the row, and a meeting write may hold several rows and
+        names; taking the row first could deadlock with either. The current
+        name is read before the locks: if a rename commits in between, its
+        lock is merely not needed, since every name lock taken after the row lock
+        is one already held.
+        """
+        if data.name is not None:
+            await lock_guest_changes(session, project_id)
+            current = await session.scalar(
+                select(ExternalParticipant.name).where(
+                    ExternalParticipant.id == participant_id, ExternalParticipant.project_id == project_id
+                )
+            )
+            await _lock_names(session, project_id, [_normal(data.name), *([current] if current is not None else [])])
+        row = await self.get(session, project_id, participant_id, actor, to_change=True)
+        return await self.update(session, row, data, actor)
+
     async def update(
         self, session: AsyncSession, row: ExternalParticipant, data: ExternalParticipantUpdate, actor: User
     ) -> ExternalParticipant:
-        """Change the person; a new name may not be one the actor can already see on someone else (409)."""
+        """Change the person; a new name may not be one the actor can already see on someone else (409).
+
+        *row* must have been locked by :meth:`change`, which takes the name
+        locks first; a rename from a row locked any other way can deadlock.
+        """
         fields = data.model_dump(exclude_unset=True)
         if "name" in fields:
             name = _normal(str(fields["name"]))

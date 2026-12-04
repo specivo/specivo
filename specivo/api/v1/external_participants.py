@@ -92,8 +92,7 @@ async def update_external_participant(
     db: AsyncSession = DB_SESSION,
 ) -> ExternalParticipantOut:
     project = await _project(db, project_key, current_user, Permission.MANAGE_MEETINGS, request)
-    row = await _service.get(db, project.id, participant_id, current_user, to_change=True)
-    row = await _service.update(db, row, data, current_user)
+    row = await _service.change(db, project.id, participant_id, data, current_user)
     return ExternalParticipantOut.model_validate(row)
 
 
