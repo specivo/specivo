@@ -24,7 +24,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.selectable import Subquery
 
 from specivo.conversations.cross_schema_allowlist import comment
-from specivo.conversations.models.passage import Passage, Speaker
+from specivo.conversations.models.passage import STATE_LIVE, Passage, Speaker
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +84,9 @@ async def passage_times_by_number(
         return {}
     rows = await session.execute(
         select(Passage.conversation_id, Passage.number, Passage.updated_at).where(
-            Passage.kind == kind, tuple_(Passage.conversation_id, Passage.number).in_(pairs)
+            Passage.kind == kind,
+            Passage.state == STATE_LIVE,
+            tuple_(Passage.conversation_id, Passage.number).in_(pairs),
         )
     )
     return {(int(cid), int(number)): updated for cid, number, updated in rows.all()}

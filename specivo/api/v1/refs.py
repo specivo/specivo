@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC
+
 from fastapi import APIRouter, Depends
 
 from specivo.core.database import DbSession
@@ -25,5 +27,6 @@ async def resolve(
     (``visible: false`` and nothing else). Read-only; 200 with one answer per
     ref, in order. 422 for more refs than the limit.
     """
-    answers = await resolve_refs(db, current_user, data.refs, data.since)
-    return ResolveRefsOut(since=data.since, items=[ResolvedRefOut.model_validate(a) for a in answers])
+    since = data.since.replace(tzinfo=UTC) if data.since and data.since.tzinfo is None else data.since
+    answers = await resolve_refs(db, current_user, data.refs, since)
+    return ResolveRefsOut(since=since, items=[ResolvedRefOut.model_validate(a) for a in answers])

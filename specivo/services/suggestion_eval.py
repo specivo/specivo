@@ -33,7 +33,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.user import User
 from specivo.search import vectors
-from specivo.services.entity_link_refs import RefError
 from specivo.services.entity_link_types import WIKI_PAGE, parse_item_ref, wiki_ref
 
 Item = tuple[str, int]
@@ -330,8 +329,10 @@ async def _refs(session: AsyncSession, items: list[Item], known: dict[Item, str]
 
 
 def _is_wiki_ref(text: str) -> bool:
-    """Whether *text* is a full wiki page ref (``wiki:ACME/slug``) rather than a slug of the issue's wiki."""
-    try:
-        return parse_item_ref(text).type == WIKI_PAGE
-    except RefError:
+    """Whether *text* is a wiki page ref (``wiki:ACME/slug``) rather than a slug of the issue's wiki.
+
+    A malformed ``wiki:`` text is refused rather than read as a slug.
+    """
+    if not text.strip().lower().startswith("wiki:"):
         return False
+    return parse_item_ref(text).type == WIKI_PAGE

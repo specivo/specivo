@@ -27,8 +27,8 @@ statement a missing one would not. A text that is not a ref answers an
 kind of item this check does not cover yet (attachments, commits, pull
 requests); the code depends on the text alone, never on what exists.
 
-At most ``RESOLVE_REFS_MAX`` refs per call. Read-only: nothing is written but
-the caller's audit row.
+At most ``RESOLVE_REFS_MAX`` refs per call. Read-only: nothing is written here
+(the MCP tool logs its call in the security audit; the REST route does not).
 """
 
 from __future__ import annotations
@@ -223,32 +223,53 @@ async def _issues(
     out: dict[ItemRef, _Found] = {}
     decided: set[tuple[str, int]] = set()
     for key, number, issue_id, project_key, sequence, updated_at, project_id, ok in rows:
-        if (key, number) in decided:
+        # The first candidate the reader may open decides: a hidden one never shadows a visible one.
+        if (key, number) in decided or not ok:
             continue
         decided.add((key, number))
-        if ok:
-            display = f"{project_key}-{sequence}"
-            out[ItemRef(ISSUE, key, number)] = _Found(
-                ItemRef(ISSUE, project_key, sequence), issue_url(display), updated_at, issue_id, project_id
-            )
+        display = f"{project_key}-{sequence}"
+        out[ItemRef(ISSUE, key, number)] = _Found(
+            ItemRef(ISSUE, project_key, sequence), issue_url(display), updated_at, issue_id, project_id
+        )
     return out
+
+
+#: What a key that names no project resolves to: no row has id 0, so it finds nothing, at the same cost.
+_NO_PROJECT = KeyedProject(0, "")
+
+
+def _project_id(keys: dict[str, KeyedProject], ref: ItemRef) -> int:
+    return keys.get(str(ref.project_key), _NO_PROJECT).id
+
+
+async def _wiki_projects(session: AsyncSession, reader: User, keys: dict[str, KeyedProject]) -> set[int]:
+    """The projects whose wiki *reader* may read, decided at a cost that does not depend on what the batch names.
+
+    A non-administrator is checked over its own and the public projects, not
+    over the projects the refs name, so a hidden project's key costs what an
+    unknown key does. An administrator reaches every project anyway (within
+    the key's limit, which ``projects_granting`` applies).
+    """
+    from specivo.services.api_key_scope import acts_as_admin
+    from specivo.services.permission_service import Permission, projects_granting, user_memberships
+
+    if acts_as_admin(reader):
+        candidates = select(Project).where(Project.id.in_({p.id for p in keys.values()}))
+    else:
+        member_ids = set(await user_memberships(session, reader))
+        candidates = select(Project).where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
+    projects = list((await session.execute(candidates)).scalars())
+    return await projects_granting(session, reader, projects, Permission.VIEW_WIKI, module=True)
 
 
 async def _wiki_pages(
     session: AsyncSession, reader: User, refs: list[ItemRef], keys: dict[str, KeyedProject]
 ) -> dict[ItemRef, _Found]:
     """Pages by project and slug (or a slug the page had before a rename), in wikis the reader may read."""
-    from specivo.services.permission_service import Permission, projects_granting
-
-    asked = {ref: (keys[ref.project_key].id, slugify(ref.key)) for ref in refs if ref.project_key in keys}
-    projects = list(
-        (await session.execute(select(Project).where(Project.id.in_({p.id for p in keys.values()})))).scalars()
-    )
-    # Decided for every project the batch names, found pages or not: a hidden page costs what a missing one does.
-    granted = await projects_granting(session, reader, projects, Permission.VIEW_WIKI, module=True)
+    # A key that names no project still asks (under no project id), so it costs what a hidden one does.
+    asked = {ref: (_project_id(keys, ref), slugify(ref.key)) for ref in refs}
+    granted = await _wiki_projects(session, reader, keys)
     pairs = sorted(set(asked.values()))
-    if not pairs:
-        return {}
     live = WikiPage.deleted_at.is_(None)
     candidates = union_all(
         select(
@@ -287,10 +308,8 @@ async def _meetings(
     from specivo.services.meeting_visibility import visible_meetings_clause
 
     clause = await visible_meetings_clause(session, reader)
-    asked = {ref: (keys[ref.project_key], ref.key) for ref in refs if ref.project_key in keys}
+    asked = {ref: (keys.get(str(ref.project_key), _NO_PROJECT), ref.key) for ref in refs}
     pairs = sorted({(project.id, number) for project, number in asked.values()})
-    if not pairs:
-        return {}
     rows = await session.execute(
         select(Meeting.project_id, Meeting.number, Meeting.id, Meeting.updated_at, Meeting.conversation_id).where(
             tuple_(Meeting.project_id, Meeting.number).in_(pairs), clause
@@ -321,9 +340,13 @@ async def _comments(
     """Comment anchors (``ACME-12#3``) of visible issues and pages: the entry exists and its note is readable."""
     if not refs:
         return {}
+    # Decided for every project of the anchored items, private notes found or not: a hidden note costs
+    # what a missing one does.
+    allowed = await _private_note_projects(session, reader, {items[r.item].home for r in refs})
     entries = await _readable_entries(
         session,
         reader,
+        allowed,
         on_issue={(items[r.item].id, _anchor(r)[1]) for r in refs if r.type == ISSUE},
         on_page={(items[r.item].id, _anchor(r)[1]) for r in refs if r.type == WIKI_PAGE},
     )
@@ -340,12 +363,17 @@ async def _comments(
 
 
 async def _readable_entries(
-    session: AsyncSession, reader: User, *, on_issue: set[tuple[int, int]], on_page: set[tuple[int, int]]
+    session: AsyncSession,
+    reader: User,
+    allowed: set[int],
+    *,
+    on_issue: set[tuple[int, int]],
+    on_page: set[tuple[int, int]],
 ) -> _Entries:
     """The journal entries of ``(issue id, sequence)`` and ``(page id, sequence)`` pairs that *reader* may read.
 
     One statement for the entries; a private note needs *View private notes*
-    in its project or to be the reader's own, as on the issue page.
+    in its project (*allowed*) or to be the reader's own, as on the issue page.
     """
     conditions = [
         tuple_(column, Journal.sequence).in_(sorted(pairs))
@@ -365,7 +393,6 @@ async def _readable_entries(
             ).where(or_(*conditions))
         )
     ).all()
-    allowed = await _private_note_projects(session, reader, {row.project_id for row in rows if row.others_private})
     entries: _Entries = {}
     for row in rows:
         if not row.others_private or row.project_id in allowed:

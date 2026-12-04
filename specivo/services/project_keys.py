@@ -1,8 +1,8 @@
 """Which project a key names: its current key, or a retired key of a renamed project (an alias).
 
 The one rule, for a single key (``ProjectService.get_by_key``) and for many
-at once (:func:`resolve_project_keys`: refs, and the wiki-link renderer for
-``[[KEY:Page]]``). Keys are matched in upper case. A current key wins over
+at once (:func:`resolve_project_keys`: ref checks today; meant for the
+wiki-link renderer's ``[[KEY:Page]]`` too). Keys are matched in upper case. A current key wins over
 an alias, so a key that is both (a project created with another project's
 retired key) names the project that has it now.
 

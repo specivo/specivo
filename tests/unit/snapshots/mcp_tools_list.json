@@ -3182,6 +3182,7 @@
      "refs": {
       "description": "Up to 100 refs.",
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 100,
@@ -7172,6 +7173,7 @@
      "refs": {
       "description": "Up to 100 refs: issues (ACME-12), comments (ACME-12#3, wiki:ACME/slug#2), wiki pages (wiki:ACME/<slug>), meetings (meeting:ACME/12) and their passages (meeting:ACME/12#p41). A renamed project's old key works too.",
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 100,

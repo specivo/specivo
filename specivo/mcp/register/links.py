@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
+from specivo.core.constants import RESOLVE_REFS_MAX
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.links import _get_links, _link_suggestion, _resolve_refs
+from specivo.services.entity_link_refs import MAX_REF_CHARS
 
 
 @mcp.tool(
@@ -241,21 +243,21 @@ async def specivo_link_suggestion(
         "changed since. Hidden = missing."
     ),
     params={
-        "refs": "Up to 100 refs.",
+        "refs": f"Up to {RESOLVE_REFS_MAX} refs.",
         "since": "ISO date/time for changed.",
     },
 )
 async def specivo_resolve_refs(
     refs: Annotated[
-        list[str],
+        list[Annotated[str, StringConstraints(max_length=MAX_REF_CHARS)]],
         Field(
             description=(
-                "Up to 100 refs: issues (ACME-12), comments (ACME-12#3, wiki:ACME/slug#2), wiki pages "
+                f"Up to {RESOLVE_REFS_MAX} refs: issues (ACME-12), comments (ACME-12#3, wiki:ACME/slug#2), wiki pages "
                 "(wiki:ACME/<slug>), meetings (meeting:ACME/12) and their passages (meeting:ACME/12#p41). "
                 "A renamed project's old key works too."
             ),
             min_length=1,
-            max_length=100,
+            max_length=RESOLVE_REFS_MAX,
         ),
     ],
     since: Annotated[

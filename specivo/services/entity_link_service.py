@@ -1369,7 +1369,8 @@ def _broken_ref(link: EntityLink) -> str:
     if link.target_type == TARGET_ATTACHMENT:
         file_link = link.kind == KIND_ATTACHMENT_LINK
         return f"file:{link.target_ref}" if file_link else item_ref(ATTACHMENT, None, link.target_ref)
-    return wiki_ref("{project}", link.target_ref)  # the key is filled in when the edge is shown
+    # A placeholder, not a ref: the key is filled in when the edge is shown.
+    return f"wiki:{{project}}/{link.target_ref}"
 
 
 class _Reader:

@@ -409,18 +409,71 @@ async def test_a_batch_costs_the_same_statements_whatever_its_size(
     assert counts[0] <= 14, counts
 
 
-async def test_hidden_and_missing_refs_cost_the_same_statements(db_session: AsyncSession, cast: Cast) -> None:
-    member = cast.world.user("member")
+@pytest.mark.parametrize(
+    ("reader", "hidden", "missing"),
+    [
+        (
+            "member",
+            [f"{P}-2", f"meeting:{P}/2#p1", f"wiki:{P}/release-process"],
+            [f"{P}-998", f"meeting:{P}/99#p1", f"wiki:{P}/no-such-page"],
+        ),
+        # Someone else's private note against a note that does not exist.
+        ("member", [f"{P}-1#2"], [f"{P}-1#99"]),
+        # A project the reader may not see against a key that names no project.
+        ("outsider", [f"wiki:{P}B/other-home"], ["wiki:NOSUCHKEY/other-home"]),
+        ("outsider", [f"meeting:{P}/1"], ["meeting:NOSUCHKEY/1"]),
+        ("outsider", [f"{P}B-1"], ["NOSUCHKEY-1"]),
+    ],
+)
+async def test_hidden_and_missing_refs_cost_the_same_statements(
+    db_session: AsyncSession, cast: Cast, reader: str, hidden: list[str], missing: list[str]
+) -> None:
+    user = cast.world.user(reader)
+    await resolve_refs(db_session, user, missing)  # warm the per-session caches
     counts = []
-    for refs in (
-        [f"{P}-2", f"meeting:{P}/2#p1", f"wiki:{P}/release-process"],
-        [f"{P}-998", f"meeting:{P}/99#p1", f"wiki:{P}/no-such-page"],
-    ):
+    for refs in (hidden, missing):
         clear_role_cache(db_session)
         with recorded_statements(db_session) as statements:
-            await resolve_refs(db_session, member, refs)
+            answers = await resolve_refs(db_session, user, refs)
+        assert [_shape(a) for a in answers] == [NOTHING] * len(refs)
         counts.append(len(statements))
     assert counts[0] == counts[1], counts
+
+
+async def test_wiki_comment_anchors(db_session: AsyncSession, cast: Cast) -> None:
+    from specivo.models.wiki import WikiPage
+
+    author, manager = cast.world.user("author"), cast.world.user("manager")
+    page_id = await db_session.scalar(select(WikiPage.id).where(WikiPage.slug == "release-process"))
+    db_session.add_all(
+        [
+            Journal(
+                wiki_page_id=page_id, project_id=cast.world.project.id, user_id=author.id, notes="Open", sequence=1
+            ),
+            Journal(
+                wiki_page_id=page_id,
+                project_id=cast.world.project.id,
+                user_id=author.id,
+                notes="Private",
+                sequence=2,
+                is_private=True,
+            ),
+        ]
+    )
+    await db_session.commit()
+    refs = [f"wiki:{P}/release-process#1", f"wiki:{P}/release-process#2", f"wiki:{P}/release-process#9"]
+    mine = await resolve_refs(db_session, author, refs)
+    assert [a.visible for a in mine] == [True, True, False]
+    assert mine[0].url == f"/projects/{P}/wiki/release-process/"
+    # The manager holds every permission; meeting_only reads the wiki but not private notes.
+    assert [a.visible for a in await resolve_refs(db_session, manager, refs)] == [True, True, False]
+    wiki_reader = await resolve_refs(db_session, cast.world.user("meeting_only"), refs)
+    assert wiki_reader[0].visible
+    assert _shape(wiki_reader[1]) == _shape(wiki_reader[2]) == NOTHING
+    # After a rename the anchor carries over to the current ref.
+    await ProjectService().rename(db_session, cast.world.project, "RFRNEW", None, cast.world.user("admin"))
+    await db_session.commit()
+    assert (await _one(db_session, author, refs[0])).current == "wiki:RFRNEW/release-process#1"
 
 
 async def test_updated_at_follows_the_item(db_session: AsyncSession, cast: Cast) -> None:

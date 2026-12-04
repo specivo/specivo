@@ -214,7 +214,7 @@ class IssueType(ItemType):
 
     @override
     def format_body(self, project_key: str | None, key: Any) -> str:
-        return f"{project_key}-{key}"
+        return f"{(project_key or '').upper()}-{key}"
 
     @override
     async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
@@ -283,7 +283,7 @@ class WikiPageType(ItemType):
 
     @override
     def format_body(self, project_key: str | None, key: Any) -> str:
-        return f"{project_key}/{key}"
+        return f"{(project_key or '').upper()}/{key}"
 
     @override
     def parse_ref(self, ref: str) -> tuple[str, str] | None:
@@ -532,7 +532,7 @@ class MeetingType(ItemType):
 
     @override
     def format_body(self, project_key: str | None, key: Any) -> str:
-        return f"{project_key}/{key}"
+        return f"{(project_key or '').upper()}/{key}"
 
     @override
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
@@ -599,6 +599,11 @@ def item_type_of_search_hit(result_type: str) -> str | None:
     return _BY_SEARCH_RESULT.get(result_type)
 
 
+def _article(name: str) -> str:
+    words = name.replace("_", " ")
+    return f"{'An' if words[0] in 'aeiou' else 'A'} {words}"
+
+
 def parse_item_ref(text: str) -> ItemRef:
     """The :class:`ItemRef` *text* is; ``RefError`` (a ``ValueError`` with a code) when it is none.
 
@@ -621,7 +626,7 @@ def parse_item_ref(text: str) -> ItemRef:
     project_key, key = handler.parse_body(rest)
     anchor = parse_anchor(anchor_text) if anchor_text is not None else None
     if anchor is not None and anchor.kind not in handler.anchor_kinds:
-        raise RefError(ANCHOR_NOT_ALLOWED, f"A {handler.name.replace('_', ' ')} ref takes no '#{anchor.text}' anchor")
+        raise RefError(ANCHOR_NOT_ALLOWED, f"{_article(handler.name)} ref takes no '#{anchor.text}' anchor")
     return ItemRef(handler.name, project_key, key, anchor)
 
 
