@@ -167,18 +167,20 @@ when the person is an administrator.
 
 A service account that is an administrator keeps its administrator rights only while the person it
 works for is an administrator too. Working for anybody else, it acts with its own roles alone: it
-sees only the projects, issues and saved filters its roles show it, and the administration API
-(roles, workflows, groups, users, settings, anonymous access, creating, deleting or archiving a
-project) and a project's concept extraction refuse it with 403 `on_behalf_of_not_permitted`,
-recorded in the [audit log](../install/audit-log.md#what-is-recorded) as `on_behalf_of_refused`. The
+sees only the projects, issues and saved filters its roles show it. The administration API (roles,
+workflows, groups, users, settings, anonymous access, search and link graph administration,
+creating, deleting or archiving a project), a project's concept extraction and the administrators'
+AI spend tools over MCP (other people's subscriptions, billing accounts and claims, company plans)
+refuse it with 403 `on_behalf_of_not_permitted`, recorded in the
+[audit log](../install/audit-log.md#what-is-recorded) as `on_behalf_of_refused`. The
 person's administrator flag is read on every request, so taking it away from the person takes it
 away from the agent at once. An administrator agent that works for nobody keeps its rights.
 
 To keep the two in step, Specivo refuses to set an administrator agent to work for a person who is
 not an administrator (`422 works_for_admin_agent` from `PUT /api/v1/admin/users/{id}/works-for/`,
 and a message on the account's page), and `python -m specivo.cli.admin create` refuses to make a
-service account an administrator while it works for such a person. Make the agent work for an administrator, or for
-nobody, first.
+service account an administrator while it works for such a person. Make the agent work for an
+administrator, or for nobody, first.
 
 !!! tip "Match the role to the job"
     The agent can only do what its account's role allows. Give the service account a read-only role
