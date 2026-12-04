@@ -310,22 +310,27 @@ async def account_holds_admin(session: AsyncSession, user: User) -> bool:
         return True
     from specivo.models.user import User as UserModel
 
-    person = await session.get(UserModel, user.works_for_id)
+    person = await session.get(UserModel, user.works_for_id, populate_existing=True)
     return person is not None and person.is_admin and person.status == "active"
 
 
 async def account_holds(session: AsyncSession, user: User, permission: Permission | str, project_id: int) -> bool:
-    """Whether stored user *user* holds *permission* in *project_id* for work done with no request.
+    """Whether stored user *user* holds *permission* in *project_id* for work done in *user*'s name.
 
-    For code that acts later as a stored user (a scheduled run, a repository
-    delivery) the rule of an agent's request: a service account working for
+    For code that acts as a stored user who is not the caller (a scheduled
+    run, a repository delivery, a repository's scope read in a request,
+    where the caller's key limit then applies too) the rule of an agent's
+    request: a service account working for
     a person holds the permission only while that person is active and holds
     it too, and its administrator rights count only while the person is an
     active administrator (:func:`account_holds_admin`). An autonomous
-    account and a person keep their own rights.
+    account and a person keep their own rights. An account that is not
+    active itself holds nothing.
     """
     from specivo.services.permission_service import check_permission
 
+    if user.status != "active" or user.is_system_principal:
+        return False
     if await account_holds_admin(session, user):
         return True
     with as_account(user):

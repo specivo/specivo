@@ -14,7 +14,7 @@ an MCP tool.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.billing_rates import create_billing_rate, delete_billing_rate, update_billing_rate
 from specivo.core.exceptions import AppError
+from specivo.core.money import Money
 from specivo.models.ai_provider import ProjectAiProvider
 from specivo.models.billing_rate import BillingRate
 from specivo.models.project import Project
@@ -280,16 +281,18 @@ async def test_the_git_role_choice_needs_the_person_to_manage_members(
 # ---------------------------------------------------------------------------
 
 
-async def _rate_writes(db: AsyncSession, a: Admin, who: str) -> None:
-    w = a.w
+def _rate_calls(db: AsyncSession, a: Admin, who: str) -> list[Callable[[], Awaitable[object]]]:
+    """Create, update and delete a rate of ``home`` as *who* (route functions, called directly)."""
+    w, user = a.w, a.w.user(who)
     new = BillingRateCreate(
         user_id=None, hourly_rate=MoneyIn(amount="99", currency="USD"), effective_from=date(2026, 2, 1)
     )
     change = BillingRateUpdate(hourly_rate=MoneyIn(amount="1", currency="USD"))
-    with acting_principal.bound(acting_principal.account_principal(w.user(who))):
-        await create_billing_rate(w.home.key, new, request=None, current_user=w.user(who), db=db)  # type: ignore[arg-type]
-        await update_billing_rate(w.home.key, a.rate_id, change, request=None, current_user=w.user(who), db=db)  # type: ignore[arg-type]
-        await delete_billing_rate(w.home.key, a.rate_id, request=None, current_user=w.user(who), db=db)  # type: ignore[arg-type]
+    return [
+        lambda: create_billing_rate(w.home.key, new, request=None, current_user=user, db=db),  # type: ignore[arg-type]
+        lambda: update_billing_rate(w.home.key, a.rate_id, change, request=None, current_user=user, db=db),  # type: ignore[arg-type]
+        lambda: delete_billing_rate(w.home.key, a.rate_id, request=None, current_user=user, db=db),  # type: ignore[arg-type]
+    ]
 
 
 @pytest.mark.parametrize("who", BARRED)
@@ -297,12 +300,15 @@ async def test_billing_rate_writes_are_refused_when_the_person_may_not(
     db_session: AsyncSession, admin: Admin, who: str
 ) -> None:
     a, w = admin, admin.w
-    with pytest.raises(AppError) as caught:
-        await _rate_writes(db_session, a, who)
-    assert caught.value.code == REFUSED
-    assert await _count(db_session, BillingRate, w.home.id) == 1
+    with acting_principal.bound(acting_principal.account_principal(w.user(who))):
+        for call in _rate_calls(db_session, a, who):
+            with pytest.raises(AppError) as caught:
+                await call()
+            assert caught.value.code == REFUSED
+    rates = await BillingRateService().list_rates(db_session, w.home.id)
+    assert [(r.id, r.rate) for r in rates] == [(a.rate_id, Money("80", "USD"))]
     rows = await refusals(db_session, w.user(who))
-    assert [r.permission for r in rows] == ["manage_project"]
+    assert rows and {r.permission for r in rows} == {"manage_project"}
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -310,7 +316,9 @@ async def test_billing_rate_writes_work_for_an_agent_of_a_member_and_an_autonomo
     db_session: AsyncSession, admin: Admin, who: str
 ) -> None:
     a, w = admin, admin.w
-    await _rate_writes(db_session, a, who)
+    with acting_principal.bound(acting_principal.account_principal(w.user(who))):
+        for call in _rate_calls(db_session, a, who):
+            await call()
     stmt = select(BillingRate.id).where(BillingRate.project_id == w.home.id)
     assert a.rate_id not in list(await db_session.scalars(stmt))
     assert await _count(db_session, BillingRate, w.home.id) == 1  # one made, one deleted

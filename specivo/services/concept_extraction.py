@@ -721,7 +721,7 @@ async def extract_project(
     if owner is None:
         logger.warning("Concept extraction of project %d has nobody to log its AI usage for; skipped", project_id)
         return RunResult(STATUS_NO_OWNER)
-    with acting_principal.for_user(owner_id) if owner_id is not None else acting_principal.autonomous():
+    with acting_principal.for_user(owner.works_for_id or owner.id) if owner_id else acting_principal.autonomous():
         run = _Run(session, project_id, owner, provider, client or AiProviderService.client_for(provider))
 
         await _forget_departed_sources(session, project_id)

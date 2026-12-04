@@ -25,7 +25,7 @@ from specivo.schemas.webhook import (
     WebhookSecretOut,
     WebhookUpdate,
 )
-from specivo.services import agent_write_guard
+from specivo.services import acting_principal, agent_write_guard
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -42,7 +42,7 @@ async def _project_for(project_key: str, user: User, db: AsyncSession) -> Projec
     return project
 
 
-def _require_admin_for_private(user: User, private: bool) -> None:
+async def _require_admin_for_private(db: AsyncSession, user: User, private: bool) -> None:
     """Refuse a non-admin who would set up, or change, a webhook that sends private content.
 
     Only admins see every private issue and note, so only they may decide
@@ -50,12 +50,14 @@ def _require_admin_for_private(user: User, private: bool) -> None:
     an admin's webhook at their own server, and read issues hidden from them.
     """
     if private and not acts_as_admin(user):
+        await acting_principal.refuse_held_back_admin(db, user)
         raise PermissionDeniedError("Only an administrator can manage a webhook that includes private content")
 
 
 async def _require_manage_project(user: User, project_id: int, db: AsyncSession, *, write: bool = False) -> None:
     """Raise 403 if user lacks manage_project permission for the project; for a *write*, its person too (an agent)."""
     if not await check_permission(user, project_id, Permission.MANAGE_PROJECT, db):
+        await acting_principal.refuse_held_back_admin(db, user)
         raise PermissionDeniedError("Permission required: manage_project")
     if write:
         await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project_id)
@@ -93,7 +95,7 @@ async def register_webhook(
     """
     project = await _project_for(project_key, current_user, db)
     await _require_manage_project(current_user, project.id, db, write=True)
-    _require_admin_for_private(current_user, data.include_private)
+    await _require_admin_for_private(db, current_user, data.include_private)
     webhook, secret = await _webhook_service.register(
         db,
         project_id=project.id,
@@ -118,7 +120,7 @@ async def update_webhook(
     project = await _project_for(project_key, current_user, db)
     await _require_manage_project(current_user, project.id, db, write=True)
     current = await _webhook_service.get(db, webhook_id, project.id)
-    _require_admin_for_private(current_user, current.include_private or data.include_private is True)
+    await _require_admin_for_private(db, current_user, current.include_private or data.include_private is True)
     webhook, secret = await _webhook_service.update(db, webhook_id, project.id, data.model_dump(exclude_unset=True))
     await db.refresh(webhook)
     return WebhookSecretOut(**WebhookOut.model_validate(webhook).model_dump(), secret=secret)

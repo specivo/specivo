@@ -28,7 +28,7 @@ from specivo.schemas.repository import (
     RepositoryIntegrationUpdate,
     RepositoryIntegrationUpdateOut,
 )
-from specivo.services import agent_write_guard
+from specivo.services import acting_principal, agent_write_guard
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.repository_service import (
@@ -52,6 +52,7 @@ async def _managed_project(project_key: str, user: User, db: AsyncSession, *, wr
     project = await _project_service.get_by_key(db, project_key)
     await _project_service.require_project_access(db, project, user)
     if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
+        await acting_principal.refuse_held_back_admin(db, user)
         raise PermissionDeniedError("Permission required: manage_project")
     if write:
         await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)

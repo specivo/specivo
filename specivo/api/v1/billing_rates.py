@@ -14,7 +14,7 @@ from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.billing_rate import BillingRateCreate, BillingRateOut, BillingRateUpdate, BillingReportOut
-from specivo.services import agent_write_guard
+from specivo.services import acting_principal, agent_write_guard
 from specivo.services.billing_rate_service import BillingRateService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -31,6 +31,7 @@ async def _require_project_permission(
     project = await _project_service.get_by_key(db, project_key)
     await _project_service.require_project_access(db, project, user)
     if not await check_permission(user, project.id, permission, db, request=request):
+        await acting_principal.refuse_held_back_admin(db, user)
         raise PermissionDeniedError(message)
     return project
 

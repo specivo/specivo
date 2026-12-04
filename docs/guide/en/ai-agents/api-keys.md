@@ -163,9 +163,9 @@ These changes to a project's setup need the same permission for the person as fo
   (enabling or disabling a metadata preset included), and changing the project's settings, modules
   or members, or the parent project (then in the new parent too): *Manage project settings*;
 - creating, editing, deleting or testing an outgoing webhook, connecting, editing or disconnecting a
-  repository or rotating its secret, creating, editing or deleting a billing rate, changing the
-  project's search language or reindexing it, running concept extraction now, and rebuilding the
-  project's link graph: *Manage project settings*;
+  repository or rotating its secret, creating, editing or deleting a billing rate (where a module
+  adds billing rates), changing the project's search language or reindexing it, running concept
+  extraction now, and rebuilding the project's link graph: *Manage project settings*;
 - picking a role for `$git` other than the Automation role when merge automation is on: *Manage
   members*.
 

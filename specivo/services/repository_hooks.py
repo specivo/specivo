@@ -385,7 +385,7 @@ async def _scope_projects(session: AsyncSession, integration: RepositoryIntegrat
     # agent's person) may manage it: one created later, or never managed by
     # them, never receives journals from a repository they chose.
     creator = await session.get(User, integration.created_by_id) if integration.created_by_id else None
-    if creator is None:
+    if creator is None or creator.status != "active":
         return {root.key: root.id}
     if await acting_principal.account_holds_admin(session, creator):
         return scope

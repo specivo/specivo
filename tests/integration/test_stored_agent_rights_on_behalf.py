@@ -12,10 +12,13 @@ administrator agent only while its person is an administrator.
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.ai_provider import ProjectAiProvider
+from specivo.models.member import Member
 from specivo.models.project import Project
+from specivo.models.repository import RepositoryIntegration
 from specivo.services import acting_principal
 from specivo.services.concept_extraction import (
     ENABLED_BY_SETTING,
@@ -24,7 +27,7 @@ from specivo.services.concept_extraction import (
     STATUS_NO_OWNER,
     extract_project,
 )
-from specivo.services.permission_service import Permission
+from specivo.services.permission_service import Permission, clear_role_cache
 from specivo.services.repository_hooks import scope_project_keys
 from tests.factories.project import ProjectFactory
 from tests.fixtures.forge_hooks import make_integration
@@ -100,17 +103,73 @@ async def test_an_administrator_agent_counts_only_with_an_administrator_person(
     assert await acting_principal.account_holds(db_session, allowed, Permission.MANAGE_PROJECT, w.away.id)
 
 
-async def test_a_person_who_lost_the_permission_ends_the_agents_scope(db_session: AsyncSession, setup: Setup) -> None:
-    """``alex``'s agent connected the repository; once ``alex`` is deactivated the subproject drops out."""
+async def _scope_of(db: AsyncSession, s: Setup, who: str) -> set[str]:
+    """The project keys of the repository *who* connected to ``home`` (made on the first call of a test)."""
+    integration = await db.scalar(
+        select(RepositoryIntegration).where(RepositoryIntegration.created_by_id == s.w.user(who).id)
+    )
+    if integration is None:
+        integration = await make_integration(
+            db, s.w.home, repo=f"example-org/{who}", scope="project_and_subprojects", created_by_id=s.w.user(who).id
+        )
+    return set(await scope_project_keys(db, integration))
+
+
+async def test_a_person_no_longer_active_ends_the_agents_scope(db_session: AsyncSession, setup: Setup) -> None:
+    """Once ``alex`` (or the agent itself) is locked, the subproject drops out of his agent's repository."""
     w = setup.w
     child = await _child(db_session, setup)
-    integration = await make_integration(
-        db_session, w.home, scope="project_and_subprojects", created_by_id=w.user("for_alex").id
-    )
-    assert child.key in await scope_project_keys(db_session, integration)
+    assert child.key in await _scope_of(db_session, setup, "for_alex")
     w.user("alex").status = "locked"
     await db_session.commit()
-    assert child.key not in await scope_project_keys(db_session, integration)
+    assert child.key not in await _scope_of(db_session, setup, "for_alex")
+    # A locked agent brings in no subproject either, whoever it works for.
+    assert child.key in await _scope_of(db_session, setup, "loner")
+    w.user("loner").status = "locked"
+    await db_session.commit()
+    assert await _scope_of(db_session, setup, "loner") == {w.home.key}
+
+
+async def test_a_person_who_lost_the_permission_ends_the_agents_scope(db_session: AsyncSession, setup: Setup) -> None:
+    """``alex`` loses ``manage_project`` in the subproject: his agent's repository no longer reaches it."""
+    w = setup.w
+    child = await _child(db_session, setup)
+    assert child.key in await _scope_of(db_session, setup, "for_alex")
+    await db_session.execute(delete(Member).where(Member.user_id == w.user("alex").id, Member.project_id == child.id))
+    await db_session.commit()
+    clear_role_cache(db_session)
+    assert child.key not in await _scope_of(db_session, setup, "for_alex")
+
+
+async def test_an_agent_without_the_permission_itself_gets_no_subproject(
+    db_session: AsyncSession, setup: Setup
+) -> None:
+    """``alex`` manages the subproject, his agent does not: its own roles still count."""
+    w = setup.w
+    child = await _child(db_session, setup)
+    stmt = delete(Member).where(Member.user_id == w.user("for_alex").id, Member.project_id == child.id)
+    await db_session.execute(stmt)
+    await db_session.commit()
+    clear_role_cache(db_session)
+    assert await _scope_of(db_session, setup, "for_alex") == {w.home.key}
+
+
+async def test_an_administrator_agent_loses_its_rights_when_its_person_is_demoted(
+    db_session: AsyncSession, setup: Setup
+) -> None:
+    """``chief`` stops being an administrator: his administrator agent no longer pays for runs or widens scopes."""
+    w = setup.w
+    child = await _child(db_session, setup)
+    stmt = delete(Member).where(Member.user_id == w.user(ADMIN_ALLOWED).id, Member.project_id == child.id)
+    await db_session.execute(stmt)
+    await _switched_on_by(db_session, setup, ADMIN_ALLOWED)
+    assert child.key in await _scope_of(db_session, setup, ADMIN_ALLOWED)
+    w.user("chief").is_admin = False
+    await db_session.commit()
+    clear_role_cache(db_session)
+    assert await _scope_of(db_session, setup, ADMIN_ALLOWED) == {w.home.key}
+    result = await extract_project(db_session, w.home.id, client=FakeModel())
+    assert result.status == STATUS_NO_OWNER
 
 
 # ---------------------------------------------------------------------------
