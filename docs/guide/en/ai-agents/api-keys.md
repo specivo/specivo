@@ -161,7 +161,13 @@ These changes to a project's setup need the same permission for the person as fo
   person needs no *Edit issues* for it, just as the agent does not;
 - creating, renaming or deleting a project tag, creating, editing or deleting a metadata schema
   (enabling or disabling a metadata preset included), and changing the project's settings, modules
-  or members, or the parent project (then in the new parent too): *Manage project settings*.
+  or members, or the parent project (then in the new parent too): *Manage project settings*;
+- creating, editing, deleting or testing an outgoing webhook, connecting, editing or disconnecting a
+  repository or rotating its secret, creating, editing or deleting a billing rate, changing the
+  project's search language or reindexing it, running concept extraction now, and rebuilding the
+  project's link graph: *Manage project settings*;
+- picking a role for `$git` other than the Automation role when merge automation is on: *Manage
+  members*.
 
 Otherwise the request is refused with
 403 `on_behalf_of_not_permitted`, nothing is saved (a refused upload leaves no file), and the
@@ -173,6 +179,11 @@ its tracker's default, the occurrence is skipped (see
 agent's commits (`Fixes ACME-12`, `ACME-12 @2h`) when an administrator verified its committer address
 (see [Commit commands](../integrations/repositories.md#commit-commands)). An agent that works for
 nobody keeps the rights of its own roles.
+
+Work that runs later in the agent's name follows the same rule. Concept extraction switched on by
+an agent runs, and is paid for, only while the person the agent works for may still manage the
+project. A repository an agent connected with the scope "this project and its subprojects" reaches
+a subproject only while that person may manage the subproject too.
 
 An issue the agent creates while it works for a person (through the REST API, over MCP or from one of
 its recurring patterns) is recorded as created for that person. Where the person's role shows them
