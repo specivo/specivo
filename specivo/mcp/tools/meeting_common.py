@@ -140,16 +140,21 @@ async def open_meeting(
     permission: Permission = Permission.VIEW_MEETINGS,
     *,
     anchor_allowed: bool = False,
+    audit_reads: bool = False,
 ) -> tuple[MeetingRef, Project, Meeting]:
     """The meeting *ref* names, if *user* may open it (else "not found"), then holding *permission* (else 403).
 
     A write's "not found" that only an agent's person caused is audited
     (``meeting_access.audit_hidden_write``); the tool call holds that row
-    back until it has answered (``specivo.mcp.audit_hold``).
+    back until it has answered (``specivo.mcp.audit_hold``); *audit_reads*
+    audits a write that needs only ``view_meetings`` the same way (an issue
+    created from a passage, as on its REST route).
     """
     parsed = _parse_meeting_ref(ref, anchor_allowed=anchor_allowed)
     try:
-        project, meeting = await find_meeting(session, parsed.project_key, parsed.number, user, permission)
+        project, meeting = await find_meeting(
+            session, parsed.project_key, parsed.number, user, permission, audit_reads=audit_reads
+        )
     except NotFoundError:
         raise _meeting_not_found(ref) from None
     return parsed, project, meeting
