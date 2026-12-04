@@ -79,10 +79,9 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
-from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
+from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, meeting_ref
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_link_service import authorize_target, resolve_target, target_of, visible_items
-from specivo.services.meeting_visibility import meeting_ref
 from specivo.services.passage_link_hooks import PENDING_ORIGINS
 from specivo.services.passage_link_reads import cut_quote
 from specivo.services.permission_service import Permission, check_permission
@@ -387,7 +386,7 @@ class PassageLinkService:
         if project.id != meeting.project_id:
             # The anchor would name the meeting's project to the readers of another one.
             return "\n".join(lines)
-        return "\n".join([*lines, ">", f"> {meeting_ref(project.key, meeting.number)}#p{passage.number}"])
+        return "\n".join([*lines, ">", f"> {meeting_ref(project.key, meeting.number, passage.number)}"])
 
 
 def _copies_by_default(meeting: Meeting, project: Project) -> bool:

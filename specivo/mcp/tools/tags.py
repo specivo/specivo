@@ -178,13 +178,19 @@ async def _resolve_tag_target(session: AsyncSession, user: User, target_ref: str
     ('wiki:ACME/some-slug'). Raises ``PermissionDeniedError`` unless *user*
     may read the target's tags, or change them when *write* is set.
     """
+    from specivo.services.entity_link_refs import RefError
+    from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, parse_item_ref
+
     check = _tag_svc.require_write if write else _tag_svc.require_read
-    if target_ref.startswith("wiki:"):
-        ref = target_ref[len("wiki:") :]
-        if "/" not in ref:
-            raise ValueError("wiki target must be 'wiki:PROJECT_KEY/slug'")
-        pkey, slug = ref.split("/", 1)
-        project = await _get_project(session, user, pkey.upper())
+    try:
+        parsed = parse_item_ref(target_ref)
+    except RefError as exc:
+        raise ValueError(f"target_ref is an issue (ACME-12) or a wiki page (wiki:ACME/<slug>): {exc}") from None
+    if parsed.anchor is not None or parsed.type not in (ISSUE, WIKI_PAGE):
+        raise ValueError("target_ref is an issue (ACME-12) or a wiki page (wiki:ACME/<slug>)")
+    if parsed.type == WIKI_PAGE:
+        pkey, slug = parsed.project_key or "", str(parsed.key)
+        project = await _get_project(session, user, pkey)
         await _project_svc.require_project_access(session, project, user)
         # Before the page lookup, so a refusal does not reveal which slugs exist.
         await check(session, user, "wiki", project)
@@ -193,7 +199,7 @@ async def _resolve_tag_target(session: AsyncSession, user: User, target_ref: str
             await agent_write_guard.wiki_page_tags(session, user, project.id, [page.id])
         return "wiki", project, page.id, f"wiki {project.key}/{page.slug}"
 
-    ref = target_ref[len("issue:") :] if target_ref.startswith("issue:") else target_ref
+    ref = parsed.text
     issue = await _issue_svc.get_by_display_key(session, ref, user=user)
     issue_project = await session.get(Project, issue.project_id)
     if issue_project is None:  # pragma: no cover - defensive

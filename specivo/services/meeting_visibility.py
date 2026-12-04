@@ -26,13 +26,13 @@ predicate over ``meetings`` like ``IssueService.visible_issues_clause``;
 the same rule, so a later reader (search, the link graph, the calendar)
 reuses it instead of writing its own.
 
-Refs are ``meeting:<PROJECT KEY>/<number>`` (:func:`parse_meeting_ref`,
-:func:`meeting_ref`).
+Refs (``meeting:<PROJECT KEY>/<number>``, with a passage ``#p<number>``) are
+parsed and written by the item-type registry
+(``entity_link_types.parse_item_ref``, ``entity_link_types.meeting_ref``).
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -51,25 +51,6 @@ from specivo.models.user_group import UserGroupMember
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, scope_clause
 from specivo.services.permission_service import Permission, projects_granting, role_grants, user_memberships
-
-REF_SCHEME = "meeting"
-_REF = re.compile(r"^\s*meeting:\s*([A-Za-z][A-Za-z0-9_]*)/(\d{1,9})\s*$", re.IGNORECASE)
-
-
-def meeting_ref(project_key: str, number: int) -> str:
-    """``meeting:ACME/12``."""
-    return f"{REF_SCHEME}:{project_key}/{number}"
-
-
-def parse_meeting_ref(ref: str) -> tuple[str, int] | None:
-    """``("ACME", 12)`` for ``meeting:ACME/12`` (scheme and key in any case); None for anything else."""
-    match = _REF.match(ref)
-    if match is None:
-        return None
-    number = int(match.group(2))
-    if number < 1:
-        return None
-    return match.group(1).upper(), number
 
 
 async def meeting_project_ids(session: AsyncSession, user: User) -> set[int]:
@@ -270,14 +251,11 @@ async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
 
 __all__ = [
     "MEETINGS",
-    "REF_SCHEME",
     "ReadShape",
     "is_visible",
     "meeting_project_ids",
-    "meeting_ref",
     "opens_alone",
     "own_rights_clause",
-    "parse_meeting_ref",
     "reader_ids",
     "visible_clause_for",
     "visible_ids",

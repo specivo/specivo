@@ -8,16 +8,35 @@ other node is an *item*, and each item type has exactly one handler here:
 - ``attachment``, ``commit``, ``pull_request``: leaves, reached from an issue
   or a page and never read further.
 
-A handler answers three questions about its type, always for one reader and
+- ``meeting``: a leaf too; its refs (``meeting:ACME/12``, with a passage
+  anchor ``meeting:ACME/12#p41``) are part of the grammar, and its
+  visibility is the meetings' one rule (``meeting_visibility``).
+
+The ref grammar
+---------------
+Refs are parsed and formatted here and nowhere else: :func:`parse_item_ref`
+reads a text into an :class:`~specivo.services.entity_link_refs.ItemRef`
+(``RefError`` when it is not one), :func:`format_item_ref` writes the
+canonical text, and :func:`item_ref` / :func:`meeting_ref` /
+:func:`wiki_ref` / :func:`issue_ref` build one from its parts. The grammar
+is spelled out in :mod:`specivo.services.entity_link_refs`; each handler
+owns its body (:meth:`ItemType.parse_body`, :meth:`ItemType.format_body`)
+and the anchor kinds it takes (``anchor_kinds``). The ``@<time>`` ending is
+reserved and refused. Which project a key names (a current key or a retired
+alias) is :mod:`specivo.services.project_keys`.
+
+A handler answers these questions about its type, always for one reader and
 in batches:
 
-- :meth:`ItemType.parse_ref`: the textual ref (``ACME-12``,
-  ``wiki:ACME/slug``, ``attachment:7``, ``commit:<sha>``, ``pr:3``) to what
-  identifies the item, ``None`` when the ref is not of this type, and
-  ``ValueError`` when it is of this type but malformed. Pure: no database.
-  :meth:`ItemType.resolve` then turns that into a node the reader may see
-  (``get_links`` roots: only issues and wiki pages; the others are not found).
-  The other types parse their refs so an issue key never claims them.
+- :meth:`ItemType.parse_ref`: the lenient reading of a ``get_links`` root
+  (``ACME-12``, ``wiki:ACME/slug``, ``attachment:7``, ``commit:<sha>``,
+  ``pr:3``): what identifies the item, ``None`` when the ref is not of this
+  type, and ``ValueError`` when it is of this type but malformed. Pure: no
+  database. It reads the same bodies as the grammar; an issue also takes the
+  legacy forms the issue lookup judges (a bare id). :meth:`ItemType.resolve`
+  then turns that into a node the reader may see (``get_links`` roots: only
+  issues and wiki pages; the others are not found). The other types parse
+  their refs so an issue key never claims them.
 - :meth:`ItemType.load_visible`: the subset of some ids the reader may see,
   with the same permission checks as the rest of the product. The reader
   (``entity_link_service._Reader``) caches the answers per type.
@@ -52,10 +71,24 @@ from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus
+from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.api_key_scope import admin_reaches
+from specivo.services.entity_link_refs import (
+    ANCHOR_COMMENT,
+    ANCHOR_NOT_ALLOWED,
+    ANCHOR_PASSAGE,
+    MALFORMED,
+    UNKNOWN_TYPE,
+    Anchor,
+    ItemRef,
+    RefError,
+    parse_anchor,
+    parse_number,
+    split_endings,
+)
 
 if TYPE_CHECKING:
     from specivo.services.entity_link_service import LinkNode, NodeKey
@@ -65,8 +98,12 @@ WIKI_PAGE = "wiki_page"
 ATTACHMENT = "attachment"
 COMMIT = "commit"
 PULL_REQUEST = "pull_request"
+MEETING = "meeting"
 
 _SHA = re.compile(r"[0-9a-f]{4,40}")
+#: A project key in a ref, as written: a current key or a retired alias (``project_keys`` decides).
+_PROJECT_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}")
+_ISSUE_KEY = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,127})-(\d{1,10})")
 
 
 class UnknownItemTypeError(NotFoundError):
@@ -102,6 +139,21 @@ class ItemType:
     rootable: ClassVar[bool] = False
     # Ids of this Python type are shown without a check and described elsewhere (a hand-entered SHA).
     unchecked_id: ClassVar[type | None] = None
+    # The anchors a ref of this type may carry (``entity_link_refs.ANCHOR_*``).
+    anchor_kinds: ClassVar[frozenset[str]] = frozenset()
+
+    def parse_body(self, rest: str) -> tuple[str | None, Any]:
+        """``(project key, key)`` of the body after the scheme; ``RefError`` when malformed."""
+        try:
+            return None, self._parse_rest(rest.strip())
+        except RefError:
+            raise
+        except ValueError as exc:
+            raise RefError(MALFORMED, str(exc)) from None
+
+    def format_body(self, project_key: str | None, key: Any) -> str:  # noqa: ARG002 - the types without a key
+        """The body after the scheme: the inverse of :meth:`parse_body`."""
+        return str(key)
 
     def parse_ref(self, ref: str) -> Any | None:
         """What *ref* names if it is of this type; None if it is not; ValueError if malformed."""
@@ -150,6 +202,20 @@ class IssueType(ItemType):
             return None
         return ref
 
+    anchor_kinds = frozenset({ANCHOR_COMMENT})
+
+    @override
+    def parse_body(self, rest: str) -> tuple[str | None, Any]:
+        """``ACME-12`` gives ``("ACME", 12)``."""
+        match = _ISSUE_KEY.fullmatch(rest.strip())
+        if match is None:
+            raise RefError(MALFORMED, "An issue ref is KEY-<number>, e.g. ACME-12")
+        return match.group(1).upper(), parse_number(match.group(2), "An issue number")
+
+    @override
+    def format_body(self, project_key: str | None, key: Any) -> str:
+        return f"{project_key}-{key}"
+
     @override
     async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
         from specivo.services.issue_service import IssueService
@@ -186,7 +252,7 @@ class IssueType(ItemType):
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
             .where(Issue.id.in_(ids))
         ):
-            out[(ISSUE, issue_id)] = LinkNode(key, ISSUE, subject, status, f"/issue/{key}/", project_key)
+            out[(ISSUE, issue_id)] = LinkNode(key, ISSUE, subject, status, issue_url(key), project_key)
         return out
 
 
@@ -196,6 +262,7 @@ class WikiPageType(ItemType):
     expands = True
     rootable = True
     search_result_type = "wiki"
+    anchor_kinds = frozenset({ANCHOR_COMMENT})
 
     @override
     def _parse_rest(self, rest: str) -> tuple[str, str]:
@@ -204,6 +271,19 @@ class WikiPageType(ItemType):
             raise ValueError("A wiki ref is 'wiki:PROJECT_KEY/slug'")
         project_key, slug = rest.split("/", 1)
         return project_key, slug
+
+    @override
+    def parse_body(self, rest: str) -> tuple[str | None, Any]:
+        """``ACME/release-process`` gives ``("ACME", "release-process")``: the slug as written, slashes trimmed."""
+        project_key, slug = _keyed_body(rest, "A wiki ref is wiki:KEY/<slug>, e.g. wiki:ACME/release-process")
+        slug = slug.strip().strip("/").strip()
+        if not slug:
+            raise RefError(MALFORMED, "A wiki ref is wiki:KEY/<slug>, e.g. wiki:ACME/release-process")
+        return project_key, slug
+
+    @override
+    def format_body(self, project_key: str | None, key: Any) -> str:
+        return f"{project_key}/{key}"
 
     @override
     def parse_ref(self, ref: str) -> tuple[str, str] | None:
@@ -262,12 +342,7 @@ class WikiPageType(ItemType):
             .where(WikiPage.id.in_(ids))
         ):
             out[(WIKI_PAGE, page_id)] = LinkNode(
-                f"wiki:{project_key}/{slug}",
-                WIKI_PAGE,
-                title,
-                None,
-                f"/projects/{project_key}/wiki/{slug}/",
-                project_key,
+                wiki_ref(project_key, slug), WIKI_PAGE, title, None, wiki_url(project_key, slug), project_key
             )
         return out
 
@@ -341,7 +416,7 @@ class AttachmentType(ItemType):
             select(Attachment.id, Attachment.filename).where(Attachment.id.in_(ids))
         ):
             out[(ATTACHMENT, attachment_id)] = LinkNode(
-                f"attachment:{attachment_id}",
+                item_ref(ATTACHMENT, None, attachment_id),
                 ATTACHMENT,
                 filename,
                 None,
@@ -390,7 +465,7 @@ class CommitType(ItemType):
             )
         ):
             first = (message or "").splitlines()[0] if message else ""
-            out[(COMMIT, commit_id)] = LinkNode(f"commit:{sha[:12]}", COMMIT, first, None, url or None)
+            out[(COMMIT, commit_id)] = LinkNode(item_ref(COMMIT, None, sha[:12]), COMMIT, first, None, url or None)
         return out
 
 
@@ -428,9 +503,66 @@ class PullRequestType(ItemType):
             )
         ):
             out[(PULL_REQUEST, pr_id)] = LinkNode(
-                f"pr:{pr_id}", PULL_REQUEST, f"#{number} {title}".strip(), state, url or None
+                item_ref(PULL_REQUEST, None, pr_id), PULL_REQUEST, f"#{number} {title}".strip(), state, url or None
             )
         return out
+
+
+class MeetingType(ItemType):
+    """A meeting (``meeting:ACME/12``); a passage of it is an anchor, ``meeting:ACME/12#p41``.
+
+    A leaf: no edge of the link graph reaches a meeting yet, and it is not a
+    root of ``get_links``. Its refs are parsed here like every other ref, and
+    :func:`load_visible` is the meetings' one read rule.
+    """
+
+    name = MEETING
+    scheme = "meeting"
+    anchor_kinds = frozenset({ANCHOR_PASSAGE})
+
+    @override
+    def _parse_rest(self, rest: str) -> tuple[str, int]:
+        project_key, number = _keyed_body(rest, "A meeting ref is meeting:KEY/<number>, e.g. meeting:ACME/12")
+        return project_key, parse_number(number.strip(), "A meeting number")
+
+    @override
+    def parse_body(self, rest: str) -> tuple[str | None, Any]:
+        """``ACME/12`` gives ``("ACME", 12)``."""
+        return self._parse_rest(rest.strip())
+
+    @override
+    def format_body(self, project_key: str | None, key: Any) -> str:
+        return f"{project_key}/{key}"
+
+    @override
+    async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
+        from specivo.services.meeting_visibility import visible_ids
+
+        return await visible_ids(reader.session, reader.user, ids)
+
+    @override
+    async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
+        from specivo.services.entity_link_service import LinkNode
+
+        out: dict[NodeKey, LinkNode] = {}
+        for meeting_id, number, title, status, project_key in await session.execute(
+            select(Meeting.id, Meeting.number, Meeting.title, Meeting.status, Project.key)
+            .join(Project, Project.id == Meeting.project_id)
+            .where(Meeting.id.in_(ids))
+        ):
+            out[(MEETING, meeting_id)] = LinkNode(
+                meeting_ref(project_key, number), MEETING, title, status, meeting_url(project_key, number), project_key
+            )
+        return out
+
+
+def _keyed_body(rest: str, message: str) -> tuple[str, str]:
+    """``("ACME", "<rest>")`` of ``ACME/<rest>``, the key in upper case; ``RefError`` without a key."""
+    project_key, sep, tail = rest.strip().partition("/")
+    project_key = project_key.strip()
+    if not sep or _PROJECT_KEY.fullmatch(project_key) is None:
+        raise RefError(MALFORMED, message)
+    return project_key.upper(), tail
 
 
 async def _linked_to_visible_issue(reader: VisibilityReader, pairs: Iterable[Any]) -> set[Any]:
@@ -443,11 +575,12 @@ async def _linked_to_visible_issue(reader: VisibilityReader, pairs: Iterable[Any
 # The registry, in the order the reader loads and describes the types.
 ITEM_TYPES: dict[str, ItemType] = {
     handler.name: handler
-    for handler in (IssueType(), WikiPageType(), AttachmentType(), CommitType(), PullRequestType())
+    for handler in (IssueType(), WikiPageType(), AttachmentType(), CommitType(), PullRequestType(), MeetingType())
 }
 # The types a walk reads again on the next hop and a path steps through.
 EXPANDING_TYPES = frozenset(name for name, handler in ITEM_TYPES.items() if handler.expands)
 _SCHEMES = frozenset(handler.scheme for handler in ITEM_TYPES.values() if handler.scheme)
+_BY_SCHEME = {handler.scheme: handler for handler in ITEM_TYPES.values() if handler.scheme}
 _BY_SEARCH_RESULT = {
     handler.search_result_type: name for name, handler in ITEM_TYPES.items() if handler.search_result_type
 }
@@ -464,6 +597,75 @@ def item_type(node_type: str) -> ItemType:
 def item_type_of_search_hit(result_type: str) -> str | None:
     """The node type of a search hit's ``result_type`` (``wiki`` is ``wiki_page``), or None."""
     return _BY_SEARCH_RESULT.get(result_type)
+
+
+def parse_item_ref(text: str) -> ItemRef:
+    """The :class:`ItemRef` *text* is; ``RefError`` (a ``ValueError`` with a code) when it is none.
+
+    ``issue:`` is optional before an issue key. A scheme no item type has
+    (``tag:``, ``chat:``) is ``unknown_type``; an anchor the type does not
+    take is ``anchor_not_allowed``; an ``@<time>`` ending is
+    ``unsupported_time``. Pure: no database, so the answer says nothing about
+    what exists.
+    """
+    body, anchor_text = split_endings(text)
+    scheme, sep, rest = body.partition(":")
+    scheme = scheme.strip().lower()
+    if not sep or scheme == "issue":
+        handler: ItemType = ITEM_TYPES[ISSUE]
+        rest = rest if sep else body
+    elif scheme in _BY_SCHEME:
+        handler = _BY_SCHEME[scheme]
+    else:
+        raise RefError(UNKNOWN_TYPE, f"'{scheme}:' is not a kind of item")
+    project_key, key = handler.parse_body(rest)
+    anchor = parse_anchor(anchor_text) if anchor_text is not None else None
+    if anchor is not None and anchor.kind not in handler.anchor_kinds:
+        raise RefError(ANCHOR_NOT_ALLOWED, f"A {handler.name.replace('_', ' ')} ref takes no '#{anchor.text}' anchor")
+    return ItemRef(handler.name, project_key, key, anchor)
+
+
+def format_item_ref(ref: ItemRef) -> str:
+    """The canonical text of *ref*: the scheme in lower case, the key as parsed, ``#<anchor>`` when there is one."""
+    handler = item_type(ref.type)
+    body = handler.format_body(ref.project_key, ref.key)
+    text = f"{handler.scheme}:{body}" if handler.scheme else body
+    return text if ref.anchor is None else f"{text}#{ref.anchor.text}"
+
+
+def item_ref(node_type: str, project_key: str | None, key: Any, anchor: Anchor | None = None) -> str:
+    """The canonical text of the ref of an item from its parts (and of a place in it, with *anchor*)."""
+    return format_item_ref(ItemRef(node_type, project_key, key, anchor))
+
+
+def issue_ref(project_key: str, number: int, comment: int | None = None) -> str:
+    """``ACME-12``, or ``ACME-12#3`` for its comment 3."""
+    return item_ref(ISSUE, project_key, number, Anchor(ANCHOR_COMMENT, comment) if comment is not None else None)
+
+
+def wiki_ref(project_key: str, slug: str, comment: int | None = None) -> str:
+    """``wiki:ACME/slug``, or ``wiki:ACME/slug#2`` for its comment 2."""
+    return item_ref(WIKI_PAGE, project_key, slug, Anchor(ANCHOR_COMMENT, comment) if comment is not None else None)
+
+
+def meeting_ref(project_key: str, number: int, passage: int | None = None) -> str:
+    """``meeting:ACME/12``, or ``meeting:ACME/12#p41`` for its passage 41."""
+    return item_ref(MEETING, project_key, number, Anchor(ANCHOR_PASSAGE, passage) if passage is not None else None)
+
+
+def issue_url(display_key: str) -> str:
+    """The page of issue ``ACME-12``."""
+    return f"/issue/{display_key}/"
+
+
+def wiki_url(project_key: str, slug: str) -> str:
+    """The page of a wiki page."""
+    return f"/projects/{project_key}/wiki/{slug}/"
+
+
+def meeting_url(project_key: str, number: int) -> str:
+    """The page of a meeting."""
+    return f"/projects/{project_key}/meetings/{number}/"
 
 
 async def resolve_item_ref(session: AsyncSession, user: User, ref: str) -> NodeKey:

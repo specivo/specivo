@@ -225,19 +225,16 @@ class ProjectService:
         return label
 
     async def _get_by_key(self, session: AsyncSession, key: str) -> Project | None:
-        """Look up a project by key, falling back to retired key aliases.
+        """Look up a project by key, falling back to retired key aliases (``project_keys``, current key first).
 
-        Uses a single query with LEFT JOIN to avoid two round-trips. A
+        One query. A
         project outside the authenticating API key's project limit is not
         found (``specivo.services.api_key_scope``).
         """
-        upper_key = key.upper()
-        stmt = (
-            select(Project)
-            .outerjoin(ProjectKeyAlias, ProjectKeyAlias.project_id == Project.id)
-            .where(or_(Project.key == upper_key, ProjectKeyAlias.old_key == upper_key))
-            .limit(1)
-        )
+        from specivo.services.project_keys import key_matches
+
+        matches = key_matches([key])
+        stmt = select(Project).join(matches, matches.c.project_id == Project.id).order_by(matches.c.rank).limit(1)
         result = await session.execute(stmt)
         project = result.scalar_one_or_none()
         if project is not None and not project_in_scope(project.id):

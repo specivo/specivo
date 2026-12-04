@@ -27,7 +27,6 @@ from specivo.schemas.meeting import MeetingCreate, MeetingUpdate, ParticipantIn
 from specivo.services.meeting_service import MeetingService
 from specivo.services.meeting_visibility import (
     is_visible,
-    parse_meeting_ref,
     reader_ids,
     visible_ids,
 )
@@ -161,11 +160,17 @@ async def test_deleting_the_project_deletes_its_meetings(db_session: AsyncSessio
     )
 
 
-async def test_parse_meeting_ref() -> None:
-    assert parse_meeting_ref("meeting:ACME/12") == ("ACME", 12)
-    assert parse_meeting_ref(" Meeting:acme/3 ") == ("ACME", 3)
-    for ref in ("meeting:ACME/0", "meeting:ACME", "ACME-12", "wiki:ACME/x", "meeting:/1"):
-        assert parse_meeting_ref(ref) is None
+async def test_meeting_refs_are_read_by_the_registry() -> None:
+    from specivo.services.entity_link_refs import RefError
+    from specivo.services.entity_link_types import MEETING, parse_item_ref
+
+    assert (parse_item_ref("meeting:ACME/12").project_key, parse_item_ref("meeting:ACME/12").key) == ("ACME", 12)
+    assert parse_item_ref(" Meeting:acme/3 ").text == "meeting:ACME/3"
+    for ref in ("meeting:ACME/0", "meeting:ACME", "meeting:/1"):
+        with pytest.raises(RefError):
+            parse_item_ref(ref)
+    for ref in ("ACME-12", "wiki:ACME/x"):
+        assert parse_item_ref(ref).type != MEETING
 
 
 # ---------------------------------------------------------------------------

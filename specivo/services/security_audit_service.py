@@ -84,6 +84,8 @@ class AuditEvent(StrEnum):
     WIKI_RESTORED = "wiki_restored"
     MEMBERS_LISTED = "members_listed"
     LOOKUPS_READ = "lookups_read"
+    # Refs checked for whether the caller may still open them (``resolve_refs``).
+    REFS_RESOLVED = "refs_resolved"
     TIME_LOGGED = "time_logged"
     TIMER_STARTED = "timer_started"
     TIMER_DISCARDED = "timer_discarded"
@@ -584,6 +586,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECTS_LISTED,
             AuditEvent.MEMBERS_LISTED,
             AuditEvent.LOOKUPS_READ,
+            AuditEvent.REFS_RESOLVED,
             AuditEvent.TIME_LOGGED,
             AuditEvent.TIMER_STARTED,
             AuditEvent.AGENT_SESSION_LINKED,

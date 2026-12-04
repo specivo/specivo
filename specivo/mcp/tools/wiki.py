@@ -9,6 +9,7 @@ from specivo.mcp.tools._common import _extract_section, _get_project, _log_tool,
 from specivo.mcp.tools.links import _link_lines
 from specivo.mcp.tools.tags import _add_tags, _clean_tag_names
 from specivo.models.user import User
+from specivo.services.entity_link_types import wiki_ref
 from specivo.services.markdown_sections import find_section, split_into_sections
 from specivo.services.security_audit_service import AuditEvent
 
@@ -145,7 +146,7 @@ async def _create_wiki(
         f"Version: {content.version}\nLock version: {page.lock_version}"
     )
     if tag_names:
-        target_ref = f"wiki:{project.key}/{page.slug}"
+        target_ref = wiki_ref(project.key, page.slug)
         applied = await _add_tags(session, user, "create_wiki", "wiki", project, page.id, target_ref, tag_names)
         result += "\nTags: " + ", ".join(applied)
     return result

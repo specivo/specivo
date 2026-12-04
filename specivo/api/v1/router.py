@@ -57,6 +57,7 @@ from specivo.api.v1.projects import router as projects_router
 from specivo.api.v1.reactions import router as reactions_router
 from specivo.api.v1.realtime import router as realtime_router
 from specivo.api.v1.recurring_patterns import router as recurring_patterns_router
+from specivo.api.v1.refs import router as refs_router
 from specivo.api.v1.relations import router as relations_router
 from specivo.api.v1.repositories import router as repositories_router
 from specivo.api.v1.saved_filters import router as saved_filters_router
@@ -79,6 +80,7 @@ api_router.include_router(issues_router)
 api_router.include_router(relations_router)
 api_router.include_router(links_router)
 api_router.include_router(link_suggestions_router)
+api_router.include_router(refs_router)
 api_router.include_router(concepts_router)
 api_router.include_router(link_graph_admin_router)
 api_router.include_router(versions_router)

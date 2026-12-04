@@ -36,9 +36,9 @@ from specivo.models.meeting_series import MeetingSeries, MeetingSeriesTopic
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.meeting_series import AgendaActionItemOut, AgendaIssueOut, AgendaOut
-from specivo.services.entity_link_types import ISSUE
+from specivo.services.entity_link_types import ISSUE, meeting_ref
 from specivo.services.meeting_link_service import describe_items, visible_items
-from specivo.services.meeting_visibility import meeting_ref, visible_meetings_clause
+from specivo.services.meeting_visibility import visible_meetings_clause
 from specivo.services.nameable_users import viewers
 
 #: A source of open action items: (session, ids of earlier meetings the reader may open, reader) -> items.

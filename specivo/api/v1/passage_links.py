@@ -51,6 +51,7 @@ from specivo.schemas.passage_link import (
     PassageLinkOut,
 )
 from specivo.services import passage_link_reads
+from specivo.services.entity_link_types import wiki_ref
 from specivo.services.meeting_link_service import resolve_target
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.passage_link_service import PassageLinkService
@@ -211,4 +212,4 @@ async def page_meeting_quotes(
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[MeetingQuoteOut]:
     """The quotes of meetings linked to the page, only of meetings the caller may open; 404 for a hidden page."""
-    return await _quotes(db, f"wiki:{project_key.upper()}/{slug}", current_user, offset, limit)
+    return await _quotes(db, wiki_ref(project_key.upper(), slug), current_user, offset, limit)

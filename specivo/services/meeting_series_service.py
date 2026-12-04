@@ -87,14 +87,14 @@ from specivo.schemas.meeting_series import (
     TopicOut,
 )
 from specivo.services import meeting_participants, meeting_series_rule
-from specivo.services.entity_link_types import ISSUE
+from specivo.services.entity_link_types import ISSUE, meeting_ref
 from specivo.services.external_participant_service import ExternalParticipantService
 from specivo.services.meeting_access import audit_hidden_write, lock_meeting, meeting_not_found
 from specivo.services.meeting_link_service import resolve_target
 from specivo.services.meeting_series_access import guard, person_sees, recheck_under_lock, visible_series_clause
 from specivo.services.meeting_series_agenda import AgendaFor, issue_cards
 from specivo.services.meeting_service import MeetingService, Occurrence, principal_details
-from specivo.services.meeting_visibility import meeting_ref, visible_ids, visible_meetings_clause
+from specivo.services.meeting_visibility import visible_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.provenance import stamp
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService

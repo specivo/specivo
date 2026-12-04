@@ -460,7 +460,7 @@ def _meeting_view(
         view.title = str(tpl.INACCESSIBLE_TITLE)
         return view
     meeting, project = found
-    from specivo.services.meeting_visibility import meeting_ref
+    from specivo.services.entity_link_types import meeting_ref
 
     view.accessible = True
     view.project = ProjectView(project.key, project.name)

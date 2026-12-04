@@ -20,10 +20,11 @@ from specivo.mcp.client_context import agent_session_id_var
 from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.entity_link_refs import RefError
 from specivo.services.entity_link_service import EntityLinkService
+from specivo.services.entity_link_types import MEETING, meeting_ref, parse_item_ref
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
-from specivo.services.meeting_visibility import parse_meeting_ref
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -117,8 +118,6 @@ def _hidden_char(ch: str) -> bool:
     return category in ("Cc", "Zl", "Zp") or (category == "Cf" and ch not in _KEPT_FORMAT)
 
 
-#: A passage anchor after a meeting ref: ``#p34``.
-_PASSAGE_ANCHOR = re.compile(r"^p(\d{1,9})$", re.IGNORECASE)
 #: The longest ref a message echoes back.
 _REF_ECHO_MAX = 80
 
@@ -134,7 +133,7 @@ class MeetingRef:
     @property
     def text(self) -> str:
         """The ref without its anchor, as the tools print it."""
-        return f"meeting:{self.project_key}/{self.number}"
+        return meeting_ref(self.project_key, self.number)
 
 
 def _echo(ref: str) -> str:
@@ -151,28 +150,24 @@ def _invalid_ref(ref: str) -> ValidationError:
     )
 
 
-def _passage_anchor(ref: str, anchor: str, *, allowed: bool) -> int:
-    """The passage number of an anchor (``p34``); refused where an anchor means nothing, or when malformed."""
-    if not allowed:
+def _parse_meeting_ref(ref: str, *, anchor_allowed: bool = False) -> MeetingRef:
+    """``meeting:ACME/12``, or with *anchor_allowed* ``meeting:ACME/12#p34`` (any case); else ``ValidationError``.
+
+    Read by the item-type registry's grammar (``entity_link_types.parse_item_ref``).
+    """
+    if not anchor_allowed and "#" in (ref or ""):
         raise ValidationError(
             message=f"A passage anchor has no meaning here: give the meeting alone, meeting:KEY/<number> "
             f"(not '{_echo(ref)}')",
             field="ref",
         )
-    match = _PASSAGE_ANCHOR.match(anchor.strip())
-    if match is None or int(match.group(1)) < 1:
+    try:
+        parsed = parse_item_ref(ref or "")
+    except RefError:
+        raise _invalid_ref(ref) from None
+    if parsed.type != MEETING or parsed.project_key is None:
         raise _invalid_ref(ref)
-    return int(match.group(1))
-
-
-def _parse_meeting_ref(ref: str, *, anchor_allowed: bool = False) -> MeetingRef:
-    """``meeting:ACME/12``, or with *anchor_allowed* ``meeting:ACME/12#p34`` (any case); else ``ValidationError``."""
-    base, sep, anchor = (ref or "").partition("#")
-    passage = _passage_anchor(ref, anchor, allowed=anchor_allowed) if sep else None
-    parsed = parse_meeting_ref(base)
-    if parsed is None:
-        raise _invalid_ref(ref)
-    return MeetingRef(parsed[0], parsed[1], passage)
+    return MeetingRef(parsed.project_key, parsed.key, parsed.anchor.number if parsed.anchor is not None else None)
 
 
 def _meeting_not_found(ref: str) -> NotFoundError:
@@ -232,7 +227,6 @@ def _extract_section(text: str, search: str) -> str | None:
         return None
 
     # Split into sections by markdown headings or double newlines
-    import re
 
     # Split on lines that start with ## (markdown heading) keeping the delimiter
     parts = re.split(r"(?=^## )", text, flags=re.MULTILINE)

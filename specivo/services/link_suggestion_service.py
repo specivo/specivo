@@ -610,7 +610,9 @@ async def _item_info(session: AsyncSession, item: Item) -> tuple[int, str]:
     ).one_or_none()
     if row is None:
         raise NotFoundError("Item not found")
-    return row.project_id, f"wiki:{row.key}/{row.slug}"
+    from specivo.services.entity_link_types import wiki_ref
+
+    return row.project_id, wiki_ref(row.key, row.slug)
 
 
 # ---------------------------------------------------------------------------

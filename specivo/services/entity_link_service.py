@@ -84,8 +84,13 @@ from specivo.services.entity_link_types import (
     ITEM_TYPES,
     PULL_REQUEST,
     WIKI_PAGE,
+    issue_ref,
+    issue_url,
+    item_ref,
     item_type,
     resolve_item_ref,
+    wiki_ref,
+    wiki_url,
 )
 from specivo.services.markdown_service import FoundLink, extract_links
 
@@ -1362,8 +1367,9 @@ def _broken_ref(link: EntityLink) -> str:
     if link.target_type == TARGET_ISSUE:
         return link.target_ref
     if link.target_type == TARGET_ATTACHMENT:
-        return f"file:{link.target_ref}" if link.kind == KIND_ATTACHMENT_LINK else f"attachment:{link.target_ref}"
-    return f"wiki:{{project}}/{link.target_ref}"
+        file_link = link.kind == KIND_ATTACHMENT_LINK
+        return f"file:{link.target_ref}" if file_link else item_ref(ATTACHMENT, None, link.target_ref)
+    return wiki_ref("{project}", link.target_ref)  # the key is filled in when the edge is shown
 
 
 class _Reader:
@@ -1577,7 +1583,8 @@ class _Reader:
             select(
                 Journal.id,
                 Journal.sequence,
-                func.concat(Issue.project_key, "-", Issue.sequence_number),
+                Issue.project_key,
+                Issue.sequence_number,
                 Project.key,
                 WikiPage.slug,
             )
@@ -1587,11 +1594,12 @@ class _Reader:
             .outerjoin(Project, Project.id == Wiki.project_id)
             .where(Journal.id.in_(wanted))
         )
-        for journal_id, sequence, issue_key, project_key, slug in rows:
+        for journal_id, sequence, issue_project_key, issue_number, project_key, slug in rows:
             if slug is not None:
-                out[journal_id] = (f"wiki:{project_key}/{slug}#{sequence}", f"/projects/{project_key}/wiki/{slug}/")
+                out[journal_id] = (wiki_ref(project_key, slug, sequence), wiki_url(project_key, slug))
             else:
-                out[journal_id] = (f"{issue_key}#{sequence}", f"/issue/{issue_key}/#journal-{journal_id}")
+                url = f"{issue_url(issue_ref(issue_project_key, issue_number))}#journal-{journal_id}"
+                out[journal_id] = (issue_ref(issue_project_key, issue_number, sequence), url)
         return out
 
     async def _project_keys(self, ids: set[int | None]) -> dict[int, str]:

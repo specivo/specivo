@@ -14,9 +14,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, case, exists, func, literal, select
+from sqlalchemy import ColumnElement, Select, and_, case, exists, func, literal, select, tuple_
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -68,6 +69,25 @@ async def passage_by_number(session: AsyncSession, conversation_id: int, kind: s
         )
     ).first()
     return _ref(row) if row is not None else None
+
+
+async def passage_times_by_number(
+    session: AsyncSession, kind: str, wanted: Iterable[tuple[int, int]]
+) -> dict[tuple[int, int], datetime]:
+    """When each passage of *wanted* (``(conversation id, passage number)``) last changed, if it exists.
+
+    One query for any number of passages; no text is read. A number with no
+    passage (never given, or deleted) is left out.
+    """
+    pairs = sorted(set(wanted))
+    if not pairs:
+        return {}
+    rows = await session.execute(
+        select(Passage.conversation_id, Passage.number, Passage.updated_at).where(
+            Passage.kind == kind, tuple_(Passage.conversation_id, Passage.number).in_(pairs)
+        )
+    )
+    return {(int(cid), int(number)): updated for cid, number, updated in rows.all()}
 
 
 async def passages_by_ids(session: AsyncSession, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, PassageRef]:

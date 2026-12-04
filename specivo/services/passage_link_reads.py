@@ -53,9 +53,9 @@ from specivo.models.wiki import Wiki, WikiPage
 from specivo.schemas.meeting import ParticipantUserOut
 from specivo.schemas.passage_link import LinkProvenanceOut, MeetingQuoteOut, PassageLinkOut
 from specivo.services import meeting_participants, provenance
-from specivo.services.entity_link_types import ISSUE
+from specivo.services.entity_link_types import ISSUE, meeting_ref
 from specivo.services.meeting_link_service import describe_items, target_of, visible_items
-from specivo.services.meeting_visibility import meeting_ref, visible_meetings_clause
+from specivo.services.meeting_visibility import visible_meetings_clause
 
 #: Quotes are of meetings' passage links (the statement joins ``meetings``).
 _KIND = conversations.KIND_MEETING
@@ -295,7 +295,7 @@ def _quote(row: Any, link: PassageLink, names: dict[int, str], proven: dict[int,
         meeting_starts_at=row.meeting_starts_at,
         passage_number=row.passage_number_now,
         end_number=end_number,
-        anchor=f"{ref}#p{row.passage_number_now}",
+        anchor=meeting_ref(row.project_key, row.meeting_number, row.passage_number_now),
         speaker=names.get(speaker_id) if speaker_id is not None else None,
         start_ms=row.passage_start_ms,
         text=quoted,

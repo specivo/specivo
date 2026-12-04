@@ -12,6 +12,7 @@ from specivo.services.entity_link_types import (
     EXPANDING_TYPES,
     ISSUE,
     ITEM_TYPES,
+    MEETING,
     PULL_REQUEST,
     WIKI_PAGE,
     UnknownItemTypeError,
@@ -23,7 +24,7 @@ pytestmark = pytest.mark.unit
 
 
 def test_registry_holds_every_item_type_once_and_no_hub():
-    assert list(ITEM_TYPES) == [ISSUE, WIKI_PAGE, ATTACHMENT, COMMIT, PULL_REQUEST]
+    assert list(ITEM_TYPES) == [ISSUE, WIKI_PAGE, ATTACHMENT, COMMIT, PULL_REQUEST, MEETING]
     assert all(handler.name == name for name, handler in ITEM_TYPES.items())
     assert not set(ITEM_TYPES) & HUB_TYPES
     assert EXPANDING_TYPES == {ISSUE, WIKI_PAGE}
@@ -62,7 +63,9 @@ def test_issue_parse_ref(ref, expected):
     assert item_type(ISSUE).parse_ref(ref) == expected
 
 
-@pytest.mark.parametrize("ref", ["wiki:ACME/home", "WIKI:ACME/home", "attachment:7", "commit:abcdef12", "pr:3"])
+@pytest.mark.parametrize(
+    "ref", ["wiki:ACME/home", "WIKI:ACME/home", "attachment:7", "commit:abcdef12", "pr:3", "meeting:ACME/1"]
+)
 def test_issue_parse_ref_leaves_other_types(ref):
     assert item_type(ISSUE).parse_ref(ref) is None
 
@@ -112,6 +115,6 @@ def test_pull_request_parse_ref():
 
 
 def test_only_commits_skip_the_check():
-    for name in (ISSUE, WIKI_PAGE, ATTACHMENT, PULL_REQUEST):
+    for name in (ISSUE, WIKI_PAGE, ATTACHMENT, PULL_REQUEST, MEETING):
         assert not item_type(name).needs_no_check(1)
         assert not item_type(name).needs_no_check("1")

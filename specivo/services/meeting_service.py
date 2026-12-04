@@ -50,6 +50,7 @@ from specivo.schemas.meeting import (
     TranscriptStatus,
 )
 from specivo.services import acting_principal, domain_events, meeting_participants, nameable_users
+from specivo.services.entity_link_types import meeting_ref
 from specivo.services.external_participant_service import ExternalParticipantService
 from specivo.services.meeting_access import (
     audit_hidden_write,
@@ -61,7 +62,7 @@ from specivo.services.meeting_access import (
 from specivo.services.meeting_conversation import delete_transcript, sync_access
 from specivo.services.meeting_media_probe import rejection
 from specivo.services.meeting_media_store import media_out, project_media_bytes, remove_media_file
-from specivo.services.meeting_visibility import meeting_ref, reader_ids, visible_meetings_clause
+from specivo.services.meeting_visibility import reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
