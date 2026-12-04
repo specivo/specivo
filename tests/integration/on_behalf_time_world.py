@@ -3,8 +3,9 @@
 One private project, ``home``, with issue and time tracking on. Roles:
 ``Manager`` (view issues and time, log time, manage everyone's entries),
 ``Logger`` (log time, edit only one's own entries), ``Viewer`` (view issues
-and time, no ``log_time``) and ``Blind`` (``Manager`` that sees only its own
-issues).
+and time, no ``log_time``), ``Blind`` (``Manager`` that sees only its own
+issues), ``OwnTime`` (``Manager`` that reads only its own time entries) and
+``Unseen`` (``Manager`` without ``view_time_entries``).
 
 People:
 
@@ -13,11 +14,15 @@ People:
 - ``vic``: ``Viewer``: may not log or edit time;
 - ``oli``: ``Blind``: holds every permission, cannot see ``seed``;
 - ``pat``: no membership: cannot reach ``home``;
-- ``ina``: ``Manager``, deactivated by the test that needs it.
+- ``ina``: ``Manager``, deactivated by the test that needs it;
+- ``sue``: ``OwnTime``: may edit anybody's entry but reads only her own;
+- ``nov``: ``Unseen``: may edit anybody's entry but reads none;
+- ``ada``: an administrator with no membership.
 
 Service accounts, each ``Manager`` in ``home`` (so the agent itself passes
-``can_edit`` on any entry): ``for_<person>`` works for that person, ``loner``
-for nobody (autonomous).
+``can_edit`` on any entry): ``for_<person>`` works for that person,
+``for_leo2`` is Leo's second agent, ``root_for_vic`` an administrator account
+working for Vic, ``loner`` works for nobody (autonomous).
 
 ``seed`` and ``other`` are issues of ``home`` by ``mia``.
 """
@@ -54,7 +59,10 @@ _ROLES: dict[str, tuple[list[str], str]] = {
     "Logger": ([*_VIEW, "log_time"], "default"),
     "Viewer": (_VIEW, "default"),
     "Blind": (_MANAGER, "own"),
+    "OwnTime": (_MANAGER, "default"),
+    "Unseen": (["view_issues", "log_time", "manage_time_entries"], "default"),
 }
+_TIME_VISIBILITY = {"OwnTime": "own"}
 _PEOPLE: dict[str, str | None] = {
     "mia": "Manager",
     "leo": "Logger",
@@ -62,9 +70,18 @@ _PEOPLE: dict[str, str | None] = {
     "oli": "Blind",
     "pat": None,
     "ina": "Manager",
+    "sue": "OwnTime",
+    "nov": "Unseen",
+    "ada": None,
 }
-#: One agent per person (``for_<person>``) and the autonomous ``loner``.
-AGENTS = (*(f"for_{name}" for name in _PEOPLE), "loner")
+_ADMINS = frozenset({"ada", "root_for_vic"})
+#: Each agent and the person it works for (None: autonomous).
+_AGENTS: dict[str, str | None] = {
+    **{f"for_{name}": name for name in _PEOPLE},
+    "for_leo2": "leo",
+    "root_for_vic": "vic",
+    "loner": None,
+}
 
 
 @dataclass
@@ -103,7 +120,13 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
     await db.flush()
     db.add_all([EnabledModule(project_id=project.id, name=m) for m in ("issue_tracking", "time_tracking")])
     roles = {
-        name: Role(name=f"{prefix} {name}", permissions=perms, builtin=0, issues_visibility=visibility)
+        name: Role(
+            name=f"{prefix} {name}",
+            permissions=perms,
+            builtin=0,
+            issues_visibility=visibility,
+            time_entries_visibility=_TIME_VISIBILITY.get(name, "all"),
+        )
         for name, (perms, visibility) in _ROLES.items()
     }
     db.add_all(roles.values())
@@ -111,17 +134,17 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
     w = World(project=project, activity_id=activity.id)
 
     for name, role_name in _PEOPLE.items():
-        person = UserFactory.build(login=f"{prefix.lower()}_{name}", status="active")
+        person = UserFactory.build(login=f"{prefix.lower()}_{name}", status="active", is_admin=name in _ADMINS)
         db.add(person)
         await db.flush()
         if role_name is not None:
             await _join(db, person, project, roles[role_name])
         w.users[name] = person
-    for name in AGENTS:
-        works_for = name.removeprefix("for_") if name.startswith("for_") else None
+    for name, works_for in _AGENTS.items():
         account = ServiceAccountFactory.build(
             login=f"{prefix.lower()}_{name}",
             status="active",
+            is_admin=name in _ADMINS,
             works_for_id=w.user(works_for).id if works_for else None,
         )
         db.add(account)
@@ -146,11 +169,11 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
     return w
 
 
-async def new_entry(db: AsyncSession, w: World, owner: str, hours: str = "1.00") -> int:
-    """A new entry of *owner* on ``seed``: its id (a plain value survives a rollback)."""
+async def new_entry(db: AsyncSession, w: World, owner: str, hours: str = "1.00", *, on_issue: bool = True) -> int:
+    """A new entry of *owner* on ``seed`` (on the project only without *on_issue*): its id."""
     entry = TimeEntryFactory.build(
         project_id=w.project.id,
-        issue_id=w.seed_id,
+        issue_id=w.seed_id if on_issue else None,
         user_id=w.user(owner).id,
         activity_id=w.activity_id,
         hours=Decimal(hours),

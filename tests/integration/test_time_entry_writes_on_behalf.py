@@ -4,12 +4,13 @@ An agent never exceeds the person it acts for: ``TimeEntryService.update``
 and ``delete`` refuse a service account whose person could not make the
 change themselves (``agent_write_guard.time_entry_edit``), with 403
 ``on_behalf_of_not_permitted``, an audit row, and the entry unchanged.
-Every agent of the world holds ``manage_time_entries`` itself, so each
-refusal is the person's. The person's own entries and the entries the agent
-logged count as the person's own (``log_time``); anybody else's need
-``manage_time_entries``; the person must see the entry's issue either way.
-An agent for a person who may works, an autonomous agent keeps its own
-rights, and people signed in are not affected.
+Every agent of the world holds ``manage_time_entries`` itself (one is even an
+administrator), so each refusal is the person's. The person's own entries and
+the entries the agent logged count as the person's own (``log_time``);
+anybody else's need ``manage_time_entries``. The person must be able to open
+the entry (time entry visibility, and its issue), or for the agent's own
+entries see the issue. An agent for a person who may works, an autonomous
+agent keeps its own rights, and people signed in are not affected.
 """
 
 from __future__ import annotations
@@ -28,13 +29,16 @@ from tests.integration.on_behalf_writes_world import refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
+MANAGE = "manage_time_entries"
+LOG = "log_time"
 #: Agents whose person may not change somebody else's entry: no ``manage_time_entries``,
-#: no ``log_time``, cannot see ``seed``, outside the project.
-BARRED_FOR_OTHERS = ("for_leo", "for_vic", "for_oli", "for_pat")
+#: no ``log_time``, cannot see ``seed``, outside the project, reads only her own entries,
+#: reads no entries; and an administrator account whose person may not.
+BARRED_FOR_OTHERS = ("for_leo", "for_vic", "for_oli", "for_pat", "for_sue", "for_nov", "root_for_vic")
 #: Agents whose person may not change even the agent's own entry.
-BARRED_FOR_OWN = ("for_vic", "for_oli", "for_pat")
-#: Agents that keep working on anybody's entry: one for a manager, one for nobody.
-ALLOWED = ("for_mia", "loner")
+BARRED_FOR_OWN = ("for_vic", "for_oli", "for_pat", "root_for_vic")
+#: Agents that keep working on anybody's entry: for a manager, for an administrator, for nobody.
+ALLOWED = ("for_mia", "for_ada", "loner")
 
 
 @pytest.fixture
@@ -49,7 +53,7 @@ async def _send(client: AsyncClient, w: World, who: str, method: str, url: str, 
 
 
 async def _patch(client: AsyncClient, w: World, who: str, entry_id: int, body: Any = None) -> Response:
-    return await _send(client, w, who, "PATCH", f"/time-entries/{entry_id}/", body or {"hours": "5.5"})
+    return await _send(client, w, who, "PATCH", f"/time-entries/{entry_id}/", body or {"hours": "5.5", "comments": "X"})
 
 
 async def _delete(client: AsyncClient, w: World, who: str, entry_id: int) -> Response:
@@ -65,14 +69,26 @@ def _refused(resp: Response, code: str = REFUSED) -> None:
 async def _unchanged(db: AsyncSession, entry_id: int) -> None:
     entry = await stored_entry(db, entry_id)
     assert entry is not None
-    assert entry.hours == Decimal("1.00")
+    assert entry.hours == Decimal("1.00") and entry.comments is None
 
 
-async def _audited(db: AsyncSession, w: World, who: str, reason: str = REFUSED) -> None:
+async def _changed_then_deleted(client: AsyncClient, db: AsyncSession, w: World, who: str, entry_id: int) -> None:
+    resp = await _patch(client, w, who, entry_id)
+    assert resp.status_code == 200, resp.text
+    entry = await stored_entry(db, entry_id)
+    assert entry is not None and entry.hours == Decimal("5.50") and entry.comments == "X"
+    assert (await _delete(client, w, who, entry_id)).status_code == 204
+    assert await stored_entry(db, entry_id) is None
+    assert await refusals(db, w.user(who)) == []
+
+
+async def _audited(db: AsyncSession, w: World, who: str, reason: str = REFUSED, permission: str | None = None) -> None:
     rows = await refusals(db, w.user(who))
     assert rows, "the refusal was not audited"
     assert {row.details["reason"] for row in rows} == {reason}
-    assert {row.details["on_behalf_of"] for row in rows} == {w.user(who.removeprefix("for_")).id}
+    assert {row.details["on_behalf_of"] for row in rows} == {w.user(who).works_for_id}
+    if permission is not None:
+        assert {row.permission for row in rows} == {permission}
 
 
 # ---------------------------------------------------------------------------
@@ -90,32 +106,37 @@ async def test_editing_someone_elses_entry_is_refused_when_the_person_may_not(
     await _unchanged(db_session, entry_id)
     _refused(await _delete(client, w, who, entry_id))
     await _unchanged(db_session, entry_id)
-    await _audited(db_session, w, who)
+    await _audited(db_session, w, who, permission=MANAGE)
 
 
 @pytest.mark.parametrize("who", ALLOWED)
-async def test_editing_someone_elses_entry_works_for_an_agent_of_a_manager_and_an_autonomous_one(
+async def test_editing_someone_elses_entry_works_for_an_agent_of_a_manager_an_administrator_and_an_autonomous_one(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str
 ) -> None:
     w = world
-    entry_id = await new_entry(db_session, w, "leo")
-    resp = await _patch(client, w, who, entry_id)
-    assert resp.status_code == 200, resp.text
-    entry = await stored_entry(db_session, entry_id)
-    assert entry is not None and entry.hours == Decimal("5.50")
-    assert (await _delete(client, w, who, entry_id)).status_code == 204
-    assert await stored_entry(db_session, entry_id) is None
-    assert await refusals(db_session, w.user(who)) == []
+    await _changed_then_deleted(client, db_session, w, who, await new_entry(db_session, w, "leo"))
 
 
 async def test_an_entry_of_another_agent_of_the_same_person_counts_as_someone_elses(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """Leo may not edit the entries of other accounts, so neither may his agent, whoever they work for."""
+    """Leo may not edit the entries of other accounts, so his second agent may not edit his first one's."""
     w = world
-    entry_id = await new_entry(db_session, w, "loner")
+    entry_id = await new_entry(db_session, w, "for_leo")
+    _refused(await _patch(client, w, "for_leo2", entry_id))
+    await _unchanged(db_session, entry_id)
+    await _audited(db_session, w, "for_leo2", permission=MANAGE)
+
+
+async def test_an_entry_without_an_issue_needs_only_the_permission(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Oli cannot see ``seed`` but may change a project-level entry; Leo still may not change Mia's."""
+    w = world
+    entry_id = await new_entry(db_session, w, "mia", on_issue=False)
     _refused(await _patch(client, w, "for_leo", entry_id))
     await _unchanged(db_session, entry_id)
+    await _changed_then_deleted(client, db_session, w, "for_oli", entry_id)
 
 
 # ---------------------------------------------------------------------------
@@ -133,21 +154,24 @@ async def test_editing_the_agents_own_entry_is_refused_when_the_person_may_not_l
     await _unchanged(db_session, entry_id)
     _refused(await _delete(client, w, who, entry_id))
     await _unchanged(db_session, entry_id)
-    await _audited(db_session, w, who)
+    await _audited(db_session, w, who, permission=MANAGE if who == "for_oli" else LOG)
 
 
-@pytest.mark.parametrize("owner", ["for_leo", "leo"])
-async def test_an_agent_for_a_person_who_logs_time_may_change_its_own_and_the_persons_entries(
-    client: AsyncClient, db_session: AsyncSession, world: World, owner: str
+@pytest.mark.parametrize(
+    ("who", "owner"),
+    [
+        ("for_leo", "for_leo"),  # the agent's own: Leo logs time
+        ("for_leo", "leo"),  # the person's own: Leo may edit it himself
+        ("for_oli", "oli"),  # the person's own on an issue she cannot see: she still opens it
+        ("for_sue", "sue"),  # the person's own, read through "own" time entry visibility
+        ("for_sue", "for_sue"),  # the agent's own: Sue sees the issue
+    ],
+)
+async def test_an_agent_may_change_its_own_and_its_persons_entries_when_the_person_may(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, owner: str
 ) -> None:
     w = world
-    entry_id = await new_entry(db_session, w, owner)
-    assert (await _patch(client, w, "for_leo", entry_id)).status_code == 200
-    entry = await stored_entry(db_session, entry_id)
-    assert entry is not None and entry.hours == Decimal("5.50")
-    assert (await _delete(client, w, "for_leo", entry_id)).status_code == 204
-    assert await stored_entry(db_session, entry_id) is None
-    assert await refusals(db_session, w.user("for_leo")) == []
+    await _changed_then_deleted(client, db_session, w, who, await new_entry(db_session, w, owner))
 
 
 # ---------------------------------------------------------------------------
