@@ -131,18 +131,19 @@ person as well, and the person must always be able to see the issue:
 - tagging an issue, and detaching or moving a linked commit or pull request: *Edit issues* (a move,
   on both issues; a bulk tag change, on every issue in it);
 - reacting to a comment, and watching or unwatching an issue: only seeing the issue (and reading the
-  comment);
-- tagging a wiki page: *Create and edit wiki pages*, and the person must be able to see the page.
+  comment).
 
-Changes to a project's setup need the same permission for the person as for the agent:
+Tagging a wiki page takes *Create and edit wiki pages*, and the person must be able to see the page.
+
+These changes to a project's setup need the same permission for the person as for the agent:
 
 - creating, editing or deleting a version: *Manage versions*;
 - creating, editing, deleting, starting or completing a sprint: *Manage sprints*. Completing a
   sprint moves its open issues to another sprint or the backlog; that is part of the sprint, so the
   person needs no *Edit issues* for it, just as the agent does not;
-- creating, renaming or deleting a project tag, creating, editing or deleting a metadata schema, and
-  changing the project's settings, modules or members, or the parent project (then in the new parent
-  too): *Manage project settings*.
+- creating, renaming or deleting a project tag, creating, editing or deleting a metadata schema
+  (enabling or disabling a metadata preset included), and changing the project's settings, modules
+  or members, or the parent project (then in the new parent too): *Manage project settings*.
 
 Otherwise the request is refused with
 403 `on_behalf_of_not_permitted`, nothing is saved (a refused upload leaves no file), and the

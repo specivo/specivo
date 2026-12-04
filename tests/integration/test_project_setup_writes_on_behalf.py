@@ -23,6 +23,8 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from tests.integration.on_behalf_rest import denied_by_own_rules, refused, send
 from tests.integration.on_behalf_setup_world import (
+    ADMIN_ALLOWED,
+    ADMIN_BARRED,
     ALLOWED,
     BARRED,
     SCHEMA,
@@ -36,7 +38,7 @@ from tests.integration.on_behalf_setup_world import (
     stored_tag,
     stored_version,
 )
-from tests.integration.on_behalf_writes_world import refusals
+from tests.integration.on_behalf_writes_world import grant, refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -204,6 +206,9 @@ async def test_metadata_schema_writes_are_refused_when_the_person_may_not(
     refused(await send(client, w, who, "POST", base, json={"name": "More", "schema_definition": SCHEMA}))
     refused(await send(client, w, who, "PATCH", f"{base}{s.schema_id}/", json={"name": "renamed"}))
     refused(await send(client, w, who, "DELETE", f"{base}{s.schema_id}/"))
+    presets = f"/admin/projects/{w.home.key}/metadata-presets/"
+    refused(await send(client, w, who, "POST", f"{presets}{s.preset_off}/enable/"))
+    refused(await send(client, w, who, "DELETE", f"{presets}{s.preset_on}/disable/"))
     assert await counts(db_session, s) == before
     schema = await stored_schema(db_session, s.schema_id)
     assert schema is not None and schema.name == "Fields"
@@ -225,6 +230,12 @@ async def test_metadata_schema_writes_work_for_an_agent_of_a_member_and_an_auton
     assert schema is not None and schema.name == "renamed"
     assert (await send(client, w, who, "DELETE", f"{base}{s.schema_id}/")).status_code == 204
     assert await stored_schema(db_session, s.schema_id) is None
+    presets = f"/admin/projects/{w.home.key}/metadata-presets/"
+    before = await counts(db_session, s)
+    resp = await send(client, w, who, "POST", f"{presets}{s.preset_off}/enable/")
+    assert resp.status_code == 201, resp.text
+    assert (await send(client, w, who, "DELETE", f"{presets}{s.preset_on}/disable/")).status_code == 204
+    assert await counts(db_session, s) == before  # one schema made, one removed
 
 
 # ---------------------------------------------------------------------------
@@ -242,6 +253,10 @@ async def test_project_settings_modules_and_members_are_refused_when_the_person_
     refused(await send(client, w, who, "PATCH", f"{base}modules/", json={"modules": {"wiki": False}}))
     body = {"user_id": w.user("priya").id, "role_ids": [await _reader_role_id(db_session)]}
     refused(await send(client, w, who, "POST", f"{base}members/", json=body))
+    dana = f"{base}members/user/{w.user('dana').id}/"
+    refused(await send(client, w, who, "PATCH", dana, json={"role_ids": [await _reader_role_id(db_session)]}))
+    refused(await send(client, w, who, "DELETE", dana))
+    assert await _is_member(db_session, w.home.id, w.user("dana").id)
     project = await db_session.scalar(
         select(Project).where(Project.id == w.home.id).execution_options(populate_existing=True)
     )
@@ -267,6 +282,72 @@ async def test_project_settings_modules_and_members_work_for_an_agent_of_a_membe
     assert resp.status_code == 201, resp.text
     assert "time_tracking" in await _modules(db_session, w.home.id)
     assert await _is_member(db_session, w.home.id, w.user("priya").id)
+
+
+async def test_a_new_parent_project_needs_the_person_to_manage_it(
+    client: AsyncClient, db_session: AsyncSession, setup: Setup
+) -> None:
+    """``for_alex`` manages ``away`` itself, ``alex`` does not: putting ``home`` under ``away`` is refused."""
+    w = setup.w
+    await grant(db_session, w, "for_alex", "away", ["manage_project"])
+    refused(await send(client, w, "for_alex", "PATCH", f"/projects/{w.home.key}/", json={"parent_id": w.away.id}))
+    stmt = select(Project.parent_id).where(Project.id == w.home.id).execution_options(populate_existing=True)
+    assert await db_session.scalar(stmt) is None
+    rows = await refusals(db_session, w.user("for_alex"))
+    assert rows and {r.project_id for r in rows} == {w.away.id}
+    await grant(db_session, w, "alex", "away", ["manage_project"])
+    resp = await send(client, w, "for_alex", "PATCH", f"/projects/{w.home.key}/", json={"parent_id": w.away.id})
+    assert resp.status_code == 200, resp.text
+    assert await db_session.scalar(stmt) == w.away.id
+
+
+# ---------------------------------------------------------------------------
+# Administrator agents
+# ---------------------------------------------------------------------------
+
+
+async def test_an_administrator_agent_is_held_to_its_person(
+    client: AsyncClient, db_session: AsyncSession, setup: Setup
+) -> None:
+    """Being an administrator lifts the agent's own limits, never its person's: ``dana`` only reads."""
+    s, w, home = setup, setup.w, setup.w.home.key
+    before = await counts(db_session, s)
+    who = ADMIN_BARRED
+    refused(await send(client, w, who, "POST", f"/projects/{home}/versions/", json={"name": "v2"}))
+    refused(await send(client, w, who, "POST", f"/projects/{home}/sprints/", json={"name": "Later"}))
+    refused(await send(client, w, who, "POST", f"/projects/{home}/tags/", json={"name": "fresh"}))
+    schema = {"name": "More", "schema_definition": SCHEMA}
+    refused(await send(client, w, who, "POST", f"/admin/projects/{home}/metadata-schemas/", json=schema))
+    refused(await send(client, w, who, "PATCH", f"/projects/{home}/", json={"name": "Renamed"}))
+    refused(await send(client, w, who, "PATCH", f"/projects/{home}/modules/", json={"modules": {"wiki": False}}))
+    assert await counts(db_session, s) == before
+    assert await _modules(db_session, w.home.id) == ["issue_tracking", "wiki"]
+    assert await refusals(db_session, w.user(who))
+    resp = await send(client, w, ADMIN_ALLOWED, "POST", f"/projects/{home}/versions/", json={"name": "v2"})
+    assert resp.status_code == 201, resp.text
+    resp = await send(client, w, ADMIN_ALLOWED, "PATCH", f"/projects/{home}/", json={"name": "Renamed"})
+    assert resp.status_code == 200, resp.text
+
+
+# ---------------------------------------------------------------------------
+# Reads
+# ---------------------------------------------------------------------------
+
+
+async def test_reads_are_not_writes(client: AsyncClient, db_session: AsyncSession, setup: Setup) -> None:
+    """``dana`` may read ``home``: her agent lists its setup (the metadata schema list is the agent's own right)."""
+    w, home = setup.w, setup.w.home.key
+    for url in (
+        f"/projects/{home}/versions/",
+        f"/projects/{home}/sprints/",
+        f"/projects/{home}/tags/",
+        f"/admin/projects/{home}/metadata-schemas/",
+        f"/projects/{home}/members/",
+        f"/projects/{home}/wiki/{w.page_slug}/tags/",
+    ):
+        resp = await send(client, w, "for_dana", "GET", url)
+        assert resp.status_code == 200, (url, resp.text)
+    assert await refusals(db_session, w.user("for_dana")) == []
 
 
 # ---------------------------------------------------------------------------

@@ -33,6 +33,8 @@ from specivo.mcp.register.tags import specivo_create_tag, specivo_delete_tag, sp
 from specivo.mcp.register.versions import specivo_create_version, specivo_delete_version, specivo_update_version
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.on_behalf_setup_world import (
+    ADMIN_ALLOWED,
+    ADMIN_BARRED,
     ALLOWED,
     BARRED,
     SCHEMA,
@@ -239,3 +241,15 @@ async def test_reading_wiki_page_tags_is_not_a_write(setup: Setup) -> None:
     """``dana`` reads ``home``'s wiki: her agent lists the page's tags."""
     target = f"wiki:{setup.w.home.key}/{setup.w.page_slug}"
     assert "kept" in await _call(setup, "for_dana", specivo_tag, target_ref=target, op="get")
+
+
+async def test_an_administrator_agent_is_held_to_its_person(db_session: AsyncSession, setup: Setup) -> None:
+    """Being an administrator lifts the agent's own limits, never its person's: ``dana`` only reads."""
+    s, key = setup, setup.w.home.key
+    before = await counts(db_session, s)
+    await _refused(db_session, s, ADMIN_BARRED, specivo_create_version, project_key=key, name="v2")
+    await _refused(db_session, s, ADMIN_BARRED, specivo_create_sprint, project_key=key, name="Later")
+    await _refused(db_session, s, ADMIN_BARRED, specivo_create_tag, project_key=key, name="fresh")
+    assert await counts(db_session, s) == before
+    await _call(s, ADMIN_ALLOWED, specivo_create_version, project_key=key, name="v2")
+    assert (await counts(db_session, s))["versions"] == before["versions"] + 1

@@ -6,9 +6,15 @@ accounts ``for_alex``, ``for_priya``, ``for_dana`` and ``loner`` also hold
 agent may make the writes by its own rights, and only its person decides:
 ``priya`` cannot reach ``home``, ``dana`` reads only; ``alex`` may.
 
+Two more service accounts are administrators with no role anywhere:
+``admin_for_dana`` (works for ``dana``) and ``admin_for_alex`` (for ``alex``).
+Being an administrator does not lift the person's limits.
+
 ``home`` holds a version ``v1``, a tag ``kept`` (on the issue ``seed`` and
 on the wiki page ``notes``), an issue metadata schema ``Fields``, an active
-sprint ``Now`` holding ``seed`` (open) and a planned sprint ``Next``.
+sprint ``Now`` holding ``seed`` (open) and a planned sprint ``Next``. Two
+metadata presets exist: ``<prefix>-on`` enabled in ``home``, ``<prefix>-off``
+not.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
+from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.sprint import Sprint
 from specivo.models.tag import Tag, TagLink
@@ -26,10 +33,13 @@ from specivo.models.version import Version
 from specivo.schemas.metadata_schema import MetadataSchemaCreate
 from specivo.schemas.sprint import SprintCreate
 from specivo.schemas.version import VersionCreate
+from specivo.services.api_key_service import ApiKeyService
+from specivo.services.metadata_preset_service import MetadataPresetService
 from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.sprint_service import SprintService
 from specivo.services.tag_service import TagService
 from specivo.services.version_service import VersionService
+from tests.factories.user import ServiceAccountFactory
 from tests.integration.on_behalf_writes_world import World, build_world, grant
 
 #: The setup permissions every agent (and ``alex``) holds in ``home``.
@@ -38,6 +48,9 @@ SETUP = ["manage_versions", "manage_sprints", "manage_project"]
 BARRED = ("for_priya", "for_dana")
 #: Agents that keep working: one for a member, one for nobody.
 ALLOWED = ("for_alex", "loner")
+#: Administrator agents: one for a person who may not, one for a person who may.
+ADMIN_BARRED = "admin_for_dana"
+ADMIN_ALLOWED = "admin_for_alex"
 
 SCHEMA = {"type": "object", "properties": {"size": {"type": "string"}}}
 
@@ -52,6 +65,8 @@ class Setup:
     schema_id: int
     active_sprint_id: int
     planned_sprint_id: int
+    preset_on: str
+    preset_off: str
 
 
 async def build_setup_world(db: AsyncSession, prefix: str) -> Setup:
@@ -75,7 +90,28 @@ async def build_setup_world(db: AsyncSession, prefix: str) -> Setup:
     await db.flush()
     await sprints.start_sprint(db, active, w.user("alex"))
     await db.commit()
-    return Setup(w, version.id, tag.id, schema.id, active.id, planned.id)
+    on, off = f"{prefix.lower()}-on", f"{prefix.lower()}-off"
+    for slug in (on, off):
+        db.add(MetadataPreset(slug=slug, name=slug, description="", icon="code", schema_definition=SCHEMA))
+    await db.flush()
+    await MetadataPresetService().enable(db, w.home.id, on, None)
+    for name, person in ((ADMIN_BARRED, "dana"), (ADMIN_ALLOWED, "alex")):
+        await _admin_agent(db, w, prefix, name, person)
+    await db.commit()
+    return Setup(w, version.id, tag.id, schema.id, active.id, planned.id, on, off)
+
+
+async def _admin_agent(db: AsyncSession, w: World, prefix: str, name: str, person: str) -> None:
+    """An administrator service account *name* working for *person*, with no role anywhere, and its key."""
+    account = ServiceAccountFactory.build(
+        login=f"{prefix.lower()}_{name}", status="active", is_admin=True, works_for_id=w.user(person).id
+    )
+    db.add(account)
+    await db.flush()
+    w.users[name] = account
+    _key, w.keys[name] = await ApiKeyService().create_key(
+        db, account.id, f"{prefix.lower()}-{name}", check_scope_access=False
+    )
 
 
 async def _fresh[T](db: AsyncSession, model: type[T], row_id: int) -> T | None:
