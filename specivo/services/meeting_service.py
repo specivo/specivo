@@ -445,19 +445,20 @@ class MeetingService:
         """Apply *data* and replace the participants with *entries* in one transaction (either may be None).
 
         Each step checks again that the actor may still open the meeting, so
-        the order keeps them in it: the people first when *data* restricts the
-        meeting (the actor may be adding themselves), the fields first
-        otherwise (a meeting made open may then drop them). The row lock is
-        taken first, so ``data.lock_version`` is checked against the meeting
-        both steps change.
+        the order keeps them in it: the people first when *data* makes an open
+        meeting restricted (the actor may be adding themselves), the fields
+        first otherwise (the actor may be leaving a meeting that stays
+        restricted or is made open). With both, the row lock is taken first,
+        so ``data.lock_version`` is checked against the meeting both steps change.
         """
-        if data is not None and entries is not None and data.visibility == VISIBILITY_PARTICIPANTS:
+        if data is not None and entries is not None:
             await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
             await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
             if data.lock_version != meeting.lock_version:
                 raise ConflictError(_("The meeting was changed by someone else; reload it and try again"))
-            meeting = await self.replace_participants(session, meeting, entries, actor)
-            data, entries = data.model_copy(update={"lock_version": meeting.lock_version}), None
+            if data.visibility == VISIBILITY_PARTICIPANTS and meeting.visibility != VISIBILITY_PARTICIPANTS:
+                meeting = await self.replace_participants(session, meeting, entries, actor)
+                data, entries = data.model_copy(update={"lock_version": meeting.lock_version}), None
         if data is not None:
             meeting = await self.update(session, meeting, data, actor)
         if entries is not None:

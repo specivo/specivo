@@ -176,20 +176,29 @@ async def test_update_changes_only_what_is_given_and_repeats_change_nothing(
     assert "timezone" in bad
 
 
-@pytest.mark.parametrize("restrict", [True, False], ids=["restrict-and-join", "open-and-leave"])
+@pytest.mark.parametrize(
+    ("before", "visibility", "names"),
+    [
+        pytest.param("project", "participants", ["deleter", "participant"], id="restrict-and-join"),
+        pytest.param("participants", "project", ["participant"], id="open-and-leave"),
+        pytest.param("participants", "participants", ["participant"], id="stay-restricted-and-leave"),
+    ],
+)
 async def test_one_update_may_change_the_visibility_and_the_callers_own_place(
-    world: World, db_session: AsyncSession, restrict: bool
+    world: World, db_session: AsyncSession, before: str, visibility: str, names: list[str]
 ) -> None:
     """Each step checks the caller may still open the meeting; the order keeps a caller who stays able to."""
     caller, other = world.user("deleter").login, world.user("participant").login
-    await _create(
-        world, visibility="project" if restrict else "participants", participants=[other] if restrict else [caller]
-    )
-    names = ["deleter", "participant"] if restrict else ["participant"]
+    await _create(world, visibility=before, participants=[caller, other] if before == "participants" else [other])
     wanted = [world.user(name).login for name in names]
-    visibility = "participants" if restrict else "project"
     updated = await call(
-        world, "deleter", specivo_update_meeting, ref="meeting:MMC/1", visibility=visibility, participants=wanted
+        world,
+        "deleter",
+        specivo_update_meeting,
+        ref="meeting:MMC/1",
+        visibility=visibility,
+        title="Planning",
+        participants=wanted,
     )
     assert updated.startswith("Updated meeting:MMC/1."), updated
     meeting = await db_session.scalar(select(Meeting).where(Meeting.project_id == world.project.id))
