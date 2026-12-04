@@ -59,7 +59,7 @@ from specivo.models.meeting import TRANSCRIPT_VERIFIED, Meeting
 from specivo.models.passage_link import LINK_TYPES
 from specivo.models.user import User
 from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate, PassageLinkOut
-from specivo.services import meeting_participants, passage_link_guards, passage_link_reads
+from specivo.services import meeting_participants, nameable_users, passage_link_guards, passage_link_reads
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_service import principal_details
 from specivo.services.passage_link_service import CODE_LINK_EXISTS, PassageLinkService
@@ -391,9 +391,7 @@ async def _assignee_id(session: AsyncSession, user: User, assignee: str | None) 
     try:
         if value.isascii() and value.isdecimal():
             # An id is held to the rule of a login: an active user the caller, and an agent's person, may list.
-            found = {int(value)}
-            for viewer in await meeting_participants.viewers(session, user):
-                found = await meeting_participants.usable_users(session, viewer, found)
+            found = await nameable_users.usable_by_viewers(session, user, {int(value)})
             if not found:
                 raise ValidationError(message="unknown", field="assignee")
             return found.pop()

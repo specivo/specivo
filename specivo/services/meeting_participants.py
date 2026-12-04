@@ -46,9 +46,9 @@ from specivo.schemas.meeting import (
     ParticipantRole,
     ParticipantUserOut,
 )
-from specivo.services import acting_principal
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.external_participant_service import ExternalParticipantService, lock_guest_changes
+from specivo.services.nameable_users import usable_by_viewers, usable_users, viewers
 from specivo.services.permission_service import visible_users_clause
 from specivo.services.provenance import stamp
 
@@ -93,17 +93,6 @@ def _unknown(kind: str) -> ValidationError:
     if kind == "user":
         return ValidationError(_("Unknown user in the participants"), field="participants")
     return ValidationError(_("Unknown external participant in the participants"), field="participants")
-
-
-async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set[int]:
-    """The ids among *ids* of active real users *actor* may list."""
-    if not ids:
-        return set()
-    stmt = select(User.id).where(User.id.in_(ids), User.status == "active", real_users_clause())
-    clause = await visible_users_clause(session, actor)
-    if clause is not None:
-        stmt = stmt.where(clause)
-    return set((await session.execute(stmt)).scalars())
 
 
 async def _logins_listable(
@@ -178,25 +167,6 @@ async def still_nameable(
     return allowed
 
 
-async def viewers(session: AsyncSession, actor: User) -> list[User]:
-    """The actor, and the person an agent acts for: both must be able to see what a write names or a read shows.
-
-    For external participants the actor's own check already includes the
-    person (``meeting_visibility``, rule 5); the person stays in the list for
-    users, whose visibility rule (``visible_users_clause``) knows no person,
-    and for a meeting's version (``MeetingService``).
-    """
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or not principal.acts_for_someone_else:
-        return [actor]
-    person = await session.get(User, principal.on_behalf_of_id)
-    if person is None:
-        # Fail closed: never fall back to the account's own rights (403 ``on_behalf_of_inactive``).
-        await acting_principal.require_active_person(session, actor, principal)
-        raise AssertionError("unreachable: a missing person is refused above")
-    return [actor, person]
-
-
 def _ids_of(kind: str, keys: Iterable[PersonKey]) -> set[int]:
     return {pid for k, pid in keys if k == kind}
 
@@ -209,9 +179,7 @@ async def _nameable_user_ids(session: AsyncSession, actor: User, user_ids: set[i
     the read's rule: an inactive user, say, whom a read names). The login path
     applies the same rule (:func:`_logins_listable`).
     """
-    allowed = set(user_ids)
-    for viewer in await viewers(session, actor):
-        allowed &= await usable_users(session, viewer, user_ids)
+    allowed = await usable_by_viewers(session, actor, user_ids)
     kept = (user_ids & known) - allowed
     if kept:
         allowed |= (await listable_by_viewers(session, actor, kept)).keys()

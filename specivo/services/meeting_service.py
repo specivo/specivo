@@ -49,7 +49,7 @@ from specivo.schemas.meeting import (
     ParticipantIn,
     TranscriptStatus,
 )
-from specivo.services import acting_principal, domain_events, meeting_participants
+from specivo.services import acting_principal, domain_events, meeting_participants, nameable_users
 from specivo.services.external_participant_service import ExternalParticipantService
 from specivo.services.meeting_access import (
     audit_hidden_write,
@@ -563,7 +563,7 @@ class MeetingService:
         from specivo.services.version_service import VersionService
 
         versions = VersionService()
-        for viewer in await meeting_participants.viewers(session, actor):
+        for viewer in await nameable_users.viewers(session, actor):
             if await versions.get_visible(session, project, viewer, version_id) is None:
                 raise ValidationError(_("Unknown version"), field="fixed_version_id")
 

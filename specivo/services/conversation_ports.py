@@ -40,7 +40,7 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
-from specivo.services import acting_principal, meeting_participants
+from specivo.services import acting_principal, meeting_participants, nameable_users
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.api_key_scope import current_project_scope
 from specivo.services.entity_link_types import ISSUE
@@ -91,7 +91,7 @@ class CoreProjectAccess:
         return acting_principal.is_signed_in(actor.id)
 
     async def viewers(self, session: AsyncSession, actor: User) -> list[User]:
-        return await meeting_participants.viewers(session, actor)
+        return await nameable_users.viewers(session, actor)
 
     async def granted_project_ids(self, session: AsyncSession, actor: User, kind: str) -> set[int]:
         module = _module_of(kind)
@@ -241,7 +241,7 @@ class CoreTargets:
     async def editable(
         self, session: AsyncSession, actor: User, items: Sequence[conversations.TargetItem]
     ) -> set[conversations.TargetItem]:
-        viewers = await meeting_participants.viewers(session, actor)
+        viewers = await nameable_users.viewers(session, actor)
         allowed = set(items)
         for viewer in viewers:
             allowed &= await visible_items(session, viewer, sorted(allowed))
