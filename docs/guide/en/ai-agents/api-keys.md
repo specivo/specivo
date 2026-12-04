@@ -113,6 +113,14 @@ or page. A move needs it in both projects. To edit or delete a time entry, the p
 make that change too: the person's own entries and the ones the agent logged need *Log time*, anybody
 else's (another agent's included) need *Edit any time entry*. The person must also be able to open the
 entry (for an entry the agent logged: see its issue).
+To edit, exclude, include or delete an AI usage entry, a similar rule holds: the person's own
+entries and the ones in the agent's name need *Log AI usage* (or *Edit any AI usage entry*),
+anybody else's need *Edit any AI usage entry*. The person must see the entry's issue (also on
+their own entries, which they could change themselves without it) and, except for the agent's own
+entries, be able to open the entry. Moving an entry needs the person's *Log AI usage* in the new
+project (*Log AI usage for others* for anybody else's entry) and the new issue in sight. An
+unassigned entry (no project) of anybody else is for an administrator agent of an administrator
+only.
 
 The other changes around an issue follow the rule the agent itself is held to, checked for the
 person as well, and the person must always be able to see the issue:
