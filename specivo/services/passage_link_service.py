@@ -29,8 +29,9 @@ Link, remove, confirm, reject
       again; confirming it takes the rejection back.
     - Removing by target (:meth:`PassageLinkService.unlink_target`, for
       clients that name the passage and the target rather than a link id):
-      the same checks, every link of the passage to the target (or of one
-      type) except rejected ones; nothing to remove is not an error.
+      the same checks, every link starting or ending on the passage to the
+      target (or of one type) except rejected ones; nothing to remove is not
+      an error.
 
 Create an issue from a passage
     Needs ``add_issues`` in the issue's project (403; the meeting's project by
@@ -58,7 +59,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -254,9 +255,10 @@ class PassageLinkService:
     ) -> int:
         """Remove passage *number*'s links to *target* (of *link_type*, else of every type); how many went.
 
-        The same checks as :meth:`link` (a hidden target is 404, 403 without
-        the target's edit permission), so a caller learns nothing more from an
-        unlink than from a link. Rejected suggestions stay (they keep the rule
+        A link counts when it starts or ends (a range) on the passage, as for
+        the delete refusal. The target checks of :meth:`link` (a hidden target
+        is 404, 403 without the target's edit permission), so a caller learns
+        nothing more from an unlink than from a link. Rejected suggestions stay (they keep the rule
         from making the link again). Nothing to remove is 0, not an error, so a
         repeat is harmless.
         """
@@ -266,9 +268,9 @@ class PassageLinkService:
         passage = await self._passage(session, meeting, number)
         kind, target_id = item
         column = PassageLink.target_issue_id if kind == ISSUE else PassageLink.target_wiki_page_id
-        stmt = select(PassageLink).where(
-            PassageLink.passage_id == passage.id, column == target_id, PassageLink.rejected_at.is_(None)
-        )
+        # Either end, as the delete check counts it: a range ending on this passage blocks its delete too.
+        ends = or_(PassageLink.passage_id == passage.id, PassageLink.end_passage_id == passage.id)
+        stmt = select(PassageLink).where(ends, column == target_id, PassageLink.rejected_at.is_(None))
         if link_type is not None:
             stmt = stmt.where(PassageLink.link_type == link_type)
         found = list((await session.execute(stmt)).scalars())

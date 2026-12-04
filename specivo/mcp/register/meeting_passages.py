@@ -32,18 +32,18 @@ LockVersion = Annotated[
 @mcp.tool(
     annotations=TOOL_ANNOTATIONS["specivo_edit_passage"],
     summary=(
-        "Correct a meeting transcript (manage_meetings): op='edit' a passage's text or speaker, 'split' it at "
-        "a character offset, 'merge' it with the next one, or 'delete' it. Any change unverifies the transcript."
+        "Correct a transcript passage (manage_meetings): op='edit' text or speaker, 'split' at a character "
+        "offset, 'merge' with the next, 'delete'. A change unverifies the transcript."
     ),
     params={
         "ref": "",
         "number": "The passage number (p34 is 34).",
-        "op": "edit, split, merge or delete.",
-        "text": "edit: the new text.",
-        "speaker_label": "edit: the speaker label (new labels are created).",
-        "at": "split: the offset in characters.",
-        "force": "merge: merge passages of different speakers.",
-        "lock_version": "Refuse if the passage changed since.",
+        "op": "",
+        "text": "",
+        "speaker_label": "",
+        "at": "Offset in characters.",
+        "force": "Merge across speakers.",
+        "lock_version": "Refuse if changed since.",
     },
 )
 async def specivo_edit_passage(
@@ -96,25 +96,25 @@ async def specivo_edit_passage(
 @mcp.tool(
     annotations=TOOL_ANNOTATIONS["specivo_link_passage"],
     summary=(
-        "Connect a meeting passage to the tracker: op='link' or 'unlink' an issue or page (target_ref), "
-        "'create_issue' from it (subject, tracker; copy_quote), 'decision' or 'action_item' (not recorded yet)."
+        "Connect a meeting passage: op='link'/'unlink' an issue or page (target_ref), 'create_issue' from it; "
+        "'decision', 'action_item' not recorded yet."
     ),
     params={
         "ref": "",
         "number": "The passage number (p34 is 34).",
-        "op": "link, unlink, create_issue, decision or action_item.",
-        "end_number": "link, create_issue: the last passage of a range.",
-        "target_ref": "link, unlink: ACME-41 or wiki:ACME/slug.",
-        "link_type": "link: discussed (default) or action_for; unlink: one type (default all).",
-        "subject": "create_issue: the subject.",
-        "tracker": "create_issue: tracker name or id.",
-        "assignee": "create_issue: login or id.",
-        "description": "create_issue: the description.",
-        "project_key": "create_issue: default the meeting's project.",
-        "copy_quote": "create_issue: copy the passage into the description.",
-        "due_date": "action_item: YYYY-MM-DD.",
-        "title": "decision: a short title.",
-        "statement": "decision: what was decided.",
+        "op": "",
+        "end_number": "Last passage of a range.",
+        "target_ref": "ACME-41 or wiki:ACME/slug.",
+        "link_type": "",
+        "subject": "",
+        "tracker": "Name or id.",
+        "assignee": "Login or id.",
+        "description": "",
+        "project_key": "Default: the meeting's.",
+        "copy_quote": "Copy the passage text.",
+        "due_date": "YYYY-MM-DD.",
+        "title": "",
+        "statement": "",
     },
 )
 async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's schema
@@ -154,7 +154,8 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
         Field(
             description=(
                 "For create_issue: copy the passage text into the description, where every reader of the issue "
-                "sees it. Default: true only for an open meeting and an issue of its own project."
+                "sees it. Default: true only for an open meeting and an issue of its own project, "
+                "if that project is not public."
             )
         ),
     ] = None,
@@ -171,7 +172,7 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
     answers "not linked". op='create_issue' creates an issue from the passage
     (needs add_issues where it goes) with a created_from link and returns its
     key; the quote is copied into the description only by default for an open
-    meeting and an issue of its own project, otherwise only with
+    meeting and an issue of its own (not public) project, otherwise only with
     copy_quote=true: copied text is then visible to everyone who reads the
     issue. op='decision' and op='action_item' are not recorded by meetings
     yet and store nothing.

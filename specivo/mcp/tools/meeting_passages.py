@@ -7,14 +7,17 @@ links, and creates an issue from a passage (``PassageLinkService``). Both find
 the meeting as every meetings route does (``meeting_common.open_meeting``):
 "not found" for a meeting the caller, or the person an agent acts for, may
 not open, and a held ``on_behalf_of_refused`` row when only that person hid
-it; then the services check everything again under the meeting's lock.
+it; then the services check everything again under the meeting's lock
+(the not-yet-recorded outcome ops run the agent guard here, see below).
 
 **Stale state.** An edit needs the passage's ``lock_version``. When the
 caller gives none, the tool reads the current one just before the change
-(as ``specivo_update_issue`` does), so the last writer wins. When the caller
-gives one and the passage changed since, nothing changes and the tool
-reports the conflict. Split, merge and delete pass a given ``lock_version``
-on the same way.
+(as ``specivo_update_issue`` does), so the last writer wins, except that a
+change landing between that read and the write is still refused as a
+conflict. When the caller gives one and the passage changed since, nothing
+changes and the tool reports the conflict. Split, merge and delete pass a
+given ``lock_version`` on the same way. An edit that would change nothing
+writes nothing and says so.
 
 **Redaction.** Every passage printed here is read through the reader path
 (``TranscriptService.list_passages``), so text a redaction hid shows as the
@@ -25,8 +28,10 @@ to a verified transcript makes it unverified, and the answer says so.
 
 Decisions and action items (``op="decision"``, ``op="action_item"``) are not
 recorded by meetings yet: those ops check access, then answer that they are
-not available. The part that adds them registers a handler with
-:func:`register_outcome`.
+not available. Since no service runs for them yet, the agent guard
+(``meeting_access.guard``) and the passage check run in the tool. The part
+that adds them registers a handler with :func:`register_outcome`, which
+gets the same checks first.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
+from specivo.conversations.schemas.transcript import PassageOut
 from specivo.conversations.schemas.transcript_review import (
     PassageEditIn,
     PassageMergeIn,
@@ -47,14 +53,14 @@ from specivo.conversations.schemas.transcript_review import (
 )
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.mcp.tools._common import MeetingRef, _log_tool, _one_line
-from specivo.mcp.tools.meeting_common import content_block, open_meeting, validated
-from specivo.mcp.tools.meeting_transcripts import _passage_line
+from specivo.mcp.tools.meeting_common import content_block, open_meeting, passage_line, validated
 from specivo.models.lookups import Tracker
 from specivo.models.meeting import TRANSCRIPT_VERIFIED, Meeting
+from specivo.models.passage_link import LINK_TYPES
 from specivo.models.user import User
 from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate, PassageLinkOut
 from specivo.services import meeting_participants, passage_link_reads
-from specivo.services.meeting_access import guard
+from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_service import principal_details
 from specivo.services.passage_link_service import CODE_LINK_EXISTS, PassageLinkService
 from specivo.services.permission_service import Permission
@@ -68,13 +74,16 @@ EDIT_OPS: tuple[str, ...] = ("edit", "split", "merge", "delete")
 LINK_OPS: tuple[str, ...] = ("link", "unlink", "create_issue", "decision", "action_item")
 #: The ops whose records meetings do not keep yet; a handler registered for one takes over.
 OUTCOME_OPS: tuple[str, ...] = ("decision", "action_item")
-#: The refusal code of deleting a linked passage (``transcript_review``).
-CODE_HAS_LINKS = "passage_has_links"
+#: How many of the links blocking a delete the refusal names.
+BLOCKING_LINKS_SHOWN = 10
 
 
 @dataclass(frozen=True, slots=True)
 class PassageEdit:
-    """What ``specivo_edit_passage`` changes: new text or speaker (edit), a cut point (split), force (merge)."""
+    """What ``specivo_edit_passage`` changes: new text or speaker (edit), a cut point (split), force (merge).
+
+    ``lock_version``: the passage's version as the caller read it; a stale one refuses the change.
+    """
 
     text: str | None = None
     speaker_label: str | None = None
@@ -112,6 +121,8 @@ class _Target:
 
 
 #: Records a decision or an action item from a passage and returns the tool's answer (``register_outcome``).
+#: It runs after the agent guard, the passage check and ``recheck_under_lock``; it validates its own
+#: fields and stamps its rows' provenance (``provenance.stamp(actor)``), as every passage write does.
 OutcomeHandler = Callable[[AsyncSession, User, Meeting, int, PassageLinkIn], Awaitable[str]]
 _outcomes: dict[str, OutcomeHandler] = {}
 
@@ -160,23 +171,23 @@ def _change_text(head: str, out: TranscriptChangeOut, was_verified: bool) -> str
     return "\n".join(
         [
             head,
-            *content_block(_passage_line(p) for p in out.passages),
+            *content_block(passage_line(p) for p in out.passages),
             *([f"lock_version: {versions}"] if versions else []),
             _status_line(was_verified, out.transcript_status),
         ]
     )
 
 
-async def _current_lock(
+async def _current(
     session: AsyncSession, conversation: conversations.Conversation, user: User, target: _Target
-) -> int:
-    """The passage's lock_version now (for an edit that gave none)."""
+) -> PassageOut:
+    """The passage as the caller reads it now (placeholder for redacted words)."""
     rows, _total = await _transcripts.list_passages(
         session, conversation, user, conversations.PassageFilters(numbers=(target.number,)), 0, 1
     )
     if not rows:
         raise _passage_missing(target)
-    return rows[0].lock_version
+    return rows[0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,20 +201,23 @@ class _Edit:
     was_verified: bool
 
 
+def _unchanged(data: PassageEditIn, current: PassageOut) -> bool:
+    """Whether the edit would leave the passage as it is (the service would write nothing)."""
+    same_text = data.text is None or data.text == current.text
+    return same_text and (data.speaker is None or data.speaker == current.speaker)
+
+
 async def _op_edit(session: AsyncSession, e: _Edit) -> str:
     args, n = e.args, e.target.number
     if args.text is None and args.speaker_label is None:
         raise ValidationError(message="op='edit' needs text, speaker_label or both", field="text")
-    lock = args.lock_version
-    if lock is None:
-        lock = await _current_lock(session, e.conversation, e.user, e.target)
-    fields: dict[str, Any] = {"lock_version": lock}
-    if args.text is not None:
-        fields["text"] = args.text
-    if args.speaker_label is not None:
-        fields["speaker"] = args.speaker_label
-    data = validated(PassageEditIn, fields)
-    what = " and ".join(name for name in ("text", "speaker") if name in fields)
+    current = await _current(session, e.conversation, e.user, e.target)
+    lock = args.lock_version if args.lock_version is not None else current.lock_version
+    fields = {"lock_version": lock, "text": args.text, "speaker": args.speaker_label}
+    data = validated(PassageEditIn, {k: v for k, v in fields.items() if v is not None})
+    if lock == current.lock_version and _unchanged(data, current):
+        return f"p{n} of {e.target.ref.text} already reads like that; nothing was changed."
+    what = " and ".join(name for name in ("text", "speaker") if fields[name] is not None)
     out = await _review.edit(session, e.conversation, n, data, e.user)
     return _change_text(f"Edited the {what} of p{n} of {e.target.ref.text}.", out, e.was_verified)
 
@@ -214,8 +228,8 @@ async def _op_split(session: AsyncSession, e: _Edit) -> str:
         raise ValidationError(message="op='split' needs at (a character offset into the text)", field="at")
     split = validated(PassageSplitIn, {"at": args.at, "lock_version": args.lock_version})
     out = await _review.split(session, e.conversation, n, split, e.user)
-    new = next((p.number for p in out.passages if p.number != n), None)
-    head = f"Split p{n} of {e.target.ref.text} at {args.at}: p{n} and p{new} (the second part is new)."
+    new = [f"p{p.number}" for p in out.passages if p.number != n]
+    head = f"Split p{n} of {e.target.ref.text} at {args.at}: p{n} and {', '.join(new)} (the second part is new)."
     return _change_text(head, out, e.was_verified)
 
 
@@ -248,8 +262,29 @@ _EDIT_OPS: dict[str, Callable[[AsyncSession, _Edit], Awaitable[str]]] = {
 async def _do_edit(session: AsyncSession, user: User, target: _Target, op: str, edit: PassageEdit) -> str:
     """Run *op* on the passage; the answer's text."""
     conversation = await conversations.get(session, target.meeting.conversation_id)
+    # The meeting's row lock first (the service takes it again), so the status read is the one the change meets.
+    await session.refresh(target.meeting, with_for_update=True)
     was_verified = target.meeting.transcript_status == TRANSCRIPT_VERIFIED
+    found = await conversations.passage_by_number(session, conversation.id, conversation.kind, target.number)
+    if found is None:
+        raise _passage_missing(target)
     return await _EDIT_OPS[op](session, _Edit(user, target, conversation, edit, was_verified))
+
+
+async def _blocking_links(session: AsyncSession, user: User, target: _Target) -> str:
+    """The held links starting or ending on the passage whose targets *user* sees, for the delete refusal."""
+    links, _total = await passage_link_reads.links_for_reader(session, target.meeting, user)
+    held = [
+        link
+        for link in links
+        if target.number in (link.passage_number, link.end_number)
+        and link.provenance.confirmation not in ("rejected", "unconfirmed")
+    ]
+    shown = [
+        f"{link.target_ref} (p{link.passage_number}" + (f"-p{link.end_number})" if link.end_number else ")")
+        for link in held[:BLOCKING_LINKS_SHOWN]
+    ]
+    return ", ".join(shown)
 
 
 async def _edit_passage(
@@ -268,16 +303,17 @@ async def _edit_passage(
             f"p{number} of {parsed.text} was changed{given}; nothing was changed. "
             "Read it again (specivo_read_transcript) and retry."
         ) from None
-    except NotFoundError:
-        raise _passage_missing(target) from None
     except AppError as exc:
-        if exc.code != CODE_HAS_LINKS:
+        if exc.code != conversations.PASSAGE_HAS_LINKS:
             raise
+        # The refusal came before any write, so the session still reads.
+        blocking = await _blocking_links(session, user, target)
+        named = f" Linked to: {blocking}." if blocking else ""
         raise AppError(
-            code=CODE_HAS_LINKS,
+            code=conversations.PASSAGE_HAS_LINKS,
             message=(
                 f"p{number} of {parsed.text} is linked, so it was not deleted: remove its links first "
-                "(specivo_link_passage op='unlink'). Nothing was changed."
+                f"(specivo_link_passage op='unlink' with this number and the target).{named} Nothing was changed."
             ),
             status_code=409,
         ) from None
@@ -335,9 +371,15 @@ async def _assignee_id(session: AsyncSession, user: User, assignee: str | None) 
     value = (assignee or "").strip()
     if not value:
         return None
-    if value.isascii() and value.isdecimal():
-        return int(value)
     try:
+        if value.isascii() and value.isdecimal():
+            # An id is held to the rule of a login: an active user the caller, and an agent's person, may list.
+            found = {int(value)}
+            for viewer in await meeting_participants.viewers(session, user):
+                found = await meeting_participants.usable_users(session, viewer, found)
+            if not found:
+                raise ValidationError(message="unknown", field="assignee")
+            return found.pop()
         return (await meeting_participants.user_ids_by_login(session, user, [value]))[0]
     except ValidationError:
         raise ValidationError(
@@ -364,8 +406,8 @@ async def _link(session: AsyncSession, user: User, target: _Target, data: Passag
 
 async def _unlink(session: AsyncSession, user: User, target: _Target, data: PassageLinkIn) -> tuple[str, str]:
     to = _target_ref(data, "unlink")
-    if data.link_type is not None and data.link_type not in ("discussed", "action_for", "created_from"):
-        raise ValidationError(message="link_type must be discussed, action_for or created_from", field="link_type")
+    if data.link_type is not None and data.link_type not in LINK_TYPES:
+        raise ValidationError(message=f"link_type must be one of: {', '.join(LINK_TYPES)}", field="link_type")
     removed = await _links.unlink_target(session, target.meeting, target.number, to, user, data.link_type)
     where = f"p{target.number} of {target.ref.text}"
     if not removed:
@@ -408,6 +450,8 @@ async def _outcome(session: AsyncSession, user: User, target: _Target, op: str, 
         raise _passage_missing(target)
     handler = _outcomes.get(op)
     if handler is not None:
+        # A handler writes: the meeting's row lock, and the actor's and the person's sight again under it.
+        await recheck_under_lock(session, user, Permission.MANAGE_MEETINGS, target.meeting)
         return "recorded", await handler(session, user, target.meeting, target.number, data)
     kind = "decisions" if op == "decision" else "action items"
     return "not_available", (
@@ -438,7 +482,7 @@ async def _link_passage(
         outcome, answer = await _outcome(session, user, target, op, data)
     outcome, _sep, created = outcome.partition(":")
     extra: dict[str, Any] = {"outcome": outcome, **({"created": created} if created else {})}
-    if data.target_ref:
+    if data.target_ref and op in ("link", "unlink"):
         extra["target_ref"] = _one_line(data.target_ref.strip())[:300]
     await _audit(session, user, "link_passage", target, op, **extra)
     return answer

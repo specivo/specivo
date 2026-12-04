@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 import pydantic
 
 from specivo.conversations.schemas.speaker import SpeakerOut
+from specivo.conversations.schemas.transcript import PassageOut
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import recipient_timezone
 from specivo.mcp.tools._common import MeetingRef, _get_project, _meeting_not_found, _one_line, _parse_meeting_ref
@@ -67,6 +68,13 @@ def clock(ms: int | None) -> str | None:
         return None
     seconds = max(0, ms) // 1000
     return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
+def passage_line(passage: PassageOut) -> str:
+    """``p34 [00:12:05 Alex Kim] text``, the text on one line."""
+    who = passage.speaker_name or passage.speaker
+    head = " ".join(part for part in (clock(passage.start_ms), _one_line(who) if who else None) if part)
+    return f"p{passage.number} [{head or '-'}] {_one_line(passage.text)}"
 
 
 def person(user: ParticipantUserOut | None) -> str:

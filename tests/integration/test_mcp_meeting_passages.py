@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -25,6 +25,7 @@ from specivo.mcp.register.meetings import specivo_create_meeting, specivo_import
 from specivo.mcp.tools import meeting_passages
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
+from specivo.models.passage_link import PassageLink
 from specivo.models.role import Role
 from specivo.schemas.passage_link import PassageLinkOut
 from specivo.services import acting_principal, passage_link_reads
@@ -294,7 +295,8 @@ async def test_redacted_words_never_come_back_through_the_tools(world: World, db
     # The manager holds "*" in the project, but through an API key sees the placeholder like everyone.
     answers = [
         await _edit(world, "manager", number=3, op="merge", force=True),
-        await _edit(world, "manager", number=3, op="split", at=4),
+        # A global administrator's API key sees the placeholder too.
+        await _edit(world, "admin", number=3, op="split", at=4),
         await _link(
             world,
             "manager",
@@ -508,3 +510,73 @@ async def test_a_registered_outcome_handler_takes_over(world: World) -> None:
     finally:
         meeting_passages.unregister_outcome("decision")
     assert answer == "Recorded decision:MMP/1" and seen == [(2, "We ship on Monday.")]
+
+
+async def test_a_range_ending_on_a_passage_blocks_its_delete_until_unlinked_there(
+    world: World, db_session: AsyncSession
+) -> None:
+    await add_issue(db_session, world, "Rollout")
+    await _link(world, number=1, op="link", target_ref="MMP-1", end_number=3)
+    refusal = await refused_fresh(db_session, world, "author", specivo_edit_passage, ref=REF, number=3, op="delete")
+    assert "p3 of meeting:MMP/1 is linked" in refusal and "Linked to: MMP-1 (p1-p3)." in refusal
+    assert 3 in await _passages(db_session, world)
+    assert await _link(world, number=3, op="unlink", target_ref="MMP-1") == f"Removed 1 link of p3 of {REF} to MMP-1."
+    assert await _links(db_session, world) == []
+    assert (await _edit(world, number=3, op="delete")).startswith(f"Deleted p3 of {REF}.")
+    assert sorted(await _passages(db_session, world)) == [1, 2, 4]
+
+
+async def test_an_edit_that_changes_nothing_writes_nothing(world: World, db_session: AsyncSession) -> None:
+    before = len(await _history(db_session, world))
+    same = await _edit(world, number=1, op="edit", text="Line 1 about the release plan.", speaker_label="Alex Kim")
+    assert same == f"p1 of {REF} already reads like that; nothing was changed."
+    assert len(await _history(db_session, world)) == before
+
+
+async def test_a_stale_lock_version_refuses_merge_and_delete(world: World, db_session: AsyncSession) -> None:
+    read = (await _passages(db_session, world))[1].lock_version
+    await _edit(world, number=1, op="edit", text="Changed meanwhile.")
+    for op in ("merge", "delete"):
+        stale = await refused_fresh(
+            db_session, world, "author", specivo_edit_passage, ref=REF, number=1, op=op, force=True, lock_version=read
+        )
+        assert f"was changed since lock_version {read}; nothing was changed." in stale
+    assert sorted(await _passages(db_session, world)) == [1, 2, 3, 4]
+
+
+async def test_an_existing_link_to_a_hidden_target_is_not_found_and_stays(
+    world: World, db_session: AsyncSession
+) -> None:
+    hidden = await add_issue(db_session, world, "Private plan", private_by="manager")
+    key = f"MMP-{hidden.sequence_number}"
+    await _link(world, "manager", number=1, op="link", target_ref=key)
+    for target in (key, "MMP-999"):
+        message = await refused_fresh(
+            db_session, world, "author", specivo_link_passage, ref=REF, number=1, op="unlink", target_ref=target
+        )
+        assert message.endswith("not found"), message
+        assert "Private plan" not in message
+    assert await db_session.scalar(select(func.count()).select_from(PassageLink)) == 1
+
+
+async def test_an_assignee_id_must_name_a_user_the_caller_may_name(world: World, db_session: AsyncSession) -> None:
+    missing = await refused_fresh(
+        db_session,
+        world,
+        "author",
+        specivo_link_passage,
+        ref=REF,
+        number=1,
+        op="create_issue",
+        subject="Plan",
+        tracker="MMP Task",
+        assignee="99999999",
+    )
+    assert "Unknown user '99999999' for assignee" in missing
+    author_id = world.user("author").id
+    created = await _link(
+        world, number=1, op="create_issue", subject="Plan", tracker="MMP Task", assignee=str(author_id)
+    )
+    assert created.startswith("Created MMP-1")
+    issue = await db_session.scalar(select(Issue).where(Issue.project_id == world.project.id))
+    assert issue is not None and issue.assigned_to_id == author_id
