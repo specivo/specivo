@@ -28,7 +28,9 @@ Writing
 - for oneself: ``log_ai_usage`` in the project, or no project (unassigned);
 - for another user (on behalf): ``log_ai_usage_for_others`` in the project,
   and the target must be an active member there; unassigned entries for
-  another user are for administrators only.
+  another user are for administrators only;
+- an agent working for a person: also what that person could log
+  (``agent_write_guard.ai_usage_log``), the reporter ingest included.
 
 ``can_edit``: the entry's user, ``manage_ai_usage`` in its project, or an
 administrator; an agent working for a person also needs what that person
@@ -884,6 +886,7 @@ class AiUsageService:
         issue_id: int | None = None,
         *,
         request: Request | None = None,
+        audit: bool = True,
     ) -> None:
         """Raise unless *actor* may log AI usage in *target*'s name in *project* (None: unassigned).
 
@@ -895,7 +898,10 @@ class AiUsageService:
           administrator;
         - 422 ``ai_usage_target_not_member`` when the target is not an active
           member of the project; 422 for an issue of another project, or an
-          issue without a project.
+          issue without a project;
+        - 403 ``on_behalf_of_not_permitted`` when the actor is an agent working
+          for a person who could not log it (``agent_write_guard.ai_usage_log``),
+          audited unless *audit* is False (a probe that drops what it may not use).
         """
         from specivo.services.issue_service import IssueService
         from specivo.services.permission_service import Permission, check_permission
@@ -913,6 +919,7 @@ class AiUsageService:
                 if not is_global_admin(actor):
                     raise on_behalf_refused()
                 self.require_valid_target(target)
+            await agent_write_guard.ai_usage_log(session, actor, target, None, None, audit=audit)
             return
         await ProjectService().require_project_access(session, project, actor)
         permission = Permission.LOG_AI_USAGE_FOR_OTHERS if on_behalf else Permission.LOG_AI_USAGE
@@ -935,6 +942,7 @@ class AiUsageService:
             issue = await IssueService().get_by_id(session, issue_id, user=actor)
             if issue.project_id != project.id:
                 raise ValidationError(message="The issue belongs to another project", field="issue_id")
+        await agent_write_guard.ai_usage_log(session, actor, target, project.id, issue_id, audit=audit)
 
     async def may_log_for_others(self, session: AsyncSession, actor: User, project: Project | None) -> bool:
         """Whether *actor* may log someone else's usage in *project* (None: unassigned, administrators only)."""
@@ -1939,7 +1947,8 @@ class AiUsageService:
         user for someone else's, administrators only for someone else's
         unassigned usage. Within the same project only the issue is checked.
         An agent working for a person also needs that person's right to log
-        it there (``agent_write_guard.ai_usage_move``).
+        it there (``agent_write_guard.ai_usage_log``, run by ``require_can_log``)
+        or to see the new issue (``agent_write_guard.ai_usage_move``).
         """
         await self._require_actor_can_move(session, actor, entry, project_id, issue_id, request=request)
         await agent_write_guard.ai_usage_move(session, actor, entry, project_id, issue_id)

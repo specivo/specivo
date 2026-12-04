@@ -746,7 +746,9 @@ class AiUsageIngestService:
             reason = f"it is not in project {only_project.key}"
         else:
             try:
-                await _usage.require_can_log(session, batch.actor, target, project, issue.id if issue else None)
+                await _usage.require_can_log(
+                    session, batch.actor, target, project, issue.id if issue else None, audit=False
+                )
             except AppError:
                 reason = "the usage cannot be logged there"
         if reason is None:

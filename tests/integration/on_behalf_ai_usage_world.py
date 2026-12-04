@@ -197,3 +197,23 @@ async def stored_entry(db: AsyncSession, entry_id: int) -> AiUsageEntry | None:
     """The entry as the database holds it now, or None when it is gone."""
     stmt = select(AiUsageEntry).where(AiUsageEntry.id == entry_id).execution_options(populate_existing=True)
     return await db.scalar(stmt)
+
+
+async def grant(db: AsyncSession, w: World, who: str, project: Project, permissions: list[str]) -> None:
+    """Give *who* one more role in *project* holding *permissions* (a test's own addition to the world)."""
+    role = Role(
+        name=f"{project.key} {who} + {' '.join(sorted(permissions))}",
+        permissions=permissions,
+        builtin=0,
+        issues_visibility="default",
+    )
+    db.add(role)
+    await db.flush()
+    member = await db.scalar(select(Member).where(Member.user_id == w.user(who).id, Member.project_id == project.id))
+    if member is None:
+        member = Member(user_id=w.user(who).id, project_id=project.id)
+        db.add(member)
+        await db.flush()
+    db.add(MemberRole(member_id=member.id, role_id=role.id))
+    await db.commit()
+    clear_role_cache(db)

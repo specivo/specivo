@@ -121,6 +121,15 @@ entries, be able to open the entry. Moving an entry needs the person's *Log AI u
 project (*Log AI usage for others* for anybody else's entry) and the new issue in sight. An
 unassigned entry (no project) of anybody else is for an administrator agent of an administrator
 only.
+Logging new AI usage follows the same rule, over the REST API, with `specivo_log_ai_usage` and in
+what the AI usage reporter sends with the agent's key: usage in
+the person's name or the agent's needs the person's *Log AI usage* in the project, anybody else's
+*Log AI usage for others*, and the person must see the issue. Unassigned usage of the person or the
+agent needs nothing more; anybody else's is for an administrator agent of an administrator only.
+When the reporter sends a batch, only the refused usage is turned away (with the error `forbidden`);
+the rest of the batch is stored. An issue or project the reporter only guessed (from the agent's
+session, a branch or a commit) that the person cannot reach is skipped with a warning, and the usage
+is stored without it.
 
 The other changes around an issue follow the rule the agent itself is held to, checked for the
 person as well, and the person must always be able to see the issue:

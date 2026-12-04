@@ -264,7 +264,7 @@ async def attribute_entry(session: AsyncSession, entry: AiUsageEntry) -> int | N
     if actor is None or target is None or project is None or actor.status != "active":
         return None
     try:
-        await AiUsageService().require_can_log(session, actor, target, project, issue.id)
+        await AiUsageService().require_can_log(session, actor, target, project, issue.id, audit=False)
     except AppError:
         return None
     entry.issue_id = issue.id

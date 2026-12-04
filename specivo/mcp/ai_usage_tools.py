@@ -285,7 +285,7 @@ async def _session_issue(session: AsyncSession, user: User) -> tuple[Project, Is
     if project is None:
         return None
     try:
-        await _usage.require_can_log(session, user, user, project, issue.id)
+        await _usage.require_can_log(session, user, user, project, issue.id, audit=False)
     except AppError:
         return None
     return project, issue

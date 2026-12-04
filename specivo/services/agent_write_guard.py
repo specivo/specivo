@@ -7,7 +7,8 @@ patterns (create, update, delete, skip, override, split), time entries (a new
 entry or timer, ``TimeEntryService.require_can_log``; an edit or a deletion,
 ``TimeEntryService.update`` and ``delete``), AI usage entries (an edit, an
 exclusion, an inclusion or a deletion, ``AiUsageService.update``,
-``set_excluded`` and ``delete``, :func:`ai_usage_edit`; a move, :func:`ai_usage_move`) and the writes around an issue
+``set_excluded`` and ``delete``, :func:`ai_usage_edit`; a move, :func:`ai_usage_move`; new usage,
+``AiUsageService.require_can_log``, :func:`ai_usage_log`) and the writes around an issue
 (comment edits and thread resolution, ``CommentService``; reactions,
 ``ReactionService``; watching, ``WatcherService``; files,
 ``attachment_rights``; tags, ``TagService.require_write``; development
@@ -542,35 +543,88 @@ async def ai_usage_edit(session: AsyncSession, actor: User, entry: AiUsageEntry)
         )
 
 
-async def ai_usage_move(
-    session: AsyncSession, actor: User, entry: AiUsageEntry, project_id: int | None, issue_id: int | None
+async def ai_usage_log(
+    session: AsyncSession,
+    actor: User,
+    target: User,
+    project_id: int | None,
+    issue_id: int | None,
+    *,
+    audit: bool = True,
 ) -> None:
-    """A move of AI usage *entry* to *project_id* and *issue_id*: the person must be able to log it there.
+    """New AI usage in *target*'s name in *project_id* (None: unassigned), on *issue_id* when given.
 
-    Called after :func:`ai_usage_edit` (which checked the entry where it is)
-    and after the actor's own move check. Within the same project the person
-    must see the new issue. To another project, as for logging there
-    (``AiUsageService.require_can_log``) with the person's own entries and the
-    agent's counting as the person's: ``log_ai_usage``, or
-    ``log_ai_usage_for_others`` for anybody else's, and the new issue seen.
-    Making somebody else's entry unassigned needs an administrator person.
+    Run at the end of ``AiUsageService.require_can_log``, after the actor's
+    own rule, so every path that logs usage gets it: REST create (a
+    project's route and ``/my/ai-usage/``), ``specivo_log_ai_usage``,
+    ``create_for``, the reporter ingest (``upsert`` and ``_replace``: a new
+    bucket, a replay of a stored one and a re-attribution), the agent
+    activity ingest, and a move of an entry to another project or out of
+    any (``ai_usage_move`` leaves those to this check).
+
+    The person's own usage and the agent's own need the person's
+    ``log_ai_usage`` there, anybody else's (the person's other agents'
+    included) ``log_ai_usage_for_others``, and the person must see the
+    issue. Unassigned usage of the person or the agent needs nothing, anybody
+    else's needs an administrator person (``is_global_admin``).
+
+    *audit* False is for a probe that drops what it may not use (an inferred
+    attribution hint, an agent session's issue): the refusal is raised but
+    not audited, since nobody asked for that write.
     """
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return
-    owns = entry.user_id in (actor.id, principal.on_behalf_of_id)
+    owns = target.id in (actor.id, principal.on_behalf_of_id)
+    permission = Permission.LOG_AI_USAGE if owns else Permission.LOG_AI_USAGE_FOR_OTHERS
+    code = await _ai_usage_log_refusal(session, actor, principal, permission, owns, project_id, issue_id)
+    if code is None:
+        return
+    if audit:
+        await acting_principal.refuse(session, actor, principal, permission, project_id, code)
+    raise acting_principal.refusal_error(code)
+
+
+async def _ai_usage_log_refusal(
+    session: AsyncSession,
+    actor: User,
+    principal: acting_principal.ActingPrincipal,
+    permission: Permission,
+    owns: bool,
+    project_id: int | None,
+    issue_id: int | None,
+) -> str | None:
+    """Why :func:`ai_usage_log` refuses the person: a refusal code, or None."""
+    if project_id is not None:
+        items: list[acting_principal.Item] = [("issue", issue_id)] if issue_id is not None else []
+        return await acting_principal.person_refusal(session, actor, permission, project_id, items)
+    if owns:
+        return None
+    from specivo.models.user import User as UserModel
+    from specivo.services.api_key_scope import is_global_admin
+
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    if person is None or person.status != "active" or person.is_system_principal:
+        return acting_principal.CODE_INACTIVE
+    return None if is_global_admin(person) else acting_principal.CODE_NOT_PERMITTED
+
+
+async def ai_usage_move(
+    session: AsyncSession, actor: User, entry: AiUsageEntry, project_id: int | None, issue_id: int | None
+) -> None:
+    """A move of AI usage *entry* to *project_id* and *issue_id* within its project: the person sees the new issue.
+
+    Called after :func:`ai_usage_edit` (which checked the entry where it is)
+    and after the actor's own move check. A move to another project, or out
+    of any, is checked like logging the entry there in its user's name: the
+    actor's check (``AiUsageService.require_can_log``) runs
+    :func:`ai_usage_log`, so nothing is left to do here for it.
+    """
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
     if project_id is not None and project_id == entry.project_id:
         await require_person_rule(session, actor, Permission.VIEW_ISSUES, project_id, _anyone, issue_ids=[issue_id])
-    elif project_id is not None:
-        permission = Permission.LOG_AI_USAGE if owns else Permission.LOG_AI_USAGE_FOR_OTHERS
-        await require_in_project(session, actor, permission, project_id, issue_ids=[issue_id])
-    elif not owns:
-        from specivo.services.api_key_scope import is_global_admin
-
-        async def admin(person: User) -> bool:
-            return is_global_admin(person)
-
-        await require_person_rule(session, actor, Permission.LOG_AI_USAGE_FOR_OTHERS, None, admin)
 
 
 async def _anyone(_person: User) -> bool:

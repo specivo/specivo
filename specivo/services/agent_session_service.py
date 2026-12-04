@@ -931,7 +931,7 @@ class AgentSessionService:
         if project is None:
             return False
         try:
-            await AiUsageService().require_can_log(session, user, user, project, issue.id)
+            await AiUsageService().require_can_log(session, user, user, project, issue.id, audit=False)
         except AppError:
             return False
         return True
