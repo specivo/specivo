@@ -18,7 +18,7 @@ from specivo.services.recurrence.engine import (
     spec_from_mapping,
 )
 from specivo.services.recurrence.macros import expand_macros
-from specivo.services.recurrence.rotation import RotationPick, next_assignable, next_assignee, rotation_user_ids
+from specivo.services.recurrence.rotation import RotationPick, next_assignable, rotation_user_ids
 
 __all__ = [
     "RecurrenceSpec",
@@ -26,7 +26,6 @@ __all__ = [
     "expand_macros",
     "expand_occurrences",
     "next_assignable",
-    "next_assignee",
     "rotation_user_ids",
     "spec_from_mapping",
 ]

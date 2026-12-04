@@ -7,12 +7,18 @@ from __future__ import annotations
 
 import pytest
 
-from specivo.services.recurrence.rotation import RotationPick, next_assignable, next_assignee, rotation_user_ids
+from specivo.services.recurrence.rotation import RotationPick, next_assignable, rotation_user_ids
 
 pytestmark = pytest.mark.unit
 
 
-class TestNextAssignee:
+def next_assignee(cfg: dict | None, index: int) -> tuple[int | None, int]:
+    """Plain round robin: :func:`next_assignable` with every roster entry assignable."""
+    pick = next_assignable(cfg, index, set(rotation_user_ids(cfg)))
+    return pick.user_id, pick.next_index
+
+
+class TestRoundRobin:
     def test_round_robin_basic(self):
         cfg = {"user_ids": [3, 7, 9], "strategy": "round_robin"}
         assert next_assignee(cfg, 0) == (3, 1)

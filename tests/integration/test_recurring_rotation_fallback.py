@@ -35,17 +35,17 @@ async def world(db_session: AsyncSession) -> World:
 
 
 async def _rotating_pattern(db: AsyncSession, w: World, roster: list[str], **fields: object) -> RecurringPattern:
-    pattern = RecurringPatternFactory.build(
-        project_id=w.main.id,
-        author_id=w.user("creator").id,
-        template_tracker_id=w.tracker.id,
-        template_status_id=w.status.id,
-        freq="daily",
-        dtstart=datetime(2026, 1, 1, 9, 0, tzinfo=UTC),
-        creation_lead_time_days=1,
-        assignee_rotation={"user_ids": [w.user(name).id for name in roster]},
-        **fields,
-    )
+    values: dict[str, object] = {
+        "project_id": w.main.id,
+        "author_id": w.user("creator").id,
+        "template_tracker_id": w.tracker.id,
+        "template_status_id": w.status.id,
+        "freq": "daily",
+        "dtstart": datetime(2026, 1, 1, 9, 0, tzinfo=UTC),
+        "creation_lead_time_days": 1,
+        "assignee_rotation": {"user_ids": [w.user(name).id for name in roster]},
+    }
+    pattern = RecurringPatternFactory.build(**(values | fields))
     db.add(pattern)
     await db.commit()
     return pattern
@@ -140,4 +140,43 @@ async def test_an_override_assignee_still_uses_up_a_rotation_turn(db_session: As
     await db_session.commit()
 
     assert await _generate(db_session, pattern, 2) == [bot, bot]
+    assert pattern.rotation_index == 2
+
+
+async def test_an_override_assignee_with_nobody_assignable_in_the_rotation_logs_no_fallback(
+    db_session: AsyncSession, world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    w = world
+    mate = w.user("mate").id
+    pattern = await _rotating_pattern(db_session, w, ["idle", "stranger"])
+    await RecurringPatternService().override_occurrence(
+        db_session, pattern, datetime(2026, 1, 1, 9, 0, tzinfo=UTC), {"assigned_to_id": mate}, w.user("creator")
+    )
+    await db_session.commit()
+
+    with caplog.at_level(logging.INFO, logger=_GENERATION_LOGGER):
+        assert await _generate(db_session, pattern, 1) == [mate]
+
+    assert not [r for r in caplog.records if str(getattr(r, "event", "")).startswith("recurring_rotation_")]
+    assert pattern.rotation_index == 0
+
+
+async def test_an_agents_pattern_passes_over_members_by_the_same_rule(db_session: AsyncSession, world: World) -> None:
+    """``helper`` works for ``creator``: the roster is checked under the acting principal, the person included.
+
+    A person who may add issues in ``main`` can list all of its members, so
+    no roster member can be unassignable for the person alone; this pins the
+    agent path of generation to the same rule.
+    """
+    w = world
+    pattern = await _rotating_pattern(db_session, w, ["idle", "mate"], author_id=w.user("helper").id)
+
+    assert await _generate(db_session, pattern, 2) == [w.user("mate").id, w.user("mate").id]
+
+
+async def test_flexible_mode_passes_over_an_unassignable_member(db_session: AsyncSession, world: World) -> None:
+    w = world
+    pattern = await _rotating_pattern(db_session, w, ["idle", "bot"], anchor_mode="flexible")
+
+    assert await _generate(db_session, pattern, 3) == [w.user("bot").id]
     assert pattern.rotation_index == 2

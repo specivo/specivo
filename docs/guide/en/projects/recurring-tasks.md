@@ -139,10 +139,12 @@ deactivated or has left the project by the time an occurrence is created, that o
 unassigned.
 
 If the next person in the rotation can no longer be assigned when an occurrence is created (deactivated,
-removed from the project, or no longer visible to the pattern's author), Specivo gives the occurrence to
-the next person in the list who can be. The skipped person loses that turn: the rotation carries on from
-whoever got the occurrence, and the skipped person takes their usual place again once they can be
-assigned. If nobody in the rotation can be assigned, the occurrence is created unassigned.
+removed from the project, or no longer visible to the pattern's author or, for an agent's pattern, to
+the person the agent works for), Specivo gives the occurrence to the next person in the list who can be.
+The skipped person loses that turn: the rotation carries on from whoever got the occurrence, and the
+skipped person takes their usual place again once they can be assigned. If nobody in the rotation can be
+assigned, the occurrence is created unassigned. An occurrence whose assignee you changed still uses up a
+rotation turn.
 
 ## Date macros
 

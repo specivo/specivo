@@ -75,31 +75,3 @@ def next_assignable(rotation_cfg: dict | None, index: int, assignable: Collectio
         if candidate in assignable:
             return RotationPick(user_id=candidate, next_index=index + step + 1, passed_over=tuple(in_turn[:step]))
     return RotationPick(user_id=None, next_index=index, passed_over=tuple(in_turn))
-
-
-def next_assignee(rotation_cfg: dict | None, index: int) -> tuple[int | None, int]:
-    """Pick the next assignee from a rotation config.
-
-    Args:
-        rotation_cfg: e.g. ``{"user_ids": [3, 7, 9], "strategy": "round_robin"}``.
-            ``None``, empty, or missing/empty ``user_ids`` disables rotation.
-        index: the current rotation index (monotonically increasing counter).
-
-    Returns:
-        A ``(user_id, next_index)`` tuple. When rotation is disabled the result
-        is ``(None, index)`` — the caller keeps whatever assignee the template
-        already specifies and the index is left untouched. Otherwise the chosen
-        user is ``user_ids[index % len(user_ids)]`` and the index is advanced
-        by one (the counter grows without bound; only its modulo matters).
-    """
-    if not rotation_cfg:
-        return None, index
-
-    user_ids = rotation_cfg.get("user_ids")
-    if not user_ids:
-        return None, index
-
-    # Only round_robin exists for now; unknown strategies default to it instead
-    # of raising, so generation never breaks on a misconfigured strategy.
-    chosen = user_ids[index % len(user_ids)]
-    return chosen, index + 1
