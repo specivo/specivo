@@ -70,6 +70,26 @@ def test_a_merge_layout_places_each_passage_s_words(
     assert (found.length, found.first, found.second) == layout
 
 
+@pytest.mark.parametrize("first", ["One two.", "  One two.  ", "One", " ", ""])
+@pytest.mark.parametrize("second", ["Three four.", "   Three four. ", "x", "  ", ""])
+def test_a_merge_layout_matches_the_merged_text(first: str, second: str) -> None:
+    from specivo.conversations.services.transcript_review import _merge_shift
+    from specivo.conversations.services.transcript_text import join_texts
+
+    merged = join_texts(first, second)
+    layout = _MergeLayout.of(first, second, _merge_shift(first, second))
+    assert layout.length == len(merged)
+    for span, words in ((layout.first, first.rstrip()), (layout.second, second.lstrip())):
+        if span is None:
+            # No words, or all of the merged text: a link to that passage stays span-less.
+            assert not words.strip() or merged.strip() == words.strip()
+        else:
+            assert merged[span[0] : span[1]] == words
+    # What the merge trims: the first passage's text after first_end, the second's first lead code points.
+    assert merged[: layout.first_end] == first.rstrip()
+    assert second[layout.lead :] == second.lstrip()
+
+
 @pytest.mark.parametrize(
     ("spans", "union"),
     [

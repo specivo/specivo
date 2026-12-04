@@ -11,14 +11,21 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.passage import Passage
+from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
 from specivo.services.wiki_service import WikiService
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
-from tests.integration.passage_link_helpers import RuleRuns, import_transcript, issue_quotes_path, link, links
+from tests.integration.passage_link_helpers import (
+    RuleRuns,
+    import_transcript,
+    issue_quotes_path,
+    link,
+    links,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -194,3 +201,49 @@ async def test_a_rule_link_on_the_second_passage_moves_without_a_span(
     # The rule runs again over the merged passage and still finds the one link.
     await rules.run(db_session)
     assert len(await links(client, world, "author", number)) == 1
+
+
+async def _store_text(db: AsyncSession, w: World, number: int, passage: int, text: str) -> None:
+    """Store *text* as it is: edits and imports strip a passage's text, older or outside writes may not have."""
+    conversation_id = await db.scalar(
+        select(Meeting.conversation_id).where(Meeting.project_id == w.project.id, Meeting.number == number)
+    )
+    await db.execute(
+        update(Passage).where(Passage.conversation_id == conversation_id, Passage.number == passage).values(text=text)
+    )
+    await db.commit()
+
+
+async def test_spans_on_the_whitespace_the_merge_trims_keep_to_words(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    names = ("Trailing", "Leading", "Partly")
+    for name in names:
+        await add_issue(db_session, world, name)
+    number = await _meeting(client, world, ("Alex Kim", FIRST), ("Nok Sriwan", SECOND))
+    # Whitespace at the ends of the passages, which the merge trims at the join.
+    await _store_text(db_session, world, number, 1, f"{FIRST}  ")
+    await _store_text(db_session, world, number, 2, f"   {SECOND}")
+    ids = {
+        # Only the first passage's trailing whitespace, only the second's leading whitespace, and a span that
+        # starts in that whitespace and runs into the first word.
+        "Trailing": await _link(
+            client, world, number, 1, _key(world, "Trailing"), span_start=len(FIRST), span_end=len(FIRST) + 2
+        ),
+        "Leading": await _link(client, world, number, 2, _key(world, "Leading"), span_start=0, span_end=2),
+        "Partly": await _link(client, world, number, 2, _key(world, "Partly"), span_start=1, span_end=7),
+    }
+
+    resp = await _merge(client, world, number)
+    assert resp.json()["passages"][0]["text"] == MERGED
+
+    expected = {
+        "Trailing": ((0, len(FIRST)), FIRST, True),
+        "Leading": ((len(FIRST) + 1, len(MERGED)), SECOND, True),
+        "Partly": ((len(FIRST) + 1, len(FIRST) + 5), "Then", False),
+    }
+    for name, (span, quote, dropped) in expected.items():
+        stored = await _stored(db_session, ids[name])
+        assert (stored.passage_number, stored.span_start, stored.span_end) == (1, *span), name
+        assert (stored.span_dropped_at is not None) is dropped, name
+        assert await _quote(client, world, issue_quotes_path(_key(world, name))) == quote, name

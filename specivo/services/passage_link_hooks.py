@@ -28,7 +28,9 @@ someone confirmed does.
   still says its key, so a rejection follows the words.
 - **merge** (:meth:`PassageLinkHooks.on_merge`): every link keeps quoting
   the words it quoted. The second passage's links move to the first, spans
-  shifted; a link to the whole of either passage becomes the span of that
+  shifted and kept off the whitespace the join trims (a span of only that
+  whitespace covers its passage's words, ``span_dropped_at`` saying when);
+  a link to the whole of either passage becomes the span of that
   passage's words in the merged text (no span when they are all of it); a
   range from the first to the second becomes the first passage alone; a
   range ending on the second ends on the first. Ranges and rule links stay
@@ -134,6 +136,21 @@ def _clamp_spans(passage_id: uuid.UUID, length: int) -> Update:
     )
 
 
+def _skip_lead(passage_id: uuid.UUID, lead: int) -> Update:
+    """Spans of *passage_id* moved off its first *lead* code points (whitespace); one left empty drops its span."""
+    empty = PassageLink.span_end <= lead
+    return (
+        update(PassageLink)
+        .where(PassageLink.passage_id == passage_id, PassageLink.span_end.is_not(None))
+        .values(
+            span_start=case((empty, None), else_=func.greatest(PassageLink.span_start, lead)),
+            span_end=case((empty, None), else_=PassageLink.span_end),
+            span_dropped_at=case((empty, func.now()), else_=PassageLink.span_dropped_at),
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+
 #: What removed held links to dead targets, as their audit row says (``passage_link_audit``).
 TRIGGER_DELETE = "delete"
 TRIGGER_REPLACE = "replace"
@@ -228,21 +245,12 @@ class PassageLinkHooks:
         layout = _MergeLayout.of(refs[first_id].text, refs[second_id].text, shift)
         first_number = refs[first_id].number
         moves = update(PassageLink).execution_options(synchronize_session=False)
-        # A link to the whole first passage keeps to its words. Before the fold and the moves, so a link they
-        # leave on the merged passage without a span (it quotes all of it) is not taken for one.
-        if layout.first is not None:
-            await session.execute(
-                moves.where(PassageLink.passage_id == first_id, _whole_passage()).values(
-                    span_start=layout.first[0], span_end=layout.first[1]
-                )
-            )
+        await self._keep_to_words(session, first_id, second_id, layout)
         await self._fold_duplicates(session, first_id, second_id, layout)
         onto_first = {"passage_id": first_id, "passage_number": first_number}
         await session.execute(
             moves.where(PassageLink.passage_id == second_id, PassageLink.span_end.is_not(None)).values(
-                **onto_first,
-                span_start=func.greatest(PassageLink.span_start + shift, 0),
-                span_end=PassageLink.span_end + shift,
+                **onto_first, span_start=PassageLink.span_start + shift, span_end=PassageLink.span_end + shift
             )
         )
         second_words = {} if layout.second is None else {"span_start": layout.second[0], "span_end": layout.second[1]}
@@ -262,6 +270,27 @@ class PassageLinkHooks:
                 end_passage_id=first_id, end_passage_number=first_number
             )
         )
+
+    async def _keep_to_words(
+        self, session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, layout: _MergeLayout
+    ) -> None:
+        """Before the fold and the moves: spans kept off the whitespace the merge trims, whole-first links spanned.
+
+        A span of only that whitespace has no words left: the link covers its passage's words and says when. A
+        link to the whole first passage gets the span of its words last, so a link the fold leaves on the merged
+        passage without a span (it quotes all of it) is not taken for one.
+        """
+        if layout.first_end < layout.first_length:
+            await session.execute(_clamp_spans(first_id, layout.first_end))
+        if layout.lead:
+            await session.execute(_skip_lead(second_id, layout.lead))
+        if layout.first is not None:
+            await session.execute(
+                update(PassageLink)
+                .where(PassageLink.passage_id == first_id, _whole_passage())
+                .values(span_start=layout.first[0], span_end=layout.first[1])
+                .execution_options(synchronize_session=False)
+            )
 
     async def _fold_duplicates(
         self, session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, layout: _MergeLayout
@@ -412,21 +441,26 @@ class _MergeLayout:
     """Where each passage's words are in the merged text (``join_texts``), in code points.
 
     ``first`` and ``second`` are None when that passage's words are the whole
-    merged text (or it has none): a link to it then stays span-less.
+    merged text (or it has none): a link to it then stays span-less. The merge
+    trims the first passage's text after ``first_end`` and the second's first
+    ``lead`` code points (whitespace).
     """
 
     shift: int
     length: int
     first: Span | None
     second: Span | None
+    first_end: int
+    first_length: int
+    lead: int
 
     @classmethod
     def of(cls, first_text: str, second_text: str, shift: int) -> _MergeLayout:
         length = shift + len(second_text)
         lead = len(second_text) - len(second_text.lstrip())
-        first: Span = (0, len(first_text.rstrip()))
-        second: Span = (shift + lead, length)
-        return cls(shift, length, cls._part(first, length), cls._part(second, length))
+        first_end = len(first_text.rstrip())
+        first, second = cls._part((0, first_end), length), cls._part((shift + lead, length), length)
+        return cls(shift, length, first, second, first_end, len(first_text), lead)
 
     @staticmethod
     def _part(span: Span, length: int) -> Span | None:
@@ -434,10 +468,10 @@ class _MergeLayout:
         return None if end <= start or (start, end) == (0, length) else span
 
     def words(self, link: PassageLink, *, on_second: bool) -> Span | None:
-        """The words *link* quotes as a span of the merged text; None for all of it."""
+        """The words *link* quotes as a span of the merged text; None for all of it (spans kept to words first)."""
         if link.span_start is not None and link.span_end is not None:
             offset = self.shift if on_second else 0
-            return (max(link.span_start + offset, 0), link.span_end + offset)
+            return (link.span_start + offset, link.span_end + offset)
         if link.end_passage_id is not None or _is_rule_link(link):
             return None
         return self.second if on_second else self.first
