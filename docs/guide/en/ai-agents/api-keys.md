@@ -215,6 +215,9 @@ refuse it with 403 `on_behalf_of_not_permitted`, recorded in the
 [audit log](../install/audit-log.md#what-is-recorded) as `on_behalf_of_refused`. The
 person's administrator flag is read on every request, so taking it away from the person takes it
 away from the agent at once. An administrator agent that works for nobody keeps its rights.
+Notifications follow the same rule: such an agent gets none about issues or private notes its
+roles do not show it, and its notification list and unread counts leave out any it got earlier.
+The account's page in **Admin > Users** says so under **Works for** while its rights are held back.
 
 To keep the two in step, Specivo refuses to set an administrator agent to work for a person who is
 not an administrator (`422 works_for_admin_agent` from `PUT /api/v1/admin/users/{id}/works-for/`,
