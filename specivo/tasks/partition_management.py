@@ -7,6 +7,13 @@ conversations package defines (``conversations.api.partition_groups``).
 The conversation groups are kept by the conversations task
 (``specivo.services.conversation_partitions``).
 
+:func:`managed_partitioned_tables` also names the partitioned tables whose
+partitions are not months, each with the module that owns them: the hash
+partitions of ``conv.message_keys`` (a fixed set, nothing to manage) and the
+vector tables, list partitioned per embedding model by
+:mod:`specivo.search.vectors`. A partitioned table that none of these names
+is a table nobody manages (the integration test of the registry fails on it).
+
 The audit log:
 
 Each partition covers one calendar month and is named
@@ -39,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import api as conversations
 from specivo.core import partitioning
 from specivo.core.partitioning import LOCK_TIMEOUT, MonthTable, SiblingGroup
+from specivo.search import vectors
 
 logger = logging.getLogger(__name__)
 
@@ -79,11 +87,19 @@ def registry() -> list[SiblingGroup]:
     return [AUDIT_LOG, *conversations.partition_groups()]
 
 
+def partitioned_tables_owned_elsewhere() -> dict[str, tuple[str, ...]]:
+    """The partitioned tables whose partitions are not months, by the module that owns them."""
+    return {
+        "specivo.conversations": conversations.FIXED_PARTITIONED_TABLES,  # hash, a fixed set
+        "specivo.search.vectors": vectors.PARTITIONED_TABLES,  # list, one partition per embedding model
+    }
+
+
 def managed_partitioned_tables() -> set[str]:
-    """The qualified names of every partitioned table the registry knows, months managed or a fixed set."""
+    """The qualified names of every partitioned table with a known owner: the registry's months, or another module."""
     names = {table.parent for group in registry() for table in group.tables}
     names |= {table.level.root for group in registry() for table in group.tables if table.level}
-    names |= set(conversations.FIXED_PARTITIONED_TABLES)
+    names |= {name for tables in partitioned_tables_owned_elsewhere().values() for name in tables}
     return {name if "." in name else f"public.{name}" for name in names}
 
 

@@ -79,6 +79,16 @@ def test_the_registry_names_the_fixed_and_the_list_partitioned_tables() -> None:
     assert {"public.security_audit_logs", "conv.message_keys", "conv.passages", "conv.passages_email"} <= names
 
 
+def test_the_vector_tables_are_named_with_their_owner() -> None:
+    from specivo.search import vectors
+    from specivo.tasks.partition_management import partitioned_tables_owned_elsewhere
+
+    owned = partitioned_tables_owned_elsewhere()
+    assert owned["specivo.search.vectors"] == vectors.PARTITIONED_TABLES
+    assert set(vectors.PARTITIONED_TABLES) == {"public.chunk_embeddings", "public.entity_vectors"}
+    assert set(vectors.PARTITIONED_TABLES) <= managed_partitioned_tables()
+
+
 @pytest.mark.parametrize("bad", ["conv.passages; DROP TABLE x", "Conv.Passages", "a.b.c", "passages_'x'"])
 def test_names_that_are_not_plain_never_reach_sql(bad: str) -> None:
     with pytest.raises(ValueError, match="not plain"):

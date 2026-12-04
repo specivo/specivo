@@ -461,10 +461,9 @@ async def test_the_run_is_audited_once_per_kind_as_autonomous(session: AsyncSess
     assert await conversation_partitions.ensure_and_audit(session, today=TODAY) == {}
 
 
-async def test_the_registry_covers_every_partitioned_table(session: AsyncSession) -> None:
-    await _conversation(session)
-    await ensure_conversation_partitions(session, today=TODAY)  # adds the chat list partitions
-    found = set(
+async def _partitioned_tables(session: AsyncSession) -> set[str]:
+    """The qualified name of every partitioned table in the database."""
+    return set(
         (
             await session.scalars(
                 text(
@@ -475,8 +474,22 @@ async def test_the_registry_covers_every_partitioned_table(session: AsyncSession
         ).all()
     )
 
+
+async def test_the_registry_covers_every_partitioned_table(session: AsyncSession) -> None:
+    await _conversation(session)
+    await ensure_conversation_partitions(session, today=TODAY)  # adds the chat list partitions
+    found = await _partitioned_tables(session)
+
     assert found - managed_partitioned_tables() == set()
     assert "conv.passages_chat" in found
+    assert {"public.chunk_embeddings", "public.entity_vectors"} <= found  # owned by the vector store
+
+
+async def test_a_partitioned_table_without_an_owner_is_reported(session: AsyncSession) -> None:
+    await session.execute(text("CREATE TABLE public.unowned_partitioned (id int) PARTITION BY LIST (id)"))
+    found = await _partitioned_tables(session)
+
+    assert found - managed_partitioned_tables() == {"public.unowned_partitioned"}
 
 
 async def test_the_audit_log_is_unchanged_by_a_conversation_run(session: AsyncSession) -> None:

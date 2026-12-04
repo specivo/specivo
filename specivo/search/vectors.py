@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "CHUNKS",
     "ENTITIES",
+    "PARTITIONED_TABLES",
     "VectorStorageBusyError",
     "VectorStorageError",
     "analyze",
@@ -92,6 +93,11 @@ CHUNKS = ModelVectorTable(
 )
 ENTITIES = ModelVectorTable("entity_vectors", "vector", locks_first=("search_sources", "embedding_models"))
 _TABLES = (CHUNKS, ENTITIES)
+#: The partitioned tables this module owns (one list partition per model, created and dropped here),
+#: qualified. The partition registry lists them as managed elsewhere, not by month.
+PARTITIONED_TABLES: tuple[str, ...] = tuple(
+    table.parent if "." in table.parent else f"public.{table.parent}" for table in _TABLES
+)
 
 #: The centred cosine similarity of vectors *a* and *b* around the mean vector *m* (SQL, pgvector).
 #: Callers pass ``vector`` (single precision) expressions: differences of ``halfvec`` lose digits.
