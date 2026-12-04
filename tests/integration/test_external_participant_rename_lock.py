@@ -265,7 +265,6 @@ async def test_two_renames_over_the_same_names_queue_instead_of_deadlocking(
     second: asyncio.Task[Any] | None = None
     try:
         await asyncio.wait_for(locked.wait(), TIMEOUT)
-        locked.clear()
         second = asyncio.create_task(_rename(db_engine, cast, other_id, "Alex Kim", second_pid))
         await _waits_on_advisory_lock(db_engine, await asyncio.wait_for(second_pid, TIMEOUT))
     finally:

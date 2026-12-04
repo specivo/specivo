@@ -316,7 +316,7 @@ class ExternalParticipantService:
         share-locks the row, and a meeting write may hold several rows and
         names; taking the row first could deadlock with either. The current
         name is read before the locks: if a rename commits in between, its
-        lock is merely not needed, since every lock taken after the row lock
+        lock is merely not needed, since every name lock taken after the row lock
         is one already held.
         """
         if data.name is not None:
