@@ -36,7 +36,7 @@ Operations
     the last passage, 422 ``passage_too_long`` past the passage text limit.
 ``delete``
     Refused with 409 ``passage_has_links`` while the passage carries a link
-    (``passage_hooks``); later positions close up.
+    that blocks it (``passage_hooks.has_links`` decides); later positions close up.
 ``verify`` / ``unverify``
     Verified counts only as a person's act: through any API key, verify
     answers 403 ``api_key_not_allowed`` whoever the agent acts for. Verify
@@ -480,7 +480,7 @@ class TranscriptReviewService:
         actor: User,
         lock_version: int | None = None,
     ) -> None:
-        """Delete the passage; 409 ``passage_has_links`` while it carries a held link."""
+        """Delete the passage; 409 ``passage_has_links`` while a link hook finds a link that blocks it."""
         write = await self._begin(session, conversation, actor)
         passage = await self._passage(session, conversation, number, lock_version)
         if await passage_hooks.has_links(session, passage.id):
