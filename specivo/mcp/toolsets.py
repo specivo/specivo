@@ -16,6 +16,8 @@ needs; the others are opt-in:
 - ``admin``: metadata schema and tag management (create, update, delete).
 - ``ai-spend``: AI usage logging and reports, AI subscriptions, billing
   accounts, reimbursement claims and spend budgets.
+- ``meetings``: meetings and their transcripts: list, show, read a
+  transcript in pages, create, update, import a transcript, map speakers.
 
 The connection chooses with the ``toolsets`` query parameter of the MCP URL:
 ``/mcp/?toolsets=core,ai-spend`` (or ``all``). Without it the connection gets
@@ -46,6 +48,7 @@ PLANNING = "planning"
 RECURRING = "recurring"
 ADMIN = "admin"
 AI_SPEND = "ai-spend"
+MEETINGS = "meetings"
 #: Selects every toolset.
 ALL = "all"
 
@@ -140,6 +143,15 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_ai_reimbursement_claims",
         "specivo_ai_spend_budgets",
     ),
+    MEETINGS: (
+        "specivo_list_meetings",
+        "specivo_show_meeting",
+        "specivo_read_transcript",
+        "specivo_create_meeting",
+        "specivo_update_meeting",
+        "specivo_import_transcript",
+        "specivo_meeting_speakers",
+    ),
 }
 
 #: One line per toolset, for the setup guide and error messages.
@@ -149,6 +161,7 @@ TOOLSET_SUMMARIES: dict[str, str] = {
     RECURRING: "recurring task patterns",
     ADMIN: "manage metadata schemas and tags",
     AI_SPEND: "AI usage, spend reports, subscriptions, billing accounts, claims, budgets",
+    MEETINGS: "meetings: list, show, read transcripts, create, update, import transcripts, map speakers",
 }
 
 #: What a connection that names no toolsets gets.

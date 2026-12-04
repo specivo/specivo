@@ -28,7 +28,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -36,7 +36,7 @@ from specivo.conversations import api as conversations
 from specivo.core.exceptions import ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_timezone
-from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
+from specivo.models.meeting import TRANSCRIPT_NONE, VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
@@ -96,6 +96,8 @@ class MeetingFilters:
     status: str | None = None
     participant_id: int | None = None
     series_id: int | None = None
+    #: True: only meetings with a transcript; False: only those without one.
+    has_transcript: bool | None = None
     ascending: bool = False
 
 
@@ -132,6 +134,39 @@ def _bounds(filters: MeetingFilters, reader: User) -> tuple[datetime | None, dat
     elif isinstance(filters.date_to, date):
         end = _day_start(filters.date_to + timedelta(days=1), zone)
     return start, end
+
+
+def parse_when(value: str | None, field: str) -> datetime | date | None:
+    """A list filter's bound: a day (``2026-12-03``) or an instant (ISO 8601, with or without an offset).
+
+    Blank is None; anything else is 422 on *field*. A day counts in the reader's
+    time zone (:class:`MeetingFilters`).
+    """
+    if value is None or not value.strip():
+        return None
+    value = value.strip()
+    try:
+        return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValidationError(_("Give a date (YYYY-MM-DD) or a date and time (ISO 8601)"), field=field) from exc
+
+
+def _filter_clauses(filters: MeetingFilters, reader: User) -> list[ColumnElement[bool]]:
+    """The WHERE clauses of *filters* other than the participant one (dates in the reader's zone)."""
+    start, end = _bounds(filters, reader)
+    clauses: list[ColumnElement[bool]] = []
+    if start is not None:
+        clauses.append(Meeting.starts_at >= start)
+    if end is not None:
+        clauses.append(Meeting.starts_at < end)
+    if filters.status is not None:
+        clauses.append(Meeting.status == filters.status)
+    if filters.series_id is not None:
+        clauses.append(Meeting.series_id == filters.series_id)
+    if filters.has_transcript is not None:
+        has = Meeting.transcript_status != TRANSCRIPT_NONE
+        clauses.append(has if filters.has_transcript else ~has)
+    return clauses
 
 
 def _check_times(starts_at: datetime, ends_at: datetime | None) -> None:
@@ -200,16 +235,11 @@ class MeetingService:
         limit: int,
     ) -> tuple[list[Meeting], int]:
         """A page of the project's meetings *reader* may open, and how many there are; newest first by default."""
-        stmt = select(Meeting).where(Meeting.project_id == project.id, await visible_meetings_clause(session, reader))
-        start, end = _bounds(filters, reader)
-        if start is not None:
-            stmt = stmt.where(Meeting.starts_at >= start)
-        if end is not None:
-            stmt = stmt.where(Meeting.starts_at < end)
-        if filters.status is not None:
-            stmt = stmt.where(Meeting.status == filters.status)
-        if filters.series_id is not None:
-            stmt = stmt.where(Meeting.series_id == filters.series_id)
+        stmt = select(Meeting).where(
+            Meeting.project_id == project.id,
+            await visible_meetings_clause(session, reader),
+            *_filter_clauses(filters, reader),
+        )
         if filters.participant_id is not None:
             if not await _may_list_user(session, reader, filters.participant_id):
                 return [], 0

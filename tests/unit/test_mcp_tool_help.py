@@ -32,6 +32,7 @@ from specivo.mcp.tool_help import (
     tool_listing_var,
 )
 from specivo.mcp.tools.agent_sessions import AGENT_SESSION_OPS
+from specivo.mcp.tools.meeting_transcripts import SPEAKER_OPS
 from specivo.mcp.tools.notifications import NOTIFICATION_OPS
 from specivo.mcp.tools.time_tracking import _TIMER_OPS
 from specivo.mcp.toolsets import TOOLSETS, mcp_toolsets_var, toolset_of
@@ -207,6 +208,7 @@ def _literal(tool: str, param: str) -> set[str]:
         ("specivo_ai_billing_accounts", "op", AI_BILLING_ACCOUNT_OPS),
         ("specivo_ai_reimbursement_claims", "op", AI_REIMBURSEMENT_CLAIM_OPS),
         ("specivo_ai_spend_budgets", "op", AI_SPEND_BUDGET_OPS),
+        ("specivo_meeting_speakers", "op", SPEAKER_OPS),
     ],
 )
 def test_enum_arguments_match_what_the_tool_accepts(tool: str, param: str, values: Any) -> None:

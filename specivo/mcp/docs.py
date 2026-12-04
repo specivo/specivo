@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from specivo.mcp.docs_meetings import MEETING_TOOL_SUMMARIES, MEETINGS_PERMISSIONS, MEETINGS_WORKFLOW
 from specivo.mcp.toolsets import ALL, CORE, TOOLSET_SUMMARIES, TOOLSETS, TOOLSETS_PARAM
 
 if TYPE_CHECKING:
@@ -131,6 +132,7 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_delete_recurring_pattern": "Delete a recurring task pattern",
     "specivo_skip_recurrence_occurrence": "Skip one scheduled occurrence of a recurring pattern",
     "specivo_list_recurrence_occurrences": "Preview upcoming occurrences of a recurring pattern",
+    **MEETING_TOOL_SUMMARIES,
     "specivo_setup_guide": "Return this setup guide",
 }
 
@@ -478,6 +480,8 @@ Diagrams render with Mermaid's strict security level: HTML labels, `click` callb
 diagram that fails to parse shows its source and an error instead, so check the syntax. The source
 stays in the text, so search, `specivo_read_wiki` and `specivo_show_issue` return it unchanged.
 
+{MEETINGS_WORKFLOW}
+
 ### Filter issues by assignee, tag or release
 `specivo_list_issues` narrows like the issue list's filters:
 - `assignee="alex"` (login or user id), `assignee="me"`, `assignee="none"` (unassigned)
@@ -578,6 +582,7 @@ the security audit log. Notable cases:
   events; every change over MCP writes `ai_spend_budgets_changed`.
 - `specivo_notifications` reads and changes only the caller's own notifications, within the API
   key's project limit; `read`, `done` and `read_all` write `notifications_updated`.
+{MEETINGS_PERMISSIONS}
 - `specivo_create_issue` follows the tracker's private-by-default setting
   unless `is_private` is passed, which needs **`set_issues_private`**.
 
@@ -591,13 +596,14 @@ Every tool declares `readOnlyHint`, `destructiveHint`, `idempotentHint` and
 `openWorldHint` explicitly, and a test keeps them complete, so clients may rely
 on them for approvals and retries:
 
-- **readOnlyHint: true** -- lists, shows, reads, search, `specivo_whoami`,
+- **readOnlyHint: true** -- lists, shows, reads (also `specivo_read_transcript`), search, `specivo_whoami`,
   `specivo_setup_guide` and `specivo_ai_usage_report`. Safe to retry after a
   dropped session.
 - **destructiveHint: true** -- deletes, `specivo_remove_relation`,
   `specivo_complete_sprint`, `specivo_skip_recurrence_occurrence`,
   `specivo_ai_subscriptions` (its `delete` and `remove_member` ops),
-  `specivo_ai_reimbursement_claims` and `specivo_ai_spend_budgets` (their `delete` ops).
+  `specivo_ai_reimbursement_claims` and `specivo_ai_spend_budgets` (their `delete` ops),
+  `specivo_import_transcript` (a replace import deletes the transcript it replaces).
 - **idempotentHint: true** -- updates by key, deletes, `specivo_add_relation`,
   `specivo_tag`, `specivo_ai_usage` and `specivo_notifications`: a repeat with
   the same arguments changes nothing more.

@@ -48,7 +48,7 @@ mcp = SpecivoMCPServer(
         "Specivo -- self-hosted platform for project tracking, knowledge base, and AI-safe automation. "
         "Call specivo_setup_guide() to get the full agent configuration guide, "
         "or read the specivo://docs/agent-setup resource. "
-        "Tools come in toolsets (core by default; planning, recurring, admin, ai-spend on request): "
+        "Tools come in toolsets (core by default; planning, recurring, admin, ai-spend, meetings on request): "
         "add ?toolsets=core,planning (or ?toolsets=all) to the MCP URL to load more. "
         "Tool descriptions are short: specivo_setup_guide(tool='<name>') returns a tool's full help. "
         "Issue descriptions, comments and wiki pages are Markdown; a ```mermaid fenced block renders "

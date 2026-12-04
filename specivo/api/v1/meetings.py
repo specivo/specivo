@@ -34,8 +34,6 @@ hidden only to a signed-in administrator (``specivo.conversations.services.trans
 
 from __future__ import annotations
 
-from datetime import date, datetime
-
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,8 +59,6 @@ from specivo.conversations.schemas.transcript_review import (
 )
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import ValidationError
-from specivo.core.i18n import gettext as _
 from specivo.core.security import get_current_user
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
@@ -85,7 +81,7 @@ from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_series_agenda import MeetingAgendaService
 from specivo.services.meeting_series_service import MeetingSeriesService
-from specivo.services.meeting_service import MeetingFilters, MeetingService
+from specivo.services.meeting_service import MeetingFilters, MeetingService, parse_when
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
 
@@ -122,17 +118,6 @@ async def _conversation(db: AsyncSession, meeting: Meeting) -> conversations.Con
     return await conversations.get(db, meeting.conversation_id)
 
 
-def _when(value: str | None, field: str) -> datetime | date | None:
-    """A day (``2026-12-03``) or an instant (ISO 8601, with or without an offset)."""
-    if value is None or not value.strip():
-        return None
-    value = value.strip()
-    try:
-        return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
-    except ValueError as exc:
-        raise ValidationError(_("Give a date (YYYY-MM-DD) or a date and time (ISO 8601)"), field=field) from exc
-
-
 async def _one_out(db: AsyncSession, project: Project, meeting: Meeting, user: User) -> MeetingOut:
     out = (await _meetings.to_out(db, project, [meeting], user))[0]
     out.links = await _links.list_for_reader(db, meeting, user)
@@ -145,15 +130,17 @@ def _list_filters(
     meeting_status: MeetingStatus | None = Query(None, alias="status"),
     participant: int | None = Query(None, gt=0, description="A user id: meetings they take part in"),
     series_id: int | None = Query(None, gt=0, description="A meeting series: its meetings"),
+    has_transcript: bool | None = Query(None, description="true: with a transcript; false: without one"),
     order: str = Query("desc", pattern="^(asc|desc)$"),
 ) -> MeetingFilters:
     """The list filters; a day counts in the caller's time zone, ``to`` as a day includes that day."""
     return MeetingFilters(
-        date_from=_when(date_from, "from"),
-        date_to=_when(date_to, "to"),
+        date_from=parse_when(date_from, "from"),
+        date_to=parse_when(date_to, "to"),
         status=meeting_status,
         participant_id=participant,
         series_id=series_id,
+        has_transcript=has_transcript,
         ascending=order == "asc",
     )
 

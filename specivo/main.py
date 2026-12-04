@@ -56,6 +56,14 @@ from specivo.web.assets import load_asset_manifests, warn_if_bundles_missing
 from specivo.web.router import web_router
 
 
+async def _drain_audit_rows() -> None:
+    """Wait (a short grace) for the audit rows of cancelled requests and of finished MCP tool calls."""
+    from specivo.mcp.audit_hold import drain as drain_held_tool_audit
+
+    await drain_audit_batches()
+    await drain_held_tool_audit()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -160,9 +168,9 @@ async def lifespan(app: FastAPI):
         app.state.realtime = None
         if realtime is not None:
             await realtime.stop()
-        # Let cancelled requests finish writing their audit rows (a short grace), then write
+        # Let cancelled requests and MCP tool calls finish writing their audit rows (a short grace), then write
         # the read windows that are still open, so a restart loses no row.
-        await drain_audit_batches()
+        await _drain_audit_rows()
         await flush_open_windows()
 
     await close_redis()
