@@ -5,7 +5,9 @@
   events: ``conversation_orphan_found`` for a conversation whose project or
   owner is gone and for a member row of a deleted user (reported only),
   ``conversation_access_repaired`` for a meeting conversation whose access or
-  members had drifted from the meeting's (repaired in the same transaction).
+  members had drifted from the meeting's (repaired in the same transaction),
+  and ``conversation_orphan_found`` for a passage link whose passage is gone
+  or in another conversation (reported only).
   Details hold ids and the finding, never text.
 - ensure_conversation_partitions: daily, and once when a worker starts:
   for each conversation kind in use, its month partitions from the current

@@ -59,6 +59,7 @@ from specivo.conversations.schemas.transcript_review import (
 )
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
+from specivo.core.exceptions import AppError
 from specivo.core.security import get_current_user
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
@@ -75,7 +76,7 @@ from specivo.schemas.meeting import (
     ParticipantsReplace,
 )
 from specivo.schemas.meeting_series import AgendaOut
-from specivo.services import transcript_access
+from specivo.services import passage_link_guards, transcript_access
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
@@ -479,9 +480,15 @@ async def delete_passage(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """Delete a passage; 409 ``passage_has_links`` while it is linked."""
+    """Delete a passage; 409 ``passage_has_links`` while it is linked (worded for the links the caller may see)."""
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
-    await _review.delete(db, await _conversation(db, meeting), passage_number, current_user, lock_version)
+    try:
+        await _review.delete(db, await _conversation(db, meeting), passage_number, current_user, lock_version)
+    except AppError as exc:
+        if exc.code != conversations.PASSAGE_HAS_LINKS:
+            raise
+        # The refusal came before any write, so the session still reads.
+        raise await passage_link_guards.delete_refusal(db, current_user, meeting, passage_number) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

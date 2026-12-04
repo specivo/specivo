@@ -226,12 +226,21 @@ class PassageLinkService:
         return link
 
     async def _own_link(self, session: AsyncSession, meeting: Meeting, link_id: int, actor: User) -> PassageLink:
-        """A link of *meeting* whose target *actor* sees, after the target check; 404 otherwise."""
-        link = await session.get(PassageLink, link_id, populate_existing=True)
-        if link is None or link.conversation_id != meeting.conversation_id:
-            raise _link_not_found()
-        item = target_of(link)
-        if item not in await visible_items(session, actor, [item]):
+        """A link of *meeting* whose target *actor* sees, after the target check; 404 otherwise.
+
+        The same lookups run whether the link is missing, of another meeting or
+        of this one with a hidden target: the link by id *and* meeting in one
+        statement, then the target's visibility (of a stand-in issue when there
+        is no link), so the answer's timing does not tell them apart.
+        """
+        link = await session.scalar(
+            select(PassageLink)
+            .where(PassageLink.id == link_id, PassageLink.conversation_id == meeting.conversation_id)
+            .execution_options(populate_existing=True)
+        )
+        item = target_of(link) if link is not None else (ISSUE, 0)
+        visible = item in await visible_items(session, actor, [item])
+        if link is None or not visible:
             raise _link_not_found()
         await authorize_target(session, meeting, item, actor)
         await _lock_transcript(session, meeting)
