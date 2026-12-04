@@ -32,6 +32,7 @@ from specivo.schemas.recurring_pattern import (
     RecurringPatternOut,
     RecurringPatternUpdate,
     SkipOccurrenceRequest,
+    SkippedOccurrenceOut,
     SplitFromRequest,
 )
 from specivo.services.api_key_scope import admin_reaches
@@ -215,6 +216,7 @@ async def preview_occurrences(
     ``recurring_tasks_max_lead_time_days`` so a request can never expand an
     unbounded series. The pattern's skip exceptions are loaded and passed as
     EXDATEs, so the preview matches what generation would actually produce.
+    ``skipped`` lists the pattern's newest skips with why each was skipped.
     """
     project = await _get_project(project_key, current_user, db)
     await _require_view_issues(project, current_user, db)
@@ -223,7 +225,12 @@ async def preview_occurrences(
     window_days = _pattern_service.preview_window_days(pattern, days)
     now = utcnow()
     occurrences = await _pattern_service.upcoming_occurrences(db, pattern, now, now + timedelta(days=window_days))
-    return OccurrencePreview(occurrences=occurrences, count=len(occurrences))
+    skipped = await _pattern_service.skipped_occurrences(db, pattern)
+    return OccurrencePreview(
+        occurrences=occurrences,
+        count=len(occurrences),
+        skipped=[SkippedOccurrenceOut.model_validate(skip) for skip in skipped],
+    )
 
 
 # ---------------------------------------------------------------------------

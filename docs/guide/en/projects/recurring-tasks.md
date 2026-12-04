@@ -248,3 +248,10 @@ the [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_
 agent. The pattern itself stays enabled and unchanged. Once the person gets access back, later
 occurrences are generated again, and the occurrences skipped in the meantime are not created after
 the fact. Patterns created by people, and by agents that work for nobody, are generated as before.
+
+The pattern page lists the latest skipped occurrences under **Skipped occurrences**, each with the
+reason: skipped by a person or agent, the person the agent works for is not active, or that person
+may not add issues or may not make issues private. The MCP tool `specivo_list_recurrence_occurrences`
+and the `skipped` list of the REST occurrences endpoint give the same reason as a code
+(`on_behalf_of_inactive`, or `on_behalf_of_not_permitted` with `missing_permission` set to
+`add_issues` or `set_issues_private`).

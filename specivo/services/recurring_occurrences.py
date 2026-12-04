@@ -19,6 +19,9 @@ from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
 
+#: How many skipped occurrences the occurrence listings show, newest first.
+SKIPPED_LIST_LIMIT = 20
+
 
 class RecurringOccurrenceReader:
     """Expand a pattern's occurrences with its exceptions applied; no writes.
@@ -96,6 +99,24 @@ class RecurringOccurrenceReader:
             generated = await self._existing_occurrences(session, pattern.id)
             occurrences = [occ for occ in occurrences if occ not in generated]
         return occurrences
+
+    @staticmethod
+    async def skipped_occurrences(
+        session: AsyncSession, pattern: RecurringPattern, limit: int = SKIPPED_LIST_LIMIT
+    ) -> list[RecurrenceException]:
+        """The newest *limit* skips of *pattern* (by occurrence), with why the generator skipped any itself.
+
+        A skip a person or agent saved has no ``reason``; one the generator
+        recorded carries the refusal code and, for ``on_behalf_of_not_permitted``,
+        the ``missing_permission``.
+        """
+        result = await session.execute(
+            select(RecurrenceException)
+            .where(RecurrenceException.recurring_pattern_id == pattern.id, RecurrenceException.kind == "skip")
+            .order_by(RecurrenceException.occurrence_at.desc())
+            .limit(limit)
+        )
+        return list(result.scalars().all())
 
     # ------------------------------------------------------------------
     # Exception and instance lookups

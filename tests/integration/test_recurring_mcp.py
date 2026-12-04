@@ -252,7 +252,10 @@ class TestRecurrenceOccurrences:
         assert "Skipped occurrence" in out
 
         after = await _list_recurrence_occurrences(db_session, admin, project.key, pid, days=30)
-        assert first_occ not in after
+        upcoming, skipped = after.split("Skipped occurrences")
+        assert first_occ not in upcoming
+        # The skip is listed below the preview, as one a person or agent saved.
+        assert f"  {first_occ}  saved" in skipped
 
     @pytest.mark.parametrize(
         ("days", "window_days"),

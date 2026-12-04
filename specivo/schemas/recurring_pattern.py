@@ -233,14 +233,37 @@ class RecurrenceExceptionOut(BaseModel):
     occurrence_at: datetime
     kind: str
     override_payload: dict | None
+    reason: str | None = None
+    missing_permission: str | None = None
     materialized_issue_id: int | None
 
 
+class SkippedOccurrenceOut(BaseModel):
+    """A skipped occurrence and why it was skipped.
+
+    ``reason`` is None for a skip a person or agent saved. A skip the generator
+    recorded because the person a pattern's agent works for was refused holds
+    the refusal code (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``);
+    with ``on_behalf_of_not_permitted``, ``missing_permission`` names what the
+    person lacks (``add_issues`` or ``set_issues_private``; None when unknown).
+    """
+
+    model_config = {"from_attributes": True}
+
+    occurrence_at: datetime
+    reason: str | None
+    missing_permission: str | None
+
+
 class OccurrencePreview(BaseModel):
-    """A DB-free preview of upcoming occurrences (tz-aware UTC instants)."""
+    """Upcoming occurrences (tz-aware UTC instants) and the pattern's latest skips."""
 
     occurrences: list[datetime]
     count: int
+    skipped: list[SkippedOccurrenceOut] = Field(
+        default_factory=list,
+        description="The newest skipped occurrences of the pattern (at most 20), newest first.",
+    )
 
 
 class SkipOccurrenceRequest(BaseModel):

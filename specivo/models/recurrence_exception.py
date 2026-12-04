@@ -12,8 +12,10 @@ materialised issue:
 
 A skip the generator records itself, because the person a pattern's agent works
 for may no longer add issues in the project, carries that refusal code in
-``reason`` (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``); a skip or
-override a person or agent saves has none.
+``reason`` (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``) and, for
+``on_behalf_of_not_permitted``, the permission the person lacks in
+``missing_permission`` (``add_issues`` or ``set_issues_private``); a skip or
+override a person or agent saves has neither.
 
 Once an (overridden) instance is materialised, ``materialized_issue_id`` records it, so
 the table doubles as the dedupe ledger for overrides.
@@ -42,6 +44,13 @@ REASON_CHECK_SQL = (
 )
 
 
+#: A missing permission goes only with the ``on_behalf_of_not_permitted`` reason.
+MISSING_PERMISSION_CHECK_SQL = (
+    "missing_permission IS NULL OR (reason = 'on_behalf_of_not_permitted'"
+    " AND missing_permission IN ('add_issues', 'set_issues_private'))"
+)
+
+
 class RecurrenceException(Base, TimestampMixin):
     """A skip or override for one scheduled occurrence of a recurring pattern."""
 
@@ -64,6 +73,7 @@ class RecurrenceException(Base, TimestampMixin):
             name="ck_recurrence_exceptions_kind",
         ),
         CheckConstraint(REASON_CHECK_SQL, name="ck_recurrence_exceptions_reason"),
+        CheckConstraint(MISSING_PERMISSION_CHECK_SQL, name="ck_recurrence_exceptions_missing_permission"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -82,6 +92,9 @@ class RecurrenceException(Base, TimestampMixin):
 
     # Why the generator skipped the occurrence itself (a refusal code); None for a saved skip or override.
     reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+    # The permission the person lacked, with ``on_behalf_of_not_permitted``; None otherwise or when unknown.
+    missing_permission: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     materialized_issue_id: Mapped[int | None] = mapped_column(
         ForeignKey("issues.id", ondelete="SET NULL"),

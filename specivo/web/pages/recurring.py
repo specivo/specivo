@@ -32,7 +32,9 @@ from specivo.services.issue_assignees import assignee_choices
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
+from specivo.services.recurring_occurrences import SKIPPED_LIST_LIMIT
 from specivo.services.recurring_pattern_service import RecurringPatternService
+from specivo.services.recurring_skip_reasons import skip_reason_label
 from specivo.services.settings_service import SettingsService
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
 
@@ -280,6 +282,10 @@ async def recurring_detail(
     window_end = now + timedelta(days=_pattern_svc.preview_window_days(pattern))
     all_occurrences = await _pattern_svc.upcoming_occurrences(db, pattern, now, window_end)
     upcoming = all_occurrences[:_PREVIEW_COUNT]
+    skipped = [
+        {"occurrence_at": skip.occurrence_at, "reason": skip_reason_label(skip)}
+        for skip in await _pattern_svc.skipped_occurrences(db, pattern)
+    ]
 
     # Already-generated instances for this pattern (newest occurrence first).
     instance_stmt = (
@@ -314,6 +320,8 @@ async def recurring_detail(
             "pattern_json": _pattern_summary(pattern),
             "upcoming_occurrences": upcoming,
             "upcoming_total": len(all_occurrences),
+            "skipped_occurrences": skipped,
+            "skipped_limit": SKIPPED_LIST_LIMIT,
             "instances": instances,
             "can_manage_recurring": can_manage,
             "members": members,

@@ -15,6 +15,7 @@ from specivo.core.utils import utcnow
 from specivo.mcp.tools._common import _get_project, _log_tool, _recurring_pattern_svc, _require_permission
 from specivo.models.user import User
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
+from specivo.services.recurring_skip_reasons import skip_reason_text
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -302,6 +303,10 @@ async def _list_recurrence_occurrences(
         lines.append(f"  {occ.isoformat()}")  # noqa: PERF401
     if not occurrences:
         lines.append("  (none)")
+    skipped = await _recurring_pattern_svc.skipped_occurrences(session, pattern)
+    if skipped:
+        lines += ["", f"Skipped occurrences (newest {len(skipped)}, reason after the date):"]
+        lines += [f"  {skip.occurrence_at.isoformat()}  {skip_reason_text(skip)}" for skip in skipped]
 
     await _log_tool(
         session,

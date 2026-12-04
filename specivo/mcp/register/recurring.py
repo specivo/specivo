@@ -312,7 +312,7 @@ async def specivo_skip_recurrence_occurrence(
 
 @mcp.tool(
     annotations=TOOL_ANNOTATIONS["specivo_list_recurrence_occurrences"],
-    summary="Preview the upcoming occurrences of a recurring pattern (without generating issues).",
+    summary="Preview the upcoming occurrences of a recurring pattern (without generating issues) and its latest skips.",
     params={
         "days": "Look-ahead in days (default: the pattern's lead time).",
     },
@@ -333,7 +333,12 @@ async def specivo_list_recurrence_occurrences(
     """Preview upcoming occurrences of a recurring pattern without generating issues.
 
     Requires the 'view_issues' permission. Skipped occurrences (EXDATEs) are
-    excluded so the preview matches what generation would produce.
+    excluded so the preview matches what generation would produce; the newest
+    skips (at most 20) follow, each with its reason: ``saved`` for a skip a
+    person or agent saved, else the generator's refusal code for the person
+    the pattern's agent works for (``on_behalf_of_inactive``, or
+    ``on_behalf_of_not_permitted, missing <permission>`` with ``add_issues``
+    or ``set_issues_private``; the bare code when the permission is unknown).
     """
     async with _get_session_and_user() as (session, user):
         return await _list_recurrence_occurrences(session, user, project_key, pattern_id, days)
