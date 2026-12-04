@@ -173,6 +173,8 @@ class RecurringPatternOut(BaseModel):
     enabled: bool
     #: Who generated issues are written as; generation stops while they may not add issues.
     author_id: int
+    #: Who saved the pattern last; an agent working for a person other than the author is checked for its person too.
+    last_written_by_id: int | None
 
     anchor_mode: str
     base_date_strategy: str

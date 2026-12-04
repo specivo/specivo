@@ -26,6 +26,15 @@ Handing a series over
     project (``recurring_generation``). :meth:`RecurringPatternService.take_over`
     lets someone who manages the project's recurring tasks make themselves
     the author, held to their own rights (and an agent's to its person's).
+
+Who a write makes the author, and the last writer
+    Create and take-over make the caller the author; so does a split, for
+    the new series (the old one, cut at the boundary, keeps its author). A
+    plain update keeps the author. Each of these four records the caller as
+    the pattern's ``last_written_by_id``: when that is an agent working for
+    a person other than the author, generation checks that person too
+    (``recurring_generation``), so an agent's edit of someone else's series
+    stops counting once its person loses access.
 """
 
 from __future__ import annotations
@@ -82,13 +91,10 @@ class RecurringPatternService(RecurringGenerator):
         project: Project,
         data: RecurringPatternCreate,
         author: User,
-        *,
-        actor: User | None = None,
     ) -> RecurringPattern:
-        """Create a recurring pattern after validating its rule and metadata.
+        """Create a recurring pattern after validating its rule and metadata, with *author* (the caller) as its author.
 
-        *actor* is who is acting, when that is not *author* (``split_from``
-        keeps the original series' author); privacy is checked against them.
+        *author* is also recorded as its last writer (module docstring).
 
         - ``template_metadata`` is validated against the project/tracker schemas.
         - The recurrence rule is validated for coherence (engine ValueError ->
@@ -104,19 +110,16 @@ class RecurringPatternService(RecurringGenerator):
           generator asks an agent's person again before each run).
         - An agent working for a person needs that person to hold
           ``manage_recurring_tasks`` in the project (see the module docstring).
-        - The author needs ``add_issues`` there too (generation needs it), unless
-          *actor* splits someone else's series (:meth:`_require_author_rights`).
+        - The author needs ``add_issues`` there too (generation needs it), for
+          a split as well (:meth:`_require_author_rights`).
         """
-        await agent_write_guard.recurring_pattern_write(session, actor or author, project.id)
-        if actor is None:
-            await self._require_author_rights(session, project, author)
+        await agent_write_guard.recurring_pattern_write(session, author, project.id)
+        await self._require_author_rights(session, project, author)
         check_markdown_length(data.template_description, "template_description")
         await self._metadata_schema_service.validate_metadata(
             session, project.id, data.template_tracker_id, data.template_metadata
         )
-        is_private = await issue_privacy.resolve(
-            session, project, data.template_tracker_id, data.is_private, actor or author
-        )
+        is_private = await issue_privacy.resolve(session, project, data.template_tracker_id, data.is_private, author)
         dtstart = self._anchor_dtstart(data.dtstart, data.timezone)
         self._validate_rule(
             freq=data.freq,
@@ -137,13 +140,14 @@ class RecurringPatternService(RecurringGenerator):
 
         if data.template_assigned_to_id is not None:
             await check_assignee(
-                session, project, data.template_assigned_to_id, actor or author, field="template_assigned_to_id"
+                session, project, data.template_assigned_to_id, author, field="template_assigned_to_id"
             )
-        rotation = await self._filter_rotation(session, project, data.assignee_rotation, actor or author)
+        rotation = await self._filter_rotation(session, project, data.assignee_rotation, author)
 
         pattern = RecurringPattern(
             project_id=project.id,
             author_id=author.id,
+            last_written_by_id=author.id,
             name=data.name,
             enabled=data.enabled,
             template_tracker_id=data.template_tracker_id,
@@ -237,6 +241,10 @@ class RecurringPatternService(RecurringGenerator):
 
         An agent working for a person needs that person to hold
         ``manage_recurring_tasks`` in the project (module docstring).
+
+        The author stays; *actor* becomes the pattern's last writer, so an
+        agent's edit of someone else's series is checked for its person at
+        generation (module docstring).
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         check_markdown_length(data.template_description, "template_description")
@@ -295,6 +303,7 @@ class RecurringPatternService(RecurringGenerator):
 
         for field, value in updates.items():
             setattr(pattern, field, value)
+        pattern.last_written_by_id = actor.id
         session.add(pattern)
         await session.flush()
         return pattern
@@ -353,7 +362,8 @@ class RecurringPatternService(RecurringGenerator):
         every run. Skips the generator recorded stay skipped; the next due
         occurrence is generated. Optimistic locking as in :meth:`update`.
         Taking over one's own pattern changes nothing (but is refused like any
-        other when the caller lacks those rights). Audited as
+        other when the caller lacks those rights); a real take-over also
+        makes *actor* the last writer. Audited as
         ``recurring_pattern_taken_over`` with the previous author.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
@@ -369,6 +379,7 @@ class RecurringPatternService(RecurringGenerator):
             return pattern
         previous = pattern.author_id
         pattern.author_id = actor.id
+        pattern.last_written_by_id = actor.id
         session.add(pattern)
         await session.flush()
         await SecurityAuditService().log_event(
@@ -492,30 +503,30 @@ class RecurringPatternService(RecurringGenerator):
     ) -> RecurringPattern:
         """Split a series at *occurrence_at* ("this-and-future").
 
-        The new series keeps the original author; its privacy is checked
-        against *actor*, who is making the split.
+        *actor*, who makes the split, is the new series' author (and last
+        writer), held to an author's rights (:meth:`create`); the old series
+        keeps its author and last writer: cutting it short adds nothing that
+        needs a check.
 
-        Terminates the old series just before the boundary by setting
-        ``pattern.until`` to one second before ``occurrence_at``, then creates a
-        brand-new pattern (from *new_data*) anchored at the boundary. The new
+        Creates a brand-new pattern (from *new_data*) anchored at the
+        boundary, then terminates the old series just before it by setting
+        ``pattern.until`` to one second before ``occurrence_at``. The new
         pattern carries the edited template/rule going forward; history on the
-        old series is preserved untouched.
+        old series is preserved untouched. Every check runs in :meth:`create`,
+        before the old series is touched.
         """
-        # Checked before the old series is cut; ``create`` checks again for the new one.
-        await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
+        # The new series starts exactly at the boundary occurrence.
+        new_data = new_data.model_copy(update={"dtstart": occurrence_at})
+        project = await self._resolve_project(session, pattern.project_id)
+        new_pattern = await self.create(session, project, new_data, actor)
+
         # Terminate the old series at the boundary. Use COUNT/UNTIL exclusivity:
         # clear any COUNT so UNTIL is valid, then set UNTIL just before the split.
         pattern.rrule_count = None
         pattern.until = occurrence_at - timedelta(seconds=1)
         session.add(pattern)
         await session.flush()
-
-        # The new series starts exactly at the boundary occurrence.
-        new_data = new_data.model_copy(update={"dtstart": occurrence_at})
-
-        project = await self._resolve_project(session, pattern.project_id)
-        author = await self._resolve_author(session, pattern.author_id)
-        return await self.create(session, project, new_data, author, actor=actor)
+        return new_pattern
 
     # ------------------------------------------------------------------
     # Internal helpers

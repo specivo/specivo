@@ -54,6 +54,11 @@ class RecurringPattern(Base, TimestampMixin, LockVersionMixin):
         ),
         # GIN index on the template metadata bag for key/value queries.
         Index("ix_recurring_patterns_metadata_gin", "template_metadata", postgresql_using="gin"),
+        Index(
+            "ix_recurring_patterns_last_written_by_id",
+            "last_written_by_id",
+            postgresql_where=text("last_written_by_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "freq IN ('daily','weekly','monthly','yearly')",
             name="ck_recurring_patterns_freq",
@@ -98,6 +103,14 @@ class RecurringPattern(Base, TimestampMixin, LockVersionMixin):
     author_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
+    )
+
+    # Who saved the pattern last (create, update, split, take-over). When that is an
+    # agent working for a person and not the author, generation also checks that
+    # person before each run. SET NULL: a deleted writer drops the extra check.
+    last_written_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
