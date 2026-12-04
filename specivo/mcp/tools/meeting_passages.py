@@ -282,14 +282,15 @@ async def _blocked_by_hidden(session: AsyncSession, user: User, target: _Target)
 
 
 async def _blocking_links(session: AsyncSession, user: User, target: _Target) -> str:
-    """The held links starting or ending on the passage whose targets *user* sees, for the delete refusal."""
+    """The links blocking the delete (held, to a live target) whose targets *user* sees, for the delete refusal."""
+    found = await conversations.passage_by_number(
+        session, target.meeting.conversation_id, conversations.KIND_MEETING, target.number
+    )
+    if found is None:
+        return ""
+    blocking = await passage_link_guards.live_held_link_ids(session, found.id)
     links, _total = await passage_link_reads.links_for_reader(session, target.meeting, user)
-    held = [
-        link
-        for link in links
-        if target.number in (link.passage_number, link.end_number)
-        and link.provenance.confirmation not in ("rejected", "unconfirmed")
-    ]
+    held = [link for link in links if link.id in blocking]
     shown = [
         f"{link.target_ref} (p{link.passage_number}" + (f"-p{link.end_number})" if link.end_number else ")")
         for link in held[:BLOCKING_LINKS_SHOWN]

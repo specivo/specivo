@@ -34,8 +34,11 @@ someone confirmed does.
   rejected one, covering both (the union of the spans, no span when either
   had none, the further end when either was a range).
 - **delete** (:meth:`PassageLinkHooks.has_links`): refused while the
-  passage starts or ends a held link; the links it still has (unconfirmed
-  rule links, rejected links) are deleted with it (:meth:`PassageLinkHooks.on_delete`).
+  passage starts or ends a held link to a live target
+  (``passage_link_guards.passage_has_live_links``); the links it still has
+  (unconfirmed rule links, rejected links, held links to a dead target: a
+  wiki page in the trash, an item of a project whose module is off) are
+  deleted with it (:meth:`PassageLinkHooks.on_delete`).
 - **redact** (:meth:`PassageLinkHooks.on_redact`): wiki "5. Review",
   redaction: a span wholly before the hidden range stays, one wholly after
   moves by the change in length, one that overlaps it is widened or cut to
@@ -127,16 +130,10 @@ class PassageLinkHooks:
     """The link side of transcript review; see the module docstring."""
 
     async def has_links(self, session: AsyncSession, passage_id: uuid.UUID) -> bool:
-        return bool(
-            await session.scalar(
-                select(
-                    exists().where(
-                        or_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id == passage_id),
-                        held_clause(),
-                    )
-                )
-            )
-        )
+        # Imported when first needed: passage_link_guards imports this module.
+        from specivo.services.passage_link_guards import passage_has_live_links
+
+        return await passage_has_live_links(session, passage_id)
 
     async def on_split(
         self, session: AsyncSession, passage_id: uuid.UUID, new_passage_id: uuid.UUID, cut: int, second_offset: int

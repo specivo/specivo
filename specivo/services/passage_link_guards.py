@@ -3,7 +3,8 @@
 Held links (``passage_link_hooks.held_clause``: not rejected, not an
 unconfirmed rule link) block a passage delete and a replace import. Two
 rules keep those refusals from saying or doing more than the actor's own
-rights allow:
+rights allow, and a third keeps a link nobody can reach from blocking
+anyone:
 
 - **A delete refused because of links** names only the links whose targets
   the reader may see (``passage_link_reads.links_for_reader``). When a held
@@ -18,12 +19,18 @@ rights allow:
   whose refusal is audited as ``on_behalf_of_refused`` and answered with the
   same code). The refusal names no item. That a 403 instead of a 201 tells
   the importer that some hidden link exists in the transcript is accepted:
-  the alternative is removing it silently. A link to a **dead** target (a
-  wiki page in the trash, an item of a project whose module is off) blocks
-  nothing: nobody can see or remove it, and it would otherwise block the
-  replace for everyone. Registered with the conversations package
-  (``register_forced_clear_check``), so it runs under the import's locks,
-  right before the links would go.
+  the alternative is removing it silently. Registered with the
+  conversations package (``register_forced_clear_check``), so it runs under
+  the import's locks, right before the links would go.
+- **A link to a dead target** (a wiki page in the trash, an item of a
+  project whose module is off; :func:`live_held_targets`) blocks nothing:
+  nobody can remove it (a link to an issue of a project with issue tracking
+  off may still be listed), and it would otherwise block the passage delete
+  and the forced replace for everyone. A passage delete
+  (:func:`passage_has_live_links`, the ``has_links`` hook) and a forced
+  replace go ahead and remove such links with the passages; the delete
+  refusal does not count them among the items the reader may not see. A
+  link to a live target the actor may not see still blocks both.
 
 Out of scope, on purpose: deleting a meeting or a project removes its links
 whatever their targets (it needs ``delete_meetings`` or the project's
@@ -36,9 +43,11 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import Select, and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError
@@ -71,21 +80,55 @@ class Blockers:
 
 
 async def _held_targets(
-    session: AsyncSession, conversation_id: int, passage_id: uuid.UUID | None = None
+    session: AsyncSession, conversation_id: int | None = None, passage_id: uuid.UUID | None = None
 ) -> list[tuple[str, int]]:
-    """The distinct targets of the held links of the conversation (of one passage, either end, when given)."""
-    stmt = select(PassageLink.target_issue_id, PassageLink.target_wiki_page_id).where(
-        PassageLink.conversation_id == conversation_id, held_clause()
-    )
+    """The distinct targets of the held links of the conversation and/or of one passage (either end), as given."""
+    stmt = select(PassageLink.target_issue_id, PassageLink.target_wiki_page_id).where(held_clause())
+    if conversation_id is not None:
+        stmt = stmt.where(PassageLink.conversation_id == conversation_id)
     if passage_id is not None:
         stmt = stmt.where(or_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id == passage_id))
     rows = (await session.execute(stmt.distinct())).all()
     return sorted({target_of(row) for row in rows})
 
 
+async def live_held_targets(
+    session: AsyncSession, conversation_id: int | None = None, passage_id: uuid.UUID | None = None
+) -> dict[tuple[str, int], int]:
+    """The live targets of the held links (as :func:`_held_targets` selects them) and their projects; see the module."""
+    held = await _held_targets(session, conversation_id, passage_id)
+    return await _live_projects(session, held) if held else {}
+
+
+def _live_held_of_passage(passage_id: uuid.UUID) -> ColumnElement[bool]:
+    """Held links starting or ending on the passage whose target is live (:func:`_live_issues`, :func:`_live_pages`)."""
+    return and_(
+        or_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id == passage_id),
+        held_clause(),
+        or_(
+            PassageLink.target_issue_id.in_(_live_issues(Issue.id)),
+            PassageLink.target_wiki_page_id.in_(_live_pages(WikiPage.id)),
+        ),
+    )
+
+
+async def passage_has_live_links(session: AsyncSession, passage_id: uuid.UUID) -> bool:
+    """Whether the passage starts or ends a held link to a live target: a delete is then refused.
+
+    One statement whatever the passage's links point at, so the check's shape
+    tells nothing of hidden or dead targets.
+    """
+    return bool(await session.scalar(select(exists().where(_live_held_of_passage(passage_id)))))
+
+
+async def live_held_link_ids(session: AsyncSession, passage_id: uuid.UUID) -> set[int]:
+    """The ids of the held links starting or ending on the passage whose target is live (those block its delete)."""
+    return set(await session.scalars(select(PassageLink.id).where(_live_held_of_passage(passage_id))))
+
+
 async def blockers_for(session: AsyncSession, reader: User, conversation_id: int, passage_id: uuid.UUID) -> Blockers:
-    """Whether the held links of the passage (either end) point at items *reader* may see, and at ones they may not."""
-    items = await _held_targets(session, conversation_id, passage_id)
+    """Whether the passage's held links (either end) point at live items *reader* may see, and ones they may not."""
+    items = list(await live_held_targets(session, conversation_id, passage_id))
     seen = await visible_items(session, reader, items) if items else set()
     return Blockers(visible=bool(seen), hidden=len(seen) < len(items))
 
@@ -129,30 +172,36 @@ def _not_removable() -> AppError:
     )
 
 
+def _live_issues(*columns: Any) -> Select[Any]:
+    """*columns* of the live issues: their project has issue tracking on."""
+    return select(*columns).join(
+        EnabledModule, and_(EnabledModule.project_id == Issue.project_id, EnabledModule.name == _MODULE[ISSUE])
+    )
+
+
+def _live_pages(*columns: Any) -> Select[Any]:
+    """*columns* of the live wiki pages: not in the trash, their project has the wiki on."""
+    return (
+        select(*columns)
+        .join(Wiki, Wiki.id == WikiPage.wiki_id)
+        .join(
+            EnabledModule,
+            and_(EnabledModule.project_id == Wiki.project_id, EnabledModule.name == _MODULE[WIKI_PAGE]),
+        )
+        .where(WikiPage.deleted_at.is_(None))
+    )
+
+
 async def _live_projects(session: AsyncSession, items: list[tuple[str, int]]) -> dict[tuple[str, int], int]:
     """The project of each live item among *items* (it exists, not in the trash, its module on); two statements."""
     out: dict[tuple[str, int], int] = {}
     issue_ids = [target_id for kind, target_id in items if kind == ISSUE]
     if issue_ids:
-        rows = await session.execute(
-            select(Issue.id, Issue.project_id)
-            .join(
-                EnabledModule, and_(EnabledModule.project_id == Issue.project_id, EnabledModule.name == _MODULE[ISSUE])
-            )
-            .where(Issue.id.in_(issue_ids))
-        )
+        rows = await session.execute(_live_issues(Issue.id, Issue.project_id).where(Issue.id.in_(issue_ids)))
         out.update({(ISSUE, int(iid)): int(pid) for iid, pid in rows.all()})
     page_ids = [target_id for kind, target_id in items if kind == WIKI_PAGE]
     if page_ids:
-        rows = await session.execute(
-            select(WikiPage.id, Wiki.project_id)
-            .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .join(
-                EnabledModule,
-                and_(EnabledModule.project_id == Wiki.project_id, EnabledModule.name == _MODULE[WIKI_PAGE]),
-            )
-            .where(WikiPage.id.in_(page_ids), WikiPage.deleted_at.is_(None))
-        )
+        rows = await session.execute(_live_pages(WikiPage.id, Wiki.project_id).where(WikiPage.id.in_(page_ids)))
         out.update({(WIKI_PAGE, int(pid_)): int(project) for pid_, project in rows.all()})
     return out
 
@@ -163,7 +212,7 @@ async def refuse_forced_clear(session: AsyncSession, conversation_id: int, actor
     The targets' projects are read in two statements, and the permission and
     an agent's person are checked once per project and permission.
     """
-    projects = await _live_projects(session, await _held_targets(session, conversation_id))
+    projects = await live_held_targets(session, conversation_id)
     if not projects:
         return
     if len(await visible_items(session, actor, list(projects))) < len(projects):

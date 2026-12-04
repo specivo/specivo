@@ -15,8 +15,8 @@ Passage links (:class:`PassageLinkHooks`)
       (:meth:`PassageLinkHooks.on_merge`), before the second passage is
       deleted;
     - **delete**: refused with 409 ``passage_has_links`` while the passage
-      carries a held link (:meth:`PassageLinkHooks.has_links`); the links it
-      still has (unconfirmed rule links) go with it
+      carries a link that blocks it, as the hook decides
+      (:meth:`PassageLinkHooks.has_links`); the links it still has go with it
       (:meth:`PassageLinkHooks.on_delete`). Links have no foreign key to
       passages, which live in another schema, so nothing cascades.
     - **replace import**: every passage of the conversation goes, and its
