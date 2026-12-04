@@ -472,6 +472,36 @@ async def test_a_live_hidden_target_still_refuses_a_plain_replace_next_to_a_dead
     assert await _state(db_session, conversation_id) == (["Replaced."], 0)
 
 
+async def _restored(db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int) -> None:
+    """A link to a page in the trash, then the page is restored: live again."""
+    from specivo.services.wiki_service import WikiService
+
+    link_id = await _trashed_page(db, w, client, number, passage)
+    page_id = await db.scalar(select(PassageLink.target_wiki_page_id).where(PassageLink.id == link_id))
+    await WikiService().restore_page(db, int(page_id or 0), project_id=w.project.id)
+    await db.commit()
+
+
+async def _dead_and_visible(db: AsyncSession, w: World, client: AsyncClient, number: int, passage: int) -> None:
+    """A link to a page in the trash next to a live link the importer may see."""
+    await _trashed_page(db, w, client, number, passage)
+    assert (await link(client, w, "manager", number, passage + 1, _key(w, "Open"))).status_code == 201
+
+
+@pytest.mark.parametrize("held", [_restored, _dead_and_visible], ids=["page-restored", "next-to-a-visible-link"])
+async def test_a_live_target_refuses_a_plain_replace(
+    client: AsyncClient, world: World, db_session: AsyncSession, held: Callable[..., Awaitable[None]]
+) -> None:
+    number = await _meeting(client, world)
+    conversation_id = await _conversation_id(db_session, world, number)
+    await held(db_session, world, client, number, 1)
+    before = await _state(db_session, conversation_id)
+
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."))
+    assert resp.status_code == 409 and code(resp) == "transcript_has_links", resp.text
+    assert await _state(db_session, conversation_id) == before
+
+
 async def test_the_replace_check_runs_one_statement_whatever_the_links_point_at(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:

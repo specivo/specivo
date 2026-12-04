@@ -1,7 +1,8 @@
 """What a transcript change that would take held passage links away may tell, and when it is refused.
 
 Held links (``passage_link_hooks.held_clause``: not rejected, not an
-unconfirmed rule link) block a passage delete and a replace import. Two
+unconfirmed rule link) to live targets block a passage delete and a replace
+import. Two
 rules keep those refusals from saying or doing more than the actor's own
 rights allow, and a third keeps a link nobody can reach from blocking
 anyone:
