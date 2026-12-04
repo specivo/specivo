@@ -20,9 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
-from specivo.models.member import Member
+from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
 from specivo.models.recurrence_exception import RecurrenceException
+from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -83,9 +84,16 @@ async def priority(db_session: AsyncSession) -> IssuePriority:
 
 
 @pytest_asyncio.fixture
-async def author(db_session: AsyncSession) -> User:
+async def author(db_session: AsyncSession, project: Project) -> User:
+    """The patterns' author: generation needs them to add issues in the project."""
     user = UserFactory.build(login="rec_author", status="active")
     db_session.add(user)
+    await db_session.flush()
+    role = Role(name="rec_author role", permissions=["view_issues", "add_issues"], builtin=0)
+    member = Member(project_id=project.id, user_id=user.id)
+    db_session.add_all([role, member])
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=member.id, role_id=role.id))
     await db_session.commit()
     await db_session.refresh(user)
     return user

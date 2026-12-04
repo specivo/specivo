@@ -396,6 +396,16 @@ class AuditEvent(StrEnum):
     # ``on_behalf_of_inactive``; ``on_behalf_of``: that person's id;
     # ``api_key_id``). The permission is in ``permission``; the items are never named.
     ON_BEHALF_OF_REFUSED = "on_behalf_of_refused"
+    # A run of the recurring generator created nothing for a pattern because its author is not
+    # active or lacks a permission in the project; written once per run that skipped occurrences.
+    # ``user_id`` is the author, ``resource_id`` the pattern, ``permission`` the one lacking for
+    # ``author_not_permitted`` (``add_issues`` or ``set_issues_private``); ``details``: ``reason``
+    # (``author_inactive``, ``author_not_permitted``) and ``skipped`` (how many occurrences this run
+    # recorded as skipped).
+    RECURRING_AUTHOR_REFUSED = "recurring_author_refused"
+    # Someone made themselves a recurring pattern's author (REST or MCP take-over): ``user_id`` the new
+    # author, ``resource_id`` the pattern; ``details``: ``previous_author_id``.
+    RECURRING_PATTERN_TAKEN_OVER = "recurring_pattern_taken_over"
     # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
     # bearer token, refused ones included: ``method``, the route template (never the raw
     # path or query), ``status``, the key's id and name. Written by
@@ -543,6 +553,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
         [
             AuditEvent.ACCESS_GRANTED,
             AuditEvent.ACCESS_DENIED,
+            AuditEvent.RECURRING_AUTHOR_REFUSED,
             AuditEvent.RESOURCE_ACCESS,
             AuditEvent.SEARCH_QUERY,
             AuditEvent.MEMBER_CHANGE,
@@ -643,6 +654,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.TAG_REMOVED,
             AuditEvent.DEVELOPMENT_LINK_DETACHED,
             AuditEvent.DEVELOPMENT_LINK_MOVED,
+            AuditEvent.RECURRING_PATTERN_TAKEN_OVER,
         ],
         AuditCategory.ISSUES_AND_WIKI,
     ),

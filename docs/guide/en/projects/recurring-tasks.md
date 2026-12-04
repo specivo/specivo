@@ -215,6 +215,42 @@ ask a project manager or use an AI agent to perform a **this-and-future split** 
 terminates the old series just before the chosen occurrence and starts a fresh pattern from that
 point forward.
 
+## When the author leaves
+
+Every issue a pattern generates is created as the pattern's **author**: the person or agent who
+created it (a split keeps the original author). Saving a pattern needs its author to have **Add
+issues** in the project, and before each generation run Specivo checks that the author is still
+active and still has it. For a pattern whose privacy differs from its tracker's default (read at each
+run), the author also needs **Make issues private**. A Specivo administrator passes without being a
+member of the project, as everywhere else; an administrator agent that works for a person counts as
+one only while that person is an active administrator.
+
+If the author was deactivated or locked, or no longer has a role with those permissions in the
+project (they were removed from it, or their roles changed), no issue is created. A person removed
+from a public project whose non-member role grants **Add issues** still has it. Each occurrence
+whose date has passed is skipped and listed under **Skipped occurrences** with the reason "The
+pattern's author is not active", "The pattern's author may not add issues" or "The pattern's author
+may not make issues private" (codes `author_inactive` and `author_not_permitted`), and the
+[audit log](../install/audit-log.md#recurring-patterns) records `recurring_author_refused` once per
+run that skipped something. The pattern stays enabled and unchanged, so generation resumes as soon as
+the author is active and has the permission again; the occurrences skipped in the meantime are not
+created after the fact. This applies to people, to agents that work for a person, and to agents that
+work for nobody alike.
+
+To hand a series over, someone who has **Manage recurring tasks** and **Add issues** in the project
+takes it over: they become the author, and the next due occurrence is created as them. Use the MCP
+tool `specivo_take_over_recurring_pattern` or the REST endpoint
+`POST /api/v1/projects/{key}/recurring-patterns/{id}/take-over/` with the pattern's current
+`lock_version`. A pattern whose privacy differs from its tracker's default also needs **Make issues
+private**. An agent that works for a person can take a series over only if that person has the same
+permissions. Taking a series over works whether or not its author is still active, so it can also
+hand over a series of someone who stays; the change and the previous author are recorded in the
+[audit log](../install/audit-log.md#recurring-patterns) as `recurring_pattern_taken_over`. The
+default assignee and the rotation are then judged for the new author at every run: someone they may
+not assign issues to is left out. A this-and-future split keeps the original author, so split a
+refused author's series only after taking it over. There is no take-over on the web page yet; there,
+delete the pattern and create it again under your name.
+
 ## Skipping a single occurrence
 
 From the pattern detail page, the **Upcoming occurrences** list shows each scheduled date with a
@@ -256,13 +292,15 @@ occurrence whose date has passed is skipped (it no longer shows under **Upcoming
 the [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused` for the
 agent. The pattern itself stays enabled and unchanged. Once the person gets access back, later
 occurrences are generated again, and the occurrences skipped in the meantime are not created after
-the fact. Patterns created by people, and by agents that work for nobody, are generated as before.
+the fact. The author's own check ([When the author leaves](#when-the-author-leaves)) runs as well.
 
 The pattern page lists the latest skipped occurrences under **Skipped occurrences**, each with the
-reason: skipped by a person or agent, the person the agent works for is not active, or that person
-may not add issues or may not make issues private. The MCP tool `specivo_list_recurrence_occurrences`
-and the `skipped` list of the REST occurrences endpoint give the same reason as a code
-(`on_behalf_of_inactive`, or `on_behalf_of_not_permitted` with `missing_permission` set to
-`add_issues` or `set_issues_private`). Only people and agents who may manage the project's recurring
+reason: skipped by a person or agent, the pattern's author is not active or lacks a permission (see
+[When the author leaves](#when-the-author-leaves)), the person the agent works for is not active, or
+that person may not add issues or may not make issues private. The MCP tool
+`specivo_list_recurrence_occurrences` and the `skipped` list of the REST occurrences endpoint give the
+same reason as a code (`author_inactive`, `author_not_permitted` with `missing_permission` set to
+`add_issues` or `set_issues_private`, `on_behalf_of_inactive`, or `on_behalf_of_not_permitted` with `missing_permission` set
+to `add_issues` or `set_issues_private`). Only people and agents who may manage the project's recurring
 tasks see why the generator skipped an occurrence; others see that the generator skipped it (code
 `generator`).

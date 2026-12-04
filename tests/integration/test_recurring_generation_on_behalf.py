@@ -5,8 +5,8 @@ it checks that person: while they may not add issues in the project (lost
 access, or not active), no issue is created and each due occurrence is
 recorded as skipped with the refusal code as its reason, audited once; later
 occurrences in the window wait. The pattern is left as it is, so the series
-resumes when access returns. Patterns of people and of autonomous agents
-generate as before.
+resumes when access returns. The author's own check is in
+``test_recurring_author_check``.
 """
 
 from __future__ import annotations
@@ -137,15 +137,18 @@ async def test_an_agent_for_a_member_and_an_autonomous_agent_generate_as_before(
     assert {i.on_behalf_of_id for i in issues} == {w.user("alex").id if author == "for_alex" else None}
 
 
-async def test_a_persons_pattern_is_unchanged(db_session: AsyncSession, world: World) -> None:
-    """A person's own pattern is generated as before, even after they left the project (not this change's rule)."""
+async def test_a_persons_pattern_is_not_checked_for_another_person(db_session: AsyncSession, world: World) -> None:
+    """A person's own pattern has no person to check: it is generated with no ``on_behalf_of``.
+
+    The author's own check (a person who left the project) is in ``test_recurring_author_check``.
+    """
     w = world
     pattern = await new_pattern(db_session, w, "alex", "Person check")
-    await leave(db_session, w.user("alex"), w.home)
 
     assert await _materialize(db_session, pattern.id) == len(DUE) + 1
     assert await exceptions_of(db_session, pattern.id) == []
     assert {i.on_behalf_of_id for i in await issues_of(db_session, pattern.id)} == {None}
+    assert await refusals(db_session, w.user("alex")) == []
 
 
 async def test_flexible_pattern_skips_its_due_occurrences_at_once_and_resumes(

@@ -124,6 +124,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_create_recurring_pattern",
         "specivo_update_recurring_pattern",
         "specivo_delete_recurring_pattern",
+        "specivo_take_over_recurring_pattern",
         "specivo_skip_recurrence_occurrence",
         "specivo_list_recurrence_occurrences",
     ),

@@ -6,8 +6,8 @@ These endpoints mirror the Versions router: project-scoped paths, the shared
 ``_require_manage_recurring_tasks`` permission gate for mutating operations.
 
 Read operations (list, detail, occurrences preview) require ``view_issues``;
-mutating operations (create, update, delete, skip, override, split) require
-``manage_recurring_tasks``.
+mutating operations (create, update, delete, skip, override, split, take over)
+require ``manage_recurring_tasks``.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from specivo.schemas.recurring_pattern import (
     SkipOccurrenceRequest,
     SkippedOccurrenceOut,
     SplitFromRequest,
+    TakeOverRequest,
 )
 from specivo.services.api_key_scope import admin_reaches
 from specivo.services.permission_service import Permission, check_permission
@@ -301,3 +302,30 @@ async def split_recurring_pattern(
     # Reload so server-defaulted timestamps are populated before serialising.
     await db.refresh(new_pattern)
     return _pattern_out(new_pattern, project.key)
+
+
+@router.post(
+    "/projects/{project_key}/recurring-patterns/{pattern_id}/take-over/",
+    response_model=RecurringPatternOut,
+)
+async def take_over_recurring_pattern(
+    project_key: str,
+    pattern_id: int,
+    body: TakeOverRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> RecurringPatternOut:
+    """Make the caller the pattern's author, so its later issues are written as them.
+
+    For a series whose author left or lost access. Needs
+    ``manage_recurring_tasks``, plus ``add_issues`` (and ``set_issues_private``
+    for a pattern whose privacy differs from its tracker's default) for the
+    caller, and for the person an agent works for. 409 on a stale
+    ``lock_version``.
+    """
+    project = await _get_project(project_key, current_user, db)
+    await _require_manage_recurring_tasks(project, current_user, db)
+    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _pattern_service.take_over(db, pattern, current_user, lock_version=body.lock_version)
+    await db.refresh(pattern)
+    return _pattern_out(pattern, project.key)

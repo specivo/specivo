@@ -171,6 +171,8 @@ class RecurringPatternOut(BaseModel):
     project_key: str
     name: str
     enabled: bool
+    #: Who generated issues are written as; generation stops while they may not add issues.
+    author_id: int
 
     anchor_mode: str
     base_date_strategy: str
@@ -242,10 +244,12 @@ class SkippedOccurrenceOut(BaseModel):
     """A skipped occurrence and why it was skipped.
 
     ``reason`` is None for a skip a person or agent saved. A skip the generator
-    recorded because the person a pattern's agent works for was refused holds
-    the refusal code (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``);
-    with ``on_behalf_of_not_permitted``, ``missing_permission`` names what the
-    person lacks (``add_issues`` or ``set_issues_private``; None when unknown).
+    recorded holds the refusal code: the pattern's author is not active
+    (``author_inactive``) or lacks a permission (``author_not_permitted``), or
+    the person a pattern's agent works for was refused
+    (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``). With a
+    ``*_not_permitted`` code, ``missing_permission`` names what was lacking
+    (``add_issues`` or ``set_issues_private``; None when unknown).
     A caller who may not manage recurring tasks sees ``generator`` and None instead.
     """
 
@@ -278,6 +282,12 @@ class OverrideOccurrenceRequest(BaseModel):
 
     occurrence_at: datetime
     payload: dict = Field(default_factory=dict)
+
+
+class TakeOverRequest(BaseModel):
+    """Body for the take-over endpoint: the pattern's ``lock_version`` the caller last read."""
+
+    lock_version: int
 
 
 class SplitFromRequest(BaseModel):
