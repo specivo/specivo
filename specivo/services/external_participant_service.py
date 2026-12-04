@@ -267,7 +267,7 @@ class ExternalParticipantService:
     async def _known_by_name(
         self, session: AsyncSession, project_id: int, name: str, known: Collection[int]
     ) -> ExternalParticipant | None:
-        """The oldest of *known* in the project called *name* (any case), share-locked like :meth:`by_ids`."""
+        """The oldest of *known* in the project called *name* (any case), row-locked as in :meth:`by_ids`."""
         if not known:
             return None
         return await session.scalar(

@@ -35,7 +35,6 @@ from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.meeting import ParticipantIn
 from specivo.schemas.meeting_series import MeetingSeriesUpdate, SeriesParticipantIn
-from specivo.services import meeting_participants
 from specivo.services.meeting_series_service import MeetingSeriesService
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import USERS_VISIBILITY_MEMBERS, clear_role_cache
@@ -293,7 +292,7 @@ async def test_mcp_update_keeps_an_inactive_user_it_names_and_removes_one_it_lea
         world, who, specivo_update_meeting, ref=ref, participants=logins, guests=[GUEST]
     )
 
-    assert text.startswith(("Updated", "No change")), text
+    assert text.startswith("Updated"), text
     # MCP names no role: everyone named is an attendee; the same guest row stays.
     assert await _stored(db_session, world, number) == {
         world.user("locked").id: "attendee",
@@ -308,6 +307,37 @@ async def test_mcp_update_keeps_an_inactive_user_it_names_and_removes_one_it_lea
         world.user("participant").id: "attendee",
         world.user("meeting_only").id: "attendee",
     }
+
+
+@pytest.mark.usefixtures("tool_engine", "use_test_session")
+@pytest.mark.parametrize("who", ["author", "agent_for_author"])
+async def test_mcp_guest_name_keeps_the_meetings_guest_over_an_older_namesake(
+    client: AsyncClient, world: World, db_session: AsyncSession, who: str
+) -> None:
+    """Two visible guests share a name; the meeting has the newer one. Sending its name back keeps that row."""
+    older, newer = (ExternalParticipant(project_id=world.project.id, name=GUEST) for _ in range(2))
+    db_session.add(older)
+    await db_session.flush()
+    db_session.add(newer)
+    await db_session.commit()
+    created = await create_meeting(
+        client, world, "author", participants=[{"external_participant_id": newer.id, "role": "organizer"}]
+    )
+    number = int(created["number"])
+
+    text = await mcp_meeting_world.call(
+        world, who, specivo_update_meeting, ref=f"meeting:MKI/{number}", guests=[GUEST.lower()]
+    )
+
+    assert text.startswith("Updated"), text
+    meeting = await _row(db_session, world, number)
+    rows = await db_session.execute(
+        select(MeetingParticipant.external_participant_id, MeetingParticipant.role).where(
+            MeetingParticipant.meeting_id == meeting.id
+        )
+    )
+    assert rows.all() == [(newer.id, "attendee")]
+    assert await _guest_count(db_session, world) == 2
 
 
 @pytest.mark.usefixtures("tool_engine", "use_test_session")
@@ -365,28 +395,53 @@ async def _restricted_with_guest(client: AsyncClient, w: World, db: AsyncSession
     return meeting, guest_id
 
 
+async def _refusal(db: AsyncSession, meeting: Meeting, entry: ParticipantIn, actor: User) -> tuple[str, str | None]:
+    with pytest.raises(ValidationError) as refused:
+        await MeetingService().replace_participants(db, meeting, [entry], actor)
+    return refused.value.message, refused.value.field
+
+
 async def test_a_hidden_guest_is_kept_by_naming_it(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
     meeting, guest_id = await _restricted_with_guest(client, world, db_session)
     actor = world.user("meeting_only")
     entries = [ParticipantIn(user_id=world.user("participant").id), ParticipantIn(external_participant_id=guest_id)]
-    current = await meeting_participants.keys_of_meeting(db_session, meeting.id)
-
-    # Not a participant: refused like before (P cannot see the guest).
-    with pytest.raises(ValidationError) as unknown:
-        await meeting_participants.resolve(db_session, world.project.id, entries, actor)
-    assert unknown.value.message == "Unknown external participant in the participants"
 
     await MeetingService().replace_participants(db_session, meeting, entries, actor)
+
     assert await _stored(db_session, world, meeting.number) == {
         world.user("participant").id: "attendee",
         GUEST: "attendee",
     }
 
-    # By name too (the MCP way): the participant guest is found, no namesake is created.
-    by_name = [ParticipantIn(external_name=GUEST.upper(), role="organizer")]
-    wanted = await meeting_participants.resolve(db_session, world.project.id, by_name, actor, current)
-    assert [w.key for w in wanted] == [("external", guest_id)]
+
+async def test_a_hidden_guest_is_kept_by_its_name(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
+    """The MCP way: the name finds the participant guest, no namesake is created."""
+    meeting, _guest_id = await _restricted_with_guest(client, world, db_session)
+
+    await MeetingService().replace_participants(
+        db_session, meeting, [ParticipantIn(external_name=GUEST.upper(), role="organizer")], world.user("meeting_only")
+    )
+
+    assert await _stored(db_session, world, meeting.number) == {GUEST: "organizer"}
     assert await _guest_count(db_session, world) == 1
+
+
+async def test_a_hidden_guest_of_another_meeting_is_refused_like_an_unknown_id(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    _meeting_with_guest, guest_id = await _restricted_with_guest(client, world, db_session)
+    other = await create_meeting(
+        client, world, "author", visibility="participants", participants=[{"user_id": world.user("participant").id}]
+    )
+    meeting = await _row(db_session, world, int(other["number"]))
+    actor = world.user("meeting_only")
+    before = await _stored(db_session, world, meeting.number)
+
+    hidden = await _refusal(db_session, meeting, ParticipantIn(external_participant_id=guest_id), actor)
+    nobody = await _refusal(db_session, meeting, ParticipantIn(external_participant_id=NO_SUCH_ID), actor)
+
+    assert hidden == nobody == ("Unknown external participant in the participants", "participants")
+    assert await _stored(db_session, world, meeting.number) == before
 
 
 async def test_a_hidden_guest_left_out_is_removed(client: AsyncClient, world: World, db_session: AsyncSession) -> None:

@@ -378,6 +378,7 @@ async def _update_meeting(
         raise ConflictError("The meeting was changed by someone else; read it again (specivo_show_meeting) and retry")
     wanted = None
     if people is not None:
+        # Only widens the login lookup; the ids are checked again under the meeting's row lock.
         known = await meeting_participants.user_ids_of(session, meeting.id)
         entries = await _participant_entries(session, user, people, known)
         wanted = validated(ParticipantsReplace, {"participants": entries}).participants
