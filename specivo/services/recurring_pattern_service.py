@@ -558,6 +558,7 @@ class RecurringPatternService(RecurringGenerator):
             exc.override_payload = payload
             # A person's own skip or override replaces one the generator recorded.
             exc.reason = None
+            exc.missing_permission = None
             session.add(exc)
         await session.flush()
         return exc

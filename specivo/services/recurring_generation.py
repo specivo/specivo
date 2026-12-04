@@ -56,7 +56,8 @@ An agent's pattern acts for the agent's person
     judged for the person too (``assignable_or_none`` under the principal).
     If not, no issue is created: each
     occurrence whose time has come is recorded as skipped with the refusal
-    code as its ``reason`` (so a later return of access does not create the
+    code as its ``reason`` and the permission the person lacks as its
+    ``missing_permission`` (so a later return of access does not create the
     missed ones in a burst), later ones in the window are left for a later
     run, and the refusal is audited once per run that skipped something
     (``on_behalf_of_refused``, throttled). The pattern stays as it is, so the
@@ -315,13 +316,18 @@ class RecurringGenerator(RecurringOccurrenceReader):
         return []
 
     async def _record_refused_skip(self, session: AsyncSession, run: _Run, occurrence: datetime) -> None:
-        """Record *occurrence* as skipped with the refusal code as its reason; an override there becomes the skip."""
+        """Record *occurrence* as skipped with the refusal code as its reason; an override there becomes the skip.
+
+        A ``on_behalf_of_not_permitted`` skip also names the permission the person lacks.
+        """
         exc = run.overrides.get(occurrence)
         if exc is None:
             exc = RecurrenceException(recurring_pattern_id=run.pattern.id, occurrence_at=occurrence)
         exc.kind = "skip"
         exc.override_payload = None
         exc.reason = run.refusal
+        not_permitted = run.refusal == acting_principal.CODE_NOT_PERMITTED
+        exc.missing_permission = run.refused_permission.value if not_permitted else None
         session.add(exc)
         await session.flush()
         run.skipped.append(occurrence)

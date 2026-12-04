@@ -70,7 +70,9 @@ async def test_an_agent_whose_person_lost_access_creates_nothing_and_records_the
 
     assert await issues_of(db_session, pattern.id) == []
     skips = await exceptions_of(db_session, pattern.id)
-    assert [(e.occurrence_at, e.kind, e.reason) for e in skips] == [(d, "skip", REFUSED) for d in DUE]
+    assert [(e.occurrence_at, e.kind, e.reason, e.missing_permission) for e in skips] == [
+        (d, "skip", REFUSED, "add_issues") for d in DUE
+    ]
     stored = await stored_pattern(db_session, pattern.id)
     assert stored is not None and stored.enabled and stored.last_run_at == NOW
     rows = await refusals(db_session, w.user("for_alex"))
@@ -93,7 +95,7 @@ async def test_an_agent_whose_person_is_not_active_creates_nothing(db_session: A
     assert await _materialize(db_session, pattern.id) == 0
 
     assert await issues_of(db_session, pattern.id) == []
-    assert {e.reason for e in await exceptions_of(db_session, pattern.id)} == {INACTIVE}
+    assert {(e.reason, e.missing_permission) for e in await exceptions_of(db_session, pattern.id)} == {(INACTIVE, None)}
 
 
 async def test_generation_resumes_when_access_returns(db_session: AsyncSession, world: World) -> None:
@@ -184,7 +186,12 @@ async def test_a_refused_override_becomes_a_skip_and_a_new_override_clears_the_r
     await service.override_occurrence(db_session, stored, DUE[0], {"subject": "Again"}, w.user("alex"))
     await db_session.commit()
     first = (await exceptions_of(db_session, pattern.id))[0]
-    assert (first.kind, first.reason, first.override_payload) == ("override", None, {"subject": "Again"})
+    assert (first.kind, first.reason, first.missing_permission, first.override_payload) == (
+        "override",
+        None,
+        None,
+        {"subject": "Again"},
+    )
 
 
 async def test_the_celery_poller_isolates_a_refused_pattern(db_session: AsyncSession, world: World) -> None:

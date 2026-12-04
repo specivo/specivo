@@ -331,7 +331,7 @@ async def test_generation_skips_a_private_series_whose_person_may_not_set_privac
 
     assert await issues_of(db_session, pattern.id) == []
     skips = await exceptions_of(db_session, pattern.id)
-    assert [(e.kind, e.reason) for e in skips] == [("skip", REFUSED)] * 3
+    assert [(e.kind, e.reason, e.missing_permission) for e in skips] == [("skip", REFUSED, "set_issues_private")] * 3
     assert (await stored_pattern(db_session, pattern.id)).enabled
     await assert_privacy_refusal_audited(db_session, w, "for_dana")
 

@@ -181,6 +181,25 @@
         {% endif %}
       </div>
 
+      {% if skipped_occurrences %}
+      <div class="vd-section-header sp-mt-lg">
+        <h2 class="vd-section-title">{% trans %}Skipped occurrences{% endtrans %}</h2>
+      </div>
+      <div class="card sp-card-pad">
+        <ul class="sp-occurrence-list">
+          {% for skip in skipped_occurrences %}
+          <li class="sp-occurrence-row">
+            <span class="mono">{{ skip.occurrence_at | localdt(pattern.timezone) }}</span>
+            <span class="sp-occurrence-reason">{{ skip.reason }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% if skipped_occurrences | length >= skipped_limit %}
+        <p class="sp-text-muted-xs">{% trans %}Showing the latest skipped occurrences.{% endtrans %}</p>
+        {% endif %}
+      </div>
+      {% endif %}
+
       {# Live preview driven by the occurrences REST endpoint #}
       <div class="vd-section-header sp-mt-lg">
         <h2 class="vd-section-title">{% trans %}Live preview{% endtrans %}</h2>
