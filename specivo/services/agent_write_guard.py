@@ -14,7 +14,12 @@ exclusion, an inclusion or a deletion, ``AiUsageService.update``,
 links, ``repository_activity.detach_item``; wiki page tags, :func:`wiki_page_tags`)
 call these helpers, so every entry point
 gets the check: REST, MCP, bulk edit, the web pages and the tools built on
-the services (a passage's ``create_issue``, the scheduling cascade). Recurring
+the services (a passage's ``create_issue``, the scheduling cascade). An
+issue's privacy flag set other than its tracker's default, on a new issue or
+a recurring pattern, or changed on an issue, takes the person's
+``set_issues_private`` (:func:`issue_privacy`). An assignee is judged for the
+person by the assignee rule itself (``issue_assignees``, through
+``nameable_users.viewers``), on every path. Recurring
 generation runs a pattern by an agent under the agent's principal
 (``acting_principal.as_account``), so ``issue_create`` checks its person there too,
 and so do the commit commands of a commit by an agent's address
@@ -158,6 +163,19 @@ async def issue_update(session: AsyncSession, user: User, issue: Issue, new_pare
     await require_in_project(
         session, user, Permission.EDIT_ISSUES, issue.project_id, issue_ids=[issue.id, new_parent_id or None]
     )
+
+
+async def issue_privacy(session: AsyncSession, actor: User, project_id: int) -> None:
+    """An issue's privacy flag set by *actor* in *project_id*: the person needs ``set_issues_private``.
+
+    Called where the actor's own ``set_issues_private`` is checked: a new
+    issue or a saved recurring pattern whose privacy differs from its
+    tracker's default (``issue_privacy.resolve``), and a change of
+    an issue's flag (``issue_privacy.check_change``). The recurring generator asks
+    the same of a pattern's person before each run (``recurring_generation``),
+    so a person who lost the permission stops the series' private issues.
+    """
+    await require_in_project(session, actor, Permission.SET_ISSUES_PRIVATE, project_id)
 
 
 async def issue_workflow(

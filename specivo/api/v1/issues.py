@@ -624,10 +624,7 @@ async def update_issue(
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
     if not await check_permission(current_user, issue.project_id, "edit_issues", db):
         raise PermissionDeniedError("You do not have permission to edit issues in this project")
-    # Check set_issues_private permission if is_private is being changed
-    if data.is_private is not None and data.is_private != issue.is_private:  # noqa: SIM102
-        if not await check_permission(current_user, issue.project_id, "set_issues_private", db):
-            raise PermissionDeniedError("You do not have permission to change issue privacy")
+    # The service checks a privacy change (``set_issues_private``, for an agent's person too).
     # The service emits the domain event that notifies the people concerned.
     issue, journal = await _service.update_with_journal(db, issue, data, current_user)
 
