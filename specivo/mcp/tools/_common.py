@@ -8,12 +8,14 @@ session, then call them.
 
 from __future__ import annotations
 
+import re
 import unicodedata
+from dataclasses import dataclass
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.mcp.client_context import agent_session_id_var
 from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
@@ -21,6 +23,7 @@ from specivo.models.user import User
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
+from specivo.services.meeting_visibility import parse_meeting_ref
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -95,13 +98,86 @@ async def _log_tool(
 
 
 def _one_line(text: str) -> str:
-    """*text* with control characters and line breaks replaced by spaces.
+    """*text* with control characters, line breaks and format characters replaced by spaces.
 
     Names and titles are stored as people typed them (file names, display
     names, status names); one holding a line break could otherwise forge
     further lines of a tool's listing.
     """
-    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
+    return "".join(" " if _hidden_char(ch) else ch for ch in text)
+
+
+#: Format characters kept: the zero-width joiner, which emoji sequences need.
+_KEPT_FORMAT = frozenset({"\u200d"})
+
+
+def _hidden_char(ch: str) -> bool:
+    """Control characters, line and paragraph separators, and format characters (bidi overrides, zero-width)."""
+    category = unicodedata.category(ch)
+    return category in ("Cc", "Zl", "Zp") or (category == "Cf" and ch not in _KEPT_FORMAT)
+
+
+#: A passage anchor after a meeting ref: ``#p34``.
+_PASSAGE_ANCHOR = re.compile(r"^p(\d{1,9})$", re.IGNORECASE)
+#: The longest ref a message echoes back.
+_REF_ECHO_MAX = 80
+
+
+@dataclass(frozen=True, slots=True)
+class MeetingRef:
+    """A parsed ``meeting:KEY/<n>`` ref, with the passage of a ``#p<number>`` anchor when there is one."""
+
+    project_key: str
+    number: int
+    passage: int | None = None
+
+    @property
+    def text(self) -> str:
+        """The ref without its anchor, as the tools print it."""
+        return f"meeting:{self.project_key}/{self.number}"
+
+
+def _echo(ref: str) -> str:
+    """*ref* as an error message may repeat it: one line, cut short."""
+    text = _one_line(ref.strip())
+    return text if len(text) <= _REF_ECHO_MAX else text[: _REF_ECHO_MAX - 3] + "..."
+
+
+def _invalid_ref(ref: str) -> ValidationError:
+    return ValidationError(
+        message=f"Invalid meeting ref '{_echo(ref or '')}'. Use meeting:KEY/<number>, e.g. meeting:ACME/12 "
+        "(a passage: meeting:ACME/12#p34)",
+        field="ref",
+    )
+
+
+def _passage_anchor(ref: str, anchor: str, *, allowed: bool) -> int:
+    """The passage number of an anchor (``p34``); refused where an anchor means nothing, or when malformed."""
+    if not allowed:
+        raise ValidationError(
+            message=f"A passage anchor has no meaning here: give the meeting alone, meeting:KEY/<number> "
+            f"(not '{_echo(ref)}')",
+            field="ref",
+        )
+    match = _PASSAGE_ANCHOR.match(anchor.strip())
+    if match is None or int(match.group(1)) < 1:
+        raise _invalid_ref(ref)
+    return int(match.group(1))
+
+
+def _parse_meeting_ref(ref: str, *, anchor_allowed: bool = False) -> MeetingRef:
+    """``meeting:ACME/12``, or with *anchor_allowed* ``meeting:ACME/12#p34`` (any case); else ``ValidationError``."""
+    base, sep, anchor = (ref or "").partition("#")
+    passage = _passage_anchor(ref, anchor, allowed=anchor_allowed) if sep else None
+    parsed = parse_meeting_ref(base)
+    if parsed is None:
+        raise _invalid_ref(ref)
+    return MeetingRef(parsed[0], parsed[1], passage)
+
+
+def _meeting_not_found(ref: str) -> NotFoundError:
+    """The one answer for a meeting the caller may not open, or that does not exist: names only the ref given."""
+    return NotFoundError(f"Meeting '{_echo(ref)}' not found")
 
 
 async def _get_project(session: AsyncSession, user: User, key: str) -> Project:

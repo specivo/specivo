@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol, cast
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -92,6 +92,45 @@ async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set
     if clause is not None:
         stmt = stmt.where(clause)
     return set((await session.execute(stmt)).scalars())
+
+
+async def _logins_listable(session: AsyncSession, viewer: User, logins: list[str]) -> dict[str, int]:
+    """Lower-cased login to id, for the active real users among *logins* that *viewer* may list."""
+    stmt = select(func.lower(User.login), User.id).where(
+        func.lower(User.login).in_(logins), User.status == "active", real_users_clause()
+    )
+    clause = await visible_users_clause(session, viewer)
+    if clause is not None:
+        stmt = stmt.where(clause)
+    return {login: int(uid) for login, uid in (await session.execute(stmt)).all()}
+
+
+def _normalised_logins(logins: Sequence[str]) -> list[str]:
+    """*logins* lower-cased and stripped, blanks and repeats dropped, in order."""
+    return list(dict.fromkeys(login.strip().lower() for login in logins if login.strip()))
+
+
+async def user_ids_by_login(session: AsyncSession, actor: User, logins: Sequence[str]) -> list[int]:
+    """The ids of the users *logins* name (ignoring case), in order; 422 unless each is usable.
+
+    Usable as for an id (:func:`usable_users`): an active real user whom the
+    actor, and an agent's person, may list. One statement per viewer, the same
+    whether a login does not exist or may not be named.
+    """
+    wanted = _normalised_logins(logins)
+    if not wanted:
+        return []
+    found = dict.fromkeys(wanted, 0)
+    for viewer in await viewers(session, actor):
+        listable = await _logins_listable(session, viewer, wanted)
+        found = {login: uid for login, uid in listable.items() if login in found}
+    missing = [login for login in wanted if login not in found]
+    if missing:
+        # Only the logins the caller sent are named, whichever reason left them out.
+        raise ValidationError(
+            _("Unknown user in the participants: %(logins)s") % {"logins": ", ".join(missing)}, field="participants"
+        )
+    return [found[login] for login in wanted]
 
 
 async def still_nameable(

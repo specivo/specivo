@@ -18,6 +18,7 @@ from specivo.mcp.toolsets import (
     AI_SPEND,
     CORE,
     DEFAULT_TOOLSETS,
+    MEETINGS,
     PLANNING,
     RECURRING,
     TOOLSETS,
@@ -53,7 +54,7 @@ def test_every_registered_tool_is_in_exactly_one_toolset() -> None:
 
 
 def test_the_toolsets_are_the_documented_ones() -> None:
-    assert list(TOOLSETS) == [CORE, PLANNING, RECURRING, ADMIN, AI_SPEND]
+    assert list(TOOLSETS) == [CORE, PLANNING, RECURRING, ADMIN, AI_SPEND, MEETINGS]
     assert DEFAULT_TOOLSETS == {CORE}
 
 
@@ -79,6 +80,8 @@ def test_the_toolsets_are_the_documented_ones() -> None:
         ("specivo_delete_metadata_schema", ADMIN),
         ("specivo_log_ai_usage", AI_SPEND),
         ("specivo_ai_usage_report", AI_SPEND),
+        ("specivo_list_meetings", MEETINGS),
+        ("specivo_import_transcript", MEETINGS),
     ],
 )
 def test_toolset_of(tool: str, toolset: str) -> None:

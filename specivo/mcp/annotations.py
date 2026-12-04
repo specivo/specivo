@@ -69,6 +69,9 @@ _READ_ONLY = (
     "specivo_read_wiki",
     "specivo_read_wiki_section",
     "specivo_ai_usage_report",
+    "specivo_list_meetings",
+    "specivo_show_meeting",
+    "specivo_read_transcript",
 )
 
 # Deletes, and changes that cannot be undone through the tools. Repeating one has no
@@ -109,6 +112,9 @@ _IDEMPOTENT = (
     "specivo_agent_session",
     # Ops list, count, read, done, read_all: marking read or done again changes nothing more.
     "specivo_notifications",
+    "specivo_update_meeting",
+    # Ops list, map: mapping a label to the same person again changes nothing.
+    "specivo_meeting_speakers",
 )
 
 # Writes that add something or apply a relative change each time they run.
@@ -120,6 +126,7 @@ _ADDITIVE = (
     "specivo_create_sprint",
     "specivo_create_metadata_schema",
     "specivo_create_recurring_pattern",
+    "specivo_create_meeting",
     "specivo_add_comment",
     "specivo_append_wiki",
     # Search-and-replace of the first occurrence: a repeat can hit the next one.
@@ -145,7 +152,9 @@ _ADDITIVE = (
 # create adds a claim, and delete removes a draft or rejected one for good.
 # Ops list, create, update, delete: create sets a budget, and delete removes it with its
 # alert history for good.
+# A transcript import (dry_run=false) adds passages; mode='replace' deletes the transcript it replaces.
 _ADDITIVE_AND_DESTRUCTIVE = (
+    "specivo_import_transcript",
     "specivo_ai_subscriptions",
     "specivo_ai_reimbursement_claims",
     "specivo_ai_spend_budgets",
