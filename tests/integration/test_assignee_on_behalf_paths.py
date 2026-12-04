@@ -7,10 +7,14 @@ agent (``nameable_users.viewers``); the "on behalf of" guard of each write
 runs first and refuses a person who cannot reach the project at all.
 
 The rule-level tests use ``issue_assignee_world``, where ``person`` cannot
-list the members of ``main`` but its ``agent`` can. The path tests use
-``on_behalf_fields_world`` over REST: ``for_alex`` (its person is in
-``home``) assigns ``mate`` on each path, ``for_priya`` (its person cannot
-reach ``home``) is refused on each, and nothing is stored.
+list the members of ``main`` but its ``agent`` can: every path passes its
+actor to these functions, so this is the person's side of every path. The
+path tests use ``on_behalf_fields_world`` over REST: ``for_alex`` (its person
+is in ``home``) assigns ``mate`` on each path, ``for_priya`` (its person
+cannot reach ``home``) is refused on each by the guard, and nothing is
+stored. A person who passes the guard reaches the project and so may list
+its members (``visible_users_clause``), so behind the guard the person's
+view and the agent's agree on who is assignable there.
 """
 
 from __future__ import annotations

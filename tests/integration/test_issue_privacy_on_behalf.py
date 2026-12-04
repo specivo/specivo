@@ -171,7 +171,10 @@ async def test_update_allows_a_privacy_change_for_a_person_with_the_permission_a
     assert (await stored_issue(db_session, issue.id)).is_private
 
 
-@pytest.mark.parametrize(("who", "code"), [("for_dana", REFUSED), ("dana", "permission_denied"), ("for_alex", None)])
+@pytest.mark.parametrize(
+    ("who", "code"),
+    [("for_dana", REFUSED), ("dana", "permission_denied"), ("for_alex", None), ("loner", None), ("alex", None)],
+)
 async def test_bulk_edit_checks_a_privacy_change_for_the_caller_and_its_person(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str, code: str | None
 ) -> None:
@@ -187,6 +190,21 @@ async def test_bulk_edit_checks_a_privacy_change_for_the_caller_and_its_person(
     else:
         assert [i["error"]["code"] for i in result["failed"]] == [code]
         assert not (await stored_issue(db_session, issue.id)).is_private
+    if code == REFUSED:
+        await assert_privacy_refusal_audited(db_session, w, who)
+
+
+async def test_a_person_without_the_permission_still_may_not_change_privacy_over_rest(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The actor's own check moved from the route into ``IssueService.update``: the answer is unchanged."""
+    w = world
+    issue = await new_issue(db_session, w)
+    body = {"is_private": True, "lock_version": issue.lock_version}
+    resp = await _send(client, w, "dana", "PATCH", f"/issues/{issue.display_key}/", body)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "permission_denied"
+    assert not (await stored_issue(db_session, issue.id)).is_private
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +274,27 @@ async def test_pattern_update_allows_a_private_series_for_a_person_with_the_perm
     resp = await _send(client, w, who, "PATCH", f"{_patterns(w)}{pattern.id}/", body)
     assert resp.status_code == 200, resp.text
     assert (await stored_pattern(db_session, pattern.id)).is_private
+
+
+@pytest.mark.parametrize(("who", "status"), [("for_dana", 403), ("for_alex", 201)])
+async def test_a_split_into_a_private_series_is_judged_for_the_person(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, status: int
+) -> None:
+    w = world
+    pattern = await new_pattern(db_session, w, "alex", "Daily check")
+    body = {
+        "occurrence_at": (DTSTART + timedelta(days=2)).isoformat(),
+        "new_pattern": pattern_body(w, "Hidden future", is_private=True),
+    }
+    resp = await _send(client, w, who, "POST", f"{_patterns(w)}{pattern.id}/split/", body)
+    if status == 403:
+        _refused(resp)
+        assert await pattern_count(db_session, w) == 1
+        assert (await stored_pattern(db_session, pattern.id)).until is None
+        await assert_privacy_refusal_audited(db_session, w, who)
+    else:
+        assert resp.status_code == status, resp.text
+        assert (await stored_pattern(db_session, resp.json()["id"])).is_private
 
 
 async def test_pattern_update_of_other_fields_does_not_judge_the_stored_privacy(

@@ -9,9 +9,9 @@ the person must hold it too (``agent_write_guard.issue_privacy``, 403
 agent's person again before each run (``recurring_generation``).
 
 Every creation path (REST, and so the web form, MCP, recurring patterns, the
-importer) resolves privacy through :func:`resolve`; every edit path (REST,
-bulk edit) checks a change through :func:`check_change`, called by
-``IssueService.update``.
+importer) resolves privacy through :func:`resolve`. A change is checked by
+:func:`check_change` inside ``IssueService.update``, so every caller of the
+service (REST, the bulk edit, any later one) gets it.
 """
 
 from __future__ import annotations

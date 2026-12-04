@@ -214,8 +214,7 @@ async def refusals(db: AsyncSession, actor: User) -> list[SecurityAuditLog]:
 
 async def assert_privacy_refusal_audited(db: AsyncSession, w: World, who: str) -> None:
     """One ``on_behalf_of_refused`` row of agent *who*: ``set_issues_private`` in ``home``, naming its person."""
-    rows = await refusals(db, w.user(who))
-    assert rows, f"no refusal audited for {who}"
-    assert rows[0].details["reason"] == REFUSED
-    assert rows[0].details["on_behalf_of"] == w.user(who.removeprefix("for_")).id
-    assert rows[0].permission == "set_issues_private" and rows[0].project_id == w.home.id
+    [row] = await refusals(db, w.user(who))
+    assert row.details["reason"] == REFUSED
+    assert row.details["on_behalf_of"] == w.user(who.removeprefix("for_")).id
+    assert row.permission == "set_issues_private" and row.project_id == w.home.id
