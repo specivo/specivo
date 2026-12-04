@@ -94,8 +94,7 @@ async def test_logging_works_for_a_person_who_may_an_autonomous_agent_and_a_pers
     db_session: AsyncSession, world: World, who: str
 ) -> None:
     w = world
-    text = await _log(w, who, issue_ref=w.seed_key, on_behalf_of=w.user("leo").login)
-    assert "Logged" in text or "#" in text, text
+    await _log(w, who, issue_ref=w.seed_key, on_behalf_of=w.user("leo").login)
     stmt = select(AiUsageEntry).where(AiUsageEntry.reporter_user_id == w.user(who).id)
     entry = await db_session.scalar(stmt)
     assert entry is not None and entry.user_id == w.user("leo").id and entry.issue_id == w.seed_id

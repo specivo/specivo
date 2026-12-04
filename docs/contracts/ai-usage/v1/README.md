@@ -543,7 +543,7 @@ on its own: a rejected record never affects the others.
 | `target_unknown` | No account has the `on_behalf_of` login (told only to accounts that may log for others in the record's project) | No |
 | `target_invalid` | The target account is inactive or a system account (same) | No |
 | `target_not_member` | The target user is not an active member of the project (same) | No |
-| `forbidden` | The reporting account may not log this usage there; for `on_behalf_of` also any of the three above when the account may not tell them apart | No |
+| `forbidden` | The reporting account may not log this usage there (nor, for an agent working for a person, may that person); for `on_behalf_of` also any of the three above when the account may not tell them apart | No |
 | `not_found` | An explicit `issue_ref` or `project_key` does not exist or cannot be seen | No |
 | `attribution_invalid` | `issue_ref` is not in `project_key` | No |
 | `attribution_conflict` | The stored entry is attributed to something else | Send without attribution |

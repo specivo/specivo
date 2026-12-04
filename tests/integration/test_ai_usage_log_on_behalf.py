@@ -3,7 +3,7 @@
 World: ``on_behalf_ai_usage_world``, plus ``log_ai_usage_for_others`` in
 ``home`` for every agent and for Mia, so each refusal below is the person's,
 not the agent's. ``AiUsageService.require_can_log`` runs
-``agent_write_guard.ai_usage_log``: the person's own usage and the agent's own
+``ai_usage_write_guard.ai_usage_log``: the person's own usage and the agent's own
 need the person's ``log_ai_usage``, anybody else's
 ``log_ai_usage_for_others``, and the person must see the issue. A refusal is
 403 ``on_behalf_of_not_permitted``, audited, with nothing stored. The ingest
@@ -24,9 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.models.ai_usage_entry import AiUsageEntry
-from specivo.services import acting_principal, agent_write_guard
+from specivo.services import acting_principal, ai_usage_write_guard
 from specivo.services.auth_service import _make_access_token
-from tests.integration.on_behalf_ai_usage_world import REFUSED, World, build_world, grant, stored_entry
+from tests.integration.on_behalf_ai_usage_world import REFUSED, World, build_world, grant, new_entry, stored_entry
 from tests.integration.on_behalf_writes_world import refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -129,6 +129,37 @@ async def test_usage_for_somebody_else_needs_the_persons_right_to_log_for_others
     await _refused(db_session, w, resp, who, FOR_OTHERS)
 
 
+async def test_an_agent_cannot_tell_logins_apart_where_its_person_may_not_log_for_others(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Vic's agent may log for others itself; Vic may not: every login gets the same refusal."""
+    w = world
+    answers = set()
+    for login in ("obl_nobody", w.user("pat").login, w.user("ada").login, w.user("leo").login):
+        resp = await _log(client, w, "for_vic", on_behalf_of=login)
+        assert resp.status_code == 403, resp.text
+        answers.add(resp.text)
+    assert len(answers) == 1, answers
+    assert REFUSED in answers.pop()
+    assert await _reported_by(db_session, w, "for_vic") == 0
+    assert await refusals(db_session, w.user("for_vic"))
+
+
+async def test_an_agent_cannot_tell_logins_apart_in_the_ingest_either(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    logins = ("obl_nobody", w.user("pat").login, w.user("leo").login)
+    records = [
+        _record(f"obl-enum-{i}", project_key=w.project.key) | {"on_behalf_of": login} for i, login in enumerate(logins)
+    ]
+    results = await _ingest(client, w, "for_vic", *records)
+    assert {(r["status"], r["error"]["code"], r["error"]["message"]) for r in results} == {
+        ("rejected", "forbidden", results[0]["error"]["message"])
+    }, results
+    assert await _reported_by(db_session, w, "for_vic") == 0
+
+
 @pytest.mark.parametrize(("who", "target"), [("for_mia", "leo"), ("loner", "leo"), ("for_leo", "leo")])
 async def test_usage_for_somebody_else_works_when_allowed_and_for_the_agents_own_person(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str, target: str
@@ -170,7 +201,7 @@ async def test_the_guard_refuses_unassigned_usage_of_others_for_a_person_who_is_
     through a session of its own; the REST tests cover the audit.
     """
     w = world
-    guard = agent_write_guard.ai_usage_log
+    guard = ai_usage_write_guard.ai_usage_log
     with acting_principal.as_account(w.user("root_for_vic")):
         with pytest.raises(acting_principal.OnBehalfOfError) as exc:
             await guard(db_session, w.user("root_for_vic"), w.user("leo"), None, None, audit=False)
@@ -266,6 +297,19 @@ async def test_ingest_drops_an_inferred_issue_the_person_cannot_see_without_an_a
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     w = world
+    results = await _ingest(client, w, "for_oli", _record("obl-branch", git_branch=f"feat/{w.seed_key}-login"))
+    assert results[0]["status"] == "created", results
+    assert [p["code"] for p in results[0]["warnings"]] == ["attribution_dropped"]
+    entry = await _entry(db_session, w, "for_oli", "obl-branch")
+    assert entry is not None and entry.issue_id is None
+    assert await refusals(db_session, w.user("for_oli")) == []
+
+
+async def test_ingest_drops_an_agent_log_issue_the_person_cannot_see_and_audits_it(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """An ``agent_log`` hint is the sender's word, so its refusal is audited (no silent probing)."""
+    w = world
     results = await _ingest(
         client, w, "for_oli", _record("obl-agent-log", issue_ref=w.seed_key, issue_ref_source="agent_log")
     )
@@ -273,7 +317,7 @@ async def test_ingest_drops_an_inferred_issue_the_person_cannot_see_without_an_a
     assert [p["code"] for p in results[0]["warnings"]] == ["attribution_dropped"]
     entry = await _entry(db_session, w, "for_oli", "obl-agent-log")
     assert entry is not None and entry.issue_id is None
-    assert await refusals(db_session, w.user("for_oli")) == []
+    assert await refusals(db_session, w.user("for_oli"))
 
 
 async def test_ingest_refuses_to_reattribute_a_bucket_to_an_issue_the_person_cannot_see(
@@ -317,6 +361,101 @@ async def test_ingest_refuses_a_replay_where_the_person_may_not_log(
     entry = await _entry(db_session, w, "for_vic", "obl-replay")
     assert entry is not None and entry.input == 10 and entry.revision == 1
     assert await refusals(db_session, agent)
+
+
+def _reported_entry(w: World, who: str, key: str, *, issue: bool) -> AiUsageEntry:
+    agent = w.user(who)
+    return AiUsageEntry(
+        project_id=w.project.id,
+        issue_id=w.seed_id if issue else None,
+        user_id=agent.id,
+        reporter_user_id=agent.id,
+        source="reporter",
+        idempotency_key=key,
+        external_session_id="obl-session",
+        attribution_method="explicit",
+        tool_slug="claude-code",
+        model="lab-model-1",
+        usage_date=date(2026, 3, 10),
+        priced_at=datetime(2026, 3, 10, tzinfo=UTC),
+        input=10,
+        revision=1,
+    )
+
+
+async def test_ingest_refuses_a_replay_on_an_issue_the_person_no_longer_sees(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Oli may log in the project but cannot see ``seed``: a resend of a bucket on it is refused."""
+    w = world
+    db_session.add(_reported_entry(w, "for_oli", "obl-on-seed", issue=True))
+    await db_session.commit()
+    results = await _ingest(client, w, "for_oli", _record("obl-on-seed"))
+    assert results[0]["status"] == "rejected" and results[0]["error"]["code"] == "forbidden", results
+    entry = await _entry(db_session, w, "for_oli", "obl-on-seed")
+    assert entry is not None and entry.input == 10 and entry.revision == 1
+    assert await refusals(db_session, w.user("for_oli"))
+
+
+def _activity(usage_key: str) -> dict[str, Any]:
+    return {
+        "idempotency_key": f"act-{usage_key}",
+        "usage_key": usage_key,
+        "tool": "claude-code",
+        "session_id": "obl-session",
+        "usage_date": DAY,
+        "level": "counts",
+        "activity_version": 1,
+        "categories": {"edit": {"count": 5, "seconds": 30}},
+    }
+
+
+@pytest.mark.parametrize(("who", "status"), [("for_oli", "rejected"), ("for_vic", "rejected"), ("loner", "created")])
+async def test_activity_ingest_holds_an_agent_to_its_persons_rights(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, status: str
+) -> None:
+    w = world
+    db_session.add(_reported_entry(w, who, f"obl-act-{who}", issue=True))
+    await db_session.commit()
+    resp = await client.post(
+        "/api/v1/agent-activity/ingest",
+        json={
+            "schema": "specivo.agent-activity.v1",
+            "client": {"name": "obl-tests", "version": "0.1.0"},
+            "records": [_activity(f"obl-act-{who}")],
+        },
+        headers=_headers(w, who),
+    )
+    assert resp.status_code == 200, resp.text
+    [result] = resp.json()["results"]
+    assert result["status"] == status, result
+    if status == "rejected":
+        assert result["error"]["code"] == "forbidden", result
+        assert await refusals(db_session, w.user(who))
+    else:
+        assert await refusals(db_session, w.user(who)) == []
+
+
+async def test_moving_somebody_elses_entry_to_another_project_needs_the_persons_right(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Mia may edit Leo's entry in ``home`` but cannot log for others in ``away``; an autonomous agent may."""
+    w = world
+    for who in ("for_mia", "loner"):
+        await grant(db_session, w, who, w.away, [FOR_OTHERS])
+    entry_id = await new_entry(db_session, w, "leo")
+    resp = await client.patch(
+        f"/api/v1/ai-usage/{entry_id}/", json={"project_key": w.away.key}, headers=_headers(w, "for_mia")
+    )
+    assert resp.status_code == 403 and resp.json()["errors"][0]["code"] == REFUSED, resp.text
+    entry = await stored_entry(db_session, entry_id)
+    assert entry is not None and entry.project_id == w.project.id
+    rows = await refusals(db_session, w.user("for_mia"))
+    assert {row.permission for row in rows} == {FOR_OTHERS}
+    resp = await client.patch(
+        f"/api/v1/ai-usage/{entry_id}/", json={"project_key": w.away.key}, headers=_headers(w, "loner")
+    )
+    assert resp.status_code == 200, resp.text
 
 
 @pytest.mark.parametrize("who", ["loner", "for_mia", "mia"])

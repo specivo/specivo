@@ -119,6 +119,7 @@ from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.repository import IssueCommitLink, RepositoryCommit, RepositoryIntegration
 from specivo.models.user import User
+from specivo.services import ai_usage_write_guard
 from specivo.services.ai_usage_service import ON_BEHALF_REFUSED, AiUsageInput, AiUsageService
 from specivo.services.api_key_scope import acts_as_admin, is_global_admin
 from specivo.services.unattended_attribution import METHOD as CREATED_METHOD
@@ -493,6 +494,9 @@ class AiUsageIngestService:
         anything else.
         """
         actor = batch.actor
+        person = await ai_usage_write_guard.ai_usage_person_target(session, actor, login)
+        if person is not None:
+            return person, True
         if batch.for_others_anywhere is None:
             batch.for_others_anywhere = await _usage.may_log_for_others_anywhere(session, actor)
         if not batch.for_others_anywhere:
@@ -746,8 +750,9 @@ class AiUsageIngestService:
             reason = f"it is not in project {only_project.key}"
         else:
             try:
+                # An agent_log hint is the sender's word, so its refusal is audited; a hint found here is not.
                 await _usage.require_can_log(
-                    session, batch.actor, target, project, issue.id if issue else None, audit=False
+                    session, batch.actor, target, project, issue.id if issue else None, audit=method == "agent_log"
                 )
             except AppError:
                 reason = "the usage cannot be logged there"

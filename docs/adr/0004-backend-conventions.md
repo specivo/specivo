@@ -701,12 +701,15 @@ unassigned entries only where it is the reporting key (`ProjectScope.key_id`, `l
 user's name needs `log_ai_usage_for_others` in the project and the target must be an active member there; unassigned
 entries for someone else are for admins only (`require_can_log`). Moving an entry to another project (or making it
 unassigned) runs the same `require_can_log` in the destination in the entry's user's name, so someone else's entry needs
-`log_ai_usage_for_others` there. `require_can_log` ends with `agent_write_guard.ai_usage_log`: an agent working for a
+`log_ai_usage_for_others` there. `require_can_log` ends with `ai_usage_write_guard.ai_usage_log`: an agent working for a
 person also needs what that person would need (the person's or the agent's own usage `log_ai_usage`, anybody else's
 `log_ai_usage_for_others`, unassigned usage of anybody else an administrator person, and the issue in sight), on every
 path that logs usage, the reporter ingest included (new buckets, replays and re-attributions). The ingest rejects only
-the refused record; a call that only probes whether an inferred hint is usable passes `audit=False`, so a dropped hint
-writes no `on_behalf_of_refused` row.
+the refused record; a call that only probes whether a hint the server inferred is usable passes `audit=False`, so such a
+dropped hint writes no `on_behalf_of_refused` row (an `agent_log` hint is the sender's word and is audited). A replay
+also needs the person to see the stored issue, as an edit does. The "log for others" gate against login enumeration
+(`may_log_for_others`, `_anywhere`, `resolve_target`) asks the agent's person too (`ai_usage_write_guard`), except for
+the person's own login; the AI usage guards live in `specivo/services/ai_usage_write_guard.py`.
 **`on_behalf_of` never enumerates logins.** Whoever may not log for others in the project at hand (an admin, or
 `log_ai_usage_for_others` there; unassigned: admins only) gets one refusal (`on_behalf_refused()`, 403
 `ON_BEHALF_REFUSED`, field `on_behalf_of`) for every login but their own: unknown, inactive, non-member and permitted

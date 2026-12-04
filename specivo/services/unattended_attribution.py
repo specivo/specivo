@@ -47,6 +47,7 @@ from specivo.models.agent_work_session import AgentSessionMark
 from specivo.models.ai_usage_entry import MANUAL_ATTRIBUTION, AiUsageEntry
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -264,7 +265,9 @@ async def attribute_entry(session: AsyncSession, entry: AiUsageEntry) -> int | N
     if actor is None or target is None or project is None or actor.status != "active":
         return None
     try:
-        await AiUsageService().require_can_log(session, actor, target, project, issue.id, audit=False)
+        # Under the account's own principal, so an agent's person is checked too (this runs from a command).
+        with acting_principal.as_account(actor):
+            await AiUsageService().require_can_log(session, actor, target, project, issue.id, audit=False)
     except AppError:
         return None
     entry.issue_id = issue.id

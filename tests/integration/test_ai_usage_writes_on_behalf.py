@@ -3,7 +3,7 @@
 World: ``on_behalf_ai_usage_world``. An agent never exceeds the person it
 acts for: ``AiUsageService.update``, ``set_excluded`` and ``delete`` refuse a
 service account whose person could not make the change themselves
-(``agent_write_guard.ai_usage_edit``), with 403 ``on_behalf_of_not_permitted``,
+(``ai_usage_write_guard.ai_usage_edit``), with 403 ``on_behalf_of_not_permitted``,
 an audit row, and the entry unchanged. Every agent of the world holds
 ``manage_ai_usage`` itself (two are administrators), so each refusal is the
 person's. The person's own entries and the agent's own need ``log_ai_usage``;

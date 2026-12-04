@@ -30,11 +30,11 @@ Writing
   and the target must be an active member there; unassigned entries for
   another user are for administrators only;
 - an agent working for a person: also what that person could log
-  (``agent_write_guard.ai_usage_log``), the reporter ingest included.
+  (``ai_usage_write_guard.ai_usage_log``), the reporter ingest included.
 
 ``can_edit``: the entry's user, ``manage_ai_usage`` in its project, or an
 administrator; an agent working for a person also needs what that person
-would need (``agent_write_guard.ai_usage_edit``, ``ai_usage_move``). Reporter
+would need (``ai_usage_write_guard.ai_usage_edit``, ``ai_usage_move``). Reporter
 and import entries keep their token, model and tool columns: only the
 project, the issue, the comments and the billing override change. People
 exclude them (``excluded_at``) rather than delete them, and a later upsert keeps the
@@ -150,7 +150,7 @@ from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.role import AI_USAGE_VISIBILITY_ALL
 from specivo.models.user import User
-from specivo.services import agent_write_guard
+from specivo.services import ai_usage_write_guard
 from specivo.services.agent_work_session_rebuilds import queue_rebuild
 from specivo.services.ai_billing_account_service import AiBillingAccountService
 from specivo.services.ai_billing_resolution import (
@@ -900,7 +900,7 @@ class AiUsageService:
           member of the project; 422 for an issue of another project, or an
           issue without a project;
         - 403 ``on_behalf_of_not_permitted`` when the actor is an agent working
-          for a person who could not log it (``agent_write_guard.ai_usage_log``),
+          for a person who could not log it (``ai_usage_write_guard.ai_usage_log``),
           audited unless *audit* is False (a probe that drops what it may not use).
         """
         from specivo.services.issue_service import IssueService
@@ -919,7 +919,7 @@ class AiUsageService:
                 if not is_global_admin(actor):
                     raise on_behalf_refused()
                 self.require_valid_target(target)
-            await agent_write_guard.ai_usage_log(session, actor, target, None, None, audit=audit)
+            await ai_usage_write_guard.ai_usage_log(session, actor, target, None, None, audit=audit)
             return
         await ProjectService().require_project_access(session, project, actor)
         permission = Permission.LOG_AI_USAGE_FOR_OTHERS if on_behalf else Permission.LOG_AI_USAGE
@@ -942,10 +942,21 @@ class AiUsageService:
             issue = await IssueService().get_by_id(session, issue_id, user=actor)
             if issue.project_id != project.id:
                 raise ValidationError(message="The issue belongs to another project", field="issue_id")
-        await agent_write_guard.ai_usage_log(session, actor, target, project.id, issue_id, audit=audit)
+        await ai_usage_write_guard.ai_usage_log(session, actor, target, project.id, issue_id, audit=audit)
 
     async def may_log_for_others(self, session: AsyncSession, actor: User, project: Project | None) -> bool:
-        """Whether *actor* may log someone else's usage in *project* (None: unassigned, administrators only)."""
+        """Whether *actor* may log someone else's usage in *project* (None: unassigned, administrators only).
+
+        For an agent working for a person, the person must be able to as well.
+        """
+        if not await self._actor_logs_for_others(session, actor, project):
+            return False
+        return project is None or await ai_usage_write_guard.ai_usage_person_logs_for_others(
+            session, actor, [project.id]
+        )
+
+    @staticmethod
+    async def _actor_logs_for_others(session: AsyncSession, actor: User, project: Project | None) -> bool:
         from specivo.services.permission_service import Permission, check_permission
 
         if actor.is_anonymous:
@@ -974,7 +985,8 @@ class AiUsageService:
         if not acts_as_admin(actor):
             stmt = stmt.where(Project.id.in_(select(Member.project_id).where(member_principal_clause(actor.id))))
         projects = (await session.execute(stmt)).scalars().all()
-        return bool(await projects_granting(session, actor, projects, Permission.LOG_AI_USAGE_FOR_OTHERS))
+        granted = await projects_granting(session, actor, projects, Permission.LOG_AI_USAGE_FOR_OTHERS)
+        return bool(granted) and await ai_usage_write_guard.ai_usage_person_logs_for_others(session, actor, granted)
 
     async def loggable_projects(self, session: AsyncSession, actor: User) -> list[Project]:
         """The projects *actor* may log their own AI usage in (``log_ai_usage``), by name.
@@ -996,8 +1008,9 @@ class AiUsageService:
         """The user named by *login* (``on_behalf_of``) for usage logged in *project*; the actor when empty.
 
         Login enumeration: whoever may not log for others in *project*
-        (``may_log_for_others``) gets the one refusal of
-        :func:`on_behalf_refused` for every login but their own, whether it
+        gets the one refusal of :func:`on_behalf_refused` (an agent whose
+        person may not: the audited ``on_behalf_of_not_permitted``) for every
+        login but their own (and an agent's person's), whether it
         exists, is inactive, is not a member or is fine. Only those who may
         learn the difference get ``ai_usage_target_unknown``; the target's
         validity and membership are checked by ``require_can_log``.
@@ -1007,8 +1020,12 @@ class AiUsageService:
             return actor
         if name.lower() == actor.login.lower():
             return actor
-        if not await self.may_log_for_others(session, actor, project):
+        person = await ai_usage_write_guard.ai_usage_person_target(session, actor, name)
+        if person is not None:
+            return person
+        if not await self._actor_logs_for_others(session, actor, project):
             raise on_behalf_refused()
+        await ai_usage_write_guard.ai_usage_log_for_others(session, actor, project.id if project else None)
         user = await self.user_by_login(session, name)
         if user is None:
             raise _invalid(f"No user with the login '{name}'", "on_behalf_of", "ai_usage_target_unknown")
@@ -1695,6 +1712,8 @@ class AiUsageService:
         else:
             stored = await self._project(session, entry.project_id)
             await self.require_can_log(session, actor, target, stored, None, request=request)
+            # An agent's person must also still see the stored issue, as for an edit (``ai_usage_edit``).
+            await ai_usage_write_guard.ai_usage_log(session, actor, target, entry.project_id, entry.issue_id)
             final_project = stored
 
         billing = await self._billing(
@@ -1750,11 +1769,11 @@ class AiUsageService:
         field on a reporter or import entry is a 422 ``ai_usage_field_locked``.
         Audited when the actor is not the entry's user; a changed billing
         override always (``ai_usage_billing_overridden``). An agent working for
-        a person also needs that person's right (``agent_write_guard.ai_usage_edit``).
+        a person also needs that person's right (``ai_usage_write_guard.ai_usage_edit``).
         """
         if not await self.can_edit(session, actor, entry):
             raise PermissionDeniedError("You do not have permission to edit this AI usage entry")
-        await agent_write_guard.ai_usage_edit(session, actor, entry)
+        await ai_usage_write_guard.ai_usage_edit(session, actor, entry)
         unknown = set(changes) - ATTRIBUTION_FIELDS - USAGE_FIELDS - {BILLING_OVERRIDE}
         if unknown:
             raise _invalid(f"Unknown fields: {', '.join(sorted(unknown))}", sorted(unknown)[0])
@@ -1947,11 +1966,11 @@ class AiUsageService:
         user for someone else's, administrators only for someone else's
         unassigned usage. Within the same project only the issue is checked.
         An agent working for a person also needs that person's right to log
-        it there (``agent_write_guard.ai_usage_log``, run by ``require_can_log``)
-        or to see the new issue (``agent_write_guard.ai_usage_move``).
+        it there (``ai_usage_write_guard.ai_usage_log``, run by ``require_can_log``)
+        or to see the new issue (``ai_usage_write_guard.ai_usage_move``).
         """
         await self._require_actor_can_move(session, actor, entry, project_id, issue_id, request=request)
-        await agent_write_guard.ai_usage_move(session, actor, entry, project_id, issue_id)
+        await ai_usage_write_guard.ai_usage_move(session, actor, entry, project_id, issue_id)
 
     async def _require_actor_can_move(
         self,
@@ -2063,11 +2082,11 @@ class AiUsageService:
         """Exclude *entry* from reports (or include it again); audited. Later upserts keep the exclusion.
 
         Whoever may edit it (``can_edit``); an agent working for a person also
-        needs that person's right (``agent_write_guard.ai_usage_edit``).
+        needs that person's right (``ai_usage_write_guard.ai_usage_edit``).
         """
         if not await self.can_edit(session, actor, entry):
             raise PermissionDeniedError("You do not have permission to change this AI usage entry")
-        await agent_write_guard.ai_usage_edit(session, actor, entry)
+        await ai_usage_write_guard.ai_usage_edit(session, actor, entry)
         if excluded == entry.is_excluded:
             return entry
         entry.excluded_at = utcnow() if excluded else None
@@ -2087,14 +2106,14 @@ class AiUsageService:
         Manual, API and MCP entries: whoever may edit them. Reporter and import
         entries: administrators only (everyone else excludes them). An agent
         working for a person also needs that person's right
-        (``agent_write_guard.ai_usage_edit``).
+        (``ai_usage_write_guard.ai_usage_edit``).
         """
         if entry.is_locked:
             if not self.can_delete_locked(actor, entry):
                 raise PermissionDeniedError("Reported AI usage cannot be deleted; exclude it instead")
         elif not await self.can_edit(session, actor, entry):
             raise PermissionDeniedError("You do not have permission to delete this AI usage entry")
-        await agent_write_guard.ai_usage_edit(session, actor, entry)
+        await ai_usage_write_guard.ai_usage_edit(session, actor, entry)
         target = await session.get(User, entry.user_id)
         details = await self._details(session, entry, target)
         details["tokens"] = entry.tokens()
