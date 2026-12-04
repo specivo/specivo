@@ -16,6 +16,7 @@ from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _requ
 from specivo.mcp.tools.issue_listing import issue_listing_lines
 from specivo.models.user import User
 from specivo.schemas.sprint import SprintCreate, SprintUpdate
+from specivo.services import agent_write_guard
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 
@@ -61,6 +62,7 @@ async def _create_sprint(
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, Permission.MANAGE_SPRINTS)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_SPRINTS, project.id)
     data = SprintCreate(name=name, goal=goal, start_date=start_date, end_date=end_date)
     sprint = await _sprint_svc.create(session, project, data)
     await session.flush()
@@ -87,6 +89,7 @@ async def _update_sprint(
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, Permission.MANAGE_SPRINTS)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_SPRINTS, project.id)
     sprint = await _sprint_svc.get_by_id(session, sprint_id)
     if sprint.project_id != project.id:
         raise NotFoundError(message="Sprint not found in this project")
@@ -112,6 +115,7 @@ async def _start_sprint(
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, Permission.MANAGE_SPRINTS)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_SPRINTS, project.id)
     sprint = await _sprint_svc.get_by_id(session, sprint_id)
     if sprint.project_id != project.id:
         raise NotFoundError(message="Sprint not found in this project")
@@ -137,6 +141,7 @@ async def _complete_sprint(
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, Permission.MANAGE_SPRINTS)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_SPRINTS, project.id)
     sprint = await _sprint_svc.get_by_id(session, sprint_id)
     if sprint.project_id != project.id:
         raise NotFoundError(message="Sprint not found in this project")

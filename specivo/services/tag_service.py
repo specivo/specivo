@@ -68,10 +68,13 @@ class TagService:
         module and ``manage_wiki``. Whoever may tag may also create a new tag
         name on the fly, as the tag field and the MCP ``add`` op do. For
         issues, *issue_ids* are the issues tagged: an agent's person must hold
-        ``edit_issues`` and see each (``agent_write_guard.issue_tags``).
+        ``edit_issues`` and see each (``agent_write_guard.issue_tags``). For
+        wiki pages the person must hold ``manage_wiki``; the caller checks
+        the page itself once it is found (``agent_write_guard.wiki_page_tags``).
         """
         if kind == "wiki":
             await self._require_wiki(session, user, project, Permission.MANAGE_WIKI, "edit wiki pages")
+            await agent_write_guard.wiki_page_tags(session, user, project.id, ())
             return
         if not await check_permission(user, project.id, Permission.EDIT_ISSUES, session):
             raise PermissionDeniedError("You do not have permission to edit issues in this project")

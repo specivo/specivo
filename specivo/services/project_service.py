@@ -33,6 +33,7 @@ from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
+from specivo.services import agent_write_guard
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
 from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
@@ -598,6 +599,7 @@ class ProjectService:
             raise not_found from None
         if not await check_permission(actor, parent.id, Permission.MANAGE_PROJECT, session):
             raise PermissionDeniedError("You do not have the 'manage_project' permission in the new parent project")
+        await agent_write_guard.project_setup_write(session, actor, Permission.MANAGE_PROJECT, parent.id)
 
     async def _reparent(
         self,
