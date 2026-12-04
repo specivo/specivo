@@ -193,7 +193,10 @@ class MeetingUpdate(_MeetingFields):
 
 
 class ParticipantsReplace(BaseModel):
-    """``PUT /projects/{key}/meetings/{n}/participants/``: the whole new list."""
+    """``PUT /projects/{key}/meetings/{n}/participants/``: the whole new list.
+
+    Users the caller sees as "Someone" (no id) cannot be named, so they stay.
+    """
 
     model_config = ConfigDict(extra="forbid")
 

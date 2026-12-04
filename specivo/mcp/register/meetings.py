@@ -353,11 +353,12 @@ async def specivo_update_meeting(  # noqa: PLR0913
     An empty string clears ends_at, location, agenda and notes; 0 clears
     fixed_version_id and sprint_id; title, starts_at, timezone, visibility and
     status cannot be cleared. participants and guests, when either is given,
-    replace the whole participant list (everyone becomes an attendee). Repeating
-    the same call changes nothing more. An agent acting for a person cannot
-    leave the meeting so that the person may no longer open it (refused, nothing
-    changed). A meeting you may not open is "not found"; one you may open
-    without manage_meetings is refused. Audited.
+    replace the whole participant list (everyone named becomes an attendee);
+    users shown to you as "Someone" stay as they are. Repeating the same call
+    changes nothing more. An agent acting for a person cannot leave the meeting
+    so that the person may no longer open it (refused, nothing changed). A
+    meeting you may not open is "not found"; one you may open without
+    manage_meetings is refused. Audited.
     """
     given = {
         "title": title,
