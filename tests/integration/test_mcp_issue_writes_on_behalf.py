@@ -62,9 +62,16 @@ async def _call(w: World, who: str, tool: Tool, **kwargs: Any) -> str:
         mcp_raw_key_var.reset(token)
 
 
-async def _refused(w: World, who: str, tool: Tool, **kwargs: Any) -> str:
+async def _reload(db: AsyncSession, w: World) -> None:
+    """The failed call rolled the shared session back: load the world's rows again."""
+    for row in (w.tracker, w.status, w.priority, *w.projects.values(), *w.users.values()):
+        await db.refresh(row)
+
+
+async def _refused(db: AsyncSession, w: World, who: str, tool: Tool, **kwargs: Any) -> str:
     with pytest.raises(ToolError) as exc:
         await _call(w, who, tool, **kwargs)
+    await _reload(db, w)
     message = str(exc.value)
     assert "may not make this change" in message, message
     return message
@@ -75,12 +82,16 @@ async def test_issue_writes_are_refused_for_a_person_outside_the_project(
 ) -> None:
     w = world
     issues = await issue_count(db_session, w.home)
-    await _refused(w, "for_priya", specivo_create_issue, project_key=w.home.key, tracker_id=w.tracker.id, subject="X")
-    message = await _refused(w, "for_priya", specivo_update_issue, issue_ref=w.seed_key, subject="Changed")
+    await _refused(
+        db_session, w, "for_priya", specivo_create_issue, project_key=w.home.key, tracker_id=w.tracker.id, subject="X"
+    )
+    message = await _refused(db_session, w, "for_priya", specivo_update_issue, issue_ref=w.seed_key, subject="Changed")
     assert "Seed" not in message
-    await _refused(w, "for_priya", specivo_move_issue, issue_ref=w.seed_key, target_project_key=w.away.key)
-    await _refused(w, "for_priya", specivo_move_issue, issue_ref=w.abroad_key, target_project_key=w.home.key)
-    await _refused(w, "for_priya", specivo_add_comment, issue_ref=w.seed_key, notes="Agent note")
+    await _refused(db_session, w, "for_priya", specivo_move_issue, issue_ref=w.seed_key, target_project_key=w.away.key)
+    await _refused(
+        db_session, w, "for_priya", specivo_move_issue, issue_ref=w.abroad_key, target_project_key=w.home.key
+    )
+    await _refused(db_session, w, "for_priya", specivo_add_comment, issue_ref=w.seed_key, notes="Agent note")
     assert await issue_count(db_session, w.home) == issues
     seed, abroad = await stored_issue(db_session, w.seed_id), await stored_issue(db_session, w.abroad_id)
     assert seed is not None and (seed.subject, seed.project_id) == ("Seed", w.home.id)
@@ -112,7 +123,9 @@ async def test_wiki_writes_are_refused_for_a_person_outside_the_project(db_sessi
     w = world
     pages = await page_count(db_session, w.home)
     lock = (await stored_page(db_session, w.page_id)).lock_version
-    await _refused(w, "for_priya", specivo_create_wiki, project_key=w.home.key, title="Agent page", text="Hello")
+    await _refused(
+        db_session, w, "for_priya", specivo_create_wiki, project_key=w.home.key, title="Agent page", text="Hello"
+    )
     await _refused(
         w,
         "for_priya",
@@ -122,7 +135,7 @@ async def test_wiki_writes_are_refused_for_a_person_outside_the_project(db_sessi
         search_text="First",
         replace_text="X",
     )
-    await _refused(w, "for_priya", specivo_delete_wiki, project_key=w.home.key, slug=w.page_slug)
+    await _refused(db_session, w, "for_priya", specivo_delete_wiki, project_key=w.home.key, slug=w.page_slug)
     assert await page_count(db_session, w.home) == pages
     page = await stored_page(db_session, w.page_id)
     assert page.deleted_at is None and page.lock_version == lock
@@ -159,10 +172,12 @@ async def test_wiki_metadata_and_restore_are_refused_for_a_person_outside_the_pr
     before = await stored_page(db_session, w.page_id)
     state = (before.title, before.parent_id, before.protected, before.lock_version)
     for change in ({"title": "Renamed"}, {"parent_slug": shelf_slug}, {"protected": not before.protected}):
-        await _refused(w, "for_priya", specivo_update_wiki_metadata, project_key=w.home.key, slug=w.page_slug, **change)
+        await _refused(
+            db_session, w, "for_priya", specivo_update_wiki_metadata, project_key=w.home.key, slug=w.page_slug, **change
+        )
     page = await stored_page(db_session, w.page_id)
     assert (page.title, page.parent_id, page.protected, page.lock_version) == state
-    await _refused(w, "for_priya", specivo_restore_wiki, project_key=w.home.key, slug=trashed_slug)
+    await _refused(db_session, w, "for_priya", specivo_restore_wiki, project_key=w.home.key, slug=trashed_slug)
     assert (await stored_page(db_session, trashed_id)).deleted_at is not None
 
 

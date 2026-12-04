@@ -145,7 +145,7 @@ async def test_moving_an_issue_under_a_parent_the_person_cannot_see_is_refused(
     body = {**_create_body(w, "home", "Own task"), "assigned_to_id": w.user("omar").id}
     resp = await _send(client, w, "for_omar", "POST", f"/projects/{w.home.key}/issues/", body)
     assert resp.status_code == 201, resp.text
-    own_id, own_key = resp.json()["id"], resp.json()["display_key"]
+    own_id, own_key = resp.json()["id"], resp.json()["key"]
     own = await stored_issue(db_session, own_id)
     assert own is not None
     body = {"parent_id": w.seed_id, "lock_version": own.lock_version}
@@ -228,7 +228,7 @@ async def test_move_works_both_ways_for_an_agent_of_a_member_and_an_autonomous_o
     resp = await _send(client, w, who, "POST", f"/issues/{w.seed_key}/move/", {"target_project_key": w.away.key})
     assert resp.status_code == 200, resp.text
     resp = await _send(
-        client, w, who, "POST", f"/issues/{resp.json()['display_key']}/move/", {"target_project_key": w.home.key}
+        client, w, who, "POST", f"/issues/{resp.json()['key']}/move/", {"target_project_key": w.home.key}
     )
     assert resp.status_code == 200, resp.text
     seed = await stored_issue(db_session, w.seed_id)
