@@ -192,3 +192,42 @@ async def test_a_mapper_who_cannot_open_the_series_writes_no_memory(
         select(MeetingSeriesSpeaker).where(MeetingSeriesSpeaker.series_id == series_id)
     )
     assert remembered is None
+
+
+async def test_a_guest_remembered_from_a_restricted_meeting_stays_hidden(client: AsyncClient, world: World) -> None:
+    """The memory of a series every member opens does not show a guest mapped in one of its restricted meetings."""
+    series_id = await _series(client, world)
+    url = f"/api/v1/projects/{world.project.key}/meeting-series/{series_id}/occurrences/"
+    meeting = (await call(client, world, "author", "POST", url, json={"occurrence_at": WEEKS[0]})).json()
+    number = meeting["number"]
+    resp = await call(
+        client,
+        world,
+        "author",
+        "PUT",
+        f"{world.base}{number}/participants/",
+        json={"participants": [{"user_id": world.user("participant").id}]},
+    )
+    assert resp.status_code == 200, resp.text
+    resp = await call(
+        client,
+        world,
+        "author",
+        "PATCH",
+        f"{world.base}{number}/",
+        json={"lock_version": resp.json()["lock_version"], "visibility": "participants"},
+    )
+    assert resp.status_code == 200, resp.text
+    speakers = await _import(client, world, number, "Guest speaker")
+    await _map(client, world, number, speakers["Guest speaker"]["id"], external_name="Niran Chaiyaporn")
+
+    directory = f"/api/v1/projects/{world.project.key}/external-participants/"
+    assert (await call(client, world, "member", "GET", f"{_series_url(world, series_id)}")).status_code == 200
+    hidden = await call(client, world, "member", "GET", directory)
+    assert hidden.status_code == 200 and "Niran Chaiyaporn" not in hidden.text
+    seen = await call(client, world, "participant", "GET", directory)
+    assert "Niran Chaiyaporn" in seen.text
+
+
+def _series_url(world: World, series_id: int) -> str:
+    return f"/api/v1/projects/{world.project.key}/meeting-series/{series_id}/"

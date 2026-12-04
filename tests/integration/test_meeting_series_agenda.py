@@ -246,3 +246,36 @@ async def test_series_parts_need_the_series(client: AsyncClient, world: World, d
     assert agenda["series_id"] is None and agenda["standing_topics"] == []
     allowed = (await call(client, world, "participant", "GET", f"{world.base}{meeting['number']}/agenda/")).json()
     assert _refs(allowed["standing_topics"]) == [_ref(world, topic)]
+
+
+async def test_a_hidden_meeting_off_the_rule_answers_like_no_meeting(client: AsyncClient, world: World) -> None:
+    """A meeting moved off the rule and hidden from the reader gives the same answer as a time with nothing."""
+    series = await _series(client, world, [])
+    base = f"/api/v1/projects/{world.project.key}/meeting-series/{series['id']}/"
+    hidden = await _materialise(client, world, series["id"], SECOND)
+    resp = await call(
+        client,
+        world,
+        "manager",
+        "PATCH",
+        f"{world.base}{hidden['number']}/",
+        json={"lock_version": hidden["lock_version"], "visibility": "participants"},
+    )
+    assert resp.status_code == 200, resp.text
+    series = (await call(client, world, "manager", "GET", base)).json()
+    resp = await call(
+        client,
+        world,
+        "manager",
+        "PATCH",
+        base,
+        json={"lock_version": series["lock_version"], "recurrence": {"freq": "weekly", "byday": ["TU"]}},
+    )
+    assert resp.status_code == 200, resp.text
+
+    held = await call(client, world, "member", "GET", f"{base}agenda/", params={"occurrence_at": SECOND})
+    empty = await call(client, world, "member", "GET", f"{base}agenda/", params={"occurrence_at": THIRD})
+    assert (held.status_code, held.json()) == (empty.status_code, empty.json())
+    assert held.status_code == 422
+    allowed = await call(client, world, "manager", "GET", f"{base}agenda/", params={"occurrence_at": SECOND})
+    assert allowed.status_code == 200 and allowed.json()["meeting_ref"] == hidden["ref"]

@@ -14,8 +14,9 @@ Who sees whom: a person in no meeting, or in at least one meeting the
 reader may open (:func:`visible_clause`; lists, search, reads, and the ids a
 participant list may name). A person is "in" a meeting as its participant or
 as the person a speaker of its transcript is mapped to; a meeting series
-counts like a meeting (a default participant, or a person its speaker memory
-names), under the series' own visibility. Changing or deleting
+counts like a meeting for its default participants, under the series' own
+visibility; a person only its speaker memory names is in use (kept, not
+editable by someone who may not open the series) but shown by no series. Changing or deleting
 a person also needs every meeting they are in to be one the actor may open
 (:func:`editable_clause`); anything else is 404, like the meetings themselves.
 
@@ -97,20 +98,27 @@ def _uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
     )
 
 
-def _series_uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
-    """Whether the person is named by a meeting series matching *conditions*: a participant, or its speaker memory."""
-    return or_(
-        exists(
-            select(MeetingSeriesParticipant.id)
-            .join(MeetingSeries, MeetingSeries.id == MeetingSeriesParticipant.series_id)
-            .where(MeetingSeriesParticipant.external_participant_id == ExternalParticipant.id, *conditions)
-        ),
-        exists(
-            select(MeetingSeriesSpeaker.id)
-            .join(MeetingSeries, MeetingSeries.id == MeetingSeriesSpeaker.series_id)
-            .where(MeetingSeriesSpeaker.external_participant_id == ExternalParticipant.id, *conditions)
-        ),
+def _series_participant(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether the person is a default participant of a meeting series matching *conditions*."""
+    return exists(
+        select(MeetingSeriesParticipant.id)
+        .join(MeetingSeries, MeetingSeries.id == MeetingSeriesParticipant.series_id)
+        .where(MeetingSeriesParticipant.external_participant_id == ExternalParticipant.id, *conditions)
     )
+
+
+def _series_memory(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether the speaker memory of a meeting series matching *conditions* names the person."""
+    return exists(
+        select(MeetingSeriesSpeaker.id)
+        .join(MeetingSeries, MeetingSeries.id == MeetingSeriesSpeaker.series_id)
+        .where(MeetingSeriesSpeaker.external_participant_id == ExternalParticipant.id, *conditions)
+    )
+
+
+def _series_uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether a meeting series matching *conditions* names the person: a participant, or its speaker memory."""
+    return or_(_series_participant(*conditions), _series_memory(*conditions))
 
 
 def _in_use() -> ColumnElement[bool]:
@@ -119,20 +127,23 @@ def _in_use() -> ColumnElement[bool]:
 
 
 async def visible_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """The people *reader* may see: in no meeting or series, or in at least one they may open.
+    """The people *reader* may see: in no meeting or series, or in a meeting or as a series participant they may open.
 
     Someone listed only in meetings (or series) the reader may not open would
-    tell them who attends those, so they are left out like the meetings.
+    tell them who attends those, so they are left out like the meetings. A
+    series' speaker memory hides a person but never shows one: the label was
+    mapped in a meeting that may be more restricted than the series, and the
+    meeting's own rule decides who sees that mapping.
     """
     return or_(
         ~_in_use(),
         _uses(await visible_meetings_clause(session, reader)),
-        _series_uses(await visible_series_clause(session, reader)),
+        _series_participant(await visible_series_clause(session, reader)),
     )
 
 
 async def editable_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """The people *reader* may change: in no meeting or series they may not open."""
+    """The people *reader* may change: in no meeting or series (participant or memory) they may not open."""
     return and_(
         ~_uses(~await visible_meetings_clause(session, reader)),
         ~_series_uses(~await visible_series_clause(session, reader)),

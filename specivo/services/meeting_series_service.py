@@ -229,13 +229,16 @@ class MeetingSeriesService:
             at = await self.next_occurrence(session, series, now, reader)
         meeting = None
         if at is not None:
+            # Only a meeting the reader may open counts: a hidden one answers exactly like none.
             meeting = await session.scalar(
-                select(Meeting).where(Meeting.series_id == series.id, Meeting.occurrence_at == at)
+                select(Meeting).where(
+                    Meeting.series_id == series.id,
+                    Meeting.occurrence_at == at,
+                    await visible_meetings_clause(session, reader),
+                )
             )
             if meeting is None and not meeting_series_rule.is_occurrence(series, at):
                 raise _not_an_occurrence()
-            if meeting is not None and not await visible_ids(session, reader, [meeting.id]):
-                meeting = None
         return AgendaFor(series, at, meeting)
 
     async def agenda_for_meeting(self, session: AsyncSession, meeting: Meeting, reader: User) -> AgendaFor:
