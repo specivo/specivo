@@ -168,6 +168,8 @@ class DecisionService:
         An ``item`` the reader may not open matches nothing, like one that does not exist.
         """
         stmt = self._filtered(select(Decision).where(Decision.project_id == project.id), reader, filters)
+        if filters.decider:
+            stmt = stmt.where(await _decider_clause(session, reader, filters.decider))
         if filters.item:
             node = await _visible_item_or_none(session, reader, filters.item)
             if node is None:
@@ -194,25 +196,7 @@ class DecisionService:
                     Decision.rationale.ilike(needle, escape="\\"),
                 )
             )
-        if filters.decider:
-            stmt = stmt.where(self._decider_clause(reader, filters.decider))
         return stmt
-
-    @staticmethod
-    def _decider_clause(reader: User, decider: str) -> Any:
-        """Decisions with a decider of that login or that name (any case); nothing for a reader shown no names."""
-        if not shows_people(reader):
-            return Decision.id.is_(None)
-        wanted = decider.strip().lower()
-        by_user = select(DecisionDecider.id).join(User, User.id == DecisionDecider.user_id)
-        return or_(
-            exists(by_user.where(DecisionDecider.decision_id == Decision.id, func.lower(User.login) == wanted)),
-            exists(
-                select(DecisionDecider.id).where(
-                    DecisionDecider.decision_id == Decision.id, func.lower(DecisionDecider.name) == wanted
-                )
-            ),
-        )
 
     async def for_item(
         self, session: AsyncSession, reader: User, item: NodeKey, *, project_id: int | None = None
@@ -398,6 +382,31 @@ class DecisionService:
             session.add(DecisionDecider(decision_id=decision.id, user_id=user_id, name=name, position=position))
         await session.flush()
         return True
+
+
+async def _decider_clause(session: AsyncSession, reader: User, decider: str) -> Any:
+    """Decisions with a decider of that login or that name (any case).
+
+    A user decider counts only when *reader* may see that user
+    (``visible_users_clause``), so a hidden user's login matches what an
+    unknown login does: nothing. A reader shown no names (anonymous) matches
+    nothing at all.
+    """
+    if not shows_people(reader):
+        return Decision.id.is_(None)
+    wanted = decider.strip().lower()
+    by_user = select(DecisionDecider.id).join(User, User.id == DecisionDecider.user_id)
+    visible = await visible_users_clause(session, reader)
+    if visible is not None:
+        by_user = by_user.where(visible)
+    return or_(
+        exists(by_user.where(DecisionDecider.decision_id == Decision.id, func.lower(User.login) == wanted)),
+        exists(
+            select(DecisionDecider.id).where(
+                DecisionDecider.decision_id == Decision.id, func.lower(DecisionDecider.name) == wanted
+            )
+        ),
+    )
 
 
 async def _visible_item_or_none(session: AsyncSession, reader: User, ref: str) -> NodeKey | None:

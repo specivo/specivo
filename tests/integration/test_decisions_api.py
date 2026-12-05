@@ -55,8 +55,13 @@ async def test_create_numbers_per_project_and_records_the_person(client: AsyncCl
     assert first["status"] == "accepted"
     assert first["needs_implementation"] is True
     assert first["deciders"] == [
-        {"login": world.user("recorder").login, "display_name": world.user("recorder").display_name, "name": None},
-        {"login": None, "display_name": None, "name": "Nok Sriwan"},
+        {
+            "login": world.user("recorder").login,
+            "display_name": world.user("recorder").display_name,
+            "name": None,
+            "hidden": False,
+        },
+        {"login": None, "display_name": None, "name": "Nok Sriwan", "hidden": False},
     ]
     assert first["source"]["type"] == "issue"
     assert first["source"]["ref"] == world.ref("open")
@@ -544,3 +549,86 @@ async def test_decision_refs_resolve_for_readers_only(
     hidden = await resolve_refs(db_session, world.user("outsider"), [ref, "decision:ZZQ/1"])
     assert [r.visible for r in hidden] == [False, False]
     assert hidden[0].error == hidden[1].error
+
+
+# ---------------------------------------------------------------------------
+# Deciders and the user directory
+# ---------------------------------------------------------------------------
+
+
+async def _stranger_decision(client: AsyncClient, world: World, db_session: AsyncSession) -> str:
+    """A user only in the hidden project, named as a decider by the manager; ``reader`` sees members only."""
+    from specivo.models.member import Member
+    from specivo.models.role import USERS_VISIBILITY_MEMBERS, Role
+    from specivo.services.permission_service import clear_role_cache
+    from tests.factories.user import UserFactory
+    from tests.integration.meeting_world import join
+
+    stranger = UserFactory.build(login="dla_stranger", display_name="DLA Stranger", status="active")
+    db_session.add(stranger)
+    await db_session.flush()
+    manager_role = await db_session.scalar(select(Role).where(Role.name == "DLA Manager"))
+    assert manager_role is not None
+    await join(db_session, stranger, world.hidden, manager_role)
+    reader_role = await db_session.scalar(select(Role).where(Role.name == "DLA Reader"))
+    assert reader_role is not None
+    reader_role.users_visibility = USERS_VISIBILITY_MEMBERS
+    assert await db_session.scalar(select(Member.id).where(Member.user_id == stranger.id)) is not None
+    await db_session.commit()
+    clear_role_cache(db_session)
+    await record(client, world, "manager", deciders=[{"login": "dla_stranger"}, {"name": "Nok Sriwan"}])
+    return "dla_stranger"
+
+
+async def test_a_decider_hidden_by_the_user_directory_is_shown_without_a_name(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await _stranger_decision(client, world, db_session)
+    restricted = await call(client, world, "reader", "GET", _url(world, 1))
+    assert restricted.json()["deciders"] == [
+        {"login": None, "display_name": None, "name": None, "hidden": True},
+        {"login": None, "display_name": None, "name": "Nok Sriwan", "hidden": False},
+    ]
+    assert "dla_stranger" not in restricted.text
+    assert "DLA Stranger" not in restricted.text
+    # A member whose roles see every user is shown the decider.
+    open_dir = await call(client, world, "recorder", "GET", _url(world, 1))
+    assert open_dir.json()["deciders"][0]["login"] == "dla_stranger"
+
+
+async def test_filtering_by_a_hidden_decider_answers_like_an_unknown_login(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    login = await _stranger_decision(client, world, db_session)
+    hidden = await call(client, world, "reader", "GET", world.base, params={"decider": login})
+    unknown = await call(client, world, "reader", "GET", world.base, params={"decider": "dla_nobody_at_all"})
+    assert hidden.status_code == unknown.status_code == 200
+    assert hidden.json() == unknown.json() == {**unknown.json(), "total_count": 0, "items": []}
+    seen = await call(client, world, "recorder", "GET", world.base, params={"decider": login})
+    assert seen.json()["total_count"] == 1
+    by_name = await call(client, world, "reader", "GET", world.base, params={"decider": "nok sriwan"})
+    assert by_name.json()["total_count"] == 1
+
+
+async def test_an_anonymous_reader_is_shown_no_people(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    from specivo.services.anonymous_user_service import get_anonymous_user
+    from specivo.services.decision_service import DecisionFilters, DecisionService
+    from specivo.services.decision_views import decisions_out
+
+    await record(client, world, "agent_for_recorder", deciders=[{"login": "dla_recorder"}, {"name": "Nok Sriwan"}])
+    anonymous = await get_anonymous_user(db_session)
+    assert anonymous is not None
+    decision = await db_session.scalar(select(Decision).where(Decision.project_id == world.project.id))
+    assert decision is not None
+    shown = (await decisions_out(db_session, anonymous, [decision]))[0]
+    assert shown.deciders == []
+    assert shown.recorded_by is None
+    assert shown.on_behalf_of is None
+    assert "dla_recorder" not in shown.model_dump_json()
+    for decider in ("dla_recorder", "Nok Sriwan"):
+        rows, total = await DecisionService().page(
+            db_session, anonymous, world.project, DecisionFilters(decider=decider)
+        )
+        assert (rows, total) == ([], 0)

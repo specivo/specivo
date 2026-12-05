@@ -125,7 +125,9 @@ def _update_fields(call: DecisionCall) -> dict[str, Any]:
 def _decider_text(out: DecisionOut) -> str:
     names = []
     for decider in out.deciders:
-        if decider.login:
+        if decider.hidden:
+            names.append("a person")
+        elif decider.login:
             shown = one_line(decider.login)
             names.append(f"{shown} ({one_line(decider.display_name)})" if decider.display_name else shown)
         else:

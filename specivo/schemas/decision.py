@@ -134,11 +134,16 @@ class DecisionLinkCreate(BaseModel):
 
 
 class DeciderOut(BaseModel):
-    """A decider: ``login`` and ``display_name`` of a user, or a free-text ``name``."""
+    """A decider: ``login`` and ``display_name`` of a user, or a free-text ``name``.
+
+    ``hidden`` is a user the reader may not see in the user directory: shown
+    with no login and no name.
+    """
 
     login: str | None = None
     display_name: str | None = None
     name: str | None = None
+    hidden: bool = False
 
 
 class SourceOut(BaseModel):

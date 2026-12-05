@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import select, true
 
 from specivo.models.decision import Decision, DecisionDecider, DecisionLink
 from specivo.models.project import Project
@@ -25,24 +25,37 @@ from specivo.services import link_provenance
 from specivo.services.decision_items import ItemsView, load_view, target_of
 from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import decision_ref
+from specivo.services.permission_service import visible_users_clause
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
-async def deciders_of(session: AsyncSession, decision_ids: Sequence[int]) -> dict[int, list[DeciderOut]]:
-    """The deciders of each decision, in their order: users with login and display name, or names."""
+async def deciders_of(session: AsyncSession, reader: User, decision_ids: Sequence[int]) -> dict[int, list[DeciderOut]]:
+    """The deciders of each decision, in order, as *reader* may see them.
+
+    A user *reader* may see (``visible_users_clause``, the user directory's
+    rule) comes with login and display name; one they may not see is shown as
+    ``hidden`` with neither, the same for every hidden user. A free-text name
+    is shown as written. The caller gives an anonymous reader no deciders at
+    all (``shows_people``).
+    """
     if not decision_ids:
         return {}
+    clause = await visible_users_clause(session, reader)
+    seen = clause if clause is not None else true()
     rows = await session.execute(
-        select(DecisionDecider.decision_id, DecisionDecider.name, User.login, User.display_name)
+        select(DecisionDecider.decision_id, DecisionDecider.name, User.login, User.display_name, seen)
         .outerjoin(User, User.id == DecisionDecider.user_id)
         .where(DecisionDecider.decision_id.in_(decision_ids))
         .order_by(DecisionDecider.decision_id, DecisionDecider.position, DecisionDecider.id)
     )
     out: dict[int, list[DeciderOut]] = defaultdict(list)
-    for decision_id, name, login, display_name in rows:
-        out[decision_id].append(DeciderOut(login=login, display_name=display_name, name=name))
+    for decision_id, name, login, display_name, visible in rows:
+        if login is not None and not visible:
+            out[decision_id].append(DeciderOut(hidden=True))
+        else:
+            out[decision_id].append(DeciderOut(login=login, display_name=display_name, name=name))
     return out
 
 
@@ -128,7 +141,7 @@ async def decisions_out(session: AsyncSession, reader: User, decisions: Sequence
         )
     }
     people = shows_people(reader)
-    deciders = await deciders_of(session, ids) if people else {}
+    deciders = await deciders_of(session, reader, ids) if people else {}
     links = await links_of(session, ids)
     all_links = [link for rows in links.values() for link in rows]
     view = await load_view(session, reader, decisions, all_links)
