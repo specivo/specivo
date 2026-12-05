@@ -58,4 +58,10 @@ The bundled AI model prices (specivo/data/ai_model_prices.json) are derived from
 model_prices_and_context_window.json.
 https://github.com/BerriAI/litellm
 
+## icalendar — BSD 2-Clause License
+Copyright (c) 2012-2013, Plone Foundation
+Python library (a dependency, not bundled) that writes the calendar feeds (ICS): line folding,
+text escaping and time zone components.
+https://github.com/collective/icalendar
+
 Full license texts are available in specivo/static/vendor/LICENSES/

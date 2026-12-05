@@ -264,6 +264,8 @@ class CalendarQuery:
     scope: ResolvedScope
     window: CalendarWindow
     kinds: frozenset[str]
+    #: Leave closed issues out in SQL, before the limit (the ICS feeds show open work only).
+    open_only: bool = False
 
 
 class CalendarProvider(Protocol):

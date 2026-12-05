@@ -20,7 +20,8 @@ and the expansion itself needs no database (the finest frequency is daily and a
 window is at most a year, so a pattern yields a few hundred occurrences at most).
 
 :func:`visible_patterns` is the same selection without the expansion, for a
-feed that writes a pattern as one recurring event.
+feed that writes a pattern as one recurring event; :func:`pattern_skips` and
+:func:`generated_occurrences` are the exceptions it needs.
 """
 
 from __future__ import annotations
@@ -72,7 +73,8 @@ async def visible_patterns(query: CalendarQuery) -> list[tuple[RecurringPattern,
     ]
 
 
-async def _skips(query: CalendarQuery, pattern_ids: list[int]) -> dict[int, set[datetime]]:
+async def pattern_skips(query: CalendarQuery, pattern_ids: list[int]) -> dict[int, set[datetime]]:
+    """The skipped occurrences of each pattern in *pattern_ids*, by pattern id."""
     rows = await query.session.execute(
         select(RecurrenceException.recurring_pattern_id, RecurrenceException.occurrence_at).where(
             RecurrenceException.recurring_pattern_id.in_(pattern_ids), RecurrenceException.kind == "skip"
@@ -84,9 +86,10 @@ async def _skips(query: CalendarQuery, pattern_ids: list[int]) -> dict[int, set[
     return out
 
 
-async def _generated(
+async def generated_occurrences(
     query: CalendarQuery, pattern_ids: list[int], start: datetime, end: datetime
 ) -> dict[int, set[datetime]]:
+    """The occurrences in ``[start, end]`` that already have an issue, by pattern id."""
     rows = await query.session.execute(
         select(Issue.recurring_pattern_id, Issue.original_occurrence_at).where(
             Issue.recurring_pattern_id.in_(pattern_ids),
@@ -119,8 +122,8 @@ class RecurringItems:
         start = max(window.since - _ZONE_SLACK, window.now)
         end = window.until + _ZONE_SLACK
         ids = [pattern.id for pattern, _project in patterns]
-        skips = await _skips(query, ids)
-        generated = await _generated(query, ids, start, end)
+        skips = await pattern_skips(query, ids)
+        generated = await generated_occurrences(query, ids, start, end)
         found = [
             (day, occurrence, pattern.id, pattern, project)
             for pattern, project in patterns

@@ -436,6 +436,12 @@ class AuditEvent(StrEnum):
     # The reads (GET, HEAD) a key or token made in one five-minute window, as one row:
     # ``reads`` and the ``routes`` it read, with how often.
     API_KEY_USED = "api_key_used"
+    # A calendar feed (a secret ICS URL, a long-lived read credential) was created, given a new URL, or
+    # revoked by its owner: ``user_id`` the owner, ``resource_id`` the feed, ``project_id`` for a project
+    # feed; ``details``: ``scope`` and ``token_prefix`` (the first 8 characters, never the token).
+    CALENDAR_FEED_CREATED = "calendar_feed_created"
+    CALENDAR_FEED_ROTATED = "calendar_feed_rotated"
+    CALENDAR_FEED_REVOKED = "calendar_feed_revoked"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -586,6 +592,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECT_ANONYMOUS_PERMISSIONS_CHANGED,
             AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
+            AuditEvent.CALENDAR_FEED_CREATED,
+            AuditEvent.CALENDAR_FEED_ROTATED,
+            AuditEvent.CALENDAR_FEED_REVOKED,
         ],
         AuditCategory.ACCESS,
     ),

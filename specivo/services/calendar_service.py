@@ -119,8 +119,14 @@ def parse_kinds(kinds: Iterable[str] | str | None) -> frozenset[str]:
 MIN_YEAR, MAX_YEAR = 1900, 9000
 
 
-def calendar_window(window: TimeWindow | None, timezone: str | None, now: datetime | None = None) -> CalendarWindow:
-    """The read's window in the reader's zone; the defaults for missing bounds; 422 past 366 days.
+def calendar_window(
+    window: TimeWindow | None,
+    timezone: str | None,
+    now: datetime | None = None,
+    *,
+    max_days: int = MAX_WINDOW_DAYS,
+) -> CalendarWindow:
+    """The read's window in the reader's zone; the defaults for missing bounds; 422 past *max_days* (366) days.
 
     Without ``since`` it starts today (or seven days before ``until``);
     without ``until`` it ends seven days after ``since``'s day (that day
@@ -134,8 +140,8 @@ def calendar_window(window: TimeWindow | None, timezone: str | None, now: dateti
     if since > until:
         raise ValidationError("since must not be after until", field=UNTIL)
     result = CalendarWindow(since=since, until=until, zone=zone, zone_name=zone_name, today=today, now=moment)
-    if result.days > MAX_WINDOW_DAYS:
-        raise ValidationError(f"The window is at most {MAX_WINDOW_DAYS} days", field=UNTIL)
+    if result.days > max_days:
+        raise ValidationError(f"The window is at most {max_days} days", field=UNTIL)
     return result
 
 
@@ -149,13 +155,14 @@ def _bounds(window: TimeWindow, zone: tzinfo, today: date) -> tuple[datetime, da
             raise ValidationError(f"{name} must be between the years {MIN_YEAR} and {MAX_YEAR}", field=name)
     if since is None:
         last = (until - timedelta(microseconds=1)).astimezone(zone).date() if until else None
-        since = _day_start(last - timedelta(days=DEFAULT_DAYS_AHEAD) if last else today, zone)
+        since = day_start(last - timedelta(days=DEFAULT_DAYS_AHEAD) if last else today, zone)
     if until is None:
-        until = _day_start(since.astimezone(zone).date() + timedelta(days=DEFAULT_DAYS_AHEAD + 1), zone)
+        until = day_start(since.astimezone(zone).date() + timedelta(days=DEFAULT_DAYS_AHEAD + 1), zone)
     return since, until
 
 
-def _day_start(day: date, zone: tzinfo) -> datetime:
+def day_start(day: date, zone: tzinfo) -> datetime:
+    """The UTC instant *day* starts in *zone*."""
     return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
 
 
@@ -186,19 +193,29 @@ class CalendarService:
         kinds: Iterable[str] | str | None = None,
         *,
         now: datetime | None = None,
+        max_days: int = MAX_WINDOW_DAYS,
+        open_only: bool = False,
     ) -> CalendarResult:
-        """The items *reader* may see, in order; see the module docstring for the arguments and limits."""
+        """The items *reader* may see, in order; see the module docstring for the arguments and limits.
+
+        *max_days* widens the longest window for a caller that is not a
+        request's choice (the ICS feeds read 30 days back and 365 ahead).
+        *open_only* leaves closed issues out before the limit and skips the
+        overdue list (the feeds show neither).
+        """
         parsed = parse_scope(scope)
         wanted = parse_kinds(kinds)
-        frame = calendar_window(window, reader.timezone, now)
+        frame = calendar_window(window, reader.timezone, now, max_days=max_days)
         resolved = await resolve_scope(session, reader, parsed)
-        query = CalendarQuery(session=session, reader=reader, scope=resolved, window=frame, kinds=wanted)
+        query = CalendarQuery(
+            session=session, reader=reader, scope=resolved, window=frame, kinds=wanted, open_only=open_only
+        )
         found: list[CalendarItem] = []
         for provider in _PROVIDERS:
             if provider.kinds & wanted:
                 found += await provider.items(query)
         found.sort(key=lambda item: _sort_key(frame, item))
-        overdue, more_overdue = await overdue_items(query)
+        overdue, more_overdue = ([], False) if open_only else await overdue_items(query)
         return CalendarResult(
             scope=parsed,
             window=frame,

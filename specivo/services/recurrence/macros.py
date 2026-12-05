@@ -44,6 +44,11 @@ def _values(local_date: date, locale: str) -> dict[str, str]:
     }
 
 
+def has_macros(text: str | None) -> bool:
+    """Whether *text* holds a ``{{macro}}`` placeholder (known or not)."""
+    return bool(text) and _MACRO_RE.search(text or "") is not None
+
+
 def expand_macros(text: str | None, local_date: date, locale: str = "en") -> str | None:
     """Expand ``{{macro}}`` placeholders in *text* for *local_date*.
 
