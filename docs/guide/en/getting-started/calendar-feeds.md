@@ -12,7 +12,9 @@ due date in Specivo shows up there without you doing anything.
 A feed works one way. Moving or deleting an event in the calendar application changes nothing in
 Specivo.
 
-Open **Calendar feeds** from your account menu (your avatar and name in the header).
+Open **Calendar feeds** from your account menu (your avatar and name in the header), or select
+**Subscribe** on [My calendar or a project's calendar](calendar.md): the form opens filled in for
+your items or for that project.
 
 <!-- screenshot: calendar feeds page with two feeds (ACME data) -->
 

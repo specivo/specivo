@@ -47,6 +47,7 @@ sprint, wiki) that the rest of this guide uses.
 | Add structured fields like story points or git branches | [Issue metadata](metadata/index.md) |
 | Plan releases and sprints | [Versions & roadmap](projects/versions.md), [Sprints](projects/sprints.md) |
 | Schedule issues to recur automatically | [Recurring tasks](projects/recurring-tasks.md) |
+| See what is due, by day, with overdue and at-risk work first | [Calendar](getting-started/calendar.md) |
 | See your due dates, versions and sprints in your calendar application | [Calendar feeds](getting-started/calendar-feeds.md) |
 | Write and organize documentation | [Wiki & knowledge base](wiki/index.md) |
 | Link commits and pull requests from GitHub, GitLab, Gitea or Forgejo to issues | [Repository integrations](integrations/repositories.md) |
