@@ -1,0 +1,546 @@
+"""The decision log over REST: CRUD, numbering, supersede, links, filters, sources and the access matrix.
+
+Driven as non-admin users (an admin bypasses the roles): a recorder
+(``manage_decisions``), a reader of issues only, a reader of the wiki only, a
+manager (``*``), a non-member, a key limited to another project, a request
+without credentials, and agents working for a person or for nobody. A
+refusal never shows a decision's title, and a source or link target the
+reader may not open is absent from the JSON (no ref, no title).
+"""
+
+from __future__ import annotations
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.decision import Decision, DecisionLink
+from specivo.models.issue import Issue
+from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.ref_resolution import resolve_refs
+from tests.integration.decision_world import World, build_world, call, record
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+TITLE = "Use PostgreSQL"
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> World:
+    return await build_world(db_session, "DLA")
+
+
+def _url(world: World, number: int, tail: str = "") -> str:
+    return f"{world.base}{number}/{tail}"
+
+
+# ---------------------------------------------------------------------------
+# Create, read, numbering
+# ---------------------------------------------------------------------------
+
+
+async def test_create_numbers_per_project_and_records_the_person(client: AsyncClient, world: World) -> None:
+    first = await record(
+        client,
+        world,
+        rationale="It is what we run already.",
+        decided_on="2026-12-01",
+        deciders=[{"login": world.user("recorder").login}, {"name": "Nok Sriwan"}],
+        source=world.ref("open"),
+    )
+    second = await record(client, world, title="Keep one region")
+    assert first["ref"] == f"decision:{world.project.key}/1"
+    assert second["number"] == 2
+    assert first["status"] == "accepted"
+    assert first["needs_implementation"] is True
+    assert first["deciders"] == [
+        {"login": world.user("recorder").login, "display_name": world.user("recorder").display_name, "name": None},
+        {"login": None, "display_name": None, "name": "Nok Sriwan"},
+    ]
+    assert first["source"]["type"] == "issue"
+    assert first["source"]["ref"] == world.ref("open")
+    assert first["source"]["title"] == "Pick the database"
+    # A person's own key: an agent act through that key, by that person.
+    assert first["provenance"]["origin"] == "agent"
+    assert first["recorded_by"] == world.user("recorder").login
+    assert first["autonomous"] is False
+
+
+async def test_a_browser_session_records_the_person(client: AsyncClient, world: World) -> None:
+    from tests.integration.test_link_provenance_api import _use_browser
+
+    await _use_browser(client, world.user("recorder"))
+    resp = await client.post(world.base, json={"title": TITLE, "statement": "x"})
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["provenance"]["origin"] == "person"
+    assert body["recorded"] == world.user("recorder").login
+    assert body["agent"] is None
+
+
+async def test_a_deleted_number_is_not_given_again(client: AsyncClient, world: World) -> None:
+    await record(client, world)
+    second = await record(client, world, title="Second")
+    resp = await call(client, world, "recorder", "DELETE", _url(world, second["number"]))
+    assert resp.status_code == 204
+    third = await record(client, world, title="Third")
+    assert third["number"] == 3
+    resp = await call(client, world, "recorder", "GET", _url(world, 2))
+    assert resp.status_code == 404
+    assert resp.json()["errors"][0]["message"] == "Decision not found"
+
+
+async def test_comment_and_page_sources(client: AsyncClient, world: World) -> None:
+    by_comment = await record(client, world, source=f"{world.ref('open')}#1")
+    by_page = await record(client, world, source=world.page_ref)
+    assert by_comment["source"]["type"] == "comment"
+    assert by_comment["source"]["ref"] == f"{world.ref('open')}#1"
+    assert "#journal-" in by_comment["source"]["url"]
+    assert by_page["source"] == {
+        "type": "wiki_page",
+        "ref": world.page_ref,
+        "title": "Design notes",
+        "url": by_page["source"]["url"],
+    }
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["DLA-2", "DLA-2#1", "DLA-1#2", "DLA-1#9", "DLA-99", "wiki:DLA/missing", "DLAH-1", "NOPE-1"],
+)
+async def test_a_source_you_may_not_open_answers_like_a_missing_one(
+    client: AsyncClient, world: World, source: str
+) -> None:
+    resp = await call(
+        client, world, "recorder", "POST", world.base, json={"title": TITLE, "statement": "x", "source": source}
+    )
+    assert resp.status_code == 422, resp.text
+    error = resp.json()["errors"][0]
+    assert error["code"] == "source_not_found"
+    assert error["message"] == "Source not found"
+
+
+async def test_hidden_sources_leave_no_trace_for_a_reader(client: AsyncClient, world: World) -> None:
+    private_issue = await record(client, world, "manager", source=world.ref("secret"))
+    private_note = await record(client, world, "manager", source=f"{world.ref('open')}#2")
+    assert private_issue["source"]["title"] == "Secret vendor terms"
+    assert private_note["source"]["ref"] == f"{world.ref('open')}#2"
+    for number in (private_issue["number"], private_note["number"]):
+        resp = await call(client, world, "recorder", "GET", _url(world, number))
+        assert resp.status_code == 200
+        assert resp.json()["source"] is None
+        assert "Secret vendor" not in resp.text
+        assert world.ref("secret") not in resp.text
+        assert f"{world.ref('open')}#2" not in resp.text
+
+
+# ---------------------------------------------------------------------------
+# Update, conflicts, delete
+# ---------------------------------------------------------------------------
+
+
+async def test_update_changes_sent_fields_and_refuses_a_stale_lock_version(client: AsyncClient, world: World) -> None:
+    created = await record(client, world, rationale="Old reason", decided_on="2026-12-01", source=world.ref("open"))
+    resp = await call(
+        client,
+        world,
+        "recorder",
+        "PATCH",
+        _url(world, 1),
+        json={"lock_version": created["lock_version"], "title": "Use PostgreSQL 19", "rationale": None, "source": None},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["title"] == "Use PostgreSQL 19"
+    assert body["rationale"] is None
+    assert body["source"] is None
+    assert body["decided_on"] == "2026-12-01"
+    assert body["lock_version"] == created["lock_version"] + 1
+    stale = await call(
+        client, world, "recorder", "PATCH", _url(world, 1), json={"lock_version": created["lock_version"], "title": "x"}
+    )
+    assert stale.status_code == 409
+    assert stale.json()["errors"][0]["code"] == "conflict_lock_version"
+
+
+async def test_superseded_cannot_be_set_by_update_or_create(client: AsyncClient, world: World) -> None:
+    created = await record(client, world)
+    resp = await call(
+        client,
+        world,
+        "recorder",
+        "PATCH",
+        _url(world, 1),
+        json={"lock_version": created["lock_version"], "status": "superseded"},
+    )
+    assert resp.status_code == 422
+    resp = await call(
+        client, world, "recorder", "POST", world.base, json={"title": TITLE, "statement": "x", "status": "superseded"}
+    )
+    assert resp.status_code == 422
+
+
+async def test_update_requires_lock_version_and_refuses_clearing_the_title(client: AsyncClient, world: World) -> None:
+    created = await record(client, world)
+    assert (await call(client, world, "recorder", "PATCH", _url(world, 1), json={"title": "x"})).status_code == 422
+    resp = await call(
+        client,
+        world,
+        "recorder",
+        "PATCH",
+        _url(world, 1),
+        json={"lock_version": created["lock_version"], "title": None},
+    )
+    assert resp.status_code == 422
+
+
+async def test_unknown_decider_login_is_refused(client: AsyncClient, world: World) -> None:
+    for login in ("nobody_here", "DLA_NOBODY"):
+        resp = await call(
+            client,
+            world,
+            "recorder",
+            "POST",
+            world.base,
+            json={"title": TITLE, "statement": "x", "deciders": [{"login": login}]},
+        )
+        assert resp.status_code == 422, login
+        assert resp.json()["errors"][0]["field"] == "deciders"
+
+
+# ---------------------------------------------------------------------------
+# Supersede
+# ---------------------------------------------------------------------------
+
+
+async def test_supersede_chain_and_cycles(client: AsyncClient, world: World) -> None:
+    for title in ("One", "Two", "Three"):
+        await record(client, world, title=title)
+    resp = await call(client, world, "recorder", "POST", _url(world, 1, "supersede/"), json={"by": 2})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "superseded"
+    assert resp.json()["superseded_by"] == 2
+    resp = await call(client, world, "recorder", "POST", _url(world, 2, "supersede/"), json={"by": 3})
+    assert resp.status_code == 200
+    two = (await call(client, world, "recorder", "GET", _url(world, 2))).json()
+    assert two["supersedes"] == [1]
+    assert two["superseded_by"] == 3
+    three = (await call(client, world, "recorder", "GET", _url(world, 3))).json()
+    assert three["supersedes"] == [2]
+    for old, by in ((3, 1), (3, 2), (2, 1)):
+        resp = await call(client, world, "recorder", "POST", _url(world, old, "supersede/"), json={"by": by})
+        assert resp.status_code == 422, (old, by)
+        assert resp.json()["errors"][0]["code"] == "supersede_cycle"
+    resp = await call(client, world, "recorder", "POST", _url(world, 3, "supersede/"), json={"by": 3})
+    assert resp.json()["errors"][0]["code"] == "supersede_self"
+    resp = await call(client, world, "recorder", "POST", _url(world, 3, "supersede/"), json={"by": 99})
+    assert resp.status_code == 422
+
+
+async def test_supersede_checks_a_given_lock_version(client: AsyncClient, world: World) -> None:
+    first = await record(client, world)
+    await record(client, world, title="Two")
+    resp = await call(
+        client,
+        world,
+        "recorder",
+        "POST",
+        _url(world, 1, "supersede/"),
+        json={"by": 2, "lock_version": first["lock_version"] + 5},
+    )
+    assert resp.status_code == 409
+
+
+async def test_deleting_the_superseding_decision_leaves_the_old_one_superseded(
+    client: AsyncClient, world: World
+) -> None:
+    await record(client, world)
+    await record(client, world, title="Two")
+    await call(client, world, "recorder", "POST", _url(world, 1, "supersede/"), json={"by": 2})
+    assert (await call(client, world, "recorder", "DELETE", _url(world, 2))).status_code == 204
+    one = (await call(client, world, "recorder", "GET", _url(world, 1))).json()
+    assert one["status"] == "superseded"
+    assert one["superseded_by"] is None
+
+
+async def test_reopening_a_superseded_decision_clears_superseded_by(client: AsyncClient, world: World) -> None:
+    await record(client, world)
+    await record(client, world, title="Two")
+    old = (await call(client, world, "recorder", "POST", _url(world, 1, "supersede/"), json={"by": 2})).json()
+    resp = await call(
+        client,
+        world,
+        "recorder",
+        "PATCH",
+        _url(world, 1),
+        json={"lock_version": old["lock_version"], "status": "accepted"},
+    )
+    assert resp.json()["superseded_by"] is None
+    assert (await call(client, world, "recorder", "GET", _url(world, 2))).json()["supersedes"] == []
+
+
+# ---------------------------------------------------------------------------
+# Links
+# ---------------------------------------------------------------------------
+
+
+async def test_links_by_type(client: AsyncClient, world: World) -> None:
+    await record(client, world)
+    links = _url(world, 1, "links/")
+    implemented = await call(
+        client, world, "recorder", "POST", links, json={"link_type": "implemented_by", "target": world.ref("open")}
+    )
+    assert implemented.status_code == 201, implemented.text
+    assert implemented.json()["target"] == world.ref("open")
+    assert implemented.json()["provenance"]["origin"] == "agent"
+    documented = await call(
+        client, world, "recorder", "POST", links, json={"link_type": "documented_in", "target": world.page_ref}
+    )
+    assert documented.status_code == 201
+    relates = await call(
+        client, world, "recorder", "POST", links, json={"link_type": "relates", "target": world.page_ref}
+    )
+    assert relates.status_code == 201
+    for link_type, target in (("implemented_by", world.page_ref), ("documented_in", world.ref("open"))):
+        resp = await call(client, world, "recorder", "POST", links, json={"link_type": link_type, "target": target})
+        assert resp.status_code == 422
+        assert resp.json()["errors"][0]["code"] == "link_target_type"
+    again = await call(
+        client, world, "recorder", "POST", links, json={"link_type": "implemented_by", "target": world.ref("open")}
+    )
+    assert again.json()["errors"][0]["code"] == "link_exists"
+    comment = await call(
+        client, world, "recorder", "POST", links, json={"link_type": "relates", "target": f"{world.ref('open')}#1"}
+    )
+    assert comment.status_code == 422
+    hidden = await call(
+        client, world, "recorder", "POST", links, json={"link_type": "relates", "target": world.ref("secret")}
+    )
+    assert hidden.json()["errors"][0]["code"] == "target_not_found"
+    body = (await call(client, world, "recorder", "GET", _url(world, 1))).json()
+    assert [link["link_type"] for link in body["links"]] == ["implemented_by", "documented_in", "relates"]
+    gone = await call(client, world, "recorder", "DELETE", _url(world, 1, f"links/{implemented.json()['id']}/"))
+    assert gone.status_code == 204
+    missing = await call(client, world, "recorder", "DELETE", _url(world, 1, f"links/{implemented.json()['id']}/"))
+    assert missing.status_code == 404
+
+
+async def test_a_link_to_a_hidden_item_is_left_out_and_cannot_be_removed(client: AsyncClient, world: World) -> None:
+    await record(client, world)
+    resp = await call(
+        client,
+        world,
+        "manager",
+        "POST",
+        _url(world, 1, "links/"),
+        json={"link_type": "implemented_by", "target": world.ref("secret")},
+    )
+    assert resp.status_code == 201
+    body = await call(client, world, "recorder", "GET", _url(world, 1))
+    assert body.json()["links"] == []
+    assert "Secret vendor" not in body.text
+    gone = await call(client, world, "recorder", "DELETE", _url(world, 1, f"links/{resp.json()['id']}/"))
+    assert gone.status_code == 404
+    assert gone.json()["errors"][0]["message"] == "Link not found"
+
+
+async def test_deleting_an_issue_drops_its_links_and_empties_the_source(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await record(client, world, source=world.ref("open"))
+    await call(
+        client,
+        world,
+        "recorder",
+        "POST",
+        _url(world, 1, "links/"),
+        json={"link_type": "implemented_by", "target": world.ref("open")},
+    )
+    issue_id = world.issues["open"].id
+    await db_session.execute(delete(Issue).where(Issue.id == issue_id))
+    await db_session.commit()
+    decision = await db_session.scalar(select(Decision).where(Decision.project_id == world.project.id))
+    assert decision is not None
+    await db_session.refresh(decision)
+    assert decision.source_issue_id is None
+    links = await db_session.scalar(select(DecisionLink.id).where(DecisionLink.decision_id == decision.id))
+    assert links is None
+
+
+# ---------------------------------------------------------------------------
+# Lists and filters
+# ---------------------------------------------------------------------------
+
+
+async def test_list_filters(client: AsyncClient, world: World) -> None:
+    await record(client, world, title="Pick Valkey", decided_on="2026-11-01", deciders=[{"name": "Nok Sriwan"}])
+    await record(client, world, title="Use PostgreSQL", status="proposed", source=world.ref("open"))
+    await record(client, world, title="Drop the cache", status="rejected", statement="No 100% need_for it")
+    resp = await call(client, world, "reader", "GET", world.base)
+    assert resp.status_code == 200
+    assert [d["number"] for d in resp.json()["items"]] == [3, 2, 1]
+    assert resp.json()["total_count"] == 3
+
+    async def numbers(**params: object) -> list[int]:
+        resp = await call(client, world, "reader", "GET", world.base, params=params)
+        assert resp.status_code == 200, resp.text
+        return [d["number"] for d in resp.json()["items"]]
+
+    assert await numbers(status="current") == [2, 1]
+    assert await numbers(status=["rejected", "proposed"]) == [3, 2]
+    assert await numbers(q="valkey") == [1]
+    assert await numbers(q="100%") == [3]
+    assert await numbers(q="need_") == [3]
+    assert await numbers(decider="nok sriwan") == [1]
+    assert await numbers(until="2026-11-02") == [1]
+    assert await numbers(item=world.ref("open")) == [2]
+    assert await numbers(item=world.ref("secret")) == []
+    assert await numbers(limit=1, offset=1) == [2]
+
+
+async def test_item_filter_counts_links_and_comment_sources(client: AsyncClient, world: World) -> None:
+    await record(client, world, source=f"{world.ref('open')}#1")
+    await record(client, world, title="Two")
+    await record(client, world, "manager", title="Three", source=f"{world.ref('open')}#2")
+    await call(
+        client,
+        world,
+        "recorder",
+        "POST",
+        _url(world, 2, "links/"),
+        json={"link_type": "relates", "target": world.ref("open")},
+    )
+    resp = await call(client, world, "recorder", "GET", world.base, params={"item": world.ref("open")})
+    assert [d["number"] for d in resp.json()["items"]] == [2, 1]
+    resp = await call(client, world, "manager", "GET", world.base, params={"item": world.ref("open")})
+    assert [d["number"] for d in resp.json()["items"]] == [3, 2, 1]
+
+
+# ---------------------------------------------------------------------------
+# Access matrix
+# ---------------------------------------------------------------------------
+
+
+async def test_readers_of_issues_or_the_wiki_read_but_do_not_write(client: AsyncClient, world: World) -> None:
+    created = await record(client, world)
+    for who in ("reader", "wiki_reader", "manager"):
+        resp = await call(client, world, who, "GET", _url(world, 1))
+        assert resp.status_code == 200, who
+    for who in ("reader", "wiki_reader"):
+        resp = await call(client, world, who, "POST", world.base, json={"title": "x", "statement": "y"})
+        assert resp.status_code == 403, who
+        resp = await call(
+            client, world, who, "PATCH", _url(world, 1), json={"lock_version": created["lock_version"], "title": "x"}
+        )
+        assert resp.status_code == 403, who
+        assert (await call(client, world, who, "DELETE", _url(world, 1))).status_code == 403
+
+
+async def test_a_project_you_cannot_read_is_the_same_404_as_a_missing_one(client: AsyncClient, world: World) -> None:
+    await record(client, world)
+    hidden_base = f"/api/v1/projects/{world.hidden.key}/decisions/"
+    resp = await call(client, world, "manager", "POST", hidden_base, json={"title": "Hidden plan", "statement": "x"})
+    assert resp.status_code == 201
+    unknown = await call(client, world, "recorder", "GET", "/api/v1/projects/ZZQ/decisions/1/")
+    for who, path in (
+        ("recorder", f"{hidden_base}1/"),
+        ("outsider", _url(world, 1)),
+        ("scoped", _url(world, 1)),
+    ):
+        resp = await call(client, world, who, "GET", path)
+        assert resp.status_code == 404, who
+        key = path.split("/")[4]
+        assert resp.json()["errors"][0]["message"] == unknown.json()["errors"][0]["message"].replace("ZZQ", key)
+        assert resp.json()["errors"][0]["code"] == unknown.json()["errors"][0]["code"]
+        assert TITLE not in resp.text
+        assert "Hidden plan" not in resp.text
+    for path in (f"{hidden_base}1/", f"{hidden_base}2/"):
+        resp = await call(client, world, "recorder", "GET", path)
+        assert resp.status_code == 404
+    resp = await call(client, world, None, "GET", _url(world, 1))
+    assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# On behalf of, audit
+# ---------------------------------------------------------------------------
+
+
+async def test_an_agent_records_on_behalf_of_its_person(client: AsyncClient, world: World) -> None:
+    body = await record(client, world, "agent_for_recorder")
+    recorder = world.user("recorder").login
+    assert body["provenance"]["origin"] == "agent"
+    assert body["on_behalf_of"] == recorder
+    assert body["recorded"].endswith(f"on behalf of {recorder}")
+    shown = (await call(client, world, "reader", "GET", _url(world, 1))).json()
+    assert shown["recorded"].endswith(f"on behalf of {recorder}")
+
+
+async def test_an_agent_for_a_person_without_the_permission_is_refused(client: AsyncClient, world: World) -> None:
+    resp = await call(client, world, "agent_for_reader", "POST", world.base, json={"title": TITLE, "statement": "x"})
+    assert resp.status_code == 403
+    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+
+
+async def test_an_autonomous_agent_records_as_itself(client: AsyncClient, world: World) -> None:
+    body = await record(client, world, "loner")
+    assert body["autonomous"] is True
+    assert body["recorded"].endswith("(autonomous)")
+
+
+async def test_writes_are_audited_without_text(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
+    created = await record(client, world)
+    await record(client, world, title="Two")
+    await call(
+        client,
+        world,
+        "recorder",
+        "PATCH",
+        _url(world, 1),
+        json={"lock_version": created["lock_version"], "title": "New"},
+    )
+    await call(client, world, "recorder", "POST", _url(world, 1, "supersede/"), json={"by": 2})
+    await call(client, world, "recorder", "DELETE", _url(world, 2))
+    rows = list(
+        (
+            await db_session.execute(
+                select(SecurityAuditLog)
+                .where(SecurityAuditLog.user_id == world.user("recorder").id)
+                .where(SecurityAuditLog.event_type.like("decision_%"))
+                .order_by(SecurityAuditLog.id)
+            )
+        ).scalars()
+    )
+    events = [(row.event_type, row.details.get("number")) for row in rows]
+    assert events == [
+        ("decision_created", 1),
+        ("decision_created", 2),
+        ("decision_updated", 1),
+        ("decision_superseded", 1),
+        ("decision_deleted", 2),
+    ]
+    assert rows[2].details["changed"] == ["title"]
+    assert rows[3].details["by"] == 2
+    assert all(row.details["source"] == "api" for row in rows)
+    assert all(row.project_id == world.project.id for row in rows)
+    assert all(TITLE not in str(row.details) and "New" not in str(row.details) for row in rows)
+
+
+# ---------------------------------------------------------------------------
+# Refs
+# ---------------------------------------------------------------------------
+
+
+async def test_decision_refs_resolve_for_readers_only(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    await record(client, world)
+    ref = f"decision:{world.project.key}/1"
+    seen = await resolve_refs(db_session, world.user("wiki_reader"), [ref, f"decision:{world.project.key}/9"])
+    assert seen[0].visible is True
+    assert seen[0].url == f"/projects/{world.project.key}/decisions/1/"
+    assert seen[1].visible is False
+    hidden = await resolve_refs(db_session, world.user("outsider"), [ref, "decision:ZZQ/1"])
+    assert [r.visible for r in hidden] == [False, False]
+    assert hidden[0].error == hidden[1].error

@@ -23,6 +23,7 @@ from specivo.models.billing_rate import BillingRate
 from specivo.models.concept import ConceptExtractionSource, ConceptMention, EntityConcept
 from specivo.models.credential import CredentialAuditLog, ExternalSystem, IssuedCredential
 from specivo.models.currency import Currency
+from specivo.models.decision import Decision, DecisionDecider, DecisionLink
 from specivo.models.entity_link import EntityLink
 from specivo.models.exchange_rate import ExchangeRate
 from specivo.models.hermes_receiver import HermesDelivery, HermesReceiver
@@ -162,6 +163,9 @@ __all__ = [
     "ExchangeRate",
     "ExternalParticipant",
     "ProjectKeyAlias",
+    "Decision",
+    "DecisionDecider",
+    "DecisionLink",
     "Meeting",
     "MeetingLink",
     "MeetingParticipant",

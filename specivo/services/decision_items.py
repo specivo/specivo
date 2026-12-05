@@ -1,0 +1,279 @@
+"""The issues, comments and wiki pages a decision names: resolving them on a write, showing them on a read.
+
+**Writing** (:func:`resolve_source`, :func:`resolve_target`). A source is an
+issue (``ACME-12``), a comment of an issue or a page (``ACME-12#3``,
+``wiki:ACME/slug#2``) or a wiki page (``wiki:ACME/slug``); a link target is
+an issue or a page. The writer must be able to open it now, by the rules of
+the issue and wiki pages (a private comment: their own, or ``view_private_notes``).
+One that does not exist and one they may not open answer the same 422 so a write cannot probe for hidden items. An agent
+acting for a person: the "on behalf of" guard checks the person sees the
+item (``decision_access.require_manage``), and a private comment must be
+readable by the person too.
+
+**Reading** (:func:`load_view`). For a batch of decisions and links, what one
+reader may be shown: a source or a target the reader may not open is left
+out entirely (no key, no title, no hint that there was one), exactly as when
+there is none. Visibility goes through the link graph's reader
+(``entity_link_service._Reader``), the same rules as every other read.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+
+from specivo.core.exceptions import AppError
+from specivo.core.i18n import gettext as _
+from specivo.models.journal import Journal
+from specivo.models.project import Project
+from specivo.services import acting_principal
+from specivo.services.entity_link_refs import ANCHOR_COMMENT, RefError
+from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_ref, item_type, parse_item_ref, resolve_item_ref
+from specivo.services.permission_service import Permission, check_permission, projects_granting
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.decision import Decision, DecisionLink
+    from specivo.models.user import User
+    from specivo.services.entity_link_model import LinkNode, NodeKey
+
+SOURCE_ISSUE = "issue"
+SOURCE_COMMENT = "comment"
+SOURCE_WIKI_PAGE = "wiki_page"
+
+CODE_SOURCE_NOT_FOUND = "source_not_found"
+CODE_TARGET_NOT_FOUND = "target_not_found"
+_ITEM_TYPES = (ISSUE, WIKI_PAGE)
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """A decision's source as stored: exactly one of the three ids, and the item the guard checks."""
+
+    issue_id: int | None = None
+    journal_id: int | None = None
+    wiki_page_id: int | None = None
+    item: acting_principal.Item | None = None
+
+    def columns(self) -> dict[str, int | None]:
+        return {
+            "source_issue_id": self.issue_id,
+            "source_journal_id": self.journal_id,
+            "source_wiki_page_id": self.wiki_page_id,
+        }
+
+
+NO_SOURCE = Source()
+
+
+def _missing(code: str, field: str, _ref: str) -> AppError:
+    """The one answer for an item that does not exist and one the writer may not open (the ref is not echoed)."""
+    message = _("Source not found") if field == "source" else _("Target not found")
+    return AppError(code=code, message=message, status_code=422, field=field)
+
+
+async def _visible_item(session: AsyncSession, actor: User, ref: str, code: str, field: str) -> tuple[NodeKey, Any]:
+    """The issue or page *ref* names if *actor* may open it, with the parsed ref; else the 422 of *code*."""
+    try:
+        parsed = parse_item_ref(ref)
+    except RefError:
+        raise _missing(code, field, ref) from None
+    if parsed.type not in _ITEM_TYPES:
+        raise AppError(
+            code="validation_error",
+            message=_("Give an issue (ACME-12) or a wiki page (wiki:ACME/slug)"),
+            status_code=422,
+            field=field,
+        )
+    try:
+        node = await resolve_item_ref(session, actor, item_ref(parsed.type, parsed.project_key, parsed.key))
+    except AppError as exc:
+        if exc.status_code in (401, 403, 404):
+            raise _missing(code, field, ref) from None
+        raise
+    return node, parsed
+
+
+async def resolve_target(session: AsyncSession, actor: User, ref: str) -> NodeKey:
+    """The issue or wiki page *ref* (no anchor) names, if *actor* may open it; else 422 ``target_not_found``."""
+    node, parsed = await _visible_item(session, actor, ref, CODE_TARGET_NOT_FOUND, "target")
+    if parsed.anchor is not None:
+        raise AppError(
+            code="validation_error",
+            message=_("A link goes to an issue or a page, not to a comment"),
+            status_code=422,
+            field="target",
+        )
+    return node
+
+
+async def resolve_source(session: AsyncSession, actor: User, ref: str) -> Source:
+    """The source *ref* names (see the module docstring); 422 ``source_not_found`` for one *actor* may not open."""
+    node, parsed = await _visible_item(session, actor, ref, CODE_SOURCE_NOT_FOUND, "source")
+    item: acting_principal.Item = (node[0], int(node[1]))
+    if parsed.anchor is None:
+        if node[0] == ISSUE:
+            return Source(issue_id=item[1], item=item)
+        return Source(wiki_page_id=item[1], item=item)
+    if parsed.anchor.kind != ANCHOR_COMMENT:  # pragma: no cover - the grammar gives issues and pages no other anchor
+        raise _missing(CODE_SOURCE_NOT_FOUND, "source", ref)
+    parent = Journal.issue_id if node[0] == ISSUE else Journal.wiki_page_id
+    journal = await session.scalar(
+        select(Journal).where(parent == item[1], Journal.sequence == parsed.anchor.number, Journal.notes.is_not(None))
+    )
+    if journal is None or not await note_readable(session, actor, journal):
+        raise _missing(CODE_SOURCE_NOT_FOUND, "source", ref)
+    await _person_reads_note(session, actor, journal)
+    return Source(journal_id=journal.id, item=item)
+
+
+async def note_readable(session: AsyncSession, user: User, journal: Journal) -> bool:
+    """Whether *user* may read the comment *journal*: not private, their own, or ``view_private_notes``."""
+    if not journal.is_private or journal.user_id == user.id:
+        return True
+    return await check_permission(user, journal.project_id, Permission.VIEW_PRIVATE_NOTES, session)
+
+
+async def _person_reads_note(session: AsyncSession, actor: User, journal: Journal) -> None:
+    """An agent acting for a person names a private comment only when the person may read it too (403, audited)."""
+    from specivo.models.user import User as UserModel
+
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else or not journal.is_private:
+        return
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    if person is not None and await note_readable(session, person, journal):
+        return
+    await acting_principal.refuse(
+        session,
+        actor,
+        principal,
+        Permission.MANAGE_DECISIONS,
+        journal.project_id,
+        acting_principal.CODE_NOT_PERMITTED,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Reading
+# ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class ItemsView:
+    """What one reader may be shown of the sources and link targets of some decisions."""
+
+    # Visible issues and pages, described.
+    nodes: dict[NodeKey, LinkNode] = field(default_factory=dict)
+    # Readable comments: journal id -> (its issue or page, its sequence).
+    comments: dict[int, tuple[NodeKey, int]] = field(default_factory=dict)
+
+    def source(self, decision: Decision) -> dict[str, Any] | None:
+        """The source of *decision* as the reader may see it, or None (none, gone, or hidden)."""
+        if decision.source_issue_id is not None:
+            return self._item_source(SOURCE_ISSUE, (ISSUE, decision.source_issue_id))
+        if decision.source_wiki_page_id is not None:
+            return self._item_source(SOURCE_WIKI_PAGE, (WIKI_PAGE, decision.source_wiki_page_id))
+        if decision.source_journal_id is not None and decision.source_journal_id in self.comments:
+            parent, sequence = self.comments[decision.source_journal_id]
+            node = self.nodes.get(parent)
+            if node is None:
+                return None
+            url = f"{node.url}#journal-{decision.source_journal_id}" if parent[0] == ISSUE else node.url
+            return {"type": SOURCE_COMMENT, "ref": f"{node.ref}#{sequence}", "title": node.title, "url": url}
+        return None
+
+    def source_node(self, decision: Decision) -> NodeKey | None:
+        """The issue or page the reader sees as *decision*'s source (a comment's parent), or None."""
+        if self.source(decision) is None:
+            return None
+        if decision.source_journal_id is not None:
+            return self.comments[decision.source_journal_id][0]
+        if decision.source_issue_id is not None:
+            return (ISSUE, decision.source_issue_id)
+        return (WIKI_PAGE, decision.source_wiki_page_id)
+
+    def _item_source(self, kind: str, key: NodeKey) -> dict[str, Any] | None:
+        node = self.nodes.get(key)
+        if node is None:
+            return None
+        return {"type": kind, "ref": node.ref, "title": node.title, "url": node.url}
+
+    def target(self, link: DecisionLink) -> LinkNode | None:
+        """The target of *link* if the reader may see it, else None (the link is not shown)."""
+        return self.nodes.get(target_of(link))
+
+
+def target_of(link: DecisionLink) -> NodeKey:
+    """``("issue", id)`` or ``("wiki_page", id)`` of a link's target."""
+    if link.target_issue_id is not None:
+        return (ISSUE, link.target_issue_id)
+    return (WIKI_PAGE, link.target_wiki_page_id)
+
+
+def _direct_nodes(decisions: list[Decision], links: Iterable[DecisionLink]) -> set[NodeKey]:
+    """The issues and pages named directly: link targets and issue or page sources."""
+    nodes: set[NodeKey] = {target_of(link) for link in links}
+    nodes |= {(ISSUE, d.source_issue_id) for d in decisions if d.source_issue_id is not None}
+    nodes |= {(WIKI_PAGE, d.source_wiki_page_id) for d in decisions if d.source_wiki_page_id is not None}
+    return nodes
+
+
+async def _readable_comments(
+    session: AsyncSession, reader: User, journals: list[Journal], visible: set[NodeKey]
+) -> dict[int, tuple[NodeKey, int]]:
+    """The comments among *journals* *reader* may read, on an issue or page they see."""
+    allowed = await _private_note_projects(session, reader, journals)
+    out: dict[int, tuple[NodeKey, int]] = {}
+    for journal in journals:
+        readable = not journal.is_private or journal.user_id == reader.id or journal.project_id in allowed
+        if readable and _journal_parent(journal) in visible:
+            out[journal.id] = (_journal_parent(journal), journal.sequence)
+    return out
+
+
+async def load_view(
+    session: AsyncSession, reader: User, decisions: Iterable[Decision], links: Iterable[DecisionLink] = ()
+) -> ItemsView:
+    """What *reader* may be shown of the sources of *decisions* and the targets of *links*, in a few queries."""
+    from specivo.services.entity_link_service import _Reader
+
+    decisions = list(decisions)
+    journal_ids = {d.source_journal_id for d in decisions if d.source_journal_id is not None}
+    journals = list((await session.execute(select(Journal).where(Journal.id.in_(journal_ids)))).scalars())
+    nodes = _direct_nodes(decisions, links) | {_journal_parent(j) for j in journals}
+    view = ItemsView()
+    if not nodes:
+        return view
+    visibility = _Reader(session, reader)
+    await visibility.load(nodes)
+    visible = {node for node in nodes if visibility.visible(node)}
+    view.comments = await _readable_comments(session, reader, journals, visible)
+    view.nodes = await _described(session, visible)
+    return view
+
+
+async def _described(session: AsyncSession, visible: set[NodeKey]) -> dict[NodeKey, LinkNode]:
+    out: dict[NodeKey, LinkNode] = {}
+    for node_type in _ITEM_TYPES:
+        ids = {node_id for kind, node_id in visible if kind == node_type}
+        if ids:
+            out.update(await item_type(node_type).describe(session, ids))
+    return out
+
+
+def _journal_parent(journal: Journal) -> NodeKey:
+    return (ISSUE, journal.issue_id) if journal.issue_id is not None else (WIKI_PAGE, journal.wiki_page_id)
+
+
+async def _private_note_projects(session: AsyncSession, reader: User, journals: list[Journal]) -> set[int]:
+    """The projects of the others' private comments among *journals* in which *reader* may read them."""
+    wanted = {j.project_id for j in journals if j.is_private and j.user_id != reader.id}
+    if not wanted:
+        return set()
+    projects = (await session.execute(select(Project).where(Project.id.in_(wanted)))).scalars()
+    return await projects_granting(session, reader, list(projects), Permission.VIEW_PRIVATE_NOTES)

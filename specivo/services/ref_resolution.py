@@ -10,7 +10,8 @@ answer says:
   ``view_wiki`` with the wiki module on; meetings:
   ``meeting_visibility.visible_meetings_clause``, which binds an agent to the
   person it works for; a comment anchor also needs the note to be readable,
-  a passage anchor the passage to exist);
+  a passage anchor the passage to exist; decisions: ``view_issues`` or
+  ``view_wiki`` in their project, ``decision_access``);
 - ``current``: the ref of the item now, when that differs from what was
   written: a renamed project's old key, an issue moved to another project, a
   renamed wiki page (only for a visible item);
@@ -43,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import RESOLVE_REFS_MAX
 from specivo.core.exceptions import ValidationError
+from specivo.models.decision import Decision
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
 from specivo.models.meeting import Meeting
@@ -51,9 +53,11 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage, WikiRedirect
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
 from specivo.services.entity_link_types import (
+    DECISION,
     ISSUE,
     MEETING,
     WIKI_PAGE,
+    decision_url,
     issue_url,
     meeting_url,
     parse_item_ref,
@@ -331,6 +335,36 @@ async def _meetings(
     return out
 
 
+async def _decisions(
+    session: AsyncSession, reader: User, refs: list[ItemRef], keys: dict[str, KeyedProject]
+) -> dict[ItemRef, _Found]:
+    """Decisions by project and number, in projects whose decisions the reader may read."""
+    from specivo.services.decision_access import readable_among
+
+    asked = {ref: (keys.get(str(ref.project_key), _NO_PROJECT), ref.key) for ref in refs}
+    # A key that names no project still asks (under no project id), so it costs what a hidden one does.
+    granted = await readable_among(session, reader, {p.id for p in keys.values()})
+    pairs = sorted({(project.id, number) for project, number in asked.values()})
+    rows = await session.execute(
+        select(Decision.project_id, Decision.number, Decision.id, Decision.updated_at).where(
+            tuple_(Decision.project_id, Decision.number).in_(pairs)
+        )
+    )
+    found = {(project_id, number): (decision_id, updated) for project_id, number, decision_id, updated in rows}
+    out: dict[ItemRef, _Found] = {}
+    for ref, (project, number) in asked.items():
+        if project.id in granted and (project.id, number) in found:
+            decision_id, updated_at = found[(project.id, number)]
+            out[ref] = _Found(
+                ItemRef(DECISION, project.key, number),
+                decision_url(project.key, number),
+                updated_at,
+                decision_id,
+                project.id,
+            )
+    return out
+
+
 #: A readable journal entry by ``(item type, issue or page id, sequence)``: its id and when it last changed.
 type _Entries = dict[tuple[str, int, int], tuple[int, datetime]]
 
@@ -434,4 +468,9 @@ async def _passages(session: AsyncSession, refs: list[ItemRef], items: dict[Item
 
 
 #: The item types this check covers, and the statement that reads each for a batch.
-_RESOLVERS: dict[str, _Resolver] = {ISSUE: _issues, WIKI_PAGE: _wiki_pages, MEETING: _meetings}
+_RESOLVERS: dict[str, _Resolver] = {
+    ISSUE: _issues,
+    WIKI_PAGE: _wiki_pages,
+    MEETING: _meetings,
+    DECISION: _decisions,
+}

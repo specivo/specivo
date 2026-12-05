@@ -114,6 +114,15 @@ class AuditEvent(StrEnum):
     # A meeting was created, changed or deleted. Details hold its ``number``, ``visibility``,
     # the names of the ``changed`` fields and, through a key, ``on_behalf_of`` (a person's id)
     # or ``autonomous``; never its title or any text of it.
+    # A decision of the decision log was recorded, changed, superseded or deleted. Details hold its
+    # ``number``, the ``changed`` field names (``links`` for a link added or removed, with ``link_type``
+    # and ``target`` as ``issue:<id>`` / ``wiki_page:<id>``), ``by`` (the superseding number),
+    # ``source`` (``api``, ``mcp`` or ``web``) and, through a key, ``on_behalf_of`` or ``autonomous``;
+    # never its title, statement or a decider's name.
+    DECISION_CREATED = "decision_created"
+    DECISION_UPDATED = "decision_updated"
+    DECISION_SUPERSEDED = "decision_superseded"
+    DECISION_DELETED = "decision_deleted"
     MEETING_CREATED = "meeting_created"
     MEETING_UPDATED = "meeting_updated"
     MEETING_DELETED = "meeting_deleted"
@@ -647,6 +656,10 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.SPRINT_STARTED,
             AuditEvent.SPRINT_COMPLETED,
             AuditEvent.SCHEDULE_APPLIED,
+            AuditEvent.DECISION_CREATED,
+            AuditEvent.DECISION_UPDATED,
+            AuditEvent.DECISION_SUPERSEDED,
+            AuditEvent.DECISION_DELETED,
             AuditEvent.MEETING_CREATED,
             AuditEvent.MEETING_UPDATED,
             AuditEvent.MEETING_DELETED,

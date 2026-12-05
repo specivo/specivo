@@ -18,6 +18,7 @@ The grammar::
     body    = [ "issue:" ] KEY "-" N          an issue          ACME-12
             | "wiki:" KEY "/" slug            a wiki page       wiki:ACME/release-process
             | "meeting:" KEY "/" N            a meeting         meeting:ACME/12
+            | "decision:" KEY "/" N           a decision        decision:ACME/12
             | "attachment:" N | "commit:" SHA | "pr:" N
     anchor  = "p" N                           a passage of a meeting      meeting:ACME/12#p41
             | N                               a comment of an issue/page  ACME-12#3, wiki:ACME/slug#2

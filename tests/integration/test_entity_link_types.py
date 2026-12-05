@@ -50,7 +50,7 @@ async def test_unknown_and_non_root_types_are_not_found(db_session, world):
     )
     db_session.add(chart)
     await db_session.commit()
-    for ref in ("decision:ELTH-1", f"attachment:{chart.id}", "attachment:nope", "commit:abcdef12", "pr:1"):
+    for ref in ("glossary:ELTH-1", f"attachment:{chart.id}", "attachment:nope", "commit:abcdef12", "pr:1"):
         with pytest.raises(NotFoundError):
             await resolve_root(db_session, world.admin, ref)
 
@@ -77,9 +77,9 @@ async def test_reader_loads_by_type_and_refuses_unknown_types(db_session, world)
     # Not loaded yet: not visible.
     assert not reader.visible((WIKI_PAGE, 10**6))
     with pytest.raises(UnknownItemTypeError):
-        reader.visible(("decision", 1))
+        reader.visible(("glossary", 1))
     # Loading ignores what is not an item (hubs are the hub reader's).
-    await reader.load([("decision", 1)])
+    await reader.load([("glossary", 1)])
 
 
 async def test_anonymous_reader_never_sees_attachments(db_session, world):

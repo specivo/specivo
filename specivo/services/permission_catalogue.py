@@ -98,6 +98,14 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 _l("Add and remove links between issues, such as blocks or relates to."),
             ),
             PermissionInfo(
+                P.MANAGE_DECISIONS,
+                _l("Manage decisions"),
+                _l(
+                    "Record, edit, supersede and delete the project's decisions and link them to issues and pages. "
+                    "Anyone who can view the project's issues or wiki reads them."
+                ),
+            ),
+            PermissionInfo(
                 P.MANAGE_SUBTASKS,
                 _l("Manage subtasks"),
                 _l("Reserved for subtask management; changing an issue's parent is covered by Edit issues."),
@@ -290,6 +298,7 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.DELETE_ISSUES: frozenset({P.VIEW_ISSUES}),
         P.SET_ISSUES_PRIVATE: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_ISSUE_RELATIONS: frozenset({P.VIEW_ISSUES}),
+        P.MANAGE_DECISIONS: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_SUBTASKS: frozenset({P.VIEW_ISSUES}),
         P.ADD_ISSUE_NOTES: frozenset({P.VIEW_ISSUES}),
         P.EDIT_NOTES: frozenset({P.VIEW_ISSUES}),

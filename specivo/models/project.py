@@ -122,6 +122,9 @@ class Project(Base, TimestampMixin):
     # Atomic counter for meeting numbers (meeting:PROJECT/N); numbers are never reused.
     meeting_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
+    # Atomic counter for decision numbers (decision:PROJECT/N); numbers are never reused.
+    decision_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
     # Hex color for project card border (e.g. "#c49a3c")
     color: Mapped[str | None] = mapped_column(String(7), nullable=True)
 
