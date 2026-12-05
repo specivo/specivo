@@ -101,8 +101,9 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 P.MANAGE_DECISIONS,
                 _l("Manage decisions"),
                 _l(
-                    "Record, edit, supersede and delete the project's decisions and link them to issues and pages. "
-                    "Anyone who can view the project's issues or wiki reads them."
+                    "Record, edit, supersede and delete the project's decisions and link them to issues and pages "
+                    "(needs issue tracking). Anyone who can view the project's issues or wiki reads them, "
+                    "text included."
                 ),
             ),
             PermissionInfo(

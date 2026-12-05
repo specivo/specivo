@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.services import acting_principal
 from specivo.services.permission_service import Permission, check_module_permission, projects_granting
@@ -101,6 +101,9 @@ async def project_for_reader(session: AsyncSession, reader: User, key: str) -> P
     except NotFoundError:
         raise project_not_found(wanted) from None
     if not await can_read(session, reader, project.id):
+        if reader.is_anonymous:
+            # The anonymous visitor's answer for a project it cannot reach (``get_readable_by_key``).
+            raise AnonymousAccessDeniedError()
         raise project_not_found(wanted)
     return project
 

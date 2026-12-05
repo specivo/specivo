@@ -632,3 +632,132 @@ async def test_an_anonymous_reader_is_shown_no_people(
             db_session, anonymous, world.project, DecisionFilters(decider=decider)
         )
         assert (rows, total) == ([], 0)
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups: deciders on update, pages, link bookkeeping
+# ---------------------------------------------------------------------------
+
+
+async def test_patch_replaces_deciders_drops_duplicates_and_clears(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    created = await record(client, world, deciders=[{"name": "Nok Sriwan"}])
+    resp = await call(
+        client,
+        world,
+        "recorder",
+        "PATCH",
+        _url(world, 1),
+        json={
+            "lock_version": created["lock_version"],
+            "deciders": [{"name": "Somchai P."}, {"name": "somchai p."}, {"login": "dla_reader"}],
+            "rationale": "   ",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [(d["name"], d["login"]) for d in body["deciders"]] == [("Somchai P.", None), (None, "dla_reader")]
+    assert body["rationale"] is None
+    resp = await call(
+        client, world, "recorder", "PATCH", _url(world, 1), json={"lock_version": body["lock_version"], "deciders": []}
+    )
+    assert resp.json()["deciders"] == []
+    rows = list(
+        (
+            await db_session.execute(
+                select(SecurityAuditLog)
+                .where(SecurityAuditLog.user_id == world.user("recorder").id)
+                .where(SecurityAuditLog.event_type == "decision_updated")
+                .order_by(SecurityAuditLog.id)
+            )
+        ).scalars()
+    )
+    assert [row.details["changed"] for row in rows] == [["deciders"], ["deciders"]]
+
+
+async def test_blank_rationale_is_none_on_create(client: AsyncClient, world: World) -> None:
+    assert (await record(client, world, rationale="  "))["rationale"] is None
+
+
+async def test_deleting_a_page_drops_its_links_and_empties_the_source(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    from specivo.models.wiki import WikiPage
+
+    await record(client, world, source=world.page_ref)
+    await call(
+        client,
+        world,
+        "recorder",
+        "POST",
+        _url(world, 1, "links/"),
+        json={"link_type": "documented_in", "target": world.page_ref},
+    )
+    assert world.page is not None
+    await db_session.execute(delete(WikiPage).where(WikiPage.id == world.page.id))
+    await db_session.commit()
+    body = (await call(client, world, "recorder", "GET", _url(world, 1))).json()
+    assert body["source"] is None
+    assert body["links"] == []
+    decision = await db_session.scalar(select(Decision).where(Decision.project_id == world.project.id))
+    assert decision is not None
+    await db_session.refresh(decision)
+    assert decision.source_wiki_page_id is None
+
+
+async def test_links_move_the_decisions_version(client: AsyncClient, world: World) -> None:
+    created = await record(client, world)
+    link = await call(
+        client,
+        world,
+        "recorder",
+        "POST",
+        _url(world, 1, "links/"),
+        json={"link_type": "relates", "target": world.ref("open")},
+    )
+    after_link = (await call(client, world, "recorder", "GET", _url(world, 1))).json()
+    assert after_link["lock_version"] == created["lock_version"] + 1
+    await call(client, world, "recorder", "DELETE", _url(world, 1, f"links/{link.json()['id']}/"))
+    after_unlink = (await call(client, world, "recorder", "GET", _url(world, 1))).json()
+    assert after_unlink["lock_version"] == created["lock_version"] + 2
+
+
+async def test_an_agent_names_only_deciders_its_person_may_see(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    from specivo.models.member import Member, MemberRole
+    from specivo.models.role import USERS_VISIBILITY_MEMBERS, Role
+    from specivo.services.permission_service import clear_role_cache
+    from tests.factories.user import UserFactory
+    from tests.integration.meeting_world import join
+
+    stranger = UserFactory.build(login="dla_stranger2", display_name="DLA Stranger", status="active")
+    db_session.add(stranger)
+    await db_session.flush()
+    manager_role = await db_session.scalar(select(Role).where(Role.name == "DLA Manager"))
+    assert manager_role is not None
+    await join(db_session, stranger, world.hidden, manager_role)
+    restricted = Role(
+        name="DLA Recorder restricted",
+        permissions=["view_issues", "view_wiki", "manage_decisions"],
+        builtin=0,
+        issues_visibility="default",
+        users_visibility=USERS_VISIBILITY_MEMBERS,
+    )
+    db_session.add(restricted)
+    await db_session.flush()
+    member_id = await db_session.scalar(
+        select(Member.id).where(Member.user_id == world.user("recorder").id, Member.project_id == world.project.id)
+    )
+    role_row = await db_session.scalar(select(MemberRole).where(MemberRole.member_id == member_id))
+    assert role_row is not None
+    role_row.role_id = restricted.id
+    await db_session.commit()
+    clear_role_cache(db_session)
+    body = {"title": TITLE, "statement": "x", "deciders": [{"login": "dla_stranger2"}]}
+    # The agent itself may see every user; the person it works for may not see this one.
+    refused = await call(client, world, "agent_for_recorder", "POST", world.base, json=body)
+    assert refused.status_code == 422
+    assert refused.json()["errors"][0]["field"] == "deciders"
+    assert (await call(client, world, "manager", "POST", world.base, json=body)).status_code == 201

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +25,7 @@ from specivo.mcp.tools.meeting_common import local, validated, zone_of
 from specivo.mcp.untrusted import content, one_line
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.schemas.decision import DecisionCreate, DecisionOut, DecisionUpdate
+from specivo.schemas.decision import DecisionCreate, DecisionOut, DecisionUpdate, StatusFilter
 from specivo.services import decision_access, decision_relations, link_provenance
 from specivo.services.decision_service import CHANNEL_MCP, DecisionFilters, DecisionService, statuses_of
 from specivo.services.decision_views import decisions_out
@@ -38,6 +38,8 @@ TOOL = "specivo_decisions"
 OPS: tuple[str, ...] = ("list", "get", "create", "update", "supersede", "link", "unlink")
 #: The most decisions one list call returns.
 LIST_LIMIT_MAX = 100
+#: The statuses ``list`` filters by (``current`` is proposed and accepted).
+LIST_STATUSES: tuple[str, ...] = get_args(StatusFilter)
 #: A decider given as a user rather than a name.
 USER_PREFIX = "user:"
 
@@ -198,6 +200,8 @@ async def _found(ctx: _Ctx, op: str) -> Any:
 
 async def _list(ctx: _Ctx) -> str:
     call = ctx.call
+    if call.status is not None and call.status not in LIST_STATUSES:
+        raise ValidationError(f"status: use one of {', '.join(LIST_STATUSES)}", field="status")
     filters = DecisionFilters(
         statuses=statuses_of([call.status] if call.status else None),
         window=parse_window(call.since, call.until, tz=ctx.user.timezone),

@@ -1280,7 +1280,7 @@ a failure is logged and never fails the change (it runs in a savepoint).
 
 **Decision events.** `DECISION_CREATED` / `_UPDATED` / `_SUPERSEDED` / `_DELETED` (category Issues and wiki,
 `resource_type` `decision`, `project_id` the decision's project) are written by `decision_service.log`, for the
-REST routes and the `specivo_decisions` MCP tool alike. Details: `number`, `source` (the channel: `api`, `mcp`,
+REST routes and the `specivo_decisions` MCP tool alike (deleting is REST only: the tool has no delete op). Details: `number`, `source` (the channel: `api`, `mcp`,
 `web`), `on_behalf_of` (the person's id) or `autonomous` through a key, and per event `changed` (field names;
 `links` for a link added or removed, with `link_type`, `target` as `issue:<id>` / `wiki_page:<id>` and `removed`),
 or `by` (the superseding number). Never titles or text. An MCP call also writes its `resource_access` row.

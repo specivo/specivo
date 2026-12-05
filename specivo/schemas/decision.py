@@ -57,6 +57,12 @@ class _Fields(BaseModel):
             raise ValueError("The title must not be empty")
         return value
 
+    @field_validator("rationale", check_fields=False)
+    @classmethod
+    def _rationale(cls, value: str | None) -> str | None:
+        """A blank rationale is none, on create and on update alike."""
+        return None if value is None or not value.strip() else value
+
     @field_validator("statement", check_fields=False)
     @classmethod
     def _statement(cls, value: str | None) -> str | None:

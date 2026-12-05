@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.api.time_window import TIME_RANGE
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
+from specivo.core.exceptions import NotFoundError
 from specivo.core.security import get_current_user
 from specivo.core.time_window import TimeWindow
 from specivo.models.decision import Decision
@@ -165,7 +166,10 @@ async def add_decision_link(
     project, decision = await _found(db, project_key, number, current_user)
     row = await decision_relations.link(db, project, decision, data.link_type, data.target, current_user)
     out = await _one(db, decision, current_user)
-    return next(link for link in out.links if link.id == row.id)
+    shown = next((link for link in out.links if link.id == row.id), None)
+    if shown is None:  # pragma: no cover - the writer could open the target a moment ago
+        raise NotFoundError("Link not found")
+    return shown
 
 
 @router.delete(f"{_BASE}/{{number}}/links/{{link_id}}/", status_code=status.HTTP_204_NO_CONTENT)

@@ -192,9 +192,3 @@ def _decision_out(decision: Decision, key: str, shape: dict[str, Any], parts: _P
         updated_at=decision.updated_at,
         **_recorder(shape),
     )
-
-
-async def visible_source_nodes(session: AsyncSession, reader: User, decisions: Sequence[Decision]) -> ItemsView:
-    """The items view of *decisions* (their sources and links) for *reader*; for callers that filter by item."""
-    links = await links_of(session, [d.id for d in decisions])
-    return await load_view(session, reader, decisions, [link for rows in links.values() for link in rows])

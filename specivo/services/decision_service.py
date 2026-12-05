@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import DateTime as SqlDateTime
-from sqlalchemy import Select, cast, exists, func, or_, select, update
+from sqlalchemy import Select, cast, exists, func, or_, select, true, update
 
 from specivo.core.exceptions import ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -53,7 +53,7 @@ from specivo.services.decision_items import NO_SOURCE, Source, resolve_source
 from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.meeting_service import principal_details
-from specivo.services.permission_service import visible_users_clause
+from specivo.services.permission_service import Permission, check_permission, visible_users_clause
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -148,11 +148,6 @@ class DecisionService:
             raise decision_access.decision_not_found()
         return decision
 
-    async def get_for_reader(self, session: AsyncSession, reader: User, project_key: str, number: int) -> Decision:
-        """Decision *number* of project *project_key* if *reader* may read it; the project 404 otherwise."""
-        project = await decision_access.project_for_reader(session, reader, project_key)
-        return await self.get(session, project, number)
-
     async def page(
         self,
         session: AsyncSession,
@@ -174,8 +169,7 @@ class DecisionService:
             node = await _visible_item_or_none(session, reader, filters.item)
             if node is None:
                 return [], 0
-            tied = await self.for_item(session, reader, node, project_id=project.id)
-            stmt = stmt.where(Decision.id.in_([d.id for d in tied]))
+            stmt = stmt.where(await tied_clause(session, reader, node))
         total = int(await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
         rows = await session.execute(stmt.order_by(Decision.number.desc()).offset(offset).limit(limit))
         return list(rows.scalars()), total
@@ -201,59 +195,25 @@ class DecisionService:
     async def for_item(
         self, session: AsyncSession, reader: User, item: NodeKey, *, project_id: int | None = None
     ) -> list[Decision]:
-        """The decisions tied to issue or page *item*: decided there (or in one of its comments), or linked to it.
+        """The decisions tied to issue or page *item* (``tied_clause``) that *reader* may read.
 
-        Only decisions *reader* may read, and only through a source or a link
-        the reader may see (a decision taken in a private comment the reader
-        may not read is not listed under the issue). *item* is one the reader
-        may see (the caller resolved it). With *project_id*, only that
-        project's decisions. At most ``FOR_ITEM_MAX``, by project and number.
+        *item* is one the reader may see (the caller resolved it). With
+        *project_id*, only that project's decisions. The newest
+        ``FOR_ITEM_MAX``, by number, after every visibility filter.
         """
-        from specivo.services.decision_views import visible_source_nodes
-
-        node_type, node_id = item
-        if node_type == ISSUE:
-            journal_parent = Journal.issue_id == node_id
-            direct = Decision.source_issue_id == node_id
-            linked = DecisionLink.target_issue_id == node_id
-        elif node_type == WIKI_PAGE:
-            journal_parent = Journal.wiki_page_id == node_id
-            direct = Decision.source_wiki_page_id == node_id
-            linked = DecisionLink.target_wiki_page_id == node_id
-        else:
-            return []
-        journals = select(Journal.id).where(journal_parent)
-        stmt = select(Decision).where(
-            or_(
-                direct,
-                Decision.source_journal_id.in_(journals),
-                exists(select(DecisionLink.id).where(DecisionLink.decision_id == Decision.id, linked)),
-            )
-        )
+        tied = await tied_clause(session, reader, item)
+        stmt = select(Decision).where(tied)
         if project_id is not None:
             stmt = stmt.where(Decision.project_id == project_id)
-        candidates = list(
-            (await session.execute(stmt.order_by(Decision.project_id, Decision.number).limit(FOR_ITEM_MAX))).scalars()
-        )
-        projects = (
-            await session.execute(select(Project).where(Project.id.in_({d.project_id for d in candidates})))
-        ).scalars()
+        project_ids = set((await session.execute(stmt.with_only_columns(Decision.project_id).distinct())).scalars())
+        projects = (await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars()
         readable = await decision_access.readable_project_ids(session, reader, list(projects))
-        candidates = [d for d in candidates if d.project_id in readable]
-        view = await visible_source_nodes(session, reader, candidates)
-        linked_ids = await self._visibly_linked(session, view, candidates, item)
-        return [d for d in candidates if view.source_node(d) == item or d.id in linked_ids]
-
-    @staticmethod
-    async def _visibly_linked(session: AsyncSession, view: Any, decisions: list[Decision], item: NodeKey) -> set[int]:
-        from specivo.services.decision_views import links_of
-
-        links = await links_of(session, [d.id for d in decisions])
-        return {
-            decision_id
-            for decision_id, rows in links.items()
-            if any(view.target(link) is not None and _target(link) == item for link in rows)
-        }
+        rows = await session.execute(
+            stmt.where(Decision.project_id.in_(readable))
+            .order_by(Decision.number.desc(), Decision.project_id)
+            .limit(FOR_ITEM_MAX)
+        )
+        return list(rows.scalars())
 
     # ------------------------------------------------------------------
     # Writing
@@ -263,6 +223,7 @@ class DecisionService:
         self, session: AsyncSession, project: Project, data: DecisionCreate, actor: User, *, channel: str = CHANNEL_API
     ) -> Decision:
         """Record a decision numbered next in *project*; see the module docstring."""
+        await decision_access.require_manage(session, actor, project)
         source = await resolve_source(session, actor, data.source) if data.source else NO_SOURCE
         await decision_access.require_manage(session, actor, project, _items(source))
         users = await self._decider_users(session, actor, data.deciders)
@@ -305,6 +266,7 @@ class DecisionService:
         channel: str = CHANNEL_API,
     ) -> Decision:
         """Apply the fields *data* sets; 409 for a stale ``lock_version``; see ``DecisionUpdate``."""
+        await decision_access.require_manage(session, actor, project)
         source = await _update_source(session, actor, data)
         await decision_access.require_manage(session, actor, project, _items(source) if source else ())
         await session.refresh(decision, with_for_update=True)
@@ -338,16 +300,21 @@ class DecisionService:
 
     @staticmethod
     async def _decider_users(session: AsyncSession, actor: User, deciders: list[DeciderIn] | None) -> dict[str, int]:
-        """The user id of each login among *deciders*, among the users *actor* may see; 422 for any other."""
+        """The user id of each login among *deciders*, among the users *actor* may see; 422 for any other.
+
+        An agent acting for a person names only users the person may see too
+        (a user hidden from either answers like an unknown login).
+        """
         logins = {d.login.lower() for d in deciders or () if d.login}
         if not logins:
             return {}
         stmt = select(func.lower(User.login), User.id).where(
             func.lower(User.login).in_(logins), User.is_service_account.is_(False)
         )
-        clause = await visible_users_clause(session, actor)
-        if clause is not None:
-            stmt = stmt.where(clause)
+        for viewer in await _directory_viewers(session, actor):
+            clause = await visible_users_clause(session, viewer)
+            if clause is not None:
+                stmt = stmt.where(clause)
         found: dict[str, int] = {login: user_id for login, user_id in await session.execute(stmt)}
         missing = sorted(logins - found.keys())
         if missing:
@@ -409,6 +376,54 @@ async def _decider_clause(session: AsyncSession, reader: User, decider: str) -> 
     )
 
 
+async def _directory_viewers(session: AsyncSession, actor: User) -> list[User]:
+    """*actor*, and the person it acts for when it is an agent working for someone else."""
+    from specivo.services import acting_principal
+
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return [actor]
+    person = await session.get(User, principal.on_behalf_of_id)
+    return [actor, person] if person is not None else [actor]
+
+
+async def tied_clause(session: AsyncSession, reader: User, item: NodeKey) -> Any:
+    """Decisions tied to issue or page *item* as *reader* may see the tie.
+
+    Decided on *item* itself, linked to it, or decided in one of its comments
+    that *reader* may read (not private, their own, or ``view_private_notes``
+    in the comment's project): a decision taken in a private comment the
+    reader may not read is not listed under the issue. *item* is one the
+    reader may see, so the source or link that ties a decision to it is
+    visible too. Any other item type ties nothing.
+    """
+    from specivo.models.issue import Issue
+    from specivo.models.wiki import Wiki, WikiPage
+
+    node_type, node_id = item
+    if node_type == ISSUE:
+        parent, direct = Journal.issue_id == node_id, Decision.source_issue_id == node_id
+        linked = DecisionLink.target_issue_id == node_id
+        project_id = await session.scalar(select(Issue.project_id).where(Issue.id == node_id))
+    elif node_type == WIKI_PAGE:
+        parent, direct = Journal.wiki_page_id == node_id, Decision.source_wiki_page_id == node_id
+        linked = DecisionLink.target_wiki_page_id == node_id
+        project_id = await session.scalar(
+            select(Wiki.project_id).join(WikiPage, WikiPage.wiki_id == Wiki.id).where(WikiPage.id == node_id)
+        )
+    else:
+        return Decision.id.is_(None)
+    readable_note = or_(Journal.is_private.is_(False), Journal.user_id == reader.id)
+    if project_id is not None and await check_permission(reader, project_id, Permission.VIEW_PRIVATE_NOTES, session):
+        readable_note = true()
+    journals = select(Journal.id).where(parent, Journal.notes.is_not(None), readable_note)
+    return or_(
+        direct,
+        Decision.source_journal_id.in_(journals),
+        exists(select(DecisionLink.id).where(DecisionLink.decision_id == Decision.id, linked)),
+    )
+
+
 async def _visible_item_or_none(session: AsyncSession, reader: User, ref: str) -> NodeKey | None:
     """The issue or page *ref* names if *reader* may open it, else None (missing and hidden alike)."""
     from specivo.core.exceptions import AppError
@@ -460,9 +475,3 @@ def _source_columns(decision: Decision) -> dict[str, int | None]:
         "source_journal_id": decision.source_journal_id,
         "source_wiki_page_id": decision.source_wiki_page_id,
     }
-
-
-def _target(link: DecisionLink) -> NodeKey:
-    from specivo.services.decision_items import target_of
-
-    return target_of(link)

@@ -99,6 +99,11 @@ async def test_unknown_op_and_missing_arguments(world: World) -> None:
     assert "needs number" in await refused(world, "recorder", specivo_decisions, project_key="DLM", op="get")
 
 
+async def test_list_refuses_an_unknown_status(world: World) -> None:
+    message = await refused(world, "reader", specivo_decisions, project_key="DLM", op="list", status="done")
+    assert "status" in message
+
+
 async def test_reader_cannot_write_and_outsider_sees_no_project(world: World) -> None:
     await _op(world, "recorder", "create", title="Use PostgreSQL", statement="x")
     assert "permission" in await refused(

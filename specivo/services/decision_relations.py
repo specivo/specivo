@@ -15,7 +15,10 @@ an already superseded decision again points it at the new one.
 writer may open (else 422 ``target_not_found``, the same for a missing one).
 A link that exists already is 422 ``link_exists``. Unlinking a link whose
 target the writer may not see is 404, as for a link that does not exist.
-Both are audited as ``DECISION_UPDATED`` with ``changed: ["links"]``.
+Both are audited as ``DECISION_UPDATED`` with ``changed: ["links"]`` and move
+the decision's ``updated_at`` and ``lock_version``, as superseding moves those
+of both decisions. Any decision may be named as ``by``, whatever its status
+(a rejected proposal may still record what replaced an older decision).
 """
 
 from __future__ import annotations
@@ -53,8 +56,10 @@ CODE_LINK_TARGET_TYPE = "link_target_type"
 
 #: The advisory lock class of superseding (with the project id as the second key).
 _SUPERSEDE_LOCK = 679_001
-#: The longest chain walked when looking for a cycle; longer ones are refused as cycles would be.
+#: The longest chain walked when looking for a cycle; a chain that reaches it is refused as a cycle would be.
 _CHAIN_MAX = 10_000
+#: The unique index a duplicate link violates.
+_UNIQUE_LINK = "uq_decision_links_decision_type_target"
 
 #: The item types each link type takes.
 _TARGETS: dict[str, frozenset[str]] = {
@@ -101,7 +106,10 @@ async def supersede(
         )
     old.status = STATUS_SUPERSEDED
     old.superseded_by_id = by.id
+    # *by* shows *old* under ``supersedes`` from now on: it changed too.
+    by.updated_at = func.now()
     await session.flush()
+    await session.refresh(by)
     await session.refresh(old)
     await log(session, AuditEvent.DECISION_SUPERSEDED, old, actor, channel, by=by.number)
     return old, by
@@ -120,8 +128,12 @@ async def _chain_reaches(session: AsyncSession, start: Decision, target_id: int)
         .where(chain.c.depth < _CHAIN_MAX)
     )
     chain = chain.union(step)
-    found = await session.scalar(select(func.count()).select_from(chain).where(chain.c.id == target_id))
-    return bool(found)
+    found, depth = (
+        await session.execute(
+            select(func.count().filter(chain.c.id == target_id), func.max(chain.c.depth)).select_from(chain)
+        )
+    ).one()
+    return bool(found) or (depth or 0) >= _CHAIN_MAX
 
 
 async def link(
@@ -162,9 +174,12 @@ async def link(
         async with session.begin_nested():
             session.add(row)
             await session.flush()
-    except IntegrityError:
-        # The same link added by a concurrent request after the check above.
+    except IntegrityError as exc:
+        # The same link added by a concurrent request after the check above; any other failure is re-raised.
+        if _UNIQUE_LINK not in str(exc.orig):
+            raise
         raise _link_exists() from None
+    await _touch(session, decision)
     await session.refresh(row)
     await log(
         session,
@@ -177,6 +192,13 @@ async def link(
         target=f"{target[0]}:{target[1]}",
     )
     return row
+
+
+async def _touch(session: AsyncSession, decision: Decision) -> None:
+    """Mark *decision* changed (``updated_at``, ``lock_version``): its links are part of what it shows."""
+    decision.updated_at = func.now()
+    await session.flush()
+    await session.refresh(decision)
 
 
 def _link_exists() -> AppError:
@@ -202,7 +224,7 @@ async def unlink(
     target = target_of(row)
     await decision_access.require_manage(session, actor, project, [(target[0], int(target[1]))])
     await session.delete(row)
-    await session.flush()
+    await _touch(session, decision)
     await log(
         session,
         AuditEvent.DECISION_UPDATED,

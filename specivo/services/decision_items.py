@@ -187,16 +187,6 @@ class ItemsView:
             return {"type": SOURCE_COMMENT, "ref": f"{node.ref}#{sequence}", "title": node.title, "url": url}
         return None
 
-    def source_node(self, decision: Decision) -> NodeKey | None:
-        """The issue or page the reader sees as *decision*'s source (a comment's parent), or None."""
-        if self.source(decision) is None:
-            return None
-        if decision.source_journal_id is not None:
-            return self.comments[decision.source_journal_id][0]
-        if decision.source_issue_id is not None:
-            return (ISSUE, decision.source_issue_id)
-        return (WIKI_PAGE, decision.source_wiki_page_id)
-
     def _item_source(self, kind: str, key: NodeKey) -> dict[str, Any] | None:
         node = self.nodes.get(key)
         if node is None:
