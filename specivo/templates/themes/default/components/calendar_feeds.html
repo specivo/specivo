@@ -1,0 +1,31 @@
+{# --- Calendar feeds: links into My account, Calendar feeds ---
+
+   calendar_feeds_link(project_key='', label='', class_='sp-btn sp-btn-ghost')
+     A "Subscribe" link for a calendar page. It opens /my/calendar-feeds/ with
+     the "New feed" form filled in: for a project when project_key is given
+     (scope=project&project=KEY), for the person's own items otherwise. Only the
+     scope and the project key travel in the URL, never a feed address.
+
+     {% from "components/calendar_feeds.html" import calendar_feeds_link %}
+     {{ calendar_feeds_link(project.key) }}           (project calendar)
+     {{ calendar_feeds_link() }}                      (My calendar)
+
+   calendar_feeds_url(project_key='')
+     The same address without the URL prefix, for a template that builds its own
+     link or menu item: href="{{ base }}{{ calendar_feeds_url(project.key) }}".
+#}
+
+{% macro calendar_feeds_url(project_key='') -%}
+{%- if project_key -%}
+/my/calendar-feeds/?scope=project&amp;project={{ project_key | urlencode }}#new-feed
+{%- else -%}
+/my/calendar-feeds/?scope=me#new-feed
+{%- endif -%}
+{%- endmacro %}
+
+{% macro calendar_feeds_link(project_key='', label='', class_='sp-btn sp-btn-ghost') %}
+<a class="{{ class_ }} sp-calfeed-subscribe" href="{{ base }}{{ calendar_feeds_url(project_key) }}" data-testid="calendar-subscribe">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 11a9 9 0 019 9M4 4a16 16 0 0116 16"/><circle cx="5" cy="19" r="1"/></svg>
+  {{ label or _('Subscribe') }}
+</a>
+{% endmacro %}

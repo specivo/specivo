@@ -801,6 +801,28 @@ address.
 TRUSTED_PROXIES=["192.0.2.10/32"]
 ```
 
+## Calendar feeds {#calendar-feeds}
+
+People can subscribe to their Specivo dates from a calendar application through a secret feed
+address (see [Calendar feeds](../getting-started/calendar-feeds.md)). Feeds are on by default. To
+turn them off for the whole instance, set the instance setting `calendar_feeds_enabled` to `false`
+as an administrator:
+
+```bash
+curl -X PATCH https://specivo.example.com/api/v1/admin/settings/ \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"calendar_feeds_enabled": "false"}'
+```
+
+While it is `false`, every feed address answers 404 and nobody can create a feed or give one a new
+address; people can still list and revoke theirs. Set it back to `true` (or clear it with `null`) to
+turn feeds on again: the existing addresses work again.
+
+The feed's secret is part of its URL path (`/calendar/feeds/<token>.ics`, after `STEALTH_PREFIX`).
+The bundled nginx and Specivo's own logs cut it to its first 8 characters. A proxy you put in front of
+Specivo logs the whole path unless you tell it otherwise; the deployment guide has examples for nginx
+and Caddy under "Calendar feed URLs in your proxy's logs".
+
 ## MCP sessions
 
 An AI agent connected over MCP (Streamable HTTP, at `/mcp/`) holds a session that it names in the

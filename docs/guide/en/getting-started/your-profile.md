@@ -12,6 +12,10 @@ are under **Preferences**.
 The profile also links to **My AI subscriptions**, where you record the flat-rate AI plans you pay
 for, such as Claude Max or ChatGPT Plus; see [AI subscriptions](../install/ai-subscriptions.md).
 
+To see your due dates, versions and sprints in Google Calendar, Apple Calendar, Outlook or another
+calendar application, open **Calendar feeds** from the same menu; see
+[Calendar feeds](calendar-feeds.md).
+
 ## Changing your email address
 
 Specivo sends sign-in help, password reset links and notifications to your email address, and

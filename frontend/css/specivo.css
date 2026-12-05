@@ -83,6 +83,7 @@
 @import "./pages/ai-spend-card.css";
 @import "./pages/api-key-limit.css";
 @import "./pages/hermes-receivers.css";
+@import "./pages/calendar-feeds.css";
 @import "./pages/rate-limited.css";
 @import "./pages/admin-roles.css";
 @import "./pages/agent-sessions.css";

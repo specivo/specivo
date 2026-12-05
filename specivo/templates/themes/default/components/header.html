@@ -177,6 +177,10 @@
           {% trans %}API Keys{% endtrans %}
         </a>
         {% if not user.is_service_account %}
+        <a class="user-dropdown-item" href="{{ base }}/my/calendar-feeds/" data-testid="user-menu-calendar-feeds">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          {% trans %}Calendar feeds{% endtrans %}
+        </a>
         <a class="user-dropdown-item" href="{{ base }}/my/ai-subscriptions/">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
           {% trans %}AI subscriptions{% endtrans %}
