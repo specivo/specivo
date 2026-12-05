@@ -123,7 +123,7 @@ function cssVar(style, name, fallback) {
 
 /**
  * The colours of the theme in effect on *el*. Text uses --sp-text-primary and
- * --sp-text-secondary only (--sp-text-muted is below AA contrast).
+ * --sp-text-secondary.
  */
 export function readTheme(el) {
     const style = getComputedStyle(el);
@@ -136,7 +136,7 @@ export function readTheme(el) {
         font: cssVar(style, '--sp-font-body', 'system-ui, sans-serif'),
         tones: {
             normal: cssVar(style, '--sp-chart-2', '#2563EB'),
-            risk: cssVar(style, '--sp-warning-text', '#B45309'),
+            risk: cssVar(style, '--sp-warning-text', '#92400E'),
             overdue: cssVar(style, '--sp-danger', '#DC2626'),
             closed: cssVar(style, '--sp-status-closed', '#6B7280'),
         },

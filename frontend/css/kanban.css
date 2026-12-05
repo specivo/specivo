@@ -41,7 +41,7 @@
 
 .kanban-toolbar { display: flex; align-items: center; gap: var(--sp-space-sm); margin-bottom: var(--sp-space-sm); }
 .kanban-toolbar label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
-.kanban-toolbar select { font-size: var(--sp-font-size-xs); padding: 2px 6px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); color: var(--sp-text-secondary); }
+.kanban-toolbar select { font-size: var(--sp-font-size-xs); padding: 2px 6px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); color: var(--sp-text-secondary); }
 .kanban-card { background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); padding: var(--sp-space-md); cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; display: block; text-decoration: none; color: var(--sp-text-primary); }
 .kanban-card:hover { border-color: var(--sp-border-strong); box-shadow: var(--sp-shadow-md); text-decoration: none; }
 .kanban-card-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-link); font-weight: 500; margin-bottom: var(--sp-space-xs); display: flex; align-items: center; gap: var(--sp-space-sm); }
@@ -67,7 +67,7 @@
 }
 .sp-live-pill::before { content: ''; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--sp-accent); }
 .sp-live-pill:hover { filter: brightness(1.15); }
-.sp-live-pill:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }
+.sp-live-pill:focus-visible { outline: var(--sp-focus-ring); outline-offset: 3px; }
 
 .kanban-card.sp-live-changed {
   border-color: var(--sp-accent);

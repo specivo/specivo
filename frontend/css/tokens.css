@@ -2,7 +2,13 @@
    SPECIVO — Main Stylesheet (Navy + Gold Design System)
    ============================================================
    All design tokens in :root. No external font loading.
-   @font-face declarations for local woff2 files.
+   @font-face declarations for local woff2 files: DM Sans for all text
+   (headings included), JetBrains Mono for code.
+
+   Contrast: every text and indicator pair the components use is listed in
+   tests/unit/test_token_contrast.py, which computes its WCAG ratio from this
+   file and fails below AA (4.5:1 text, 3:1 large text and non-text). Change a
+   colour here, run that test.
    ============================================================ */
 
 /* ============================================================
@@ -19,20 +25,6 @@
   font-family: 'DM Sans';
   src: url('../../fonts/dm-sans-latin-wght-italic.woff2') format('woff2');
   font-weight: 300 700;
-  font-style: italic;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Source Serif 4';
-  src: url('../../fonts/source-serif-4-latin-wght-normal.woff2') format('woff2');
-  font-weight: 400 700;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Source Serif 4';
-  src: url('../../fonts/source-serif-4-latin-wght-italic.woff2') format('woff2');
-  font-weight: 400 700;
   font-style: italic;
   font-display: swap;
 }
@@ -68,28 +60,62 @@
   /* Text */
   --sp-text-primary: #1a1a2e;
   --sp-text-secondary: #4a4a5a;
-  --sp-text-muted: #8a8a9a;
+  --sp-text-muted: #69697a;      /* 5.4:1 on surface, 4.6:1 on --sp-bg-input */
   --sp-text-inverse: #F0F0EE;
   --sp-text-sidebar: #c0bed0;
   --sp-text-sidebar-active: #FFFFFF;
-  --sp-text-link: #9a7a2c;
+  /* Secondary text and control edges on the dark header and sidebar. */
+  --sp-text-inverse-muted: #a9a6c0;
+  --sp-border-inverse-control: #6d6a8c;
+  --sp-text-link: #7d6222;       /* 5.8:1 on surface, 4.9:1 on --sp-bg-input */
+  /* Text in the accent colour on light surfaces (active tabs, accent badges,
+     inline code). --sp-accent itself is 2.6:1 on white: fills and dark-bg text only. */
+  --sp-text-accent: #7d6222;
 
   /* Accent — Gold */
   --sp-accent: #c49a3c;
   --sp-accent-hover: #d4af5a;
   --sp-accent-subtle: rgba(196, 154, 60, 0.08);
-  --sp-accent-text: #FFFFFF;
+  --sp-accent-muted: rgba(196, 154, 60, 0.15); /* tinted fills: highlights, selected rows */
+  /* Text and icons on an --sp-accent or --sp-accent-hover fill: 6.6:1 / 8.3:1. */
+  --sp-accent-text: #1f1a10;
+  /* The accent as a non-text indicator on light surfaces (checked controls,
+     toggles, the focus ring): 5.05:1 on white, 4.3:1 on --sp-bg-input. */
+  --sp-accent-strong: #8a6a1f;
 
   /* Semantic */
+  /* The base colours are fills, dots and bars. Text uses the *-text tokens:
+     each is AA on white, on --sp-bg-page and on its own *-subtle panel. */
   --sp-success: #16A34A;
   --sp-success-subtle: #F0FDF4;
+  --sp-success-text: #15803D;   /* 4.8:1 on its panel; also the solid button fill (white 5:1) */
+  --sp-success-border: #BBF7D0;
   --sp-warning: #D97706;
   --sp-warning-subtle: #FFFBEB;
-  --sp-warning-text: #B45309; /* warning as text: 5:1 on white */
-  --sp-danger: #DC2626;
+  --sp-warning-text: #92400E;   /* 6.8:1 on its panel, 6:1 on #f1ede2 */
+  --sp-warning-border: #FDE68A;
+  --sp-danger: #DC2626;         /* white on it: 4.8:1 */
   --sp-danger-subtle: #FEF2F2;
+  --sp-danger-text: #B91C1C;    /* 5.9:1 on its panel */
+  --sp-danger-border: #FECACA;
   --sp-info: #2563EB;
   --sp-info-subtle: #EFF6FF;
+  --sp-info-text: #1D4ED8;      /* 6.2:1 on its panel */
+  --sp-info-border: #BFDBFE;
+
+  /* Due-date markers shared by the calendar and the timeline (marker_badge,
+     timeline notices and tooltips). Each text colour is 7:1 or better on its fill. */
+  --sp-cal-risk-bg: #fff7e6; --sp-cal-risk-border: #efd29a; --sp-cal-risk-text: #6b4300;
+  --sp-cal-late-bg: #fdeceb; --sp-cal-late-border: #f1c4bf; --sp-cal-late-text: #8f1d12;
+  /* Calendar page colours: the late panel, today's chip, days off and the
+     item kinds (text and the start cap of a ribbon), and the ribbon tints. */
+  --sp-cal-late-panel: #fdf6f5; --sp-cal-late-edge: #b42318;
+  --sp-cal-today-bg: #f4e6c4; --sp-cal-today-text: #5c420c; --sp-cal-today-num: #8a6514;
+  --sp-cal-off-text: #69697a;
+  --sp-cal-due: #b42318; --sp-cal-start: #1d4ed8; --sp-cal-version: #6d28d9; --sp-cal-sprint: #8a6514; --sp-cal-recurring: #0e7490;
+  --sp-cal-due-tint: #fbeceb; --sp-cal-start-tint: #e9effc; --sp-cal-version-tint: #f1ebfc;
+  --sp-cal-sprint-tint: #f6eedb; --sp-cal-recurring-tint: #e3f2f5; --sp-cal-span-tint: #edf0f5;
+  --sp-cal-dot-text: #ffffff;
 
   /* Status colors */
   --sp-status-new: #6366F1;
@@ -125,9 +151,18 @@
   --sp-notif-system: #6B7280;
 
   /* Border */
+  /* --sp-border and --sp-border-strong separate areas (cards, rows, dividers)
+     and need no contrast. A control's edge does (WCAG 1.4.11): fields, selects,
+     checkboxes and toggles use --sp-border-control, 3.4:1 on white. */
   --sp-border: #e5e3dc;
   --sp-border-strong: #d1cfca;
-  --sp-border-focus: #c49a3c;
+  --sp-border-control: #8f8c84;
+  /* Focus: one 2px solid ring everywhere, 5:1 on white, 4.6:1 on the page.
+     On the dark header and sidebar the ring is the plain accent (6.8:1). */
+  --sp-border-focus: var(--sp-accent-strong);
+  --sp-border-focus-inverse: var(--sp-accent);
+  --sp-focus-ring: 2px solid var(--sp-border-focus);
+  --sp-focus-ring-offset: 1px;
 
   /* Spacing */
   --sp-space-xs: 4px;
@@ -140,7 +175,11 @@
 
   /* Typography */
   --sp-font-body: 'DM Sans', system-ui, sans-serif;
-  --sp-font-display: 'Source Serif 4', Georgia, serif;
+  /* One family for everything. Headings keep their own sizes; titles are
+     set apart by weight and tighter tracking. */
+  --sp-font-display: var(--sp-font-body);
+  --sp-title-weight: 700;
+  --sp-title-tracking: -0.025em;
   --sp-font-mono: 'JetBrains Mono', 'Fira Code', monospace;
   --sp-font-size-xs: 0.785rem;
   --sp-font-size-sm: 0.928rem;
@@ -169,7 +208,7 @@
      right border, and the text stops short of it. */
   --sp-select-arrow-inset: 0.75rem;
   --sp-select-padding-right: 2.25rem;
-  --sp-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238A8A9A' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --sp-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2369697A' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 
   /* Shadow */
   --sp-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);

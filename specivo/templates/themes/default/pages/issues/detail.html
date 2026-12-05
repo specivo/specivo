@@ -504,7 +504,7 @@
                        style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
               </div>
               <div style="display:flex;justify-content:flex-end;gap:var(--sp-space-sm);margin-top:var(--sp-space-sm);">
-                <template x-if="error"><span style="color:var(--sp-danger);font-size:var(--sp-font-size-xs);" x-text="error"></span></template>
+                <template x-if="error"><span style="color: var(--sp-danger-text);font-size:var(--sp-font-size-xs);" x-text="error"></span></template>
                 <button class="sp-btn sp-btn-sm sp-btn-primary" :disabled="submitting || totalHours <= 0 || !activityId" @click="submit()">{% trans %}Save{% endtrans %}</button>
               </div>
             </div>
@@ -649,7 +649,7 @@
                 </div>
               </div>
               <div style="display:flex;justify-content:flex-end;gap:var(--sp-space-sm);margin-top:var(--sp-space-sm);">
-                <template x-if="error"><span style="color:var(--sp-danger);font-size:var(--sp-font-size-xs);" x-text="error"></span></template>
+                <template x-if="error"><span style="color: var(--sp-danger-text);font-size:var(--sp-font-size-xs);" x-text="error"></span></template>
                 <button class="sp-btn sp-btn-sm sp-btn-primary" :disabled="!canSubmit" @click="submit()">{% trans %}Add{% endtrans %}</button>
               </div>
             </div>

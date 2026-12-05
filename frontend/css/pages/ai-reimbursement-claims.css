@@ -11,8 +11,8 @@
 }
 .sp-claim-status-submitted { background: var(--sp-info-subtle); color: var(--sp-info); }
 .sp-claim-status-approved,
-.sp-claim-status-paid { background: var(--sp-success-subtle); color: var(--sp-success); }
-.sp-claim-status-rejected { background: var(--sp-danger-subtle); color: var(--sp-danger); }
+.sp-claim-status-paid { background: var(--sp-success-subtle); color: var(--sp-success-text); }
+.sp-claim-status-rejected { background: var(--sp-danger-subtle); color: var(--sp-danger-text); }
 .sp-claim-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));

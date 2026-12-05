@@ -100,7 +100,7 @@
         <a href="{{ base }}/projects/{{ project.key }}/backlog/" class="sp-btn sp-btn-ghost">{% trans %}Cancel{% endtrans %}</a>
       </div>
       <template x-if="error">
-        <div style="color:var(--sp-danger);font-size:var(--sp-font-size-xs);margin-top:var(--sp-space-sm)" x-text="error"></div>
+        <div style="color: var(--sp-danger-text);font-size:var(--sp-font-size-xs);margin-top:var(--sp-space-sm)" x-text="error"></div>
       </template>
     </form>
 
@@ -147,7 +147,7 @@
     {# Card 3: Danger Zone #}
     {% if sprint.status != 'active' %}
     <div class="edit-card danger-zone" style="margin-top:var(--sp-space-xl)">
-      <h2 style="color:var(--sp-danger)">{% trans %}Danger Zone{% endtrans %}</h2>
+      <h2 style="color: var(--sp-danger-text)">{% trans %}Danger Zone{% endtrans %}</h2>
       <div class="danger-text">
         {% trans %}Deleting a sprint will unassign all issues back to the backlog. This action cannot be undone.{% endtrans %}
         {% if sprint.status == 'active' %}{% trans %}Active sprints must be completed before deletion.{% endtrans %}{% endif %}
@@ -247,7 +247,7 @@
             <div class="velocity-stat-label">{% trans %}Total{% endtrans %}</div>
           </div>
           <div class="velocity-stat">
-            <div class="velocity-stat-num" style="color:var(--sp-success)">{{ velocity.completed_issues }}</div>
+            <div class="velocity-stat-num" style="color: var(--sp-success-text)">{{ velocity.completed_issues }}</div>
             <div class="velocity-stat-label">{% trans %}Completed{% endtrans %}</div>
           </div>
         </div>

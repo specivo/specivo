@@ -33,7 +33,7 @@
   color: var(--sp-text);
   font-size: var(--sp-font-size-sm);
 }
-.sp-fts-needed svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--sp-accent); }
+.sp-fts-needed svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--sp-text-accent); }
 .sp-fts-divider {
   border: 0;
   border-top: 1px solid var(--sp-border);

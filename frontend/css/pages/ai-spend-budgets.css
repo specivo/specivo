@@ -15,8 +15,8 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.sp-budget-warn .sp-budget-text { color: var(--sp-warning); font-weight: 600; }
-.sp-budget-over .sp-budget-text { color: var(--sp-danger); font-weight: 600; }
+.sp-budget-warn .sp-budget-text { color: var(--sp-warning-text); font-weight: 600; }
+.sp-budget-over .sp-budget-text { color: var(--sp-danger-text); font-weight: 600; }
 .sp-budget-check {
   display: inline-flex;
   align-items: center;

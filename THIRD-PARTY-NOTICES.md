@@ -41,9 +41,6 @@ https://github.com/microsoft/tslib
 ## DM Sans — SIL Open Font License 1.1
 Copyright 2014-2024 Indian Type Foundry
 
-## Source Serif 4 — SIL Open Font License 1.1
-Copyright 2014-2024 Adobe
-
 ## JetBrains Mono — SIL Open Font License 1.1
 Copyright 2020 The JetBrains Mono Project Authors
 

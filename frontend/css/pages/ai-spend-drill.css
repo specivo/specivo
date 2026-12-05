@@ -28,7 +28,7 @@
   color: var(--sp-text-secondary);
   padding: var(--sp-space-xs, 4px) 0;
 }
-.sp-spend-options-toggle:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; border-radius: 4px; }
+.sp-spend-options-toggle:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; border-radius: 4px; }
 .sp-spend-options[open] > .sp-spend-options-toggle { margin-bottom: var(--sp-space-sm); }
 
 /* Path */
@@ -53,13 +53,13 @@
   text-transform: uppercase;
   color: var(--sp-text-muted);
 }
-.sp-drill-crumbs a { color: var(--sp-accent); text-decoration: none; overflow-wrap: anywhere; }
+.sp-drill-crumbs a { color: var(--sp-text-accent); text-decoration: none; overflow-wrap: anywhere; }
 .sp-drill-crumbs a:hover { text-decoration: underline; }
-.sp-drill-crumbs a:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; border-radius: 3px; }
+.sp-drill-crumbs a:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; border-radius: 3px; }
 .sp-drill-crumb-current { color: var(--sp-text-primary); font-weight: 600; overflow-wrap: anywhere; }
 .sp-drill-title { font-size: var(--sp-font-size-xl); margin: 0 0 var(--sp-space-md); overflow-wrap: anywhere; }
 .sp-drill-title:focus { outline: none; }
-.sp-drill-title:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 4px; border-radius: 4px; }
+.sp-drill-title:focus-visible { outline: var(--sp-focus-ring); outline-offset: 4px; border-radius: 4px; }
 
 /* Tiles */
 .sp-drill-kpis {
@@ -93,7 +93,7 @@
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
-.sp-drill-kpi--spend .sp-aiu-amount { color: var(--sp-accent); }
+.sp-drill-kpi--spend .sp-aiu-amount { color: var(--sp-text-accent); }
 .sp-drill .sp-spend-totals { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); margin-bottom: var(--sp-space-md); }
 
 /* Who paid: the totals per payer */
@@ -144,11 +144,11 @@
   text-decoration: none;
 }
 a.sp-drill-tab:hover { color: var(--sp-text-primary); background: var(--sp-accent-subtle); }
-a.sp-drill-tab:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 1px; }
-.sp-drill-tab.active { background: var(--sp-accent); color: #fff; font-weight: 600; }
+a.sp-drill-tab:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
+.sp-drill-tab.active { background: var(--sp-accent); color: var(--sp-accent-text); font-weight: 600; }
 .sp-drill-tab.is-disabled { opacity: 0.45; cursor: not-allowed; }
-.sp-drill-detail-toggle { font-size: var(--sp-font-size-sm); color: var(--sp-accent); }
-.sp-drill-detail-toggle:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; border-radius: 3px; }
+.sp-drill-detail-toggle { font-size: var(--sp-font-size-sm); color: var(--sp-text-accent); }
+.sp-drill-detail-toggle:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; border-radius: 3px; }
 
 /* Table + side card */
 .sp-drill-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-space-lg); align-items: start; }
@@ -189,9 +189,9 @@ a.sp-drill-tab:focus-visible { outline: 2px solid var(--sp-accent); outline-offs
 .sp-drill-row.is-link:hover { background: var(--sp-accent-subtle); }
 .sp-drill-open { color: var(--sp-text-primary); text-decoration: none; }
 .sp-drill-open::after { content: ""; position: absolute; inset: 0; }
-.sp-drill-open:hover { color: var(--sp-accent); }
+.sp-drill-open:hover { color: var(--sp-text-accent); }
 .sp-drill-open:focus-visible { outline: none; }
-.sp-drill-row.is-link:focus-within { outline: 2px solid var(--sp-accent); outline-offset: -2px; }
+.sp-drill-row.is-link:focus-within { outline: var(--sp-focus-ring); outline-offset: -2px; }
 .sp-drill-row.is-link a:not(.sp-drill-open),
 .sp-drill-row.is-link .issue-key { position: relative; z-index: 1; }
 .sp-drill-other th, .sp-drill-other td { color: var(--sp-text-secondary); }
@@ -281,7 +281,7 @@ a.sp-drill-tab:focus-visible { outline: 2px solid var(--sp-accent); outline-offs
 }
 .sp-person-plan { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
 .sp-person-open { white-space: nowrap; }
-.sp-person-open:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-person-open:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 
 /* Phones: tiles two by two, table rows stacked as cards. */
 @media (max-width: 720px) {

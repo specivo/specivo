@@ -15,7 +15,7 @@
 .project-compact .name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-compact .count { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); white-space: nowrap; }
 
-.sp-greeting h1 { font-family: var(--sp-font-display); font-size: var(--sp-font-size-2xl); font-weight: 700; line-height: 1.2; color: var(--sp-text-primary); margin: 0 0 var(--sp-space-xs); }
+.sp-greeting h1 { font-family: var(--sp-font-display); font-size: var(--sp-font-size-2xl); font-weight: var(--sp-title-weight); line-height: 1.2; color: var(--sp-text-primary); margin: 0 0 var(--sp-space-xs); }
 .sp-greeting-meta { font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin: 0; }
 .sp-greeting-meta strong { color: var(--sp-text-secondary); font-weight: 600; }
 .sp-stat-value { font-weight: 700; color: var(--sp-text-primary); font-size: var(--sp-font-size-md); }
@@ -35,7 +35,7 @@
 .sp-issues-toolbar-info { font-weight: 500; }
 .sp-issues-toolbar-size { display: flex; align-items: center; gap: var(--sp-space-xs); }
 .sp-issues-toolbar-size label { color: var(--sp-text-muted); }
-.sp-issues-toolbar-size select { font-size: var(--sp-font-size-xs); padding: 2px 6px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); color: var(--sp-text-secondary); cursor: pointer; }
+.sp-issues-toolbar-size select { font-size: var(--sp-font-size-xs); padding: 2px 6px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); color: var(--sp-text-secondary); cursor: pointer; }
 .sp-issues-pager { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px; padding: var(--sp-space-sm) var(--sp-space-lg); border-top: 1px solid var(--sp-border); }
 
 /* ---- Page frame ---------------------------------------------------- */
@@ -53,8 +53,8 @@
 .sp-dash-num { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); white-space: nowrap; }
 .sp-dash-text-success { color: #15803D; }
 .sp-dash-text-warning { color: #B45309; }
-.sp-dash-text-danger { color: var(--sp-danger); }
-.sp-dash-text-accent { color: #92700a; font-weight: 500; }
+.sp-dash-text-danger { color: var(--sp-danger-text); }
+.sp-dash-text-accent { color: var(--sp-text-accent); font-weight: 500; }
 .sp-dash-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-link); white-space: nowrap; }
 .sp-dash-key:hover, .sp-dash-strong-link:hover { color: var(--sp-text-primary); text-decoration: underline; }
 .sp-dash-strong-link { font-weight: 600; color: var(--sp-text-primary); }
@@ -138,7 +138,7 @@ a.sp-dash-kpi:hover { border-color: var(--sp-border-strong); box-shadow: var(--s
 .sp-dash-more-link { display: inline-block; margin-top: var(--sp-space-sm); font-size: var(--sp-font-size-xs); color: var(--sp-text-link); }
 
 /* Progress bars: a native <progress>, so no inline width is needed. */
-.sp-dash-bar { display: block; width: 100%; height: 6px; margin: var(--sp-space-xs) 0; border: 0; border-radius: 3px; background: var(--sp-bg-input); color: var(--sp-accent); overflow: hidden; -webkit-appearance: none; appearance: none; }
+.sp-dash-bar { display: block; width: 100%; height: 6px; margin: var(--sp-space-xs) 0; border: 0; border-radius: 3px; background: var(--sp-bg-input); color: var(--sp-text-accent); overflow: hidden; -webkit-appearance: none; appearance: none; }
 .sp-dash-bar::-webkit-progress-bar { background: var(--sp-bg-input); border-radius: 3px; }
 .sp-dash-bar::-webkit-progress-value { background: var(--sp-accent); border-radius: 3px; }
 .sp-dash-bar::-moz-progress-bar { background: var(--sp-accent); border-radius: 3px; }

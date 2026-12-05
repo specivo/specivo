@@ -2,14 +2,14 @@
    SETTINGS — VERSIONS TAB
    ============================================================ */
 .badge-version { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 12px; font-size: var(--sp-font-size-xs); font-weight: 500; }
-.badge-version.open { background: rgba(196, 154, 60, 0.1); color: var(--sp-accent); }
-.badge-version.locked { background: var(--sp-warning-subtle); color: var(--sp-warning); }
+.badge-version.open { background: rgba(196, 154, 60, 0.1); color: var(--sp-text-accent); }
+.badge-version.locked { background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 .badge-version.closed { background: #F3F4F6; color: #4B5563; }
 .version-name { font-weight: 500; color: var(--sp-text-primary); }
-.version-name:hover { color: var(--sp-accent); text-decoration: none; }
+.version-name:hover { color: var(--sp-text-accent); text-decoration: none; }
 .version-desc { color: var(--sp-text-muted); font-size: var(--sp-font-size-xs); margin-top: 2px; }
 .date-val { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
-.date-overdue { color: var(--sp-danger); }
+.date-overdue { color: var(--sp-danger-text); }
 .progress-track { flex: 1; height: 6px; background: var(--sp-bg-input); border-radius: 3px; overflow: hidden; min-width: 80px; }
 .progress-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
 .progress-fill.gold { background: var(--sp-accent); }
@@ -17,27 +17,27 @@
 .progress-text { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); white-space: nowrap; min-width: 32px; text-align: right; }
 .progress-wrap { display: flex; align-items: center; gap: var(--sp-space-sm); }
 .issue-counts { display: flex; gap: var(--sp-space-md); font-size: var(--sp-font-size-xs); }
-.issue-counts .open-count { color: var(--sp-accent); font-weight: 500; }
+.issue-counts .open-count { color: var(--sp-text-accent); font-weight: 500; }
 .issue-counts .closed-count { color: var(--sp-text-muted); font-weight: 500; }
 .action-link { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); cursor: pointer; padding: 3px 6px; border-radius: 4px; border: none; background: none; font-family: var(--sp-font-body); transition: all 0.15s; }
 .action-link:hover { color: var(--sp-text-primary); background: var(--sp-bg-input); }
-.action-link.danger:hover { color: var(--sp-danger); background: var(--sp-danger-subtle); }
+.action-link.danger:hover { color: var(--sp-danger-text); background: var(--sp-danger-subtle); }
 
 /* Admin versions page */
 .badge-project { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px; font-size: var(--sp-font-size-xs); font-weight: 500; background: var(--sp-bg-input); color: var(--sp-text-secondary); }
 .badge-project .key { font-family: var(--sp-font-mono); font-weight: 600; color: var(--sp-text-primary); }
 .version-name-link { font-weight: 500; color: var(--sp-text-primary); text-decoration: none; }
-.version-name-link:hover { color: var(--sp-accent); text-decoration: none; }
+.version-name-link:hover { color: var(--sp-text-accent); text-decoration: none; }
 .admin-versions-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-space-lg); margin-bottom: var(--sp-space-xl); }
 .admin-versions-summary .summary-card { background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg); padding: var(--sp-space-lg) var(--sp-space-xl); box-shadow: var(--sp-shadow-sm); }
 .admin-versions-summary .label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; margin-bottom: var(--sp-space-xs); }
 .admin-versions-summary .value { font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 700; color: var(--sp-text-primary); }
-.admin-versions-summary .value.gold { color: var(--sp-accent); }
-.admin-versions-summary .value.orange { color: var(--sp-warning); }
+.admin-versions-summary .value.gold { color: var(--sp-text-accent); }
+.admin-versions-summary .value.orange { color: var(--sp-warning-text); }
 .admin-versions-summary .value.muted { color: var(--sp-text-muted); }
 .admin-versions-toolbar { display: flex; align-items: center; gap: var(--sp-space-md); padding: var(--sp-space-md) var(--sp-space-xl); border-bottom: 1px solid var(--sp-border); }
 .admin-versions-bulk { display: flex; align-items: center; gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-xl); background: var(--sp-accent-subtle); border-bottom: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); }
-.admin-versions-bulk .bulk-count { font-weight: 600; color: var(--sp-accent); }
+.admin-versions-bulk .bulk-count { font-weight: 600; color: var(--sp-text-accent); }
 .td-actions { text-align: right; white-space: nowrap; }
 
 .drag-handle { cursor: grab; color: var(--sp-text-muted); opacity: 0.3; transition: opacity 0.15s; }
@@ -64,8 +64,8 @@
 
 /* Due date states */
 .due-ok { color: var(--sp-text-secondary); }
-.due-soon { color: var(--sp-warning); }
-.due-overdue { color: var(--sp-danger); font-weight: 500; }
+.due-soon { color: var(--sp-warning-text); }
+.due-overdue { color: var(--sp-danger-text); font-weight: 500; }
 
 /* Progress section */
 .vd-progress-section { margin-bottom: var(--sp-space-xl); }

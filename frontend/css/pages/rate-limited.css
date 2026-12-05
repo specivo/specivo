@@ -14,7 +14,7 @@
     margin-bottom: var(--sp-space-lg);
     border-radius: 50%;
     background: var(--sp-accent-subtle);
-    color: var(--sp-accent);
+    color: var(--sp-text-accent);
 }
 
 .sp-rate-limit-icon svg {

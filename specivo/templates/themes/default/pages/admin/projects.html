@@ -60,7 +60,7 @@
               </div>
             </td>
             <td>
-              <code :style="'font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);padding:2px 6px;border-radius:3px;' + (p.status === 9 ? 'background:var(--sp-bg-input);color:var(--sp-text-muted)' : 'background:var(--sp-danger-subtle);color:var(--sp-danger)')" x-text="p.key"></code>
+              <code :style="'font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);padding:2px 6px;border-radius:3px;' + (p.status === 9 ? 'background:var(--sp-bg-input);color:var(--sp-text-muted)' : 'background:var(--sp-danger-subtle);color: var(--sp-danger-text)')" x-text="p.key"></code>
             </td>
             <td x-text="p.issue_count"></td>
             {# People reached, then how many of the grants are group-held. #}
@@ -88,7 +88,7 @@
                   </button>
                 </template>
                 <template x-if="p.status === 9">
-                  <button class="sp-btn-sm" @click="unarchiveProject(p)" style="display: inline-flex; align-items: center; gap: 4px; color: var(--sp-success);">
+                  <button class="sp-btn-sm" @click="unarchiveProject(p)" style="display: inline-flex; align-items: center; gap: 4px; color: var(--sp-success-text);">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 12px; height: 12px;"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
                     {% trans %}Unarchive{% endtrans %}
                   </button>
@@ -160,13 +160,13 @@
               <label class="form-label">{% trans %}Modules{% endtrans %}</label>
               <div style="display: flex; flex-direction: column; gap: var(--sp-space-sm);">
                 <label style="display: flex; align-items: center; gap: var(--sp-space-xs); cursor: pointer;">
-                  <input type="checkbox" checked disabled style="accent-color: var(--sp-accent);"> {% trans %}Issues{% endtrans %}
+                  <input type="checkbox" checked disabled style="accent-color: var(--sp-accent-strong);"> {% trans %}Issues{% endtrans %}
                 </label>
                 <label style="display: flex; align-items: center; gap: var(--sp-space-xs); cursor: pointer;">
-                  <input type="checkbox" x-model="form.moduleWiki" style="accent-color: var(--sp-accent);"> {% trans %}Wiki{% endtrans %}
+                  <input type="checkbox" x-model="form.moduleWiki" style="accent-color: var(--sp-accent-strong);"> {% trans %}Wiki{% endtrans %}
                 </label>
                 <label style="display: flex; align-items: center; gap: var(--sp-space-xs); cursor: pointer;">
-                  <input type="checkbox" x-model="form.moduleTime" style="accent-color: var(--sp-accent);"> {% trans %}Time tracking{% endtrans %}
+                  <input type="checkbox" x-model="form.moduleTime" style="accent-color: var(--sp-accent-strong);"> {% trans %}Time tracking{% endtrans %}
                 </label>
               </div>
               <span style="font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-top: var(--sp-space-sm); display: block;">{% trans %}You can change this later in project settings.{% endtrans %}</span>

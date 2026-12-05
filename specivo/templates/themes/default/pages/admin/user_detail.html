@@ -121,7 +121,7 @@
     <template x-if="!targetUser.is_service_account">
       <div class="sp-info-row">
         <span class="sp-info-label">{% trans %}Password{% endtrans %}</span>
-        <span class="sp-info-value" :style="targetUser.must_change_password ? 'color: var(--sp-warning)' : ''"
+        <span class="sp-info-value" :style="targetUser.must_change_password ? 'color: var(--sp-warning-text)' : ''"
               x-text="targetUser.must_change_password
                 ? i18n.passwordTemporary
                 : i18n.passwordOwn"></span>
@@ -264,7 +264,7 @@
       </form>
       {% include "pages/auth/_api_key_project_picker.html" %}
     </div>
-    <div x-show="createError" style="color: var(--sp-danger); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-md);" x-text="createError"></div>
+    <div x-show="createError" style="color: var(--sp-danger-text); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-md);" x-text="createError"></div>
 
     {# Keys table #}
     <table class="issue-table">

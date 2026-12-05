@@ -2,7 +2,7 @@
 {% from "components/filter_combobox.html" import issue_combobox %}
 
 {# Sidebar label style helper #}
-{% set lbl = 'font-size: var(--sp-font-size-xs); color: var(--sp-accent); display: block; margin-bottom: var(--sp-space-xs); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em;' %}
+{% set lbl = 'font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); display: block; margin-bottom: var(--sp-space-xs); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em;' %}
 {% set sel = 'width: 100%; padding: var(--sp-space-xs) var(--sp-space-sm); border-radius: var(--sp-border-radius); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); background: var(--sp-bg-surface); color: var(--sp-text-primary);' %}
 
 {# For a visitor without an account the sidebar is the same facts as text.
@@ -59,7 +59,7 @@
     {% for rel in relations %}
     <div style="display:flex;align-items:baseline;gap:var(--sp-space-sm);font-size:var(--sp-font-size-sm);">
       <span style="color:var(--sp-text-muted);min-width:60px;">{{ rel.relation_type | replace('_', ' ') }}</span>
-      <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color:var(--sp-accent);">{{ rel.issue_to_key }}</a>
+      <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color: var(--sp-text-accent);">{{ rel.issue_to_key }}</a>
       {% if rel.issue_to_subject is defined and rel.issue_to_subject %}
       <span style="color:var(--sp-text-secondary);">{{ rel.issue_to_subject }}</span>
       {% endif %}
@@ -368,7 +368,7 @@
         {% for rel in relations %}
         <div style="display:flex;align-items:baseline;gap:var(--sp-space-sm);font-size:var(--sp-font-size-sm);">
           <span style="color:var(--sp-text-muted);min-width:60px;">{{ rel.relation_type | replace('_', ' ') }}</span>
-          <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color:var(--sp-accent);">{{ rel.issue_to_key }}</a>
+          <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color: var(--sp-text-accent);">{{ rel.issue_to_key }}</a>
           {% if rel.issue_to_subject is defined and rel.issue_to_subject %}
           <span style="color:var(--sp-text-secondary);">{{ rel.issue_to_subject }}</span>
           {% endif %}

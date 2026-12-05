@@ -2,27 +2,17 @@
 
    The agenda reads as a date rail: each day's numeral sits in a left column, its items to the
    right, today marked with the accent. Below 480px the numeral moves into the heading row.
-   Secondary text uses --sp-text-secondary (--sp-text-muted is below AA); the marker badges carry
-   their own colours, each 7:1 or better against its fill. */
+   Secondary text uses --sp-text-secondary; the marker badges carry their own colours
+   (--sp-cal-* tokens), each 7:1 or better against its fill. */
 
 .sp-cal-header .sp-cal-lead {
   max-width: 46rem; margin: var(--sp-space-xs) 0 0;
   font-size: var(--sp-font-size-sm); line-height: 1.55; color: var(--sp-text-secondary);
 }
 
-.sp-calendar, .sp-timeline {
-  /* The marker badge colours, shared with the timeline page (marker_badge); each AA on its fill. */
-  --sp-cal-risk-bg: #fff7e6; --sp-cal-risk-border: #efd29a; --sp-cal-risk-text: #6b4300;
-  --sp-cal-late-bg: #fdeceb; --sp-cal-late-border: #f1c4bf; --sp-cal-late-text: #8f1d12;
-}
-
+/* The page's colours (--sp-cal-*: markers, today, kinds) are theme tokens in tokens.css. */
 .sp-calendar {
   --sp-cal-rail: 4.75rem;
-  /* The page's own colours, each AA (most 7:1) on its fill; a theme overrides them here. */
-  --sp-cal-late-panel: #fdf6f5; --sp-cal-late-edge: #b42318;
-  --sp-cal-today-bg: #f4e6c4; --sp-cal-today-text: #5c420c; --sp-cal-today-num: #8a6514;
-  --sp-cal-off-text: #6b6b7b;
-  --sp-cal-due: #b42318; --sp-cal-start: #1d4ed8; --sp-cal-version: #6d28d9; --sp-cal-sprint: #8a6514; --sp-cal-recurring: #0e7490;
 }
 
 /* Toolbar: the period heading, its pager and the view switch on one line that wraps. */
@@ -81,7 +71,6 @@ a.sp-cal-view:hover { color: var(--sp-text-primary); background: var(--sp-bg-pag
   font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); cursor: pointer;
 }
 .sp-cal-kind-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--sp-text-primary); }
-.sp-cal-filters .sp-form-field > .filter-label { color: var(--sp-text-secondary); }
 .sp-cal-assignee { min-width: 13rem; }
 /* The combobox's row sizing (flex-basis 11rem) would be a height in this column. */
 .sp-cal-assignee .sp-filter-combo { flex: none; }

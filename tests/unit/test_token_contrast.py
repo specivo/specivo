@@ -1,0 +1,224 @@
+"""WCAG 2.2 AA contrast of the design tokens (frontend/css/tokens.css).
+
+Every text or indicator colour pair the shared components draw is listed in
+PAIRS with the threshold it must meet: 4.5:1 for text (1.4.3), 3:1 for control
+edges, focus rings and state indicators (1.4.11, 2.4.7). The ratios are
+computed from tokens.css itself, so changing a token re-checks every pair that
+uses it. Translucent tokens (rgba) are composited over the pair's background.
+
+The app ships one theme today. A theme block in tokens.css (``[data-theme=...]``
+or a ``prefers-color-scheme: dark`` media block) is picked up automatically: its
+declarations override the light values and every pair is checked again.
+
+A second check keeps the two patterns this replaced from coming back: the plain
+accent as text, or white on an accent fill, outside the dark header, sidebar
+and sign-in chrome.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+pytestmark = [pytest.mark.unit]
+
+CSS_DIR = Path(__file__).resolve().parents[2] / "frontend" / "css"
+TOKENS = CSS_DIR / "tokens.css"
+
+TEXT = 4.5
+NON_TEXT = 3.0
+
+# (foreground, background, minimum ratio, where it is used)
+PAIRS: list[tuple[str, str, float, str]] = [
+    # Body text on the three light grounds.
+    ("sp-text-primary", "sp-bg-surface", TEXT, "body text"),
+    ("sp-text-secondary", "sp-bg-surface", TEXT, "secondary text, labels (.filter-label, sidebar labels)"),
+    ("sp-text-secondary", "sp-bg-input", TEXT, "secondary text on read-only fields"),
+    ("sp-text-muted", "sp-bg-surface", TEXT, "muted text, placeholders"),
+    ("sp-text-muted", "sp-bg-page", TEXT, "muted text on the page"),
+    ("sp-text-muted", "sp-bg-input", TEXT, "muted text in blockquotes, error details"),
+    ("sp-text-muted", "sp-accent-subtle", TEXT, "muted text in selected rows"),
+    ("sp-text-link", "sp-bg-surface", TEXT, "links, issue keys"),
+    ("sp-text-link", "sp-bg-page", TEXT, "links on the page"),
+    ("sp-text-link", "sp-bg-input", TEXT, "links on input-coloured panels"),
+    ("sp-text-accent", "sp-bg-surface", TEXT, "active tabs, accent badges, timer"),
+    ("sp-text-accent", "sp-bg-page", TEXT, "accent text on the page"),
+    ("sp-text-accent", "sp-bg-input", TEXT, "inline code"),
+    ("sp-text-accent", "sp-accent-subtle", TEXT, "accent badges (in progress, admin, task)"),
+    ("sp-text-accent", "sp-accent-muted", TEXT, "accent text on tinted fills"),
+    # Text on an accent fill: primary buttons, active tabs and pages, avatars.
+    ("sp-accent-text", "sp-accent", TEXT, "primary button, active tab, avatar"),
+    ("sp-accent-text", "sp-accent-hover", TEXT, "primary button hover"),
+    # Status text on white and on its own panel (flash messages, badges).
+    ("sp-success-text", "sp-bg-surface", TEXT, "success text"),
+    ("sp-success-text", "sp-success-subtle", TEXT, ".flash-success, success badges"),
+    ("sp-warning-text", "sp-bg-surface", TEXT, "warning text"),
+    ("sp-warning-text", "sp-bg-page", TEXT, "warning text on the page"),
+    ("sp-warning-text", "sp-bg-input", TEXT, "warning text on tinted panels"),
+    ("sp-warning-text", "sp-warning-subtle", TEXT, ".flash-warning, warning badges"),
+    ("sp-danger-text", "sp-bg-surface", TEXT, "error text"),
+    ("sp-danger-text", "sp-danger-subtle", TEXT, ".flash-error, .sp-btn-sm.danger:hover"),
+    ("sp-info-text", "sp-info-subtle", TEXT, ".flash-info"),
+    ("#FFFFFF", "sp-danger", TEXT, ".sp-btn-danger"),
+    ("#FFFFFF", "sp-success-text", TEXT, ".sp-btn-success"),
+    # Calendar and timeline markers.
+    ("sp-cal-risk-text", "sp-cal-risk-bg", TEXT, "at-risk marker badge"),
+    ("sp-cal-risk-text", "sp-warning-subtle", TEXT, ".sp-tl-notice"),
+    ("sp-cal-risk-text", "sp-bg-elevated", TEXT, ".sp-tl-tip-risk"),
+    ("sp-cal-late-text", "sp-cal-late-bg", TEXT, "late marker badge"),
+    ("sp-cal-late-text", "sp-bg-surface", TEXT, ".sp-tl-status-error"),
+    ("sp-cal-today-text", "sp-cal-today-bg", TEXT, "today's chip"),
+    ("sp-cal-off-text", "sp-bg-page", TEXT, "days off"),
+    ("sp-cal-due", "sp-bg-surface", TEXT, "due item kind"),
+    ("sp-cal-start", "sp-bg-surface", TEXT, "start item kind"),
+    ("sp-cal-version", "sp-bg-surface", TEXT, "version item kind"),
+    ("sp-cal-sprint", "sp-bg-surface", TEXT, "sprint item kind"),
+    ("sp-cal-recurring", "sp-bg-surface", TEXT, "recurring item kind"),
+    ("sp-text-primary", "sp-cal-due-tint", TEXT, "ribbon title"),
+    ("sp-text-primary", "sp-cal-sprint-tint", TEXT, "ribbon title"),
+    ("sp-cal-dot-text", "sp-text-secondary", TEXT, "month count dot"),
+    # Dark chrome: sidebar and header.
+    ("sp-text-sidebar", "sp-bg-sidebar", TEXT, "sidebar items"),
+    ("sp-text-sidebar-active", "sp-bg-sidebar-hover", TEXT, "sidebar item hover"),
+    ("sp-accent", "sp-bg-sidebar", TEXT, "active sidebar item"),
+    ("sp-accent", "sp-bg-header", TEXT, "header timer"),
+    ("sp-text-inverse-muted", "sp-bg-header", TEXT, "header search placeholder, sign-in footer"),
+    # Non-text: control edges, focus, checked state.
+    ("sp-border-control", "sp-bg-surface", NON_TEXT, "field and select borders"),
+    ("sp-border-control", "sp-bg-page", NON_TEXT, "field borders on the page"),
+    ("sp-border-focus", "sp-bg-surface", NON_TEXT, "focus ring"),
+    ("sp-border-focus", "sp-bg-page", NON_TEXT, "focus ring on the page"),
+    ("sp-border-focus", "sp-bg-input", NON_TEXT, "focus ring on input-coloured panels"),
+    ("sp-border-focus-inverse", "sp-bg-header", NON_TEXT, "focus ring in the header"),
+    ("sp-border-focus-inverse", "sp-bg-sidebar", NON_TEXT, "focus ring in the sidebar"),
+    ("sp-border-inverse-control", "sp-bg-header", NON_TEXT, "header search field edge"),
+    ("sp-accent-strong", "sp-bg-surface", NON_TEXT, "checked checkbox, switch on"),
+    ("#FFFFFF", "sp-accent-strong", NON_TEXT, "check mark on a checked box"),
+    ("sp-accent-text", "sp-accent", NON_TEXT, "icon on an accent fill"),
+]
+
+_DECL = re.compile(r"--([\w-]+)\s*:\s*([^;]+);")
+_VAR = re.compile(r"var\(\s*--([\w-]+)\s*(?:,[^)]*)?\)")
+_RGBA = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)")
+
+
+def _strip_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+def _block(css: str, start: int) -> str:
+    """The text between the brace at or after *start* and its match."""
+    open_at = css.index("{", start)
+    depth = 0
+    for i in range(open_at, len(css)):
+        if css[i] == "{":
+            depth += 1
+        elif css[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return css[open_at + 1 : i]
+    raise AssertionError("unbalanced braces in tokens.css")
+
+
+def _themes() -> dict[str, dict[str, str]]:
+    css = _strip_comments(TOKENS.read_text(encoding="utf-8"))
+    light = dict(_DECL.findall(_block(css, css.index(":root"))))
+    themes = {"light": light}
+    for match in re.finditer(r"\[data-theme=[\"']?([\w-]+)[\"']?\]|prefers-color-scheme:\s*dark", css):
+        name = match.group(1) or "dark"
+        themes[name] = {**light, **dict(_DECL.findall(_block(css, match.end())))}
+    return themes
+
+
+THEMES = _themes()
+
+Rgba = tuple[float, float, float, float]
+
+
+def _resolve(tokens: dict[str, str], value: str, seen: frozenset[str] = frozenset()) -> str:
+    value = value.strip()
+    match = _VAR.fullmatch(value)
+    if not match:
+        return value
+    name = match.group(1)
+    assert name not in seen, f"var() cycle at --{name}"
+    assert name in tokens, f"--{name} is not defined in tokens.css"
+    return _resolve(tokens, tokens[name], seen | {name})
+
+
+def _colour(tokens: dict[str, str], ref: str) -> Rgba:
+    value = ref if ref.startswith("#") else _resolve(tokens, tokens.get(ref, f"<missing --{ref}>"))
+    if value.startswith("#"):
+        hex_ = value[1:]
+        if len(hex_) == 3:
+            hex_ = "".join(c * 2 for c in hex_)
+        assert len(hex_) == 6, f"{ref}: {value} is not #rgb or #rrggbb"
+        r, g, b = (int(hex_[i : i + 2], 16) for i in (0, 2, 4))
+        return (r, g, b, 1.0)
+    match = _RGBA.fullmatch(value)
+    assert match, f"{ref}: cannot read colour {value!r}"
+    r, g, b = (int(match.group(i)) for i in (1, 2, 3))
+    return (r, g, b, float(match.group(4) or 1))
+
+
+def _over(top: Rgba, bottom: Rgba) -> Rgba:
+    r, g, b, a = top
+    return (
+        r * a + bottom[0] * (1 - a),
+        g * a + bottom[1] * (1 - a),
+        b * a + bottom[2] * (1 - a),
+        1.0,
+    )
+
+
+def _luminance(c: Rgba) -> float:
+    def channel(v: float) -> float:
+        s = v / 255
+        return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
+
+
+def contrast_ratio(tokens: dict[str, str], fg: str, bg: str) -> float:
+    """WCAG contrast of *fg* drawn on *bg*; translucent colours sit on the surface."""
+    surface = _colour(tokens, "sp-bg-surface")
+    back = _over(_colour(tokens, bg), surface)
+    front = _over(_colour(tokens, fg), back)
+    hi, lo = sorted((_luminance(front), _luminance(back)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@pytest.mark.parametrize("theme", sorted(THEMES))
+@pytest.mark.parametrize(("fg", "bg", "minimum", "use"), PAIRS, ids=[f"{p[0]}-on-{p[1]}" for p in PAIRS])
+def test_token_pair_meets_aa(theme: str, fg: str, bg: str, minimum: float, use: str) -> None:
+    ratio = contrast_ratio(THEMES[theme], fg, bg)
+    assert ratio >= minimum, f"{theme}: {fg} on {bg} is {ratio:.2f}:1, needs {minimum}:1 ({use})"
+
+
+def test_contrast_maths_matches_known_values() -> None:
+    tokens = {"black": "#000000", "white": "#FFFFFF", "sp-bg-surface": "#FFFFFF", "grey": "#777777"}
+    assert contrast_ratio(tokens, "black", "white") == pytest.approx(21.0)
+    assert contrast_ratio(tokens, "grey", "white") == pytest.approx(4.48, abs=0.01)
+
+
+# The dark chrome keeps the plain accent: it is 6.8:1 or better on the header,
+# the sidebar and the sign-in page background.
+_DARK_CHROME = {"sidebar.css", "header.css", "auth.css", "tokens.css"}
+_ACCENT_AS_TEXT = re.compile(r"(?<![-\w])color:\s*var\(--sp-accent\)")
+_WHITE_ON_ACCENT = re.compile(
+    r"background(?:-color)?:\s*var\(--sp-accent(?:-hover)?\);[^}]*?(?<![-\w])color:\s*(?:white|#fff\b|#ffffff\b)",
+    re.I,
+)
+
+
+def _light_css() -> list[Path]:
+    return [p for p in sorted(CSS_DIR.rglob("*.css")) if p.name not in _DARK_CHROME]
+
+
+@pytest.mark.parametrize("path", _light_css(), ids=lambda p: str(p.relative_to(CSS_DIR)))
+def test_no_plain_accent_text_on_light_surfaces(path: Path) -> None:
+    css = _strip_comments(path.read_text(encoding="utf-8"))
+    assert not _ACCENT_AS_TEXT.search(css), f"{path.name}: text in --sp-accent is 2.6:1 on white; use --sp-text-accent"
+    assert not _WHITE_ON_ACCENT.search(css), f"{path.name}: white on an accent fill is 2.6:1; use --sp-accent-text"

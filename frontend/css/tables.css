@@ -12,14 +12,14 @@
 .issue-table th { text-align: left; padding: var(--sp-space-sm) var(--sp-space-lg); font-size: var(--sp-font-size-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sp-text-muted); border-bottom: 1px solid var(--sp-border); cursor: pointer; user-select: none; white-space: nowrap; }
 .issue-table th:hover { color: var(--sp-text-primary); }
 .issue-table th .sort-arrow { display: inline-block; margin-left: 2px; font-size: 10px; opacity: 0.4; }
-.issue-table th.sorted .sort-arrow { opacity: 1; color: var(--sp-accent); }
+.issue-table th.sorted .sort-arrow { opacity: 1; color: var(--sp-text-accent); }
 .issue-table td { padding: var(--sp-space-sm) var(--sp-space-lg); font-size: var(--sp-font-size-sm); border-bottom: 1px solid var(--sp-border); vertical-align: middle; }
 .issue-table tr:last-child td { border-bottom: none; }
 .issue-table tr:hover { background: var(--sp-bg-input); }
 .issue-table .issue-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); font-weight: 500; color: var(--sp-text-link); white-space: nowrap; }
 .issue-table .issue-subject { max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .issue-table .td-checkbox { width: 32px; text-align: center; }
-.issue-table .td-checkbox input { accent-color: var(--sp-accent); }
+.issue-table .td-checkbox input { accent-color: var(--sp-accent-strong); }
 
 /* ============================================================
    FILTER TABS & BAR
@@ -34,8 +34,8 @@
    selects, inputs and an Apply button lines up. A select's arrow comes from
    the base select rule in forms.css. White like every other field: the grey
    fill read as disabled. */
-.filter-select { min-height: var(--sp-control-height); padding: 4px 10px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background-color: var(--sp-bg-surface); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); line-height: 1.5; color: var(--sp-text-primary); outline: none; cursor: pointer; }
-.filter-select:focus { border-color: var(--sp-border-focus); box-shadow: 0 0 0 3px rgba(196, 154, 60, 0.2); }
+.filter-select { min-height: var(--sp-control-height); padding: 4px 10px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); background-color: var(--sp-bg-surface); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); line-height: 1.5; color: var(--sp-text-primary); outline: none; cursor: pointer; }
+.filter-select:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 
 /* Searchable filter fields (filterCombobox): assignee, tag, release. A field
    without a value is a text input with a suggestion list; a chosen value is a
@@ -54,10 +54,10 @@
 .sp-filter-chip-clear:hover, .sp-filter-chip-clear:focus-visible { background: var(--sp-bg-muted, rgba(0, 0, 0, 0.05)); color: var(--sp-text-primary); }
 .sp-filter-chip-clear svg { width: 12px; height: 12px; }
 .sp-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.filter-search { min-height: var(--sp-control-height); padding: 4px 10px 4px 30px; line-height: 1.5; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); width: 200px; outline: none; }
-.filter-search:focus { border-color: var(--sp-border-focus); box-shadow: 0 0 0 3px rgba(196, 154, 60, 0.2); }
-.filter-input { min-height: var(--sp-control-height); padding: 4px 10px; line-height: 1.5; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); outline: none; width: 130px; }
-.filter-input:focus { border-color: var(--sp-border-focus); box-shadow: 0 0 0 3px rgba(196, 154, 60, 0.2); }
+.filter-search { min-height: var(--sp-control-height); padding: 4px 10px 4px 30px; line-height: 1.5; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); width: 200px; outline: none; }
+.filter-search:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+.filter-input { min-height: var(--sp-control-height); padding: 4px 10px; line-height: 1.5; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); outline: none; width: 130px; }
+.filter-input:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .filter-label { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); font-weight: 500; }
 
 /* ============================================================
@@ -80,16 +80,16 @@
 .sp-page-link.dots { pointer-events: none; color: var(--sp-text-muted); }
 .sp-pagination-page-of { margin-left: var(--sp-space-xs); }
 .sp-pagination-past-end .sp-pagination-info { white-space: normal; }
-.sp-page-link-text { margin-left: var(--sp-space-xs); color: var(--sp-accent); }
+.sp-page-link-text { margin-left: var(--sp-space-xs); color: var(--sp-text-accent); }
 .sp-pagination-size { display: flex; align-items: center; gap: var(--sp-space-xs); white-space: nowrap; }
 .sp-pagination-size label { color: var(--sp-text-muted); }
-.sp-pagination-size select { padding: 4px 8px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); color: var(--sp-text-primary); font-size: var(--sp-font-size-sm); font-family: var(--sp-font-body); cursor: pointer; }
+.sp-pagination-size select { padding: 4px 8px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); color: var(--sp-text-primary); font-size: var(--sp-font-size-sm); font-family: var(--sp-font-body); cursor: pointer; }
 
 /* ============================================================
    BULK TOOLBAR
    ============================================================ */
-.bulk-toolbar { display: flex; align-items: center; gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-lg); background: rgba(196, 154, 60, 0.08); border-bottom: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); }
-.bulk-toolbar .selected-count { font-weight: 600; color: var(--sp-accent); }
+.bulk-toolbar { display: flex; align-items: center; gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-lg); background: var(--sp-accent-subtle); border-bottom: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); }
+.bulk-toolbar .selected-count { font-weight: 600; color: var(--sp-text-accent); }
 
 
 /* Numeric columns: the header follows the right-aligned cells. The table

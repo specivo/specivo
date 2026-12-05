@@ -26,7 +26,7 @@
 .sp-roles-matrix-note { display: block; width: fit-content; margin: 4px auto 0; }
 .sp-roles-matrix-note { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); font-weight: 400; }
 .sp-roles-matrix-group th { position: sticky; left: 0; background: var(--sp-bg-input); text-align: left; font-family: var(--sp-font-display); font-weight: 600; }
-.sp-roles-matrix-yes { text-align: center; color: var(--sp-success); font-weight: 700; }
+.sp-roles-matrix-yes { text-align: center; color: var(--sp-success-text); font-weight: 700; }
 .sp-roles-matrix-no { text-align: center; }
 .sp-roles-matrix tbody tr:not(.sp-roles-matrix-group):hover td,
 .sp-roles-matrix tbody tr:not(.sp-roles-matrix-group):hover th { background: var(--sp-accent-subtle); }
@@ -51,7 +51,7 @@
 .sp-roles-switch { display: flex; align-items: flex-start; gap: var(--sp-space-sm); font-size: var(--sp-font-size-sm); cursor: pointer; }
 .sp-roles-check input,
 .sp-roles-perm input,
-.sp-roles-all input { margin-top: 3px; accent-color: var(--sp-accent); }
+.sp-roles-all input { margin-top: 3px; accent-color: var(--sp-accent-strong); }
 .sp-roles-check .form-hint,
 .sp-roles-perm .form-hint,
 .sp-roles-switch .form-hint { display: block; margin-top: 2px; }
@@ -59,11 +59,11 @@
 /* Full access: a checkbox drawn as a switch. */
 .sp-roles-switch { margin-bottom: var(--sp-space-lg); }
 .sp-roles-switch-label { font-weight: 600; }
-.sp-roles-switch input { appearance: none; flex-shrink: 0; position: relative; width: 2.25rem; height: 1.25rem; margin: 1px 0 0; border-radius: 999px; background: var(--sp-border); cursor: pointer; transition: background 0.15s; }
+.sp-roles-switch input { appearance: none; flex-shrink: 0; position: relative; width: 2.25rem; height: 1.25rem; margin: 1px 0 0; border-radius: 999px; background: var(--sp-border-control); cursor: pointer; transition: background 0.15s; }
 .sp-roles-switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: calc(1.25rem - 4px); height: calc(1.25rem - 4px); border-radius: 50%; background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm); transition: transform 0.15s; }
-.sp-roles-switch input:checked { background: var(--sp-accent); }
+.sp-roles-switch input:checked { background: var(--sp-accent-strong); }
 .sp-roles-switch input:checked::after { transform: translateX(1rem); }
-.sp-roles-switch input:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-roles-switch input:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 
 .sp-roles-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-space-md); }
 .sp-roles-group { position: relative; margin: 0; padding: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); min-width: 0; }

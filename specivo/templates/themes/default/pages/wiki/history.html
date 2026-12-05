@@ -37,7 +37,7 @@
   <tbody>
     {% for v in versions %}
     <tr>
-      <td style="text-align:center"><input type="checkbox" class="version-check" value="{{ v.version }}" style="accent-color:var(--sp-accent);width:18px;height:18px;cursor:pointer;"></td>
+      <td style="text-align:center"><input type="checkbox" class="version-check" value="{{ v.version }}" style="accent-color: var(--sp-accent-strong);width:18px;height:18px;cursor:pointer;"></td>
       <td>
         <span class="version-num">#{{ v.version }}</span>
         {% if loop.first %}<span class="version-current-badge">{% trans %}Current{% endtrans %}</span>{% endif %}

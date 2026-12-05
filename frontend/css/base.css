@@ -63,4 +63,16 @@ body {
   transition: all 0.15s;
 }
 .font-toggle button:hover { color: #e8e4f0; }
-.font-toggle button.active { background: rgba(196, 154, 60, 0.2); color: var(--sp-accent); }
+.font-toggle button.active { background: rgba(196, 154, 60, 0.2); color: var(--sp-text-accent); }
+
+/* Focus: one visible ring for anything focusable that has no rule of its own
+   (WCAG 2.4.7, 1.4.11). :where() keeps it at zero specificity, so a
+   component's own focus rule wins. On the dark header and sidebar it is the plain accent. */
+:where(:focus-visible) { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+:where(.header, .sidebar) :focus-visible { outline-color: var(--sp-border-focus-inverse); }
+@media (forced-colors: active) {
+  :where(:focus-visible) { outline-color: Highlight; }
+}
+
+/* Titles: the same face as the body, set apart by weight and tracking. */
+h1 { font-weight: var(--sp-title-weight); letter-spacing: var(--sp-title-tracking); }

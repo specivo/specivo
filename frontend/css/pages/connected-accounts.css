@@ -5,8 +5,8 @@
 .sp-connected-intro { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); margin-bottom: var(--sp-space-lg); line-height: 1.5; max-width: 68ch; }
 
 .sp-connected-notice { padding: var(--sp-space-sm) var(--sp-space-md); border-radius: var(--sp-border-radius); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-md); }
-.sp-connected-notice-ok { background: var(--sp-success-subtle); color: var(--sp-success); }
-.sp-connected-notice-error { background: var(--sp-danger-subtle); color: var(--sp-danger); }
+.sp-connected-notice-ok { background: var(--sp-success-subtle); color: var(--sp-success-text); }
+.sp-connected-notice-error { background: var(--sp-danger-subtle); color: var(--sp-danger-text); }
 
 .sp-connected-list { list-style: none; margin: 0 0 var(--sp-space-lg); padding: 0; }
 .sp-connected-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-space-md); padding: var(--sp-space-md) 0; border-bottom: 1px solid var(--sp-border); }
