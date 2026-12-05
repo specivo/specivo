@@ -83,7 +83,7 @@ from specivo.services.entity_link_nodes import (
     member_kinds,
     resolve_hub_root,
 )
-from specivo.services.entity_link_people import item_people_edges
+from specivo.services.entity_link_people import frontier_people_edges
 from specivo.services.entity_link_store import TextLinkRow as _Row
 from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links, wiki_link_rows
 from specivo.services.entity_link_types import (
@@ -653,6 +653,7 @@ class EntityLinkService:
                         session, node, direction, wanted, hubs=reader.hubs, cap=limit + 1, model_id=model_id
                     )
                 )
+            raw.extend(await frontier_people_edges(reader.hubs, frontier, direction, wanted, limit + 1))
             if not suggestions:
                 raw = [e for e in raw if not e.suggested or e.kind == KIND_SIMILAR]
             next_frontier = walk.take(await _in_window(clock, await reader.filter(raw)), hop, explicit)
@@ -722,6 +723,7 @@ class EntityLinkService:
             raw.extend(
                 await self._raw_edges(session, seed, "out", wanted, hubs=reader.hubs, cap=limit + 1, model_id=model_id)
             )
+        raw.extend(await frontier_people_edges(reader.hubs, seeds, "out", wanted, limit + 1))
         walk.take(await _in_window(clock, await reader.filter(raw)), 1, frozenset())
         # A seed none of whose links the reader may see is left out: the graph shows links, not a list.
         linked = {end for edge, _adjacent in walk.graph.raw_edges for end in (edge.source, edge.target)}
@@ -872,7 +874,6 @@ class EntityLinkService:
             edges.extend(await _hierarchy_edges(session, WikiPage, node, kinds))
             edges.extend(await _attachment_edges(session, "WikiPage", node, kinds))
             edges.extend(await item_hub_edges(session, node, kinds))
-        edges.extend(await item_people_edges(hubs, node, kinds, cap))
         return edges
 
     @staticmethod

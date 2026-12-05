@@ -10,13 +10,14 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.time_window import TimeWindow
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
 from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
 from specivo.models.wiki import WikiContent
@@ -42,7 +43,10 @@ EVERYONE_COMMENTS = ["view_issues", "view_wiki", "add_issue_notes", "log_time", 
 
 @pytest.fixture
 async def world(db_session: AsyncSession) -> World:
-    return await build_world(db_session, "GPE")
+    built = await build_world(db_session, "GPE")
+    db_session.add(EnabledModule(project_id=built.home.id, name="time_tracking"))
+    await db_session.commit()
+    return built
 
 
 async def _person(db: AsyncSession, world: World, login: str, permissions: list[str] | None = None) -> User:
@@ -187,6 +191,21 @@ async def test_wiki_editors_point_from_the_page_with_their_version_count(db_sess
     assert _people(graph) == {("edited", f"user:{alex.login}"): "2", ("edited", f"user:{world.admin.login}"): "1"}
 
 
+async def test_wiki_editors_stay_hidden_from_a_reader_without_the_wiki(db_session, world):
+    db = db_session
+    alex = await _person(db, world, "gpe_alex")
+    bea = await _person(db, world, "gpe_bea", ["view_issues"])
+    doc = await page(db, world, world.home, "Runbook")
+    db.add(WikiContent(page_id=doc.id, author_id=alex.id, text="v2", version=2))
+    await db.commit()
+    await _enable(db, world.home, "wiki_editor")
+
+    alex_root = await resolve_root(db, bea, f"user:{alex.login}", hubs=True)
+    assert (await links.get_links(db, bea, alex_root, kinds=["edited"])).nodes == []
+    degrees = await HubReader(db, bea).people.degrees([alex.id], ["edited"], assigned=False)
+    assert degrees.get(alex.id, 0) == 0
+
+
 async def test_a_private_note_counts_only_for_a_reader_who_may_read_it(db_session, world):
     db = db_session
     alex = await _person(db, world, "gpe_alex")
@@ -216,6 +235,13 @@ async def test_logged_time_shows_only_with_view_time_entries(db_session, world):
 
     assert _people(await _read(db, alex, target)) == {("logged_time", f"user:{alex.login}"): "2"}
     assert _people(await _read(db, dora, target)) == {}
+
+    # With the time tracking module off, nobody sees who logged time, setting or not.
+    await db.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == world.home.id, EnabledModule.name == "time_tracking")
+    )
+    await db.commit()
+    assert _people(await _read(db, alex, target)) == {}
 
 
 async def test_an_inactive_person_stays_listed_and_is_marked(db_session, world):
@@ -369,7 +395,31 @@ async def test_people_edges_of_fifty_issues_take_a_bounded_number_of_queries(db_
     few = await count({made[0].id, made[1].id})
     many = await count({item.id for item in made})
     assert many == few
-    assert many <= 10
+    assert many <= 12
+
+
+async def test_get_links_reads_people_edges_once_per_hop_not_per_item(db_session, world):
+    db = db_session
+    alex = await _person(db, world, "gpe_alex")
+    await _enable(db, world.home, "author", "commenter", "time_logger")
+    hub = await _authored(db, world, alex, "Hub")
+    spokes = [await _authored(db, world, alex, f"Spoke {n}") for n in range(12)]
+    hub.description = " ".join(spoke.display_key for spoke in spokes)
+    await db.commit()
+    await links.rebuild_sources(db, [("issue", hub.id)])
+    await db.commit()
+
+    async def count(kinds: list[str]) -> int:
+        with recorded_statements(db) as statements:
+            graph = await links.get_links(db, alex, ("issue", hub.id), kinds=kinds, depth=2)
+        assert len(graph.nodes) >= 12
+        return len(statements)
+
+    await count(["mention"])  # warms the session's caches
+    without = await count(["mention"])
+    with_people = await count(["mention", "authored", "commented"])
+    # Thirteen items over two hops: reading per item would add 2 statements each (26+), batched about 13 in all.
+    assert with_people - without < 20
 
 
 # -- who knows ------------------------------------------------------------------------------

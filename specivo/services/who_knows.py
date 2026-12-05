@@ -26,7 +26,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import AppError, ValidationError
+from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
@@ -36,6 +36,7 @@ from specivo.services.entity_link_people import (
     KIND_COMMENTED,
     KIND_EDITED,
     KIND_LOGGED_TIME,
+    describe_people,
     people_edge_kinds,
     shows_people,
 )
@@ -119,9 +120,11 @@ async def who_knows(
 ) -> WhoKnows:
     """Who knows about *ref* (an issue or page of *project*) or *query* (a topic searched in *project*).
 
-    The caller has already checked that *user* may reach *project*. A *ref*
+    The caller has already checked that *user* may reach *project*; a project
+    whose issues and wiki the user may not read is not found either. A *ref*
     the user may not see is not found, exactly like a missing one.
     """
+    await require_graph_readable(session, user, project)
     ref = (ref or "").strip() or None
     query = (query or "").strip() or None
     if (ref is None) == (query is None):
@@ -134,6 +137,15 @@ async def who_knows(
         items = await query_items(session, user, project, query or "")
     people = await rank_people(session, user, items, kinds, limit)
     return WhoKnows(project.key, ref, query, sorted(kinds), len(items), people)
+
+
+async def require_graph_readable(session: AsyncSession, user: User, project: Project) -> None:
+    """404 unless *user* may read *project*'s issues or wiki (the items who-knows ranks people by)."""
+    from specivo.services.entity_link_nodes import HubReader
+
+    hubs = HubReader(session, user)
+    if not (await hubs.issues_readable(project.id) or await hubs.wiki_readable(project.id)):
+        raise NotFoundError(f"Project '{project.key}' not found")
 
 
 async def ref_neighbourhood(session: AsyncSession, user: User, project: Project, ref: str) -> list[NodeKey]:
@@ -187,7 +199,8 @@ async def rank_people(
         return []
     reader = _Reader(session, user)
     edges = await reader.filter(await _edges(reader, items, kinds))
-    described = await reader.hubs.describe(sorted({edge.target for edge in edges if edge.target is not None}))
+    people = {edge.target for edge in edges if edge.target is not None and reader.hubs.visible(edge.target)}
+    described = await describe_people(session, {person[1] for person in people})
     experts = _tally(edges, described)
     ranked = sorted(experts, key=lambda e: (-e.score, -e.contributions, e.user.ref))[:limit]
     refs = await _item_refs(session, {item for expert in ranked for item in expert.evidence})

@@ -10,7 +10,6 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.who_knows import WhoKnowsOut
-from specivo.services.entity_link_nodes import HubReader
 from specivo.services.project_service import ProjectService
 from specivo.services.who_knows import WHO_KNOWS_MAX_LIMIT, who_knows
 
@@ -40,9 +39,6 @@ async def get_who_knows(
         project = await ProjectService().get_readable_by_key(db, project_key.upper(), current_user)
     except NotFoundError:
         raise NotFoundError("Project not found") from None
-    hubs = HubReader(db, current_user)
-    if not (await hubs.issues_readable(project.id) or await hubs.wiki_readable(project.id)):
-        raise NotFoundError("Project not found")
     answer = await who_knows(
         db, current_user, project, ref=ref, query=q, limit=limit, include_assignee=include_assignee
     )

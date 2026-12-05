@@ -137,13 +137,21 @@ async def describe_people(session: AsyncSession, person_ids: Iterable[int]) -> d
     }
 
 
-async def item_people_edges(hubs: HubReader | None, node: NodeKey, kinds: frozenset[str], cap: int) -> list[_RawEdge]:
-    """The people edges of one issue or wiki page *node* (none without a reader or a people kind)."""
-    if hubs is None or not kinds & PEOPLE_KINDS or node[0] not in (_ISSUE, _WIKI_PAGE):
+async def frontier_people_edges(
+    hubs: HubReader, nodes: Iterable[NodeKey], direction: str, kinds: frozenset[str], cap: int
+) -> list[_RawEdge]:
+    """The people edges of the issues and wiki pages among *nodes*, one query per kind for all of them.
+
+    People edges point out of an item, so a read of ``direction="in"`` has none.
+    """
+    if direction == "in" or not kinds & PEOPLE_KINDS:
         return []
-    issues = {node[1]} if node[0] == _ISSUE else set()
-    pages = {node[1]} if node[0] == _WIKI_PAGE else set()
-    return (await hubs.people.item_edges(issues, pages, kinds, cap))[0]
+    nodes = list(nodes)
+    issues = {node[1] for node in nodes if node[0] == _ISSUE}
+    pages = {node[1] for node in nodes if node[0] == _WIKI_PAGE}
+    edges, hit = await hubs.people.item_edges(issues, pages, kinds, cap)
+    hubs.capped = hubs.capped or hit
+    return edges
 
 
 def people_edge(kind: str, item: NodeKey, person_id: int, count: int, at: datetime | None) -> _RawEdge:
@@ -232,13 +240,21 @@ class PeopleReader:
     # -- what the reader may count ----------------------------------------------
 
     async def _enabled_projects(self, kind: str) -> list[int]:
-        """The projects that switched *kind* on, read once per reader."""
+        """The projects that switched *kind* on, read once per reader.
+
+        Logged time counts only where the time tracking module is on too.
+        """
         if kind not in self._enabled:
             value = VALUE_OF_KIND[kind]
             rows = await self.session.execute(
                 select(Project.id).where(Project.settings.contains({PEOPLE_EDGES_SETTING: [value]}))
             )
-            self._enabled[kind] = sorted(rows.scalars())
+            ids = set(rows.scalars())
+            if kind == KIND_LOGGED_TIME and ids:
+                from specivo.services.permission_service import projects_with_module
+
+                ids = await projects_with_module(self.session, ids, "time_tracking")
+            self._enabled[kind] = sorted(ids)
         return self._enabled[kind]
 
     async def _readable_notes(self) -> ColumnElement[bool]:
@@ -295,7 +311,8 @@ class PeopleReader:
     ) -> tuple[list[_RawEdge], bool]:
         """The people edges of many issues and pages (the reader filters the items), one query per kind.
 
-        Returns the edges and whether a query stopped at *limit* rows.
+        At most *limit* people per item and kind, those with the most
+        contributions first. Returns the edges and whether an item had more.
         """
         if not shows_people(self.user):
             return [], False
@@ -307,17 +324,34 @@ class PeopleReader:
             if not ids:
                 continue
             rows = (await self.contributions(kind)).subquery()
+            count = func.count()
+            grouped = (
+                select(
+                    rows.c.item,
+                    rows.c.person,
+                    count.label("n"),
+                    func.max(rows.c.at).label("at"),
+                    func.row_number()
+                    .over(partition_by=rows.c.item, order_by=(count.desc(), rows.c.person))
+                    .label("rank"),
+                )
+                .where(rows.c.item.in_(ids), await self._items_visible(kind, rows))
+                .group_by(rows.c.item, rows.c.person)
+                .subquery()
+            )
             found = (
                 await self.session.execute(
-                    select(rows.c.item, rows.c.person, func.count(), func.max(rows.c.at))
-                    .where(rows.c.item.in_(ids))
-                    .group_by(rows.c.item, rows.c.person)
-                    .order_by(rows.c.item, rows.c.person)
-                    .limit(limit)
+                    select(grouped.c.item, grouped.c.person, grouped.c.n, grouped.c.at, grouped.c.rank)
+                    .where(grouped.c.rank <= limit + 1)
+                    .order_by(grouped.c.item, grouped.c.rank)
                 )
             ).all()
-            hit = hit or len(found) >= limit
-            edges.extend(people_edge(kind, (item_type, item), person, count, at) for item, person, count, at in found)
+            hit = hit or any(rank > limit for *_rest, rank in found)
+            edges.extend(
+                people_edge(kind, (item_type, item), person, n, at)
+                for item, person, n, at, rank in found
+                if rank <= limit
+            )
         return edges, hit
 
     async def member_edges(self, person_id: int, kinds: Iterable[str], cap: int) -> list[_RawEdge]:
@@ -332,7 +366,7 @@ class PeopleReader:
                     select(rows.c.item, func.count(), func.max(rows.c.at))
                     .where(rows.c.person == person_id, await self._items_visible(kind, rows))
                     .group_by(rows.c.item)
-                    .order_by(rows.c.item.desc())
+                    .order_by(func.max(rows.c.at).desc(), rows.c.item.desc())
                     .limit(cap)
                 )
             ).all()

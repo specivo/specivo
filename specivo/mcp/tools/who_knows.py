@@ -12,6 +12,12 @@ from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent
 
 
+def _audit_event(ref: str | None, query: str | None) -> AuditEvent:
+    if query:
+        return AuditEvent.SEARCH_QUERY
+    return AuditEvent.WIKI_READ if (ref or "").strip().startswith("wiki:") else AuditEvent.ISSUE_READ
+
+
 async def _who_knows(
     session: AsyncSession,
     user: User,
@@ -22,21 +28,16 @@ async def _who_knows(
     include_assignee: bool = True,
 ) -> str:
     """JSON: the people ranked for *ref* or *query* in the project, names on one line."""
-    from specivo.core.exceptions import NotFoundError
-    from specivo.services.entity_link_nodes import HubReader
     from specivo.services.who_knows import who_knows
 
     project = await _get_project(session, user, project_key)
-    hubs = HubReader(session, user)
-    if not (await hubs.issues_readable(project.id) or await hubs.wiki_readable(project.id)):
-        raise NotFoundError(f"Project '{project_key}' not found")
     answer = await who_knows(
         session, user, project, ref=ref, query=query, limit=limit, include_assignee=include_assignee
     )
     await _log_tool(
         session,
         user,
-        AuditEvent.SEARCH_QUERY if query else AuditEvent.ISSUE_READ,
+        _audit_event(ref, query),
         "who_knows",
         {"project_key": project.key, "ref": ref, "query": query},
         project_id=project.id,

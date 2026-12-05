@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import select
@@ -136,6 +136,24 @@ async def _ancestors_reachable(db: AsyncSession, project: Project, user: User) -
     return True
 
 
+def _detail_settings(project) -> dict[str, Any]:
+    """The project settings only the detail view returns (the list leaves them out)."""
+    settings = project.settings
+    return {
+        "branch_name": _branch_name(project),
+        "similar_issues": project_setting_enabled(settings),
+        "graph_metadata_keys": list(graph_metadata_keys(settings)),
+        "similar_links_threshold": similarity_threshold(settings),
+        "concept_extraction": extraction_enabled(settings),
+        "concept_confidence_threshold": confidence_threshold(settings),
+        "concept_extraction_run_limit": run_limit(settings),
+        "ai_agent_confirm": agent_confirm_allowed(settings),
+        "graph_people_edges": list(people_edge_values(settings)),
+        "meeting_media_retention_days": retention_days(settings),
+        "ai_usage_payer_default": project_payer_default(settings),
+    }
+
+
 def _project_out(
     project,
     parent_key: str | None,
@@ -146,20 +164,10 @@ def _project_out(
     lineage_visible: bool = True,
 ) -> ProjectOut:
     return ProjectOut(
+        **(_detail_settings(project) if detail else {}),
         computed_metadata=computed_metadata,
-        branch_name=_branch_name(project) if detail else None,
-        similar_issues=project_setting_enabled(project.settings) if detail else None,
-        graph_metadata_keys=list(graph_metadata_keys(project.settings)) if detail else None,
-        similar_links_threshold=similarity_threshold(project.settings) if detail else None,
-        concept_extraction=extraction_enabled(project.settings) if detail else None,
-        concept_confidence_threshold=confidence_threshold(project.settings) if detail else None,
-        concept_extraction_run_limit=run_limit(project.settings) if detail else None,
-        ai_agent_confirm=agent_confirm_allowed(project.settings) if detail else None,
-        graph_people_edges=list(people_edge_values(project.settings)) if detail else None,
-        meeting_media_retention_days=retention_days(project.settings) if detail else None,
         reporting_currency_code=project.reporting_currency_code,
         reporting_currency=reporting_currency,
-        ai_usage_payer_default=project_payer_default(project.settings) if detail else None,
         id=project.id,
         name=project.name,
         identifier=project.identifier,

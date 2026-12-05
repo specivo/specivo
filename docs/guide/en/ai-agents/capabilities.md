@@ -199,7 +199,8 @@ A project can show more people than the assignee in its graph (see
 its author (`authored`), its commenters (`commented`) and the people who logged time on it
 (`logged_time`), and a wiki page at its editors (`edited`). Each such edge has a `label` with the
 count (comments, versions, time entries) and `at`, the latest of them; `since`, `until` and `as_of`
-count only the contributions in that period. Paths pass through a person only when `types` names
+count only the contributions in that period (for logged time, when the entry was logged, not the day it
+is for). Paths pass through a person only when `types` names
 the kind. A person who can no longer sign in is shown with the status `inactive`.
 
 - `specivo_get_links("user:alex", types=["commented"])` lists the issues Alex commented on that you
@@ -209,7 +210,9 @@ the kind. A person who can no longer sign in is shown with the status `inactive`
   retries"` it ranks the people around the project's best search hits instead. Each person comes
   with a `score` and `evidence`, the refs and edge kinds behind it. An assignment counts 3, authoring
   an issue or editing a page 2, a comment or logged time 1. `include_assignee=false` leaves the
-  assignee out; with no people switched on for the project that answers `people_edges_off`.
+  assignee out; with no people switched on for the project that answers `people_edges_off`. The kinds
+  the asked project switched on are the ones counted; a neighbour in another project adds its people
+  only for those kinds that its own project shows too.
   The tool is in the `knowledge` toolset. Over REST: `GET /api/v1/projects/ACME/who-knows/?ref=ACME-12`
   (or `?q=`).
 
