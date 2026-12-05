@@ -63,6 +63,7 @@ from specivo.api.v1.refs import router as refs_router
 from specivo.api.v1.relations import router as relations_router
 from specivo.api.v1.repositories import router as repositories_router
 from specivo.api.v1.saved_filters import router as saved_filters_router
+from specivo.api.v1.scheduling import router as scheduling_router
 from specivo.api.v1.search import router as search_router
 from specivo.api.v1.search_admin import router as search_admin_router
 from specivo.api.v1.sprints import router as sprints_router
@@ -81,6 +82,7 @@ api_router.include_router(api_keys_router, tags=["api-keys"])
 api_router.include_router(projects_router)
 api_router.include_router(issues_router)
 api_router.include_router(relations_router)
+api_router.include_router(scheduling_router)
 api_router.include_router(links_router)
 api_router.include_router(who_knows_router)
 api_router.include_router(context_pack_router)

@@ -34,6 +34,7 @@ from specivo.mcp.tools.estimates import (
     spent_by_issue,
 )
 from specivo.mcp.tools.links import _link_lines
+from specivo.mcp.tools.scheduling import dates_answer, dates_line, issue_date_fields
 from specivo.mcp.tools.tags import _add_tags, _clean_tag_names
 from specivo.mcp.untrusted import content_block, one_line, one_line_strings
 from specivo.models.issue import Issue
@@ -501,6 +502,9 @@ async def _create_issue(  # noqa: PLR0913
     estimated_hours: float | None = None,
     original_estimate_hours: float | None = None,
     remaining_estimate_hours: float | None = None,
+    *,
+    start_date: str | None = None,
+    due_date: str | None = None,
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "add_issues")
@@ -531,6 +535,7 @@ async def _create_issue(  # noqa: PLR0913
         is_private=is_private,
         parent_id=parent.id if parent is not None else None,
         **estimates,
+        **issue_date_fields(start_date, due_date),
     )
     issue = await _issue_svc.create(session, project, data, user)
     await session.flush()
@@ -550,6 +555,7 @@ async def _create_issue(  # noqa: PLR0913
     )
     if parent is not None:
         result += f"\nParent: {parent.display_key}"
+    result += dates_line(issue)
     hours = issue_hours_text(issue, None)
     if hours:
         result += f"\nHours: {hours}"
@@ -578,9 +584,14 @@ async def _update_issue(  # noqa: PLR0913
     estimated_hours: float | None = None,
     original_estimate_hours: float | None = None,
     remaining_estimate_hours: float | None = None,
+    *,
+    start_date: str | None = None,
+    due_date: str | None = None,
 ) -> str:
     issue = await _issue_svc.get_by_display_key(session, issue_ref, user=user)
     await _require_permission(session, user, issue.project_id, "edit_issues")
+    # "" clears a date (an explicit null), an omitted one stays.
+    dates = issue_date_fields(start_date, due_date)
     # An estimate of 0 is sent as an explicit null, which clears it.
     estimates = estimate_fields(
         {
@@ -621,6 +632,7 @@ async def _update_issue(  # noqa: PLR0913
         # The service takes 0 for "move to root".
         supplied["parent_id"] = parent.id if parent is not None else 0
     supplied.update(estimates)
+    supplied.update(dates)
     data = IssueUpdate(**supplied, lock_version=issue.lock_version)
     status_before, assignee_before = issue.status_id, issue.assigned_to_id
     updated = await _issue_svc.update(session, issue, data, user, notes=notes, api_key_id=mcp_api_key_id_var.get())
@@ -640,7 +652,7 @@ async def _update_issue(  # noqa: PLR0913
     result = f"Updated issue {updated.display_key}: {one_line(updated.subject)}\nLock version: {updated.lock_version}"
     if estimates:
         result += "\nHours: " + (issue_hours_text(updated, None) or "no estimates")
-    return result
+    return result + await dates_answer(session, user, updated, sent=bool(dates))
 
 
 async def _is_active(session: AsyncSession, issue: Issue) -> bool:

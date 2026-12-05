@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field, field_validator
 
 from specivo.schemas.common import IdName, PaginatedResponse
+from specivo.schemas.scheduling import ScheduleConflictOut
 from specivo.schemas.tag import MAX_TAG_NAMES, TagNameItem, normalize_tag_names
 
 if TYPE_CHECKING:
@@ -68,6 +69,8 @@ class IssueCreate(BaseModel):
 
 #: The issue's hour estimates. An update that sends one as null clears it (see ``IssueUpdate``).
 ISSUE_ESTIMATE_FIELDS: tuple[str, ...] = ("estimated_hours", "original_estimate", "remaining_estimate")
+#: The issue's plain dates. An update that sends one as null clears it (see ``IssueUpdate``).
+ISSUE_DATE_FIELDS: tuple[str, ...] = ("start_date", "due_date")
 
 
 class IssueUpdate(BaseModel):
@@ -82,10 +85,14 @@ class IssueUpdate(BaseModel):
     - Set to ``0`` to move the issue to root (no parent).
     - Omit (``None``) to leave the parent unchanged.
 
-    ``fixed_version_id``, ``sprint_id`` and the estimates
-    (``ISSUE_ESTIMATE_FIELDS``) tell "omitted" (unchanged) from an explicit
-    null (cleared) through ``model_fields_set``; every other null means
-    "unchanged".
+    ``fixed_version_id``, ``sprint_id``, the estimates
+    (``ISSUE_ESTIMATE_FIELDS``) and the dates (``ISSUE_DATE_FIELDS``) tell
+    "omitted" (unchanged) from an explicit null (cleared) through
+    ``model_fields_set``; every other null means "unchanged".
+
+    Dates are plain calendar dates (``2026-12-08``), stored as sent whatever
+    the caller's time zone. A date change moves only this issue; moving its
+    followers is the scheduling cascade's job (``/api/v1/scheduling/``).
     """
 
     tracker_id: int | None = None
@@ -204,9 +211,15 @@ class IssueUpdateOut(IssueOut):
 
     ``journal_id`` is null when the update changed nothing. Pass it to
     ``POST /attachments/`` as ``journal_id`` to record files with the edit.
+
+    ``schedule_conflicts`` lists the ``precedes`` constraints the issue's
+    dates break now (as predecessor or successor), between issues the caller
+    may see, when the update sent a date; empty otherwise. The update moved only this issue: preview and
+    apply moving the others with ``POST /api/v1/scheduling/preview/``.
     """
 
     journal_id: int | None = None
+    schedule_conflicts: list[ScheduleConflictOut] = Field(default_factory=list)
 
 
 class IssueLiveStateOut(BaseModel):

@@ -44,6 +44,7 @@ CALLS: dict[str, tuple[str, dict[str, Any]]] = {
     "notifications": ("specivo_notifications", {"op": "list"}),
     "recurring": ("specivo_list_recurring_patterns", {"project_key": "NOPE"}),
     "relations": ("specivo_list_relations", {"issue_ref": "NOPE-1"}),
+    "scheduling": ("specivo_reschedule", {"issue_ref": "NOPE-1"}),
     "search": ("specivo_search", {"query": "release notes"}),
     "sprints": ("specivo_list_sprints", {"project_key": "NOPE"}),
     "tags": ("specivo_list_tags", {"project_key": "NOPE"}),

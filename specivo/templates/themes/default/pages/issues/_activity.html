@@ -48,7 +48,7 @@
       {# A file sent with this comment is shown as a tile below, not as a change line. #}
       {% for d in j.details if not (d.property == 'attachment' and d.prop_key in file_ids)
            and not (names.hides(d, anonymous=anonymous) if names is not none
-           else (d.prop_key == 'parent_id' or d.property in ('relation', 'sprint') or (anonymous and d.property == 'attachment'))) %}
+           else (d.prop_key == 'parent_id' or d.property in ('relation', 'relation_delay', 'sprint') or (anonymous and d.property == 'attachment'))) %}
       <div style="font-size:var(--sp-font-size-sm);margin-bottom:2px;">
         {% if d.property == 'recurring' %}
         ⟳ {% trans %}Created from recurring pattern{% endtrans %}
@@ -79,6 +79,13 @@
         {% elif d.old_value and not d.new_value %}
         {% trans %}Removed{% endtrans %} <strong>{{ d.prop_key }}</strong> {% trans %}relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.old_value }}/" style="color:var(--sp-accent);">{{ d.old_value }}</a>
         {% endif %}
+        {% elif d.property == 'relation_delay' %}
+        {# A precedes relation's delay changed; prop_key is the other issue (hidden above when not visible). #}
+        <span class="sp-journal-relation-delay">
+        {% trans %}Delay of the relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.prop_key }}/" style="color:var(--sp-accent);">{{ d.prop_key }}</a>
+        {% trans %}changed from{% endtrans %} <span class="sp-change-old">{% if d.old_value %}{% trans num=d.old_value|int %}%(num)s day{% pluralize %}%(num)s days{% endtrans %}{% else %}{% trans %}(none){% endtrans %}{% endif %}</span>
+        {% trans %}to{% endtrans %} <span class="sp-change-new">{% if d.new_value %}{% trans num=d.new_value|int %}%(num)s day{% pluralize %}%(num)s days{% endtrans %}{% else %}{% trans %}(none){% endtrans %}{% endif %}</span>
+        </span>
         {% elif d.property == 'attachment' %}
         {# A file attached or removed, by its name (ActivityLookups.attachment_name). #}
         {% set file_name = names.attachment_name(d) if names is not none else (d.new_value or d.old_value) %}

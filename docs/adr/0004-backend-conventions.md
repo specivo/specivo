@@ -47,6 +47,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-04 — recorded that changing who an agent works for needs a session, and that an API key cannot grant rights to its own account (§7).
 **Revised:** 2026-12-05 — recorded how MCP tools mark text people wrote (content blocks, one-line names) and the `user_text` declaration every tool registers with, and the `read_only` toolset filter (§4).
 **Revised:** 2026-12-05 — recorded the decision log's per-project numbers, provenance and read rule (§4), and its audit events (§18).
+**Revised:** 2026-12-05 — recorded the scheduling surface (preview and apply over REST and MCP), `schedule_conflicts` on an issue update, and that an explicit null clears an issue date (§6).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -776,7 +777,14 @@ leaves, a cycle guard over `precedes` plus parent and child, at most 500 moves),
 an agent acts for, may not edit refuses the whole cascade (403 `cascade_blocked`, invisible issues only
 counted). Each move goes through `IssueService.update_with_journal`; notifications for the cascade are
 written once per recipient (`notification_writer.batched`). A plain issue update still changes one
-issue; a new `precedes` relation runs the cascade in `push` mode.
+issue; a new `precedes` relation runs the cascade in `push` mode. Callers reach it through
+`specivo.services.scheduling_requests` (issue keys in, the response shape out): REST
+`POST /api/v1/scheduling/preview/` and `/apply/` (with the preview's `plan_token`), and MCP
+`specivo_reschedule` (`dry_run`, then `plan_token`). A requested issue needs `edit_issues` for the
+caller (403) and passes `acting_principal.require` for an agent's person; every move is an
+`update_with_journal`, so each one passes the guard too. `PATCH /issues/{ref}/` returns the
+`precedes` constraints the issue's dates now break (`schedule_conflicts`), and an explicit null
+clears `start_date` / `due_date` (omitted keeps them), as for the version, sprint and estimates.
 
 **Writing to someone else.** Text addressed to another person (notifications, mail) is rendered for
 that person, never in the locale of the request that caused it. Wrap the rendering in
