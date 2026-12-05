@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-#: The guide's workflows for writing issues: create, estimates, dates and the reschedule preview, sub-issues.
+#: The guide's workflows for issues: create, estimates, dates and the reschedule preview, the agenda, sub-issues.
 ISSUE_WORKFLOWS = """### Create an issue
 1. `specivo_list_lookups()` -- get tracker_id, priority_id
 2. `specivo_list_members(project_key)` -- get assigned_to_id
@@ -31,6 +31,15 @@ has a `Schedule conflicts:` line. To move the issues that follow it as well:
 2. `specivo_reschedule(issue_ref, due_date="2026-12-08", dry_run=false, plan_token="...")` -- applies
    exactly that plan. All or nothing: anything `blocked` (or hidden) refuses it (`cascade_blocked`);
    dates changed meanwhile refuse it (`plan_changed`): run the dry run again.
+
+### Agenda: what is due and what is at risk
+1. `specivo_agenda()` -- your next 7 days by day, in your time zone: issues due (`due`) or starting
+   (`start`), versions, sprints and recurring tasks not generated yet (`recur`), then `Overdue (N): ...`.
+2. `specivo_agenda(scope="project:ACME", since="2026-12-01", until="2026-12-31")` -- a project's month;
+   `scope="user:<login>"` reads a colleague's (only what you may see). `kinds=["issue_due"]` narrows it,
+   `format="json"` gives refs, URLs and markers to pass on (e.g. to `specivo_context_pack`).
+3. Markers: `!overdue`, and at risk: `!due_after_version(1.4.0: 2026-12-01)`, `!due_after_sprint(...)`,
+   `!starts_before_predecessor_ends(ACME-12 due ...)` (fix with `specivo_reschedule`), `!version_overdue`.
 
 ### Sub-issues (parent and children)
 - `specivo_create_issue(..., parent_ref="ACME-12")` -- create a child of `ACME-12`

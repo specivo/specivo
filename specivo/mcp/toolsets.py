@@ -6,7 +6,7 @@ asks for. ``core`` is what an everyday agent working on issues and the wiki
 needs; the others are opt-in:
 
 - ``core``: identity, projects, members and lookups; issues, comments,
-  relations, wiki, search and the link graph; ``specivo_metadata``,
+  relations, the agenda, wiki, search and the link graph; ``specivo_metadata``,
   ``specivo_tag`` and the read-only lists their arguments point to (tags,
   metadata schemas, versions, sprints); time logging and the timer; the agent
   session; the caller's notifications; the setup guide.
@@ -89,6 +89,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_add_relation",
         "specivo_remove_relation",
         "specivo_reschedule",
+        "specivo_agenda",
         # Wiki
         "specivo_list_wiki_pages",
         "specivo_read_wiki",

@@ -249,7 +249,8 @@ def _seed_calls(s: Seed) -> list[tuple[str, dict[str, Any]]]:
                 "output_tokens": 5,
             },
         ),
-        ("specivo_update_issue", {"issue_ref": f"{KEY}-1", "notes": BODY, "done_ratio": 10}),
+        # A due date puts the issue (subject and status are canaries) on the agenda below.
+        ("specivo_update_issue", {"issue_ref": f"{KEY}-1", "notes": BODY, "done_ratio": 10, "due_date": "2027-01-05"}),
         (
             "specivo_decisions",
             {
@@ -287,6 +288,13 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_list_relations", {"issue_ref": f"{KEY}-1"}, False),
         # A dry run: each move names its issue's subject on one line.
         ("specivo_reschedule", {"issue_ref": f"{KEY}-2", "due_date": "2026-12-08"}, False),
+        # The issue due on 5 Jan and the weekly pattern's occurrences: titles, statuses and names on one line.
+        ("specivo_agenda", {"scope": f"project:{KEY}", "since": "2027-01-01", "until": "2027-01-31"}, False),
+        (
+            "specivo_agenda",
+            {"scope": f"project:{KEY}", "since": "2027-01-01", "until": "2027-01-31", "format": "json"},
+            False,
+        ),
         ("specivo_list_wiki_pages", {"project_key": KEY}, False),
         ("specivo_read_wiki", {"project_key": KEY, "slug": "_SLUG_"}, True),
         ("specivo_read_wiki_section", {"project_key": KEY, "slug": "_SLUG_", "heading": "Intro"}, True),
