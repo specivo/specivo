@@ -578,3 +578,56 @@ async def test_a_locked_account_is_not_found(db_session: AsyncSession, cw: Calen
     await db_session.commit()
     with pytest.raises(NotFoundError):
         await read(db_session, cw.priya, scope=f"user:{login}")
+
+
+# ---------------------------------------------------------------------------
+# Assignee filter (project scope)
+# ---------------------------------------------------------------------------
+
+
+async def assigned(db: AsyncSession, reader, cw: CalendarWorld, assignee: str) -> CalendarResult:
+    window = parse_window("2026-12-01", "2026-12-31", tz=reader.timezone)
+    return await _calendar.items(db, reader, f"project:{cw.home.key}", window, None, now=NOW, assignee=assignee)
+
+
+async def test_assignee_narrows_issues_and_patterns(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    result = await assigned(db_session, cw.priya, cw, cw.alex.login.upper())
+
+    issue_refs = {item.ref for item in result.items if item.kind in (ISSUE_DUE, ISSUE_START)}
+    assert cw.key("late_for_version") in issue_refs
+    # Priya's own issues and the unassigned one are filtered out in SQL.
+    assert not issue_refs & {cw.key("due_dec_2"), cw.key("predecessor"), cw.key("after_hidden")}
+    assert [i.ref for i in result.overdue] == [cw.key("long_overdue")]
+    assert find(result, RECURRING, title="Weekly report")
+    # Versions and sprints are the project's dates: they stay.
+    assert find(result, VERSION) and find(result, SPRINT)
+    assert SECRET not in everything(result)
+
+
+async def test_assignee_me_is_the_reader(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    result = await assigned(db_session, cw.priya, cw, "me")
+
+    refs = {item.ref for item in result.items if item.kind in (ISSUE_DUE, ISSUE_START)}
+    assert refs == {cw.key("due_dec_2"), cw.key("predecessor"), cw.key("after_hidden")}
+    assert not find(result, RECURRING)  # the pattern assigns Alex
+    assert result.overdue == []
+
+
+async def test_assignee_outside_a_project_scope_is_422(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    window = parse_window("2026-12-01", "2026-12-31", tz="UTC")
+    with pytest.raises(ValidationError) as caught:
+        await _calendar.items(db_session, cw.alex, "me", window, now=NOW, assignee="me")
+    assert caught.value.field == "assignee"
+
+
+async def test_hidden_and_unknown_assignees_get_the_same_404(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    # Priya may list the members of the projects she reaches only: Omar is hidden from her.
+    with pytest.raises(NotFoundError) as hidden:
+        await assigned(db_session, cw.priya, cw, cw.omar.login)
+    with pytest.raises(NotFoundError) as unknown:
+        await assigned(db_session, cw.priya, cw, "nobody_by_this_name")
+    assert type(hidden.value) is type(unknown.value)
+    assert str(hidden.value).replace(cw.omar.login, "X") == str(unknown.value).replace("nobody_by_this_name", "X")
+    # The admin may list Omar: the filter applies (he has nothing in the home project).
+    result = await assigned(db_session, cw.world.admin, cw, cw.omar.login)
+    assert not [item for item in result.items if item.kind in (ISSUE_DUE, ISSUE_START)]

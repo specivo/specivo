@@ -266,6 +266,9 @@ class CalendarQuery:
     kinds: frozenset[str]
     #: Leave closed issues out in SQL, before the limit (the ICS feeds show open work only).
     open_only: bool = False
+    #: A project scope narrowed to one person's work: issues assigned to them and patterns whose
+    #: template assigns them (versions and sprints stay: they are the project's dates). None: everyone.
+    assignee_id: int | None = None
 
 
 class CalendarProvider(Protocol):
