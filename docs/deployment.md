@@ -658,6 +658,36 @@ you use must let it upgrade, keep it open well past the 25 second heartbeat, and
 on unchanged or have `APP_URL` set to the public address. See "Live updates (WebSockets)" in the
 [configuration guide](guide/en/install/configuration.md#live-updates-websockets).
 
+#### Calendar feed URLs in your proxy's logs
+
+A calendar feed URL carries its secret in the path: `/calendar/feeds/<token>.ics` (after
+`STEALTH_PREFIX`). Anyone who reads the token from a log can read the feed. The bundled nginx cuts
+the token to its first 8 characters in its access log and writes only critical errors for that path.
+Specivo's own logs do the same. A proxy in front of it logs the whole path by default, so do the
+same there. For nginx:
+
+```nginx
+# In the http block: the feed token cut to its first 8 characters
+map $request_uri $specivo_log_uri {
+    "~^(?<feed>[^?]*/calendar/feeds/[A-Za-z0-9_-]{0,8})" "${feed}...";
+    default $request_uri;
+}
+log_format specivo '$remote_addr - [$time_local] "$request_method $specivo_log_uri" $status';
+
+# In the server block
+access_log /var/log/nginx/specivo.log specivo;
+location /calendar/feeds/ {
+    error_log /var/log/nginx/error.log crit;
+    proxy_pass http://localhost:9933;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+In Caddy (2.8 or later), leave those requests out of the access log with `log_skip /calendar/feeds/*`
+in the site block.
+
 ### Option 2: Caddy (auto-HTTPS)
 
 ```Caddyfile

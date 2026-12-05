@@ -162,7 +162,7 @@ class CalendarFeedService:
         options = FeedOptions(kinds=parse_feed_kinds(data.kinds), issue_span=data.issue_span)
         project = None
         if data.scope == SCOPE_PROJECT:
-            resolved = await resolve_scope(session, owner, CalendarScope(SCOPE_PROJECT, data.project))
+            resolved = await resolve_scope(session, owner, CalendarScope(SCOPE_PROJECT, (data.project or "").strip()))
             project = resolved.project
         await self._check_limit(session, owner)
         token = new_token()
@@ -181,6 +181,8 @@ class CalendarFeedService:
         return feed, project.key if project is not None else None, token
 
     async def _check_limit(self, session: AsyncSession, owner: User) -> None:
+        # The owner's row is locked so two creations at once cannot both pass the count.
+        await session.execute(select(User.id).where(User.id == owner.id).with_for_update())
         active = await session.scalar(
             select(func.count())
             .select_from(CalendarFeed)

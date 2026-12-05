@@ -46,6 +46,7 @@ can start a property or a component of its own.
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Iterable
@@ -54,7 +55,7 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from icalendar import Calendar, Event
+from icalendar import Calendar, Event, vDuration, vText
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,9 +99,12 @@ FALLBACK_DAYS = 180
 
 PRODID = "-//Specivo//Calendar feed//EN"
 
-#: Characters iCalendar text may not hold (RFC 5545 CONTROL), and line breaks.
-_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_BREAK_RE = re.compile(r"\s*[\r\n]+\s*")
+logger = logging.getLogger(__name__)
+
+#: Characters iCalendar text may not hold (RFC 5545 CONTROL, plus the C1 controls), and
+#: line breaks: CR/LF and the Unicode ones some readers split lines on (NEL, U+2028, U+2029).
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_BREAK_RE = re.compile(r"\s*[\r\n\x85\u2028\u2029]+\s*")
 
 #: The UID prefix of each calendar kind; a kind not listed uses its own name.
 _UID_PREFIX = {ISSUE_DUE: "issue", ISSUE_START: "issue", ISSUE_SPAN: "issue", VERSION: "version", SPRINT: "sprint"}
@@ -121,12 +125,15 @@ class FeedOptions:
 
     @classmethod
     def from_stored(cls, data: dict[str, Any] | None) -> FeedOptions:
-        """The options a row holds; tolerant: a kind no longer offered is dropped, an empty list means all."""
+        """The options a row holds; tolerant: a kind no longer offered is dropped, no list at all means every kind.
+
+        A list whose kinds were all retired gives no kinds (an empty feed), never more than the owner chose.
+        """
         data = data if isinstance(data, dict) else {}
         stored = data.get("kinds")
-        kinds = frozenset(k for k in stored if k in feed_kinds()) if isinstance(stored, list) else frozenset()
+        kinds = frozenset(k for k in stored if k in feed_kinds()) if isinstance(stored, list) and stored else None
         span = data.get("issue_span")
-        return cls(kinds=kinds or feed_kinds(), issue_span=span if span in ISSUE_SPANS else SPAN_DUE)
+        return cls(kinds=feed_kinds() if kinds is None else kinds, issue_span=span if span in ISSUE_SPANS else SPAN_DUE)
 
     def stored(self) -> dict[str, Any]:
         """The JSON a row keeps (``alarms`` is always false: feeds carry no alarms)."""
@@ -223,8 +230,7 @@ def feed_kinds() -> frozenset[str]:
 def clean_text(value: object, *, single_line: bool = False) -> str:
     """*value* as iCalendar text: NFC, no control characters; *single_line* joins lines with a space."""
     text = unicodedata.normalize("NFC", str(value or ""))
-    if single_line:
-        text = _BREAK_RE.sub(" ", text)
+    text = _BREAK_RE.sub(" " if single_line else "\n", text)
     return _CONTROL_RE.sub("", text).strip()
 
 
@@ -302,10 +308,6 @@ def _default_event(item: CalendarItem, ctx: FeedContext) -> Event | None:
 # ---------------------------------------------------------------------------
 
 
-def _day_start(day: date, zone: tzinfo) -> datetime:
-    return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
-
-
 def feed_host() -> str:
     """The host UIDs are made with: ``APP_URL``'s, or ``specivo.invalid`` without one."""
     return urlsplit(get_settings().app_url.strip()).hostname or "specivo.invalid"
@@ -327,8 +329,10 @@ def empty_calendar(name: str) -> Calendar:
     cal.add("version", "2.0")
     cal.add("calscale", "GREGORIAN")
     cal.add("method", "PUBLISH")
-    cal.add("x-wr-calname", clean_text(name, single_line=True))
-    cal.add("x-published-ttl", timedelta(minutes=15))
+    cal.add("x-wr-calname", vText(clean_text(name, single_line=True)))
+    # How often a client should read the feed again: the de-facto header and the RFC 7986 one.
+    cal.add("x-published-ttl", vDuration(timedelta(minutes=15)))
+    cal.add("refresh-interval", vDuration(timedelta(minutes=15)), parameters={"VALUE": "DURATION"})
     return cal
 
 
@@ -345,8 +349,8 @@ async def build_feed(
     moment = (now or calendar_service.utc_now()).astimezone(UTC)
     zone = recipient_timezone(owner.timezone)
     today = moment.astimezone(zone).date()
-    since = _day_start(today - timedelta(days=DAYS_BACK), zone)
-    until = _day_start(today + timedelta(days=DAYS_AHEAD + 1), zone)
+    since = calendar_service.day_start(today - timedelta(days=DAYS_BACK), zone)
+    until = calendar_service.day_start(today + timedelta(days=DAYS_AHEAD + 1), zone)
     cal = empty_calendar(name)
     ctx = FeedContext(owner=owner, options=options, host=feed_host(), now=moment, since=since, until=until)
     with recipient_locale(owner.language):
@@ -370,9 +374,13 @@ async def _events(session: AsyncSession, scope: CalendarScope, ctx: FeedContext)
     out: list[tuple[date, Event]] = []
     if kinds:
         result = await calendar_service.CalendarService().items(
-            session, ctx.owner, scope, window, kinds, now=ctx.now, max_days=max_days
+            session, ctx.owner, scope, window, kinds, now=ctx.now, max_days=max_days, open_only=True
         )
-        items = [item for item in result.items if not (item.closed and item.kind in _ISSUE_KINDS)]
+        if result.truncated:
+            logger.warning(
+                "Calendar feed of user %s: more items than the feed holds; the latest are left out", ctx.owner.id
+            )
+        items = result.items
         ctx.assignees.update(await _assignee_names(session, items))
         out += _item_events(items, ctx, frame.zone)
     query = CalendarQuery(session=session, reader=ctx.owner, scope=resolved, window=frame, kinds=kinds)

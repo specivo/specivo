@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.services import ics_service
+from specivo.services import calendar_issues, calendar_service, ics_service
 from specivo.services.calendar_feed_service import CalendarFeedService, hash_token, well_formed
 from specivo.services.calendar_model import CalendarScope
 from specivo.services.ics_service import FeedOptions, build_feed, feed_kinds
@@ -20,6 +20,7 @@ from tests.integration.calendar_world import (
     NOW,
     CalendarWorld,
     build_calendar_world,
+    close,
     dated,
     frozen_now,  # noqa: F401
 )
@@ -97,3 +98,25 @@ async def test_the_cap_keeps_the_earliest_events(
     assert len(found) == 3
     days = [event.decoded("dtstart") for event in found]
     assert days == sorted(days) and max(days) < today + timedelta(days=100)
+
+
+async def test_closed_issues_do_not_use_up_the_item_limit(
+    db_session: AsyncSession, cw: CalendarWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closed issues are left out before the limit, so an open issue far ahead still reaches the feed."""
+    today = NOW.astimezone(BANGKOK).date()
+    for offset in range(4):
+        done = await dated(
+            db_session, cw, f"Done {offset}", None, today - timedelta(days=10 + offset), assignee=cw.alex
+        )
+        await close(db_session, cw, done)
+    ahead = await dated(db_session, cw, "Far ahead", None, today + timedelta(days=300), assignee=cw.alex)
+    options = FeedOptions(frozenset({"issues"}))
+    open_items = len(events(parse(await build_feed(db_session, cw.alex, CalendarScope("me"), options))))
+    # Exactly as many items as there are open issues: counted before the limit, the 4 earlier
+    # closed issues would push the latest open one (the one far ahead) out.
+    monkeypatch.setattr(calendar_issues, "MAX_ITEMS", open_items)
+    monkeypatch.setattr(calendar_service, "MAX_ITEMS", open_items)
+    body = await build_feed(db_session, cw.alex, CalendarScope("me"), options)
+    assert ahead.display_key.encode() in body
+    assert b"Done 0" not in body

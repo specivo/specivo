@@ -372,21 +372,32 @@ async def test_the_feed_lives_under_the_stealth_prefix(
         get_settings.cache_clear()
 
 
-async def test_no_log_line_of_a_request_holds_the_token(
-    client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld, caplog: pytest.LogCaptureFixture
+async def test_a_failure_answers_a_plain_500_and_logs_no_token(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    cw: CalendarWorld,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from specivo.core.logging import install_feed_token_redaction
+    from specivo.services import calendar_feed_delivery
 
-    install_feed_token_redaction()
-    feed, token = await make_feed(db_session, cw.alex)
-    with caplog.at_level(logging.DEBUG):
-        await fetch(client, token)
-        await fetch(client, secrets.token_urlsafe(32))
-        logging.getLogger("uvicorn.access").warning('"GET /calendar/feeds/%s.ics HTTP/1.1" 200', token)
-    assert caplog.records
+    _feed, token = await make_feed(db_session, cw.alex)
+
+    async def broken(*_args: object, **_kwargs: object) -> bytes:
+        raise RuntimeError(f"could not build /calendar/feeds/{token}.ics")
+
+    monkeypatch.setattr(calendar_feed_delivery, "build_feed", broken)
+    with caplog.at_level(logging.ERROR):
+        install_feed_token_redaction()
+        resp = await fetch(client, token)
+    assert resp.status_code == 500
+    assert resp.content == b"Internal Server Error"
+    assert resp.headers["cache-control"] == "no-store"
+    assert token not in resp.text
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
     assert token not in caplog.text
     assert token[:8] in caplog.text
-    await CalendarFeedService().revoke(db_session, cw.alex, feed.id)
 
 
 async def test_a_window_reaches_thirty_days_back_and_a_year_ahead(

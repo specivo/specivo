@@ -57,7 +57,7 @@ FALLBACK_RAW = "rrule_raw"
 
 _FREQS = frozenset({"DAILY", "WEEKLY", "MONTHLY", "YEARLY"})
 _WEEKDAYS = frozenset({"MO", "TU", "WE", "TH", "FR", "SA", "SU"})
-_BYDAY_RE = re.compile(r"([+-]?)(\d{0,2})(MO|TU|WE|TH|FR|SA|SU)")
+_BYDAY_RE = re.compile(r"([+-]?)([1-9]\d?)?(MO|TU|WE|TH|FR|SA|SU)")
 _INT_LIST_RE = re.compile(r"[+-]?\d{1,3}(?:,[+-]?\d{1,3})*")
 _UNTIL_RE = re.compile(r"(\d{8})(?:T(\d{6}))?")
 _RAW_PARTS = frozenset({"FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "COUNT", "UNTIL", "WKST"})
@@ -145,7 +145,7 @@ def rule_parts(spec: RecurrenceSpec) -> RuleParts:
 def _byday(token: str) -> str:
     value = token.strip().upper()
     match = _BYDAY_RE.fullmatch(value)
-    if match is None or match.group(1) and not match.group(2):
+    if match is None or (match.group(1) and not match.group(2)) or int(match.group(2) or 0) > 53:
         raise UnsupportedRuleError(f"BYDAY {token!r}")
     return value
 
@@ -160,6 +160,8 @@ def parse_raw(raw: str) -> RuleParts:
         reader = _RAW_READERS.get(name)
         if reader is not None:
             parts.update(reader(name, value))
+    if fields["FREQ"] not in {"MONTHLY", "YEARLY"} and any(day[:-2] for day in parts.get("BYDAY", [])):
+        raise UnsupportedRuleError("an ordinal BYDAY outside MONTHLY and YEARLY")
     return RuleParts(parts, count=_raw_count(fields), until=_raw_until(fields))
 
 

@@ -1,8 +1,7 @@
-"""The feed URL allows 60 requests an hour per token: the 61st answers 429 with ``Retry-After``.
+"""The feed URL allows 60 requests an hour per feed (the 61st answers 429 with ``Retry-After``),
+and 600 an hour per client address whatever the token, so made-up tokens cannot flood the store.
 
-Serial: the limit lives in the shared Redis. An unknown token is limited the
-same way (its bucket is the token's hash), so a 429 says nothing about
-whether a feed exists.
+Serial: the limits live in the shared Redis.
 """
 
 from __future__ import annotations
@@ -13,7 +12,9 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.services.calendar_feed_delivery import RATE_LIMIT_REQUESTS
+from specivo.core.rate_limit import RateLimiter
+from specivo.services import calendar_feed_delivery
+from specivo.services.calendar_feed_delivery import CLIENT_LIMIT_BUCKET, RATE_LIMIT_REQUESTS
 from tests.integration.calendar_world import CalendarWorld, build_calendar_world, frozen_now  # noqa: F401
 from tests.integration.feed_helpers import fetch, make_feed
 
@@ -40,8 +41,9 @@ async def test_the_sixty_first_request_in_an_hour_is_429(
     assert (await fetch(client, other_token)).status_code == 200
 
 
-async def test_an_unknown_token_is_limited_like_a_known_one(client: AsyncClient) -> None:
-    token = secrets.token_urlsafe(32)
-    for _ in range(RATE_LIMIT_REQUESTS):
-        assert (await fetch(client, token)).status_code == 404
-    assert (await fetch(client, token)).status_code == 429
+async def test_one_client_is_limited_across_tokens_before_any_lookup(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(calendar_feed_delivery, "_client_limiter", RateLimiter(CLIENT_LIMIT_BUCKET, 3, 3600))
+    answers = [(await fetch(client, secrets.token_urlsafe(32))).status_code for _ in range(4)]
+    assert answers == [404, 404, 404, 429]

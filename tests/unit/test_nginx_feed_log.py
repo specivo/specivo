@@ -39,3 +39,13 @@ def test_the_feed_token_is_cut_to_its_prefix() -> None:
 
 def test_other_paths_lose_only_their_query() -> None:
     assert _log_path("/projects/ACME/issues/?q=secret") == "/projects/ACME/issues/"
+
+
+def test_the_feed_location_writes_only_critical_errors() -> None:
+    """An upstream error line holds the whole request line, so the feed path keeps it out of the error log."""
+    match = re.search(r"location \$\{STEALTH_PREFIX\}/calendar/feeds/ \{(?P<body>[^}]*)\}", _CONF.read_text())
+    assert match, "no location for the feed path"
+    body = match.group("body")
+    assert re.search(r"^\s*error_log\s+\S+\s+crit;", body, re.M)
+    assert "proxy_pass $upstream;" in body
+    assert "X-Forwarded-For" in body

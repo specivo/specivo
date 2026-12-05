@@ -14,6 +14,7 @@ import logging
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from specivo.core.client_ip import get_client_ip
 from specivo.core.database import DbSession
 from specivo.models.calendar_feed import TOKEN_PREFIX_LENGTH
 from specivo.services.calendar_feed_delivery import deliver
@@ -27,7 +28,7 @@ router = APIRouter(include_in_schema=False)
 async def calendar_feed(token: str, request: Request, db: DbSession) -> Response:
     """The feed of *token* as ``text/calendar``; one 404 for every token that leads nowhere."""
     try:
-        answer = await deliver(db, token, request.headers.get("if-none-match"))
+        answer = await deliver(db, token, request.headers.get("if-none-match"), client=get_client_ip(request))
     except Exception:
         logger.exception("Calendar feed %s...: the feed could not be built", token[:TOKEN_PREFIX_LENGTH])
         await db.rollback()

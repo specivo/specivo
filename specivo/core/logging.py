@@ -70,9 +70,25 @@ class FeedTokenFilter(logging.Filter):
         if FEED_PATH_MARKER in message:
             record.msg = redact_feed_tokens(message)
             record.args = None
-        if record.exc_text and FEED_PATH_MARKER in record.exc_text:
-            record.exc_text = redact_feed_tokens(record.exc_text)
+        _redact_traceback(record)
+        if record.stack_info and FEED_PATH_MARKER in record.stack_info:
+            record.stack_info = redact_feed_tokens(record.stack_info)
         return True
+
+
+def _redact_traceback(record: logging.LogRecord) -> None:
+    """Format the record's traceback now and keep it redacted in ``exc_text``.
+
+    A filter runs before any formatter, when ``exc_text`` is still empty, so
+    the traceback is formatted here. When it names a feed URL, ``exc_info``
+    is dropped: every formatter then writes the redacted ``exc_text`` instead
+    of formatting the exception again.
+    """
+    if record.exc_info and not record.exc_text:
+        record.exc_text = logging.Formatter().formatException(record.exc_info)
+    if record.exc_text and FEED_PATH_MARKER in record.exc_text:
+        record.exc_text = redact_feed_tokens(record.exc_text)
+        record.exc_info = None
 
 
 _FEED_TOKEN_FILTER = FeedTokenFilter()
@@ -137,6 +153,8 @@ class _JSONFormatter(logging.Formatter):
 
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)
+        elif record.exc_text:
+            payload["exc_info"] = record.exc_text
 
         return json.dumps(payload, ensure_ascii=False)
 
@@ -155,6 +173,8 @@ class _SanitizedJSONFormatter(_JSONFormatter):
 
         if record.exc_info:
             payload["exc_info"] = _sanitize(self.formatException(record.exc_info))
+        elif record.exc_text:
+            payload["exc_info"] = _sanitize(record.exc_text)
 
         return json.dumps(payload, ensure_ascii=False)
 

@@ -87,6 +87,16 @@ def test_a_newline_in_a_title_cannot_start_a_property() -> None:
 def test_clean_text_drops_control_characters_and_keeps_line_breaks() -> None:
     assert clean_text("a\x00b\x07c\r\nd") == "abc\nd"
     assert clean_text("a\r\n  b", single_line=True) == "a b"
+    # C1 controls go; NEL and the Unicode line and paragraph separators are line breaks like CR/LF.
+    assert clean_text("a\x9bb\u2028c\x85d\u2029e") == "ab\nc\nd\ne"
+    assert clean_text("a\u2028b", single_line=True) == "a b"
+
+
+def test_the_calendar_header_escapes_its_name_and_says_how_often_to_refresh() -> None:
+    body = empty_calendar("Team; plans, Q1\\x\u2028next").to_ical().decode()
+    assert "X-WR-CALNAME:Team\\; plans\\, Q1\\\\x next\r\n" in body
+    assert "REFRESH-INTERVAL;VALUE=DURATION:PT15M\r\n" in body
+    assert "X-PUBLISHED-TTL:PT15M\r\n" in body
 
 
 def test_an_all_day_issue_event_has_dates_and_an_exclusive_end() -> None:
@@ -120,7 +130,10 @@ def test_options_are_stored_with_alarms_off_and_read_back_tolerantly() -> None:
     options = FeedOptions(frozenset({FEED_ISSUES, FEED_RECURRING}), SPAN_SPAN)
     assert options.stored() == {"kinds": ["issues", "recurring"], "issue_span": "span", "alarms": False}
     assert FeedOptions.from_stored(options.stored()) == options
-    assert FeedOptions.from_stored({"kinds": ["gone"], "issue_span": "odd"}) == FeedOptions(feed_kinds())
+    # Retired kinds never widen a feed to every kind; a row with no list at all reads as every kind.
+    assert FeedOptions.from_stored({"kinds": ["gone"], "issue_span": "odd"}) == FeedOptions(frozenset())
+    assert FeedOptions.from_stored({"kinds": ["gone", "issues"]}) == FeedOptions(frozenset({FEED_ISSUES}))
+    assert FeedOptions.from_stored(None) == FeedOptions(feed_kinds())
 
 
 def test_redaction_keeps_the_prefix_only() -> None:
@@ -145,9 +158,33 @@ def test_a_uvicorn_access_line_reaches_the_handlers_redacted(caplog: pytest.LogC
     assert "/calendar/feeds/AbCdEfGh...." in caplog.text
 
 
-def test_the_filter_also_redacts_tracebacks() -> None:
-    record = logging.LogRecord("x", logging.ERROR, __file__, 1, "failed %s", (f"/calendar/feeds/{TOKEN}.ics",), None)
-    record.exc_text = f"Traceback ... /calendar/feeds/{TOKEN}.ics"
-    FeedTokenFilter().filter(record)
-    assert TOKEN not in record.getMessage()
-    assert TOKEN not in record.exc_text
+@pytest.mark.parametrize("formatter", ["plain", "json", "sanitized_json"])
+def test_a_logged_exception_naming_the_url_is_redacted(formatter: str) -> None:
+    """A real ``logger.exception`` through a filtered handler: the traceback is formatted after the filter ran."""
+    import io
+
+    from specivo.core import logging as app_logging
+
+    formatters = {
+        "plain": logging.Formatter("%(message)s"),
+        "json": app_logging._JSONFormatter(),
+        "sanitized_json": app_logging._SanitizedJSONFormatter(),
+    }
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(formatters[formatter])
+    handler.addFilter(FeedTokenFilter())
+    logger = logging.getLogger(f"tests.feed_token_traceback.{formatter}")
+    logger.addHandler(handler)
+    logger.propagate = False
+    try:
+        try:
+            raise RuntimeError(f"upstream failed for /calendar/feeds/{TOKEN}.ics")
+        except RuntimeError:
+            logger.exception("Feed failed", stack_info=True)
+    finally:
+        logger.removeHandler(handler)
+    written = stream.getvalue()
+    assert "RuntimeError" in written
+    assert TOKEN not in written
+    assert "/calendar/feeds/AbCdEfGh..." in written

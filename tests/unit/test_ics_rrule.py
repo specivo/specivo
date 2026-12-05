@@ -117,6 +117,9 @@ def test_a_flexible_anchor_falls_back() -> None:
         "FREQ=WEEKLY;BYDAY=XX",
         "FREQ=WEEKLY\nRRULE:FREQ=DAILY",
         "FREQ=WEEKLY;INTERVAL=0",
+        "FREQ=WEEKLY;BYDAY=1MO",
+        "FREQ=MONTHLY;BYDAY=0MO",
+        "FREQ=YEARLY;BYDAY=60FR",
     ],
 )
 def test_a_raw_rule_outside_the_subset_falls_back(raw: str) -> None:
@@ -175,6 +178,8 @@ CASES = {
     "bangkok_mid_and_end_of_month": {"freq": "monthly", "bymonthday": [15, -1]},
     "bangkok_yearly_in_march": {"freq": "yearly", "bymonth": [3], "bymonthday": [10]},
     "bangkok_daily_count": {"freq": "daily", "count": 120},
+    "bangkok_raw_last_friday_count": {"rrule_raw": "FREQ=MONTHLY;BYDAY=-1FR;COUNT=6"},
+    "bangkok_raw_until_date": {"rrule_raw": "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;UNTIL=20270415"},
     "berlin_weekly_late_evening": {
         "byday": ["SU", "MO"],
         "dtstart": datetime(2027, 1, 3, 23, 30, tzinfo=BERLIN),

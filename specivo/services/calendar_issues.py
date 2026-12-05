@@ -87,11 +87,12 @@ def _first_listed(window: CalendarWindow, kinds: frozenset[str]) -> ColumnElemen
 
 async def _base(query: CalendarQuery) -> Select[Issue, str, bool]:
     closed = IssueStatus.category.in_(CLOSED_CATEGORIES)
-    return (
+    stmt = (
         select(Issue, IssueStatus.name, closed)
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
         .where(_scope_clause(query.scope), await readable_issues_clause(query.session, query.reader))
     )
+    return stmt.where(IssueStatus.category.not_in(CLOSED_CATEGORIES)) if query.open_only else stmt
 
 
 def _facts(issue: Issue, closed: bool) -> IssueFacts:

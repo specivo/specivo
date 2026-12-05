@@ -4,11 +4,14 @@
 
 1. **404** while the instance switch is off, and for a token that is
    malformed, unknown, revoked, or whose owner may no longer use it: one
-   :data:`NOT_FOUND` answer for all, byte for byte.
-2. **429** with ``Retry-After`` past 60 requests an hour per token (the
-   shared sliding-window limiter, keyed by the token's hash, so an unknown
-   token is limited exactly like a known one). Skipped when rate limiting is
-   off for the instance.
+   :data:`NOT_FOUND` answer for all, byte for byte. Every well-formed token
+   costs the same two queries (the lookup and the switch), so not even the
+   debug query count tells the cases apart.
+2. **429** with ``Retry-After``: past 600 requests an hour from one client
+   address, checked before the lookup (the bucket is the address, so a flood
+   of made-up tokens cannot grow the store); and past 60 requests an hour for
+   one feed, checked after the lookup (the bucket is the feed's id). Both are
+   skipped when rate limiting is off for the instance.
 3. The body: from the feed's 60-second cache, or built
    (:func:`specivo.services.ics_service.build_feed`) as the owner now. The
    cache key is the feed's id and its token hash, so a rotated URL never
@@ -18,7 +21,8 @@
    share one, and it tells nothing to someone without the URL.
 
 ``Cache-Control: private, max-age=900`` on 200 and 304; ``no-store`` on the
-refusals. ``last_accessed_at`` is written at most once a minute.
+refusals. ``last_accessed_at`` is written at most once a minute, after the
+body is ready, so the row is not held locked while the feed is built.
 
 The token itself is never logged here; the log filter of
 :mod:`specivo.core.logging` cuts it to its prefix wherever else the URL is
@@ -32,6 +36,7 @@ import hmac
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,7 +48,6 @@ from specivo.models.project import Project
 from specivo.services.calendar_feed_service import (
     CalendarFeedService,
     feeds_enabled,
-    hash_token,
     well_formed,
 )
 from specivo.services.ics_service import FeedOptions, build_feed
@@ -56,9 +60,12 @@ CACHE_SECONDS = 60
 RATE_LIMIT_BUCKET = "calendar_feed"
 RATE_LIMIT_REQUESTS = 60
 RATE_LIMIT_WINDOW = 3600
+CLIENT_LIMIT_BUCKET = "calendar_feed_client"
+CLIENT_LIMIT_REQUESTS = 600
 
 _NO_STORE = {"Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8"}
 _limiter = RateLimiter(RATE_LIMIT_BUCKET, RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)
+_client_limiter = RateLimiter(CLIENT_LIMIT_BUCKET, CLIENT_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)
 _service = CalendarFeedService()
 
 
@@ -99,21 +106,23 @@ def _cache_key(feed: CalendarFeed) -> str:
     return f"ics:feed:{feed.id}:{feed.token_hash}"
 
 
+async def _redis() -> Any:
+    from specivo.core.redis import get_redis
+
+    return await get_redis()
+
+
 async def drop_cache(feed: CalendarFeed) -> None:
     """Forget the cached body of *feed* (for its current token)."""
     try:
-        from specivo.core.redis import get_redis
-
-        await (await get_redis()).delete(_cache_key(feed))
+        await (await _redis()).delete(_cache_key(feed))
     except Exception:  # noqa: BLE001  (a cache that cannot be reached expires on its own within a minute)
         logger.warning("Calendar feed %s: could not drop the cached body", feed.id)
 
 
 async def _cached(feed: CalendarFeed) -> bytes | None:
     try:
-        from specivo.core.redis import get_redis
-
-        text = await (await get_redis()).get(_cache_key(feed))
+        text = await (await _redis()).get(_cache_key(feed))
     except Exception:  # noqa: BLE001  (no cache: build the body)
         return None
     return text.encode() if isinstance(text, str) else None
@@ -121,34 +130,40 @@ async def _cached(feed: CalendarFeed) -> bytes | None:
 
 async def _store(feed: CalendarFeed, body: bytes) -> None:
     try:
-        from specivo.core.redis import get_redis
-
-        await (await get_redis()).set(_cache_key(feed), body.decode(), ex=CACHE_SECONDS)
+        await (await _redis()).set(_cache_key(feed), body.decode(), ex=CACHE_SECONDS)
     except Exception:  # noqa: BLE001  (no cache: the next request builds again)
         logger.warning("Calendar feed %s: could not cache the body", feed.id)
 
 
-async def _allowed(token: str) -> tuple[bool, int]:
+async def _allowed(limiter: RateLimiter, identifier: str) -> tuple[bool, int]:
     if not get_settings().rate_limit_enabled:
         return True, 0
-    allowed, _remaining, retry_after = await _limiter.check(hash_token(token))
+    allowed, _remaining, retry_after = await limiter.check(identifier)
     return allowed, retry_after
 
 
 async def deliver(
-    session: AsyncSession, token: str, if_none_match: str | None = None, *, now: datetime | None = None
+    session: AsyncSession,
+    token: str,
+    if_none_match: str | None = None,
+    *,
+    client: str | None = None,
+    now: datetime | None = None,
 ) -> FeedAnswer:
-    """The answer to a request for the feed of *token* (see the module docstring)."""
-    if not well_formed(token) or not await feeds_enabled(session):
+    """The answer to a request from address *client* for the feed of *token* (see the module docstring)."""
+    if not well_formed(token):
         return NOT_FOUND
-    allowed, retry_after = await _allowed(token)
+    allowed, retry_after = await _allowed(_client_limiter, client or "unknown")
     if not allowed:
         return _too_many(retry_after)
     resolved = await _service.resolve(session, token)
-    if resolved is None:
+    enabled = await feeds_enabled(session)
+    if resolved is None or not enabled:
         return NOT_FOUND
     feed, owner = resolved
-    await _service.touch(session, feed, now)
+    allowed, retry_after = await _allowed(_limiter, str(feed.id))
+    if not allowed:
+        return _too_many(retry_after)
     body = await _cached(feed)
     if body is None:
         project_key = await _project_key(session, feed)
@@ -161,6 +176,7 @@ async def deliver(
             now=now,
         )
         await _store(feed, body)
+    await _service.touch(session, feed, now)
     etag = etag_for(feed, body)
     headers = {"Cache-Control": CACHE_CONTROL, "ETag": etag}
     if _matches(if_none_match, etag):

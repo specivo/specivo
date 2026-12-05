@@ -62,3 +62,5 @@ def downgrade() -> None:
     op.drop_index("ix_calendar_feeds_project_id", table_name="calendar_feeds")
     op.drop_index("ix_calendar_feeds_user_id", table_name="calendar_feeds")
     op.drop_table("calendar_feeds")
+    # The instance switch goes with the feature.
+    op.execute("DELETE FROM settings WHERE key = 'calendar_feeds_enabled'")
