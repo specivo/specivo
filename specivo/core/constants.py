@@ -144,7 +144,8 @@ DEVELOPMENT_TIMELINE_MAX_LIMIT = 200
 DEVELOPMENT_TIMELINE_MAX_OFFSET = 10_000
 
 # Entity link graph (links written in issue descriptions, comments and wiki pages)
-# Links stored per source text; anything beyond is dropped with a warning.
+# Links per source text, counted as written (distinct links, whether they name anything or not), not as
+# stored rows, which may be up to twice as many; links beyond are dropped with a warning.
 ENTITY_LINKS_MAX_PER_SOURCE = 500
 # Neighbours a link graph read returns by default, and at most.
 ENTITY_LINKS_DEFAULT_LIMIT = 50

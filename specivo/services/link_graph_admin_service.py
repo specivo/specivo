@@ -324,16 +324,20 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
     own_reading = await own_reading_clause(session, user, project_id)
     if is_global_admin(user):
         return own_reading
-    target_ids = set(
-        (
-            await session.execute(
-                select(EntityLink.target_project_id)
-                .where(_scope(project_id), EntityLink.target_project_id.is_not(None))
-                .distinct()
-            )
-        ).scalars()
-    )
-    projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
+    if project_id is None:
+        # Every link of the instance: ask about the projects (a small table), not every link's target.
+        projects = list((await session.execute(select(Project))).scalars())
+    else:
+        target_ids = set(
+            (
+                await session.execute(
+                    select(EntityLink.target_project_id)
+                    .where(_scope(project_id), EntityLink.target_project_id.is_not(None))
+                    .distinct()
+                )
+            ).scalars()
+        )
+        projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
     issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
     wiki_ok = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
     return and_(

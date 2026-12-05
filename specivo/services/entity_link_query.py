@@ -60,7 +60,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
@@ -70,7 +70,7 @@ from specivo.core.constants import (
     SEARCH_EXPAND_HITS,
     SEARCH_EXPAND_NEIGHBOURS,
 )
-from specivo.models.entity_link import EntityLink
+from specivo.models.entity_link import TARGET_ISSUE, TARGET_WIKI_PAGE, EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus, StatusCategory, Tracker
@@ -213,6 +213,8 @@ class _PathSearch:
         self.partial = False
         # The node budget is spent.
         self.exhausted = False
+        # Which stored links' targets the reader could see (``visible_targets_clause``), read once.
+        self._targets: Any = None
 
     @property
     def explored(self) -> int:
@@ -283,7 +285,7 @@ class _PathSearch:
 
     async def _edges(self, frontier: Sequence[NodeKey], budget: int) -> list[_RawEdge]:
         """The edges around *frontier*, in a fixed number of queries plus one per hub (at most a few hubs)."""
-        cap = _RowCap(budget + 1)
+        cap = _RowCap(budget + 1, targets=await self._target_clause())
         issues = {n[1] for n in frontier if n[0] == ISSUE}
         pages = {n[1] for n in frontier if n[0] == WIKI_PAGE}
         edges = await item_edges(self.session, issues, pages, self.kinds, cap)
@@ -295,6 +297,14 @@ class _PathSearch:
         self.partial = self.partial or cap.hit
         # A path runs over links, never over suggestions (low-confidence concept mentions).
         return [e for e in edges if not e.suggested]
+
+    async def _target_clause(self) -> Any:
+        """The reader's ``visible_targets_clause`` for text links, read once; None when no text link is read."""
+        if self._targets is None and self.kinds & STORED_LINK_KINDS:
+            from specivo.services.link_graph_admin_service import visible_targets_clause
+
+            self._targets = await visible_targets_clause(self.session, self.reader.user, None)
+        return self._targets
 
     async def _member_edges(self, hubs: list[NodeKey], budget: int) -> list[_RawEdge]:
         """The members of the hubs in the frontier, while the budget lasts; at most a few hubs per hop."""
@@ -321,6 +331,8 @@ class _RowCap:
 
     limit: int
     hit: bool = False
+    # For text links: the reader's ``visible_targets_clause``, applied before the limit.
+    targets: Any = None
 
     def check(self, rows: Sequence[Any]) -> Sequence[Any]:
         self.hit = self.hit or len(rows) >= self.limit
@@ -334,7 +346,13 @@ async def item_edges(
 
     One query per edge family, each with at most ``cap.limit`` rows. Links to
     missing targets and to attachments are left out: a path cannot run
-    through them.
+    through them (attachment rows are left out in the query, links to
+    missing issues and pages after it, as before: whether a target in a
+    readable project exists must not change what the cap holds).
+    ``cap.targets`` (``visible_targets_clause``) leaves out, before the row
+    cap, the text links into projects the reader could not see, so a
+    link into a hidden project uses up no more of the cap than one naming a
+    key no project has (which is never stored).
     """
     edges: list[_RawEdge] = []
     if kinds & STORED_LINK_KINDS and (issues or pages):
@@ -408,7 +426,12 @@ async def _text_edges(
     stmt = (
         select(EntityLink, Journal.issue_id, Journal.wiki_page_id)
         .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
-        .where(EntityLink.kind.in_(kinds), or_(*conditions))
+        .where(
+            EntityLink.kind.in_(kinds),
+            or_(*conditions),
+            EntityLink.target_type.in_((TARGET_ISSUE, TARGET_WIKI_PAGE)),
+            true() if cap.targets is None else cap.targets,
+        )
         .order_by(EntityLink.id)
         .limit(cap.limit)
     )

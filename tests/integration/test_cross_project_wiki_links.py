@@ -22,7 +22,7 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.models.entity_link import EntityLink
 from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
@@ -35,6 +35,10 @@ from tests.factories.user import TEST_PASSWORD
 from tests.integration.link_graph_helpers import World, build_world, grant, issue, links, page, rebuild, wiki_ref
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+
+def _factory(db: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint")
 
 
 @pytest.fixture
@@ -390,59 +394,243 @@ class TestHiddenIsUnknown:
             pages.append(self._masked(resp.text[start : resp.text.index("</div>", start)], key))
         assert pages[0] == pages[1]
 
-    async def test_the_link_graph_is_identical(self, db_session):
-        """Two worlds: one links its hidden project, the other a key no project has; the reader can't tell."""
-        hidden_world = await build_world(db_session, "XPVA")
-        unknown_world = await build_world(db_session, "XPVB")
+    UNKNOWN_LONG = "XPVQQ"  # as long as the hidden keys of the two-world tests (XPV?X)
+
+    async def _compare(self, db: AsyncSession, prefixes: tuple[str, str], scenario: dict) -> tuple:
+        """Two worlds: one writes its hidden project's key, the other a key no project has; same answers."""
+        hidden_world = await build_world(db, prefixes[0])
+        unknown_world = await build_world(db, prefixes[1])
+        assert len(hidden_world.hidden.key) == len(self.UNKNOWN_LONG)
         answers = [
-            await self._graph_answers(db_session, hidden_world, hidden_world.hidden.key),
-            await self._graph_answers(db_session, unknown_world, "XPVQQ"),
+            await self._graph_answers(db, hidden_world, hidden_world.hidden.key, **scenario),
+            await self._graph_answers(db, unknown_world, self.UNKNOWN_LONG, **scenario),
         ]
         assert answers[0] == answers[1]
-        out_edges, in_edges = answers[0][0], answers[0][1]
-        # The link to the trashed own page is left out like any link to a page in the trash.
-        assert out_edges == [("wiki_link", "wiki:HOME/OWN-ROADMAP", False)]
-        assert in_edges == [("wiki_link", "wiki:HOME/PROBE")]
+        return answers[0]
 
-    async def _graph_answers(self, db: AsyncSession, world: World, key: str) -> tuple:
+    async def test_the_link_graph_is_identical(self, db_session):
+        """With an own page under the whole text (one live, one trashed), every read gives the same answer."""
+        answer = await self._compare(
+            db_session,
+            ("XPVA", "XPVB"),
+            {
+                "body": "[[{k}:Roadmap]] [[{k}:Gone]] [[{k}:No Page]] wiki:{k}/roadmap wiki:{k}/no-page",
+                "own_titles": ["{k}:Roadmap", "{k}:Gone"],
+                "hidden_titles": ["Roadmap", "Gone"],
+                "trash": 1,
+            },
+        )
+        # The link to the trashed own page is left out like any link to a page in the trash.
+        assert answer[0] == [("wiki_link", "wiki:HOME/OWN0", False, None)]
+        assert answer[1] == [[("wiki_link", "wiki:HOME/PROBE")], []]
+
+    async def test_colliding_titles_keep_the_first_label(self, db_session):
+        """``[[K:Page|first]]`` and ``[[KPAG:e|second]]`` name one own page; the label kept is the first."""
+        answer = await self._compare(
+            db_session,
+            ("XPVC", "XPVD"),
+            {
+                "body": "[[{k}:Page|first]] [[{k}PAG:e|second]]",
+                "own_titles": ["{k}Page"],
+                "hidden_titles": ["Page"],
+            },
+        )
+        assert answer[0] == [("wiki_link", "wiki:HOME/OWN0", False, "first")]
+
+    async def test_the_link_cap_counts_links_as_written(self, db_session, monkeypatch):
+        """A key's project makes more rows than an unknown key, but takes no more of the cap."""
+        monkeypatch.setattr("specivo.services.entity_link_service.ENTITY_LINKS_MAX_PER_SOURCE", 4)
+        answer = await self._compare(
+            db_session,
+            ("XPVE", "XPVF"),
+            {
+                "body": "[[{k}:Plan]] [[Alpha]] [[Beta]] [[Delta]] [[Over The Cap]] XPVZZ-1",
+                "own_titles": ["{k}:Plan"],
+                "hidden_titles": ["Plan"],
+            },
+        )
+        assert [edge[1] for edge in answer[0]] == [
+            "wiki:HOME/OWN0",
+            "wiki:HOME/alpha",
+            "wiki:HOME/beta",
+            "wiki:HOME/delta",
+        ]
+
+    async def test_a_deleted_key_project_leaves_the_own_title(self, db_session):
+        """Once the key's project is deleted, the own-wiki reading is shown to all, like an unknown key's."""
+        answer = await self._compare(
+            db_session,
+            ("XPVG", "XPVH"),
+            {
+                "body": "[[{k}:Roadmap]]",
+                "own_titles": ["{k}:Roadmap"],
+                "hidden_titles": ["Roadmap"],
+                "delete_hidden": True,
+            },
+        )
+        assert answer[0] == [("wiki_link", "wiki:HOME/OWN0", False, None)]
+
+    @pytest.mark.parametrize(
+        ("prefixes", "body", "label"),
+        [
+            (("XPVI", "XPVJ"), "[[{k}PAG:e|second]] [[{k}:Page|first]]", "second"),
+            (("XPVK", "XPVL"), "[[{k}:Page|first]] [[{k}Page|plain]]", "plain"),
+        ],
+        ids=["reverse-order", "plain-after-prefixed"],
+    )
+    async def test_other_collisions_keep_the_same_row(self, db_session, prefixes, body, label):
+        answer = await self._compare(
+            db_session, prefixes, {"body": body, "own_titles": ["{k}Page"], "hidden_titles": ["Page"]}
+        )
+        assert answer[0] == [("wiki_link", "wiki:HOME/OWN0", False, label)]
+
+    async def test_a_reader_of_the_key_wiki_keeps_a_title_another_text_names(self, db_session):
+        """Merged with an unknown key's reading, the own page stays for a reader who may read the key's wiki."""
+        world = await build_world(db_session, "XPVM")
+        await grant(db_session, world.reader, world.hidden, ["view_wiki"])
+        key = world.hidden.key
+        await page(db_session, world, world.hidden, "Page")
+        own = await page(db_session, world, world.home, f"{key}Page")
+        probe = await page(db_session, world, world.home, "Probe", f"[[{key}:Page|first]] [[{key}PAG:e|second]]")
+        await rebuild(db_session, probe)
+        out = await links.get_links(db_session, world.reader, ("wiki_page", probe.id), direction="out")
+        assert [e.target for e in out.edges] == [wiki_ref(world.hidden, "page"), wiki_ref(world.home, own.slug)]
+
+    async def test_issue_refs_take_the_cap_as_written(self, db_session, monkeypatch):
+        """``KEY-1`` of a hidden project makes a row, of an unknown key none; both take one place of the cap."""
+        monkeypatch.setattr("specivo.services.entity_link_service.ENTITY_LINKS_MAX_PER_SOURCE", 4)
+        answers = []
+        for prefix, hidden in (("XPVN", True), ("XPVO", False)):
+            world = await build_world(db_session, prefix)
+            key = world.hidden.key if hidden else self.UNKNOWN_LONG
+            if hidden:
+                for n in (1, 2):
+                    await issue(db_session, world, world.hidden, f"Hidden {n}")
+            first = await issue(db_session, world, world.home, "Visible one")
+            second = await issue(db_session, world, world.home, "Visible two")
+            probe = await page(
+                db_session,
+                world,
+                world.home,
+                "Probe",
+                f"[[Alpha]] [[alpha|again]] {key}-1 {key}-2 {first.display_key} {second.display_key}",
+            )
+            await rebuild(db_session, probe)
+            out = await links.get_links(db_session, world.reader, ("wiki_page", probe.id), direction="out")
+            answers.append([(e.kind, e.target.replace(world.home.key, "HOME")) for e in out.edges])
+        assert answers[0] == answers[1]
+        assert answers[0] == [("wiki_link", "wiki:HOME/alpha"), ("mention", "HOME-1")]
+
+    async def test_path_search_caps_the_same(self, db_session, monkeypatch):
+        """Links into a hidden project take none of the path search's row cap, like a key no project has."""
+        monkeypatch.setattr("specivo.services.entity_link_query.ENTITY_LINKS_PATH_NODE_BUDGET", 4)
+        from specivo.services.entity_link_query import find_path
+
+        answers = []
+        for prefix, hidden in (("XPVP", True), ("XPVR", False)):
+            world = await build_world(db_session, prefix)
+            key = world.hidden.key if hidden else self.UNKNOWN_LONG
+            if hidden:
+                for title in ("A", "B", "C"):
+                    await page(db_session, world, world.hidden, title)
+            island = await page(db_session, world, world.home, "Island")
+            probe = await page(db_session, world, world.home, "Probe", f"[[{key}:A]] [[{key}:B]] [[{key}:C]]")
+            await rebuild(db_session, probe)
+            path = await find_path(db_session, world.reader, ("wiki_page", probe.id), ("wiki_page", island.id))
+            answers.append(self._masked(str(path.as_dict()).replace(world.home.key, "HOME"), key))
+        assert answers[0] == answers[1]
+        assert "no_path" in answers[0]
+
+    async def test_path_search_caps_a_private_issue_like_a_missing_one(self, db_session, monkeypatch):
+        """A ref to a private issue and one to a missing issue of a readable project take the cap alike."""
+        monkeypatch.setattr("specivo.services.entity_link_query.ENTITY_LINKS_PATH_NODE_BUDGET", 4)
+        from specivo.services.entity_link_query import find_path
+
+        answers = []
+        for prefix, private in (("XPVS", True), ("XPVT", False)):
+            world = await build_world(db_session, prefix)
+            if private:
+                for n in (1, 2, 3):
+                    await issue(db_session, world, world.home, f"Private {n}", private=True)
+            island = await page(db_session, world, world.home, "Island")
+            key = world.home.key
+            probe = await page(db_session, world, world.home, "Probe", f"{key}-1 {key}-2 {key}-3")
+            await rebuild(db_session, probe)
+            path = await find_path(db_session, world.reader, ("wiki_page", probe.id), ("wiki_page", island.id))
+            answers.append(str(path.as_dict()).replace(key, "HOME"))
+        assert answers[0] == answers[1]
+
+    async def _graph_answers(
+        self,
+        db: AsyncSession,
+        world: World,
+        key: str,
+        *,
+        body: str,
+        own_titles: list[str],
+        hidden_titles: list[str],
+        trash: int | None = None,
+        delete_hidden: bool = False,
+    ) -> tuple:
         """Everything the reader may ask the graph about a probe linking ``[[key:...]]``, ids and keys masked."""
         from specivo.mcp.tools import _get_links, _read_wiki
+        from specivo.services.entity_link_query import find_path
+        from specivo.services.link_graph_admin_service import last_result, run_full_rebuild
 
         if key == world.hidden.key:
-            await page(db, world, world.hidden, "Roadmap")
-            await page(db, world, world.hidden, "Gone")
-        own = await page(db, world, world.home, f"{key}:Roadmap")
-        gone = await page(db, world, world.home, f"{key}:Gone")
-        body = "[[{k}:Roadmap]] [[{k}:Gone]] [[{k}:No Page]] wiki:{k}/roadmap wiki:{k}/no-page"
+            for title in hidden_titles:
+                await page(db, world, world.hidden, title)
+        owns = [await page(db, world, world.home, title.format(k=key)) for title in own_titles]
         probe = await page(db, world, world.home, "Probe", body.format(k=key))
         await rebuild(db, probe)
-        await WikiService().delete_page(db, gone.id, world.admin)
-        await db.commit()
+        if trash is not None:
+            await WikiService().delete_page(db, owns[trash].id, world.admin)
+            await db.commit()
+        if delete_hidden and key == world.hidden.key:
+            await db.execute(delete(Project).where(Project.id == world.hidden.id))
+            await db.commit()
 
-        def mask(text: str) -> str:
-            for slug, name in ((own.slug, "OWN-ROADMAP"), (gone.slug, "OWN-GONE"), (probe.slug, "PROBE")):
-                text = text.replace(slug, name)
-            return self._masked(text.replace(world.home.key, "HOME").replace(world.home.name, "HOME"), key)
+        slugs = [(own.slug, f"OWN{i}") for i, own in enumerate(owns)] + [(probe.slug, "PROBE")]
+
+        def mask(text: object) -> str:
+            text = str(text)
+            for slug, name in slugs:
+                text = text.replace(f"/{slug}", f"/{name}").replace(f"'{slug}'", f"'{name}'")
+            text = text.replace(world.home.key, "HOME").replace(world.home.name, "HOME")
+            for i, own in enumerate(owns):
+                text = text.replace(own.title, f"OWN{i}")
+            return self._masked(text, key)
 
         reader = world.reader
+        live = [own for i, own in enumerate(owns) if i != trash]
         out = await links.get_links(db, reader, ("wiki_page", probe.id), direction="out")
-        incoming = await links.get_links(db, reader, ("wiki_page", own.id), direction="in")
+        incoming = [await links.get_links(db, reader, ("wiki_page", own.id), direction="in") for own in owns]
         stats = await project_stats(db, reader, world.home.id)
         wiki = await WikiService().get_wiki(db, world.home.id)
         assert wiki is not None
         graph = await links.get_wiki_graph(db, wiki.id, reader)
+        project_graph = await links.get_project_graph(db, reader, world.home.id)
+        paths = [
+            (await find_path(db, reader, ("wiki_page", probe.id), ("wiki_page", own.id))).as_dict() for own in live
+        ]
+        await run_full_rebuild(_factory(db), world.home.id, triggered_by="test")
+        result = await last_result(db, world.home.id)
+        assert result is not None
         return (
-            [(e.kind, mask(e.target), e.broken) for e in out.edges],
-            [(e.kind, mask(e.source)) for e in incoming.edges if e.kind == "wiki_link"],
+            [(e.kind, mask(e.target), e.broken, e.label) for e in out.edges],
+            [[(e.kind, mask(e.source)) for e in graph_in.edges] for graph_in in incoming],
             mask(await _get_links(db, reader, wiki_ref(world.home, probe.slug))),
-            mask(await _get_links(db, reader, wiki_ref(world.home, own.slug))),
+            [mask(await _get_links(db, reader, wiki_ref(world.home, own.slug))) for own in live],
             mask(await _read_wiki(db, reader, world.home.key, probe.slug, metadata_only=True)),
-            mask(await _read_wiki(db, reader, world.home.key, own.slug, metadata_only=True)),
+            [mask(await _read_wiki(db, reader, world.home.key, own.slug, metadata_only=True)) for own in live],
             {k: v for k, v in stats.items() if k not in ("last_update", "last_rebuild", "links_rebuilt_at")},
             sorted(
-                (e["source_page_id"] == probe.id, e["target_page_id"] == own.id, mask(e["target_slug"]), e["is_broken"])
+                (e["source_page_id"] == probe.id, mask(e["target_slug"]), e["is_broken"], e["display_text"])
                 for e in graph["edges"]
             ),
+            sorted(mask((e.source, e.target, e.kind, e.label)) for e in project_graph.edges),
+            [mask(path) for path in paths],
+            {k: result[k] for k in ("status", "sources", "failed", "edges", "unresolved")},
         )
 
     async def test_a_reader_of_the_key_wiki_sees_only_the_cross_project_link(self, db_session, world, shared):

@@ -432,38 +432,34 @@ class EntityLinkService:
         rows: dict[tuple[str, str, int | None, str], _Row] = {}
         project_ids = await self._project_ids_by_key(session, _named_keys(found))
 
-        def add(row: _Row) -> None:
-            if row.key in rows and _reach(row) < _reach(rows[row.key]):
-                rows[row.key] = row  # [[Nope Page]] after [[NOPE:Page]]: the plain link is kept broken
-            elif row.key not in rows and len(rows) < ENTITY_LINKS_MAX_PER_SOURCE:
-                rows[row.key] = row
-            elif len(rows) >= ENTITY_LINKS_MAX_PER_SOURCE and row.key not in rows:
-                raise _CapReachedError
+        written: set[tuple[str, str, str | None, tuple[str, str] | None]] = set()
 
         try:
             for link in found:
+                _charge(written, link)
                 if link.kind == "wiki":
                     for row in wiki_link_rows(link, source.project_id, project_ids):
-                        add(row)
+                        _merge(rows, row)
                 elif link.kind == "issue":
                     key = link.target.rpartition("-")[0]
                     project_id = project_ids.get(key)
                     if project_id is None:
                         # Not a project key (``UTF-8``, ``SHA-256``): not an issue reference.
                         continue
-                    add(_Row(KIND_MENTION, TARGET_ISSUE, project_id, link.target, _clip(link.label)))
+                    _merge(rows, _Row(KIND_MENTION, TARGET_ISSUE, project_id, link.target, _clip(link.label)))
                 elif link.kind == "file":
-                    add(
+                    _merge(
+                        rows,
                         _Row(
                             KIND_ATTACHMENT_LINK,
                             TARGET_ATTACHMENT,
                             source.project_id,
                             link.target[:255],
                             _clip(link.label),
-                        )
+                        ),
                     )
                 elif link.kind == "attachment":
-                    add(_Row(KIND_MENTION, TARGET_ATTACHMENT, None, link.target, _clip(link.label)))
+                    _merge(rows, _Row(KIND_MENTION, TARGET_ATTACHMENT, None, link.target, _clip(link.label)))
         except _CapReachedError:
             logger.warning(
                 "Link cap reached (%d): stopped storing links of %s %d",
@@ -1028,11 +1024,13 @@ class EntityLinkService:
                     EntityLink.target_ref,
                     EntityLink.display_text,
                     EntityLink.prefix_project_id,
-                ).where(
+                )
+                .where(
                     EntityLink.source_wiki_page_id.in_(live),
                     EntityLink.kind == KIND_WIKI_LINK,
                     EntityLink.target_project_id == select(Wiki.project_id).where(Wiki.id == wiki_id).scalar_subquery(),
                 )
+                .order_by(EntityLink.id)
             )
         ).all()
         # The own-wiki reading of [[KEY:Page]] is left out for a reader of KEY's wiki (they see the cross link).
@@ -1064,11 +1062,40 @@ def _named_keys(found: Sequence[FoundLink]) -> set[str]:
     return keys | {link.target.rpartition("-")[0] for link in found if link.kind == "issue"}
 
 
-def _reach(row: _Row) -> int:
-    """Of two rows to one target, the one shown to more readers wins (lower): plain, unknown key, prefixed."""
-    if not row.only_if_resolved:
-        return 0
-    return 1 if row.prefix_project_id is None else 2
+def _charge(written: set[tuple[str, str, str | None, tuple[str, str] | None]], link: FoundLink) -> None:
+    """Count *link* against the per-source cap; raise ``_CapReachedError`` once it is full.
+
+    The cap counts the distinct links as written, not the rows they make: a
+    ``[[KEY:Page]]`` makes two rows when a project has the key and one or
+    none when not, and an issue ref naming no project makes none, so counting
+    rows would tell which keys exist.
+    """
+    token = (link.kind, link.target, link.project_key, link.prefixed)
+    if token not in written:
+        if len(written) >= ENTITY_LINKS_MAX_PER_SOURCE:
+            raise _CapReachedError
+        written.add(token)
+
+
+def _merge(rows: dict[tuple[str, str, int | None, str], _Row], row: _Row) -> None:
+    """Add *row*, or fold it into the row already stored for its target.
+
+    The first row keeps its place and label, whichever keys the texts name,
+    so which of two colliding ``[[KEY:Page]]`` readings is kept never depends
+    on whether a project has the key. Only a plain link replaces a ``Word:``
+    reading (it is shown to everyone, and stored even when broken). Two
+    ``Word:`` readings naming different projects, or one naming none, keep no
+    project: the row is then shown to every reader, as a text naming an
+    unknown key would be.
+    """
+    old = rows.get(row.key)
+    if old is None:
+        rows[row.key] = row
+    elif not row.only_if_resolved:
+        if old.only_if_resolved:
+            rows[row.key] = row  # [[Nope Page]] after [[NOPE:Page]]: the plain link is kept, broken or not
+    elif old.only_if_resolved and old.prefix_project_id != row.prefix_project_id:
+        old.prefix_project_id = None
 
 
 def _kept(row: _Row, owner: NodeKey) -> bool:
