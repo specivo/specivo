@@ -71,6 +71,7 @@ from specivo.api.v1.search_admin import router as search_admin_router
 from specivo.api.v1.sprints import router as sprints_router
 from specivo.api.v1.tags import router as tags_router
 from specivo.api.v1.time_entries import router as time_entries_router
+from specivo.api.v1.timeline import router as timeline_router
 from specivo.api.v1.users import router as users_router
 from specivo.api.v1.versions import router as versions_router
 from specivo.api.v1.webhooks import router as webhooks_router
@@ -86,6 +87,7 @@ api_router.include_router(issues_router)
 api_router.include_router(relations_router)
 api_router.include_router(scheduling_router)
 api_router.include_router(agenda_router)
+api_router.include_router(timeline_router)
 api_router.include_router(calendar_feeds_router)
 api_router.include_router(links_router)
 api_router.include_router(who_knows_router)
