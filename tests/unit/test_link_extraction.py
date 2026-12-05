@@ -220,3 +220,41 @@ class TestWikiMentions:
         assert extract_links(f"[wiki:OPS/run-book]({ORIGIN}/issue/OPS-1/)", ORIGIN) == [
             FoundLink("issue", "OPS-1", label="wiki:OPS/run-book")
         ]
+
+
+class TestRenderAndStoreAgree:
+    """The page a ``[[...]]`` link renders to is the page its stored row names."""
+
+    KEYS = {"ACME": "ACME", "OPS": "OPS", "OLD": "OPS"}
+    IDS = {"ACME": 1, "OPS": 2, "OLD": 2}
+
+    @pytest.mark.parametrize(
+        "written",
+        [
+            "Plain Page",
+            "OPS:Run Book",
+            "ops: Run Book",
+            "OLD:Run Book",
+            "ACME:Run Book",
+            "NOPE:Run Book",
+            "Q3: Plans",
+            "OPS: !!!",
+            "OPS:Q3: Plans",
+        ],
+    )
+    def test_the_rendered_target_is_the_stored_one(self, written):
+        from specivo.services.entity_link_store import wiki_link_row
+        from specivo.services.markdown_wiki_links import wiki_link_target
+
+        rendered = wiki_link_target(written, "ACME", self.KEYS)
+        (found,) = extract_links(f"[[{written}]]")
+        row = wiki_link_row(found, self.IDS["ACME"], self.IDS)
+        assert row is not None
+        by_id = {1: "ACME", 2: "OPS"}
+        assert (by_id[row.target_project_id], row.target_ref) == rendered
+
+    def test_a_rest_that_makes_no_slug_is_no_prefix(self):
+        assert extract_links("[[OPS: !!!]]") == [FoundLink("wiki", "ops")]
+
+    def test_a_mention_slug_runs_through_underscores(self):
+        assert extract_links("wiki:OPS/run_book next") == [FoundLink("wiki", "run-book", project_key="OPS")]

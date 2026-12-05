@@ -35,6 +35,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from specivo.services.wiki_utils import slugify
+
 #: Anchor kinds.
 ANCHOR_PASSAGE = "passage"
 ANCHOR_COMMENT = "comment"
@@ -149,10 +151,11 @@ def split_project_prefix(title: str) -> tuple[str, str] | None:
 
     Only the form is read here: whether ``OTHER`` names a project is
     :mod:`specivo.services.project_keys`'s answer, and a caller that finds no
-    project keeps the whole text as a page title of its own wiki.
+    project keeps the whole text as a page title of its own wiki. A rest that
+    makes no slug (``KEY: !!!``) is no prefix either.
     """
     key, sep, rest = title.partition(":")
     key, rest = key.strip(), rest.strip()
-    if not sep or not rest or PROJECT_KEY_RE.fullmatch(key) is None:
+    if not sep or not slugify(rest) or PROJECT_KEY_RE.fullmatch(key) is None:
         return None
     return key.upper(), rest

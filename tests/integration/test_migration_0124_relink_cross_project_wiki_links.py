@@ -1,15 +1,11 @@
-"""Migration 0124 queues a link graph rebuild of the projects with unresolved wiki links.
+"""Migration 0124 queues a link graph rebuild of every project.
 
-Seeded at 0123, all three projects stamped as fully indexed:
-
-- ``MRWA``: a page with an unresolved ``wiki_link`` (what ``[[OTHER:Page]]``
-  used to be stored as);
-- ``MRWB``: a page whose only ``wiki_link`` is resolved;
-- ``MRWC``: a page with an unresolved ``mention`` and no wiki link.
-
-The upgrade clears ``links_rebuilt_at`` of ``MRWA`` only, so the hourly
-backfill rebuilds it; the downgrade changes nothing, and a second upgrade
-finds nothing more to clear.
+Seeded at 0123, all three projects stamped as fully indexed: ``MRWA`` with an
+unresolved ``wiki_link`` (what ``[[OTHER:Page]]`` used to be stored as),
+``MRWB`` with a resolved one, ``MRWC`` with no link at all (its texts may hold
+``wiki:KEY/slug`` mentions, which were never stored). The upgrade clears
+``links_rebuilt_at`` of all of them, so the hourly backfill rebuilds them; the
+downgrade changes nothing.
 
 Runs Alembic in a subprocess against the test database (``serial``). The
 upgrade always ends at head, even when an assertion fails half-way. Rows it
@@ -108,7 +104,6 @@ async def _seed() -> None:
         await _project_with_page(key)
     await _link("MRWA", "wiki_link", "othersome-page", resolved=False)
     await _link("MRWB", "wiki_link", "home", resolved=True)
-    await _link("MRWC", "mention", "missing", resolved=False)
 
 
 async def _indexed() -> dict[str, bool]:
@@ -121,7 +116,7 @@ async def _indexed() -> dict[str, bool]:
     return {row[0]: row[1] for row in rows}
 
 
-async def test_upgrade_queues_a_rebuild_of_projects_with_unresolved_wiki_links() -> None:
+async def test_upgrade_queues_a_rebuild_of_every_project() -> None:
     revision, down = _revisions()
     await _cleanup()
     _alembic("downgrade", down)
@@ -130,15 +125,14 @@ async def test_upgrade_queues_a_rebuild_of_projects_with_unresolved_wiki_links()
         assert await _indexed() == {"MRWA": True, "MRWB": True, "MRWC": True}
 
         _alembic("upgrade", revision)
-        assert await _indexed() == {"MRWA": False, "MRWB": True, "MRWC": True}
+        assert await _indexed() == {"MRWA": False, "MRWB": False, "MRWC": False}
 
         _alembic("downgrade", down)
-        assert await _indexed() == {"MRWA": False, "MRWB": True, "MRWC": True}
+        assert await _indexed() == {"MRWA": False, "MRWB": False, "MRWC": False}
 
-        await _execute("UPDATE projects SET links_rebuilt_at = now() WHERE key = 'MRWA'")
-        await _execute("DELETE FROM entity_links WHERE target_ref = 'othersome-page'")
+        await _execute("UPDATE projects SET links_rebuilt_at = now() WHERE key = 'MRWC'")
         _alembic("upgrade", revision)
-        assert await _indexed() == {"MRWA": True, "MRWB": True, "MRWC": True}
+        assert await _indexed() == {"MRWA": False, "MRWB": False, "MRWC": False}
     finally:
         _alembic("upgrade", "head")
         await _cleanup()

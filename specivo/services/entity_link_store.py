@@ -66,6 +66,8 @@ class TextLinkRow:
     target_issue_id: int | None = None
     target_wiki_page_id: int | None = None
     target_attachment_id: int | None = None
+    # Kept only when its target exists (see ``wiki_link_row``); never stored itself.
+    only_if_resolved: bool = False
 
     @property
     def key(self) -> tuple[str, str, int | None, str]:
@@ -79,6 +81,13 @@ def wiki_link_row(link: FoundLink, own_project_id: int, project_ids: dict[str, i
     one into ``KEY``'s wiki when a project has that key, else into the own
     wiki under the whole text's slug (a title with a colon). A link to a
     page URL or a ``wiki:KEY/slug`` mention is a ``mention`` of that page.
+
+    That last reading is kept only when the page exists (``only_if_resolved``):
+    a broken ``[[Word:rest]]`` is not stored, as a key of an unknown project
+    never is. Otherwise a reader could write ``[[GUESS:x]]`` and tell from the
+    graph whether ``GUESS`` is a project they may not see: an unknown key
+    would come back as a broken link of their own wiki, a hidden project's as
+    nothing (left out for them).
     """
     if link.project_key is not None:
         kind, project_id, slug = KIND_MENTION, project_ids.get(link.project_key), link.target
@@ -88,7 +97,11 @@ def wiki_link_row(link: FoundLink, own_project_id: int, project_ids: dict[str, i
         kind, project_id, slug = KIND_WIKI_LINK, own_project_id, link.target
     if project_id is None or not slug:
         return None
-    return TextLinkRow(kind, TARGET_WIKI_PAGE, project_id, slug[:255], link.label[:255] if link.label else None)
+    label = link.label[:255] if link.label else None
+    row = TextLinkRow(kind, TARGET_WIKI_PAGE, project_id, slug[:255], label)
+    unknown_key = link.prefixed is not None and link.prefixed[0] not in project_ids
+    row.only_if_resolved = link.project_key is None and unknown_key
+    return row
 
 
 def _source_column(source_type: str) -> str:

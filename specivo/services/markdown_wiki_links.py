@@ -14,12 +14,11 @@ and the link parse (``extract_links``) share:
 
 Which written keys name a project, and the key a link to it shows, is decided
 before the render, for one reader: :func:`specivo.services.wiki_link_keys.resolve_wiki_link_keys`
-gives a mapping of written key (upper case) to the key the link uses. A
-project the reader may read the wiki of maps to its current key (so a link
-written with a retired key goes to the page under its current one); a project
-the reader may not see maps to the key as written, so the link looks exactly
-like one to a page that does not exist there, whether the page exists or not.
-A key that names no project is not in the mapping.
+maps each written key (upper case) of a project whose wiki the reader may read
+to its current key (so a link written with a retired key goes to the page
+under its current one). A project the reader may not read is not in the
+mapping, exactly like a key no project has, so nothing on the page tells the
+two apart.
 
 Without a mapping (a caller that cannot resolve keys), ``[[KEY:Page]]`` is
 read as a title of the own wiki, as before cross-project links existed, and a
@@ -45,10 +44,11 @@ ESCAPED_CHAR_RE = re.compile("\x02(\\d+)\x03")
 
 #: A bare ``wiki:KEY/slug`` mention: not inside a word, a path or a URL (``/``, ``:``, ``.``, ``-``, ``@``
 #: before it), and the slug in the characters slugs are made of. The registry's parser reads the match.
-WIKI_MENTION_PATTERN = r"(?<![\w/:.@-])wiki:[A-Za-z][A-Za-z0-9_]{0,127}/[A-Za-z0-9][A-Za-z0-9-]*"
+WIKI_MENTION_PATTERN = r"(?<![\w/:.@-])wiki:[A-Za-z][A-Za-z0-9_]{0,127}/[A-Za-z0-9][A-Za-z0-9_-]*"
 _WIKI_MENTION_RE = re.compile(WIKI_MENTION_PATTERN)
 
 #: The most distinct keys a text set is asked about; more are ignored (left as titles of the own wiki).
+#: The stored graph has no such cap, so past it a page may show a title where the graph has a link.
 MAX_WIKI_LINK_KEYS = 200
 
 
@@ -178,7 +178,8 @@ class WikiMentionInlineProcessor(InlineProcessor):
 
     Like issue refs: never in code, raw HTML or link text (``ANCESTOR_EXCLUDES``),
     and a URL is already a link when this pattern runs. A key *link_keys*
-    does not know (no project has it) is left as text.
+    does not hold (no project has it, or the reader may not read its wiki)
+    is left as text.
     """
 
     ANCESTOR_EXCLUDES = ("a",)

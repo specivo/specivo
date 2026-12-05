@@ -231,14 +231,15 @@ def test_a_key_in_code_is_left_as_written():
     assert "/wiki/" not in html and "[[OPS:Run Book]]" in html
 
 
-def test_a_hidden_project_link_looks_like_a_link_to_a_missing_page():
-    """The caller maps a project the reader may not see to the key as written: same shape, page or not."""
-    keys = {"SECRET": "SECRET"}
-    existing = render_keys("[[SECRET:Roadmap]]", keys)
-    missing = render_keys("[[SECRET:No Such Page]]", keys)
-    assert existing.replace("roadmap", "X").replace("Roadmap", "X") == (
-        missing.replace("no-such-page", "X").replace("No Such Page", "X")
+def test_a_key_left_out_of_the_mapping_is_a_title_like_an_unknown_one():
+    """The caller leaves out a project the reader may not read: it renders as a key no project has."""
+    keys = {"OPS": "OPS"}
+    hidden = render_keys("[[SECRET:Roadmap]] wiki:SECRET/roadmap", keys)
+    unknown = render_keys("[[QZXVQA:Roadmap]] wiki:QZXVQA/roadmap", keys)
+    assert hidden.replace("SECRET", "K").replace("secret", "k") == (
+        unknown.replace("QZXVQA", "K").replace("qzxvqa", "k")
     )
+    assert link("secretroadmap", "SECRET:Roadmap") in hidden
 
 
 # ---------------------------------------------------------------------------
@@ -263,3 +264,12 @@ def test_a_mention_of_a_key_no_project_has_stays_text():
 )
 def test_a_mention_in_code_link_text_or_a_url_is_not_linked_again(text):
     assert "/projects/OPS/wiki/" not in render_keys(text, {"OPS": "OPS"})
+
+
+def test_a_mention_with_an_underscore_is_linked_whole():
+    html = render_keys("wiki:OPS/run_book", {"OPS": "OPS"})
+    assert link("run-book", "wiki:OPS/run_book", project_key="OPS") in html
+
+
+def test_a_key_with_a_rest_that_makes_no_slug_is_a_title():
+    assert link("ops", "OPS: !!!") in render_keys("[[OPS: !!!]]", {"OPS": "OPS"})

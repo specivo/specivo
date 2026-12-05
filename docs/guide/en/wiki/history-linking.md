@@ -85,12 +85,13 @@ Such links count like any other: the page shows the link under **Linked from**, 
 both directions.
 
 If the part before the colon is not a project key, the whole text is a page name of the current wiki,
-so a page called `[[Q3: Plans]]` keeps working.
+so a page called `[[Q3: Plans]]` keeps working. Such a link counts in the link graph once the page
+exists; while it does not, it is not listed among the broken links.
 
-People who may not read the other project's wiki (they are not a member, or its wiki is switched off)
-see the link like a link to a page that does not exist: Specivo never tells them whether that page is
-there. The link appears in nobody's **Linked from** list, link graph or broken-link figures unless they
-may read the wiki it points to.
+For people who may not read the other project's wiki (they are not a member, or its wiki is switched
+off), the link reads exactly as if no project had that key: as a page name of the current wiki.
+Specivo never tells them whether that project or its page exists. The link appears in nobody's
+**Linked from** list, link graph or broken-link figures unless they may read the wiki it points to.
 
 You can also write a page's reference as plain text, `wiki:OPS/service-design` (the form AI agents use);
 it becomes a link to that page as well.

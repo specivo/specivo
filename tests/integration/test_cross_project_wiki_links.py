@@ -13,6 +13,8 @@ the reader may read and nothing else.
   left out, and a missing one is shown only to readers of that wiki.
 - ``resolve_wiki_link_keys`` gives the renderer, per reader, the key each
   written key links under; the pages render accordingly.
+- A project whose wiki the reader may not read is indistinguishable from a
+  key no project has, on the page and in the graph.
 """
 
 from __future__ import annotations
@@ -86,14 +88,21 @@ class TestStoring:
         assert await _rows(db_session, source.id) == [("wiki_link", shared.id, "service-design", design.id)]
 
     async def test_a_word_that_names_no_project_stays_a_title_of_the_own_wiki(self, db_session, world):
+        """Kept when the page exists; a broken one is not stored, as a key of an unknown project never is."""
         plans = await page(db_session, world, world.home, "Q3: Plans")
-        source = await page(db_session, world, world.home, "Index", "[[Q3: Plans]] [[Note:Draft]]")
+        source = await page(db_session, world, world.home, "Index", "[[Q3: Plans]] [[Note:Draft]] [[Plain Missing]]")
         await rebuild(db_session, source)
         assert plans.slug == "q3-plans"
         assert await _rows(db_session, source.id) == [
             ("wiki_link", world.home.id, "q3-plans", plans.id),
-            ("wiki_link", world.home.id, "notedraft", None),
+            ("wiki_link", world.home.id, "plain-missing", None),
         ]
+
+    async def test_a_plain_link_to_the_same_slug_is_kept_broken(self, db_session, world):
+        """``[[Note:Draft]]`` is dropped when broken, but ``[[NoteDraft]]`` beside it still is a broken link."""
+        source = await page(db_session, world, world.home, "Drafts", "[[Note:Draft]] [[NoteDraft]]")
+        await rebuild(db_session, source)
+        assert await _rows(db_session, source.id) == [("wiki_link", world.home.id, "notedraft", None)]
 
     async def test_the_own_key_and_a_retired_key_name_their_project(self, db_session, world, shared):
         own = await page(db_session, world, world.home, "Run Book")
@@ -260,21 +269,20 @@ class TestWikiLinkKeys:
         assert await resolve_wiki_link_keys(db_session, world.reader, text) == {
             shared.key: shared.key,
             "XPWOLD": shared.key,
-            world.hidden.key: world.hidden.key,
-            "XPWGONE": "XPWGONE",
             world.home.key: world.home.key,
         }
         assert await resolve_wiki_link_keys(db_session, world.reader, "[[Plain]]", None, "") == {}
 
-    async def test_module_off_and_a_limited_key_keep_the_written_key(self, db_session, world, shared):
+    async def test_module_off_and_a_limited_key_leave_the_key_out(self, db_session, world, shared):
         db_session.add(ProjectKeyAlias(old_key="XPWOLD", project_id=shared.id, renamed_by_id=world.admin.id))
         await db_session.commit()
         text = "[[XPWOLD:Design]]"
         assert await resolve_wiki_link_keys(db_session, world.admin, text) == {"XPWOLD": shared.key}
         with bound_scope(ProjectScope(frozenset({world.home.id}))):
-            assert await resolve_wiki_link_keys(db_session, world.admin, text) == {"XPWOLD": "XPWOLD"}
+            assert await resolve_wiki_link_keys(db_session, world.admin, text) == {}
+        assert await resolve_wiki_link_keys(db_session, world.reader, text) == {"XPWOLD": shared.key}
         await _wiki_off(db_session, shared)
-        assert await resolve_wiki_link_keys(db_session, world.reader, text) == {"XPWOLD": "XPWOLD"}
+        assert await resolve_wiki_link_keys(db_session, world.reader, text) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -305,17 +313,12 @@ class TestPages:
         assert resp.status_code == 200, resp.text
         html = resp.text
         assert html.count(f'href="/projects/{shared.key}/wiki/design/"') == 2
-        # A hidden wiki's pages: a link like one to a missing page, whether the page exists or not.
-        assert f'href="/projects/{world.hidden.key}/wiki/roadmap/"' in html
-        assert f'href="/projects/{world.hidden.key}/wiki/no-page/"' in html
+        # A wiki the reader may not read: a title of the own wiki, as for a key no project has.
+        hidden = world.hidden.key.lower()
+        assert f'href="/projects/{world.home.key}/wiki/{hidden}roadmap/"' in html
+        assert f'href="/projects/{world.home.key}/wiki/{hidden}no-page/"' in html
         assert f'href="/projects/{world.home.key}/wiki/q3-plans/"' in html
-        assert f"{world.hidden.key.lower()}roadmap" not in html
-
-        # Both hidden links answer the reader as a missing wiki would.
-        found = await client.get(f"/projects/{world.hidden.key}/wiki/roadmap/", cookies=cookies)
-        absent = await client.get(f"/projects/{world.hidden.key}/wiki/no-page/", cookies=cookies)
-        nowhere = await client.get("/projects/QZXVQ/wiki/roadmap/", cookies=cookies)
-        assert found.status_code == absent.status_code == nowhere.status_code
+        assert f"/projects/{world.hidden.key}/" not in html
 
     async def test_the_issue_page_and_the_preview_link_across_projects(self, client, db_session, world, shared):
         await page(db_session, world, shared, "Design")
@@ -333,3 +336,69 @@ class TestPages:
         )
         assert resp.status_code == 200, resp.text
         assert f'href="/projects/{shared.key}/wiki/design/"' in resp.json()["html"]
+
+
+class TestHiddenIsUnknown:
+    """An unreadable project and a key no project has give the reader byte-identical answers."""
+
+    UNKNOWN = "XPWQ"  # as long as the hidden key (XPWX), so the texts differ only in the key
+
+    def _masked(self, text: str, key: str) -> str:
+        return text.replace(key, "KEY").replace(key.lower(), "key")
+
+    async def test_rendered_pages_are_identical(self, client, db_session, world):
+        assert len(self.UNKNOWN) == len(world.hidden.key)
+        await page(db_session, world, world.hidden, "Roadmap")
+        body = "[[{k}:Roadmap]] [[{k}:Roadmap|the plan]] [[{k}:No Page]] wiki:{k}/roadmap"
+        await page(db_session, world, world.home, "Probe", body.format(k=world.hidden.key))
+        await page(db_session, world, world.home, "Probe Two", body.format(k=self.UNKNOWN))
+        cookies = await _cookie(client, world.reader.login)
+        token = {"Authorization": f"Bearer {cookies['access_token']}"}
+
+        previews = []
+        for key in (world.hidden.key, self.UNKNOWN):
+            resp = await client.post(
+                "/api/v1/markdown/preview/",
+                json={"text": body.format(k=key), "context": "wiki", "project_key": world.home.key},
+                headers=token,
+            )
+            assert resp.status_code == 200, resp.text
+            previews.append(self._masked(resp.json()["html"], key))
+        assert previews[0] == previews[1]
+        assert f"/projects/{world.home.key}/wiki/keyroadmap/" in previews[0]
+
+        pages = []
+        for key, slug in ((world.hidden.key, "probe"), (self.UNKNOWN, "probe-two")):
+            resp = await client.get(f"/projects/{world.home.key}/wiki/{slug}/", cookies=cookies)
+            assert resp.status_code == 200, resp.text
+            start = resp.text.index('class="wiki-content"')
+            pages.append(self._masked(resp.text[start : resp.text.index("</div>", start)], key))
+        assert pages[0] == pages[1]
+
+    async def test_the_link_graph_is_identical(self, db_session, world):
+        await page(db_session, world, world.hidden, "Roadmap")
+        body = "[[{k}:Roadmap]] [[{k}:No Page]] wiki:{k}/roadmap wiki:{k}/no-page"
+        probes = [
+            await page(db_session, world, world.home, f"Probe {i}", body.format(k=key))
+            for i, key in enumerate((world.hidden.key, self.UNKNOWN))
+        ]
+        await rebuild(db_session, *probes)
+        from specivo.mcp.tools import _get_links, _read_wiki
+
+        answers = []
+        for probe, key in zip(probes, (world.hidden.key, self.UNKNOWN), strict=True):
+            graph = await links.get_links(db_session, world.reader, ("wiki_page", probe.id))
+            data = await _get_links(db_session, world.reader, wiki_ref(world.home, probe.slug))
+            read = await _read_wiki(db_session, world.reader, world.home.key, probe.slug, metadata_only=True)
+            stats = await project_stats(db_session, world.reader, world.home.id)
+            answers.append(
+                (
+                    [(e.kind, e.target, e.broken) for e in graph.edges],
+                    self._masked(data.replace(probe.slug, "SLUG").replace(probe.title, "TITLE"), key),
+                    self._masked(read.replace(probe.slug, "SLUG").replace(probe.title, "TITLE"), key),
+                    stats["unresolved"],
+                    stats["top_unresolved"],
+                )
+            )
+        assert answers[0] == answers[1]
+        assert answers[0][0] == []
