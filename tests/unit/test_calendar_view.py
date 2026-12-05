@@ -6,7 +6,16 @@ from datetime import date, timedelta
 
 import pytest
 
-from specivo.web.calendar_view import MAX_DAYS, STEP_DAYS, CalendarState, Period, pager_links, parse_state
+from specivo.services import calendar_service
+from specivo.web.calendar_view import (
+    MAX_DAYS,
+    STEP_DAYS,
+    CalendarState,
+    Period,
+    pager_links,
+    parse_state,
+    period_of,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -22,7 +31,7 @@ def test_period_is_two_weeks_by_default() -> None:
 
 
 def test_out_of_range_values_take_their_defaults() -> None:
-    state = parse_state(view="month", start="1800-01-01", days=str(MAX_DAYS + 1), kinds=["bogus"], assignee="x")
+    state = parse_state(view="year", start="1800-01-01", days=str(MAX_DAYS + 1), kinds=["bogus"], assignee="x")
     assert state == CalendarState()
     assert parse_state(days="abc").days == STEP_DAYS
     assert parse_state(start="2026-13-40").start is None
@@ -56,3 +65,45 @@ def test_window_spans_whole_days_across_a_clock_change() -> None:
     bangkok = Period(date(2026, 12, 3), 14, date(2026, 12, 3)).window("Asia/Bangkok")
     assert bangkok.since.isoformat() == "2026-12-02T17:00:00+00:00"
     assert bangkok.until - bangkok.since == timedelta(days=14)
+
+
+def test_month_period_is_the_weeks_of_the_month(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    monkeypatch.setattr(calendar_service, "utc_now", lambda: datetime(2026, 12, 2, 18, 0, tzinfo=UTC))
+    state = parse_state(view="month", start="2026-12-17", days="28")
+    assert state.view == "month" and state.days == STEP_DAYS  # days is the agenda's alone
+    monday = period_of(state, "UTC", 0)
+    assert (monday.first, monday.days, monday.selected) == (date(2026, 11, 30), 35, date(2026, 12, 17))
+    sunday = period_of(state, "UTC", 6)
+    assert (sunday.first, sunday.days) == (date(2026, 11, 29), 35)
+    # No date: today's month in the reader's zone (3 Dec in Bangkok, 2 Dec in UTC).
+    today = period_of(parse_state(view="month"), "Asia/Bangkok", 0)
+    assert today.selected == today.today == date(2026, 12, 3)
+    links = pager_links(state, monday, "/c/")
+    assert links.previous == "/c/?view=month&date=2026-11-01"
+    assert links.next == "/c/?view=month&date=2027-01-01"
+    assert links.today == "/c/?view=month" and links.more == "" and links.previous_day == ""
+    jan_state = parse_state(view="month", start="2027-01-20")
+    january = pager_links(jan_state, period_of(jan_state, "UTC", 0), "/c/")
+    assert january.previous == "/c/?view=month&date=2026-12-01"
+
+
+def test_week_period_and_its_day_pager(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    monkeypatch.setattr(calendar_service, "utc_now", lambda: datetime(2026, 12, 2, 18, 0, tzinfo=UTC))
+    state = parse_state(view="week", start="2026-12-31", kinds=["sprint"])
+    period = period_of(state, "UTC", 0)
+    assert (period.first, period.days, period.last) == (date(2026, 12, 28), 7, date(2027, 1, 3))
+    links = pager_links(state, period, "/c/")
+    assert links.previous == "/c/?view=week&date=2026-12-24&kinds=sprint"
+    assert links.next == "/c/?view=week&date=2027-01-07&kinds=sprint"
+    assert links.previous_day == "/c/?view=week&date=2026-12-30&kinds=sprint"
+    assert links.next_day == "/c/?view=week&date=2027-01-01&kinds=sprint"
+
+
+def test_switching_views_keeps_the_date_and_filters() -> None:
+    state = parse_state(view="month", start="2026-12-17", kinds=["sprint"], assignee="me", project=True)
+    assert state.url("/p/", view="agenda") == "/p/?date=2026-12-17&kinds=sprint&assignee=me"
+    assert state.url("/p/", view="week") == "/p/?view=week&date=2026-12-17&kinds=sprint&assignee=me"

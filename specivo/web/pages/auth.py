@@ -296,6 +296,7 @@ async def preferences_page(
     from specivo.services.auth_service import AuthService
     from specivo.services.notification_preferences import read_preferences as read_notification_preferences
     from specivo.services.settings_service import SettingsService
+    from specivo.services.week_start import week_start_preference
 
     settings = get_settings()
     palette = await SettingsService().get_avatar_palette(db)
@@ -320,6 +321,7 @@ async def preferences_page(
             "password_min_length": settings.password_min_length,
             "notification_prefs": notification_prefs.model_dump(mode="json"),
             "notification_project_names": project_names,
+            "week_start": week_start_preference(user),
         },
     )
 
@@ -385,8 +387,12 @@ async def update_preferences(
     avatar_color: str = Form(""),
     language: str = Form(""),
     timezone: str = Form(""),
+    calendar_week_start: str | None = Form(None),
 ) -> Response:
-    """Save user preferences (avatar color, language, timezone)."""
+    """Save user preferences (avatar color, language, timezone, the calendar's first weekday).
+
+    The week start is only changed by the form that sends it (the Display form; "" follows the language).
+    """
     if avatar_color:
         from specivo.services.profile_service import ProfileService
 
@@ -395,6 +401,7 @@ async def update_preferences(
 
     from specivo.core.config import get_settings
     from specivo.core.locales import ALL_TIMEZONES
+    from specivo.services.week_start import set_week_start
 
     settings = get_settings()
 
@@ -403,6 +410,9 @@ async def update_preferences(
 
     if timezone and timezone in ALL_TIMEZONES and timezone != user.timezone:
         user.timezone = timezone
+
+    if calendar_week_start is not None:
+        set_week_start(user, calendar_week_start.strip().lower())
 
     await db.commit()
 

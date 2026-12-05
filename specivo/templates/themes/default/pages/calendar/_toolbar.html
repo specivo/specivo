@@ -8,10 +8,14 @@
 {% from "components/filter_combobox.html" import filter_combobox %}
 
 <div class="sp-cal-toolbar">
-  <h2 class="sp-cal-range" id="sp-cal-range" tabindex="-1" data-sp-calendar-focus data-testid="cal-range">
+  <h2 class="sp-cal-range" id="sp-cal-range" tabindex="-1" data-sp-calendar-focus data-testid="cal-range" data-first="{{ period.first.isoformat() }}">
+    {%- if state.view == 'month' %}
+    <time datetime="{{ period.selected.strftime('%Y-%m') }}">{{ period.selected | localdate('yMMMM') }}</time>
+    {%- else %}
     <time datetime="{{ period.first.isoformat() }}">{{ period.first | localdate('yMMMd') }}</time>
     <span aria-hidden="true">–</span><span class="sp-visually-hidden">{% trans %}to{% endtrans %}</span>
     <time datetime="{{ period.last.isoformat() }}">{{ period.last | localdate('yMMMd') }}</time>
+    {%- endif %}
   </h2>
 
   <nav class="sp-cal-pager" aria-label="{{ _('Calendar period') }}" hx-boost="true">
@@ -19,21 +23,21 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
       <span>{% trans %}Previous{% endtrans %}</span>
     </a>
-    <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.today | prefixed }}" data-testid="cal-today"{% if period.first == period.today %} aria-current="date"{% endif %}>{% trans %}Today{% endtrans %}</a>
+    <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.today | prefixed }}" data-testid="cal-today"{% if period.selected == period.today %} aria-current="date"{% endif %}>{% trans %}Today{% endtrans %}</a>
     <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.next | prefixed }}" rel="next" data-testid="cal-next">
       <span>{% trans %}Next{% endtrans %}</span>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
     </a>
   </nav>
 
-  {#- Month and Week are listed as "soon" (not links) until their grids land (READY_VIEWS). -#}
+  {#- A view not in READY_VIEWS would be listed as "soon" (not a link). Switching keeps the date and filters. -#}
   <nav class="sp-cal-views" aria-label="{{ _('Calendar view') }}" hx-boost="true" data-testid="cal-views">
     {% for view, ready in views %}
     {% set label %}{% if view == 'agenda' %}{% trans %}Agenda{% endtrans %}{% elif view == 'month' %}{% trans %}Month{% endtrans %}{% elif view == 'week' %}{% trans %}Week{% endtrans %}{% else %}{{ view | capitalize }}{% endif %}{% endset %}
     {% if view == state.view %}
     <a class="sp-cal-view sp-cal-view-current" href="{{ state.url(page_path) | prefixed }}" aria-current="page" data-view="{{ view }}">{{ label }}</a>
     {% elif ready %}
-    <a class="sp-cal-view" href="{{ state.url(page_path, view=view) | prefixed }}" data-view="{{ view }}">{{ label }}</a>
+    <a class="sp-cal-view" href="{{ state.url(page_path, view=view, days=step_days) | prefixed }}" data-view="{{ view }}">{{ label }}</a>
     {% else %}
     <span class="sp-cal-view sp-cal-view-off" data-view="{{ view }}">{{ label }} <span class="sp-cal-soon">{% trans %}soon{% endtrans %}</span></span>
     {% endif %}

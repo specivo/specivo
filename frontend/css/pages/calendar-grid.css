@@ -1,0 +1,271 @@
+/* Calendar pages: the month grid and the week (pages/calendar/_month.html, _week.html, _daylist.html).
+
+   The grid keeps the agenda's voice: day numerals in the display serif, today on the accent's
+   warm chip, and one continuous ribbon per multi-day item (a sprint, an issue's start-to-due span)
+   running across the cells of a week row, its start capped in the kind's colour. Each cell draws
+   its own part of the ribbon; the first part in a row carries the title, which runs over the next
+   cells (sp-cal-span-N says how many).
+
+   Text colours: --sp-text-primary and --sp-text-secondary only (--sp-text-muted is below AA).
+   Days outside the month sit on --sp-bg-page with --sp-text-secondary numerals (about 8:1).
+   The ribbon fills are light tints; their text is --sp-text-primary (12:1 or better on each).
+
+   At 768px and below the month shows the day and a count dot per cell, and the selected day's
+   list under it; the week becomes a one-day pager. Nothing scrolls sideways. */
+
+.sp-calendar {
+  --sp-cal-cell-pad: 4px;
+  --sp-cal-lane: 1.45rem;
+  --sp-cal-due-tint: #fbeceb; --sp-cal-start-tint: #e9effc; --sp-cal-version-tint: #f1ebfc;
+  --sp-cal-sprint-tint: #f6eedb; --sp-cal-recurring-tint: #e3f2f5; --sp-cal-span-tint: #edf0f5;
+  --sp-cal-out-bg: var(--sp-bg-page);
+  --sp-cal-dot-bg: var(--sp-text-secondary); --sp-cal-dot-text: #ffffff;
+}
+
+/* ---- Month ------------------------------------------------------------------------------- */
+
+.sp-cal-month { position: relative; }
+.sp-cal-grid {
+  border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-bg-surface); overflow: clip;
+}
+/* Each row is its own seven-column grid (no display: contents, which can drop the ARIA roles). */
+.sp-cal-grid-head, .sp-cal-week-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.sp-cal-wd {
+  padding: var(--sp-space-sm) var(--sp-space-sm) 6px;
+  font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-secondary);
+  border-bottom: 1px solid var(--sp-border); background: var(--sp-bg-surface);
+}
+.sp-cal-wd-narrow { display: none; }
+
+.sp-cal-cell {
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 7.4rem;
+  padding: var(--sp-cal-cell-pad) var(--sp-cal-cell-pad) 6px;
+  border-left: 1px solid var(--sp-border); border-top: 1px solid var(--sp-border);
+}
+.sp-cal-week-row:nth-child(2) > .sp-cal-cell { border-top: 0; }
+.sp-cal-week-row > .sp-cal-cell:first-child { border-left: 0; }
+.sp-cal-cell:focus { outline: none; }
+.sp-cal-cell:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: -2px; z-index: 2; }
+.sp-cal-cell-out { background: var(--sp-cal-out-bg); }
+/* Today and the selected day: 3px top lines at 3:1 or better against the cell (1.4.11). */
+.sp-cal-cell-today { box-shadow: inset 0 3px 0 var(--sp-cal-today-num); }
+.sp-cal-cell-selected:not(.sp-cal-cell-today) { box-shadow: inset 0 3px 0 var(--sp-text-secondary); }
+
+.sp-cal-cell-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 1.9rem; }
+.sp-cal-cell-num {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 1.85rem; height: 1.85rem; padding: 0 6px;
+  border-radius: 999px; font-family: var(--sp-font-display); font-size: 1.05rem; font-weight: 600; line-height: 1;
+  color: var(--sp-text-primary); text-decoration: none; font-variant-numeric: lining-nums tabular-nums;
+}
+.sp-cal-cell-num:hover { background: var(--sp-bg-page); }
+.sp-cal-cell-num:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 1px; }
+.sp-cal-cell-out .sp-cal-cell-num { color: var(--sp-text-secondary); font-weight: 400; }
+.sp-cal-cell-today .sp-cal-cell-num { background: var(--sp-cal-today-bg); color: var(--sp-cal-today-text); }
+.sp-cal-dot { display: none; }
+
+/* Lanes: one row per lane, the same height in every cell, so a ribbon lines up across its days. */
+.sp-cal-slots { display: flex; flex-direction: column; gap: 3px; margin: 2px 0 0; padding: 0; list-style: none; }
+.sp-cal-slot { height: var(--sp-cal-lane); min-width: 0; }
+/* --sp-cal-edge: the kind's colour. A 1px rule on the top and bottom of every part keeps a ribbon's
+   length visible where the tint alone would not (4.6:1 or better against the cell). */
+.sp-cal-bar {
+  --sp-cal-edge: var(--sp-cal-start);
+  position: relative; display: flex; align-items: center;
+  background: var(--sp-cal-span-tint); border-left: 3px solid transparent; border-radius: 4px;
+  box-shadow: inset 0 1px 0 var(--sp-cal-edge), inset 0 -1px 0 var(--sp-cal-edge);
+}
+.sp-cal-bar:not(.sp-cal-bar-cont) { border-left-color: var(--sp-cal-start); }
+.sp-cal-bar-cont { margin-left: calc(-1 * var(--sp-cal-cell-pad) - 1px); border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.sp-cal-bar-on { margin-right: calc(-1 * var(--sp-cal-cell-pad)); border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.sp-cal-kind-issue-due.sp-cal-bar { --sp-cal-edge: var(--sp-cal-due); background: var(--sp-cal-due-tint); border-left-color: var(--sp-cal-due); }
+.sp-cal-kind-issue-start.sp-cal-bar { --sp-cal-edge: var(--sp-cal-start); background: var(--sp-cal-start-tint); border-left-color: var(--sp-cal-start); }
+.sp-cal-kind-version.sp-cal-bar { --sp-cal-edge: var(--sp-cal-version); background: var(--sp-cal-version-tint); border-left-color: var(--sp-cal-version); }
+.sp-cal-kind-sprint.sp-cal-bar { --sp-cal-edge: var(--sp-cal-sprint); background: var(--sp-cal-sprint-tint); }
+.sp-cal-kind-sprint.sp-cal-bar:not(.sp-cal-bar-cont) { border-left-color: var(--sp-cal-sprint); }
+.sp-cal-kind-recurring.sp-cal-bar { --sp-cal-edge: var(--sp-cal-recurring); background: var(--sp-cal-recurring-tint); border-left-color: var(--sp-cal-recurring); }
+.sp-cal-bar-cont.sp-cal-bar { border-left-color: transparent; }
+.sp-cal-bar-late:not(.sp-cal-bar-cont) { border-left-color: var(--sp-cal-late-edge); }
+
+.sp-cal-bar-link {
+  position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; width: 100%; height: 100%;
+  padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: var(--sp-font-size-xs); line-height: 1; color: var(--sp-text-primary); text-decoration: none;
+}
+.sp-cal-bar-link:hover .sp-cal-bar-title { text-decoration: underline; text-underline-offset: 2px; }
+.sp-cal-bar-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 1px; border-radius: 3px; }
+/* The title of a ribbon runs over the cells it covers in its row (cell padding and border between). */
+.sp-cal-bar-head { --sp-cal-span: 1; }
+.sp-cal-span-2 { --sp-cal-span: 2; } .sp-cal-span-3 { --sp-cal-span: 3; } .sp-cal-span-4 { --sp-cal-span: 4; }
+.sp-cal-span-5 { --sp-cal-span: 5; } .sp-cal-span-6 { --sp-cal-span: 6; } .sp-cal-span-7 { --sp-cal-span: 7; }
+.sp-cal-bar-head .sp-cal-bar-link {
+  flex: none; width: calc(var(--sp-cal-span) * 100% + (var(--sp-cal-span) - 1) * (2 * var(--sp-cal-cell-pad) + 1px));
+}
+.sp-cal-bar-on.sp-cal-bar-head .sp-cal-bar-link { width: calc(var(--sp-cal-span) * (100% - var(--sp-cal-cell-pad)) + (var(--sp-cal-span) - 1) * (3 * var(--sp-cal-cell-pad) + 1px)); }
+.sp-cal-bar-link > span:not(.sp-visually-hidden), .sp-cal-bar-link > time { min-width: 0; }
+.sp-cal-bar-title { overflow: hidden; text-overflow: ellipsis; }
+.sp-cal-bar-ref { flex: none; font-family: var(--sp-font-mono); font-size: 0.92em; color: var(--sp-text-secondary); }
+/* The kind's icon: the kind is not told by colour alone (1.4.1). */
+.sp-cal-bar-link > .sp-cal-kind-icon { flex: none; width: 12px; height: 12px; color: var(--sp-cal-edge); }
+.sp-cal-bar-time { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sp-cal-bar-flag { flex: none; width: 12px; height: 12px; color: var(--sp-cal-risk-text); }
+.sp-cal-bar-late .sp-cal-bar-title { color: var(--sp-cal-late-text); font-weight: 600; }
+.sp-cal-bar-closed .sp-cal-bar-title { color: var(--sp-text-secondary); text-decoration: line-through; text-decoration-thickness: 1px; }
+
+.sp-cal-more-link {
+  align-self: flex-start; margin-top: 3px; padding: 1px 6px; border-radius: 4px;
+  font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-primary); text-decoration: none;
+}
+.sp-cal-more-link:hover { background: var(--sp-bg-page); text-decoration: underline; }
+.sp-cal-more-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 1px; }
+
+/* The day popover (desktop): placed by calendarGrid under the day's top edge. */
+.sp-cal-pop {
+  position: absolute; z-index: 20; width: min(24rem, 100%); max-height: 26rem; overflow: auto;
+  padding: var(--sp-space-sm) var(--sp-space-lg) var(--sp-space-md);
+  background: var(--sp-bg-surface); border: 1px solid var(--sp-border-strong); border-radius: var(--sp-border-radius-lg);
+  box-shadow: var(--sp-shadow-lg);
+}
+.sp-cal-pop[hidden] { display: none; }
+.sp-cal-pop-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-space-sm); }
+.sp-cal-pop-title { margin: 0; font-family: var(--sp-font-display); font-size: var(--sp-font-size-base); font-weight: 600; color: var(--sp-text-primary); }
+.sp-cal-pop-title:focus { outline: none; }
+.sp-cal-pop-title:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 2px; }
+.sp-cal-pop-close {
+  display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; flex: none;
+  border: 0; border-radius: var(--sp-border-radius); background: transparent; color: var(--sp-text-secondary); cursor: pointer;
+}
+.sp-cal-pop-close:hover { background: var(--sp-bg-page); color: var(--sp-text-primary); }
+.sp-cal-pop-close:focus-visible { outline: 2px solid var(--sp-text-primary); }
+.sp-cal-pop-close svg { width: 18px; height: 18px; }
+.sp-cal-pop .sp-cal-item { grid-template-columns: 5.5rem minmax(0, 1fr); }
+
+/* The selected day under the grid (month) and the one-day pager (week on phones). */
+.sp-cal-dayl {
+  margin-top: var(--sp-space-xl); padding: var(--sp-space-md) var(--sp-space-lg);
+  background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
+}
+.sp-cal-dayl-h {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-sm);
+  margin: 0 0 var(--sp-space-xs); font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600;
+  color: var(--sp-text-primary);
+}
+.sp-cal-dayl-h:focus { outline: none; }
+.sp-cal-dayl-h:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 2px; border-radius: 2px; }
+.sp-cal-daypager { display: flex; justify-content: space-between; gap: var(--sp-space-xs); margin-bottom: var(--sp-space-md); }
+.sp-cal-overdue-fold { margin-bottom: var(--sp-space-lg); }
+/* list-item keeps the disclosure triangle. */
+.sp-cal-overdue-sum {
+  display: list-item; min-height: 2rem; padding: 4px 0; cursor: pointer;
+  font-weight: 600; color: var(--sp-cal-late-text);
+}
+.sp-cal-overdue-sum .sp-cal-count { margin-left: var(--sp-space-sm); }
+.sp-cal-overdue-sum:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 2px; }
+.sp-cal-overdue-fold[open] > .sp-cal-overdue { margin-top: var(--sp-space-sm); }
+
+/* ---- Week -------------------------------------------------------------------------------- */
+
+.sp-cal-wgrid {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+  border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg); background: var(--sp-bg-surface); overflow: clip;
+}
+.sp-cal-wcol {
+  min-width: 0; min-height: 12rem; padding: var(--sp-cal-cell-pad) var(--sp-cal-cell-pad) var(--sp-space-md);
+  border-left: 1px solid var(--sp-border);
+}
+.sp-cal-wcol:first-child { border-left: 0; }
+.sp-cal-wcol.sp-cal-cell-today { box-shadow: inset 0 3px 0 var(--sp-accent); }
+.sp-cal-wcol-h {
+  display: flex; align-items: baseline; gap: 6px; margin: 0 0 var(--sp-space-xs); padding: 6px 4px 4px;
+  font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-secondary);
+}
+.sp-cal-wcol-num { font-family: var(--sp-font-display); font-size: 1.35rem; color: var(--sp-text-primary); line-height: 1; }
+.sp-cal-wcol.sp-cal-cell-today .sp-cal-wcol-num { padding: 2px 7px; border-radius: 999px; background: var(--sp-cal-today-bg); color: var(--sp-cal-today-text); }
+
+/* The hour grid (timed items only): half-hour rows, a time gutter, blocks placed by their rows. */
+.sp-cal-hours {
+  display: grid; grid-template-columns: 3.25rem repeat(7, minmax(0, 1fr)); margin-top: var(--sp-space-md);
+  border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg); background: var(--sp-bg-surface); overflow: clip;
+}
+.sp-cal-hours-gutter, .sp-cal-hours-day {
+  display: grid; grid-template-rows: repeat(var(--sp-cal-slots), 1.4rem); margin: 0; padding: 0; list-style: none;
+}
+.sp-cal-hour {
+  grid-row: span 2; padding: 2px 6px 0 0; text-align: right; border-top: 1px solid var(--sp-border);
+  font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); font-variant-numeric: tabular-nums;
+}
+.sp-cal-hours-day {
+  position: relative; border-left: 1px solid var(--sp-border);
+  background: repeating-linear-gradient(to bottom, var(--sp-border) 0 1px, transparent 1px 2.8rem);
+}
+.sp-cal-block {
+  grid-row: var(--sp-cal-row) / span var(--sp-cal-rows); grid-column: 1; z-index: 1; min-width: 0;
+  margin: 1px 2px 1px calc(var(--sp-cal-lane) * 100% / var(--sp-cal-lanes) + 2px);
+  width: calc(100% / var(--sp-cal-lanes) - 4px);
+  background: var(--sp-cal-start-tint); border-left: 3px solid var(--sp-cal-start); border-radius: 4px; overflow: hidden;
+}
+.sp-cal-block-link {
+  display: block; height: 100%; padding: 2px 6px; font-size: var(--sp-font-size-xs); line-height: 1.3;
+  color: var(--sp-text-primary); text-decoration: none;
+}
+.sp-cal-block-link time { display: block; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sp-cal-block-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: -2px; }
+
+.sp-cal-dayl-week { display: none; }
+
+/* ---- Narrow, tablet, phone --------------------------------------------------------------- */
+
+/* The bars are narrow: below 1440px their issue key is left to screen readers and the tooltip, so the title shows. */
+@media (max-width: 1440px) {
+  .sp-cal-bar-ref {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;
+  }
+}
+
+@media (max-width: 1100px) {
+  .sp-calendar { --sp-cal-cell-pad: 3px; }
+}
+
+@media (max-width: 768px) {
+  /* Month: day and count dot per cell; the whole cell selects the day; its list is under the grid. */
+  .sp-cal-cell { min-height: 3.25rem; align-items: center; padding: 4px 2px; }
+  .sp-cal-cell-head { flex-direction: column; justify-content: flex-start; gap: 2px; min-height: 0; }
+  .sp-cal-cell-num { min-width: 1.85rem; font-size: 0.98rem; }
+  .sp-cal-cell-num::after { content: ''; position: absolute; inset: 0; }
+  .sp-cal-cell-selected .sp-cal-cell-num { background: var(--sp-text-primary); color: var(--sp-bg-surface); }
+  .sp-cal-cell-selected:not(.sp-cal-cell-today) { box-shadow: none; }
+  .sp-cal-cell-today.sp-cal-cell-selected .sp-cal-cell-num { box-shadow: 0 0 0 2px var(--sp-cal-today-num); }
+  .sp-cal-slots, .sp-cal-more-link, .sp-cal-pop { display: none; }
+  .sp-cal-dot {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 1.1rem; height: 1.1rem; padding: 0 4px;
+    border-radius: 999px; background: var(--sp-cal-dot-bg); color: var(--sp-cal-dot-text);
+    font-size: 0.7rem; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
+  }
+  .sp-cal-wd { padding: 6px 2px; text-align: center; }
+  .sp-cal-dayl { margin-top: var(--sp-space-lg); }
+
+  /* Week: a one-day pager. */
+  .sp-cal-wgrid, .sp-cal-hours { display: none; }
+  .sp-cal-dayl-week { display: block; margin-top: 0; }
+}
+
+@media (max-width: 480px) {
+  .sp-cal-wd-short { display: none; }
+  .sp-cal-wd-narrow { display: inline; }
+  .sp-cal-cell { min-height: 3rem; }
+  .sp-cal-dayl { padding: var(--sp-space-md); }
+  .sp-cal-daypager .sp-cal-pager-btn { flex: 1; justify-content: center; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sp-cal-pop:not([hidden]) { animation: sp-cal-pop-in 120ms ease-out; }
+}
+@keyframes sp-cal-pop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* Windows high contrast: shadows and fills are dropped, so draw today, the selection and the bars with system colours. */
+@media (forced-colors: active) {
+  .sp-cal-cell-today .sp-cal-cell-num { outline: 2px solid CanvasText; outline-offset: 1px; }
+  .sp-cal-cell-selected .sp-cal-cell-num { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .sp-cal-bar, .sp-cal-block { border: 1px solid CanvasText; }
+  .sp-cal-dot { border: 1px solid CanvasText; }
+}

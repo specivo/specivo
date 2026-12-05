@@ -1,11 +1,11 @@
 ---
-description: The calendar in Specivo — My calendar and each project's calendar list due dates, start dates, versions, sprints and recurring tasks by day, with overdue issues first and markers for work at risk.
+description: The calendar in Specivo — My calendar and each project's calendar show due dates, start dates, versions, sprints and recurring tasks as an agenda, a month grid or a week, with overdue issues first and markers for work at risk.
 ---
 
 # Calendar
 
-The calendar lists dated work by day: issue due dates and start dates, version dates, sprints and
-the next dates of recurring tasks. There are two of them:
+The calendar shows dated work: issue due dates and start dates, version dates, sprints and the next
+dates of recurring tasks, as an agenda, a month or a week. There are two calendars:
 
 - **My calendar** (**Calendar** in the sidebar, or `/calendar/`): the issues assigned to you, with
   the versions and sprints of the projects those issues are in and the recurring tasks assigned to
@@ -51,8 +51,52 @@ it or come back to it with the browser's Back button. The calendar works without
 
 **Clear filters** shows everything again. The filters are part of the address, like the period.
 
-The **Agenda** view is the one available for now; **Month** and **Week** are shown but not yet
-available.
+## Month
+
+**Month** in the view switch shows the month as a grid: one row per week, one column per weekday.
+Days of the months before and after are greyed, and today has a gold edge.
+
+- An item that covers several days is drawn as one bar across them: a sprint, and an issue with a
+  start date and a due date on different days (in the month and week, such an issue is one bar from
+  start to due instead of a **Starts** and a **Due** item). A bar that runs into the next week
+  continues in the next row.
+- A day shows up to three items, then **+2 more** (or however many there are). Select it to see the
+  whole day in a small window; **Escape** or the close button closes it.
+- Select a day's number to pick that day: its items are listed in full under the grid, with their
+  status and markers.
+- **Previous** and **Next** move by a month; **Today** comes back to the current month.
+
+On a phone or a tablet the grid shows each day's number and a dot with the number of items. Tap a
+day to list its items under the grid.
+
+**Keyboard:** the grid is one stop when you press Tab. The arrow keys move a day or a week, **Home**
+and **End** go to the start and end of the week, **Page Up** and **Page Down** move four weeks.
+**Enter** lists the day's items. A screen reader hears each day's date and how many items it has.
+
+<!-- screenshot: project calendar, Month view with a sprint bar, an issue span and "+N more" (ACME data) -->
+
+## Week
+
+**Week** shows the seven days of a week side by side, each with every item of that day; sprints and
+issue spans run across the days as bars. **Previous** and **Next** move by a week.
+
+On a phone or a tablet the week shows one day at a time: **Previous day** and **Next day** move
+through it.
+
+<!-- screenshot: project calendar, Week view (ACME data) -->
+
+## Views, the first day of the week, and the address
+
+Switching between **Agenda**, **Month** and **Week** keeps the date you are on and your filters. The
+calendar opens in **Agenda**; the view you pick is part of the address, so a bookmark or a shared
+link opens the same view.
+
+Weeks start on the day your language uses (Sunday in English, Monday in French, for example). To
+choose another, open **Preferences** and set **Week starts on** to **Monday**, **Sunday** or
+**Saturday**; **As in my language** goes back to the default.
+
+Above the month and the week, **Overdue** is folded into one line with the number of open issues
+that were due before today; open it to see them.
 
 ## Markers
 

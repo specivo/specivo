@@ -320,10 +320,10 @@ async def test_pager_links_work_without_javascript(client: AsyncClient, cw: Cale
 
 
 async def test_bad_parameters_fall_back_to_the_defaults(client: AsyncClient, cw: CalendarWorld) -> None:
-    resp = await get(client, cw.alex, MY + "?date=not-a-date&days=999&kinds=bogus&view=month", HX)
+    resp = await get(client, cw.alex, MY + "?date=not-a-date&days=999&kinds=bogus&view=year", HX)
     assert resp.status_code == 200
     assert resp.headers["HX-Push-Url"] == MY
-    assert 'data-view="month">Month <span class="sp-cal-soon">soon</span>' in resp.text
+    assert '<a class="sp-cal-view" href="/calendar/?view=month" data-view="month">Month</a>' in resp.text
     assert 'aria-current="page" data-view="agenda"' in resp.text
     plain = await get(client, cw.alex, MY + "?date=0001-01-01&days=0")
     assert plain.status_code == 303 and plain.headers["location"] == MY
