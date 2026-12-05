@@ -3,11 +3,13 @@
 The pages (:mod:`specivo.web.pages.calendar`) keep their whole state in the
 query string, so a link, a reload and the browser's Back give the same view:
 
-- ``view``: ``agenda`` (the one view so far; ``month`` and ``week`` are
-  listed in :data:`VIEWS` and offered once they are in :data:`READY_VIEWS`);
-- ``date``: the first day shown (ISO), the reader's today when missing;
-- ``days``: how many days are shown, :data:`STEP_DAYS` (two weeks) by
-  default; "Load more" adds two weeks up to :data:`MAX_DAYS`;
+- ``view``: ``agenda`` (the default), ``month`` or ``week``
+  (:data:`VIEWS`; a view not in :data:`READY_VIEWS` falls back to the agenda);
+- ``date``: the agenda's first day, or the day a month or week is shown
+  around (the selected day of the grid); the reader's today when missing.
+  Switching views keeps it;
+- ``days`` (agenda only): how many days are shown, :data:`STEP_DAYS` (two
+  weeks) by default; "Load more" adds two weeks up to :data:`MAX_DAYS`;
 - ``kinds``: the kinds of items (repeated or comma-separated); unknown ones
   (and ``issue_span``, which the agenda does not use) are dropped, none (or all the
   defaults) means the service's defaults;
@@ -44,14 +46,17 @@ from specivo.services.calendar_service import (
     default_kinds,
     known_kinds,
 )
+from specivo.web.calendar_grid import month_matrix, week_start
 
 VIEW_AGENDA = "agenda"
 VIEW_MONTH = "month"
 VIEW_WEEK = "week"
 #: Every view of the switcher, in its order.
 VIEWS = (VIEW_AGENDA, VIEW_MONTH, VIEW_WEEK)
-#: The views that render; the others are shown disabled. The month and week grids add themselves here.
-READY_VIEWS: frozenset[str] = frozenset({VIEW_AGENDA})
+#: The views that render; others would be shown disabled ("soon").
+READY_VIEWS: frozenset[str] = frozenset({VIEW_AGENDA, VIEW_MONTH, VIEW_WEEK})
+#: The views laid out as a grid of days (:mod:`specivo.web.calendar_grid`).
+GRID_VIEWS: frozenset[str] = frozenset({VIEW_MONTH, VIEW_WEEK})
 
 #: The days one page shows, and what "Load more" adds.
 STEP_DAYS = 14
@@ -137,13 +142,14 @@ def parse_state(
 ) -> CalendarState:
     """The state of a calendar URL; anything unknown or out of range takes its default.
 
-    *assignee* is read on a project calendar only (*project*).
+    *assignee* is read on a project calendar only (*project*); *days* on the agenda only.
     """
     wanted_view = view.strip().lower()
+    picked = wanted_view if wanted_view in READY_VIEWS else VIEW_AGENDA
     return CalendarState(
-        view=wanted_view if wanted_view in READY_VIEWS else VIEW_AGENDA,
+        view=picked,
         start=_date(start) if start else None,
-        days=_days(days) if days else STEP_DAYS,
+        days=_days(days) if days and picked == VIEW_AGENDA else STEP_DAYS,
         kinds=_kinds(kinds),
         assignee=assignee.strip()[:_MAX_TEXT] if project else "",
     )
@@ -151,11 +157,23 @@ def parse_state(
 
 @dataclass(frozen=True, slots=True)
 class Period:
-    """The days a page shows in the reader's calendar: ``first`` to ``last``, and their today."""
+    """The days a page shows in the reader's calendar: ``first`` to ``last``, and their today.
+
+    ``anchor`` is the day the URL names (or today): the month or week shown is
+    the one around it, and it is the grids' selected day.
+    """
 
     first: date
     days: int
     today: date
+    anchor: date | None = None
+
+    @property
+    def selected(self) -> date:
+        return self.anchor or self.first
+
+    def holds(self, day: date) -> bool:
+        return self.first <= day <= self.last
 
     @property
     def last(self) -> date:
@@ -175,10 +193,20 @@ class Period:
         return TimeWindow(since=day_start(self.first, zone), until=day_start(self.after, zone))
 
 
-def period_of(state: CalendarState, timezone: str | None) -> Period:
-    """The days *state* shows for a reader in *timezone*: from ``date`` (or their today) on."""
+def period_of(state: CalendarState, timezone: str | None, first_weekday: int = 0) -> Period:
+    """The days *state* shows for a reader in *timezone* whose weeks start on *first_weekday* (Monday 0).
+
+    Agenda: from ``date`` (or their today) on, ``days`` long. Month: the
+    weeks that hold ``date``'s month. Week: the week that holds ``date``.
+    """
     today = calendar_window(None, timezone).today
-    return Period(first=state.start or today, days=state.days, today=today)
+    anchor = state.start or today
+    if state.view == VIEW_MONTH:
+        rows = month_matrix(anchor.year, anchor.month, first_weekday)
+        return Period(first=rows[0][0], days=7 * len(rows), today=today, anchor=anchor)
+    if state.view == VIEW_WEEK:
+        return Period(first=week_start(anchor, first_weekday), days=7, today=today, anchor=anchor)
+    return Period(first=anchor, days=state.days, today=today, anchor=anchor)
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,9 +219,48 @@ class PagerLinks:
     more: str
     #: The first day "Load more" adds (its heading takes the focus after the swap).
     more_from: date | None
+    #: The week's one-day pager (phones): the day before and after the selected day.
+    previous_day: str = ""
+    next_day: str = ""
+
+
+def _month_shift(day: date, months: int) -> date:
+    """The first day of the month *months* away from *day*'s."""
+    index = day.year * 12 + day.month - 1 + months
+    return date(index // 12, index % 12 + 1, 1)
 
 
 def pager_links(state: CalendarState, period: Period, path: str) -> PagerLinks:
+    """The toolbar's links for *state*'s view (see :func:`_agenda_links` and the grid views below).
+
+    Month: previous and next go to the first day of the month before and
+    after. Week: by seven days, keeping the weekday; the one-day pager by one
+    day. Today drops the date. Only the agenda has "Load more".
+    """
+    selected = period.selected
+    if state.view == VIEW_MONTH:
+        return PagerLinks(
+            previous=state.url(path, start=_month_shift(selected, -1)),
+            next=state.url(path, start=_month_shift(selected, 1)),
+            today=state.url(path, start=None),
+            more="",
+            more_from=None,
+        )
+    if state.view == VIEW_WEEK:
+        week, day = timedelta(days=7), timedelta(days=1)
+        return PagerLinks(
+            previous=state.url(path, start=selected - week),
+            next=state.url(path, start=selected + week),
+            today=state.url(path, start=None),
+            more="",
+            more_from=None,
+            previous_day=state.url(path, start=selected - day),
+            next_day=state.url(path, start=selected + day),
+        )
+    return _agenda_links(state, period, path)
+
+
+def _agenda_links(state: CalendarState, period: Period, path: str) -> PagerLinks:
     """Previous and next move by the days shown; Today drops the date; "Load more" adds two weeks."""
     step = timedelta(days=period.days)
     wider = min(period.days + STEP_DAYS, MAX_DAYS)

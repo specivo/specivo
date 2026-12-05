@@ -1,0 +1,29 @@
+{#- The selected day's items as a list, under the month grid and as the week on phones.
+
+    selected_day is the GridDay of period.selected (none when it is outside the grid, which the
+    period rules out). The heading takes the focus after the day changes (modules/calendar-nav.js).
+-#}
+{% from "pages/calendar/_grid.html" import day_items with context %}
+{% if selected_day %}
+{% set n_items = selected_day.count %}
+<section class="sp-cal-dayl sp-cal-dayl-{{ state.view }}" id="sp-cal-dayl" aria-labelledby="sp-cal-dayl-h" data-testid="cal-daylist" data-date="{{ selected_day.day.isoformat() }}">
+  {% if links.previous_day %}
+  <nav class="sp-cal-daypager" aria-label="{{ _('Day') }}" hx-boost="true" data-testid="cal-daypager">
+    <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.previous_day | prefixed }}" data-sp-cal-select="list" data-testid="cal-prev-day">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+      <span>{% trans %}Previous day{% endtrans %}</span>
+    </a>
+    <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.next_day | prefixed }}" data-sp-cal-select="list" data-testid="cal-next-day">
+      <span>{% trans %}Next day{% endtrans %}</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
+    </a>
+  </nav>
+  {% endif %}
+  <h3 class="sp-cal-dayl-h" id="sp-cal-dayl-h" tabindex="-1" data-sp-cal-day-heading="{{ selected_day.day.isoformat() }}">
+    <time datetime="{{ selected_day.day.isoformat() }}">{{ selected_day.day | localdate('yEEEEMMMMd') }}</time>
+    {%- if selected_day.day == period.today %} <span class="sp-cal-rel">{% trans %}Today{% endtrans %}</span>{% endif %}
+    <span class="sp-cal-count">{% if n_items %}{% trans count=n_items %}{{ count }} item{% pluralize %}{{ count }} items{% endtrans %}{% else %}{% trans %}Nothing scheduled{% endtrans %}{% endif %}</span>
+  </h3>
+  {% if n_items %}{{ day_items(selected_day, project is none) }}{% endif %}
+</section>
+{% endif %}

@@ -1,0 +1,68 @@
+{#- The month grid: seven weekday columns, one row per week (month_rows, specivo.web.calendar_grid).
+
+    Each day is a gridcell named by its date and item count. A cell shows up to three lanes, then
+    "+N more"; bars of sprints and issue spans run across the days of a week row. Days of the
+    months around are dimmed, today is marked, the selected day (?date=) is listed under the grid.
+
+    Keyboard and the day popover: components/calendar-grid.js (calendarGrid). The grid is one tab
+    stop (the selected day); arrow keys, Home, End, Page Up and Page Down move between days; Enter
+    opens the day's list in a popover (desktop) or selects the day (phones and tablets). Without
+    JavaScript every link is a plain link and a day's number selects that day.
+
+    At 768px and below the cells show the day and a count dot only; the selected day's list under
+    the grid carries the items (never a grid that scrolls sideways).
+-#}
+{% from "pages/calendar/_grid.html" import day_label, grid_slot, day_items with context %}
+{% set show_project = project is none %}
+
+<div class="sp-cal-month" x-data="calendarGrid" @keydown="onKey($event)" @click.capture="onClick($event)" @focusout="onFocusOut($event)" data-testid="cal-month" hx-boost="true">
+  <div class="sp-cal-grid" role="grid" aria-labelledby="sp-cal-range" aria-describedby="sp-cal-grid-help" data-testid="cal-grid">
+    <div class="sp-cal-grid-head" role="row">
+      {% for name in weekdays %}
+      <div class="sp-cal-wd" role="columnheader"><span class="sp-cal-wd-short" aria-hidden="true">{{ name.short }}</span><span class="sp-cal-wd-narrow" aria-hidden="true">{{ name.narrow }}</span><span class="sp-visually-hidden">{{ name.wide }}</span></div>
+      {% endfor %}
+    </div>
+    {% for row in month_rows %}
+    <div class="sp-cal-week-row" role="row">
+      {% for cell in row.days %}
+      {% set iso = cell.day.isoformat() %}
+      {% set is_selected = cell.day == period.selected %}
+      {% set label = day_label(cell.day, cell.count, period.today) %}
+      <div role="gridcell" class="sp-cal-cell{% if not cell.in_month %} sp-cal-cell-out{% endif %}{% if cell.day == period.today %} sp-cal-cell-today{% endif %}{% if is_selected %} sp-cal-cell-selected{% endif %}"
+           tabindex="{{ 0 if is_selected else -1 }}" aria-label="{{ label }}"{% if is_selected %} aria-selected="true"{% endif %}
+           data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}" data-sp-cal-day="{{ iso }}">
+        <div class="sp-cal-cell-head">
+          <a class="sp-cal-cell-num" href="{{ state.url(page_path, start=cell.day) | prefixed }}" data-sp-cal-select="{{ iso }}" aria-label="{{ label }}">{{ cell.day | localdate('d') }}</a>
+          {%- if cell.count %}<span class="sp-cal-dot" aria-hidden="true" data-testid="cal-dot">{{ cell.count }}</span>{% endif %}
+        </div>
+        {% if cell.slots %}
+        <ul class="sp-cal-slots">
+          {% for slot in cell.slots %}{{ grid_slot(slot) }}{% endfor %}
+        </ul>
+        {% endif %}
+        {% if cell.more %}
+        <a class="sp-cal-more-link" href="{{ state.url(page_path, start=cell.day) | prefixed }}" data-sp-cal-more="{{ iso }}" data-sp-cal-select="{{ iso }}" aria-haspopup="dialog" data-testid="cal-more-link">{% trans count=cell.more %}+{{ count }} more{% pluralize %}+{{ count }} more{% endtrans %}<span class="sp-visually-hidden">: {{ cell.day | localdate('yEEEEMMMMd') }}</span></a>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="sp-visually-hidden" id="sp-cal-grid-help">{% trans %}Use the arrow keys to move between days and Enter to list a day's items.{% endtrans %}</p>
+
+  {#- The popover lists one day; its content comes from the day's template below. -#}
+  <div class="sp-cal-pop" role="dialog" aria-modal="false" aria-labelledby="sp-cal-pop-h" x-ref="pop" hidden data-testid="cal-popover">
+    <div class="sp-cal-pop-head">
+      <h3 class="sp-cal-pop-title" id="sp-cal-pop-h" tabindex="-1" x-ref="popTitle"></h3>
+      <button type="button" class="sp-cal-pop-close" @click="close()" aria-label="{{ _('Close') }}" data-testid="cal-popover-close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="sp-cal-pop-body" x-ref="popBody"></div>
+  </div>
+  {% for row in month_rows %}{% for cell in row.days %}{% if cell.items %}
+  <template data-sp-cal-daylist="{{ cell.day.isoformat() }}" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}">{{ day_items(cell, show_project) }}</template>
+  {% endif %}{% endfor %}{% endfor %}
+</div>
+
+{% include "pages/calendar/_daylist.html" %}

@@ -557,3 +557,75 @@ class TestResponsiveCalendar:
         assert heading and pager
         if width <= 768:
             assert pager["y"] >= heading["y"] + heading["height"] - 1, "pager should wrap below the heading"
+
+    @staticmethod
+    def _due_day() -> str:
+        from datetime import UTC, datetime, timedelta
+
+        return (datetime.now(UTC).date() + timedelta(days=2)).isoformat()
+
+    @pytest.mark.parametrize("path", ["/calendar/", f"/projects/{RESPONSIVE_PROJECT_KEY}/calendar/"])
+    def test_month_fits(self, responsive_page: Page, viewport_size: dict, path: str):
+        day = self._due_day()
+        responsive_page.goto(f"{path}?view=month&date={day}")
+        grid = responsive_page.get_by_test_id("cal-grid")
+        expect(grid).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), f"{path} month has horizontal overflow"
+        # The grid is as wide as the calendar body: it never scrolls sideways.
+        body = responsive_page.get_by_test_id("calendar").bounding_box()
+        box = grid.bounding_box()
+        assert body and box and abs(box["width"] - body["width"]) <= 1, (box, body)
+        assert grid.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        width = viewport_size["width"]
+        _buttons_within_viewport(responsive_page, ".sp-cal-pager .sp-btn, .sp-cal-view, .sp-cal-cell", width)
+        cell = responsive_page.locator(f'[data-testid="cal-cell"][data-date="{day}"]')
+        if width <= 768:
+            # Dots instead of bars; a tap lists the day under the grid.
+            expect(cell.get_by_test_id("cal-dot")).to_be_visible()
+            expect(cell.get_by_test_id("cal-bar").first).to_be_hidden()
+            # Another day of the same month (a dimmed day would open its own month).
+            other = responsive_page.locator(
+                f'[data-testid="cal-cell"]:not(.sp-cal-cell-out):not([data-date="{day}"])'
+            ).first
+            other.click()
+            daylist = responsive_page.get_by_test_id("cal-daylist")
+            expect(daylist).to_have_attribute("data-date", other.get_attribute("data-date") or "")
+            cell.click()
+            expect(daylist).to_have_attribute("data-date", day)
+            expect(daylist.get_by_test_id("cal-item").filter(has_text=self.LONG_TITLE)).to_be_visible()
+            assert _no_horizontal_overflow(responsive_page), f"{path} day list has horizontal overflow"
+            box = cell.bounding_box()
+            assert box and box["height"] >= 44, f"day cell too small to tap: {box}"
+        else:
+            # My calendar may hold other tests' items that day: the title can be behind "+N more" there.
+            bars = cell.get_by_test_id("cal-bar")
+            expect(bars.first).to_be_visible()
+            if path != "/calendar/":
+                expect(bars.filter(has_text=self.LONG_TITLE)).to_be_visible()
+            expect(cell.get_by_test_id("cal-dot")).to_be_hidden()
+
+    @pytest.mark.parametrize("path", ["/calendar/", f"/projects/{RESPONSIVE_PROJECT_KEY}/calendar/"])
+    def test_week_fits(self, responsive_page: Page, viewport_size: dict, path: str):
+        day = self._due_day()
+        responsive_page.goto(f"{path}?view=week&date={day}")
+        expect(responsive_page.get_by_test_id("cal-week")).to_be_attached()
+        assert _no_horizontal_overflow(responsive_page), f"{path} week has horizontal overflow"
+        width = viewport_size["width"]
+        daylist = responsive_page.get_by_test_id("cal-daylist")
+        columns = responsive_page.locator('[data-testid="cal-cell"]')
+        if width <= 768:
+            # A one-day pager: the day's list with Previous day and Next day, no seven columns.
+            expect(columns.first).to_be_hidden()
+            expect(daylist).to_be_visible()
+            expect(daylist.get_by_test_id("cal-item").filter(has_text=self.LONG_TITLE)).to_be_visible()
+            _buttons_within_viewport(responsive_page, ".sp-cal-daypager .sp-btn", width)
+            responsive_page.get_by_test_id("cal-next-day").click()
+            expect(responsive_page.get_by_test_id("cal-daylist")).not_to_have_attribute("data-date", day)
+            expect(responsive_page.locator("#sp-cal-dayl-h")).to_be_focused()
+            assert _no_horizontal_overflow(responsive_page), f"{path} next day has horizontal overflow"
+        else:
+            expect(columns).to_have_count(7)
+            expect(columns.first).to_be_visible()
+            expect(daylist).to_be_hidden()
+            cell = responsive_page.locator(f'[data-testid="cal-cell"][data-date="{day}"]')
+            expect(cell.get_by_test_id("cal-bar").filter(has_text=self.LONG_TITLE)).to_be_visible()

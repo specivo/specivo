@@ -54,6 +54,17 @@
         </select>
       </div>
 
+      <div class="form-group" style="margin-bottom: var(--sp-space-lg);">
+        <label class="form-label" for="pref-week-start">{% trans %}Week starts on{% endtrans %}</label>
+        <select id="pref-week-start" name="calendar_week_start" class="form-input" style="max-width: 300px;" aria-describedby="pref-week-start-hint" data-testid="pref-week-start">
+          <option value="auto" {{ 'selected' if not week_start else '' }}>{% trans %}As in my language{% endtrans %}</option>
+          <option value="monday" {{ 'selected' if week_start == 'monday' else '' }}>{% trans %}Monday{% endtrans %}</option>
+          <option value="sunday" {{ 'selected' if week_start == 'sunday' else '' }}>{% trans %}Sunday{% endtrans %}</option>
+          <option value="saturday" {{ 'selected' if week_start == 'saturday' else '' }}>{% trans %}Saturday{% endtrans %}</option>
+        </select>
+        <p class="form-hint" id="pref-week-start-hint">{% trans %}The first column of the calendar's month and week.{% endtrans %}</p>
+      </div>
+
       <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Save{% endtrans %}</button>
     </form>
   </div>

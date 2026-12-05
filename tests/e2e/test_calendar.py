@@ -1,9 +1,11 @@
-"""E2E: the calendar pages, agenda view.
+"""E2E: the calendar pages: the agenda, the month grid and the week.
 
 A project with dated issues assigned to the admin (relative to the server's
 today, in UTC, the admin's zone): navigate the periods with htmx, filter by
 kind and by assignee, open an item and come back with Back to the same view,
-and the same links with JavaScript off.
+and the same links with JavaScript off. The grids: switch views keeping the
+date, open "+N more", move through the month with the keyboard, open an
+item from a bar. The admin writes English: weeks start on Sunday.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
-from tests.e2e.pages.calendar_page import CalendarPage, join_as_developer
+from tests.e2e.pages.calendar_page import CalendarGrid, CalendarPage, join_as_developer
 
 pytestmark = [pytest.mark.e2e]
 
@@ -184,3 +186,130 @@ def test_my_calendar_from_the_sidebar(admin_page: Page, world: dict) -> None:
     row = admin_page.locator(f'[data-testid="cal-item"][data-ref="{key}"]')
     expect(row).to_contain_text("Draft the release notes")
     expect(row.locator(".sp-cal-project")).to_have_text(f"Project: {world['key']}")
+
+
+# ---------------------------------------------------------------------------
+# Month and week
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def busy(api_client: httpx.Client, world: dict) -> dict:
+    """Five issues due on one day of the admin's, nine days from today (so "+2 more" shows)."""
+    day = world["today"] + timedelta(days=9)
+    admin = api_client.get("/api/v1/users/autocomplete/", params={"q": "e2e_admin"}).json()[0]
+    titles = [f"Busy errand {n}" for n in range(5)]
+    for title in titles:
+        create_issue(api_client, world["key"], title, due_date=day.isoformat(), assigned_to_id=admin["id"])
+    return {**world, "busy_day": day, "busy_titles": titles}
+
+
+def test_switch_views_keeps_the_date_and_the_filters(admin_page: Page, world: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    cal, grid = CalendarPage(admin_page), CalendarGrid(admin_page)
+    key, day = world["key"], (world["today"] + timedelta(days=2)).isoformat()
+    cal.open_project(key, f"?date={day}&kinds=issue_due")
+    grid.view_link("month").click()
+    cal.wait_swapped()
+    expect(admin_page).to_have_url(ends(f"/projects/{key}/calendar/?view=month&date={day}&kinds=issue_due"))
+    expect(grid.bar(day, "Draft the release notes")).to_be_visible()
+    expect(grid.cell(day)).to_have_attribute("tabindex", "0")
+    grid.view_link("week").click()
+    cal.wait_swapped()
+    expect(admin_page).to_have_url(ends(f"/projects/{key}/calendar/?view=week&date={day}&kinds=issue_due"))
+    expect(grid.week).to_be_visible()
+    expect(grid.bar(day, "Draft the release notes")).to_be_visible()
+    grid.view_link("agenda").click()
+    cal.wait_swapped()
+    expect(admin_page).to_have_url(ends(f"/projects/{key}/calendar/?date={day}&kinds=issue_due"))
+    cal.range_starts(day)
+    admin_page.go_back()
+    expect(grid.week).to_be_visible()
+    tracker.assert_no_errors()
+
+
+def test_more_opens_the_days_list_in_a_popover(admin_page: Page, busy: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    cal, grid = CalendarPage(admin_page), CalendarGrid(admin_page)
+    day = busy["busy_day"].isoformat()
+    cal.open_project(busy["key"], f"?view=month&date={day}")
+    expect(grid.cell(day).get_by_test_id("cal-bar")).to_have_count(3)
+    expect(grid.more(day)).to_have_text(re.compile(r"^\+2 more"))
+    grid.more(day).click()
+    expect(grid.popover).to_be_visible()
+    for title in busy["busy_titles"]:
+        expect(grid.popover.get_by_test_id("cal-item").filter(has_text=title)).to_be_visible()
+    expect(admin_page.locator("#sp-cal-pop-h")).to_be_focused()
+    # The URL did not change: the popover is not a navigation.
+    expect(admin_page).to_have_url(ends(f"/projects/{busy['key']}/calendar/?view=month&date={day}"))
+    admin_page.keyboard.press("Escape")
+    expect(grid.popover).to_be_hidden()
+    expect(grid.cell(day)).to_be_focused()
+    grid.more(day).click()
+    grid.popover.get_by_test_id("cal-popover-close").click()
+    expect(grid.popover).to_be_hidden()
+    tracker.assert_no_errors()
+
+
+def test_keyboard_moves_through_the_month_and_enter_lists_the_day(admin_page: Page, busy: dict) -> None:
+    cal, grid = CalendarPage(admin_page), CalendarGrid(admin_page)
+    busy_day = busy["busy_day"]
+    iso = busy_day.isoformat()
+    cal.open_project(busy["key"], f"?view=month&date={iso}")
+    cell = grid.cell(iso)
+    # One tab stop: the selected day; the links inside the cells are out of the tab order.
+    expect(cell).to_have_attribute("tabindex", "0")
+    expect(cell.locator("a").first).to_have_attribute("tabindex", "-1")
+    column = cell.evaluate("el => Array.from(el.parentElement.children).indexOf(el)")
+    has_next_row = cell.evaluate("el => !!el.parentElement.nextElementSibling")
+    cell.focus()
+    admin_page.keyboard.press("Home")
+    expect(grid.cell((busy_day - timedelta(days=column)).isoformat())).to_be_focused()
+    for _ in range(column):
+        admin_page.keyboard.press("ArrowRight")
+    expect(cell).to_be_focused()
+    there, back = ("ArrowDown", "ArrowUp") if has_next_row else ("ArrowUp", "ArrowDown")
+    admin_page.keyboard.press(there)
+    week = timedelta(days=7 if has_next_row else -7)
+    expect(grid.cell((busy_day + week).isoformat())).to_be_focused()
+    expect(grid.cell((busy_day + week).isoformat())).to_have_attribute("tabindex", "0")
+    admin_page.keyboard.press(back)
+    expect(cell).to_be_focused()
+    expect(cell).to_have_attribute("aria-label", re.compile(r", 5 items$"))
+    admin_page.keyboard.press("Enter")
+    expect(grid.popover).to_be_visible()
+    expect(grid.popover.get_by_test_id("cal-item")).to_have_count(5)
+    # Tab goes into the list; Enter on an item opens it.
+    admin_page.keyboard.press("Tab")
+    admin_page.keyboard.press("Tab")
+    focused = admin_page.evaluate("document.activeElement.className")
+    assert "sp-cal-item-link" in focused, focused
+    admin_page.keyboard.press("Enter")
+    expect(admin_page.locator("h1")).to_contain_text("Busy errand")
+
+
+def test_open_an_item_from_a_bar(admin_page: Page, world: dict) -> None:
+    cal, grid = CalendarPage(admin_page), CalendarGrid(admin_page)
+    day = (world["today"] + timedelta(days=2)).isoformat()
+    cal.open_project(world["key"], f"?view=month&date={day}")
+    grid.bar(day, "Draft the release notes").locator("a").first.click()
+    expect(admin_page.locator("h1")).to_contain_text("Draft the release notes")
+    admin_page.go_back()
+    expect(grid.grid).to_be_visible()
+
+
+def test_month_without_javascript_selects_a_day(browser: Browser, e2e_server: str, _admin_auth, world: dict) -> None:
+    _, cookies = _admin_auth
+    context = browser.new_context(base_url=e2e_server, java_script_enabled=False)
+    context.add_cookies(cookies)
+    page = context.new_page()
+    try:
+        cal, grid = CalendarPage(page), CalendarGrid(page)
+        day = world["today"] + timedelta(days=2)
+        cal.open_project(world["key"], f"?view=month&date={world['today'].isoformat()}")
+        grid.cell(day.isoformat()).locator(".sp-cal-cell-num").click()
+        expect(page).to_have_url(ends(f"/projects/{world['key']}/calendar/?view=month&date={day.isoformat()}"))
+        expect(grid.daylist).to_have_attribute("data-date", day.isoformat())
+        expect(grid.daylist.get_by_test_id("cal-item").filter(has_text="Draft the release notes")).to_be_visible()
+    finally:
+        context.close()

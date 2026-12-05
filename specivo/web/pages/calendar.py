@@ -28,17 +28,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import prefixed
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import get_locale, recipient_timezone
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.calendar_access import assignee_filter, has_issue_module
-from specivo.services.calendar_model import SCOPE_ME
-from specivo.services.calendar_service import CalendarService
+from specivo.services.calendar_model import SCOPE_ME, CalendarResult
+from specivo.services.calendar_service import CalendarService, default_kinds
+from specivo.services.week_start import first_weekday
+from specivo.web.calendar_grid import build_month, build_week, wanted_kinds, weekday_names
 from specivo.web.calendar_view import (
     FILTER_KINDS,
+    GRID_VIEWS,
     READY_VIEWS,
     STEP_DAYS,
+    VIEW_MONTH,
     VIEWS,
     CalendarState,
+    Period,
     agenda_days,
     pager_links,
     parse_state,
@@ -121,14 +127,42 @@ def _canonical_redirect(request: Request, state: CalendarState, path: str, unkno
     return redirect_to(state.url(path), status_code=303)
 
 
+def _kinds(state: CalendarState) -> tuple[str, ...] | None:
+    """The kinds to read: the filter's (the service's defaults when none); the grids add issue spans."""
+    if state.view not in GRID_VIEWS:
+        return state.kinds or None
+    return wanted_kinds(state.kinds or sorted(default_kinds()))
+
+
+def _view_context(user: User, state: CalendarState, period: Period, result: CalendarResult) -> dict[str, object]:
+    """What the chosen view's template needs, and how many days have items (the screen reader's summary)."""
+    if state.view not in GRID_VIEWS:
+        days = agenda_days(result)
+        return {"days": days, "busy_days": len(days)}
+    zone = recipient_timezone(user.timezone)
+    weekday = first_weekday(user)
+    out: dict[str, object] = {"weekdays": weekday_names(weekday, get_locale())}
+    if state.view == VIEW_MONTH:
+        rows = build_month(result.items, zone, period.selected, weekday)
+        out["month_rows"] = rows
+        cells = [cell for row in rows for cell in row.days]
+    else:
+        week = build_week(result.items, zone, period.selected, weekday)
+        out["week"] = week
+        cells = week.row.days
+    out["selected_day"] = next((cell for cell in cells if cell.day == period.selected), None)
+    out["busy_days"] = sum(1 for cell in cells if cell.items)
+    return out
+
+
 async def _render(request: Request, db: AsyncSession, user: User, where: _Where) -> Response:
     state = _state(request, project=where.project is not None)
     picked = await assignee_filter(db, user, state.assignee)
     state = replace(state, assignee=picked.text)
-    period = period_of(state, user.timezone)
+    period = period_of(state, user.timezone, first_weekday(user))
     try:
         result = await _service.items(
-            db, user, where.scope, period.window(user.timezone), state.kinds or None, assignee=picked.person
+            db, user, where.scope, period.window(user.timezone), _kinds(state), assignee=picked.person
         )
     except NotFoundError:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND) from None
@@ -141,7 +175,7 @@ async def _render(request: Request, db: AsyncSession, user: User, where: _Where)
         "state": state,
         "period": period,
         "result": result,
-        "days": agenda_days(result),
+        **_view_context(user, state, period, result),
         "links": pager_links(state, period, where.path),
         "page_path": where.path,
         "views": [(view, view in READY_VIEWS) for view in VIEWS],

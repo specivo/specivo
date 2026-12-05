@@ -53,3 +53,26 @@ def join_as_developer(api: httpx.Client, project_key: str, user_id: int) -> None
     role_id = next(role["id"] for role in roles if role["name"] == "Developer")
     resp = api.post(f"/api/v1/projects/{project_key}/members/", json={"user_id": user_id, "role_ids": [role_id]})
     assert resp.status_code in (200, 201, 409, 422), resp.text
+
+
+class CalendarGrid:
+    """The month grid and the week of a calendar page (?view=month, ?view=week)."""
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        self.grid = page.get_by_test_id("cal-grid")
+        self.week = page.get_by_test_id("cal-week")
+        self.popover = page.get_by_test_id("cal-popover")
+        self.daylist = page.get_by_test_id("cal-daylist")
+
+    def view_link(self, view: str) -> Locator:
+        return self.page.get_by_test_id("cal-views").locator(f'a[data-view="{view}"]')
+
+    def cell(self, iso: str) -> Locator:
+        return self.page.locator(f'[data-testid="cal-cell"][data-date="{iso}"]')
+
+    def bar(self, iso: str, title: str) -> Locator:
+        return self.cell(iso).get_by_test_id("cal-bar").filter(has_text=title)
+
+    def more(self, iso: str) -> Locator:
+        return self.cell(iso).get_by_test_id("cal-more-link")
