@@ -462,3 +462,42 @@ class TestResponsiveContextPanel:
         expect(block.get_by_test_id("context-row").first).to_be_visible()
         assert _no_horizontal_overflow(responsive_page), "Wiki page with the Context block has horizontal overflow"
         _buttons_within_viewport(responsive_page, ".sp-context-panel .sp-btn", viewport_size["width"])
+
+
+class TestResponsiveCalendarFeeds:
+    """My account, Calendar feeds: the list, the form and the one-time address fit every viewport."""
+
+    LONG_NAME = "A rather long feed name for the shared team calendar on the office wall display"
+
+    @pytest.fixture(autouse=True)
+    def _feeds(self, api_client, responsive_project: str) -> None:
+        for feed in api_client.get("/api/v1/calendar-feeds/").json():
+            api_client.delete(f"/api/v1/calendar-feeds/{feed['id']}/")
+        resp = api_client.post(
+            "/api/v1/calendar-feeds/",
+            json={"name": self.LONG_NAME, "scope": "project", "project": responsive_project, "issue_span": "span"},
+        )
+        assert resp.status_code == 201, resp.text
+
+    def test_list_and_form_fit(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto("/my/calendar-feeds/")
+        expect(responsive_page.get_by_test_id("calfeed-row").first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Calendar feeds page has horizontal overflow"
+        _buttons_within_viewport(responsive_page, ".sp-calfeed-actions .sp-btn-sm", viewport_size["width"])
+        _buttons_within_viewport(responsive_page, ".sp-calfeed-form .form-input", viewport_size["width"])
+        _buttons_within_viewport(responsive_page, ".sp-calfeed-form .sp-btn", viewport_size["width"])
+
+    def test_the_address_fits_and_is_selectable(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto("/my/calendar-feeds/")
+        responsive_page.get_by_label("Name", exact=True).fill("Phone")
+        responsive_page.get_by_test_id("calfeed-create").click()
+        field = responsive_page.get_by_test_id("calfeed-url")
+        expect(field).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "The one-time address panel has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page, ".sp-calfeed-url-row .sp-btn, .sp-calfeed-url", viewport_size["width"]
+        )
+        field.click()
+        selected = field.evaluate("el => el.value.substring(el.selectionStart, el.selectionEnd)")
+        assert selected == field.input_value()
+        assert selected.endswith(".ics")

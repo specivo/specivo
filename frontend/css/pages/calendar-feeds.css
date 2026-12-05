@@ -1,0 +1,120 @@
+/* My account, Calendar feeds (/my/calendar-feeds/): the one-time address panel, the feed list and
+   the "New feed" form. Secondary text uses --sp-text-secondary (--sp-text-muted is below AA). */
+
+.sp-calfeed-page { max-width: 60rem; }
+.sp-calfeed-intro {
+  max-width: 44rem; margin: 0 0 var(--sp-space-xl);
+  font-size: var(--sp-font-size-sm); line-height: 1.6; color: var(--sp-text-secondary);
+}
+.sp-calfeed-page > .flash { margin-bottom: var(--sp-space-lg); }
+
+/* The address, shown once: the panel the page is about. */
+.sp-calfeed-reveal {
+  display: flex; gap: var(--sp-space-lg); align-items: flex-start;
+  margin-bottom: var(--sp-space-xl); padding: var(--sp-space-xl);
+  background: var(--sp-accent-subtle); border: 1px solid var(--sp-border);
+  border-left: 4px solid var(--sp-accent); border-radius: var(--sp-border-radius-lg);
+}
+.sp-calfeed-reveal-icon { flex: none; width: 28px; height: 28px; color: var(--sp-text-link); margin-top: 2px; }
+.sp-calfeed-reveal-body { flex: 1; min-width: 0; }
+.sp-calfeed-reveal-title {
+  margin: 0 0 var(--sp-space-sm); font-family: var(--sp-font-display);
+  font-size: var(--sp-font-size-lg); font-weight: 600; overflow-wrap: anywhere;
+}
+.sp-calfeed-reveal-title:focus { outline: none; }
+.sp-calfeed-reveal-title:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-calfeed-reveal-lead {
+  max-width: 44rem; margin: 0 0 var(--sp-space-lg);
+  font-size: var(--sp-font-size-sm); line-height: 1.6; color: var(--sp-text-secondary);
+}
+.sp-calfeed-url-row { display: flex; gap: var(--sp-space-sm); align-items: stretch; }
+.sp-calfeed-url-row .sp-calfeed-url {
+  flex: 1; min-width: 0; font-family: var(--sp-font-mono); font-size: var(--sp-font-size-sm);
+  background: var(--sp-bg-surface);
+}
+.sp-calfeed-copy { flex: none; align-self: auto; }
+.sp-calfeed-copy svg { width: 16px; height: 16px; }
+.sp-calfeed-copy-status {
+  min-height: 1.4em; margin: var(--sp-space-xs) 0 0;
+  font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-primary);
+}
+.sp-calfeed-warning {
+  max-width: 44rem; margin: var(--sp-space-sm) 0 0;
+  font-size: var(--sp-font-size-sm); line-height: 1.6; color: var(--sp-text-secondary);
+}
+.sp-calfeed-warning strong { color: var(--sp-text-primary); }
+
+/* Cards: the list and the form. */
+.sp-calfeed-card { padding: var(--sp-space-xl); margin-bottom: var(--sp-space-xl); }
+.sp-calfeed-card-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-space-md);
+  margin-bottom: var(--sp-space-md);
+}
+.sp-calfeed-h2 { margin: 0; font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600; }
+.sp-calfeed-count { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); font-variant-numeric: tabular-nums; }
+
+.sp-calfeed-list { list-style: none; margin: 0; padding: 0; }
+.sp-calfeed-row {
+  display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr) auto;
+  gap: var(--sp-space-sm) var(--sp-space-xl); align-items: start;
+  padding: var(--sp-space-lg) 0; border-top: 1px solid var(--sp-border);
+}
+.sp-calfeed-row:first-child { border-top: 0; padding-top: var(--sp-space-sm); }
+.sp-calfeed-row-main { min-width: 0; }
+.sp-calfeed-name {
+  margin: 0; font-size: var(--sp-font-size-base); font-weight: 600; font-family: var(--sp-font-body);
+  overflow-wrap: anywhere;
+}
+.sp-calfeed-scope { margin: 2px 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+/* The link token is below AA at this size: the project key reads as primary text, underlined. */
+.sp-calfeed-scope a { color: var(--sp-text-primary); text-decoration: underline; }
+.sp-calfeed-meta {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: var(--sp-space-sm) var(--sp-space-lg); margin: 0; min-width: 0;
+}
+.sp-calfeed-meta dt { font-size: var(--sp-font-size-xs); font-weight: 500; color: var(--sp-text-secondary); }
+.sp-calfeed-meta dd { margin: 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); overflow-wrap: anywhere; }
+.sp-calfeed-meta > div:first-child { grid-column: 1 / -1; }
+.sp-calfeed-prefix { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); }
+.sp-calfeed-actions { display: flex; gap: var(--sp-space-xs); flex-wrap: wrap; justify-content: flex-end; }
+.sp-calfeed-actions form { margin: 0; }
+
+.sp-calfeed-empty { max-width: 44rem; font-size: var(--sp-font-size-sm); line-height: 1.6; color: var(--sp-text-secondary); }
+.sp-calfeed-empty p { margin: 0 0 var(--sp-space-sm); }
+.sp-calfeed-empty p:first-child { color: var(--sp-text-primary); font-weight: 500; }
+.sp-calfeed-limit { margin: 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+
+/* The form. The project field matters only for a project feed. */
+.sp-calfeed-form { max-width: 34rem; }
+.sp-calfeed-form .form-group { margin-bottom: var(--sp-space-xl); }
+.sp-calfeed-hint { color: var(--sp-text-secondary); }
+.sp-calfeed-form:has(input[name="scope"][value="me"]:checked) .sp-calfeed-project { display: none; }
+.sp-calfeed-choice {
+  display: flex; gap: var(--sp-space-sm); align-items: flex-start;
+  padding: var(--sp-space-xs) 0; cursor: pointer; font-size: var(--sp-font-size-sm);
+}
+.sp-calfeed-choice input { flex: none; margin-top: 0.25em; width: 1rem; height: 1rem; accent-color: var(--sp-text-link); }
+.sp-calfeed-choice-title { display: block; color: var(--sp-text-primary); }
+.sp-calfeed-choice-hint { display: block; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-calfeed-checks { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-xl); }
+.sp-calfeed-check { display: inline-flex; gap: var(--sp-space-sm); align-items: center; padding: var(--sp-space-xs) 0; font-size: var(--sp-font-size-sm); cursor: pointer; }
+.sp-calfeed-check input { width: 1rem; height: 1rem; accent-color: var(--sp-text-link); }
+
+.sp-calfeed-subscribe svg { width: 16px; height: 16px; }
+
+/* One column until the content area is wide enough for the three (with the sidebar, ~900px). */
+@media (max-width: 900px) {
+  .sp-calfeed-row { grid-template-columns: minmax(0, 1fr); }
+  .sp-calfeed-actions { justify-content: flex-start; }
+}
+
+@media (max-width: 480px) {
+  .sp-calfeed-reveal { flex-direction: column; gap: var(--sp-space-sm); padding: var(--sp-space-lg); }
+  .sp-calfeed-url-row { flex-direction: column; }
+  .sp-calfeed-copy { width: 100%; }
+  .sp-calfeed-card { padding: var(--sp-space-lg); }
+  /* Thumb-sized row buttons where nothing else is close by. */
+  .sp-calfeed-actions .sp-btn-sm { min-height: 2.75rem; padding: 0 var(--sp-space-lg); font-size: var(--sp-font-size-sm); }
+  .sp-calfeed-choice, .sp-calfeed-check { min-height: 2.75rem; align-items: center; }
+  .sp-calfeed-choice input { margin-top: 0; }
+}

@@ -30,8 +30,7 @@ from specivo.core.security import get_account_user
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.user import User
 from specivo.schemas.calendar_feed import CalendarFeedCreate, CalendarFeedCreated, CalendarFeedOut, CalendarFeedPatch
-from specivo.services.calendar_feed_service import CalendarFeedService, feed_url
-from specivo.services.ics_service import FeedOptions
+from specivo.services.calendar_feed_service import CalendarFeedService, feed_out, feed_url
 
 router = APIRouter(prefix="/calendar-feeds", tags=["calendar"])
 _service = CalendarFeedService()
@@ -41,29 +40,14 @@ _SESSION_ONLY: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _out(feed: CalendarFeed, project_key: str | None) -> CalendarFeedOut:
-    options = FeedOptions.from_stored(feed.options)
-    return CalendarFeedOut(
-        id=feed.id,
-        name=feed.name,
-        scope=feed.scope,
-        project=project_key,
-        kinds=sorted(options.kinds),
-        issue_span=options.issue_span,
-        token_prefix=feed.token_prefix,
-        created_at=feed.created_at,
-        last_accessed_at=feed.last_accessed_at,
-    )
-
-
 def _created(feed: CalendarFeed, project_key: str | None, token: str) -> CalendarFeedCreated:
-    return CalendarFeedCreated(**_out(feed, project_key).model_dump(), url=feed_url(token))
+    return CalendarFeedCreated(**feed_out(feed, project_key).model_dump(), url=feed_url(token))
 
 
 @router.get("/", response_model=list[CalendarFeedOut])
 async def list_feeds(db: DbSession, current_user: Annotated[User, Depends(get_account_user)]) -> list[CalendarFeedOut]:
     """Your active feeds, newest first (no token, no URL)."""
-    return [_out(feed, key) for feed, key in await _service.list(db, current_user)]
+    return [feed_out(feed, key) for feed, key in await _service.list(db, current_user)]
 
 
 @router.post("/", response_model=CalendarFeedCreated, status_code=status.HTTP_201_CREATED, responses=_SESSION_ONLY)
@@ -89,7 +73,7 @@ async def update_feed(
 ) -> CalendarFeedOut:
     """Rename your feed or change what it includes."""
     feed, key = await _service.update(db, current_user, feed_id, body)
-    return _out(feed, key)
+    return feed_out(feed, key)
 
 
 @router.delete("/{feed_id}/", status_code=status.HTTP_204_NO_CONTENT)

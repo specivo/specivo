@@ -9,27 +9,7 @@
  * One listener on the document, so panels swapped in by htmx need no wiring.
  */
 
-const STATUS_MS = 4000;
-let timer = null;
-
-function say(status, text) {
-    if (!status) return;
-    // Cleared first, so a second press with the same message is announced again.
-    status.textContent = '';
-    if (text) requestAnimationFrame(() => { status.textContent = text; });
-    clearTimeout(timer);
-    timer = setTimeout(() => { status.textContent = ''; }, STATUS_MS);
-}
-
-async function writeClipboard(text) {
-    if (!navigator.clipboard || !window.isSecureContext) return false;
-    try {
-        await navigator.clipboard.writeText(text);
-        return true;
-    } catch (_e) {
-        return false;
-    }
-}
+import { announce, writeClipboard } from '../lib/clipboard';
 
 async function copyFrom(button) {
     const panel = button.closest('.sp-context-panel');
@@ -37,13 +17,13 @@ async function copyFrom(button) {
     if (!area) return;
     const status = panel.querySelector('[data-sp-context-copy-status]');
     if (await writeClipboard(area.value)) {
-        say(status, button.getAttribute('data-msg-copied'));
+        announce(status, button.getAttribute('data-msg-copied'));
         return;
     }
     area.hidden = false;
     area.focus();
     area.select();
-    say(status, button.getAttribute('data-msg-manual'));
+    announce(status, button.getAttribute('data-msg-manual'));
 }
 
 export function initContextCopy() {
