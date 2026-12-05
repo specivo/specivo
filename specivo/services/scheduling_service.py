@@ -443,7 +443,7 @@ class SchedulingService:
         await self._check_requested(session, access, changes)
         loaded = await self._load_locked(session, [c.issue_id for c in changes])
         plan = await self._plan(access, loaded, changes, mode)
-        if plan.plan_token != plan_token:
+        if not hmac.compare_digest(plan.plan_token, plan_token):
             raise PlanChangedError()
         await self._write(session, access, plan, loaded, [c.issue_id for c in changes])
         return plan
@@ -586,7 +586,8 @@ class SchedulingService:
             delta_days=move.delta_days,
             because=move.because.kind,
             because_ref=because_ref,
-            delay=move.because.delay,
+            # The delay of a relation to a hidden issue would tell its dates: shown only with the issue.
+            delay=move.because.delay if because_ref is not None else None,
         )
 
     async def _shown(self, access: _Access, loaded: _Loaded, move: Move) -> PlannedMove | None:
@@ -674,6 +675,7 @@ class SchedulingService:
         details: dict = {
             "mode": str(plan.mode),
             "moved": len(plan.moves),
+            "moved_ids": sorted(m.issue_id for m in plan.moves),
             "requested": sorted(requested),
         }
         if principal is not None and principal.acts_for_someone_else:
@@ -693,11 +695,12 @@ class SchedulingService:
 
 
 def _check_order(issue: Issue, change: Change, index: int) -> None:
-    """Refuse a requested change that leaves *issue* starting after it is due (422, the start date named)."""
+    """Refuse a requested change that leaves *issue* starting after it is due (422, naming the date sent)."""
     start = change.start if change.start is not None else issue.start_date
     due = change.due if change.due is not None else issue.due_date
     if start is not None and due is not None and start > due:
-        raise ValidationError(_("The start date would be after the due date."), field=f"changes.{index}.start_date")
+        name = "start_date" if change.start is not None else "due_date"
+        raise ValidationError(_("The start date would be after the due date."), field=f"changes.{index}.{name}")
 
 
 def _reason_detail(journal: Journal | None, move: PlannedMove) -> JournalDetail | None:

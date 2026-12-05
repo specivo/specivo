@@ -13,8 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
-#: Most issues one request may change directly (bulk edits); the cascade itself is capped by the service.
-MAX_CHANGES = 500
+#: Most issues one request may change directly (as a bulk edit); the cascade itself is capped by the service.
+MAX_CHANGES = 100
 
 ScheduleMode = Literal["push", "shift"]
 

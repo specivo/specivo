@@ -6,7 +6,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import Select, and_, case, delete, false, func, literal, or_, select, tuple_, union_all, update
@@ -111,6 +111,7 @@ class CreateChecks:
     text_length: bool = True
     metadata: bool = True
     assignee: bool = True
+    date_order: bool = True
 
 
 ALL_CHECKS = CreateChecks()
@@ -129,6 +130,20 @@ def _apply_dates(issue: Issue, data: IssueUpdate) -> None:
     for name in ISSUE_DATE_FIELDS:
         if name in data.model_fields_set:
             setattr(issue, name, getattr(data, name))
+
+
+def check_date_order(start: date | None, due: date | None) -> None:
+    """Refuse a start date after the due date (422, the due date named)."""
+    if start is not None and due is not None and start > due:
+        raise ValidationError(_("The start date would be after the due date."), field="due_date")
+
+
+def _check_create_input(data: IssueCreate, checks: CreateChecks) -> None:
+    """The checks of a new issue's own values that *checks* keeps on: description length, date order."""
+    if checks.text_length:
+        check_markdown_length(data.description, "description")
+    if checks.date_order:
+        check_date_order(data.start_date, data.due_date)
 
 
 def _dates_or_progress_sent(data: IssueUpdate) -> bool:
@@ -802,8 +817,7 @@ class IssueService:
         that keep history or a template saved earlier; every other caller
         keeps the default, all on.
         """
-        if checks.text_length:
-            check_markdown_length(data.description, "description")
+        _check_create_input(data, checks)
         await agent_write_guard.issue_create(session, author, project.id, data.parent_id)
 
         # Resolve optional fields to defaults before writing anything
@@ -1307,6 +1321,8 @@ class IssueService:
         _set_present_fields(issue, data, _UPDATE_LEADING_FIELDS)
         await self._apply_category_and_version(session, issue, data)
         _apply_dates(issue, data)
+        if set(ISSUE_DATE_FIELDS) & data.model_fields_set:
+            check_date_order(issue.start_date, issue.due_date)
         _set_present_fields(issue, data, _UPDATE_TRAILING_FIELDS)
         _apply_estimates(issue, data)
         await self._apply_sprint(session, issue, data)

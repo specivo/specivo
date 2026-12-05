@@ -9,6 +9,7 @@ the caller may see (others are counted), and subjects are one-lined.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,12 +33,17 @@ from specivo.services.security_audit_service import AuditEvent
 #: What the plan lines say for a date an issue does not have.
 _NO_DATE = "none"
 
+#: The one date shape the tools take (``date.fromisoformat`` alone also takes ``20261208`` and week dates).
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
 
 def parse_issue_date(value: str | None, field: str) -> date | None:
     """An ISO date (``2026-12-08``) given to a tool as text; None for None or ``""``. A plain date: no time zone."""
     if value is None or not value.strip():
         return None
     try:
+        if not _ISO_DATE.fullmatch(value.strip()):
+            raise ValueError(value)
         return date.fromisoformat(value.strip())
     except ValueError:
         raise ValidationError(
@@ -89,11 +95,7 @@ async def _reschedule(
     dry_run: bool,
     plan_token: str | None,
 ) -> str:
-    if not dry_run and not (plan_token or "").strip():
-        raise ValidationError(
-            "plan_token is required to apply: call with dry_run=true first and pass the token it prints.",
-            field="plan_token",
-        )
+    _check_reschedule_args(start_date, due_date, dry_run, plan_token)
     issue = await _issue_svc.get_by_display_key(session, issue_ref, user=user)
     requested = [
         RequestedChange(
@@ -119,6 +121,21 @@ async def _reschedule(
     if dry_run:
         return "\n".join(_preview_lines(plan, issue.display_key, subjects))
     return "\n".join(_applied_lines(plan, subjects))
+
+
+def _check_reschedule_args(start_date: str | None, due_date: str | None, dry_run: bool, plan_token: str | None) -> None:
+    """Refuse an apply without its token, and ``""`` for a date (that keeps nothing here: it clears elsewhere)."""
+    if not dry_run and not (plan_token or "").strip():
+        raise ValidationError(
+            "plan_token is required to apply: call with dry_run=true first and pass the token it prints.",
+            field="plan_token",
+        )
+    for name, value in (("start_date", start_date), ("due_date", due_date)):
+        if value is not None and not value.strip():
+            raise ValidationError(
+                f"{name} '' is not a date: omit it to keep the date, or clear it with specivo_update_issue.",
+                field=name,
+            )
 
 
 def _apply_error(exc: AppError) -> AppError:

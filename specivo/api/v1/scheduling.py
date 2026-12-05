@@ -12,6 +12,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from specivo.core.database import DbSession
+from specivo.core.rate_limit import rate_limit
 from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.scheduling import ScheduleApplyIn, SchedulePlanOut, SchedulePreviewIn
@@ -23,7 +24,8 @@ router = APIRouter(prefix="/scheduling", tags=["scheduling"])
 _ERRORS = (
     "Errors: 404 `not_found` for an issue you may not see; 403 `permission_denied` without `edit_issues` on a "
     "requested issue (`on_behalf_of_not_permitted` when the person an agent works for lacks it); 422 "
-    "`validation_error` (bad dates, start after due), `scheduling_cycle`, `cascade_too_large`."
+    "`validation_error` (bad dates, start after due, dates past the calendar), `scheduling_cycle`, "
+    "`cascade_too_large`; 429 when called too often."
 )
 
 
@@ -38,6 +40,7 @@ async def preview_schedule(
     data: SchedulePreviewIn,
     db: DbSession,
     current_user: User = Depends(get_current_user),
+    _rl: None = Depends(rate_limit("schedule_preview", max_requests=60, window_seconds=60)),
 ) -> SchedulePlanOut:
     """Plan the changes: the moves of every follower, what blocks them, the conflicts left, and a ``plan_token``."""
     plan = await scheduling_requests.preview(db, current_user, _requested(data), data.mode)
@@ -56,6 +59,7 @@ async def apply_schedule(
     data: ScheduleApplyIn,
     db: DbSession,
     current_user: User = Depends(get_current_user),
+    _rl: None = Depends(rate_limit("schedule_apply", max_requests=30, window_seconds=60)),
 ) -> SchedulePlanOut:
     """Write the plan of the changes when it still has ``plan_token``; returns what was written."""
     plan = await scheduling_requests.apply(db, current_user, _requested(data), data.mode, data.plan_token)

@@ -22,6 +22,10 @@ VALID_RELATION_TYPES = frozenset(
 )
 
 
+#: The largest delay, in days either way, a relation may hold (dates stay within the calendar).
+MAX_DELAY_DAYS = 3650
+
+
 class RelationCreate(BaseModel):
     """Payload for creating a new issue relation.
 
@@ -33,7 +37,7 @@ class RelationCreate(BaseModel):
 
     issue_to_key: str
     relation_type: str
-    delay: int | None = None
+    delay: int | None = Field(default=None, ge=-MAX_DELAY_DAYS, le=MAX_DELAY_DAYS)
 
     @field_validator("relation_type")
     @classmethod
@@ -58,10 +62,6 @@ class RelationOut(BaseModel):
     delay: int | None
 
     model_config = {"from_attributes": True}
-
-
-#: The largest delay, in days either way, a relation may hold (dates stay within the calendar).
-MAX_DELAY_DAYS = 3650
 
 
 class RelationDelayUpdate(BaseModel):

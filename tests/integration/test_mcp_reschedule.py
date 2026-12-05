@@ -178,8 +178,22 @@ class TestReschedule:
         with pytest.raises(ToolError, match="due_date must be an ISO date"):
             await specivo_reschedule(issue_ref=a.display_key, due_date="8 Dec")
 
-    async def test_audit_rows_for_the_dry_run_the_apply_and_the_cascade(self, db_session, cast):
+    @pytest.mark.parametrize("value", ["20261208", "2026-W50-1"])
+    async def test_only_the_yyyy_mm_dd_shape_is_a_date(self, db_session, cast, value):
         a, _b, _c = await chain(db_session, cast)
+        await as_user(db_session, cast.alex)
+        with pytest.raises(ToolError, match="due_date must be an ISO date"):
+            await specivo_reschedule(issue_ref=a.display_key, due_date=value)
+
+    async def test_an_empty_date_is_refused_not_kept(self, db_session, cast):
+        a, _b, _c = await chain(db_session, cast)
+        await as_user(db_session, cast.alex)
+        with pytest.raises(ToolError, match="clear it with specivo_update_issue"):
+            await specivo_reschedule(issue_ref=a.display_key, start_date="")
+
+    async def test_audit_rows_for_the_dry_run_the_apply_and_the_cascade(self, db_session, cast):
+        a, b, c = await chain(db_session, cast)
+        ids = sorted([a.id, b.id, c.id])
         await as_user(db_session, cast.alex)
         preview = await specivo_reschedule(issue_ref=a.display_key, due_date="2026-12-08")
         await specivo_reschedule(
@@ -202,6 +216,7 @@ class TestReschedule:
         assert sorted(tool_rows) == [("issue_read", True, 3), ("issue_updated", False, 3)]
         (applied,) = [r for r in rows if r.event_type == "schedule_applied"]
         assert (applied.details["moved"], applied.details["mode"], applied.details["requested"]) == (3, "push", [a.id])
+        assert applied.details["moved_ids"] == ids
 
 
 class TestOnBehalfOf:
@@ -301,6 +316,22 @@ class TestIssueToolDates:
         await as_user(db_session, cast.alex)
         text = await specivo_update_issue(issue_ref=a.display_key, done_ratio=10)
         assert "Dates:" not in text and "Schedule conflicts" not in text
+
+    async def test_a_start_after_the_due_date_is_refused_on_create_and_update(self, db_session, cast):
+        a = await dated(db_session, cast, "Survey", dec(1), dec(5))
+        project_key, tracker_id = cast.world.home.key, cast.world.tracker_id
+        await as_user(db_session, cast.alex)
+        with pytest.raises(ToolError, match="start date would be after the due date"):
+            await specivo_update_issue(issue_ref=a.display_key, start_date="2026-12-07")
+        assert await reread(db_session, a) == [(dec(1), dec(5))]
+        with pytest.raises(ToolError, match="start date would be after the due date"):
+            await specivo_create_issue(
+                project_key=project_key,
+                tracker_id=tracker_id,
+                subject="Backwards",
+                start_date="2026-12-09",
+                due_date="2026-12-08",
+            )
 
     async def test_a_malformed_date_on_update_changes_nothing(self, db_session, cast):
         a = await dated(db_session, cast, "Survey", dec(1), dec(5))

@@ -30,10 +30,10 @@ from specivo.mcp.untrusted import UserText
 async def specivo_reschedule(
     issue_ref: Annotated[str, Field(description="Display key of the issue whose dates change, e.g. ACME-12.")],
     start_date: Annotated[
-        str | None, Field(description="New start date, ISO YYYY-MM-DD. Omit (or '') to keep the current one.")
+        str | None, Field(description="New start date, ISO YYYY-MM-DD. Omit to keep the current one.")
     ] = None,
     due_date: Annotated[
-        str | None, Field(description="New due date, ISO YYYY-MM-DD. Omit (or '') to keep the current one.")
+        str | None, Field(description="New due date, ISO YYYY-MM-DD. Omit to keep the current one.")
     ] = None,
     mode: Annotated[
         Literal["push", "shift"],

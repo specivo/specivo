@@ -141,7 +141,7 @@ logger = logging.getLogger(__name__)
 #: For an agent's pattern the person's ``set_issues_private`` is asked before the
 #: run (``recurring_refusal``), and the "on behalf of" guard, which has no switch,
 #: asks it again in ``issue_privacy.resolve``.
-_GENERATED_CHECKS = CreateChecks(privacy_permission=False, metadata=False, assignee=False)
+_GENERATED_CHECKS = CreateChecks(privacy_permission=False, metadata=False, assignee=False, date_order=False)
 
 
 @dataclass

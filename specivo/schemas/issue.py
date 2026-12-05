@@ -214,7 +214,7 @@ class IssueUpdateOut(IssueOut):
 
     ``schedule_conflicts`` lists the ``precedes`` constraints the issue's
     dates break now (as predecessor or successor), between issues the caller
-    may see; empty when none. The update moved only this issue: preview and
+    may see, when the update sent a date; empty otherwise. The update moved only this issue: preview and
     apply moving the others with ``POST /api/v1/scheduling/preview/``.
     """
 

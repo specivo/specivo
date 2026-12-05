@@ -75,7 +75,9 @@ _CF_REFERENCE_PROPERTIES = {EntityType.USER: CF_USER, EntityType.VERSION: CF_VER
 
 _issue_service = IssueService()
 #: An imported issue is history: nothing the service would refuse in a new one is checked.
-_IMPORT_CHECKS = CreateChecks(privacy_permission=False, text_length=False, metadata=False, assignee=False)
+_IMPORT_CHECKS = CreateChecks(
+    privacy_permission=False, text_length=False, metadata=False, assignee=False, date_order=False
+)
 _metadata_schema_service = MetadataSchemaService()
 _tag_service = TagService()
 

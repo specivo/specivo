@@ -16,6 +16,7 @@ from specivo.models.journal import RELATION_DELAY_DETAIL
 from specivo.models.provenance import ORIGIN_UNKNOWN
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
+from specivo.schemas.relation import MAX_DELAY_DAYS
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.nested_set_service import NestedSetService
@@ -60,6 +61,14 @@ _nested_set = NestedSetService()
 
 def _item(issue_id: int) -> acting_principal.Item:
     return ("issue", issue_id)
+
+
+def _check_delay(delay: int | None) -> None:
+    """Refuse a delay past ``MAX_DELAY_DAYS`` either way (422): the dates it implies must stay in the calendar."""
+    if delay is not None and abs(delay) > MAX_DELAY_DAYS:
+        raise ValidationError(
+            message=f"The delay must be between -{MAX_DELAY_DAYS} and {MAX_DELAY_DAYS} days.", field="delay"
+        )
 
 
 def _days(delay: int | None) -> str | None:
@@ -122,6 +131,7 @@ class RelationService:
            Imports (no actor) keep the dates of the source.
         """
         meta = RELATION_TYPES[relation_type]
+        _check_delay(delay)
 
         # Step 1: normalise reverse types
         if meta["reverse"] is not None:
@@ -316,7 +326,7 @@ class RelationService:
 
     async def update_delay(
         self, session: AsyncSession, relation_id: int, delay: int | None, user: User
-    ) -> IssueRelation:
+    ) -> tuple[IssueRelation, Issue, Issue]:
         """Set the ``delay`` (days) of a ``precedes`` relation and note it in both issues' history.
 
         Who may: as for :meth:`delete` (both issues visible, else 404;
@@ -324,15 +334,26 @@ class RelationService:
         agent's person must hold it too). Any other relation type is 422.
         Nothing moves: a constraint the new delay breaks shows as a schedule
         conflict (``SchedulingService.conflicts``) until someone reschedules.
+        A delay of 0 is stored as none (the two mean the same); returns the
+        relation and its two issues.
+
+        Both issues are locked (in id order, as the scheduling apply locks
+        them), so a delay change and an apply over the same issues run one
+        after the other.
         """
+        _check_delay(delay)
+        delay = delay or None
         relation, issue_from, issue_to = await self._load_for_change(
             session, relation_id, user, None, denied="You do not have permission to change this relation", lock=True
         )
         if relation.relation_type != "precedes":
             raise ValidationError(message="Only a 'precedes' relation has a delay.", field="delay")
+        await session.execute(
+            select(Issue.id).where(Issue.id.in_((issue_from.id, issue_to.id))).order_by(Issue.id).with_for_update()
+        )
         old = relation.delay
-        if old == delay:
-            return relation
+        if (old or None) == delay:
+            return relation, issue_from, issue_to
         relation.delay = delay
         await session.flush()
         logger.info("Changed delay of relation id=%d from %s to %s by user=%d", relation_id, old, delay, user.id)
@@ -343,7 +364,7 @@ class RelationService:
             await journals.record_relation_detail(
                 session, issue, user, (RELATION_DELAY_DETAIL, other.display_key, _days(old), _days(delay))
             )
-        return relation
+        return relation, issue_from, issue_to
 
     async def _load_for_change(
         self,

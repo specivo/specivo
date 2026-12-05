@@ -40,6 +40,7 @@ from specivo.schemas.attachment import AttachmentOut
 from specivo.schemas.bulk import BulkDeleteRequest, BulkResult, BulkUpdateRequest
 from specivo.schemas.common import IdName, PaginatedResponse
 from specivo.schemas.issue import (
+    ISSUE_DATE_FIELDS,
     IssueCreate,
     IssueListResponse,
     IssueLiveStateOut,
@@ -637,8 +638,9 @@ async def update_issue(
     # Reload with relationships
     issue = await _service.get_with_relations(db, issue.id)
     out = _issue_out(issue, computed_values(await load_project_settings(db, issue.project_id)))
-    # After the issue is read: the conflict check reloads the issues it compares.
-    conflicts = conflicts_out(await issue_conflicts(db, current_user, issue))
+    # After the issue is read: the conflict check reloads the issues it compares. Only a date change can break one.
+    dates_sent = bool(set(ISSUE_DATE_FIELDS) & data.model_fields_set)
+    conflicts = conflicts_out(await issue_conflicts(db, current_user, issue)) if dates_sent else []
     await db.commit()  # commit before response to avoid reload race condition
     return IssueUpdateOut(
         **out.model_dump(), journal_id=journal.id if journal is not None else None, schedule_conflicts=conflicts

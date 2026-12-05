@@ -32,7 +32,7 @@ from tests.integration.link_graph_helpers import World, build_world, grant
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-_EDITING = ["view_issues", "edit_issues", "manage_issue_relations"]
+_EDITING = ["view_issues", "add_issues", "edit_issues", "manage_issue_relations"]
 _SECRET = "Quiet harbour plan"
 
 
@@ -270,6 +270,8 @@ class TestErrors:
             ({"start_date": "2026-12-09", "due_date": "2026-12-08"}, "changes.0.due_date"),
             # Only a start, after the issue's current due date (5 Dec).
             ({"start_date": "2026-12-07"}, "changes.0.start_date"),
+            # Only a due date, before the issue's current start (1 Dec): the date sent is named.
+            ({"due_date": "2026-11-30"}, "changes.0.due_date"),
         ],
     )
     async def test_bad_dates_are_422_with_the_field(self, client: AsyncClient, db_session, cast, change, field):
@@ -291,6 +293,21 @@ class TestErrors:
         )
         assert resp.status_code == 422
         assert error(resp)["field"] == "mode"
+
+    async def test_dates_pushed_past_the_calendar_are_422_not_500(self, client: AsyncClient, db_session, cast):
+        a = await dated(db_session, cast, "Survey", dec(1), dec(5))
+        last = await dated(db_session, cast, "Close the books", date(9999, 12, 28), date(9999, 12, 30))
+        await link(db_session, a, last)
+        resp = await client.post("/api/v1/scheduling/preview/", json=body(a, mode="shift"), headers=auth(cast.alex))
+        assert resp.status_code == 422, resp.text
+        assert error(resp)["field"] == "changes"
+        assert await reread(db_session, a, last) == [(dec(1), dec(5)), (date(9999, 12, 28), date(9999, 12, 30))]
+
+    async def test_more_than_100_changes_is_422(self, client: AsyncClient, cast):
+        payload = {"changes": [{"issue": f"SAPH-{n}", "due_date": "2026-12-08"} for n in range(1, 102)]}
+        resp = await client.post("/api/v1/scheduling/preview/", json=payload, headers=auth(cast.alex))
+        assert resp.status_code == 422
+        assert error(resp)["field"].startswith("changes")
 
     async def test_the_mixed_cycle_is_scheduling_cycle(self, client: AsyncClient, db_session, cast):
         a = await dated(db_session, cast, "Approve", dec(1), dec(2))
@@ -351,6 +368,20 @@ class TestPermissions:
         assert error(apply)["details"] == {"blocked": [], "hidden_blocked": 1}
         assert secret.display_key not in apply.text and _SECRET not in apply.text
         assert await reread(db_session, a, secret) == [(dec(1), dec(5)), (dec(6), dec(9))]
+
+    async def test_a_move_caused_by_a_hidden_issue_shows_neither_its_key_nor_the_delay(
+        self, client: AsyncClient, db_session, cast
+    ):
+        a = await dated(db_session, cast, "Design", dec(1), dec(5))
+        secret = await dated(db_session, cast, _SECRET, dec(6), dec(9), is_private=True)
+        after = await dated(db_session, cast, "Review", dec(10), dec(11))
+        await link(db_session, a, secret)
+        await link(db_session, secret, after, 3)
+        resp = await client.post("/api/v1/scheduling/preview/", json=body(a, due="2026-12-07"), headers=auth(cast.alex))
+        assert resp.status_code == 200
+        (move,) = [m for m in resp.json()["moves"] if m["issue"] == after.display_key]
+        assert (move["because"], move["because_issue"], move["delay"]) == ("follows", None, None)
+        assert secret.display_key not in resp.text and _SECRET not in resp.text
 
     async def test_a_visible_successor_the_caller_may_not_edit_is_listed(self, client: AsyncClient, db_session, cast):
         """The editor may edit home but only view the other project, where the successor is."""
@@ -431,6 +462,58 @@ class TestIssuePatch:
         assert (resp.json()["due_date"], resp.json()["schedule_conflicts"]) == (None, [])
         assert await reread(db_session, a, b) == [(dec(1), None), (dec(6), dec(10))]
 
+    async def test_a_start_after_the_due_date_is_422_and_changes_nothing(self, client: AsyncClient, db_session, cast):
+        a = await dated(db_session, cast, "Survey", dec(1), dec(5))
+        resp = await client.patch(
+            f"/api/v1/issues/{a.display_key}/",
+            json={"start_date": "2026-12-07", "lock_version": a.lock_version},
+            headers=auth(cast.alex),
+        )
+        assert resp.status_code == 422, resp.text
+        assert error(resp)["field"] == "due_date"
+        assert await reread(db_session, a) == [(dec(1), dec(5))]
+
+    async def test_creating_an_issue_starting_after_its_due_date_is_422(self, client: AsyncClient, db_session, cast):
+        resp = await client.post(
+            f"/api/v1/projects/{cast.world.home.key}/issues/",
+            json={
+                "project_key": cast.world.home.key,
+                "tracker_id": cast.world.tracker_id,
+                "subject": "Backwards",
+                "start_date": "2026-12-09",
+                "due_date": "2026-12-08",
+            },
+            headers=auth(cast.alex),
+        )
+        assert resp.status_code == 422, resp.text
+        assert error(resp)["field"] == "due_date"
+
+    async def test_an_edit_without_dates_reports_no_conflicts(self, client: AsyncClient, db_session, cast):
+        a, b, _c = await chain(db_session, cast)
+        await db_session.execute(Issue.__table__.update().where(Issue.id == a.id).values(due_date=dec(8)))
+        await db_session.commit()
+        await db_session.refresh(a)
+        resp = await client.patch(
+            f"/api/v1/issues/{a.display_key}/",
+            json={"subject": "Lay the deep foundation", "lock_version": a.lock_version},
+            headers=auth(cast.alex),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["schedule_conflicts"] == []
+
+    async def test_a_delay_past_the_calendar_never_fails_the_edit(self, client: AsyncClient, db_session, cast):
+        a = await dated(db_session, cast, "Survey", dec(1), dec(5))
+        b = await dated(db_session, cast, "Report", dec(6), dec(9))
+        await link(db_session, a, b, 3_000_000)
+        resp = await client.patch(
+            f"/api/v1/issues/{b.display_key}/",
+            json={"due_date": "2026-12-10", "lock_version": b.lock_version},
+            headers=auth(cast.alex),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["schedule_conflicts"] == []
+        assert await reread(db_session, b) == [(dec(6), dec(10))]
+
     async def test_an_omitted_date_stays(self, client: AsyncClient, db_session, cast):
         a = await dated(db_session, cast, "Survey", dec(1), dec(5))
         resp = await client.patch(
@@ -506,6 +589,34 @@ class TestRelationDelay:
         cleared = await client.patch(f"/api/v1/relations/{relation_id}/", json={"delay": None}, headers=auth(cast.alex))
         assert (cleared.status_code, cleared.json()["delay"], cleared.json()["schedule_conflicts"]) == (200, None, [])
         assert await delay_details(db_session, a) == [(cast.alex.id, b.display_key, "2", None)]
+
+    async def test_zero_and_no_delay_are_the_same(self, client: AsyncClient, db_session, cast):
+        a = await dated(db_session, cast, "Pour", dec(1), dec(5))
+        b = await dated(db_session, cast, "Cure", dec(9), dec(9))
+        relation_id = await link(db_session, a, b, None)
+        resp = await client.patch(f"/api/v1/relations/{relation_id}/", json={"delay": 0}, headers=auth(cast.alex))
+        assert (resp.status_code, resp.json()["delay"]) == (200, None)
+        assert resp.json()["issue_from_key"] == a.display_key and resp.json()["issue_to_key"] == b.display_key
+        assert await delay_details(db_session, a) == []
+
+    async def test_a_missing_relation_is_404(self, client: AsyncClient, cast):
+        resp = await client.patch("/api/v1/relations/987654321/", json={"delay": 1}, headers=auth(cast.alex))
+        assert resp.status_code == 404
+
+    async def test_creating_a_relation_with_an_out_of_range_delay_is_422(self, client: AsyncClient, db_session, cast):
+        a = await dated(db_session, cast, "Pour", dec(1), dec(5))
+        b = await dated(db_session, cast, "Cure", dec(6), dec(9))
+        resp = await client.post(
+            f"/api/v1/issues/{a.display_key}/relations/",
+            json={"issue_to_key": b.display_key, "relation_type": "precedes", "delay": 2_900_000},
+            headers=auth(cast.alex),
+        )
+        assert resp.status_code == 422
+        assert error(resp)["field"] == "delay"
+        assert (
+            await db_session.scalar(select(func.count(IssueRelation.id)).where(IssueRelation.issue_from_id == a.id))
+            == 0
+        )
 
     async def test_only_precedes_has_a_delay(self, client: AsyncClient, db_session, cast):
         a = await dated(db_session, cast, "Pour", dec(1), dec(5))

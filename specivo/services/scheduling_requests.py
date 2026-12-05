@@ -10,6 +10,7 @@ see, so the subjects added are of visible issues only.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -17,7 +18,10 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.exceptions import ValidationError
+from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
+from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.schemas.scheduling import (
     BlockedIssueOut,
@@ -29,6 +33,12 @@ from specivo.services.scheduling_planner import Change, Mode
 from specivo.services.scheduling_service import Plan, PlannedMove, ScheduleConflict, SchedulingService
 
 _scheduling = SchedulingService()
+logger = logging.getLogger(__name__)
+
+
+def _out_of_calendar() -> ValidationError:
+    """A plan that would move a date past the calendar (year 1 or 9999): refused, never a 500."""
+    return ValidationError(_("The new dates would fall outside the calendar."), field="changes")
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +64,11 @@ async def resolve_changes(session: AsyncSession, user: User, requested: Sequence
 
 async def preview(session: AsyncSession, user: User, requested: Sequence[RequestedChange], mode: str) -> Plan:
     """The plan of *requested* for *user*; writes nothing."""
-    return await _scheduling.plan(session, user, await resolve_changes(session, user, requested), Mode(mode))
+    changes = await resolve_changes(session, user, requested)
+    try:
+        return await _scheduling.plan(session, user, changes, Mode(mode))
+    except OverflowError:
+        raise _out_of_calendar() from None
 
 
 async def apply(
@@ -62,7 +76,10 @@ async def apply(
 ) -> Plan:
     """Apply *requested* when the plan still has *plan_token* (409 ``plan_changed`` otherwise); all or nothing."""
     changes = await resolve_changes(session, user, requested)
-    return await _scheduling.apply(session, user, changes, Mode(mode), plan_token)
+    try:
+        return await _scheduling.apply(session, user, changes, Mode(mode), plan_token)
+    except OverflowError:
+        raise _out_of_calendar() from None
 
 
 async def subjects(session: AsyncSession, issue_ids: Iterable[int]) -> dict[int, str]:
@@ -113,8 +130,25 @@ def conflicts_out(conflicts: Iterable[ScheduleConflict]) -> list[ScheduleConflic
 
 
 async def issue_conflicts(session: AsyncSession, user: User, issue: Issue) -> list[ScheduleConflict]:
-    """The ``precedes`` constraints *issue* breaks now, as predecessor or successor, between issues *user* sees."""
-    return await _scheduling.conflicts(session, user, [issue.id])
+    """The ``precedes`` constraints *issue* breaks now, as predecessor or successor, between issues *user* sees.
+
+    The check never fails the edit it reports on: dates a relation's delay
+    would push past the calendar are logged and leave the list empty.
+    """
+    try:
+        return await _scheduling.conflicts(session, user, [issue.id])
+    except OverflowError:
+        logger.warning("Schedule conflicts of issue %s fall outside the calendar", issue.id)
+        return []
+
+
+async def relation_conflicts(session: AsyncSession, user: User, relation: IssueRelation) -> list[ScheduleConflict]:
+    """The ``precedes`` constraints either end of *relation* breaks now, between issues *user* sees (as above)."""
+    try:
+        return await _scheduling.conflicts(session, user, [relation.issue_from_id, relation.issue_to_id])
+    except OverflowError:
+        logger.warning("Schedule conflicts of relation %s fall outside the calendar", relation.id)
+        return []
 
 
 def _move_out(move: PlannedMove, names: dict[int, str]) -> ScheduledMoveOut:
