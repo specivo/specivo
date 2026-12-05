@@ -20,8 +20,21 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.services.entity_link_model import LinkGraph
 from specivo.services.entity_link_service import STORED_LINK_KINDS, EntityLinkService, resolve_root
-from specivo.services.entity_link_types import wiki_ref
+from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, wiki_ref
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
+
+#: The roots these partials serve: an issue's or a page's links and suggestions (a decision has neither panel).
+_ITEM_ROOTS = (ISSUE, WIKI_PAGE)
+
+
+async def _item_root(db: AsyncSession, user: User, ref: str) -> tuple[str, Any] | None:
+    """The issue or page *ref* names if *user* may see it; None for anything else (the panel's 404)."""
+    try:
+        root = await resolve_root(db, user, ref)
+    except NotFoundError, PermissionDeniedError, ValueError:
+        return None
+    return root if root[0] in _ITEM_ROOTS else None
+
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -96,9 +109,8 @@ async def _render(
     from specivo.services.entity_link_concepts import KIND_MENTIONS
     from specivo.services.link_review import can_review_mentions
 
-    try:
-        root = await resolve_root(db, user, ref)
-    except NotFoundError, PermissionDeniedError, ValueError:
+    root = await _item_root(db, user, ref)
+    if root is None:
         return HTMLResponse("<p>Not found</p>", status_code=404)
 
     graph = await _service.get_links(
@@ -231,9 +243,8 @@ async def _render_suggestions(
     from specivo.services.entity_link_service import KIND_SIMILAR
     from specivo.services.link_suggestion_service import item_previews
 
-    try:
-        root = await resolve_root(db, user, ref)
-    except NotFoundError, PermissionDeniedError, ValueError:
+    root = await _item_root(db, user, ref)
+    if root is None:
         return HTMLResponse("<p>Not found</p>", status_code=404)
     graph = await _service.get_links(
         db, user, root, direction="both", kinds=[KIND_SIMILAR], limit=ENTITY_LINKS_MAX_LIMIT

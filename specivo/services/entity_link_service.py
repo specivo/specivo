@@ -65,6 +65,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.services.api_key_scope import admin_reaches, is_global_admin
+from specivo.services.entity_link_decisions import DECISION_KINDS, DecisionEdges, frontier_decision_edges
 from specivo.services.entity_link_model import (
     LinkEdge,
     LinkGraph,
@@ -89,6 +90,7 @@ from specivo.services.entity_link_store import delete_text_links, resolve_issue_
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
+    DECISION,
     EXPANDING_TYPES,
     ISSUE,
     ITEM_TYPES,
@@ -131,8 +133,9 @@ TEXT_LINK_KINDS = frozenset({KIND_WIKI_LINK, KIND_MENTION, KIND_ATTACHMENT_LINK}
 # Kinds stored in ``entity_links``: the text links, and the typed links made by accepting a suggestion.
 STORED_LINK_KINDS = TEXT_LINK_KINDS | {KIND_TYPED_LINK}
 STRUCTURED_KINDS = frozenset({KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_ATTACHMENT, KIND_COMMIT, KIND_PULL_REQUEST})
-# What the REST API and the web pages read when no kinds are given: links between items, no hubs.
-ITEM_KINDS = STORED_LINK_KINDS | STRUCTURED_KINDS
+# What the REST API and the web pages read when no kinds are given: links between items (decisions
+# included, ``entity_link_decisions``), no hubs.
+ITEM_KINDS = STORED_LINK_KINDS | STRUCTURED_KINDS | DECISION_KINDS
 # Every kind a read may name: items, the edges from an issue or page to a tag, metadata value,
 # version, sprint, assignee or (opt-in per project) another person who worked on it
 # (``entity_link_nodes``, ``entity_link_people``), and suggested links.
@@ -654,6 +657,7 @@ class EntityLinkService:
                     )
                 )
             raw.extend(await frontier_people_edges(reader.hubs, frontier, direction, wanted, limit + 1))
+            raw.extend(await frontier_decision_edges(reader.decisions, frontier, direction, wanted, limit + 1))
             if not suggestions:
                 raw = [e for e in raw if not e.suggested or e.kind == KIND_SIMILAR]
             next_frontier = walk.take(await _in_window(clock, await reader.filter(raw)), hop, explicit)
@@ -724,6 +728,7 @@ class EntityLinkService:
                 await self._raw_edges(session, seed, "out", wanted, hubs=reader.hubs, cap=limit + 1, model_id=model_id)
             )
         raw.extend(await frontier_people_edges(reader.hubs, seeds, "out", wanted, limit + 1))
+        raw.extend(await frontier_decision_edges(reader.decisions, seeds, "out", wanted, limit + 1))
         walk.take(await _in_window(clock, await reader.filter(raw)), 1, frozenset())
         # A seed none of whose links the reader may see is left out: the graph shows links, not a list.
         linked = {end for edge, _adjacent in walk.graph.raw_edges for end in (edge.source, edge.target)}
@@ -856,6 +861,9 @@ class EntityLinkService:
             if direction == "out" or hubs is None:
                 return []
             return await hubs.member_edges(node, kinds, cap)
+        if node[0] == DECISION:
+            # A decision's edges are all read in batches by ``reader.decisions`` (``entity_link_decisions``).
+            return []
         edges: list[_RawEdge] = []
         if KIND_SIMILAR in kinds and model_id is not None:
             # A suggestion has no direction: it is read from either end, whatever *direction*.
@@ -1396,6 +1404,7 @@ class _Reader:
         self._wiki_projects: set[int] = set()
         self._scopes_loaded: set[int] = set()
         self.hubs = HubReader(session, user)
+        self.decisions = DecisionEdges(self.hubs)
 
     async def filter(self, edges: list[_RawEdge]) -> list[_RawEdge]:
         nodes: set[NodeKey] = set()

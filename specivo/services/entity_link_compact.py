@@ -65,8 +65,8 @@ class _Writer:
 
     def edge(self, edge: LinkEdge) -> str:
         kind = f"{edge.kind}:{edge.relation_type}" if edge.relation_type else edge.kind
-        if edge.suggested or edge.kind in ("typed_link", "mentions"):
-            # The score of a suggestion, the type of a typed link, the confidence of a mention.
+        if edge.suggested or edge.kind in ("typed_link", "mentions", "decision_link"):
+            # The score of a suggestion, the type of a typed or decision link, the confidence of a mention.
             kind = f"{edge.kind}:{edge.label}"
         source = self.node(edge.source)
         target = f"{edge.target} (broken)" if edge.broken else self.node(edge.target)

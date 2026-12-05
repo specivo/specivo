@@ -87,8 +87,43 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
         (links_to if edge.direction == "out" else linked_from).append(item)
     lines = _capped("Links to", links_to) + _capped("Linked from", linked_from)
     lines += _capped("Related", related) + _capped("Broken links", broken)
+    lines += await _decision_lines(session, user, root)
     lines += await _suggestion_lines(session, user, root)
     return lines
+
+
+async def _decision_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
+    """``Decisions:`` the decisions tied to the item that *user* may see, each with how it is tied.
+
+    Linked to it (``implemented_by``, ``documented_in``, ``relates``), decided
+    on it (``decided here``) or in one of its comments (``decided in ACME-12#3``),
+    as ``specivo_get_links`` shows them: a decision, a source or a comment the
+    reader may not see is left out.
+    """
+    from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
+    from specivo.services.entity_link_decisions import KIND_DECIDED_IN, KIND_DECISION_LINK
+    from specivo.services.entity_link_types import DECISION
+
+    graph = await _link_svc.get_links(
+        session,
+        user,
+        root,
+        direction="both",
+        kinds=[KIND_DECISION_LINK, KIND_DECIDED_IN],
+        limit=ENTITY_LINKS_MAX_LIMIT,
+    )
+    nodes = {n.ref: n for n in graph.nodes if n.type == DECISION}
+    ties: dict[str, list[str]] = {}
+    for edge in graph.edges:
+        if edge.source not in nodes:
+            continue
+        if edge.kind == KIND_DECIDED_IN:
+            tie = f"decided in {one_line(edge.via)}" if edge.via else "decided here"
+        else:
+            tie = one_line(edge.label)
+        ties.setdefault(edge.source, []).append(tie)
+    items = [f"{_link_item(nodes[ref])} ({', '.join(how)})" for ref, how in ties.items()]
+    return _capped("Decisions", items)
 
 
 def _marker(edge: Any) -> str:
