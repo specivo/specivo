@@ -210,6 +210,38 @@ of settling in an animation. **Show suggestions** adds
 suggested links, drawn as dashed lines, once your Specivo suggests links between similar issues and
 pages. The graph needs you to be signed in.
 
+## Where a link came from
+
+Every link records where it came from, and the **Mentioned in** and **Linked from** lists say it
+under each row:
+
+- **written in the text**: a key or `[[Page]]` someone wrote in a description, comment or page;
+- **added by alex**: a relation or link someone made by hand;
+- **added by claude-code on behalf of alex**: an AI agent made it with Alex's API key, or an agent
+  account that works for Alex; **(autonomous)** when the agent works for nobody, and **on behalf of:
+  unknown** when that was not recorded;
+- **suggested by similarity, accepted by alex**: an accepted [suggestion](#possibly-related-suggested-links);
+- **LLM, started by priya, not confirmed**: a concept the project's AI provider found (see
+  [Concept extraction](../projects/index.md#concept-extraction-ai));
+- **imported**, or **origin unknown** for links made before Specivo recorded this.
+
+The same lists show the **Concepts** the issue or page mentions, with the model's confidence. A
+concept the model found is *not confirmed* until a person looks at it. If you may edit the issue (or
+manage the wiki, for a page), each one has two buttons:
+
+- **Confirm** marks it as checked: the label then says **accepted by** you.
+- **Reject** removes it from the item and from the graph. It is kept hidden, so the next extraction
+  run does not bring it back.
+
+Links made on purpose or written in a text need no confirmation and have no buttons. In the graph,
+hover over a line to see the same: where the link came from, by whom, for whom, and whether it was
+confirmed.
+
+By default only people confirm. A project manager can tick **Let agents confirm links** in **Project
+settings → General**; AI agents may then confirm through the API, and their confirmation is shown as
+an agent's (**accepted by** the agent **on behalf of** its person), never as a person's. Only a person
+signed in can switch this on.
+
 ## Possibly related: suggested links
 
 When semantic search is on (the bundled embedding model is installed), Specivo also suggests links

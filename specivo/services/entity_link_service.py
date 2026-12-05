@@ -100,6 +100,7 @@ from specivo.services.entity_link_types import (
     wiki_ref,
     wiki_url,
 )
+from specivo.services.link_provenance import fill as fill_provenance
 from specivo.services.markdown_service import FoundLink, extract_links
 from specivo.services.project_keys import resolve_project_keys
 
@@ -1541,6 +1542,7 @@ class _Reader:
         journal_refs = await self._journal_refs({e.via_journal_id for e, _ in graph.raw_edges if e.via_journal_id})
         broken_projects = await self._project_keys({e.broken_project_id for e, _ in graph.raw_edges if e.broken_ref})
         root_ref = graph.root.ref if graph.root else None
+        described: list[tuple[_RawEdge, LinkEdge]] = []
         for raw, adjacent in graph.raw_edges:
             source = refs[raw.source].ref if raw.source in refs else None
             if raw.target is not None:
@@ -1554,22 +1556,23 @@ class _Reader:
             direction = None
             if adjacent and root_ref is not None:
                 direction = "out" if source == root_ref else "in"
-            graph.edges.append(
-                LinkEdge(
-                    source=source,
-                    target=target,
-                    kind=raw.kind,
-                    direction=direction,
-                    label=raw.label,
-                    relation_type=raw.relation_type,
-                    via=journal_refs[raw.via_journal_id][0] if raw.via_journal_id in journal_refs else None,
-                    via_url=journal_refs[raw.via_journal_id][1] if raw.via_journal_id in journal_refs else None,
-                    broken=raw.target is None,
-                    suggested=raw.suggested or raw.kind == KIND_SIMILAR,
-                    passage=raw.passage,
-                    at=raw.at,
-                )
+            edge = LinkEdge(
+                source=source,
+                target=target,
+                kind=raw.kind,
+                direction=direction,
+                label=raw.label,
+                relation_type=raw.relation_type,
+                via=journal_refs[raw.via_journal_id][0] if raw.via_journal_id in journal_refs else None,
+                via_url=journal_refs[raw.via_journal_id][1] if raw.via_journal_id in journal_refs else None,
+                broken=raw.target is None,
+                suggested=raw.suggested or raw.kind == KIND_SIMILAR,
+                passage=raw.passage,
+                at=raw.at,
             )
+            graph.edges.append(edge)
+            described.append((raw, edge))
+        await fill_provenance(self.session, self.user, described)
         graph.raw_edges = []
 
     async def _describe_nodes(self, nodes: set[NodeKey]) -> dict[NodeKey, LinkNode]:

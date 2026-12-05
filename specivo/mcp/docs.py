@@ -235,13 +235,24 @@ Agents get no push: ask when you start or resume a session.
    `me`), `component` or another key in `graph_metadata_keys`; a list value means any of them. The
    filter runs after the read: the root is always kept, wiki pages are dropped, and tags, versions and
    the like stay while linked to a kept issue.
+   Every stored edge has `id` (`link:12`, `relation:7`, `mention:31`) and `provenance`: `origin`
+   (`person`, `agent`, `text`, `rule`, `similarity`, `llm`, `import`, `unknown`), `detail`, `by`, `agent`
+   (client, key label), `on_behalf_of` (login or `unknown`) or `autonomous`, and `confirmation`
+   (`explicit`, `confirmed` by a person, `agent_confirmed` through a key, `unconfirmed`) with
+   `confirmed_by` / `confirmed_on_behalf_of`; edges read live (parent, files, tags) have `null`.
+   `filter` also takes `origin` (a list) and `confirmed`: `true` drops what nobody confirmed, `"person"`,
+   `"agent_for_user"`, or `false` for what waits. People confirm or reject a model's concept in the
+   Links block; a key only via `POST /api/v1/links/confirm/` when the project allows agents to confirm.
 8. How are two things connected? `specivo_get_links("ACME-12", to="wiki:ACME/<slug>")` returns the
    shortest path (at most 4 hops, only through items you may see) as ordered `nodes` and `edges`, or
    `path: null` with `reason` = `no_path_within_4_hops` or `budget_exhausted`. It does not pass through
    tags, versions and other structured nodes unless `types` names their kind.
 9. Save tokens with `format="compact"`: one line per edge, `ACME-12 -wiki_link-> wiki:ACME/runbook
    "Runbook" @2026-11-10T08:15Z` (when the link was made, UTC), titles written once, after a header
-   line with the root, whether it was truncated and the date window.
+   line with the root, whether it was truncated and the date window. A link nobody made on purpose ends
+   with its provenance (`{{rule:glossary}}`, `{{llm 0.72 unconfirmed}}`, `{{similarity confirmed}}`), an
+   agent's with `{{agent for alex}}` or `{{agent autonomous}}`; the `Links to:` lines of
+   `specivo_show_issue` and `specivo_read_wiki` mark only the links nobody made on purpose.
    Links by date: every edge has `at`. `since` / `until` keep the links made in that period (`until`
    excluded; a date as `until` means the end of that day); `as_of` shows the graph as it was then: no
    later links or items, issue `status` as of then with `status_as_of`, no suggestions, and

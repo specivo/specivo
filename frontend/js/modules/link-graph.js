@@ -168,11 +168,46 @@ export function mergeGraph(state, data, main = false) {
             via: edge.via ? String(edge.via) : '',
             broken: Boolean(edge.broken),
             suggested: edge.suggested === true,
+            provenance: provenanceOf(edge.provenance),
         });
     });
     if (data.truncated) state.truncated = true;
     if (capped) state.capped = true;
     return capped;
+}
+
+/** The provenance fields the tooltip shows, as plain strings; null when the edge has none. */
+export function provenanceOf(value) {
+    if (!value || typeof value !== 'object') return null;
+    const text = (v) => (typeof v === 'string' ? v : '');
+    const agent = value.agent && typeof value.agent === 'object' ? value.agent : {};
+    return {
+        origin: text(value.origin),
+        detail: text(value.detail),
+        by: text(value.by),
+        agent: text(agent.client) || text(agent.key),
+        onBehalfOf: text(value.on_behalf_of),
+        autonomous: value.autonomous === true,
+        confirmation: text(value.confirmation),
+        confirmedBy: text(value.confirmed_by),
+    };
+}
+
+/** The tooltip lines of an edge's provenance: origin and detail, who, for whom, and the confirmation. */
+export function provenanceLines(text, p) {
+    if (!p || !p.origin) return [];
+    const { msg, origins, confirmations } = text;
+    const lines = [[origins[p.origin] || p.origin, p.detail].filter(Boolean).join(': ')];
+    if (p.agent) lines.push(fill(msg('agent'), { name: p.agent }));
+    else if (p.by) lines.push(fill(msg('by'), { name: p.by }));
+    if (p.autonomous) lines.push(msg('autonomous'));
+    else if (p.onBehalfOf === 'unknown') lines.push(msg('on-behalf-unknown'));
+    else if (p.onBehalfOf) lines.push(fill(msg('on-behalf-of'), { name: p.onBehalfOf }));
+    if (p.confirmation && p.confirmation !== 'explicit') {
+        const state = confirmations[p.confirmation] || p.confirmation;
+        lines.push(p.confirmedBy ? `${state} (${fill(msg('confirmed-by'), { name: p.confirmedBy })})` : state);
+    }
+    return lines;
 }
 
 /** The kinds the checkboxes ask for. */
@@ -265,15 +300,20 @@ export function readTheme(el) {
 
 function messages(el) {
     const msg = (name) => el.getAttribute(`data-msg-${name}`) || '';
-    let types = {};
-    let kinds = {};
-    try {
-        types = JSON.parse(el.getAttribute('data-type-labels') || '{}');
-        kinds = JSON.parse(el.getAttribute('data-kind-labels') || '{}');
-    } catch (_e) {
-        // Labels fall back to the raw type and kind names.
-    }
-    return { msg, types, kinds };
+    const labels = (name) => {
+        try {
+            return JSON.parse(el.getAttribute(name) || '{}');
+        } catch (_e) {
+            return {}; // Labels fall back to the raw names.
+        }
+    };
+    return {
+        msg,
+        types: labels('data-type-labels'),
+        kinds: labels('data-kind-labels'),
+        origins: labels('data-origin-labels'),
+        confirmations: labels('data-confirmation-labels'),
+    };
 }
 
 function tooltipLine(className, text) {
@@ -314,6 +354,7 @@ function edgeTooltip(state, edge) {
     if (edge.label) box.append(tooltipLine('sp-graph-tip-title', edge.label));
     if (edge.via) box.append(tooltipLine('sp-graph-tip-meta', edge.via));
     if (edge.suggested) box.append(tooltipLine('sp-graph-tip-hint', msg('suggested')));
+    provenanceLines(state.text, edge.provenance).forEach((line) => box.append(tooltipLine('sp-graph-tip-meta', line)));
     return box;
 }
 

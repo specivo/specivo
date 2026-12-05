@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -182,6 +183,13 @@ def _normalise(data: Any, ids: dict[str, dict[int, str]]) -> Any:
         text = text.replace(f"pr:{item_id}", f"pr:<{name}>")
     for item_id, name in ids["journal"].items():
         text = text.replace(f"#journal-{item_id}", f"#journal-<{name}>")
+    # Edge ids are row ids: number them in the order they first appear.
+    seen: dict[str, str] = {}
+
+    def edge_id(match: re.Match[str]) -> str:
+        return seen.setdefault(match.group(0), f'"{match.group(1)}:<{len(seen) + 1}>"')
+
+    text = re.sub(r'"(link|relation|mention):\d+"', edge_id, text)
     return json.loads(text)
 
 

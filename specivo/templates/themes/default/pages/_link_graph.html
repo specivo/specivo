@@ -66,6 +66,23 @@
   "similar": _("suggested: similar content"),
   "mentions": _("mentions concept"),
 } %}
+{% set origin_labels = {
+  "person": _("added by a person"),
+  "agent": _("added by an agent"),
+  "text": _("written in the text"),
+  "rule": _("by a rule"),
+  "similarity": _("suggested by similarity"),
+  "llm": _("LLM"),
+  "import": _("imported"),
+  "unknown": _("origin unknown"),
+} %}
+{% set confirmation_labels = {
+  "confirmed": _("confirmed by a person"),
+  "agent_confirmed": _("accepted by an agent"),
+  "confirmed_channel_unknown": _("accepted"),
+  "unconfirmed": _("not confirmed"),
+  "rejected": _("rejected"),
+} %}
 <div class="sp-graph"
      data-sp-link-graph
      data-testid="{{ testid }}"
@@ -76,6 +93,14 @@
      {% if opened %}data-sp-graph-open{% endif %}
      data-type-labels='{{ type_labels | tojson }}'
      data-kind-labels='{{ kind_labels | tojson }}'
+     data-origin-labels='{{ origin_labels | tojson }}'
+     data-confirmation-labels='{{ confirmation_labels | tojson }}'
+     data-msg-by="{{ _('by %(name)s') }}"
+     data-msg-agent="{{ _('agent: %(name)s') }}"
+     data-msg-on-behalf-of="{{ _('on behalf of %(name)s') }}"
+     data-msg-on-behalf-unknown="{{ _('on behalf of: unknown') }}"
+     data-msg-autonomous="{{ _('autonomous') }}"
+     data-msg-confirmed-by="{{ _('confirmed by %(name)s') }}"
      data-msg-loading="{{ _('Loading the graph…') }}"
      data-msg-error="{{ _('The graph could not be loaded.') }}"
      data-msg-dates="{{ _('Check the dates: From must not be after To.') }}"

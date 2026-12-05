@@ -196,6 +196,14 @@ class ProjectUpdate(BaseModel):
         le=CONCEPT_EXTRACTION_MAX_RUN_LIMIT,
         description="How many changed issues and pages one extraction run sends to the provider. 50 when never set.",
     )
+    ai_agent_confirm: bool | None = Field(
+        default=None,
+        description=(
+            "Let agents (API keys, MCP) confirm links a rule or a model made; their confirmation is shown as "
+            "agent_confirmed, never as a person's. Off when never set. Only a person signed in may switch it on: "
+            "through an API key it is 403 api_key_not_allowed."
+        ),
+    )
     meeting_media_retention_days: int | None = Field(
         default=None,
         ge=0,
@@ -332,6 +340,8 @@ class ProjectOut(BaseModel):
     concept_extraction: bool | None = None
     concept_confidence_threshold: float | None = None
     concept_extraction_run_limit: int | None = None
+    # Detail only: whether agents may confirm links a rule or a model made.
+    ai_agent_confirm: bool | None = None
     # Detail only: days after which meeting recordings are deleted (0 keeps them).
     meeting_media_retention_days: int | None = None
     # The project's own reporting currency; ``None`` means it follows the

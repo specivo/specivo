@@ -72,7 +72,7 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
         if edge.kind == KIND_RELATION:
             node = nodes.get(edge.target)
             if node is not None:
-                related.append(f"{one_line(edge.relation_type)} {_link_item(node)}")
+                related.append(f"{one_line(edge.relation_type)} {_link_item(node)}{_marker(edge)}")
             continue
         other = edge.target if edge.direction == "out" else edge.source
         if (edge.direction or "", other) in seen or other not in nodes:
@@ -83,11 +83,20 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
             item += f" ({one_line(edge.label)})"
         if edge.via and edge.direction == "in":
             item += f" (comment {one_line(edge.via)})"
+        item += _marker(edge)
         (links_to if edge.direction == "out" else linked_from).append(item)
     lines = _capped("Links to", links_to) + _capped("Linked from", linked_from)
     lines += _capped("Related", related) + _capped("Broken links", broken)
     lines += await _suggestion_lines(session, user, root)
     return lines
+
+
+def _marker(edge: Any) -> str:
+    """`` {similarity confirmed}`` after a link nobody made on purpose; nothing after an explicit one."""
+    from specivo.services.link_provenance import note
+
+    marker = note(one_line_strings(edge.provenance), one_line(edge.label) or None, agents=False)
+    return f" {marker}" if marker else ""
 
 
 async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
@@ -126,6 +135,7 @@ def _one_line_in_place[G](graph: G) -> G:
         edge.source, edge.target = one_line(edge.source), one_line(edge.target)
         edge.label = one_line(edge.label) or None
         edge.via = one_line(edge.via) or None
+        edge.provenance = one_line_strings(edge.provenance)
     return graph
 
 

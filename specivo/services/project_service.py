@@ -48,6 +48,7 @@ from specivo.services.permission_service import (
     membership_roles,
     projects_granting,
 )
+from specivo.services.provenance import refuse_key_enabling_agent_confirm
 from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
 
 logger = logging.getLogger(__name__)
@@ -176,6 +177,10 @@ def _settings_changes(data: ProjectUpdate) -> dict[str, Any]:
         changes[RUN_LIMIT_SETTING] = data.concept_extraction_run_limit
     if data.meeting_media_retention_days is not None:
         changes[MEETING_MEDIA_RETENTION_SETTING] = data.meeting_media_retention_days
+    if data.ai_agent_confirm is not None:
+        from specivo.services.provenance import AGENT_CONFIRM_SETTING
+
+        changes[AGENT_CONFIRM_SETTING] = data.ai_agent_confirm
     return changes
 
 
@@ -552,6 +557,7 @@ class ProjectService:
             project.status = data.status
         if data.color is not None:
             project.color = data.color
+        refuse_key_enabling_agent_confirm(actor, enabling=data.ai_agent_confirm is True)
         settings_changes = _settings_changes(data) | await _concept_extraction_changes(session, project, data, actor)
         if settings_changes:
             # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.

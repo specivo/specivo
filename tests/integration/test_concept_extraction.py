@@ -399,7 +399,10 @@ async def test_low_confidence_mentions_are_suggestions_shown_only_when_asked(db_
     default = await links.get_links(db_session, world.reader, root)
     assert [(e.kind, e.label, e.suggested) for e in default.edges] == [("mentions", "0.90", False)]
     assert default.edges[0].passage == "the Ledger"
-    assert default.as_dict()["edges"][0] == {
+    edge = default.as_dict()["edges"][0]
+    assert edge.pop("id").startswith("mention:")
+    assert edge.pop("provenance")["origin"] == "llm"
+    assert edge == {
         "source": item.display_key,
         "target": f"concept:{world.home.key}/ledger",
         "kind": "mentions",

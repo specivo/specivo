@@ -12,7 +12,7 @@ from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.security import get_current_user
 from specivo.core.time_window import TimeWindow
 from specivo.models.user import User
-from specivo.schemas.links import LinkGraphOut
+from specivo.schemas.links import LinkGraphOut, LinkProvenanceOut, LinkReviewIn, LinkReviewOut
 from specivo.services.entity_link_model import NodeKey
 from specivo.services.entity_link_nodes import HubReader
 from specivo.services.entity_link_service import (
@@ -202,3 +202,44 @@ async def get_project_links(
         db, current_user, project.id, kinds=parsed, limit=limit, default_kinds=ITEM_KINDS, window=window
     )
     return LinkGraphOut.model_validate(graph.as_dict())
+
+
+async def _review(db: AsyncSession, user: User, op: str, data: LinkReviewIn) -> LinkReviewOut:
+    from specivo.services.link_provenance import shape_for
+    from specivo.services.link_review import review
+
+    done = await review(db, user, op, data.edge)
+    shape = await shape_for(db, user, done.row)
+    return LinkReviewOut(
+        op=op, edge=done.edge, changed=done.changed, provenance=LinkProvenanceOut.model_validate(shape)
+    )
+
+
+@router.post("/links/confirm/", response_model=LinkReviewOut)
+async def confirm_link(
+    data: LinkReviewIn,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> LinkReviewOut:
+    """Confirm a link a rule or a model made (``edge`` from a link graph read, e.g. ``mention:31``).
+
+    Needs what making the link needs: ``manage_issue_relations`` for a relation, ``edit_issues`` or
+    ``manage_wiki`` on the source for a stored link or a concept mention. 404 when the edge does not exist
+    or you may not see both ends (the same answer for both); 422 ``not_confirmable`` for a link made on
+    purpose or written in a text. Through an API key the project must allow it (``ai_agent_confirm``, else
+    403 ``agent_confirm_not_allowed``) and the state is ``agent_confirmed``; a person signed in gets
+    ``confirmed``. Confirming again changes nothing.
+    """
+    return await _review(db, current_user, "confirm", data)
+
+
+@router.post("/links/reject/", response_model=LinkReviewOut)
+async def reject_link(
+    data: LinkReviewIn,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> LinkReviewOut:
+    """Reject a concept mention a model or a rule made: it leaves the graph, and the next extraction run does not
+    bring it back. The same permission and 404 rules as confirming; 422 ``not_confirmable`` for any other link.
+    """
+    return await _review(db, current_user, "reject", data)

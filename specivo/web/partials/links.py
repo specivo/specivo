@@ -32,6 +32,8 @@ _service = EntityLinkService()
 
 def group_backlinks(graph: LinkGraph) -> dict[str, list[dict[str, Any]]]:
     """Sort the incoming text links of *graph* into wiki pages, issues and comments, one row per source."""
+    from specivo.services.link_provenance import describe_label
+
     nodes = {n.ref: n for n in graph.nodes}
     groups: dict[str, list[dict[str, Any]]] = {"wiki_pages": [], "issues": [], "comments": []}
     seen: set[tuple[str, str]] = set()
@@ -53,16 +55,47 @@ def group_backlinks(graph: LinkGraph) -> dict[str, list[dict[str, Any]]]:
                 "status": node.status,
                 "label": edge.label,
                 "via": edge.via,
+                "origin": describe_label(edge.provenance),
             }
         )
     return groups
 
 
-async def _render(request: Request, db: AsyncSession, ref: str, empty_text: str) -> Response:
-    user_obj = await get_current_user_optional(request, db)
-    if not user_obj:
-        return login_redirect(request)
-    user = cast("User", user_obj)
+def concept_rows(graph: LinkGraph, *, can_review: bool) -> list[dict[str, Any]]:
+    """The concepts the root mentions, with the provenance label, and Confirm and Reject where they apply."""
+    from specivo.services.link_provenance import describe_label
+    from specivo.services.provenance import CONFIRMATION_CONFIRMED, CONFIRMATION_EXPLICIT
+
+    nodes = {n.ref: n for n in graph.nodes}
+    rows = []
+    for edge in graph.edges:
+        node = nodes.get(edge.target)
+        if node is None or edge.id is None:
+            continue
+        state = (edge.provenance or {}).get("confirmation", CONFIRMATION_EXPLICIT)
+        rows.append(
+            {
+                "edge": edge.id,
+                "name": node.title,
+                "kind": node.status,
+                "confidence": edge.label,
+                "passage": edge.passage,
+                "origin": describe_label(edge.provenance),
+                "confirmation": state,
+                "can_confirm": can_review and state not in (CONFIRMATION_EXPLICIT, CONFIRMATION_CONFIRMED),
+                "can_reject": can_review and state != CONFIRMATION_EXPLICIT,
+            }
+        )
+    return rows
+
+
+async def _render(
+    request: Request, db: AsyncSession, user: User, ref: str, *, error: str | None = None, done: str | None = None
+) -> Response:
+    from specivo.core.i18n import gettext as _
+    from specivo.services.entity_link_concepts import KIND_MENTIONS
+    from specivo.services.link_review import can_review_mentions
+
     try:
         root = await resolve_root(db, user, ref)
     except NotFoundError, PermissionDeniedError, ValueError:
@@ -72,34 +105,98 @@ async def _render(request: Request, db: AsyncSession, ref: str, empty_text: str)
         db, user, root, direction="in", kinds=STORED_LINK_KINDS, limit=ENTITY_LINKS_MAX_LIMIT
     )
     groups = group_backlinks(graph)
+    mentions = await _service.get_links(
+        db, user, root, direction="out", kinds=[KIND_MENTIONS], limit=ENTITY_LINKS_MAX_LIMIT
+    )
+    concepts = concept_rows(mentions, can_review=await can_review_mentions(db, user, root))
+    if root[0] == "issue":
+        empty_text = _("No wiki page, issue or comment mentions this issue yet.")
+    else:
+        empty_text = _("No wiki page, issue or comment links here yet.")
     return get_templates().TemplateResponse(
         request,
         "pages/_backlinks.html",
         context={
+            "root_ref": graph.root.ref if graph.root else ref,
             "groups": groups,
+            "concepts": concepts,
             "total": sum(len(rows) for rows in groups.values()),
-            "truncated": graph.truncated,
+            "truncated": graph.truncated or mentions.truncated,
             "empty_text": empty_text,
+            "error": error,
+            "done": done,
         },
     )
 
 
+async def _signed_in_render(request: Request, db: AsyncSession, ref: str) -> Response:
+    user_obj = await get_current_user_optional(request, db)
+    if not user_obj:
+        return login_redirect(request)
+    return await _render(request, db, cast("User", user_obj), ref)
+
+
 @router.get("/issues/{issue_ref}/mentions/", response_class=HTMLResponse)
 async def issue_mentions_partial(issue_ref: str, request: Request, db: AsyncSession = DB_SESSION) -> Response:
-    """The "Mentioned in" section of an issue's Relations tab: texts that link to the issue."""
-    from specivo.core.i18n import gettext as _
-
-    return await _render(request, db, issue_ref, _("No wiki page, issue or comment mentions this issue yet."))
+    """The "Mentioned in" section of an issue's Relations tab: texts that link to the issue, and its concepts."""
+    return await _signed_in_render(request, db, issue_ref)
 
 
 @router.get("/projects/{project_key}/wiki/{slug}/backlinks/", response_class=HTMLResponse)
 async def wiki_backlinks_partial(
     project_key: str, slug: str, request: Request, db: AsyncSession = DB_SESSION
 ) -> Response:
-    """The "Linked from" block of a wiki page: texts that link to the page."""
-    from specivo.core.i18n import gettext as _
+    """The "Linked from" block of a wiki page: texts that link to the page, and its concepts."""
+    return await _signed_in_render(request, db, wiki_ref(project_key, slug))
 
-    return await _render(request, db, wiki_ref(project_key, slug), _("No wiki page, issue or comment links here yet."))
+
+@router.post("/links/review/", response_class=HTMLResponse)
+async def review_link_partial(request: Request, db: AsyncSession = DB_SESSION) -> Response:
+    """Confirm or reject one concept mention from the Links block, then show the block again.
+
+    The form names the item the block belongs to (``ref``), the edge
+    (``edge``, e.g. ``mention:31``) and ``op`` (the button pressed). A
+    refusal is shown above the block rather than as an error page.
+    """
+    from specivo.core.i18n import gettext as _
+    from specivo.services.link_review import OP_CONFIRM, REVIEW_OPS
+
+    user_obj = await get_current_user_optional(request, db)
+    if not user_obj:
+        return login_redirect(request)
+    user = cast("User", user_obj)
+    form = await request.form()
+    ref = str(form.get("ref") or "")[:300]
+    edge = str(form.get("edge") or "")[:40]
+    op = str(form.get("op") or "")
+    if op not in REVIEW_OPS or not ref or not edge:
+        return HTMLResponse("<p>Bad request</p>", status_code=400)
+    error = await _try_review(db, user, op, edge)
+    if error is not None:
+        return await _render(request, db, user, ref, error=error)
+    done = _("Confirmed.") if op == OP_CONFIRM else _("Rejected. It will not be suggested again.")
+    return await _render(request, db, user, ref, done=done)
+
+
+async def _try_review(db: AsyncSession, user: User, op: str, edge: str) -> str | None:
+    """Review *edge* in a savepoint; the message to show when it is refused, else None."""
+    from specivo.core.exceptions import AppError
+    from specivo.core.i18n import gettext as _
+    from specivo.services.link_review import review
+
+    savepoint = await db.begin_nested()
+    try:
+        await review(db, user, op, edge)
+    except AppError as exc:
+        if savepoint.is_active:
+            await savepoint.rollback()
+        if isinstance(exc, NotFoundError):
+            return _("That link is no longer available.")
+        if isinstance(exc, PermissionDeniedError) or exc.status_code == 403:
+            return _("You do not have permission to confirm or reject this link.")
+        return exc.message
+    await savepoint.commit()
+    return None
 
 
 # ---------------------------------------------------------------------------

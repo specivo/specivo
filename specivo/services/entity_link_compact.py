@@ -7,7 +7,9 @@ reads the same as an outgoing edge. The first line names the root and says
 when the read was truncated.
 
 An edge with a time (``entity_link_time``; every REST and MCP read) ends
-with it (`` @2026-11-10T08:15Z``); a read with an active window adds the
+with it (`` @2026-11-10T08:15Z``), then with its provenance when that says
+more than "a person or a text made it" (``{rule:glossary}``,
+``{llm 0.72 unconfirmed}``, ``{agent for alex}``; ``link_provenance.note``); a read with an active window adds the
 window to the first line; with
 ``as_of``, the first line also says what it means (removed links are not
 brought back), and issue statuses are those of that time.
@@ -20,6 +22,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from specivo.core.time_window import TimeWindow
+from specivo.services.link_provenance import note
 
 if TYPE_CHECKING:
     from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode
@@ -74,6 +77,9 @@ class _Writer:
             line += " (suggested)"
         if edge.at is not None:
             line += f" @{short_time(edge.at)}"
+        marker = note(edge.provenance, edge.label)
+        if marker:
+            line += f" {marker}"
         return line
 
 

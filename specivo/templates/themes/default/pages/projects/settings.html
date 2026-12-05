@@ -32,7 +32,7 @@
   </div>
 
   <!-- General tab -->
-  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
+  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
     "saved": _("Saved successfully."),
     "errorWithMessage": _("Error: %(message)s"),
     "saveFailed": _("Failed to save"),
@@ -79,6 +79,13 @@
         <label class="form-label" for="project-graph-metadata-keys">{% trans %}Metadata keys in the link graph{% endtrans %}</label>
         <input class="form-input" type="text" id="project-graph-metadata-keys" x-model="graphMetadataKeys" maxlength="700" placeholder="component" aria-describedby="project-graph-metadata-keys-hint" data-testid="project-graph-metadata-keys">
         <div class="form-hint" id="project-graph-metadata-keys-hint">{% trans %}Comma-separated issue metadata keys, at most 10. Each value of these keys becomes a node in the link graph, so agents can list everything in a component. Leave empty for none.{% endtrans %}</div>
+      </div>
+      <div class="form-group sp-form-group-mb-md">
+        <label class="checkbox-row" for="project-agent-confirm">
+          <input type="checkbox" id="project-agent-confirm" x-model="agentConfirm" class="sp-checkbox-accent-pointer" aria-describedby="project-agent-confirm-hint" data-testid="project-agent-confirm">
+          {% trans %}Let agents confirm links{% endtrans %}
+        </label>
+        <div class="form-hint" id="project-agent-confirm-hint">{% trans %}Agents (API keys and MCP) may then confirm links that a rule or a model made. Their confirmation is shown as an agent's, never as a person's. Only a person signed in can switch this on.{% endtrans %}</div>
       </div>
       <div class="form-group sp-form-group-mb-md">
         <label class="form-label" for="project-reporting-currency">{% trans %}Reporting currency{% endtrans %}</label>

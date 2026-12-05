@@ -138,118 +138,177 @@
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": "out",
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-3",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": "out",
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<5>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "relation",
      "direction": "out",
-     "relation_type": "blocks"
+     "relation_type": "blocks",
+     "id": "relation:<6>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<7>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "ELGH-1",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<8>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-3",
      "target": "commit:deadbeef2222",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "pr:<private>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "user:elg_insider",
      "kind": "assigned_to",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     }
    ],
    "truncated": false
@@ -324,46 +383,83 @@
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": "out",
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-3",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": "out",
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<5>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "relation",
      "direction": "out",
-     "relation_type": "blocks"
+     "relation_type": "blocks",
+     "id": "relation:<6>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     }
    ],
    "truncated": false
@@ -509,136 +605,203 @@
      "source": "ELGH-2",
      "target": "ELGH-1",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<9>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-3",
      "target": "ELGH-1",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<8>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-3",
      "target": "commit:deadbeef2222",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "pr:<private>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "user:elg_insider",
      "kind": "assigned_to",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "ELGH-5",
      "kind": "relation",
      "direction": null,
-     "relation_type": "blocked"
+     "relation_type": "blocked",
+     "id": "relation:<6>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": null
+     "direction": null,
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": null,
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-3",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": null,
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<5>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<7>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     }
    ],
    "truncated": false
@@ -693,13 +856,25 @@
       "source": "ELGH-5",
       "target": "ELGH-3",
       "kind": "mention",
-      "direction": null
+      "direction": null,
+      "id": "link:<3>",
+      "provenance": {
+       "origin": "text",
+       "by": "elg_admin",
+       "confirmation": "explicit"
+      }
      },
      {
       "source": "ELGH-3",
       "target": "ELGH-1",
       "kind": "mention",
-      "direction": null
+      "direction": null,
+      "id": "link:<8>",
+      "provenance": {
+       "origin": "text",
+       "by": "elg_admin",
+       "confirmation": "explicit"
+      }
      }
     ]
    },
@@ -762,13 +937,15 @@
       "source": "ELGH-5",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null
+      "direction": null,
+      "provenance": null
      },
      {
       "source": "wiki:ELGH/design-notes",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null
+      "direction": null,
+      "provenance": null
      }
     ]
    },
@@ -877,82 +1054,125 @@
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": "out",
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": "out",
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "relation",
      "direction": "out",
-     "relation_type": "blocks"
+     "relation_type": "blocks",
+     "id": "relation:<5>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<6>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     }
    ],
    "truncated": false
@@ -1013,40 +1233,71 @@
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": "out",
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": "out",
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "relation",
      "direction": "out",
-     "relation_type": "blocks"
+     "relation_type": "blocks",
+     "id": "relation:<5>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     }
    ],
    "truncated": false
@@ -1159,100 +1410,151 @@
      "source": "ELGH-2",
      "target": "ELGH-1",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<7>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-4",
      "target": "ELGH-5",
      "kind": "relation",
      "direction": null,
-     "relation_type": "blocked"
+     "relation_type": "blocked",
+     "id": "relation:<5>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": null
+     "direction": null,
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": null,
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": null,
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<6>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     }
    ],
    "truncated": false
@@ -1315,19 +1617,37 @@
       "source": "ELGH-5",
       "target": "wiki:ELGH/design-notes",
       "kind": "wiki_link",
-      "direction": null
+      "direction": null,
+      "id": "link:<1>",
+      "provenance": {
+       "origin": "text",
+       "by": "elg_admin",
+       "confirmation": "explicit"
+      }
      },
      {
       "source": "wiki:ELGH/design-notes",
       "target": "ELGH-2",
       "kind": "mention",
-      "direction": null
+      "direction": null,
+      "id": "link:<6>",
+      "provenance": {
+       "origin": "text",
+       "by": "elg_admin",
+       "confirmation": "explicit"
+      }
      },
      {
       "source": "ELGH-2",
       "target": "ELGH-1",
       "kind": "mention",
-      "direction": null
+      "direction": null,
+      "id": "link:<7>",
+      "provenance": {
+       "origin": "text",
+       "by": "elg_admin",
+       "confirmation": "explicit"
+      }
      }
     ]
    },
@@ -1391,13 +1711,15 @@
       "source": "ELGH-5",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null
+      "direction": null,
+      "provenance": null
      },
      {
       "source": "wiki:ELGH/design-notes",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null
+      "direction": null,
+      "provenance": null
      }
     ]
    },
@@ -1557,33 +1879,63 @@
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": "out",
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-3",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": "out",
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<5>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
@@ -1591,92 +1943,127 @@
      "kind": "attachment_link",
      "direction": "out",
      "label": "numbers",
-     "via": "ELGH-5#2"
+     "via": "ELGH-5#2",
+     "id": "link:<6>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "relation",
      "direction": "out",
-     "relation_type": "blocks"
+     "relation_type": "blocks",
+     "id": "relation:<7>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<8>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "ELGH-1",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<9>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-3",
      "target": "commit:deadbeef2222",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "pr:<private>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "user:elg_insider",
      "kind": "assigned_to",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     }
    ],
    "truncated": false
@@ -1760,33 +2147,63 @@
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": "out",
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-3",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": "out"
+     "direction": "out",
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": "out",
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<5>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
@@ -1794,20 +2211,33 @@
      "kind": "attachment_link",
      "direction": "out",
      "label": "numbers",
-     "via": "ELGH-5#2"
+     "via": "ELGH-5#2",
+     "id": "link:<6>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "relation",
      "direction": "out",
-     "relation_type": "blocks"
+     "relation_type": "blocks",
+     "id": "relation:<7>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": "out"
+     "direction": "out",
+     "provenance": null
     }
    ],
    "truncated": false
@@ -1961,88 +2391,142 @@
      "source": "ELGH-2",
      "target": "ELGH-1",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<10>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-3",
      "target": "ELGH-1",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<9>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-3",
      "target": "commit:deadbeef2222",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "pr:<private>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-3",
      "target": "user:elg_insider",
      "kind": "assigned_to",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "ELGH-5",
      "kind": "relation",
      "direction": null,
-     "relation_type": "blocked"
+     "relation_type": "blocked",
+     "id": "relation:<7>",
+     "provenance": {
+      "origin": "unknown",
+      "on_behalf_of": "unknown",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/design-notes",
      "kind": "wiki_link",
-     "direction": null
+     "direction": null,
+     "id": "link:<1>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "wiki:ELGH/missing-page",
      "kind": "wiki_link",
      "direction": null,
-     "broken": true
+     "broken": true,
+     "id": "link:<2>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-3",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<3>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "ELGH-4",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<4>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment_link",
      "direction": null,
-     "label": "chart"
+     "label": "chart",
+     "id": "link:<5>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
@@ -2050,55 +2534,74 @@
      "kind": "attachment_link",
      "direction": null,
      "label": "numbers",
-     "via": "ELGH-5#2"
+     "via": "ELGH-5#2",
+     "id": "link:<6>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "ELGH-2",
      "kind": "mention",
-     "direction": null
+     "direction": null,
+     "id": "link:<8>",
+     "provenance": {
+      "origin": "text",
+      "by": "elg_admin",
+      "confirmation": "explicit"
+     }
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null
+     "direction": null,
+     "provenance": null
     }
    ],
    "truncated": false
@@ -2153,13 +2656,25 @@
       "source": "ELGH-5",
       "target": "ELGH-3",
       "kind": "mention",
-      "direction": null
+      "direction": null,
+      "id": "link:<3>",
+      "provenance": {
+       "origin": "text",
+       "by": "elg_admin",
+       "confirmation": "explicit"
+      }
      },
      {
       "source": "ELGH-3",
       "target": "ELGH-1",
       "kind": "mention",
-      "direction": null
+      "direction": null,
+      "id": "link:<9>",
+      "provenance": {
+       "origin": "text",
+       "by": "elg_admin",
+       "confirmation": "explicit"
+      }
      }
     ]
    },
@@ -2222,13 +2737,15 @@
       "source": "ELGH-5",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null
+      "direction": null,
+      "provenance": null
      },
      {
       "source": "wiki:ELGH/design-notes",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null
+      "direction": null,
+      "provenance": null
      }
     ]
    },
