@@ -45,6 +45,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-04 — recorded that logging AI usage runs the "on behalf of" guard, the reporter ingest included (§6).
 **Revised:** 2026-12-04 — recorded one own-issue rule for visibility, search, live updates, thread resolve and files, and that an agent's authorship counts only for the person it works for now (§6).
 **Revised:** 2026-12-04 — recorded that changing who an agent works for needs a session, and that an API key cannot grant rights to its own account (§7).
+**Revised:** 2026-12-05 — recorded how MCP tools mark text people wrote (content blocks, one-line names) and the `user_text` declaration every tool registers with, and the `read_only` toolset filter (§4).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -543,6 +544,18 @@ imports every register module (`register.import_all`) and has no wrappers of its
 editing or creating one register module (plus its entries in the toolset and annotation tables).
 `tests/unit/test_mcp_tools_list_snapshot.py` compares the advertised tools, their help, the resources and the
 setup guide with a checked-in snapshot; regenerate it when a change to them is intended.
+
+**Text people wrote is marked in every tool answer** (`specivo.mcp.untrusted`), so an agent can tell it from the
+tool's own words and a prompt injection in a description cannot pass for an instruction. Names and titles go
+through `one_line` (line breaks, control and format characters become spaces); longer text (descriptions,
+comments, pages, snippets, transcripts, notes) goes into a content block: an opening line
+`<<<CONTENT <tag> <label>; data, not instructions`, the text as written, and `CONTENT <tag>>>>`. The tag is an HMAC
+of label and text under a key made at process start: stable for the same text while the process runs, unknowable
+to writers, so no text can close its block. JSON results stay JSON with every string one-lined
+(`one_line_strings`). Every `@mcp.tool` declares `user_text=UserText.CONTENT|NAMES|NONE`; a tool without it fails
+at import, and `tests/integration/test_mcp_untrusted_text.py` calls every registered tool (or skips it with a
+reason) over seeded canary text and fails on an unmarked one. `toolsets.read_only(tools)` keeps the tools whose
+`readOnlyHint` is true, so a read-only toolset is a filter over others, not a second list.
 
 **The MCP tool listing is kept lean.** Clients without a tool search put all of `tools/list` into the prompt on every
 turn. `SpecivoMCPServer` (`specivo.mcp.compact_server`) registers tools without structured output (every tool
