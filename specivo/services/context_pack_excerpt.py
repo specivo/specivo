@@ -24,7 +24,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import String, func, literal, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,28 +80,58 @@ def page_excerpt(text: str | None, names: Iterable[str], limit: int = CONTEXT_PA
     return plain_preview(text, limit)
 
 
-async def load_texts(session: AsyncSession, nodes: Sequence[NodeKey]) -> dict[NodeKey, ItemText]:
-    """The own text and last change of the issues, wiki pages and decisions among *nodes*, one query per type."""
+async def load_texts(
+    session: AsyncSession, nodes: Sequence[NodeKey], *, bodies: bool = True, as_of: datetime | None = None
+) -> dict[NodeKey, ItemText]:
+    """The own text and last change of the issues, wiki pages and decisions among *nodes*, one query per type.
+
+    Without *bodies* only the last change is read (the text is ""): enough to
+    rank. Read *as_of* a time, a page's text is its last version saved by then;
+    an issue's description or a decision's statement changed since is not kept
+    as it was, so such an item has no text (rather than one written later).
+    """
     by_type: dict[str, set[int]] = defaultdict(set)
     for node_type, node_id in nodes:
         if node_type in _READERS:
             by_type[node_type].add(int(node_id))
     out: dict[NodeKey, ItemText] = {}
     for node_type, ids in by_type.items():
-        out.update(await _READERS[node_type](session, ids))
+        out.update(await _READERS[node_type](session, ids, bodies, as_of))
     return out
 
 
-async def _issue_texts(session: AsyncSession, ids: set[int]) -> dict[NodeKey, ItemText]:
-    rows = await session.execute(select(Issue.id, Issue.description, Issue.updated_at).where(Issue.id.in_(ids)))
-    return {(ISSUE, row_id): ItemText(text or "", updated) for row_id, text, updated in rows}
+#: The most of a text read for its excerpt: a page's section naming the root is looked for in this much.
+PAGE_TEXT_CHARS = 64_000
+#: An issue's description or a decision's statement: only its beginning is quoted.
+ITEM_TEXT_CHARS = 4_000
 
 
-async def _page_texts(session: AsyncSession, ids: set[int]) -> dict[NodeKey, ItemText]:
+def _then(text: str | None, updated: datetime | None, bodies: bool, as_of: datetime | None) -> str:
+    if not bodies or (as_of is not None and updated is not None and updated > as_of):
+        return ""
+    return text or ""
+
+
+async def _issue_texts(
+    session: AsyncSession, ids: set[int], bodies: bool, as_of: datetime | None
+) -> dict[NodeKey, ItemText]:
+    body = func.left(Issue.description, ITEM_TEXT_CHARS) if bodies else literal(None, String)
+    rows = await session.execute(select(Issue.id, body, Issue.updated_at).where(Issue.id.in_(ids)))
+    return {(ISSUE, row_id): ItemText(_then(text, updated, bodies, as_of), updated) for row_id, text, updated in rows}
+
+
+async def _page_texts(
+    session: AsyncSession, ids: set[int], bodies: bool, as_of: datetime | None
+) -> dict[NodeKey, ItemText]:
+    if not bodies:
+        times = await session.execute(select(WikiPage.id, WikiPage.updated_at).where(WikiPage.id.in_(ids)))
+        return {(WIKI_PAGE, row_id): ItemText("", updated) for row_id, updated in times}
+    text = func.left(WikiContent.text, PAGE_TEXT_CHARS).label("text")
+    versions = select(WikiContent.page_id, text).where(WikiContent.page_id.in_(ids))
+    if as_of is not None:
+        versions = versions.where(WikiContent.created_at <= as_of)
     latest = (
-        select(WikiContent.page_id, WikiContent.text)
-        .where(WikiContent.page_id.in_(ids))
-        .order_by(WikiContent.page_id, WikiContent.version.desc())
+        versions.order_by(WikiContent.page_id, WikiContent.version.desc())
         .ext(distinct_on(WikiContent.page_id))
         .subquery()
     )
@@ -113,11 +143,14 @@ async def _page_texts(session: AsyncSession, ids: set[int]) -> dict[NodeKey, Ite
     return {(WIKI_PAGE, row_id): ItemText(text or "", updated) for row_id, text, updated in rows}
 
 
-async def _decision_texts(session: AsyncSession, ids: set[int]) -> dict[NodeKey, ItemText]:
-    rows = await session.execute(
-        select(Decision.id, Decision.statement, Decision.updated_at).where(Decision.id.in_(ids))
-    )
-    return {(DECISION, row_id): ItemText(text or "", updated) for row_id, text, updated in rows}
+async def _decision_texts(
+    session: AsyncSession, ids: set[int], bodies: bool, as_of: datetime | None
+) -> dict[NodeKey, ItemText]:
+    body = func.left(Decision.statement, ITEM_TEXT_CHARS) if bodies else literal(None, String)
+    rows = await session.execute(select(Decision.id, body, Decision.updated_at).where(Decision.id.in_(ids)))
+    return {
+        (DECISION, row_id): ItemText(_then(text, updated, bodies, as_of), updated) for row_id, text, updated in rows
+    }
 
 
 _READERS = {ISSUE: _issue_texts, WIKI_PAGE: _page_texts, DECISION: _decision_texts}

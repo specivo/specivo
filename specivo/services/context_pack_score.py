@@ -36,14 +36,16 @@ from specivo.core.constants import (
     CONTEXT_PACK_SIMILARITY_BONUS,
     CONTEXT_PACK_UNCONFIRMED_LLM_DEFAULT,
 )
+from specivo.models.entity_link import KIND_ATTACHMENT_LINK, KIND_MENTION, KIND_WIKI_LINK
 from specivo.models.provenance import ORIGIN_LLM
+from specivo.services.entity_link_decisions import DECISION_KINDS
 
 #: Relation types read as the type their family is weighted by (a relation reads from either end).
 _RELATION_FAMILY = {"blocked": "blocks", "follows": "precedes"}
 #: Edge kinds that are text links, weighted alike.
-TEXT_LINK_KINDS = frozenset({"wiki_link", "mention", "attachment_link"})
+TEXT_LINK_KINDS = frozenset({KIND_WIKI_LINK, KIND_MENTION, KIND_ATTACHMENT_LINK})
 #: Edge kinds of the decision log: any of them reaching an item weighs as a decision.
-DECISION_EDGE_KINDS = frozenset({"decision_link", "decided_in", "supersedes"})
+DECISION_EDGE_KINDS = DECISION_KINDS
 #: Days in the recency's year.
 _YEAR_DAYS = 365.0
 #: Digits a score is rounded to: the same inputs always give the same order and the same JSON.

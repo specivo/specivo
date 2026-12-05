@@ -40,7 +40,10 @@ async def _context_pack(
         raise ValidationError(f"format must be one of: {', '.join(CONTEXT_PACK_FORMATS)}", field="format")
     window = parse_window(as_of=as_of, tz=user.timezone)
     pack = await build(session, user, ref, budget_tokens=budget_tokens, sections=sections, window=window)
-    event = AuditEvent.WIKI_READ if pack.subject.type == "wiki_page" else AuditEvent.ISSUE_READ
+    # As the tools reading that item log it: the decision tools log a resource access.
+    event = {"wiki_page": AuditEvent.WIKI_READ, "issue": AuditEvent.ISSUE_READ}.get(
+        pack.subject.type, AuditEvent.RESOURCE_ACCESS
+    )
     await _log_tool(
         session, user, event, "context_pack", {"ref": pack.subject.ref, "project_key": pack.subject.project}
     )

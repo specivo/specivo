@@ -416,3 +416,63 @@ async def test_the_anonymous_reader_gets_no_people_and_no_names_in_provenance(db
     text = json.dumps(data)
     assert cast.alex.login not in text and cast.world.admin.login not in text
     assert refs(data, "specs")  # the items themselves are there
+
+
+async def test_as_of_quotes_the_page_as_it_was_and_drops_text_changed_since(db_session, cast):
+    from specivo.core.time_window import parse_window
+    from specivo.models.entity_link import EntityLink as Link
+    from specivo.models.wiki import WikiContent
+
+    world, home = cast.world, cast.world.home
+    then = datetime(2020, 1, 1, tzinfo=UTC)
+    root = await issue(db_session, world, home, "Root", "See [[Old page]].")
+    other = await issue(db_session, world, home, "Other", "Rewritten later.")
+    await relation(db_session, cast, root, other, "relates")
+    old = await page(db_session, world, home, "Old page", f"First words about {root.display_key}.")
+    await rebuild(db_session, root)
+    for model, ids in ((Issue, [root.id, other.id]), (WikiPage, [old.id])):
+        await db_session.execute(update(model).where(model.id.in_(ids)).values(created_at=then))
+    await db_session.execute(update(WikiContent).where(WikiContent.page_id == old.id).values(created_at=then))
+    await db_session.execute(update(Link).where(Link.source_issue_id == root.id).values(created_at=then))
+    await db_session.execute(
+        update(IssueRelation).where(IssueRelation.issue_from_id == root.id).values(created_at=then)
+    )
+    db_session.add(WikiContent(page_id=old.id, author_id=world.admin.id, text="LATERTEXT only.", version=2))
+    await db_session.commit()
+
+    data = await pack(db_session, cast.priya, root.display_key, window=parse_window(as_of="2021-01-01"))
+    specs = section(data, "specs")["items"]
+    assert [item["ref"] for item in specs] == [f"wiki:{home.key}/old-page"]
+    assert specs[0]["excerpt"] == f"First words about {root.display_key}."
+    assert specs[0]["updated_at"] == then.isoformat()  # its own last change is later: the link's time
+    issues = section(data, "issues")["items"]
+    assert [item["ref"] for item in issues] == [other.display_key] and issues[0]["excerpt"] == ""
+    assert "LATERTEXT" not in json.dumps(data) and "Rewritten" not in json.dumps(data)
+    assert {"section": "suggested", "code": "as_of"} in data["gaps"]
+
+
+async def test_without_a_model_the_suggested_section_is_a_gap(db_session, cast):
+    root = await issue(db_session, cast.world, cast.world.home, "Root")
+    data = await pack(db_session, cast.priya, root.display_key, sections=["suggested"])
+    assert data["sections"] == [] and data["gaps"] == [{"section": "suggested", "code": "ai_level_0"}]
+
+
+async def test_an_anonymous_reader_gets_not_found_for_a_private_wiki_and_a_missing_one(db_session, cast):
+    from specivo.core.exceptions import NotFoundError
+    from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
+    from specivo.services.anonymous_user_service import get_anonymous_user
+
+    home, hidden = cast.world.home, cast.world.hidden
+    await page(db_session, cast.world, hidden, "Secret plan", "Hidden.")
+    home.is_public = True
+    await set_anonymous_permissions(db_session, home, ["view_issues", "view_wiki"], cast.world.admin)
+    await set_anonymous_access_enabled(db_session, True, cast.world.admin, confirmed_projects=[home.key])
+    await db_session.commit()
+    anonymous = await get_anonymous_user(db_session)
+    assert anonymous is not None
+    answers = []
+    for ref in (f"wiki:{hidden.key}/secret-plan", "wiki:NOPE/secret-plan", f"wiki:{home.key}/nope"):
+        with pytest.raises(NotFoundError) as caught:
+            await context_pack.build(db_session, anonymous, ref)
+        answers.append((caught.value.status_code, caught.value.code))
+    assert len(set(answers)) == 1

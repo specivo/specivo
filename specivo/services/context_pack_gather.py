@@ -15,7 +15,9 @@ here is one the reader may see, and the reads filter before they cap:
 
 Each item keeps the best way to it (:func:`best_way`): the steps (one or
 two edges, each with its provenance) whose weight times confidence is
-highest; ties go to the way first met. The ``why`` of a line is that way's
+highest; among equals, the one whose ``why`` sorts first, so the result never
+depends on the order a read returns edges in. A real way (a link) always
+replaces an open suggestion to the same item. The ``why`` of a line is that way's
 edge kinds (``["typed_link:documents"]``, ``["parent", "typed_link:implements"]``).
 """
 
@@ -35,12 +37,9 @@ from specivo.services.context_pack_score import Step, confidence, kind_weight
 from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
 from specivo.services.entity_link_decisions import DECISION_KINDS
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey
+from specivo.services.entity_link_service import KIND_CHILD, KIND_PARENT, KIND_RELATION, KIND_SIMILAR
 from specivo.services.entity_link_types import DECISION, ISSUE, WIKI_PAGE
 
-KIND_PARENT = "parent"
-KIND_CHILD = "child"
-KIND_RELATION = "relation"
-KIND_SIMILAR = "similar"
 #: What the second hop may step over: typed links, the decision log, parent and child.
 SECOND_HOP_KINDS = frozenset({KIND_TYPED_LINK, KIND_PARENT, KIND_CHILD}) | DECISION_KINDS
 #: What the first hop reads (``similar`` is added at AI level 1).
@@ -93,14 +92,15 @@ def strength(steps: list[Step], *, to_decision: bool) -> float:
 
 
 def best_way(ways: Iterable[list[Step]], *, to_decision: bool) -> list[Step]:
-    """The strongest of *ways* (lists of steps); the first met among equals."""
-    best: list[Step] = []
-    best_value = -1.0
-    for way in ways:
-        value = strength(way, to_decision=to_decision)
-        if value > best_value:
-            best, best_value = way, value
-    return best
+    """The strongest of *ways* (lists of steps); among equals, the one whose ``why`` sorts first."""
+    return min(ways, key=lambda way: (-strength(way, to_decision=to_decision), _way_key(way)), default=[])
+
+
+def _way_key(way: list[Step]) -> tuple[str, ...]:
+    """A stable order between equally strong ways: their steps' ``why``, then their origins."""
+    whys = tuple(step.why for step in way)
+    origins = tuple(str((step.provenance or {}).get("origin", "")) for step in way)
+    return (*whys, *origins)
 
 
 def step_of(edge: LinkEdge, here: str) -> Step:
@@ -143,7 +143,7 @@ async def gather(
     suggestions: bool,
 ) -> Neighbourhood:
     """The items around *root* that *user* may see, each with its best way; see the module docstring."""
-    from specivo.services.entity_link_service import EntityLinkService, _Reader
+    from specivo.services.entity_link_service import EntityLinkService, _Reader  # the reader both reads share
 
     service = EntityLinkService()
     reader = _Reader(session, user)
@@ -191,8 +191,13 @@ def _keep_best(hood: Neighbourhood, graph: LinkGraph, ways: Ways) -> None:
     for ref, options in ways.items():
         key = graph.keys[ref]
         way = best_way((steps for steps, _edge in options), to_decision=key[0] == DECISION)
-        edge = next(e for steps, e in options if steps is way)
+        # Equal ways over different edges: the newest edge, then its id, whatever order the read gave.
+        edge = max((e for steps, e in options if _way_key(steps) == _way_key(way)), key=_edge_order)
         hood.candidates[key] = Candidate(key, nodes[ref], way, at=edge.at, passage=edge.passage)
+
+
+def _edge_order(edge: LinkEdge) -> tuple[float, str]:
+    return (edge.at.timestamp() if edge.at else float("-inf"), str(edge.id or ""))
 
 
 def _first_hop(hood: Neighbourhood, graph: LinkGraph) -> None:
@@ -228,8 +233,15 @@ def _second_hop(hood: Neighbourhood, graph: LinkGraph) -> None:
     ways: Ways = {}
     for middle, first in firsts.items():
         for far, edges in _neighbours(graph, middle).items():
-            key = graph.keys[far]
-            if far == here or far in firsts or key in hood.candidates or key[0] not in PACKED_TYPES:
-                continue
-            ways.setdefault(far, []).extend(([*first, step_of(edge, middle)], edge) for edge in edges)
+            if _new_far(hood, graph, far, firsts):
+                ways.setdefault(far, []).extend(([*first, step_of(edge, middle)], edge) for edge in edges)
     _keep_best(hood, graph, ways)
+
+
+def _new_far(hood: Neighbourhood, graph: LinkGraph, far: str, firsts: dict[str, list[Step]]) -> bool:
+    """Whether *far* is an item to reach on the second hop: not the root or a neighbour, not already linked."""
+    key = graph.keys[far]
+    if far == hood.root.ref or far in firsts or key[0] not in PACKED_TYPES:
+        return False
+    existing = hood.candidates.get(key)
+    return existing is None or existing.suggested  # a link replaces a suggestion, never another link

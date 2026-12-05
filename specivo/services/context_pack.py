@@ -41,7 +41,7 @@ from specivo.core.constants import (
     CONTEXT_PACK_SECTION_MAX_ITEMS,
     SIMILAR_LINKS_MIN_ITEMS,
 )
-from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.time_window import TimeWindow
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -102,7 +102,8 @@ async def resolve_pack_root(session: AsyncSession, user: User, ref: str) -> Node
         raise ValidationError("ref is an issue (ACME-12), a wiki page (wiki:ACME/slug) or a decision", field="ref")
     try:
         root = await resolve_root(session, user, text)
-    except NotFoundError, PermissionDeniedError:
+    except NotFoundError, PermissionDeniedError, AnonymousAccessDeniedError:
+        # The anonymous reader is refused a private project's wiki with a 401: answer as for a missing one.
         raise NotFoundError(f"{format_item_ref(parsed)} not found") from None
     if root[0] not in ROOT_TYPES:
         raise NotFoundError(f"{format_item_ref(parsed)} not found")
@@ -125,10 +126,16 @@ async def context_of(
     *,
     window: TimeWindow | None = None,
     now: datetime | None = None,
+    bodies: bool = True,
+    ai: bool = True,
 ) -> PackContext:
-    """Everything the sections read, for *user*: the neighbourhood, its texts and, at level 1, the cosines."""
+    """Everything the sections read, for *user*: the neighbourhood, its texts and, at level 1, the cosines.
+
+    Without *bodies* the texts are not read (only the last changes, enough to
+    rank); without *ai* the pack stays at level 0 whatever the instance has.
+    """
     window = window or TimeWindow()
-    model_id = await level_of(session, window)
+    model_id = await level_of(session, window) if ai else None
     hood = await gather(session, user, root, window=window, suggestions=model_id is not None)
     project = await _project_of(session, hood)
     ctx = PackContext(
@@ -142,7 +149,7 @@ async def context_of(
         level=1 if model_id is not None else 0,
         root_names=_names_of(hood),
     )
-    ctx.texts = await load_texts(session, list(hood.candidates))
+    ctx.texts = await load_texts(session, list(hood.candidates), bodies=bodies, as_of=window.as_of)
     if model_id is not None:
         ctx.centred = await _centred(session, model_id, root, hood)
     return ctx
@@ -191,8 +198,11 @@ async def build(
 async def ranked_neighbourhood(
     session: AsyncSession, user: User, root: NodeKey, *, limit: int, window: TimeWindow | None = None
 ) -> list[NodeKey]:
-    """*root* and its *limit* best linked issues and pages for *user*: the neighbourhood ``who_knows`` ranks."""
-    ctx = await context_of(session, user, root, window=window)
+    """*root* and its *limit* best linked issues and pages for *user*: the neighbourhood ``who_knows`` ranks.
+
+    Links only (no suggestions, no similarity) and no texts: the ranking, not the pack.
+    """
+    ctx = await context_of(session, user, root, window=window, bodies=False, ai=False)
     return neighbourhood_items(ctx, limit)
 
 

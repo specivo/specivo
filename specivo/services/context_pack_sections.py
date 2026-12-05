@@ -20,6 +20,7 @@ only from the neighbourhood the reader's graph reads returned
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -79,7 +80,6 @@ def ranked(ctx: PackContext, candidates: Sequence[Candidate]) -> list[tuple[floa
 
 def make_item(ctx: PackContext, candidate: Candidate, score: float, excerpt: str) -> PackItem:
     node = candidate.node
-    text = ctx.texts.get(candidate.key)
     last = candidate.steps[-1] if candidate.steps else None
     item = PackItem(
         ref=node.ref,
@@ -87,7 +87,7 @@ def make_item(ctx: PackContext, candidate: Candidate, score: float, excerpt: str
         title=node.title,
         status=node.status,
         url=node.url,
-        updated_at=text.updated_at if text is not None else candidate.at,
+        updated_at=last_change(ctx, candidate),
         why=candidate.why,
         provenance=last.provenance if last is not None else None,
         state="unconfirmed (similarity)" if candidate.suggested else scoring.state(candidate.steps),
@@ -177,11 +177,17 @@ async def collect_people(ctx: PackContext) -> list[PackItem]:
 
 
 async def collect_suggested(ctx: PackContext) -> list[PackItem]:
-    """Open suggested links to the root, closest first: the centred cosine, else the raw one."""
+    """Open suggested links to the root, closest first.
+
+    One scale for all of them: the centred cosine when every one has a finite
+    value, else the raw cosine of the suggestion (a missing or NaN value counts 0).
+    """
+    candidates = ctx.hood.of_type(ISSUE, WIKI_PAGE, suggested=True)
+    centred = all(_finite(ctx.centred.get(c.key)) for c in candidates)
     scored: list[tuple[float, Candidate]] = []
-    for candidate in ctx.hood.of_type(ISSUE, WIKI_PAGE, suggested=True):
-        value = ctx.centred.get(candidate.key, candidate.similar_score)
-        scored.append((round(value or 0.0, scoring.SCORE_DIGITS), candidate))
+    for candidate in candidates:
+        value = ctx.centred.get(candidate.key) if centred else candidate.similar_score
+        scored.append((round(value, scoring.SCORE_DIGITS) if value is not None and _finite(value) else 0.0, candidate))
     scored.sort(key=lambda pair: scoring.order_key(pair[0], pair[1].node.ref))
     return [make_item(ctx, candidate, score, _own_excerpt(ctx, candidate)) for score, candidate in scored]
 
@@ -196,8 +202,19 @@ def _concepts_on(ctx: PackContext) -> bool | str:
     return True if (ctx.project.settings or {}).get(ENABLED_SETTING) else GAP_CONCEPTS_OFF
 
 
-def _level_one(ctx: PackContext) -> bool:
-    return ctx.level >= 1
+#: The gaps of a ``suggested`` section that cannot be filled: no embedding model, or a read as of a past time.
+GAP_AI_OFF = "ai_level_0"
+GAP_AS_OF = "as_of"
+
+
+def _level_one(ctx: PackContext) -> bool | str:
+    if ctx.level >= 1:
+        return True
+    return GAP_AS_OF if ctx.window.as_of is not None else GAP_AI_OFF
+
+
+def _finite(value: float | None) -> bool:
+    return value is not None and math.isfinite(value)
 
 
 def register_builtin_sections() -> None:

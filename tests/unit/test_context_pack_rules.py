@@ -14,6 +14,7 @@ from specivo.services.context_pack_budget import allocate, estimate_tokens, shar
 from specivo.services.context_pack_excerpt import page_excerpt
 from specivo.services.context_pack_format import compact
 from specivo.services.context_pack_score import Step
+from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode
 
 pytestmark = pytest.mark.unit
 
@@ -261,3 +262,68 @@ def test_compact_lists_one_line_per_item_with_its_excerpt_and_the_gaps() -> None
         "## gaps",
         "- glossary: concept_extraction_off",
     ]
+
+
+def test_room_a_later_short_section_left_goes_back_to_an_earlier_one_that_overflowed() -> None:
+    sections = [
+        ("specs", 0.5, [Line("a", 40), Line("b", 40), Line("c", 40)]),  # share 50: a only, at first
+        ("issues", 0.5, [Line("d", 5)]),  # share 50 + 10 carried, uses 5
+    ]
+    out = allocate(sections, 100, max_items=10)
+    assert [[line.ref for line in a.kept] for a in out] == [["a", "b"], ["d"]]
+    assert [a.omitted for a in out] == [1, 0] and sum(a.tokens for a in out) == 85
+
+
+def test_the_second_pass_keeps_the_rank_order_and_the_item_limit() -> None:
+    sections = [("specs", 0.5, [Line("a", 30), Line("b", 60), Line("c", 10)]), ("people", 0.5, [])]
+    (specs, _people) = allocate(sections, 100, max_items=2)
+    assert [line.ref for line in specs.kept] == ["a", "c"] and specs.omitted == 1
+
+
+# -- the neighbourhood's ways ------------------------------------------------------
+
+
+def _node(ref: str, node_type: str = "issue") -> LinkNode:
+    return LinkNode(ref=ref, type=node_type, title=ref, status=None, url=None)
+
+
+def _graph(refs: dict[str, int], edges: list[LinkEdge]) -> LinkGraph:
+    graph = LinkGraph(root=_node("ACME-1"), nodes=[_node(ref) for ref in refs], edges=edges)
+    graph.keys = {ref: ("issue", number) for ref, number in refs.items()}
+    return graph
+
+
+def test_a_linked_second_hop_replaces_an_open_suggestion() -> None:
+    from specivo.services.context_pack_gather import Neighbourhood, _first_hop, _second_hop
+
+    refs = {"ACME-1": 1, "ACME-2": 2, "ACME-3": 3}
+    first = _graph(refs, [LinkEdge("ACME-1", "ACME-2", "parent", "out"), LinkEdge("ACME-1", "ACME-3", "similar", None)])
+    second = _graph(
+        refs,
+        [
+            LinkEdge("ACME-1", "ACME-2", "parent", "out"),
+            LinkEdge("ACME-2", "ACME-3", "typed_link", "out", "implements"),
+        ],
+    )
+    hood = Neighbourhood(_node("ACME-1"))
+    _first_hop(hood, first)
+    assert hood.candidates[("issue", 3)].suggested is True
+    _second_hop(hood, second)
+    linked = hood.candidates[("issue", 3)]
+    assert linked.suggested is False and linked.why == ["parent", "typed_link:implements"]
+
+
+def test_equal_ways_do_not_depend_on_the_order_edges_come_in() -> None:
+    from specivo.services.context_pack_gather import Neighbourhood, _first_hop
+
+    old, new = NOW - timedelta(days=300), NOW - timedelta(days=3)
+    edges = [
+        LinkEdge("ACME-1", "ACME-2", "wiki_link", "out", at=old, id="a"),
+        LinkEdge("ACME-1", "ACME-2", "mention", "out", at=new, id="b"),
+    ]
+    picks = []
+    for order in (edges, list(reversed(edges))):
+        hood = Neighbourhood(_node("ACME-1"))
+        _first_hop(hood, _graph({"ACME-1": 1, "ACME-2": 2}, order))
+        picks.append((hood.candidates[("issue", 2)].why, hood.candidates[("issue", 2)].at))
+    assert picks[0] == picks[1] == (["mention"], new)  # "mention" sorts before "wiki_link"
