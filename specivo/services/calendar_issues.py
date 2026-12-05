@@ -92,6 +92,8 @@ async def _base(query: CalendarQuery) -> Select[Issue, str, bool]:
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
         .where(_scope_clause(query.scope), await readable_issues_clause(query.session, query.reader))
     )
+    if query.assignee_id is not None:
+        stmt = stmt.where(Issue.assigned_to_id == query.assignee_id)
     return stmt.where(IssueStatus.category.not_in(CLOSED_CATEGORIES)) if query.open_only else stmt
 
 

@@ -60,6 +60,8 @@ async def visible_patterns(query: CalendarQuery) -> list[tuple[RecurringPattern,
         stmt = stmt.where(RecurringPattern.project_id == query.scope.project.id)
     else:
         stmt = stmt.where(RecurringPattern.template_assigned_to_id == query.scope.subject_id)
+    if query.assignee_id is not None:
+        stmt = stmt.where(RecurringPattern.template_assigned_to_id == query.assignee_id)
     rows = (await query.session.execute(stmt.order_by(RecurringPattern.id))).tuples().all()
     readable = await readable_project_ids(query.session, query.reader, {project.id for _pattern, project in rows})
     visibility: dict[int, str | None] = {}

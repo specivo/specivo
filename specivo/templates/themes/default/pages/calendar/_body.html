@@ -1,0 +1,12 @@
+{#- The part of a calendar page that navigation swaps: toolbar plus the view.
+
+    Answered alone to an htmx request (specivo.web.pages.calendar); boosted links and the filter form
+    inside target this wrapper and select it from the answer. The view is chosen by state.view:
+    the month and week grids plug in here next to the agenda.
+-#}
+<div id="sp-calendar" class="sp-calendar" hx-target="#sp-calendar" hx-select="#sp-calendar" hx-swap="outerHTML show:none" data-testid="calendar" data-view="{{ state.view }}">
+  {% include "pages/calendar/_toolbar.html" %}
+  <div class="sp-cal-view-body">
+    {% include "pages/calendar/_agenda.html" %}
+  </div>
+</div>

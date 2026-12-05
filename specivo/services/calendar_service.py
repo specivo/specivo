@@ -16,6 +16,10 @@ the timeline. It takes:
   the reader's days (422 beyond).
 - **kinds**: any of :func:`known_kinds` (422 for another); by default every
   kind but ``issue_span``.
+- **assignee** (``project:KEY`` only, 422 ``assignee`` otherwise): one
+  person's issues and recurring patterns, by login or ``me``; versions and
+  sprints stay. A person the reader may not list answers the same 404 as an
+  unknown login (``visible_users_clause``).
 
 Items come from **providers**, one per group of kinds (issues; versions and
 sprints; recurring patterns). Each filters for the reader in SQL before it
@@ -45,7 +49,7 @@ from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import recipient_timezone
 from specivo.core.time_window import SINCE, UNTIL, TimeWindow
 from specivo.models.user import User
-from specivo.services.calendar_access import parse_scope, resolve_scope
+from specivo.services.calendar_access import listed_assignee, parse_scope, resolve_scope
 from specivo.services.calendar_issues import IssueItems, overdue_items
 from specivo.services.calendar_model import (
     DEFAULT_DAYS_AHEAD,
@@ -55,6 +59,7 @@ from specivo.services.calendar_model import (
     MAX_ITEMS,
     MAX_WINDOW_DAYS,
     RECURRING,
+    SCOPE_ME,
     SPRINT,
     VERSION,
     CalendarItem,
@@ -63,6 +68,7 @@ from specivo.services.calendar_model import (
     CalendarResult,
     CalendarScope,
     CalendarWindow,
+    ResolvedScope,
 )
 from specivo.services.calendar_plans import PlanItems
 from specivo.services.calendar_recurring import RecurringItems
@@ -166,6 +172,21 @@ def day_start(day: date, zone: tzinfo) -> datetime:
     return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
 
 
+async def assignee_id(session: AsyncSession, reader: User, scope: ResolvedScope, assignee: str | None) -> int | None:
+    """The id of the person a project read is narrowed to (``me`` is the reader); None for no filter.
+
+    422 (``assignee``) outside a project scope; the uniform 404 for a login the reader may not list.
+    """
+    wanted = (assignee or "").strip()
+    if not wanted:
+        return None
+    if scope.project is None:
+        raise ValidationError("assignee narrows a project scope only", field="assignee")
+    if wanted.lower() == SCOPE_ME:
+        return reader.id
+    return (await listed_assignee(session, reader, wanted)).id
+
+
 def _sort_key(window: CalendarWindow, item: CalendarItem) -> tuple:
     timed = not item.all_day
     at = item.start if isinstance(item.start, datetime) else None
@@ -195,20 +216,28 @@ class CalendarService:
         now: datetime | None = None,
         max_days: int = MAX_WINDOW_DAYS,
         open_only: bool = False,
+        assignee: str | None = None,
     ) -> CalendarResult:
         """The items *reader* may see, in order; see the module docstring for the arguments and limits.
 
         *max_days* widens the longest window for a caller that is not a
         request's choice (the ICS feeds read 30 days back and 365 ahead).
         *open_only* leaves closed issues out before the limit and skips the
-        overdue list (the feeds show neither).
+        overdue list (the feeds show neither). *assignee* narrows a project
+        scope to one person (see the module docstring).
         """
         parsed = parse_scope(scope)
         wanted = parse_kinds(kinds)
         frame = calendar_window(window, reader.timezone, now, max_days=max_days)
         resolved = await resolve_scope(session, reader, parsed)
         query = CalendarQuery(
-            session=session, reader=reader, scope=resolved, window=frame, kinds=wanted, open_only=open_only
+            session=session,
+            reader=reader,
+            scope=resolved,
+            window=frame,
+            kinds=wanted,
+            open_only=open_only,
+            assignee_id=await assignee_id(session, reader, resolved, assignee),
         )
         found: list[CalendarItem] = []
         for provider in _PROVIDERS:

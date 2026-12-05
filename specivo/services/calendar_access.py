@@ -109,11 +109,11 @@ async def _readable_project(session: AsyncSession, reader: User, key: str) -> Pr
     return project
 
 
-async def _listed_user(session: AsyncSession, reader: User, login: str) -> User:
-    # Same rule as the user autocomplete: only active accounts can be named.
-    stmt = select(User).where(
-        func.lower(User.login) == login.strip().lower(), User.status == "active", real_users_clause()
-    )
+async def _listed_user(session: AsyncSession, reader: User, login: str, *, active_only: bool = True) -> User:
+    # Same rule as the user autocomplete: only active accounts can be named (a scope).
+    stmt = select(User).where(func.lower(User.login) == login.strip().lower(), real_users_clause())
+    if active_only:
+        stmt = stmt.where(User.status == "active")
     visible = await visible_users_clause(session, reader)
     if visible is not None:
         stmt = stmt.where(visible)
@@ -121,6 +121,22 @@ async def _listed_user(session: AsyncSession, reader: User, login: str) -> User:
     if found is None:
         raise user_not_found(login)
     return found
+
+
+async def listed_assignee(session: AsyncSession, reader: User, login: str) -> User:
+    """The person *login* names for an assignee filter, if *reader* may list them; else the uniform 404.
+
+    Deactivated people count (their issues can still be on a calendar); hidden
+    and unknown logins get the same answer, so the filter tells nothing new.
+    """
+    if not login.strip() or len(login) > MAX_SCOPE_CHARS:
+        raise user_not_found(login[:MAX_SCOPE_CHARS])
+    return await _listed_user(session, reader, login, active_only=False)
+
+
+async def has_issue_module(session: AsyncSession, project_id: int) -> bool:
+    """Whether the project has the issue tracking module on (a calendar of a project without it is empty)."""
+    return bool(await session.scalar(select(module_on_clause(project_id))))
 
 
 def module_on_clause(project_id_column: ColumnElement[int] | object) -> ColumnElement[bool]:

@@ -1,0 +1,208 @@
+/* Calendar pages (/calendar/, /projects/KEY/calendar/): toolbar, filters and the agenda.
+
+   The agenda reads as a date rail: each day's numeral sits in a left column, its items to the
+   right, today marked with the accent. Below 480px the numeral moves into the heading row.
+   Secondary text uses --sp-text-secondary (--sp-text-muted is below AA); the marker badges carry
+   their own colours, each 7:1 or better against its fill. */
+
+.sp-cal-header .sp-cal-lead {
+  max-width: 46rem; margin: var(--sp-space-xs) 0 0;
+  font-size: var(--sp-font-size-sm); line-height: 1.55; color: var(--sp-text-secondary);
+}
+
+.sp-calendar { --sp-cal-rail: 4.75rem; }
+
+/* Toolbar: the period heading, its pager and the view switch on one line that wraps. */
+.sp-cal-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-md) var(--sp-space-lg);
+  margin-bottom: var(--sp-space-lg);
+}
+.sp-cal-range {
+  flex: 1 1 16rem; min-width: 0; margin: 0;
+  font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 600;
+  line-height: 1.25; color: var(--sp-text-primary); font-variant-numeric: lining-nums;
+}
+.sp-cal-range span[aria-hidden] { margin: 0 0.3em; color: var(--sp-text-secondary); font-weight: 400; }
+.sp-cal-range:focus { outline: none; }
+.sp-cal-range:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 4px; border-radius: 2px; }
+
+.sp-cal-pager { display: flex; gap: var(--sp-space-xs); }
+.sp-cal-pager-btn { align-self: auto; gap: var(--sp-space-xs); white-space: nowrap; }
+.sp-cal-pager-btn svg { width: 16px; height: 16px; flex: none; }
+.sp-cal-pager-btn[aria-current] { border-color: var(--sp-text-secondary); font-weight: 600; }
+
+.sp-cal-views {
+  display: inline-flex; border: 1px solid var(--sp-border-strong); border-radius: var(--sp-border-radius);
+  overflow: hidden; background: var(--sp-bg-surface);
+}
+.sp-cal-view {
+  display: inline-flex; align-items: center; min-height: var(--sp-control-height); padding: 0 var(--sp-space-lg);
+  font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); text-decoration: none;
+  border-left: 1px solid var(--sp-border-strong);
+}
+.sp-cal-view:first-child { border-left: 0; }
+a.sp-cal-view:hover { color: var(--sp-text-primary); background: var(--sp-bg-page); }
+.sp-cal-view:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: -3px; }
+.sp-cal-view-current {
+  color: var(--sp-text-primary); font-weight: 600; background: var(--sp-bg-page);
+  box-shadow: inset 0 -3px 0 var(--sp-accent);
+}
+.sp-cal-view-off { color: #6b6b7b; cursor: not-allowed; }
+
+/* Filters: the kinds as a row of checkboxes, the assignee field, Apply. */
+.sp-cal-filters {
+  margin-bottom: var(--sp-space-xl); padding: var(--sp-space-md) var(--sp-space-lg);
+  background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
+}
+.sp-cal-kinds { min-width: 0; }
+.sp-cal-kinds-list {
+  display: flex; flex-wrap: wrap; gap: 0 var(--sp-space-lg); align-items: center;
+  min-height: var(--sp-control-height);
+}
+.sp-cal-kind-check {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 2rem;
+  font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); cursor: pointer;
+}
+.sp-cal-kind-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--sp-text-primary); }
+.sp-cal-filters .sp-form-field > .filter-label { color: var(--sp-text-secondary); }
+.sp-cal-assignee { min-width: 13rem; }
+/* The combobox's row sizing (flex-basis 11rem) would be a height in this column. */
+.sp-cal-assignee .sp-filter-combo { flex: none; }
+.sp-cal-clear { align-self: center; font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); }
+.sp-cal-notice {
+  margin: calc(-1 * var(--sp-space-md)) 0 var(--sp-space-xl); font-size: var(--sp-font-size-sm);
+  color: var(--sp-text-primary);
+}
+
+.sp-cal-banner {
+  margin-bottom: var(--sp-space-lg); padding: var(--sp-space-md) var(--sp-space-lg);
+  background: var(--sp-warning-subtle); border: 1px solid #f3d9a4; border-radius: var(--sp-border-radius);
+  font-size: var(--sp-font-size-sm); color: #6b4300;
+}
+.sp-cal-note { margin: var(--sp-space-md) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+
+/* The Overdue group: a tinted block above the days. */
+.sp-cal-overdue {
+  margin-bottom: var(--sp-space-xl); padding: var(--sp-space-md) var(--sp-space-lg) var(--sp-space-sm);
+  background: #fdf6f5; border: 1px solid #f1d4d0; border-left: 4px solid #b42318;
+  border-radius: var(--sp-border-radius-lg);
+}
+.sp-cal-overdue-h {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-sm);
+  margin: 0 0 var(--sp-space-xs); font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg);
+  font-weight: 600; color: #8f1d12;
+}
+.sp-cal-count { font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); font-weight: 400; color: var(--sp-text-secondary); }
+
+/* Days: the numeral rail on the left, the items on the right. */
+.sp-cal-days { border-top: 1px solid var(--sp-border); }
+.sp-cal-day {
+  display: grid; grid-template-columns: var(--sp-cal-rail) minmax(0, 1fr); column-gap: var(--sp-space-lg);
+  padding: var(--sp-space-lg) 0; border-bottom: 1px solid var(--sp-border);
+}
+.sp-cal-day-h {
+  grid-column: 1 / -1; display: grid; grid-template-columns: var(--sp-cal-rail) minmax(0, 1fr) auto;
+  column-gap: var(--sp-space-lg); align-items: baseline; margin: 0 0 var(--sp-space-xs);
+  font-size: var(--sp-font-size-base); font-weight: 600; color: var(--sp-text-primary);
+}
+.sp-cal-day-h:focus { outline: none; }
+.sp-cal-day-h:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 2px; border-radius: 2px; }
+.sp-cal-date { display: contents; }
+.sp-cal-date-num {
+  font-family: var(--sp-font-display); font-size: 2.15rem; font-weight: 600; line-height: 1;
+  text-align: right; color: var(--sp-text-primary); font-variant-numeric: lining-nums tabular-nums;
+}
+.sp-cal-date-text { min-width: 0; overflow-wrap: anywhere; }
+.sp-cal-rel {
+  justify-self: end; padding: 1px 10px; border-radius: 999px;
+  font-size: var(--sp-font-size-xs); font-weight: 600; background: #f4e6c4; color: #5c420c;
+}
+.sp-cal-rel-soft { background: var(--sp-bg-page); color: var(--sp-text-secondary); font-weight: 500; }
+.sp-cal-day > .sp-cal-list { grid-column: 2; }
+.sp-cal-day-today { position: relative; }
+.sp-cal-day-today::before {
+  content: ''; position: absolute; left: calc(-1 * var(--sp-space-md)); top: var(--sp-space-lg); bottom: var(--sp-space-lg);
+  width: 3px; border-radius: 2px; background: var(--sp-accent);
+}
+.sp-cal-day-today .sp-cal-date-num { color: #8a6514; }
+.sp-cal-day-past .sp-cal-date-num { color: var(--sp-text-secondary); font-weight: 400; }
+
+/* Items */
+.sp-cal-list { list-style: none; margin: 0; padding: 0; }
+.sp-cal-item {
+  display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); column-gap: var(--sp-space-md);
+  padding: var(--sp-space-sm) 0;
+}
+.sp-cal-item + .sp-cal-item { border-top: 1px dashed var(--sp-border); }
+.sp-cal-kind {
+  display: inline-flex; align-self: start; align-items: center; gap: 6px; min-width: 0; padding-top: 2px;
+  font-size: var(--sp-font-size-xs); font-weight: 500; color: var(--sp-text-secondary);
+}
+.sp-cal-kind-icon { width: 15px; height: 15px; flex: none; }
+.sp-cal-kind-issue-due .sp-cal-kind-icon { color: #b42318; }
+.sp-cal-kind-issue-start .sp-cal-kind-icon { color: #1d4ed8; }
+.sp-cal-kind-version .sp-cal-kind-icon { color: #6d28d9; }
+.sp-cal-kind-sprint .sp-cal-kind-icon { color: #8a6514; }
+.sp-cal-kind-recurring .sp-cal-kind-icon { color: #0e7490; }
+.sp-cal-item-main { min-width: 0; }
+.sp-cal-item-link {
+  color: var(--sp-text-primary); text-decoration: none; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere;
+}
+.sp-cal-item-link:hover .sp-cal-title { text-decoration: underline; text-underline-offset: 2px; }
+.sp-cal-item-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 2px; border-radius: 2px; }
+.sp-cal-ref {
+  margin-right: 0.35em; font-family: var(--sp-font-mono); font-size: 0.86em; font-weight: 500;
+  color: var(--sp-text-secondary); white-space: nowrap;
+}
+.sp-cal-item-closed .sp-cal-title { color: var(--sp-text-secondary); text-decoration: line-through; text-decoration-thickness: 1px; }
+.sp-cal-meta {
+  display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-md); margin: 2px 0 0;
+  font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
+}
+.sp-cal-meta:empty { display: none; }
+.sp-cal-project { font-family: var(--sp-font-mono); }
+.sp-cal-time { font-weight: 600; color: var(--sp-text-primary); font-variant-numeric: tabular-nums; }
+
+.sp-cal-markers { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); margin: var(--sp-space-xs) 0 0; }
+.sp-cal-marker {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 9px 2px 7px;
+  border: 1px solid; border-radius: 999px; font-size: var(--sp-font-size-xs); font-weight: 500; line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.sp-cal-marker svg { width: 13px; height: 13px; flex: none; }
+.sp-cal-marker-risk { background: #fff7e6; border-color: #efd29a; color: #6b4300; }
+.sp-cal-marker-overdue { background: #fdeceb; border-color: #f1c4bf; color: #8f1d12; }
+
+/* Empty state and "Load more" */
+.sp-cal-empty {
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-space-xs);
+  padding: var(--sp-space-3xl) var(--sp-space-lg); text-align: center;
+  background: var(--sp-bg-surface); border: 1px dashed var(--sp-border-strong); border-radius: var(--sp-border-radius-lg);
+}
+.sp-cal-empty svg { width: 36px; height: 36px; color: var(--sp-text-secondary); }
+.sp-cal-empty-title { margin: var(--sp-space-sm) 0 0; font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600; }
+.sp-cal-empty-hint { max-width: 32rem; margin: 0; font-size: var(--sp-font-size-sm); line-height: 1.55; color: var(--sp-text-secondary); }
+.sp-cal-more { display: flex; justify-content: center; margin-top: var(--sp-space-xl); }
+
+@media (max-width: 768px) {
+  .sp-calendar { --sp-cal-rail: 3.5rem; }
+  .sp-cal-range { flex-basis: 100%; font-size: var(--sp-font-size-lg); }
+  .sp-cal-date-num { font-size: 1.75rem; }
+  .sp-cal-day-today::before { left: calc(-1 * var(--sp-space-sm)); }
+}
+
+@media (max-width: 480px) {
+  .sp-cal-pager { flex: 1 1 100%; }
+  .sp-cal-pager-btn { flex: 1; justify-content: center; padding-left: var(--sp-space-sm); padding-right: var(--sp-space-sm); }
+  .sp-cal-views { flex: 1 1 100%; }
+  .sp-cal-view { flex: 1; justify-content: center; padding: 0 var(--sp-space-sm); }
+  .sp-cal-filters { padding: var(--sp-space-md); }
+  .sp-cal-assignee { min-width: 0; }
+  /* The day stacks: numeral and date in one heading row, the items full width below. */
+  .sp-cal-day { grid-template-columns: minmax(0, 1fr); }
+  .sp-cal-day-h { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-space-sm); margin-bottom: var(--sp-space-sm); }
+  .sp-cal-date-num { font-size: 1.5rem; text-align: left; }
+  .sp-cal-day > .sp-cal-list { grid-column: 1; }
+  .sp-cal-item { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
+  .sp-cal-overdue { padding: var(--sp-space-md); }
+}

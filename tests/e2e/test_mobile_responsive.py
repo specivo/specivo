@@ -13,7 +13,7 @@ import re
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.conftest import VIEWPORTS
+from tests.e2e.conftest import RESPONSIVE_PROJECT_KEY, VIEWPORTS
 
 pytestmark = [pytest.mark.e2e]
 
@@ -501,3 +501,59 @@ class TestResponsiveCalendarFeeds:
         selected = field.evaluate("el => el.value.substring(el.selectionStart, el.selectionEnd)")
         assert selected == field.input_value()
         assert selected.endswith(".ics")
+
+
+class TestResponsiveCalendar:
+    """The calendar pages (agenda): toolbar, filters and items fit every viewport, nothing scrolls sideways."""
+
+    LONG_TITLE = "Prepare the quarterly infrastructure capacity review with the hosting provider and finance"
+
+    @pytest.fixture(autouse=True)
+    def _dated(self, api_client, responsive_project: str) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        from specivo.testing.e2e_base import create_issue
+
+        today = datetime.now(UTC).date()
+        listed = api_client.get(
+            f"/api/v1/agenda/?scope=project:{responsive_project}&since={today}&until={today + timedelta(days=13)}"
+        ).json()
+        if any(item["title"] == self.LONG_TITLE for item in listed["items"]):
+            return
+        from tests.e2e.pages.calendar_page import join_as_developer
+
+        admin = api_client.get("/api/v1/users/autocomplete/", params={"q": "e2e_admin"}).json()[0]
+        join_as_developer(api_client, responsive_project, admin["id"])
+        version = api_client.post(
+            f"/api/v1/projects/{responsive_project}/versions/",
+            json={"name": f"Spring release {today}", "effective_date": (today + timedelta(days=1)).isoformat()},
+        )
+        assert version.status_code == 201, version.text
+        create_issue(
+            api_client,
+            responsive_project,
+            self.LONG_TITLE,
+            due_date=(today + timedelta(days=2)).isoformat(),
+            assigned_to_id=admin["id"],
+            fixed_version_id=version.json()["id"],
+        )
+
+    @pytest.mark.parametrize("path", ["/calendar/", f"/projects/{RESPONSIVE_PROJECT_KEY}/calendar/"])
+    def test_agenda_fits(self, responsive_page: Page, viewport_size: dict, path: str):
+        responsive_page.goto(path)
+        item = responsive_page.get_by_test_id("cal-item").filter(has_text=self.LONG_TITLE).first
+        expect(item).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), f"{path} has horizontal overflow"
+        width = viewport_size["width"]
+        _buttons_within_viewport(responsive_page, ".sp-cal-pager .sp-btn, .sp-cal-view", width)
+        _buttons_within_viewport(responsive_page, ".sp-cal-filters .sp-btn, .sp-cal-kind-check", width)
+        _buttons_within_viewport(responsive_page, ".sp-cal-marker, .sp-cal-item-link", width)
+        # Items stay readable: the title gets most of the row, never a sliver.
+        link = item.locator(".sp-cal-item-link").bounding_box()
+        assert link and link["width"] >= min(220, width * 0.6), f"item title squeezed to {link}"
+        # The toolbar wraps on phones: the pager goes under the period heading.
+        heading = responsive_page.get_by_test_id("cal-range").bounding_box()
+        pager = responsive_page.locator(".sp-cal-pager").bounding_box()
+        assert heading and pager
+        if width <= 768:
+            assert pager["y"] >= heading["y"] + heading["height"] - 1, "pager should wrap below the heading"

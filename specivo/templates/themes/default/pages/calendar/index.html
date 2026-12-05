@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "components/calendar_feeds.html" import calendar_feeds_link %}
+
+{% block title %}{% if project %}{% trans %}Calendar{% endtrans %} - {{ project.name }}{% else %}{% trans %}My calendar{% endtrans %}{% endif %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% if project %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Calendar")}
+]) }}
+{% else %}
+{{ breadcrumbs([{"label": _("Home"), "url": base ~ "/"}, {"label": _("My calendar")}]) }}
+{% endif %}
+
+<div class="page-header sp-cal-header">
+  <div>
+    <h1>{% if project %}{% trans %}Calendar{% endtrans %}{% else %}{% trans %}My calendar{% endtrans %}{% endif %}</h1>
+    <p class="sp-cal-lead">{% if project %}{% trans %}Due and start dates of the project's issues, its versions, sprints and recurring tasks.{% endtrans %}{% else %}{% trans %}Your assigned issues by due and start date, with the versions, sprints and recurring tasks that concern you.{% endtrans %}{% endif %}
+      {% trans zone=user.timezone or 'UTC' %}Days follow your time zone, %(zone)s.{% endtrans %}</p>
+  </div>
+  <div class="page-header-actions">
+    {{ calendar_feeds_link(project.key if project else '') }}
+  </div>
+</div>
+
+{% include "pages/calendar/_body.html" %}
+{% endblock %}

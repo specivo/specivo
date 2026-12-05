@@ -17,6 +17,7 @@ from specivo.web.pages.ai_spend_reports import router as ai_spend_report_pages
 from specivo.web.pages.ai_subscriptions import router as ai_subscription_pages
 from specivo.web.pages.ai_usage import router as ai_usage_pages
 from specivo.web.pages.auth import router as auth_pages
+from specivo.web.pages.calendar import router as calendar_pages
 from specivo.web.pages.calendar_feeds import router as calendar_feed_pages
 from specivo.web.pages.connected_accounts import router as connected_account_pages
 from specivo.web.pages.dashboard import router as dashboard_pages
@@ -53,6 +54,7 @@ web_router.include_router(connected_account_pages)
 web_router.include_router(email_change_pages)
 web_router.include_router(hermes_receiver_pages)
 web_router.include_router(calendar_feed_pages)
+web_router.include_router(calendar_pages)
 # Before the project and admin pages, whose paths could otherwise match first.
 web_router.include_router(ai_spend_report_pages)
 web_router.include_router(ai_issue_usage_pages)
