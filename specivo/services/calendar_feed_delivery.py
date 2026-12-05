@@ -8,7 +8,8 @@
    costs the same two queries (the lookup and the switch), so not even the
    debug query count tells the cases apart.
 2. **429** with ``Retry-After``: past 600 requests an hour from one client
-   address, checked before the lookup (the bucket is the address, so a flood
+   (its IPv4 address or its IPv6 /64, :func:`rate_limit_subject`), checked
+   before the lookup (the bucket is the address, so a flood
    of made-up tokens cannot grow the store); and past 60 requests an hour for
    one feed, checked after the lookup (the bucket is the feed's id). Both are
    skipped when rate limiting is off for the instance.
@@ -41,6 +42,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.client_ip import rate_limit_subject
 from specivo.core.config import get_settings
 from specivo.core.rate_limit import RateLimiter
 from specivo.models.calendar_feed import CalendarFeed
@@ -153,7 +155,7 @@ async def deliver(
     """The answer to a request from address *client* for the feed of *token* (see the module docstring)."""
     if not well_formed(token):
         return NOT_FOUND
-    allowed, retry_after = await _allowed(_client_limiter, client or "unknown")
+    allowed, retry_after = await _allowed(_client_limiter, rate_limit_subject(client or "unknown"))
     if not allowed:
         return _too_many(retry_after)
     resolved = await _service.resolve(session, token)
