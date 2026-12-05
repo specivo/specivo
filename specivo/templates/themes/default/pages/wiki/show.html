@@ -328,6 +328,20 @@
       </nav>
     </div>
 
+    {# Context: what to read before working on the page, best first (the context pack). Collapsed by
+       default and loaded on first opening, so reading a page runs no pack; a signed-in reader only. #}
+    {% if not anonymous %}
+    <details class="sp-context-block" data-testid="wiki-context-block">
+      <summary class="sp-linked-from-summary">{% trans %}Context{% endtrans %}</summary>
+      <div class="sp-context-scroll" id="wiki-context" role="region" aria-label="{{ _('Context') }}"
+           hx-get="{{ base }}/partials/projects/{{ project.key }}/context/?ref={{ ('wiki:' ~ project.key ~ '/' ~ wiki_page.slug) | urlencode }}"
+           hx-trigger="toggle from:closest details once"
+           hx-swap="innerHTML">
+        <div class="sp-context-loading">{% trans %}Loading context…{% endtrans %}</div>
+      </div>
+    </details>
+    {% endif %}
+
     {# Pages button — opens slide-out panel #}
     {% if page_tree %}
     <button class="wiki-pages-trigger" x-data @click="$dispatch('wiki-panel-open')">

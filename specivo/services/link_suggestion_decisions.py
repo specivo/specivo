@@ -82,6 +82,24 @@ def _needed(item: Item, source: Item, target: Item) -> Permission:
     return Permission.EDIT_ISSUES if item[0] == ITEM_ISSUE else Permission.MANAGE_WIKI
 
 
+async def decide_permissions(session: AsyncSession, user: User, root: tuple[str, Any]) -> dict[str, bool]:
+    """Whether *user* may accept or dismiss, from *root*, a suggestion to an issue and to a page.
+
+    What the "Possibly related" block and the Context panel show buttons for;
+    :func:`decide` checks again (cross-project items, the acting principal).
+    """
+    from specivo.services.permission_service import check_permission
+
+    project_id, _ref = await _item_info(session, (root[0], int(root[1])))
+    if root[0] == ITEM_ISSUE:
+        return {
+            ITEM_ISSUE: await check_permission(user, project_id, Permission.MANAGE_ISSUE_RELATIONS, session),
+            ITEM_WIKI_PAGE: await check_permission(user, project_id, Permission.EDIT_ISSUES, session),
+        }
+    allowed = await check_permission(user, project_id, Permission.MANAGE_WIKI, session)
+    return {ITEM_ISSUE: allowed, ITEM_WIKI_PAGE: allowed}
+
+
 async def _require_decide_permission(
     session: AsyncSession, user: User, source: Item, target: Item, source_project_id: int, target_project_id: int
 ) -> None:

@@ -42,6 +42,14 @@ from specivo.services.entity_link_decisions import DECISION_KINDS
 
 #: Relation types read as the type their family is weighted by (a relation reads from either end).
 _RELATION_FAMILY = {"blocked": "blocks", "follows": "precedes"}
+#: A directed typed link (or ``supersedes``) entered at its target, named as seen from the root: the item
+#: ``documents`` the root, so the root is ``documented_by`` it. ``see_also`` reads the same both ways.
+INVERSE_LABELS = {
+    "documents": "documented_by",
+    "implements": "implemented_by",
+    "decided_in": "decides",
+    "supersedes": "superseded_by",
+}
 #: Edge kinds that are text links, weighted alike.
 TEXT_LINK_KINDS = frozenset({KIND_WIKI_LINK, KIND_MENTION, KIND_ATTACHMENT_LINK})
 #: Edge kinds of the decision log: any of them reaching an item weighs as a decision.
@@ -63,11 +71,17 @@ class Step:
     provenance: dict[str, Any] | None = None
     # A concept mention's confidence, from the edge's label.
     mention_confidence: float | None = None
+    # A typed link or ``supersedes`` entered at its target: the item is the link's source.
+    inbound: bool = False
 
     @property
     def why(self) -> str:
-        """``typed_link:documents``, ``relation:blocks``, ``decision_link:implemented_by``, ``parent``, ..."""
-        return f"{self.kind}:{self.label}" if self.label else self.kind
+        """The step as seen from where it starts: ``typed_link:documents`` (it documents the item),
+        ``typed_link:documented_by`` (the item documents it), ``relation:blocks``, ``superseded_by``, ``parent``, ..."""
+        if self.inbound and self.kind == "supersedes":
+            return INVERSE_LABELS["supersedes"]
+        label = INVERSE_LABELS.get(self.label or "", self.label) if self.inbound else self.label
+        return f"{self.kind}:{label}" if label else self.kind
 
 
 def kind_weight(step: Step, *, to_decision: bool = False) -> float:

@@ -1,0 +1,160 @@
+/* The Context panel: the issue page's Context tab and the wiki page's Context block.
+   Rendered by pages/_context_panel.html. Each row shows its kind twice, as a tinted icon and a coloured
+   left edge (the same colours as the Possibly related rows), so issues, pages and decisions never look
+   alike. Reasons, provenance and excerpts use --sp-text-secondary (AA on white), never --sp-text-muted. */
+
+.sp-context-panel { display: flex; flex-direction: column; gap: var(--sp-space-lg); min-width: 0; }
+
+.sp-context-toolbar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-space-sm) var(--sp-space-md); }
+.sp-context-hint { margin: 0; flex: 1 1 16rem; max-width: 70ch; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-context-copy { flex: 0 0 auto; gap: var(--sp-space-xs); }
+.sp-context-copy-status { flex: 1 0 100%; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-context-copy-status:empty { margin-top: calc(-1 * var(--sp-space-sm)); }
+.sp-context-text {
+  width: 100%;
+  font-family: var(--sp-font-mono);
+  font-size: var(--sp-font-size-xs);
+  color: var(--sp-text-primary);
+  background: var(--sp-bg-surface);
+  border: 1px solid var(--sp-border-strong);
+  border-radius: var(--sp-border-radius);
+  padding: var(--sp-space-sm);
+  resize: vertical;
+}
+.sp-context-text:focus { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+
+.sp-context-message { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-context-error { color: var(--sp-danger); }
+
+.sp-context-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-space-sm) var(--sp-space-md);
+  padding: var(--sp-space-md);
+  border: 1px dashed var(--sp-border-strong);
+  border-radius: var(--sp-border-radius);
+}
+.sp-context-empty-text { margin: 0; flex: 1 1 16rem; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+
+.sp-context-section { display: flex; flex-direction: column; gap: var(--sp-space-xs); min-width: 0; }
+.sp-context-heading { margin-bottom: var(--sp-space-xs); }
+.sp-context-heading:focus { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-context-note { margin: 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-context-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-space-xs); }
+
+.sp-context-row {
+  --sp-context-kind: var(--sp-border-strong);
+  --sp-context-kind-bg: var(--sp-bg-input);
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  gap: 0 var(--sp-space-md);
+  padding: var(--sp-space-sm) var(--sp-space-md);
+  background: var(--sp-bg-surface);
+  border: 1px solid var(--sp-border);
+  border-left: 3px solid var(--sp-context-kind);
+  border-radius: var(--sp-border-radius);
+  min-width: 0;
+}
+.sp-context-row--issue { --sp-context-kind: var(--sp-info); --sp-context-kind-bg: var(--sp-info-subtle); }
+.sp-context-row--wiki_page { --sp-context-kind: var(--sp-success); --sp-context-kind-bg: var(--sp-success-subtle); }
+.sp-context-row--decision { --sp-context-kind: var(--sp-warning); --sp-context-kind-bg: var(--sp-warning-subtle); }
+.sp-context-row--suggested { border-style: dashed; border-left-style: solid; }
+
+.sp-context-icon {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--sp-border-radius);
+  background: var(--sp-context-kind-bg);
+  color: var(--sp-context-kind);
+}
+.sp-context-row--decision .sp-context-icon { color: var(--sp-warning-text); }
+.sp-context-row--concept .sp-context-icon,
+.sp-context-row--user .sp-context-icon { color: var(--sp-text-secondary); }
+.sp-context-icon svg { width: 1rem; height: 1rem; }
+
+.sp-context-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sp-context-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-sm); min-width: 0; }
+.sp-context-link { flex: 1 1 12rem; min-width: 0; color: var(--sp-text-primary); text-decoration: none; overflow-wrap: anywhere; }
+.sp-context-link .sp-context-title {
+  text-decoration: underline;
+  text-decoration-color: var(--sp-border-strong);
+  text-underline-offset: 3px;
+}
+.sp-context-link:hover .sp-context-title { text-decoration-color: currentColor; }
+.sp-context-link:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; border-radius: 2px; }
+.sp-context-ref { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); margin-right: var(--sp-space-xs); }
+.sp-context-title { font-size: var(--sp-font-size-sm); font-weight: 500; color: var(--sp-text-primary); overflow-wrap: anywhere; }
+.sp-context-line > .sp-context-title { flex: 1 1 12rem; min-width: 0; }
+/* The place in the reading order across all sections. */
+.sp-context-rank {
+  margin-left: auto;
+  min-width: 1.5rem;
+  padding: 0 6px;
+  border: 1px solid var(--sp-border-strong);
+  border-radius: 999px;
+  font-size: var(--sp-font-size-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--sp-text-secondary);
+}
+
+.sp-context-why { margin: 0; display: flex; flex-wrap: wrap; gap: 0 var(--sp-space-md); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-context-reason { font-weight: 600; color: var(--sp-text-primary); }
+.sp-context-origin { overflow-wrap: anywhere; }
+.sp-context-excerpt {
+  margin: 2px 0 0;
+  font-size: var(--sp-font-size-sm);
+  color: var(--sp-text-secondary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sp-context-row .sp-suggestions-actions { margin-top: var(--sp-space-sm); }
+.sp-context-more { margin: var(--sp-space-xs) 0 0; }
+
+/* The wiki page's sidebar block: collapsed by default; on a wide screen the sidebar is sticky, so the open
+   panel scrolls inside it instead of running past the bottom of the window. */
+.sp-context-block {
+  margin-top: var(--sp-space-lg);
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-bg-surface);
+  padding: var(--sp-space-sm) var(--sp-space-md);
+}
+.sp-context-block[open] .sp-linked-from-summary { margin-bottom: var(--sp-space-sm); }
+/* The sticky sidebar scrolls as a whole while the block is open, so nothing in it (last rows, Show more,
+   the Pages button) can take focus below the window; focus inside it scrolls it into view. */
+@media (min-width: 1101px) {
+  .wiki-sidebar:has(.sp-context-block[open]) {
+    max-height: calc(100vh - 2 * var(--sp-space-xl)); overflow-y: auto; overscroll-behavior: contain;
+  }
+}
+.wiki-sidebar .sp-context-row { grid-template-columns: minmax(0, 1fr); padding: var(--sp-space-sm); }
+.wiki-sidebar .sp-context-icon { display: none; }
+.wiki-sidebar .sp-context-toolbar .sp-context-hint { flex-basis: 100%; }
+
+@media (max-width: 1100px) {
+  .wiki-sidebar .sp-context-block { flex: 1 0 100%; }
+  .wiki-sidebar .sp-context-row { grid-template-columns: 1.75rem minmax(0, 1fr); padding: var(--sp-space-sm) var(--sp-space-md); }
+  .wiki-sidebar .sp-context-icon { display: grid; }
+}
+
+@media (max-width: 480px) {
+  .sp-context-row { grid-template-columns: minmax(0, 1fr); padding: var(--sp-space-sm); }
+  .sp-context-icon { display: none; }
+  .wiki-sidebar .sp-context-row { grid-template-columns: minmax(0, 1fr); }
+  .wiki-sidebar .sp-context-icon { display: none; }
+}
+
+/* Readable headings and loading text (the shared muted grey is too faint here). */
+.sp-context-heading { color: var(--sp-text-secondary); }
+.sp-context-loading, .sp-tab-loading.sp-context-loading { padding: var(--sp-space-sm) 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+/* A status without a colour class: no empty dot before it. */
+.sp-context-row .badge-status::before { display: none; }

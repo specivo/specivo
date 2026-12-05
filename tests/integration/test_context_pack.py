@@ -171,7 +171,7 @@ async def test_criterion_one_order_without_a_model(db_session, cast):
     assert data["ai_level"] == 0 and data["token_estimate"] == "chars/4"
 
     first = section(data, "specs")["items"][0]
-    assert first["why"] == ["typed_link:documents"]
+    assert first["why"] == ["typed_link:documented_by"]  # the page documents the root
     assert first["provenance"]["origin"] == "similarity" and first["state"] == "confirmed"
     assert first["excerpt"] == f"Backoff Backoff doubles each time, see {items['root'].display_key}."
     assert first["tokens"] > 0 and first["url"] == f"/projects/{home.key}/wiki/retry-policy/"
@@ -228,7 +228,8 @@ async def test_two_hops_only_over_typed_links_decisions_and_parent_child(db_sess
 
     data = await pack(db_session, cast.priya, root.display_key, budget_tokens=20_000)
     specs = {item["ref"]: item for item in section(data, "specs")["items"]}
-    assert specs[f"wiki:{home.key}/parent-spec"]["why"] == ["parent", "typed_link:implements"]
+    # The spec implements the parent: the step from the parent is "implemented_by".
+    assert specs[f"wiki:{home.key}/parent-spec"]["why"] == ["parent", "typed_link:implemented_by"]
     assert specs[f"wiki:{home.key}/parent-spec"]["hop"] == 2
     assert f"wiki:{home.key}/far-note" not in specs  # parent -> text link: not a second hop
     assert behind.display_key not in refs(data, "issues")  # text link -> typed link: not a second hop

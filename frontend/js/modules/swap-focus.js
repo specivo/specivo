@@ -1,14 +1,15 @@
 /**
  * Keeps keyboard focus after a block that swaps itself (htmx outerHTML) on a button press.
  *
- * The Links block (Confirm / Reject a concept) and the Possibly related block (Accept / Dismiss a
- * suggestion) replace themselves, and the pressed button with them. Focus would fall back to the
+ * The Links block (Confirm / Reject a concept), the Possibly related block (Accept / Dismiss a
+ * suggestion) and the Context panel (Accept / Dismiss, Show more) replace themselves, and the pressed
+ * button with them. Focus would fall back to the
  * page. Instead it moves to the block's message ("Confirmed.", a refusal), marked
- * data-sp-swap-focus with tabindex="-1", which a screen reader then reads; without one, to the
- * block itself.
+ * data-sp-swap-focus with tabindex="-1", which a screen reader then reads (the Context panel marks
+ * the heading of the section "Show more" grew); without one, to the block itself.
  */
 
-const BLOCKS = '.sp-backlinks-block, .sp-suggestions';
+const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel';
 
 export function initSwapFocus() {
     let scope = null;

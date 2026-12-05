@@ -11,7 +11,7 @@ Example::
     Context pack for ACME-12 Payment retries [New]
     Generated 2026-12-05T09:00:00+00:00 for alex; budget 4000, used 512 tokens (chars/4); AI level 0
     ## specs (2; 1 omitted)
-    1. wiki:ACME/retry-policy Retry policy; typed_link:documents; confirmed; 96 tokens
+    1. wiki:ACME/retry-policy Retry policy; typed_link:documented_by; confirmed; 96 tokens
        Retries back off exponentially ...
     ## gaps
     - glossary: concept_extraction_off

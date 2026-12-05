@@ -1,0 +1,132 @@
+{# The Context panel: what to read before working on an issue or a wiki page, best first, grouped by section.
+
+   Rendered by specivo.web.partials.context from the reader's context pack (services.context_panel): the same
+   items in the same order as GET /api/v1/context-pack/ for that reader and budget, so nothing the reader may
+   not see is here, not even as a count. The number on a row is its place in the reading order across all
+   sections (people and suggestions have none). "Show more" asks for the panel again with twice the budget and
+   focuses the section it was pressed in; Accept and Dismiss post to the "Possibly related" endpoint with
+   view=context and the panel comes back (modules/swap-focus.js moves the focus to the message). "Copy as text"
+   copies the compact text below (modules/context-copy.js). Every text here is escaped: titles and excerpts are
+   user text. #}
+{% from "pages/_suggestion_actions.html" import suggestion_actions %}
+{% macro kind_icon(kind) %}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+{%- if kind == "issue" %}<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>
+{%- elif kind == "wiki_page" %}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>
+{%- elif kind == "decision" %}<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>
+{%- elif kind == "concept" %}<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>
+{%- elif kind == "user" %}<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>
+{%- else %}<circle cx="12" cy="12" r="3"/>{% endif -%}
+</svg>
+{% endmacro %}
+{% set headings = {
+  "specs": _("Pages"),
+  "decisions": _("Decisions"),
+  "issues": _("Issues"),
+  "glossary": _("Glossary"),
+  "people": _("People"),
+  "suggested": _("Suggested"),
+} %}
+{% set kinds = {
+  "issue": _("Issue"),
+  "wiki_page": _("Wiki page"),
+  "decision": _("Decision"),
+  "concept": _("Concept"),
+  "user": _("Person"),
+} %}
+{% set is_issue = panel.root_type == "issue" %}
+<div class="sp-context-panel" data-testid="context-panel">
+  {% if error %}<div class="sp-context-message sp-context-error" role="alert" tabindex="-1" data-sp-swap-focus>{{ error }}</div>{% endif %}
+  {% if done %}<div class="sp-context-message" role="status" tabindex="-1" data-sp-swap-focus data-testid="context-done">{{ done }}</div>{% endif %}
+
+  {% if panel.total %}
+  <div class="sp-context-toolbar">
+    <p class="sp-context-hint">
+      {% if is_issue %}{% trans %}What to read before working on this issue, most useful first. The number on a row is its place in the reading order.{% endtrans %}
+      {% else %}{% trans %}What to read before working on this page, most useful first. The number on a row is its place in the reading order.{% endtrans %}{% endif %}
+    </p>
+    <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-context-copy" data-sp-context-copy data-testid="context-copy"
+            data-msg-copied="{{ _('Copied.') }}" data-msg-manual="{{ _('The clipboard is not available: the text is selected below, press Ctrl+C to copy it.') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-14" aria-hidden="true" focusable="false"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
+      {% trans %}Copy as text{% endtrans %}
+    </button>
+    <span class="sp-context-copy-status" role="status" data-sp-context-copy-status></span>
+  </div>
+  <textarea class="sp-context-text" data-sp-context-text readonly hidden rows="10" aria-label="{{ _('The context as text') }}">{{ panel.compact }}</textarea>
+  {% endif %}
+
+  {% if panel.linked == 0 %}
+  <div class="sp-context-empty" data-testid="context-empty">
+    <p class="sp-context-empty-text">{% trans %}Nothing is linked yet.{% endtrans %}
+      {% if is_issue %}{% trans %}Relations, links in the text and decisions show up here.{% endtrans %}
+      {% else %}{% trans %}Links in the text, typed links and decisions show up here.{% endtrans %}{% endif %}</p>
+    {% if panel.can_add_link %}
+    <a class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="context-add-link"
+       href="{% if is_issue %}#relations{% else %}{{ base }}/projects/{{ panel.project }}/wiki/{{ panel.root_ref.split('/', 1)[1] | urlencode }}/edit/{% endif %}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-14" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+      {% trans %}Add link{% endtrans %}
+    </a>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% for section in panel.sections if section.rows %}
+  {% set heading_id = "sp-context-h-" ~ section.name %}
+  <section class="sp-context-section" data-section="{{ section.name }}" aria-labelledby="{{ heading_id }}" data-testid="context-section-{{ section.name }}">
+    <h3 class="sp-backlinks-heading sp-context-heading" id="{{ heading_id }}"{% if focus == section.name and not done and not error %} tabindex="-1" data-sp-swap-focus{% endif %}>
+      {{ headings[section.name] }} <span class="sp-backlinks-count">{{ section.rows | length }}</span>
+    </h3>
+    {% if section.name == "suggested" %}
+    <p class="sp-context-note">{% trans %}Similar content that nothing links here yet. They are suggestions, not links: accept the right ones, dismiss the rest.{% endtrans %}</p>
+    {% endif %}
+    <ul class="sp-context-list">
+      {% for row in section.rows %}
+      {% set title_id = "sp-context-t-" ~ section.name ~ "-" ~ loop.index %}
+      <li class="sp-context-row sp-context-row--{{ row.type }}{% if row.suggested %} sp-context-row--suggested{% endif %}" data-ref="{{ row.ref }}" data-testid="context-row">
+        <span class="sp-context-icon" aria-hidden="true">{{ kind_icon(row.type) }}</span>
+        <div class="sp-context-main">
+          <div class="sp-context-line">
+            <span class="sp-visually-hidden">{{ kinds.get(row.type, row.type) }}:</span>
+            {% if row.url %}
+            <a class="sp-context-link" href="{{ row.url | prefixed }}"><span class="sp-context-ref">{{ row.shown_ref }}</span> <span class="sp-context-title" id="{{ title_id }}">{{ row.title }}</span></a>
+            {% else %}
+            <span class="sp-context-title" id="{{ title_id }}">{{ row.title }}</span>
+            {% endif %}
+            {% if row.status %}<span class="badge-status sp-backlinks-status">{{ row.status }}</span>{% endif %}
+            {% if row.rank %}<span class="sp-context-rank"><span class="sp-visually-hidden">{{ _('Place in the reading order:') }} </span>{{ row.rank }}</span>{% endif %}
+          </div>
+          {% if row.reason or row.origin %}
+          <p class="sp-context-why">
+            {% if row.reason %}<span class="sp-context-reason" data-testid="context-reason">{{ row.reason }}</span>{% endif %}
+            {% if row.origin %}<span class="sp-context-origin" data-testid="context-origin">{{ row.origin }}</span>{% endif %}
+          </p>
+          {% endif %}
+          {% if row.excerpt %}<p class="sp-context-excerpt">{{ row.excerpt }}</p>{% endif %}
+          {% if row.can_decide %}
+          {{ suggestion_actions(row, panel.root_ref, ".sp-context-panel", "sp-context-link-as-" ~ loop.index, {"view": "context", "budget": panel.budget}, title_id) }}
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if section.omitted %}
+    {% if section.can_grow %}
+    <form class="sp-context-more" hx-get="{{ base }}/partials/projects/{{ panel.project }}/context/" hx-target="closest .sp-context-panel" hx-swap="outerHTML">
+      <input type="hidden" name="ref" value="{{ panel.root_ref }}">
+      <input type="hidden" name="budget" value="{{ panel.next_budget }}">
+      <input type="hidden" name="focus" value="{{ section.name }}">
+      <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="context-show-more" aria-describedby="{{ heading_id }}">
+        {% trans count=section.omitted %}Show more ({{ count }} not shown){% pluralize %}Show more ({{ count }} not shown){% endtrans %}
+      </button>
+    </form>
+    {% else %}
+    <p class="sp-context-note">{% trans count=section.omitted %}{{ count }} more item is not shown.{% pluralize %}{{ count }} more items are not shown.{% endtrans %}</p>
+    {% endif %}
+    {% endif %}
+  </section>
+  {% endfor %}
+
+  {% if panel.truncated %}
+  <p class="sp-context-note">{% trans %}This item has more links than one read takes in, so some were not ranked.{% endtrans %}</p>
+  {% endif %}
+</div>
