@@ -17,7 +17,6 @@
   --sp-cal-cell-pad: 4px;
   --sp-cal-lane: 1.45rem;
   --sp-cal-out-bg: var(--sp-bg-page);
-  --sp-cal-dot-bg: var(--sp-text-secondary);
 }
 
 /* ---- Month ------------------------------------------------------------------------------- */

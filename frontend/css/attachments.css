@@ -28,10 +28,10 @@
 
 /* File type icon */
 .file-icon { width: 36px; height: 36px; border-radius: var(--sp-border-radius); display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: var(--sp-font-size-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
-.file-icon.pdf { background: #FEF2F2; color: #DC2626; }
-.file-icon.doc { background: #EFF6FF; color: #2563EB; }
-.file-icon.xls { background: #F0FDF4; color: #16A34A; }
-.file-icon.zip { background: #FFFBEB; color: #D97706; }
+.file-icon.pdf { background: var(--sp-danger-subtle); color: var(--sp-danger-text); }
+.file-icon.doc { background: var(--sp-info-subtle); color: var(--sp-info-text); }
+.file-icon.xls { background: var(--sp-success-subtle); color: var(--sp-success-text); }
+.file-icon.zip { background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 .file-icon.txt { background: var(--sp-bg-input); color: var(--sp-text-muted); }
 .file-icon.generic { background: var(--sp-bg-input); color: var(--sp-text-secondary); }
 
@@ -55,7 +55,7 @@
 .upload-zone-text { font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); }
 .upload-zone-text strong { color: var(--sp-text-secondary); font-weight: 500; }
 .upload-zone-hint { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-top: var(--sp-space-xs); }
-.upload-zone:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; border-color: var(--sp-accent); }
+.upload-zone:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; border-color: var(--sp-border-focus); }
 /* The issue Attachments tab keeps its zone open: a compact row (icon beside the
    text) so it does not push the list down on a small screen. */
 .sp-upload-zone-compact { display: flex; align-items: center; justify-content: center; gap: var(--sp-space-md); padding: var(--sp-space-md); text-align: left; margin-bottom: var(--sp-space-sm); }
@@ -94,7 +94,7 @@
 .sp-att-tile-open { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .sp-att-tile-preview { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 90px; overflow: hidden; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-input); transition: border-color 0.15s, box-shadow 0.15s; }
 .sp-att-tile-open:hover .sp-att-tile-preview,
-.sp-att-tile-open:focus-visible .sp-att-tile-preview { border-color: var(--sp-accent); box-shadow: var(--sp-shadow-md); }
+.sp-att-tile-open:focus-visible .sp-att-tile-preview { border-color: var(--sp-border-focus); box-shadow: var(--sp-shadow-md); }
 .sp-att-tile-preview img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .sp-att-tile-preview .file-icon { width: 48px; height: 48px; }
 .sp-att-tile-name { margin-top: 2px; overflow: hidden; color: var(--sp-text-primary); font-size: var(--sp-font-size-xs); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }

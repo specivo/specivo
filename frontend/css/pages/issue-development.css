@@ -27,7 +27,7 @@
 .sp-dev-chip { font: inherit; font-size: var(--sp-font-size-xs); padding: 2px 10px; border: 1px solid var(--sp-border); border-radius: 999px; background: var(--sp-bg-surface); color: var(--sp-text-secondary); cursor: pointer; white-space: nowrap; }
 .sp-dev-chip:hover { border-color: var(--sp-accent); color: var(--sp-text-primary); }
 .sp-dev-chip:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
-.sp-dev-chip.active { background: var(--sp-accent); border-color: var(--sp-accent); color: var(--sp-accent-text); }
+.sp-dev-chip.active { background: var(--sp-accent); border-color: var(--sp-accent-strong); color: var(--sp-accent-text); }
 .sp-dev-chip-count { opacity: 0.75; margin-left: 2px; }
 .sp-dev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .sp-dev-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-space-sm); align-items: start; padding: var(--sp-space-sm) 0; border-bottom: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); }
@@ -60,7 +60,8 @@ a.sp-dev-branch:hover { text-decoration: underline; }
 .sp-dev-menu-btn:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
 .sp-dev-menu { position: absolute; right: 0; top: 100%; margin-top: 2px; z-index: 20; min-width: 200px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; padding: 4px 0; background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); box-shadow: var(--sp-shadow-lg); }
 .sp-dev-menu-item { font: inherit; font-size: var(--sp-font-size-sm); text-align: left; padding: var(--sp-space-xs) var(--sp-space-md); border: none; background: none; color: var(--sp-text-primary); cursor: pointer; white-space: nowrap; }
-.sp-dev-menu-item:hover, .sp-dev-menu-item:focus-visible { background: var(--sp-bg-input); outline: none; }
+.sp-dev-menu-item:hover, .sp-dev-menu-item:focus-visible { background: var(--sp-bg-input); }
+.sp-dev-menu-item:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
 
 /* Move dialog: the issue field and its suggestions, listed under it (the modal clips overflow) */
 .sp-dev-picker { position: relative; }

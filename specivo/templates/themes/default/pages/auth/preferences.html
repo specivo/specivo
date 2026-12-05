@@ -22,7 +22,7 @@
         {% for color in avatar_palette %}
         <label style="cursor:pointer;">
           <input type="radio" name="avatar_color" value="{{ color }}" {{ 'checked' if user.preferences.avatar_color == color else '' }} style="display:none;" class="sp-color-radio">
-          <span class="sp-color-swatch{{ ' selected' if user.preferences.avatar_color == color else '' }}" style="background:{{ color }};">
+          <span class="sp-color-swatch{{ ' selected' if user.preferences.avatar_color == color else '' }}" style="background:{{ color }};color:{{ color | text_on }};">
             {{ user.login[:2] | upper }}
           </span>
         </label>

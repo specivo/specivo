@@ -28,7 +28,7 @@
           </button>
         </div>
         <form x-show="editing" method="post" action="{{ base }}/my/profile/" @keydown.escape.prevent="editing = false" style="display:flex;align-items:center;gap:var(--sp-space-sm);margin-bottom:var(--sp-space-xs);" x-cloak>
-          <input type="text" name="display_name" x-ref="nameInput" value="{{ user.display_name or user.login }}" style="padding:4px 8px;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-md);font-weight:600;background:var(--sp-bg-input);color:var(--sp-text-primary);outline:none;width:200px;" required>
+          <input type="text" name="display_name" x-ref="nameInput" value="{{ user.display_name or user.login }}" style="padding:4px 8px;border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-md);font-weight:600;background:var(--sp-bg-input);color:var(--sp-text-primary);outline:none;width:200px;" required>
           <button type="submit" style="background:var(--sp-accent);color:var(--sp-accent-text);border:none;cursor:pointer;padding:4px 8px;border-radius:var(--sp-border-radius);display:flex;align-items:center;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><polyline points="20 6 9 17 4 12"/></svg>
           </button>

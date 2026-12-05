@@ -15,10 +15,13 @@
   text-align: center;
 }
 .app-footer a { color: var(--sp-text-accent); font-weight: 500; }
+.app-footer--standalone a { color: var(--sp-accent); }
 .app-footer--standalone {
   position: fixed;
   bottom: 0; left: 0; right: 0;
   padding: var(--sp-space-md);
+  color: var(--sp-text-inverse-muted);
+  border-top-color: rgba(255, 255, 255, 0.08);
 }
 
 /* ============================================================

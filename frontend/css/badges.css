@@ -16,9 +16,9 @@
 .badge-status.new::before { background: var(--sp-status-new); }
 .badge-status.in-progress { background: var(--sp-accent-subtle); color: var(--sp-text-accent); }
 .badge-status.in-progress::before { background: var(--sp-status-in-progress); }
-.badge-status.resolved { background: var(--sp-success-subtle); color: #15803D; }
+.badge-status.resolved { background: var(--sp-success-subtle); color: var(--sp-success-text); }
 .badge-status.resolved::before { background: var(--sp-status-resolved); }
-.badge-status.feedback { background: var(--sp-warning-subtle); color: #B45309; }
+.badge-status.feedback { background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 .badge-status.feedback::before { background: var(--sp-status-feedback); }
 .badge-status.closed { background: #F3F4F6; color: #4B5563; }
 .badge-status.closed::before { background: var(--sp-status-closed); }
@@ -29,7 +29,7 @@
 .badge-status.planned::before { background: #6366F1; }
 .badge-status.active { background: var(--sp-accent-subtle); color: var(--sp-text-accent); }
 .badge-status.active::before { background: var(--sp-accent); }
-.badge-status.completed { background: #F0FDF4; color: #15803D; }
+.badge-status.completed { background: #F0FDF4; color: var(--sp-success-text); }
 .badge-status.completed::before { background: var(--sp-success); }
 
 /* User role pills */
@@ -71,10 +71,10 @@
 .badge-priority.immediate { background: var(--sp-priority-immediate); }
 
 .badge-tracker { font-size: var(--sp-font-size-xs); font-weight: 500; padding: 1px 6px; border-radius: 3px; white-space: nowrap; }
-.badge-tracker.bug { background: #FEF2F2; color: #B91C1C; }
+.badge-tracker.bug { background: #FEF2F2; color: var(--sp-danger-text); }
 .badge-tracker.feature { background: #F5F3FF; color: #6D28D9; }
 .badge-tracker.task { background: var(--sp-accent-subtle); color: var(--sp-text-accent); }
-.badge-tracker.support { background: var(--sp-warning-subtle); color: #B45309; }
+.badge-tracker.support { background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 
 /* ============================================================
    AVATARS

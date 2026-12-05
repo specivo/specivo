@@ -14,17 +14,17 @@
    assistive tech and the red border never disagree. The message under it uses
    .form-error and is linked to the field with aria-describedby. */
 .form-input[aria-invalid="true"] { border-color: var(--sp-danger); }
-.form-input[aria-invalid="true"]:focus { border-color: var(--sp-danger); box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2); }
+.form-input[aria-invalid="true"]:focus { border-color: var(--sp-danger); outline-color: var(--sp-danger-text); box-shadow: none; }
 .form-error { display: flex; align-items: center; gap: var(--sp-space-xs); margin-top: var(--sp-space-xs); font-size: var(--sp-font-size-xs); color: var(--sp-danger-text); }
 .form-error svg { width: 14px; height: 14px; flex-shrink: 0; }
 .form-checkbox { display: flex; align-items: center; gap: var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); cursor: pointer; }
 .form-checkbox input { accent-color: var(--sp-accent-strong); width: 15px; height: 15px; }
 .form-link { font-size: var(--sp-font-size-sm); color: var(--sp-text-link); }
 .input-subject { width: 100%; padding: 12px 16px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-lg); font-weight: 500; background: var(--sp-bg-input); color: var(--sp-text-primary); outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
-.input-subject:focus { border-color: var(--sp-accent); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+.input-subject:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .input-subject::placeholder { color: var(--sp-text-muted); font-weight: 400; }
 .input-description { width: 100%; min-height: 200px; padding: 12px 16px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); line-height: 1.7; background: var(--sp-bg-input); color: var(--sp-text-primary); outline: none; resize: vertical; transition: border-color 0.15s, box-shadow 0.15s; }
-.input-description:focus { border-color: var(--sp-accent); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+.input-description:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .input-description::placeholder { color: var(--sp-text-muted); }
 .drop-zone { border: 2px dashed var(--sp-border); border-radius: var(--sp-border-radius); padding: var(--sp-space-xl) var(--sp-space-lg); text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s; background: var(--sp-bg-input); }
 .drop-zone:hover, .drop-zone.dragover { border-color: var(--sp-accent); background: var(--sp-accent-subtle); }

@@ -39,7 +39,7 @@
 .sp-as-thread-option { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border); border-radius: 999px; background: var(--sp-bg-surface); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); text-decoration: none; overflow-wrap: anywhere; }
 .sp-as-thread-option:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
 .sp-as-thread-option:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
-.sp-as-thread-option--on { border-color: var(--sp-accent); color: var(--sp-text-primary); font-weight: 600; }
+.sp-as-thread-option--on { border-color: var(--sp-accent-strong); color: var(--sp-text-primary); font-weight: 600; }
 .sp-as-steps-note { margin: 0; padding: var(--sp-space-sm) var(--sp-space-lg) 0; }
 
 /* ADR-0005: secondary columns go at the 768px breakpoint, the header stacks. */

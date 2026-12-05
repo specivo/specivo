@@ -66,7 +66,7 @@
   overflow-wrap: anywhere;
 }
 .sp-calfeed-scope { margin: 2px 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
-/* The link token is below AA at this size: the project key reads as primary text, underlined. */
+/* The project key reads as primary text, underlined. */
 .sp-calfeed-scope a { color: var(--sp-text-primary); text-decoration: underline; }
 .sp-calfeed-meta {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));

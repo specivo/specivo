@@ -4,7 +4,9 @@ Every text or indicator colour pair the shared components draw is listed in
 PAIRS with the threshold it must meet: 4.5:1 for text (1.4.3), 3:1 for control
 edges, focus rings and state indicators (1.4.11, 2.4.7). The ratios are
 computed from tokens.css itself, so changing a token re-checks every pair that
-uses it. Translucent tokens (rgba) are composited over the pair's background.
+uses it. Translucent tokens (rgba) are composited over the pair's background; a
+background written ``a@b`` is token *a* laid over token *b* (the default
+base is --sp-bg-surface).
 
 The app ships one theme today. A theme block in tokens.css (``[data-theme=...]``
 or a ``prefers-color-scheme: dark`` media block) is picked up automatically: its
@@ -88,12 +90,18 @@ PAIRS: list[tuple[str, str, float, str]] = [
     # Non-text: control edges, focus, checked state.
     ("sp-border-control", "sp-bg-surface", NON_TEXT, "field and select borders"),
     ("sp-border-control", "sp-bg-page", NON_TEXT, "field borders on the page"),
+    ("sp-border-control", "sp-bg-input", NON_TEXT, "edges of fields filled with --sp-bg-input, checkbox boxes"),
+    ("sp-accent-strong", "sp-bg-input", NON_TEXT, "selected tab edge on the tab track"),
+    ("sp-accent-strong", "sp-bg-page", NON_TEXT, "selected chip and row borders"),
     ("sp-border-focus", "sp-bg-surface", NON_TEXT, "focus ring"),
     ("sp-border-focus", "sp-bg-page", NON_TEXT, "focus ring on the page"),
     ("sp-border-focus", "sp-bg-input", NON_TEXT, "focus ring on input-coloured panels"),
     ("sp-border-focus-inverse", "sp-bg-header", NON_TEXT, "focus ring in the header"),
     ("sp-border-focus-inverse", "sp-bg-sidebar", NON_TEXT, "focus ring in the sidebar"),
-    ("sp-border-inverse-control", "sp-bg-header", NON_TEXT, "header search field edge"),
+    ("sp-border-inverse-control", "sp-bg-header-field@sp-bg-header", NON_TEXT, "header search field edge"),
+    ("sp-text-inverse-muted", "sp-bg-header-field@sp-bg-header", TEXT, "header search placeholder and shortcut"),
+    ("sp-accent", "sp-accent-muted@sp-bg-header", TEXT, "active font-size button"),
+    ("sp-accent", "sp-bg-sidebar-active@sp-bg-sidebar", TEXT, "active sidebar item"),
     ("sp-accent-strong", "sp-bg-surface", NON_TEXT, "checked checkbox, switch on"),
     ("#FFFFFF", "sp-accent-strong", NON_TEXT, "check mark on a checked box"),
     ("sp-accent-text", "sp-accent", NON_TEXT, "icon on an accent fill"),
@@ -182,9 +190,10 @@ def _luminance(c: Rgba) -> float:
 
 
 def contrast_ratio(tokens: dict[str, str], fg: str, bg: str) -> float:
-    """WCAG contrast of *fg* drawn on *bg*; translucent colours sit on the surface."""
-    surface = _colour(tokens, "sp-bg-surface")
-    back = _over(_colour(tokens, bg), surface)
+    """WCAG contrast of *fg* drawn on *bg* (``a@b``: a laid over b, else over the surface)."""
+    bg, _, base = bg.partition("@")
+    ground = _over(_colour(tokens, base or "sp-bg-surface"), _colour(tokens, "sp-bg-surface"))
+    back = _over(_colour(tokens, bg), ground)
     front = _over(_colour(tokens, fg), back)
     hi, lo = sorted((_luminance(front), _luminance(back)), reverse=True)
     return (hi + 0.05) / (lo + 0.05)
@@ -203,22 +212,65 @@ def test_contrast_maths_matches_known_values() -> None:
     assert contrast_ratio(tokens, "grey", "white") == pytest.approx(4.48, abs=0.01)
 
 
-# The dark chrome keeps the plain accent: it is 6.8:1 or better on the header,
-# the sidebar and the sign-in page background.
-_DARK_CHROME = {"sidebar.css", "header.css", "auth.css", "tokens.css"}
-_ACCENT_AS_TEXT = re.compile(r"(?<![-\w])color:\s*var\(--sp-accent\)")
-_WHITE_ON_ACCENT = re.compile(
-    r"background(?:-color)?:\s*var\(--sp-accent(?:-hover)?\);[^}]*?(?<![-\w])color:\s*(?:white|#fff\b|#ffffff\b)",
-    re.I,
+# Guards: the two patterns this replaced must not come back. Light surfaces
+# never get the plain accent (or a status base colour) as text, nor white on
+# an accent fill; the dark chrome (header bar, sidebar, sign-in background)
+# never gets the dark --sp-text-accent. Checked per CSS rule, by selector.
+_DARK_SELECTOR = re.compile(
+    r"^(?:body\.standalone|\.sidebar|\.header(?![-\w])|\.header-(?:search|timer|icon-btn|user)(?![-\w])"
+    r"|\.font-toggle|\.login-footer|\.login-brand|\.app-footer--standalone)"
 )
+_LIGHT_ONLY_TEXT = re.compile(r"(?<![-\w])color:\s*var\(--sp-(?:accent(?:-hover)?|success|warning|danger)\s*[,)]")
+_DARK_ONLY_TEXT = re.compile(r"(?<![-\w])color:\s*var\(--sp-text-accent\)")
+_ACCENT_FILL = re.compile(r"background(?:-color)?:\s*var\(--sp-accent(?:-hover)?\)")
+_WHITE_TEXT = re.compile(r"(?<![-\w])color:\s*(?:white|#fff\b|#ffffff\b)", re.I)
+_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 
 
-def _light_css() -> list[Path]:
-    return [p for p in sorted(CSS_DIR.rglob("*.css")) if p.name not in _DARK_CHROME]
-
-
-@pytest.mark.parametrize("path", _light_css(), ids=lambda p: str(p.relative_to(CSS_DIR)))
-def test_no_plain_accent_text_on_light_surfaces(path: Path) -> None:
+def _rules(path: Path) -> list[tuple[str, str]]:
     css = _strip_comments(path.read_text(encoding="utf-8"))
-    assert not _ACCENT_AS_TEXT.search(css), f"{path.name}: text in --sp-accent is 2.6:1 on white; use --sp-text-accent"
-    assert not _WHITE_ON_ACCENT.search(css), f"{path.name}: white on an accent fill is 2.6:1; use --sp-accent-text"
+    return [(sel.strip(), body) for sel, body in _RULE.findall(css) if not sel.strip().startswith("@")]
+
+
+def _is_dark(selector: str) -> bool:
+    parts = [s.strip() for s in selector.split(",")]
+    return all(_DARK_SELECTOR.match(p) and ".dropdown-menu" not in p for p in parts)
+
+
+def _problems(selector: str, body: str) -> list[str]:
+    found = []
+    if _is_dark(selector):
+        if _DARK_ONLY_TEXT.search(body):
+            found.append("--sp-text-accent on the dark chrome is about 3:1; use --sp-accent")
+    elif _LIGHT_ONLY_TEXT.search(body):
+        found.append("plain accent or status base colour as text on a light surface; use the *-text token")
+    if _ACCENT_FILL.search(body) and _WHITE_TEXT.search(body):
+        found.append("white on an accent fill is 2.6:1; use --sp-accent-text")
+    return found
+
+
+_CSS_FILES = [p for p in sorted(CSS_DIR.rglob("*.css")) if p.name != "tokens.css"]
+
+
+@pytest.mark.parametrize("path", _CSS_FILES, ids=lambda p: str(p.relative_to(CSS_DIR)))
+def test_css_rules_use_the_contrast_safe_tokens(path: Path) -> None:
+    bad = [f"{sel}: {msg}" for sel, body in _rules(path) for msg in _problems(sel, body)]
+    assert not bad, f"{path.name}:\n" + "\n".join(bad)
+
+
+TEMPLATES = CSS_DIR.parents[1] / "specivo" / "templates"
+_STYLE_ATTR = re.compile(r"""(?<![-\w:])style=(["'])(.*?)\1""", re.S)
+_CONTROL_TAG = re.compile(r"<(?:input|select|textarea)\b[^>]*>", re.S)
+_WEAK_CONTROL_EDGE = re.compile(r"border:\s*1px solid var\(--sp-border\)\s*[;\"']")
+
+
+@pytest.mark.parametrize("path", sorted(TEMPLATES.rglob("*.html")), ids=lambda p: str(p.relative_to(TEMPLATES)))
+def test_inline_styles_use_the_contrast_safe_tokens(path: Path) -> None:
+    html = path.read_text(encoding="utf-8")
+    bad = [f"style={style[:80]!r}: {msg}" for _, style in _STYLE_ATTR.findall(html) for msg in _problems("", style)]
+    bad += [
+        f"{tag[:80]!r}: a field edge in --sp-border is 1.3:1; use --sp-border-control"
+        for tag in _CONTROL_TAG.findall(html)
+        if _WEAK_CONTROL_EDGE.search(tag)
+    ]
+    assert not bad, f"{path.name}:\n" + "\n".join(bad)

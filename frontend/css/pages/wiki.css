@@ -14,7 +14,7 @@
 /* TOC scrollspy links */
 .sp-toc-link { display: block; padding: 4px 4px 4px 8px; margin-bottom: 2px; color: var(--sp-text-secondary); text-decoration: none; border-left: 2px solid transparent; transition: all 0.15s; line-height: 1.5; }
 .sp-toc-link:hover { color: var(--sp-text-primary); }
-.sp-toc-active { color: var(--sp-text-accent) !important; border-left-color: var(--sp-accent); }
+.sp-toc-active { color: var(--sp-text-accent) !important; border-left-color: var(--sp-accent-strong); }
 /* Page tree (used inside slide-out panel) */
 .wiki-tree { list-style: none; font-size: var(--sp-font-size-sm); }
 .wiki-tree li { margin-bottom: 1px; }
@@ -126,7 +126,7 @@
 /* Wiki editor */
 .editor-card { background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-left: 3px solid var(--sp-accent); border-radius: var(--sp-border-radius-lg); box-shadow: var(--sp-shadow-sm); overflow: hidden; }
 .editor-title-input { width: 100%; padding: var(--sp-space-lg) var(--sp-space-xl); border: none; border-bottom: 1px solid var(--sp-border); font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 600; color: var(--sp-text-primary); background: var(--sp-bg-surface); outline: none; letter-spacing: -0.01em; }
-.editor-title-input:focus { box-shadow: inset 0 -2px 0 var(--sp-accent); }
+.editor-title-input:focus { outline: var(--sp-focus-ring); outline-offset: -2px; }
 .editor-title-input::placeholder { color: var(--sp-text-muted); }
 .editor-toolbar { display: flex; align-items: center; gap: var(--sp-space-xs); padding: var(--sp-space-sm) var(--sp-space-lg); background: var(--sp-bg-input); border-bottom: 1px solid var(--sp-border); }
 .toolbar-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: none; border-radius: var(--sp-border-radius); background: transparent; cursor: pointer; color: var(--sp-text-secondary); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); font-weight: 600; transition: all 0.15s; }
@@ -137,7 +137,7 @@
 .toolbar-spacer { flex: 1; }
 .toolbar-btn-preview { width: auto; padding: 0 12px; font-size: var(--sp-font-size-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .editor-textarea { width: 100%; min-height: 500px; padding: var(--sp-space-xl); border: none; font-family: var(--sp-font-mono); font-size: var(--sp-font-size-sm); line-height: 1.7; color: var(--sp-text-primary); background: var(--sp-bg-surface); outline: none; resize: vertical; tab-size: 4; }
-.editor-textarea:focus { box-shadow: inset 0 0 0 2px var(--sp-border-focus); }
+.editor-textarea:focus { outline: var(--sp-focus-ring); outline-offset: -2px; }
 .editor-textarea::placeholder { color: var(--sp-text-muted); }
 .editor-preview { padding: var(--sp-space-2xl) var(--sp-space-3xl); line-height: 1.75; color: var(--sp-text-secondary); }
 .editor-preview h2 { font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 600; color: var(--sp-text-primary); margin: var(--sp-space-2xl) 0 var(--sp-space-md); padding-bottom: var(--sp-space-sm); border-bottom: 1px solid var(--sp-border); letter-spacing: -0.01em; }
@@ -200,7 +200,7 @@
 .version-author { display: flex; align-items: center; gap: var(--sp-space-sm); }
 .version-author > .avatar-sm { width: 24px; height: 24px; font-size: 9px; }
 .version-author-name { font-size: var(--sp-font-size-sm); font-weight: 500; color: var(--sp-text-primary); }
-.agent-badge { font-size: var(--sp-font-size-xs); padding: 1px 6px; border-radius: 3px; background: var(--sp-warning-subtle); color: #B45309; font-weight: 500; margin-left: var(--sp-space-xs); }
+.agent-badge { font-size: var(--sp-font-size-xs); padding: 1px 6px; border-radius: 3px; background: var(--sp-warning-subtle); color: var(--sp-warning-text); font-weight: 500; margin-left: var(--sp-space-xs); }
 .version-date { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); white-space: nowrap; }
 .version-comment { font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); font-style: italic; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .version-actions { display: flex; gap: var(--sp-space-md); white-space: nowrap; }

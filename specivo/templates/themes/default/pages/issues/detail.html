@@ -356,7 +356,7 @@
       <div x-show="tab === 'activity'">
         {% if activity_per_page_options is defined and activity_total is defined and activity_total > activity_per_page_options[0] %}
         <div style="display:flex;justify-content:flex-end;margin-top:var(--sp-space-sm);">
-          <select style="padding:var(--sp-space-xs);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-xs);background:var(--sp-bg-surface);color:var(--sp-text-muted);"
+          <select style="padding:var(--sp-space-xs);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-xs);background:var(--sp-bg-surface);color:var(--sp-text-muted);"
                   data-activity-per-page>
             {% for opt in activity_per_page_options %}
             <option value="{{ opt }}" {{ 'selected' if activity_per_page == opt }}>{% trans opt=opt %}%(opt)s per page{% endtrans %}</option>
@@ -476,17 +476,17 @@
                 <div>
                   <label style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);display:block;margin-bottom:var(--sp-space-xs);">{% trans %}Hours{% endtrans %}</label>
                   <input type="number" step="1" min="0" x-model="hours" placeholder="0"
-                         style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+                         style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
                 </div>
                 <div>
                   <label style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);display:block;margin-bottom:var(--sp-space-xs);">{% trans %}Minutes{% endtrans %}</label>
                   <input type="number" step="1" min="0" max="59" x-model="minutes" placeholder="0"
-                         style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+                         style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
                 </div>
                 <div>
                   <label style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);display:block;margin-bottom:var(--sp-space-xs);">{% trans %}Activity{% endtrans %}</label>
                   <select x-model="activityId"
-                          style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+                          style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
                     <option value="">{% trans %}-- Select --{% endtrans %}</option>
                     {% for a in activities if activities is defined %}
                     <option value="{{ a.id }}">{{ a.name }}</option>
@@ -496,12 +496,12 @@
                 <div>
                   <label style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);display:block;margin-bottom:var(--sp-space-xs);">{% trans %}Date{% endtrans %}</label>
                   <input type="date" x-model="spentOn"
-                         style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+                         style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
                 </div>
               </div>
               <div style="margin-top:var(--sp-space-sm);">
                 <input type="text" x-model="comments" placeholder="{{ _('Comment (optional)') }}"
-                       style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+                       style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
               </div>
               <div style="display:flex;justify-content:flex-end;gap:var(--sp-space-sm);margin-top:var(--sp-space-sm);">
                 <template x-if="error"><span style="color: var(--sp-danger-text);font-size:var(--sp-font-size-xs);" x-text="error"></span></template>
@@ -614,7 +614,7 @@
                   <label style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);display:block;margin-bottom:var(--sp-space-xs);">{% trans %}Related Issue{% endtrans %}</label>
                   <input type="text" x-model="issueToKey" placeholder="{{ _('e.g. PROJ-42') }}" autocomplete="off"
                          @keydown="onKeydown($event)" @blur="closeSuggestions()"
-                         style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+                         style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
                   {# Autocomplete dropdown #}
                   <div x-show="showSuggestions" x-cloak
                        style="position:absolute;top:100%;left:0;right:0;z-index:20;background:var(--sp-bg-surface);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);box-shadow:var(--sp-shadow-lg);max-height:240px;overflow-y:auto;margin-top:2px;">
@@ -636,7 +636,7 @@
                 <div>
                   <label style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);display:block;margin-bottom:var(--sp-space-xs);">{% trans %}Type{% endtrans %}</label>
                   <select x-model="relationType"
-                          style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+                          style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
                     <option value="relates">{% trans %}Relates to{% endtrans %}</option>
                     <option value="blocks">{% trans %}Blocks{% endtrans %}</option>
                     <option value="blocked">{% trans %}Blocked by{% endtrans %}</option>

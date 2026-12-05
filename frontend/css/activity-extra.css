@@ -24,7 +24,7 @@
 .sp-reaction-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: var(--sp-space-sm); }
 .sp-reaction-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--sp-border); background: var(--sp-bg-surface); font-size: var(--sp-font-size-xs); cursor: pointer; transition: all 0.15s; }
 .sp-reaction-btn:hover { border-color: var(--sp-accent); background: var(--sp-accent-subtle); }
-.sp-reaction-btn.sp-reaction-active { border-color: var(--sp-accent); background: var(--sp-accent-subtle); font-weight: 600; }
+.sp-reaction-btn.sp-reaction-active { border-color: var(--sp-accent-strong); background: var(--sp-accent-subtle); font-weight: 600; }
 .sp-reaction-btn .emoji { font-size: 14px; }
 .sp-reaction-btn .count { font-family: var(--sp-font-mono); color: var(--sp-text-secondary); }
 

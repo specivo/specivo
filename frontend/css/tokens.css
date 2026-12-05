@@ -56,6 +56,7 @@
   --sp-bg-sidebar-active: rgba(196, 154, 60, 0.12);
   --sp-bg-input: #f0ede6;
   --sp-bg-header: #16133a;
+  --sp-bg-header-field: rgba(255, 255, 255, 0.06); /* the header search field */
 
   /* Text */
   --sp-text-primary: #1a1a2e;
@@ -66,7 +67,7 @@
   --sp-text-sidebar-active: #FFFFFF;
   /* Secondary text and control edges on the dark header and sidebar. */
   --sp-text-inverse-muted: #a9a6c0;
-  --sp-border-inverse-control: #6d6a8c;
+  --sp-border-inverse-control: #7a779c;
   --sp-text-link: #7d6222;       /* 5.8:1 on surface, 4.9:1 on --sp-bg-input */
   /* Text in the accent colour on light surfaces (active tabs, accent badges,
      inline code). --sp-accent itself is 2.6:1 on white: fills and dark-bg text only. */
@@ -89,6 +90,7 @@
   --sp-success: #16A34A;
   --sp-success-subtle: #F0FDF4;
   --sp-success-text: #15803D;   /* 4.8:1 on its panel; also the solid button fill (white 5:1) */
+  --sp-success-strong: #166534; /* solid button hover */
   --sp-success-border: #BBF7D0;
   --sp-warning: #D97706;
   --sp-warning-subtle: #FFFBEB;
@@ -115,7 +117,7 @@
   --sp-cal-due: #b42318; --sp-cal-start: #1d4ed8; --sp-cal-version: #6d28d9; --sp-cal-sprint: #8a6514; --sp-cal-recurring: #0e7490;
   --sp-cal-due-tint: #fbeceb; --sp-cal-start-tint: #e9effc; --sp-cal-version-tint: #f1ebfc;
   --sp-cal-sprint-tint: #f6eedb; --sp-cal-recurring-tint: #e3f2f5; --sp-cal-span-tint: #edf0f5;
-  --sp-cal-dot-text: #ffffff;
+  --sp-cal-dot-bg: var(--sp-text-secondary); --sp-cal-dot-text: #ffffff;
 
   /* Status colors */
   --sp-status-new: #6366F1;
@@ -153,10 +155,11 @@
   /* Border */
   /* --sp-border and --sp-border-strong separate areas (cards, rows, dividers)
      and need no contrast. A control's edge does (WCAG 1.4.11): fields, selects,
-     checkboxes and toggles use --sp-border-control, 3.4:1 on white. */
+     checkboxes and toggles use --sp-border-control: 3.8:1 on white, 3.2:1 on
+     the --sp-bg-input fill. */
   --sp-border: #e5e3dc;
   --sp-border-strong: #d1cfca;
-  --sp-border-control: #8f8c84;
+  --sp-border-control: #86837b;
   /* Focus: one 2px solid ring everywhere, 5:1 on white, 4.6:1 on the page.
      On the dark header and sidebar the ring is the plain accent (6.8:1). */
   --sp-border-focus: var(--sp-accent-strong);

@@ -38,7 +38,7 @@
 .sp-btn-danger:hover { background: var(--sp-danger-text); text-decoration: none; }
 /* White on --sp-success is 3.3:1, so the solid fill is the darker text green (5:1). */
 .sp-btn-success { background: var(--sp-success-text); color: white; border-color: var(--sp-success-text); }
-.sp-btn-success:hover { background: #166534; text-decoration: none; }
+.sp-btn-success:hover { background: var(--sp-success-strong); text-decoration: none; }
 .sp-btn-kill { background: var(--sp-danger); color: white; border: none; padding: 10px 20px; border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); font-weight: 700; cursor: pointer; transition: background 0.15s; text-transform: uppercase; letter-spacing: 0.04em; }
 .sp-btn-kill:hover { background: var(--sp-danger-text); }
 /* Small buttons belong in table rows and toolbars, never next to a form

@@ -95,7 +95,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
           <span x-show="!saving && !saved">{% trans %}Save Changes{% endtrans %}</span>
           <span x-show="saving" x-cloak>{% trans %}Saving...{% endtrans %}</span>
-          <span x-show="saved" x-cloak style="color:#15803D">{% trans %}Saved{% endtrans %}</span>
+          <span x-show="saved" x-cloak>{% trans %}Saved{% endtrans %}</span>
         </button>
         <a href="{{ base }}/projects/{{ project.key }}/backlog/" class="sp-btn sp-btn-ghost">{% trans %}Cancel{% endtrans %}</a>
       </div>

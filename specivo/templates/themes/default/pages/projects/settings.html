@@ -1051,7 +1051,7 @@
             <div class="form-group">
               <label class="form-label">{% trans %}Color{% endtrans %}</label>
               <div style="display:flex;align-items:center;gap:var(--sp-space-sm);">
-                <input type="color" x-model="form.color" :value="form.color || '#888888'" style="width:42px;height:34px;padding:2px;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);background:var(--sp-bg-surface);cursor:pointer;">
+                <input type="color" x-model="form.color" :value="form.color || '#888888'" style="width:42px;height:34px;padding:2px;border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);background:var(--sp-bg-surface);cursor:pointer;">
                 <input class="form-input" type="text" x-model="form.color" placeholder="#4f9d6c" style="flex:1;font-family:var(--sp-font-mono);">
                 <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="form.color = ''" x-show="form.color">{% trans %}Clear{% endtrans %}</button>
               </div>

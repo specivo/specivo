@@ -141,11 +141,11 @@
 .sp-meta-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); }
 .sp-meta-chip { display: inline-flex; align-items: center; padding: 5px 12px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); background: var(--sp-bg-input); cursor: pointer; transition: all 0.15s; user-select: none; }
 .sp-meta-chip:hover { border-color: var(--sp-border-strong); background: var(--sp-bg-surface); }
-.sp-meta-chip.selected { border-color: var(--sp-accent); background: var(--sp-accent-subtle); color: var(--sp-text-accent); font-weight: 500; }
+.sp-meta-chip.selected { border-color: var(--sp-accent-strong); background: var(--sp-accent-subtle); color: var(--sp-text-accent); font-weight: 500; }
 .sp-meta-checkgroup { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); }
 .sp-meta-check { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); background: var(--sp-bg-input); cursor: pointer; transition: all 0.15s; user-select: none; }
 .sp-meta-check:hover { border-color: var(--sp-border-strong); }
-.sp-meta-check.checked { border-color: var(--sp-accent); background: var(--sp-accent-subtle); color: var(--sp-text-accent); font-weight: 500; }
+.sp-meta-check.checked { border-color: var(--sp-accent-strong); background: var(--sp-accent-subtle); color: var(--sp-text-accent); font-weight: 500; }
 .sp-meta-check .check-icon { width: 14px; height: 14px; border: 1.5px solid var(--sp-border-control); border-radius: 3px; display: flex; align-items: center; justify-content: center; transition: all 0.15s; }
 .sp-meta-check.checked .check-icon { background: var(--sp-accent-strong); border-color: var(--sp-accent-strong); }
 .sp-meta-check.checked .check-icon svg { color: white; }
@@ -156,7 +156,7 @@
 .sp-meta-toggle-track.on .sp-meta-toggle-thumb { transform: translateX(16px); }
 .sp-meta-toggle-label { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-meta-tags { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); align-items: center; padding: 4px 8px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); background: var(--sp-bg-input); min-height: 38px; cursor: text; transition: border-color 0.15s, box-shadow 0.15s; }
-.sp-meta-tags:focus-within { border-color: var(--sp-accent); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+.sp-meta-tags:focus-within { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .sp-meta-tag { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 8px; background: var(--sp-info-subtle); border: 1px solid rgba(37,99,235,0.15); border-radius: 4px; font-size: var(--sp-font-size-xs); color: var(--sp-info); font-weight: 500; }
 /* A long value (a commit SHA, a URL) breaks inside its chip and stays whole and copyable. */
 .sp-meta-tag-text { min-width: 0; overflow-wrap: anywhere; }
@@ -186,7 +186,7 @@ a.sp-tag-name:hover { text-decoration: underline; color: var(--sp-text-accent); 
 .sp-tag-field .sp-meta-tag-name:hover { background: rgba(0,0,0,0.06); text-decoration: underline; }
 .sp-tag-field .sp-meta-tag-divider { flex: 0 0 1px; width: 1px; align-self: stretch; background: var(--sp-border-strong); }
 .sp-tag-field .sp-meta-tag-remove { padding: 0 6px; transition: opacity 0.12s, color 0.12s, background 0.12s; }
-.sp-tag-field .sp-meta-tag-remove:hover { opacity: 1; color: var(--sp-danger, #b3261e); background: rgba(0,0,0,0.05); }
+.sp-tag-field .sp-meta-tag-remove:hover { opacity: 1; color: var(--sp-danger-text); background: rgba(0,0,0,0.05); }
 .sp-tag-field .sp-tag-swatch { width: 8px; height: 8px; }
 .sp-tag-field .sp-ac-menu { position: absolute; left: 0; right: 0; top: 100%; }
 .sp-tag-ac-color { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; margin-right: 6px; }
@@ -455,13 +455,12 @@ a.sp-tag-name:hover { text-decoration: underline; color: var(--sp-text-accent); 
 }
 .sp-weekday-btn:hover { border-color: var(--sp-accent); }
 .sp-weekday-btn:focus-visible {
-  outline: none;
   border-color: var(--sp-border-focus);
   outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset);
 }
 .sp-weekday-btn.active {
   background: var(--sp-accent);
-  border-color: var(--sp-accent);
+  border-color: var(--sp-accent-strong);
   color: var(--sp-accent-text);
 }
 /* Recurring pattern create/edit page. */

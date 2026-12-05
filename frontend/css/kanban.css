@@ -116,7 +116,8 @@
 .sp-dnd-menu { position: absolute; z-index: 50; top: 34px; right: var(--sp-space-xs); min-width: 180px; max-width: 240px; padding: var(--sp-space-xs) 0; background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); box-shadow: var(--sp-shadow-md); }
 .sp-dnd-menu-title { padding: var(--sp-space-xs) var(--sp-space-md); font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
 .sp-dnd-menu button { display: block; width: 100%; padding: var(--sp-space-sm) var(--sp-space-md); border: 0; background: transparent; color: var(--sp-text-primary); font-size: var(--sp-font-size-sm); text-align: left; cursor: pointer; min-height: 36px; }
-.sp-dnd-menu button:hover, .sp-dnd-menu button:focus-visible { background: var(--sp-bg-input); outline: none; }
+.sp-dnd-menu button:hover, .sp-dnd-menu button:focus-visible { background: var(--sp-bg-input); }
+.sp-dnd-menu button:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
 .sp-board-toast { position: fixed; z-index: 1100; left: 50%; bottom: var(--sp-space-xl); transform: translateX(-50%); max-width: min(480px, calc(100vw - 32px)); padding: var(--sp-space-sm) var(--sp-space-md); border-radius: var(--sp-border-radius); background: var(--sp-text-primary); color: var(--sp-bg-surface); font-size: var(--sp-font-size-sm); box-shadow: var(--sp-shadow-md); }
 .sp-board-toast[hidden] { display: none; }
 @media (pointer: coarse) { .kanban-move-btn { width: 36px; height: 36px; } }
